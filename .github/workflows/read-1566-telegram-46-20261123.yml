@@ -1,4 +1,4 @@
-name: "#1566 Verify three independent Telegram ROUTE candidates"
+name: "#1566 Verify five existing Telegram hotel button bindings"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
@@ -16,7 +16,7 @@ jobs:
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '0f3aed55959799cb4a5d1fd33d7565d9b05987a5' && github.run_attempt == 1
+      github.event.before == '3083b9a70058e8bdcf5d0176855ffe737667cc9c' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
-          test "$(git rev-parse HEAD^)" = '0f3aed55959799cb4a5d1fd33d7565d9b05987a5'
+          test "$(git rev-parse HEAD^)" = '3083b9a70058e8bdcf5d0176855ffe737667cc9c'
           test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
       - name: Check out main for the existing release verifier
@@ -168,8 +168,8 @@ jobs:
               assert re.fullmatch(expression,value) and source.count(marker)==1
               source=source.replace(marker,value)
           entry=r'''
-          $pairs = [245 => ["107","1788","p_1rsff3LIBvduQH1q4l8AfMRe","95776f90fc660e4b4c242ad9a01655d65993d3c4b3338fbdf82b840ceeb46886"], 1422 => ["174","1787","p_jrEOpBUjrmL_R-I4YlY9XfiC","874bfdd65b79e767f088f437a3e13b7f121b99bafc746396edafa6bf9a72bfa6"], 1042 => ["414","1790","p_RXuBhbYQ4M_Ygzn8x5DFjGqE","f410e0c2f8bb0daa7ae3d9f4ada40e6f7da9b6dc32cf56d5e376263726fce802"]];
-          $out = ['operation' => 'hotel_existing_six_route_observation', 'read_only' => true,
+          $pairs = [245 => ["107","1788","p_1rsff3LIBvduQH1q4l8AfMRe","95776f90fc660e4b4c242ad9a01655d65993d3c4b3338fbdf82b840ceeb46886"], 1422 => ["174","1787","p_jrEOpBUjrmL_R-I4YlY9XfiC","874bfdd65b79e767f088f437a3e13b7f121b99bafc746396edafa6bf9a72bfa6"], 1042 => ["414","1790","p_RXuBhbYQ4M_Ygzn8x5DFjGqE","f410e0c2f8bb0daa7ae3d9f4ada40e6f7da9b6dc32cf56d5e376263726fce802"], 50869 => ["513","1784","p_kwZT6U2eDztkfjcBk280oSse","24bde0f15777cdd7b3a5676a4992a4902f4389aaa71cae7eadf2ef8ede4fa311"], 90236 => ["275","1763","p_D5a95exKoczhkoHBfnnaL6b9","7a618c3a17a9f0c8347e828dab6e9c4cdc28d168062151adcf1cc2e2a26e40f5"]];
+          $out = ['operation' => 'telegram_existing_button_binding_preflight_v1', 'read_only' => true,
               'repository_sha' => REPOSITORY_SHA, 'application_sha' => APPLICATION_SHA,
               'native_run_id' => NATIVE_RUN_ID, 'rows' => []];
           $pdo = null;
@@ -205,10 +205,6 @@ jobs:
                       $sourcePost = publicationRead($pdo, $registry, 10, $from);
                       $targetPost = publicationRead($pdo, $registry, 6, $to);
                       $targetButton = (string)($targetPost['button_url'] ?? '');
-                      if (preg_match('~\\Ahttps://t\\.me/anyru_bot\\?start=(p_[A-Za-z0-9_-]{8,60})\\z~D', $targetButton, $tokenMatch) === 1) {
-                          $token = $tokenMatch[1];
-                          $buttonHash = hash('sha256', $targetButton);
-                      }
                       $binding = $token === '' ? null : $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $token);
                       $project = static function (?array $post): ?array {
                           if ($post === null) return null;
@@ -223,6 +219,28 @@ jobs:
                           'target_button_sha256' => $buttonHash !== '' ? $buttonHash : null,
                           'target_button_matches_registry' => $buttonHash !== '' && isset($targetPost['button_url'])
                               && hash_equals($buttonHash, hash('sha256', $targetPost['button_url']))];
+                      $snapshot = $binding['snapshot'] ?? [];
+                      $duplicate = $pdo->prepare("SELECT p.id FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id WHERE p.post_channel_id=6 AND p.id<>? AND (JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=? OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.logical_id')) IN (?,?)) LIMIT 2");
+                      $duplicate->execute([(int)($targetPost['publication_id'] ?? 0), (string)$hotel,
+                          'commercial-hotel-'.$hotel.'-v1', 'commercial-main-hotel-'.$hotel.'-v1']);
+                      $entry['conflicting_publications'] = array_map('intval', $duplicate->fetchAll(PDO::FETCH_COLUMN));
+                      $duplicate->closeCursor();
+                      $entry['native_preimage'] = [
+                          'capability' => $snapshot['metadata']['capability'] ?? null,
+                          'media_group' => !empty($snapshot['metadata']['media_group_id']),
+                          'content_hash' => $targetPost['content_hash'] ?? null,
+                          'content_hash_recomputed' => $snapshot !== []
+                              && hash_equals((string)($targetPost['content_hash'] ?? ''), ChannelPostIncomingAdapter::contentFingerprint($snapshot)),
+                          'caption_sha256' => $targetPost['caption_sha256'] ?? null,
+                          'published_at' => $targetPost['published_at'] ?? null,
+                          'photo_unique_sha256' => count($targetPost['attachments'] ?? []) === 1
+                              && ($targetPost['attachments'][0]['reusable_telegram_photo'] ?? false)
+                              ? $targetPost['attachments'][0]['file_unique_id_sha256'] : null,
+                          'archive_token_is_current' => $binding !== null && $targetPost !== null
+                              && $binding['publication_id'] === $targetPost['publication_id']
+                              && $binding['version_id'] === $targetPost['version_id'],
+                          'journal' => $targetPost['content_edit_journal']['state'] ?? null,
+                      ];
                       $history = $pdo->prepare('SELECT id,state,snapshot_json FROM post_versions WHERE publication_id=? ORDER BY version_number DESC LIMIT 20');
                       $observations = $pdo->prepare('SELECT COUNT(*) FROM post_observations WHERE publication_id=? AND version_id=? AND source_event_key=?');
                       $entry['matching_authenticated_edit_candidates'] = [];
@@ -314,9 +332,9 @@ jobs:
           python3 - <<'PY'
           import json
           d=json.load(open('pub/registry.json'))
-          assert d['read_only'] is True and d['operation']=='hotel_existing_six_route_observation'
+          assert d['read_only'] is True and d['operation']=='telegram_existing_button_binding_preflight_v1'
           if d['ok']:
-              assert len(d['rows'])==3 and {x['offer_id'] for x in d['rows']}=={'tg_245','tg_1422','tg_1042'}
+              assert len(d['rows'])==5 and {x['offer_id'] for x in d['rows']}=={'tg_245','tg_1422','tg_1042','tg_50869','tg_90236'}
           print(json.dumps(d))
           PY
           test "$status" -eq 0
@@ -324,7 +342,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-telegram-three-native
+          name: issue-1566-telegram-five-native
           path: |
             pub/registry.json
           retention-days: 7
@@ -336,7 +354,7 @@ jobs:
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
-      github.event.before == '0f3aed55959799cb4a5d1fd33d7565d9b05987a5' && github.run_attempt == 1
+      github.event.before == '3083b9a70058e8bdcf5d0176855ffe737667cc9c' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -349,7 +367,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '0f3aed55959799cb4a5d1fd33d7565d9b05987a5'
+          test "$(git rev-parse HEAD^)" = '3083b9a70058e8bdcf5d0176855ffe737667cc9c'
           test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
           mkdir -p pub
@@ -360,10 +378,10 @@ jobs:
           assert script.count("$out=['schema'=>1")==1
           script=script[:script.index("$out=['schema'=>1")]
           Path('public-read.php').write_text(script+'''
-          $items = json_decode('[[245,"1788","95776f90fc660e4b4c242ad9a01655d65993d3c4b3338fbdf82b840ceeb46886",1794745986],[1422,"1787","874bfdd65b79e767f088f437a3e13b7f121b99bafc746396edafa6bf9a72bfa6",1794570684],[1042,"1790","f410e0c2f8bb0daa7ae3d9f4ada40e6f7da9b6dc32cf56d5e376263726fce802",1794913040]]', true, 8, JSON_THROW_ON_ERROR);
+          $items = json_decode('[[245,"1788","95776f90fc660e4b4c242ad9a01655d65993d3c4b3338fbdf82b840ceeb46886",1794745986,"3bc6b4119768c6c07e894fa5590370fc0ca3709cb020cf02b3f99894ed6fa2a9","c24827412de4aa2bd6aa83182d3d76b5ad3d61256358f0a36c846a504c939733"],[1422,"1787","874bfdd65b79e767f088f437a3e13b7f121b99bafc746396edafa6bf9a72bfa6",1794570684,"d22cf0015619d0b5201880ca6420fdbdd6f4a590033955f2edb06ec9f5c12898","b75a94e4d17830dadc4bf8ab7e6f77a2b311d09d2f998b84b00519ed40bcd168"],[1042,"1790","f410e0c2f8bb0daa7ae3d9f4ada40e6f7da9b6dc32cf56d5e376263726fce802",1794913040,"8e5152fa0b12ffc5a2b25232a6714f36aa4db05315fa7f55822fa9cf0f898e2b","70de07c970ecc68097a074017bc1c5042ec9f45476662c22b894e348f06d99a2"],[50869,"1784","24bde0f15777cdd7b3a5676a4992a4902f4389aaa71cae7eadf2ef8ede4fa311",1794307769,"73597bbd853f31755bbb3d1ff3c64dc398cf96f6e1de603eebb656c60807b50c","c314650d50aa02b14ab343670b6e32a84d3f20aad07538307fed696ee265ce99"],[90236,"1763","7a618c3a17a9f0c8347e828dab6e9c4cdc28d168062151adcf1cc2e2a26e40f5",1793347339,"86984be6a1f468449446727ecc896d6f8187f75c009e550044f6513616b8c8cd","4d0d5d4bb391b65532a4e80c1fb0632cb47c6ee86ba149eb7eed05e46dfa89bb"]]', true, 8, JSON_THROW_ON_ERROR);
           $rates = [];
           $rows = [];
-          foreach ($items as [$id, $mid, $buttonHash, $publishedAt]) {
+          foreach ($items as [$id, $mid, $buttonHash, $publishedAt, $captionHash, $photoHash]) {
               $row = ['offer_id'=>'tg_'.$id,'post_url'=>'https://t.me/anytour/'.$mid,'verified'=>false];
               try {
                   $raw = captionPublicBytes('https://t.me/s/anytour?before='.((int)$mid+1), $rates);
@@ -379,14 +397,16 @@ jobs:
                       $row['inline_button_sha256'] = count($view['buttons'])===1 ? $view['buttons'][0]['url_sha256'] : null;
                       $row['verified'] = $view['url'] === $row['post_url'] && $view['single_photo']
                           && (int)$row['published_unixtime'] === $publishedAt
-                          && $row['inline_button_sha256'] === $buttonHash;
+                          && $row['inline_button_sha256'] === $buttonHash
+                          && $row['caption_sha256'] === $captionHash
+                          && $row['photo_marker_sha256'] === $photoHash;
                   }
               } catch (Throwable $error) {
                   $row['reason'] = reasonRead($error);
               }
               $rows[] = $row;
           }
-          echo jsonRead(['operation'=>'telegram_three_public_read','provider_writes'=>0,'rows'=>$rows]), PHP_EOL;
+          echo jsonRead(['operation'=>'telegram_five_public_read','provider_writes'=>0,'rows'=>$rows]), PHP_EOL;
           ''')
           PY
           php -l public-read.php
@@ -395,6 +415,6 @@ jobs:
       - name: Preserve the exact public observations
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-telegram-three-public-proof
+          name: issue-1566-telegram-five-public-proof
           path: pub/targets.json
           retention-days: 7
