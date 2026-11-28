@@ -1,4 +1,4 @@
-name: "#1566 Build the existing MAX editor input for Fujairah Rotana"
+name: "#1566 Compile exact button-only plans for the three MAX albums"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 746fdf538b3d487cd70f281aebdab0cade7ca7af
+          ref: f0ea9dbc83102956057b458db499137267a3a7cb
           persist-credentials: false
       - name: Authenticate the native receipts and compile the data-only plan
         env:
@@ -24,11 +24,9 @@ jobs:
           umask 077
           work="$RUNNER_TEMP/rotana-1566"
           mkdir "$work"
-          cat > "$work/scope.json" <<'JSON'
-          {"version":1,"archive_run_id":"45630394590","archive_sha256":"354407dec77c2ffc3b8ed739e5a3f3aac422a0120578c0501183bbe36ea8d795","archive_registry_sha256":"87e89936cd126c53013d213f9fa952f5e6d498350de4b0c5768b01088067c285","rows":[{"hotel_id":2559,"name":"Fujairah Rotana Resort","source_id":1127,"source_url":"https://max.ru/channel_anytour/AaG3_YiLGwU","target_mid":"mid.ffffc1752b045fed019f272e99a915c3","target_url":"https://max.ru/anytour/AZ8nLpmpFcM","target_ms":1783068793257,"target_fingerprint":"384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e","target_photo_count":1,"source_mid":"mid.ffffb6caf0606fed01a1b7fd888b1b05","caption_without_price":"✈️ Туры в Fujairah Rotana Resort & Spa\n📍 Аль-Ака, Фуджейра, ОАЭ\n\nСемейный отель у моря. На территории — пляж, бассейн и детский клуб. У берега можно заняться снорклингом.","original_legacy_identity_sha256":"4df3912898bd8fb5d0685014d10afb5db8513140cb4dfd546b4cde08a64fa278"}],"native_source":{"operation":"max_commercial_album_sources_read_only","run_id":46191250074,"attempt":1,"job_id":141122286859,"workflow_head":"ffa5f48cf7624c4dd446ec20ee238d41d666e8b6","artifact_id":15282370156,"zip_sha256":"f96cc64d083e27ffc52f5841a56ed4b146092640d945d32cd3b7eadb243d5aa6","json_sha256":"0c4b5bc9fc6aad3fc59589caa531623fd6e1700cb2aba9c5f6c79f3fed335edb","repository_sha":"6ca5b9035c9017d28f525aadc27e42e7544ed733","application_sha":"6ca5b9035c9017d28f525aadc27e42e7544ed733"},"route_readback":{"repository":"pyatkoff/tour-max","run_id":46184711251,"job_id":141101906394,"observed_utc":"2026-11-28T20:07:35+00:00","write_calls":0},"price_review":{"mode":"caption_without_fixed_price"}}
-          JSON
-          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15032515599/zip > "$work/archive.zip"
-          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15282370156/zip > "$work/native.zip"
+          cp tools/direct_demand/operations/max-existing-photo/scope-preserve-three-max-albums.json "$work/scope.json"
+          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15282112183/zip > "$work/archive.zip"
+          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15282193727/zip > "$work/native.zip"
           python3 - "$work" <<'PY'
           from hashlib import sha256
           from pathlib import Path
@@ -66,15 +64,22 @@ jobs:
           $native = $scope["native_source"];
           $result = maxBatchInput($raw, $argv[2], file_get_contents($dir . "/archive.json"),
               file_get_contents($dir . "/native.json"), $native["json_sha256"], $native["repository_sha"], $native["application_sha"]);
-          echo maxEditJson(["ready"=>array_map(static fn($row)=>["plan_sha256"=>$row["sha256"]],$result["ready"]),
+          echo maxEditJson(["ready"=>array_map(static fn($row)=>["plan_sha256"=>$row["sha256"],"kind"=>$row["plan"]["kind"],"target_photo_count"=>$row["plan"]["target_photo_count"]],$result["ready"]),
               "held"=>$result["held"],"provider_writes"=>$result["provider_writes"],"write_admission"=>false]);
           ' "$work" "$sha" > "$work/preview.json"
-          echo "MAX_ROTANA_SCOPE_SHA256=$sha"
-          echo "MAX_ROTANA_PREVIEW=$(cat "$work/preview.json")"
+          python3 - "$work/preview.json" <<'PY'
+          import json, pathlib, sys
+          data=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          assert data["provider_writes"]==0 and data["write_admission"] is False
+          assert not data["held"]
+          assert {int(k):v["target_photo_count"] for k,v in data["ready"].items()}=={88750:7,116932:9,119046:9}
+          assert all(v["kind"]=="same_hotel_album_button" for v in data["ready"].values())
+          print("MAX_ALBUM_COMPILER_PREVIEW="+json.dumps(data,separators=(",",":")))
+          PY
           mkdir "$work/proof"
           cp "$work/scope.json" "$work/preview.json" "$work/proof/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: max-1566-rotana-editor-preview
+          name: max-1566-three-album-button-preview
           path: ${{ runner.temp }}/rotana-1566/proof
           retention-days: 7
