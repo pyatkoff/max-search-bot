@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 5a195d0da5686de8ec6d5aab10ecf88764eca66b
+          ref: 746fdf538b3d487cd70f281aebdab0cade7ca7af
           persist-credentials: false
       - name: Authenticate the native receipts and compile the data-only plan
         env:
@@ -52,7 +52,23 @@ jobs:
               (directory / (name + ".json")).write_bytes(raw)
           PY
           sha="$(sha256sum "$work/scope.json" | cut -d' ' -f1)"
-          php tools/max_photo_batch_preview.php "$work/scope.json" "$sha" "$work/archive.json" "$work/native.json" "882655ae31774ab408d48269be4d92984d321a30" "882655ae31774ab408d48269be4d92984d321a30" > "$work/preview.json"
+          php -r '
+          function maxEditNeed(bool $condition, string $reason): void {
+              if (!$condition) throw new RuntimeException($reason);
+          }
+          function maxEditJson(array $value): string {
+              return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+          }
+          require "tools/direct_demand/operations/max-existing-photo/batch_input.php";
+          $dir = $argv[1];
+          $raw = file_get_contents($dir . "/scope.json");
+          $scope = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+          $native = $scope["native_source"];
+          $result = maxBatchInput($raw, $argv[2], file_get_contents($dir . "/archive.json"),
+              file_get_contents($dir . "/native.json"), $native["json_sha256"], $native["repository_sha"], $native["application_sha"]);
+          echo maxEditJson(["ready"=>array_map(static fn($row)=>["plan_sha256"=>$row["sha256"]],$result["ready"]),
+              "held"=>$result["held"],"provider_writes"=>$result["provider_writes"],"write_admission"=>false]);
+          ' "$work" "$sha" > "$work/preview.json"
           echo "MAX_ROTANA_SCOPE_SHA256=$sha"
           echo "MAX_ROTANA_PREVIEW=$(cat "$work/preview.json")"
           mkdir "$work/proof"
