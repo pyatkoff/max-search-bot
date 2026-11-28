@@ -1,5 +1,9 @@
 {
-  "hotel_id": 2559,
-  "repository_sha": "6ca5b9035c9017d28f525aadc27e42e7544ed733",
-  "requested_utc": "2026-11-28T21:22:17Z"
+  "hotel_ids": [
+    88750,
+    116932,
+    119046
+  ],
+  "repository_sha": "047f633b6892324f5bb67b83b708973d1dd6812e",
+  "requested_utc": "2026-11-28T21:52:08Z"
 }
