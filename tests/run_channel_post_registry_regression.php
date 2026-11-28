@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once dirname(__DIR__) . '/services/ChannelPostRegistryService.php';
 require_once dirname(__DIR__) . '/services/ChannelPostAutomationService.php';
+require_once dirname(__DIR__) . '/services/SourceQualificationPrompt.php';
 require_once dirname(__DIR__) . '/integrations/ChannelPostIncomingAdapter.php';
 require_once __DIR__ . '/fixtures/channel_post_registry_fixture.php';
 require_once dirname(__DIR__) . '/tools/anytour_existing_post_batch.php';
@@ -776,6 +777,62 @@ postCheck('source hotel binding replay returns the restored version without a se
     $bindingRepeat['state'] === 'already_restored' && $bindingRepeat['version_id'] === $bindingAfter['version_id']
     && $readBindingTables() === $bindingAfterTables);
 
+
+
+[$mainBindingDb, $mainBindingRegistry, $mainBindingTransfer, , $mainBindingMessage] = hotelTransferFixture();
+$mainBindingTarget = $mainBindingRegistry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+$mainBindingToken = 'p_' . str_repeat('h', 24);
+$mainBindingMid = '1788';
+$mainBindingDb->prepare('INSERT INTO post_publications (post_channel_id,source_id,external_message_id,start_payload)
+    VALUES (?,?,?,?)')->execute([$mainBindingTarget['id'], $mainBindingTarget['source_id'], $mainBindingMid, $mainBindingToken]);
+$mainBindingMessage['message_id'] = (int)$mainBindingMid;
+$mainBindingMessage['chat']['id'] = -1001845835645;
+$mainBindingMessage['chat']['username'] = 'anytour';
+$mainBindingMessage['caption'] = 'Сегодня отличное предложение для отдыха в Египте.';
+$mainBindingButton = $mainBindingTarget['bot_url'].'?start='.$mainBindingToken;
+$mainBindingMessage['reply_markup']['inline_keyboard'][0][0]['url'] = $mainBindingButton;
+$mainBindingSnapshot = ChannelPostIncomingAdapter::telegramSnapshot($mainBindingMessage);
+$mainBindingSnapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($mainBindingSnapshot);
+$mainBinding = $mainBindingRegistry->registerPublication('anytour', 'telegram', 'anyru_bot',
+    '-1001845835645', $mainBindingMid, $mainBindingSnapshot);
+$mainBindingRegistry->confirmObservedButton($mainBinding['publication_id'], $mainBinding['version_id'],
+    ['verified'=>true,'button_verified'=>true]);
+$mainBindingBefore = $mainBindingRegistry->resolveToken('anytour', 'telegram', 'anyru_bot', $mainBindingToken);
+$mainBindingRow = [
+    'source_publication_id'=>$mainBinding['publication_id'],
+    'source_version_id'=>$mainBinding['version_id'],
+    'source_message_id'=>$mainBindingMid,
+    'hotel_id'=>245,
+    'hotel_title'=>'JAZ Sharm Dreams',
+    'source_content_hash'=>$mainBinding['content_hash'],
+    'source_photo_sha256'=>hash('sha256', $mainBindingMessage['photo'][0]['file_unique_id']),
+    'source_button_sha256'=>hash('sha256', $mainBindingButton),
+];
+$mainBindingDigest = hash('sha256', 'accepted-main-binding-fixture');
+$mainBindingPreview = \AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings(
+    $mainBindingDb, $mainBindingRegistry, [$mainBindingRow], $mainBindingDigest, false, true);
+postCheck('main hotel binding preview preserves the existing post and token',
+    $mainBindingPreview[0]['state'] === 'ready' && $mainBindingBefore['state'] === 'sent'
+    && SourceQualificationPrompt::publicationContext($mainBindingBefore)['hotel_name'] === ''
+    && $mainBindingRegistry->resolveToken('anytour', 'telegram', 'anyru_bot', $mainBindingToken) === $mainBindingBefore);
+$mainBindingApplied = \AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings(
+    $mainBindingDb, $mainBindingRegistry, [$mainBindingRow], $mainBindingDigest, true, true);
+$mainBindingAfter = $mainBindingRegistry->resolveToken('anytour', 'telegram', 'anyru_bot', $mainBindingToken);
+$mainBindingExpected = $mainBindingBefore['snapshot'];
+$mainBindingExpected['title'] = $mainBindingRow['hotel_title'];
+$mainBindingExpected['metadata']['hotel_catalog_id'] = $mainBindingRow['hotel_id'];
+postCheck('main hotel binding reuses the public button and gives Telegram the canonical hotel name',
+    $mainBindingApplied[0]['state'] === 'restored'
+    && $mainBindingAfter['snapshot'] === $mainBindingExpected
+    && $mainBindingAfter['content_hash'] === $mainBindingBefore['content_hash']
+    && $mainBindingAfter['receipt']['write_attempts'] === 0
+    && SourceQualificationPrompt::publicationContext($mainBindingAfter)['hotel_name'] === 'JAZ Sharm Dreams'
+    && $mainBindingRegistry->pendingPublications('anytour', 'telegram', 'anyru_bot') === []);
+$mainBindingReplay = \AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings(
+    $mainBindingDb, $mainBindingRegistry, [$mainBindingRow], $mainBindingDigest, true, true);
+postCheck('main hotel binding replay does not change the current version',
+    $mainBindingReplay[0]['state'] === 'already_restored'
+    && $mainBindingReplay[0]['version_id'] === $mainBindingAfter['version_id']);
 
 $publicBindingUrl = 'https://t.me/any_toour/21';
 $publicBindingButton = 'https://t.me/anyru_bot?start=p_'.str_repeat('a', 24);
