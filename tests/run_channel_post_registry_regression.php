@@ -943,8 +943,11 @@ postCheck('source binding diagnostic replaces private exception content with a f
 postCheck('source binding diagnostic JSON excludes exception text, SQL, URL, token and stack',
     preg_match('/Secret|ProjectConfig|SELECT|https:|token|stack/i', json_encode($privateDiagnostic, JSON_THROW_ON_ERROR)) === 0);
 postCheck('source binding diagnostic rejects a MID outside the four-row packet',
-    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\sourceBindingDiagnosticStage('public', '24', static fn()=>true),
-        'hotel_source_binding_diagnostic_scope_invalid'));
+    $bindingDiagnostic('public', '24', new RuntimeException('unexpected_diagnostic_body')) === [
+        'stage'=>'public',
+        'reason'=>'hotel_source_binding_diagnostic_scope_invalid',
+        'source_message_id'=>'24',
+    ]);
 
 /** Real receive/registry/worker flow; the only provider is this in-memory fixture. */
 function historicalPublisherKeyboardFixture(array $changes = []): array
