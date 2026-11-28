@@ -1,4 +1,4 @@
-name: "#1566 Read native markup of the three old Fujairah prices"
+name: "#1566 Check the three exact MAX albums for a button-only edit"
 
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
       - name: Checkout exact installed provenance source
         uses: actions/checkout@v4
         with:
-          ref: eb3890a951e43c0f6b8305d5ecc26ec5ba5342de
+          ref: 047f633b6892324f5bb67b83b708973d1dd6812e
           persist-credentials: false
       - name: Verify one read request and the accepted installation before server access
         env:
@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'eb3890a951e43c0f6b8305d5ecc26ec5ba5342de'
+          test "$(git rev-parse HEAD)" = '047f633b6892324f5bb67b83b708973d1dd6812e'
           node - <<'NODE'
           const R = require('./tools/deployment_release')
           const requestPath = 'tools/direct_demand/operations/max-existing-photo/max-native-read-request.json'
@@ -52,8 +52,8 @@ jobs:
             check(commit.files?.length===1 && commit.files[0].filename===requestPath &&
               ['added','modified'].includes(commit.files[0].status), 'read_request_must_be_data_only')
             const request = await api('GET', R.API_ROOT+'/contents/'+requestPath+'?ref='+sha, undefined, true)
-            check(R.keys(request,['hotel_id','repository_sha','requested_utc']) && request.hotel_id===2559 &&
-              R.sha(request.repository_sha) && R.stamp(request.requested_utc),'invalid_stella_read_request')
+            check(R.keys(request,['hotel_ids','repository_sha','requested_utc']) && JSON.stringify(request.hotel_ids)==='[88750,116932,119046]' &&
+              R.sha(request.repository_sha) && R.stamp(request.requested_utc),'invalid_album_read_request')
 
             const archivePath = R.API_ROOT+'/actions/runs/45630394590'
             const [archive, receipts] = await Promise.all([api('GET',archivePath),api('GET',archivePath+'/artifacts?per_page=30')])
@@ -76,8 +76,8 @@ jobs:
             check(record.blob===latest.blob && record.record_digest===latest.record_digest,'accepted_release_changed')
             require('node:fs').appendFileSync(process.env.GITHUB_ENV,
               'VERIFIED_MAX_APP='+actual.application_sha+'\nVERIFIED_MAX_REPO='+actual.repository_sha+'\n')
-            console.log('MAX_ROTANA_DATA_REQUEST_ACCEPTED='+sha)
-            console.log('MAX_ROTANA_RELEASE_ACCEPTED='+actual.repository_sha)
+            console.log('MAX_ALBUM_DATA_REQUEST_ACCEPTED='+sha)
+            console.log('MAX_ALBUM_RELEASE_ACCEPTED='+actual.repository_sha)
           }
           read().catch(e=>{console.error('read_request_refused='+(e.code||e.message));process.exitCode=1})
           NODE
@@ -96,7 +96,7 @@ jobs:
           $root='/var/www/anytoour/data/www/app.anytoour.ru';
           $app='VERIFIED_NATIVE_APP_PIN';
           $out=['ok'=>false,'operation'=>'max_commercial_album_sources_read_only','repository_sha'=>'VERIFIED_NATIVE_REPO_PIN','application_sha'=>$app,
-              'archive_run'=>45630394590,'provider_writes'=>0,'db_writes'=>0,'bot_starts'=>0,'rows'=>[]];
+              'archive_run'=>46192322319,'provider_writes'=>0,'db_writes'=>0,'bot_starts'=>0,'rows'=>[]];
           ob_start();
           try {
               maxEditInstalled($app);
@@ -119,7 +119,7 @@ jobs:
                   $out['channel_config_version']=(int)$channel['config_version'];
                   maxTransferNativeEditor($channel,['channel_id'=>MAIN_MAX,'config_version'=>$out['channel_config_version']]);
                   $out['target_editor_rights']=true;
-                  foreach (json_decode('[{"hotel_id":2559,"name":"Fujairah Rotana Resort","source_id":1127,"source_url":"https://max.ru/channel_anytour/AaG3_YiLGwU","target_mid":"mid.ffffc1752b045fed019f272e99a915c3","target_url":"https://max.ru/anytour/AZ8nLpmpFcM","target_ms":1783068793257,"target_fingerprint":"384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e","target_photo_count":1}]',true,16,JSON_THROW_ON_ERROR) as $row) {
+                  foreach (json_decode('[{"hotel_id":88750,"name":"The X Belek","source_id":814,"source_url":"https://max.ru/channel_anytour/AaG3MmMJYLc","target_mid":"mid.ffffc1752b045fed019bef75ccdb600a","target_url":"https://max.ru/anytour/AZvvdczbYAo","target_ms":1769249033435,"target_fingerprint":"f5f0bddff60d2bf78920b57d9ff1de0c2b2d457b29fddc56968a9af882ec3794","target_photo_count":7},{"hotel_id":116932,"name":"Chateau Du Village","source_id":514,"source_url":"https://max.ru/channel_anytour/AaG15qI5McY","target_mid":"mid.ffffc1752b045fed019c32995d460eb0","target_url":"https://max.ru/anytour/AZwymV1GDrA","target_ms":1770375437638,"target_fingerprint":"e4db114aad5a526a1cfa8c7755c5edba176dae441eb0e04542240ce869b08277","target_photo_count":9},{"hotel_id":119046,"name":"Sugar Marina","source_id":1116,"source_url":"https://max.ru/channel_anytour/AaG38ye_T4k","target_mid":"mid.ffffc1752b045fed019fdb57d2a637db","target_url":"https://max.ru/anytour/AZ_bV9KmN9s","target_ms":1786091393702,"target_fingerprint":"d454a4417b060ac51e1e28da031dd8936c7dd900b04d55f6c528471eac981d8b","target_photo_count":9}]',true,16,JSON_THROW_ON_ERROR) as $row) {
                       try {
                           $source=$registry->publication($row['source_id']);
                           $mid=$source['message_id']??null;
@@ -128,6 +128,16 @@ jobs:
                           $row['source_mid']=$mid;
                           $out['resolved_source_mid']=$mid;
                           $proof=maxBatchObservePair($db,$registry,$channel,$row);
+                          $target = maxEditRead($row['target_mid'], MAIN_MAX);
+                          $snap = $target['snapshot'];
+                          $photoIds = maxEditPhotos($snap);
+                          maxEditNeed(count($photoIds) === $row['target_photo_count'] &&
+                              hash_equals($row['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($snap)) &&
+                              empty($snap['keyboard']) && empty($target['message']['link']), 'target_album_changed');
+                          $proof['target_photo_count'] = count($photoIds);
+                          $proof['target_photo_order_sha256'] = hash('sha256', maxEditJson($photoIds));
+                          $proof['target_caption_sha256'] = hash('sha256', (string)$snap['text']);
+                          $proof['target_markup_sha256'] = hash('sha256', maxEditJson($snap['markup'] ?? []));
 
                           $identity=[];foreach (['hotel_id','source_id','source_mid','native_source_date_ms','source_version','source_content_sha256','source_photo_sha256','source_caption_sha256','target_mid'] as $key) $identity[]=$proof[$key]??null;
                           $proof['original_legacy_identity_sha256']=hash('sha256',maxEditJson($identity));
@@ -135,36 +145,6 @@ jobs:
                       } catch (Throwable $e) {
                           $out['row_errors'][$row['hotel_id']]=preg_match('/\A[a-z_]{3,85}\z/D',$e->getMessage())?$e->getMessage():'read_unavailable';
                       }
-                  }
-                  $review = maxEditRead('mid.ffffc1752b045fed019f272e99a915c3', MAIN_MAX);
-                  $snapshot = $review['snapshot'];
-                  maxEditNeed(hash_equals('384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e',
-                      ChannelPostIncomingAdapter::contentFingerprint($snapshot)), 'target_snapshot_changed');
-                  $out['target_link_inventory']=[];
-                  foreach ($snapshot['markup'] as $mark) {
-                      $url=$mark['url']??null;
-                      if (!is_string($url)||$url==='') continue;
-                      $loc=parse_url($url);
-                      if (!is_array($loc)) continue;
-                      $offset=$mark['from']??$mark['offset']??null;
-                      $len=$mark['length']??null;
-                      $short=[];
-                      if (is_int($offset)&&is_int($len)&&$offset>=0&&$len>0&&$len<=48) {
-                          $short[]=mb_substr($snapshot['text'],$offset,$len);
-                          if (function_exists('mb_convert_encoding')) {
-                              $utf16=mb_convert_encoding($snapshot['text'],'UTF-16LE','UTF-8');
-                              $short[]=mb_convert_encoding(substr($utf16,$offset*2,$len*2),'UTF-8','UTF-16LE');
-                          }
-                      }
-                      $prices=[];
-                      foreach ($short as $label) {
-                          if (preg_match('/\d{3}[\s\x{00A0}\x{202F}]*\d{3}/u',$label,$m)) {
-                              $prices[]=preg_replace('/[^0-9]/','',$m[0]);
-                          }
-                      }
-                      $out['target_link_inventory'][]=['host'=>strtolower($loc['host']??''),'url_sha256'=>hash('sha256',$url),
-                          'path_sha256'=>hash('sha256',$loc['path']??''),'query_present'=>!empty($loc['query']),
-                          'price_labels'=>array_values(array_unique($prices)),'from'=>$offset,'length'=>$len];
                   }
                   $out['ok']=true;
               } finally { $db->rollBack(); }
@@ -242,7 +222,7 @@ jobs:
           print('MAX_ALBUM_SCOPED_READ='+json.dumps(d,ensure_ascii=False,separators=(',',':')))
           print('MAX_ALBUM_SCOPED_SHA256='+hashlib.sha256(raw).hexdigest())
           assert d['ok'] and d['provider_writes']==0 and d['db_writes']==0
-          assert [row['hotel_id'] for row in d['rows']] == [2559] or set(d.get('row_errors',{})) == {'2559'}
+          assert sorted([row['hotel_id'] for row in d['rows']] + [int(k) for k in d.get('row_errors',{})]) == [88750,116932,119046]
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
