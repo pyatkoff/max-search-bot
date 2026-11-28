@@ -19,7 +19,7 @@ jobs:
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
       github.event.created == false &&
-      github.event.before == '308fe479a4687e45aa76a407408ecfb9e5fa4fbc' &&
+      github.event.before == 'f30e73158bf065d6abb7a4726d181bfaa0179586' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -35,7 +35,7 @@ jobs:
           ref: 047f633b6892324f5bb67b83b708973d1dd6812e
           path: accepted
           persist-credentials: false
-      - name: Require current accepted release and actual application
+      - name: Require a verified installed release while main may be deploying
         working-directory: accepted
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -51,14 +51,16 @@ jobs:
             const expected = process.env.READ_REPOSITORY_SHA
             const token = process.env.GITHUB_TOKEN
             const api = R.makeReadApi(token)
-            const current = async () => (await api('GET', R.API_ROOT+'/git/ref/heads/main')).object.sha
-            if (expected !== expectedMain || await current() !== expected) throw Error('main_changed')
+            if (expected !== expectedMain) throw Error('verifier_source_changed')
             const observed = await R.readRecord(api)
-            const resolution = await R.resolveCurrent(api, {sha:expected}, observed)
-            if (!resolution.ready || resolution.repository_sha !== expected || !/^[a-f0-9]{40}$/.test(resolution.application_sha)) throw Object.assign(Error('release_pending'),{code:'release_pending'})
+            const {release} = R.validateRelease(observed.record)
+            const installed = release.repository_sha
+            if (!['6ca5b9035c9017d28f525aadc27e42e7544ed733',expectedMain].includes(installed)) throw Error('installed_source_outside_verified_window')
+            const resolution = await R.resolveCurrent(api, {sha:installed}, observed)
+            if (!resolution.ready || resolution.repository_sha !== installed || !/^[a-f0-9]{40}$/.test(resolution.application_sha)) throw Object.assign(Error('release_pending'),{code:'release_pending'})
             const latest = await R.readRecord(api)
-            if (latest.blob !== observed.blob || latest.record_digest !== observed.record_digest || await current() !== expected) throw Error('accepted_release_changed')
-            fs.appendFileSync(process.env.GITHUB_ENV, 'REPOSITORY_SHA='+expected+'\nAPPLICATION_SHA='+resolution.application_sha+'\n')
+            if (latest.blob !== observed.blob || latest.record_digest !== observed.record_digest) throw Error('accepted_release_changed')
+            fs.appendFileSync(process.env.GITHUB_ENV, 'REPOSITORY_SHA='+installed+'\nAPPLICATION_SHA='+resolution.application_sha+'\n')
           }
           async function admit() {
             const until = Date.now() + 85000
