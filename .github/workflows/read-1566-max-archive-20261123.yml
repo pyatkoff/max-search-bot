@@ -1,84 +1,76 @@
-name: "#1566 Read exact Sheraton MAX feed image"
+name: "#1566 Reconcile the complete MAX photo archive by format"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
-permissions: {}
+permissions:
+  actions: read
 jobs:
-  public:
-    if: '!github.event.deleted && github.run_attempt == 1 && github.repository == ''pyatkoff/max-search-bot'''
+  archive:
+    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.repository == 'pyatkoff/max-search-bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Read published MAX and the exact XML entries without visiting advertising URLs
+      - name: Verify all archived identifiers and list the unregistered photo posts
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -eu
+          gh api /repos/pyatkoff/max-search-bot/actions/runs/45630394590 > "$RUNNER_TEMP/run.json"
+          gh api /repos/pyatkoff/max-search-bot/actions/runs/45630394590/artifacts > "$RUNNER_TEMP/artifacts.json"
+          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15032515599/zip > "$RUNNER_TEMP/archive.zip"
           python3 - <<'PY'
-          from concurrent.futures import ThreadPoolExecutor
-          from datetime import datetime, timezone
-          from hashlib import sha256
-          from html.parser import HTMLParser
-          from urllib.parse import urlsplit
-          from urllib.request import Request, urlopen
-          from xml.etree import ElementTree
+          import base64
+          import hashlib
           import json
+          import os
+          import re
+          from pathlib import Path
+          from zipfile import ZipFile
 
-          source = "https://max.ru/channel_anytour/AaGeij7eOTo"
-          feed_base = "https://app.anytoour.ru/feed/"
-          offer_id = "max_435"
+          root = Path(os.environ["RUNNER_TEMP"])
+          run = json.loads((root / "run.json").read_text())
+          assert run["id"] == 45630394590
+          assert run["head_sha"] == "3a9195debcfbeb703a220895871f5a40a61d3010"
+          assert run["run_attempt"] == 1 and run["conclusion"] == "success"
+          assert run["path"] == ".github/workflows/read-1566-max-archive-20261123.yml"
+          artifacts = json.loads((root / "artifacts.json").read_text())["artifacts"]
+          item, = [artifact for artifact in artifacts if artifact["id"] == 15032515599]
+          assert not item["expired"] and item["name"] == "issue-1566-main-max-archive-inventory"
+          digest = "354407dec77c2ffc3b8ed739e5a3f3aac422a0120578c0501183bbe36ea8d795"
+          zip_path = root / "archive.zip"
+          assert hashlib.sha256(zip_path.read_bytes()).hexdigest() == digest
+          with ZipFile(zip_path) as archive:
+              assert archive.namelist() == ["registry.json"]
+              assert archive.getinfo("registry.json").file_size < 1_000_000
+              assert archive.testzip() is None
+              receipt = json.loads(archive.read("registry.json"))
+          assert receipt["ok"] and receipt["history_complete"]
+          assert str(receipt["native_run_id"]) == "45630394590"
+          rows = receipt["rows"]
+          assert len(rows) == len({row["mid"] for row in rows}) == receipt["messages"] == 351
+          from collections import Counter
+          import re
 
-          def read(url, limit):
-              request = Request(url, headers={"User-Agent": "AnyTour publication readback", "Accept": "*/*"})
-              with urlopen(request, timeout=20) as response:
-                  if urlsplit(response.url).hostname != urlsplit(url).hostname:
-                      raise ValueError("redirect_host_changed")
-                  payload = response.read(limit + 1)
-                  if len(payload) > limit:
-                      raise ValueError("response_too_large")
-                  return payload
-
-          class Metadata(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.tags = {}
-              def handle_starttag(self, tag, attrs):
-                  attrs = dict(attrs)
-                  if tag == "meta" and attrs.get("property", "").startswith("og:"):
-                      self.tags[attrs["property"]] = attrs.get("content", "")
-
-          def inspect_source():
-              parser = Metadata()
-              body = read(source, 2_000_000)
-              parser.feed(body.decode("utf-8", "replace"))
-              photo = parser.tags.get("og:image")
-              title = parser.tags.get("og:title", "")
-              match = "sheraton soma bay resort" in title.lower()
-              allowed = bool(photo and urlsplit(photo).scheme == "https" and urlsplit(photo).hostname in {"i.oneme.ru", "max.ru"})
-              return {"exact_title":match,"preview_image":photo if match and allowed else None,"source":source}
-
-          def inspect_feed(filename):
-              body = read(feed_base + filename, 5_000_000)
-              entries = [row for row in ElementTree.fromstring(body).findall("./shop/offers/offer") if row.get("id") == offer_id]
-              output = {"entry_count":len(entries)}
-              if len(entries) == 1:
-                  entry = entries[0]
-                  link = entry.findtext("url", "")
-                  picture = entry.findtext("picture", "")
-                  photo_parts = urlsplit(picture)
-                  output.update({"photo_url":picture if photo_parts.scheme == "https" and not photo_parts.username else None, "url_sha256":sha256(link.encode()).hexdigest(),"has_yclid":"{yclid}" in link,
-                                 "has_picture":bool(entry.findtext("picture")),"name":entry.findtext("name", ""),
-                                 "has_source_alias":"h1_a169ae69ae6d1c5d9d794f00882806ca" in link})
-              return output
-
-          tasks = {"max_xml":lambda:inspect_feed("hotel-posts-max.xml"),
-                   "all_xml":lambda:inspect_feed("hotel-posts-all.xml")}
-          result = {}
-          with ThreadPoolExecutor(max_workers=3) as pool:
-              pending = {name:pool.submit(task) for name, task in tasks.items()}
-              for name, future in pending.items():
-                  try:
-                      result[name] = future.result()
-                  except Exception as error:
-                      result[name] = {"error":type(error).__name__,"status":getattr(error, "code", None)}
-          print("MAX_CARD_SOURCES=" + json.dumps({"observed_utc":datetime.now(timezone.utc).isoformat(),
-                "offer_id":offer_id,"hotel_id":435,"reads":result,"provider_writes":0}, sort_keys=True))
+          fields = ("mid", "url", "published_ms", "registered", "previously_screened", "media", "keyboard_present", "linked_message", "status", "fingerprint")
+          inventory = Counter()
+          for row in rows:
+              mid = row["mid"]
+              assert re.fullmatch(r"mid\.ffffc1752b045fed[0-9a-f]{16}", mid)
+              slug = base64.urlsafe_b64encode(bytes.fromhex(mid[-16:])).decode().rstrip("=")
+              assert row["url"] == "https://max.ru/anytour/" + slug
+              photos = row.get("media") or []
+              fmt = "one_photo" if photos == ["image"] else ("album" if photos and all(part == "image" for part in photos) else "other")
+              inventory[(fmt, row["registered"], row["status"])] += 1
+              if fmt != "other" and not row["registered"]:
+                  entry = {key: row[key] for key in fields if key in row}
+                  entry["format"] = fmt
+                  print("MAX_OLD_PHOTO_ROW=" + json.dumps(entry, sort_keys=True))
+          print("MAX_FULL_PHOTO_INVENTORY=" + json.dumps({
+              "original_run": run["id"], "artifact_id": item["id"], "archive_sha256": digest,
+              "archive_read_utc": receipt["read_utc"], "total":len(rows),
+              "inventory":[{"format":fmt,"registered_then":registered,"status":status,"count":n}
+                           for (fmt, registered, status), n in sorted(inventory.items())],
+              "current_read":False,"write_admission":False,"provider_writes":0,
+          }, sort_keys=True))
           PY
