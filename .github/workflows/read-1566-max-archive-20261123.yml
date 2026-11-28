@@ -1,4 +1,4 @@
-name: "#1566 Match the priority 500 hotels with the full MAX channel history"
+name: "#1566 Classify the full MAX archive including native video capability"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -19,7 +19,7 @@ jobs:
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
       github.event.created == false &&
-      github.event.before == 'dd7ada1fc4ac810597a42b6a34c2533f480f02e2' &&
+      github.event.before == 'c595850c446a0da015a9e4627350d054215604b3' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -130,12 +130,30 @@ jobs:
                       if (str_contains($whole, $needle)) $captionMatches[$id] = (int)$id;
                   }
               }
+              $flags = [];
+              $checks = [
+                  'tourist_review' => '/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|туристов|гостей)|наши туристы.{0,75}(?:отдохнул|рассказал|поделил)|впечатления наших туристов)/iu',
+                  'manager_video' => '/(?:наш[аи] менеджер|менеджер.{0,35}(?:видео|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок)/iu',
+                  'editorial' => '/(?:поздравляем|с праздником|с наступающим|чек-лист|шпаргалк|путеводитель|гороскоп|наша команда|день туризма|полезн(?:ый|ая) (?:совет|пост|подборка)|гид по фруктам)/iu',
+                  'commercial' => '/(?:туры? в |вылет(?:ом)? из|цена на тур|предложение на отдых|подобр[а-я]+ тур|рассчитать тур|брониров|коммерческ)/iu',
+                  'hotel_heading' => '/(?:отель|hotel|resort|residence|villa|banyan|rixos|pickalbatros)/iu',
+              ];
+              foreach ($checks as $flag=>$pattern) if (preg_match($pattern, $raw) === 1) $flags[] = $flag;
+              $cleanLines = array_map(static function (string $line): string {
+                  $line = preg_replace('~(?:https?://|(?:t\.me|max\.ru)/)\S+~iu', '', $line) ?? '';
+                  $line = preg_replace('/(?:\+?\d[ \-()]*){10,}/u', '', $line) ?? '';
+                  return trim($line);
+              }, array_slice($lines, 0, 7));
               return ['caption_present' => trim($raw) !== '', 'heading_hotel_ids' => array_values($headingMatches),
-                      'caption_hotel_ids' => array_values($captionMatches)];
+                      'caption_hotel_ids' => array_values($captionMatches), 'content_flags' => $flags,
+                      'caption_preview' => mb_substr(trim(implode(' ', $cleanLines)), 0, 335, 'UTF-8')];
           }'''
           original = original.replace(marker, "const MAX_PRIORITY_HOTELS_JSON = '" + names + "';\n\n" + definitions + "\n\n" + marker)
           merge = "    $row += maxPriorityScan($message);\n    $row['registry_hotel_id'] = isset($registered[$mid]) ? $registered[$mid] : null;"
           original = original.replace(text_marker, merge + '\n' + text_marker)
+          capability_marker = "    $media = array_column($snapshot['attachments'], 'type');"
+          assert original.count(capability_marker) == 1
+          original = original.replace(capability_marker, "    $row['native_capability'] = $snapshot['metadata']['capability'] ?? null;\n    $row['native_capability_reason'] = $snapshot['metadata']['capability_reason'] ?? '';\n" + capability_marker)
           registry_query = "$statement = $pdo->prepare('SELECT external_message_id FROM post_publications WHERE post_channel_id = ?');"
           query_with_hotel = "$statement = $pdo->prepare(\"SELECT p.external_message_id, CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')) ELSE NULL END AS hotel_catalog_id FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id = ?\");"
           assert original.count(registry_query) == 1
@@ -263,7 +281,7 @@ jobs:
               assert re.fullmatch(r'mid\.ffffc1752b045fed[0-9a-f]{16}', row['mid']) and re.fullmatch(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', row['url'])
               row.pop('text', None)
               assert isinstance(row['heading_hotel_ids'], list) and isinstance(row['caption_hotel_ids'], list)
-          d.update(operation='priority_500_max_archive_matches', priority_count=500, production_writes=0, provider_writes=0,
+          d.update(operation='classified_max_archive', priority_count=500, production_writes=0, provider_writes=0,
                    original_receipt_sha256=hashlib.sha256(original).hexdigest())
           pathlib.Path('pub/registry.json').write_text(json.dumps(d,ensure_ascii=False,indent=2)+'\n')
           print(json.dumps({k:d[k] for k in ('operation','native_run_id','read_utc','pages','messages','categories','application_sha','repository_sha','original_receipt_sha256')}, sort_keys=True))
@@ -272,7 +290,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: anytour-max-priority-500-native-matches
+          name: anytour-max-full-archive-classified
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
