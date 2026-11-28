@@ -16,7 +16,7 @@ jobs:
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '9ce7807de297f4b9c43307a9d2197aae35dcf611' && github.run_attempt == 1
+      github.event.before == '8ac0cfd4d0a9542be574c44ede83609ffe643c00' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
-          test "$(git rev-parse HEAD^)" = '9ce7807de297f4b9c43307a9d2197aae35dcf611'
+          test "$(git rev-parse HEAD^)" = '8ac0cfd4d0a9542be574c44ede83609ffe643c00'
           test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
       - name: Check out main for the existing release verifier
