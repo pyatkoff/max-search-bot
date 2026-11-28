@@ -19,7 +19,7 @@ jobs:
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
       github.event.created == false &&
-      github.event.before == 'f30e73158bf065d6abb7a4726d181bfaa0179586' &&
+      github.event.before == 'dd7ada1fc4ac810597a42b6a34c2533f480f02e2' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -63,7 +63,7 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_ENV, 'REPOSITORY_SHA='+installed+'\nAPPLICATION_SHA='+resolution.application_sha+'\n')
           }
           async function admit() {
-            const until = Date.now() + 85000
+            const until = Date.now() + 145000
             for (;;) {
               try { return await check() }
               catch (e) {
