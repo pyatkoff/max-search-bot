@@ -1,4 +1,4 @@
-name: "#1566 Read six existing Telegram hotel destinations"
+name: "#1566 Read original Telegram edit observations for six hotel destinations"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
@@ -16,7 +16,7 @@ jobs:
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '28daa0e7ec68f79a6d868c03fab233ae2ea52f3b' && github.run_attempt == 1
+      github.event.before == '64363b2c7b33a7f0166bde415f20b4166b0ce1e5' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
-          test "$(git rev-parse HEAD^)" = '28daa0e7ec68f79a6d868c03fab233ae2ea52f3b'
+          test "$(git rev-parse HEAD^)" = '64363b2c7b33a7f0166bde415f20b4166b0ce1e5'
           test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
       - name: Check out main for the existing release verifier
@@ -223,6 +223,30 @@ jobs:
                               'post_url' => $binding['snapshot']['post_url'] ?? null] : null,
                           'target_button_matches_archive' => isset($targetPost['button_url'])
                               && hash_equals($buttonHash, hash('sha256', $targetPost['button_url']))];
+                      $history = $pdo->prepare('SELECT id,state,snapshot_json FROM post_versions WHERE publication_id=? ORDER BY version_number DESC LIMIT 20');
+                      $observations = $pdo->prepare('SELECT COUNT(*) FROM post_observations WHERE publication_id=? AND version_id=? AND source_event_key=?');
+                      $entry['matching_authenticated_edit_candidates'] = [];
+                      if (isset($targetPost['publication_id'])) {
+                          $history->execute([(int)$targetPost['publication_id']]);
+                          foreach ($history->fetchAll(PDO::FETCH_ASSOC) as $versionRow) {
+                              $snapshot = json_decode((string)$versionRow['snapshot_json'], true, 48, JSON_THROW_ON_ERROR);
+                              $metadata = $snapshot['metadata'] ?? [];
+                              $raw = $snapshot['raw_body'] ?? [];
+                              $button = $raw['reply_markup']['inline_keyboard'][0][0] ?? [];
+                              $url = $button['url'] ?? '';
+                              if (!is_string($url) || !hash_equals($buttonHash, hash('sha256',$url)) ||
+                                  (string)($raw['message_id'] ?? '') !== $to ||
+                                  (string)($raw['chat']['id'] ?? '') !== '-1001845835645' ||
+                                  !is_int($raw['edit_date'] ?? null)) continue;
+                              $event = $metadata['source_event_id'] ?? '';
+                              if (!is_string($event) || $event === '') continue;
+                              $observations->execute([(int)$targetPost['publication_id'],(int)$versionRow['id'],hash('sha256',$event)]);
+                              $entry['matching_authenticated_edit_candidates'][] = ['version_id'=>(int)$versionRow['id'],
+                                  'version_state'=>$versionRow['state'],'edit_timestamp'=>$raw['edit_date'],
+                                  'observation_kind'=>$metadata['observation_kind'] ?? null,
+                                  'source_event_recorded'=>(int)$observations->fetchColumn() === 1];
+                          }
+                      }
                   } catch (Throwable $error) {
                       $entry['reason'] = reasonRead($error);
                   }
