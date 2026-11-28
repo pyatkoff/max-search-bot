@@ -223,6 +223,15 @@ function anytourTelegramFeedDestinationPosts(array $source): array
         'tg_1074' => ['https://t.me/any_toour/189', 'https://t.me/anytour/232'],
         'tg_1439' => ['https://t.me/any_toour/300', 'https://t.me/anytour/954'],
         'tg_28581' => ['https://t.me/any_toour/326', 'https://t.me/anytour/270'],
+        'tg_218' => ['https://t.me/any_toour/673', 'https://t.me/anytour/579'],
+        'tg_325' => ['https://t.me/any_toour/599', 'https://t.me/anytour/208'],
+        'tg_418' => ['https://t.me/any_toour/566', 'https://t.me/anytour/300'],
+        'tg_352' => ['https://t.me/any_toour/346', 'https://t.me/anytour/540'],
+        'tg_12112' => ['https://t.me/any_toour/43', 'https://t.me/anytour/1046'],
+        'tg_70030' => ['https://t.me/any_toour/517', 'https://t.me/anytour/982'],
+        'tg_1273' => ['https://t.me/any_toour/355', 'https://t.me/anytour/1098'],
+        'tg_73055' => ['https://t.me/any_toour/510', 'https://t.me/anytour/927'],
+        'tg_91404' => ['https://t.me/any_toour/476', 'https://t.me/anytour/913'],
     ];
     $landing = $source;
     foreach ($source as $id => $url) {
