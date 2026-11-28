@@ -1,4 +1,4 @@
-name: "#1566 Read Fujairah Rotana from an exact data request"
+name: "#1566 Read native markup of the three old Fujairah prices"
 
 on:
   push:
@@ -135,6 +135,36 @@ jobs:
                       } catch (Throwable $e) {
                           $out['row_errors'][$row['hotel_id']]=preg_match('/\A[a-z_]{3,85}\z/D',$e->getMessage())?$e->getMessage():'read_unavailable';
                       }
+                  }
+                  $review = maxEditRead('mid.ffffc1752b045fed019f272e99a915c3', MAIN_MAX);
+                  $snapshot = $review['snapshot'];
+                  maxEditNeed(hash_equals('384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e',
+                      ChannelPostIncomingAdapter::contentFingerprint($snapshot)), 'target_snapshot_changed');
+                  $out['target_link_inventory']=[];
+                  foreach ($snapshot['markup'] as $mark) {
+                      $url=$mark['url']??null;
+                      if (!is_string($url)||$url==='') continue;
+                      $loc=parse_url($url);
+                      if (!is_array($loc)) continue;
+                      $offset=$mark['from']??$mark['offset']??null;
+                      $len=$mark['length']??null;
+                      $short=[];
+                      if (is_int($offset)&&is_int($len)&&$offset>=0&&$len>0&&$len<=48) {
+                          $short[]=mb_substr($snapshot['text'],$offset,$len);
+                          if (function_exists('mb_convert_encoding')) {
+                              $utf16=mb_convert_encoding($snapshot['text'],'UTF-16LE','UTF-8');
+                              $short[]=mb_convert_encoding(substr($utf16,$offset*2,$len*2),'UTF-8','UTF-16LE');
+                          }
+                      }
+                      $prices=[];
+                      foreach ($short as $label) {
+                          if (preg_match('/\d{3}[\s\x{00A0}\x{202F}]*\d{3}/u',$label,$m)) {
+                              $prices[]=preg_replace('/[^0-9]/','',$m[0]);
+                          }
+                      }
+                      $out['target_link_inventory'][]=['host'=>strtolower($loc['host']??''),'url_sha256'=>hash('sha256',$url),
+                          'path_sha256'=>hash('sha256',$loc['path']??''),'query_present'=>!empty($loc['query']),
+                          'price_labels'=>array_values(array_unique($prices)),'from'=>$offset,'length'=>$len];
                   }
                   $out['ok']=true;
               } finally { $db->rollBack(); }
