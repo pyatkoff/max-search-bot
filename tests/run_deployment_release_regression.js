@@ -276,6 +276,10 @@ async function gitBridge(){
       branch:'ops/anytour-hotel-source-bindings-read-20261128',
       operation:'telegram_hotel_source_binding_v1',
     });
+    await hotelRegistryReadConsumer(f, a, a, {
+      branch:'ops/anytour-hotel-source-bindings-diagnostic-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
     await max2HoldPairReadConsumer(f, a, a);
     await hotelFourTransferConsumer(f, a, a);
     await hotelPublisherKeyboardConsumer(f, a, a);
@@ -338,6 +342,10 @@ async function gitBridge(){
     await hotelRegistryReadConsumer(f, r, a);
     await hotelRegistryReadConsumer(f, r, a, {
       branch:'ops/anytour-hotel-source-bindings-read-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
+    await hotelRegistryReadConsumer(f, r, a, {
+      branch:'ops/anytour-hotel-source-bindings-diagnostic-20261128',
       operation:'telegram_hotel_source_binding_v1',
     });
     await max2HoldPairReadConsumer(f, r, a);
@@ -510,10 +518,12 @@ function hotelRegistryReadWorkflow(){
     &&workflow.includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"')
     &&!workflow.includes('continue-on-error:'),true,'canonical admission and exact checkout precede every SSH credential');
   equal(workflow.includes('ops/anytour-hotel-source-bindings-read-20261128')
+    &&workflow.includes('ops/anytour-hotel-source-bindings-diagnostic-20261128')
     &&workflow.includes('--check-telegram-source-bindings')
     &&workflow.includes('03a4db29b000b314f7af2dc32df99b96fce30590bfc09f674532267ba18be7c6')
     &&workflow.includes("if: steps.release.outputs.read_operation == 'telegram_hotel_source_binding_v1'")
     &&!workflow.includes('ops/anytour-hotel-source-bindings-read-20261128:hotel_four_registry')
+    &&!workflow.includes('ops/anytour-hotel-source-bindings-diagnostic-20261128:hotel_four_registry')
     &&!workflow.includes('--apply-telegram-source-bindings'),true,
     'the new exact branch can invoke only the installed read-only source-binding command');
   const sourceRead=/      - name: Read four exact source bindings without editing\n([\s\S]*?)\n      - name: Save the bounded native observation/.exec(workflow);

@@ -831,6 +831,27 @@ postCheck('source binding refuses a changed public preimage or unrelated MID',
         array_replace($publicBindingRow, ['source_message_id'=>'24']), fn()=>throw new RuntimeException('unexpected_public_binding_request')),
         'hotel_source_binding_public_scope_invalid'));
 
+$bindingDiagnostic = static function (string $stage, ?string $mid, Throwable $error): array {
+    try {
+        \AnyTour\ExistingPostBatch\sourceBindingDiagnosticStage($stage, $mid, static fn()=>throw $error);
+    } catch (Throwable $caught) {
+        return \AnyTour\ExistingPostBatch\sourceBindingDiagnosticFailure($caught);
+    }
+    throw new RuntimeException('source_binding_diagnostic_fixture_did_not_fail');
+};
+postCheck('source binding diagnostic preserves only an approved public phase, MID and reason',
+    $bindingDiagnostic('public', '21', new RuntimeException('hotel_source_binding_public_preimage_changed'))
+        === ['stage'=>'public','reason'=>'hotel_source_binding_public_preimage_changed','source_message_id'=>'21']);
+$privateDiagnostic = $bindingDiagnostic('bootstrap', null,
+    new Error('Class Secret\\ProjectConfig token=private SQL=SELECT url=https://internal.invalid stack trace'));
+postCheck('source binding diagnostic replaces private exception content with a fixed reason',
+    $privateDiagnostic === ['stage'=>'bootstrap','reason'=>'transfer_verification_failed']);
+postCheck('source binding diagnostic JSON excludes exception text, SQL, URL, token and stack',
+    preg_match('/Secret|ProjectConfig|SELECT|https:|token|stack/i', json_encode($privateDiagnostic, JSON_THROW_ON_ERROR)) === 0);
+postCheck('source binding diagnostic rejects a MID outside the four-row packet',
+    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\sourceBindingDiagnosticStage('public', '24', static fn()=>true),
+        'hotel_source_binding_diagnostic_scope_invalid'));
+
 /** Real receive/registry/worker flow; the only provider is this in-memory fixture. */
 function historicalPublisherKeyboardFixture(array $changes = []): array
 {
