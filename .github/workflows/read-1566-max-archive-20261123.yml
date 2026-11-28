@@ -1,4 +1,4 @@
-name: "#1566 Verify exact Sheraton MAX card sources"
+name: "#1566 Read exact Sheraton MAX feed image"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
@@ -62,13 +62,14 @@ jobs:
               if len(entries) == 1:
                   entry = entries[0]
                   link = entry.findtext("url", "")
-                  output.update({"url_sha256":sha256(link.encode()).hexdigest(),"has_yclid":"{yclid}" in link,
+                  picture = entry.findtext("picture", "")
+                  photo_parts = urlsplit(picture)
+                  output.update({"photo_url":picture if photo_parts.scheme == "https" and not photo_parts.username else None, "url_sha256":sha256(link.encode()).hexdigest(),"has_yclid":"{yclid}" in link,
                                  "has_picture":bool(entry.findtext("picture")),"name":entry.findtext("name", ""),
                                  "has_source_alias":"h1_a169ae69ae6d1c5d9d794f00882806ca" in link})
               return output
 
-          tasks = {"source":inspect_source,
-                   "max_xml":lambda:inspect_feed("hotel-posts-max.xml"),
+          tasks = {"max_xml":lambda:inspect_feed("hotel-posts-max.xml"),
                    "all_xml":lambda:inspect_feed("hotel-posts-all.xml")}
           result = {}
           with ThreadPoolExecutor(max_workers=3) as pool:
