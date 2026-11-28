@@ -850,12 +850,10 @@ $mainObservationReadback = \AnyTour\ExistingPostBatch\checkTelegramSourceBinding
     }
 );
 $mainObservationExpected = array_column($mainObservationPlan, 'source_message_id');
-$mainObservationJournalCounts = array_count_values($mainObservationJournal);
 postCheck('main binding command orchestration checks all five public posts between two journal fences',
     count($mainObservationReadback) === 5
     && $mainObservationPublic === $mainObservationExpected
-    && array_keys($mainObservationJournalCounts) === $mainObservationExpected
-    && count(array_filter($mainObservationJournalCounts, static fn(int $count): bool => $count === 2)) === 5);
+    && $mainObservationJournal === array_merge($mainObservationExpected, $mainObservationExpected));
 $crossProfileRefused = false;
 try {
     \AnyTour\ExistingPostBatch\checkTelegramSourceBindingObservations(
