@@ -1,76 +1,81 @@
-name: "#1566 Reconcile the complete MAX photo archive by format"
+name: "#1566 Read unresolved old commercial MAX photo posts"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
-permissions:
-  actions: read
+permissions: {}
 jobs:
-  archive:
+  public:
     if: ${{ !github.event.deleted && github.run_attempt == 1 && github.repository == 'pyatkoff/max-search-bot' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: Verify all archived identifiers and list the unregistered photo posts
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Read exact old public posts without opening external links
         run: |
-          set -eu
-          gh api /repos/pyatkoff/max-search-bot/actions/runs/45630394590 > "$RUNNER_TEMP/run.json"
-          gh api /repos/pyatkoff/max-search-bot/actions/runs/45630394590/artifacts > "$RUNNER_TEMP/artifacts.json"
-          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15032515599/zip > "$RUNNER_TEMP/archive.zip"
           python3 - <<'PY'
-          import base64
-          import hashlib
+          from hashlib import sha256
+          from html.parser import HTMLParser
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+          from datetime import datetime, timezone
           import json
-          import os
-          import re
-          from pathlib import Path
-          from zipfile import ZipFile
-
-          root = Path(os.environ["RUNNER_TEMP"])
-          run = json.loads((root / "run.json").read_text())
-          assert run["id"] == 45630394590
-          assert run["head_sha"] == "3a9195debcfbeb703a220895871f5a40a61d3010"
-          assert run["run_attempt"] == 1 and run["conclusion"] == "success"
-          assert run["path"] == ".github/workflows/read-1566-max-archive-20261123.yml"
-          artifacts = json.loads((root / "artifacts.json").read_text())["artifacts"]
-          item, = [artifact for artifact in artifacts if artifact["id"] == 15032515599]
-          assert not item["expired"] and item["name"] == "issue-1566-main-max-archive-inventory"
-          digest = "354407dec77c2ffc3b8ed739e5a3f3aac422a0120578c0501183bbe36ea8d795"
-          zip_path = root / "archive.zip"
-          assert hashlib.sha256(zip_path.read_bytes()).hexdigest() == digest
-          with ZipFile(zip_path) as archive:
-              assert archive.namelist() == ["registry.json"]
-              assert archive.getinfo("registry.json").file_size < 1_000_000
-              assert archive.testzip() is None
-              receipt = json.loads(archive.read("registry.json"))
-          assert receipt["ok"] and receipt["history_complete"]
-          assert str(receipt["native_run_id"]) == "45630394590"
-          rows = receipt["rows"]
-          assert len(rows) == len({row["mid"] for row in rows}) == receipt["messages"] == 351
-          from collections import Counter
           import re
 
-          fields = ("mid", "url", "published_ms", "registered", "previously_screened", "media", "keyboard_present", "linked_message", "status", "fingerprint")
-          inventory = Counter()
-          for row in rows:
-              mid = row["mid"]
-              assert re.fullmatch(r"mid\.ffffc1752b045fed[0-9a-f]{16}", mid)
-              slug = base64.urlsafe_b64encode(bytes.fromhex(mid[-16:])).decode().rstrip("=")
-              assert row["url"] == "https://max.ru/anytour/" + slug
-              photos = row.get("media") or []
-              fmt = "one_photo" if photos == ["image"] else ("album" if photos and all(part == "image" for part in photos) else "other")
-              inventory[(fmt, row["registered"], row["status"])] += 1
-              if fmt != "other" and not row["registered"]:
-                  entry = {key: row[key] for key in fields if key in row}
-                  entry["format"] = fmt
-                  print("MAX_OLD_PHOTO_ROW=" + json.dumps(entry, sort_keys=True))
-          print("MAX_FULL_PHOTO_INVENTORY=" + json.dumps({
-              "original_run": run["id"], "artifact_id": item["id"], "archive_sha256": digest,
-              "archive_read_utc": receipt["read_utc"], "total":len(rows),
-              "inventory":[{"format":fmt,"registered_then":registered,"status":status,"count":n}
-                           for (fmt, registered, status), n in sorted(inventory.items())],
-              "current_read":False,"write_admission":False,"provider_writes":0,
-          }, sort_keys=True))
+          sources = json.loads('[{"url":"https://max.ru/anytour/AZnkPdKofYQ","mid":"mid.ffffc1752b045fed0199e43dd2a87d84","photo_count":1},{"url":"https://max.ru/anytour/AZunpJAQdFw","mid":"mid.ffffc1752b045fed019ba7a49010745c","photo_count":1},{"url":"https://max.ru/anytour/AZvvdczbYAo","mid":"mid.ffffc1752b045fed019bef75ccdb600a","photo_count":7},{"url":"https://max.ru/anytour/AZwymV1GDrA","mid":"mid.ffffc1752b045fed019c32995d460eb0","photo_count":9},{"url":"https://max.ru/anytour/AZ3ZIwgTd3g","mid":"mid.ffffc1752b045fed019dd92308137778","photo_count":1},{"url":"https://max.ru/anytour/AZ6rVgdvPUA","mid":"mid.ffffc1752b045fed019eab56076f3d40","photo_count":1},{"url":"https://max.ru/anytour/AZ8nLpmpFcM","mid":"mid.ffffc1752b045fed019f272e99a915c3","photo_count":1},{"url":"https://max.ru/anytour/AZ-3aMozWT8","mid":"mid.ffffc1752b045fed019fb768ca33593f","photo_count":8},{"url":"https://max.ru/anytour/AZ_RCJ53Xsw","mid":"mid.ffffc1752b045fed019fd1089e775ecc","photo_count":9},{"url":"https://max.ru/anytour/AZ_bV9KmN9s","mid":"mid.ffffc1752b045fed019fdb57d2a637db","photo_count":9}]')
+
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.meta = {}
+                  self.in_body = False
+                  self.skip = False
+                  self.pieces = []
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag == "meta":
+                      self.meta[attrs.get("property", attrs.get("name"))] = attrs.get("content", "")
+                  if tag == "body":
+                      self.in_body = True
+                  if tag in {"script", "style", "svg"}:
+                      self.skip = True
+              def handle_endtag(self, tag):
+                  if tag in {"script", "style", "svg"}:
+                      self.skip = False
+              def handle_data(self, data):
+                  if self.in_body and not self.skip and data.strip():
+                      self.pieces.append(data.strip())
+
+          def compact(text, maximum):
+              text = re.sub(r'https?://\S+', '[ссылка]', text)
+              return ' '.join(text.split())[:maximum]
+
+          for row in sources:
+              result = dict(row)
+              try:
+                  request = Request(row["url"], headers={"User-Agent":"Mozilla/5.0","Accept":"text/html"})
+                  with urlopen(request, timeout=10) as response:
+                      body = response.read(1_000_001)
+                      result["status"] = response.status
+                      result["exact_url"] = response.url == row["url"]
+                  if len(body) <= 1_000_000 and result["exact_url"]:
+                      parser = Page()
+                      parser.feed(body.decode("utf-8", "replace"))
+                      result.update({
+                          "title":compact(parser.meta.get("og:title",""),240),
+                          "description":compact(parser.meta.get("og:description",""),400),
+                          "body_excerpt":compact(" ".join(parser.pieces),820),
+                          "public_photo":bool(parser.meta.get("og:image")),
+                          "html_sha256":sha256(body).hexdigest(),
+                      })
+              except HTTPError as error:
+                  result.update({"status":error.code,"retry_after":error.headers.get("Retry-After")})
+                  print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
+                  if result["retry_after"] or error.code == 429:
+                      break
+                  continue
+              except (URLError, TimeoutError):
+                  result["error"] = "read_unavailable"
+              print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
+          print("MAX_OLD_PUBLIC_RECEIPT=" + json.dumps({"requested":len(sources),"source_run":46183744826,
+                "observed_at":datetime.now(timezone.utc).isoformat(),"writes":0,"ad_clicks":0}))
           PY
