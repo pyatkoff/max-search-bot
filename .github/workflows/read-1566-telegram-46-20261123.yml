@@ -1,76 +1,33 @@
-name: "#1566 Read four public Telegram target posts before the route release"
+name: "#1566 Read release admission for the four Telegram routes"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
     paths: ['.github/workflows/read-1566-telegram-46-20261123.yml']
 permissions:
   contents: read
+  pull-requests: read
+  issues: read
+  actions: read
 jobs:
-  public-targets:
+  release-read:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.repository.id == 1342493152 &&
-      github.actor == 'pyatkoff' &&
-      github.event.sender.id == 226193297 &&
+      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
-      github.event.before == '3922565619c196ff1b481cb51f35e3572597d34f' && github.run_attempt == 1
+      github.event.before == '4e036f4ff5bb9068a92fbaeeb6eb757e4b049720' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 2
+          ref: 'cb12c21d70215bb45f1f2cf8718d5884bd892b8c'
           persist-credentials: false
-      - name: Read exact Telegram archive entries and confirm their buttons
+      - name: Read ordinary release admission for the exact ROUTE candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '3922565619c196ff1b481cb51f35e3572597d34f'
-          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
-          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
-          mkdir -p pub
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('tools/direct_demand/operations/read-1566-telegram-46-20261123.php')
-          script=p.read_text()
-          assert script.count("$out=['schema'=>1")==1
-          script=script[:script.index("$out=['schema'=>1")]
-          Path('public-read.php').write_text(script+'''
-          $items = json_decode('[[240,"501","f9fbba4347d36eb58177c0172ccf2280e1664fb83b40dd10a451c57993875d24"],[1074,"232","f6f97fe0dbeb867bc61ddd7fc9e382cb29fb11628cffe1c253a04f95622c320f"],[1439,"954","d8c86ece2cad834548556dd388036e4a039dcb101bb57b00ff0b2c4958d824f7"],[28581,"270","80b1f7876df1e03936edeff0b8af96e38a90b53c5cb7260d7b6103af288f4ddf"]]', true, 8, JSON_THROW_ON_ERROR);
-          $rates = [];
-          $rows = [];
-          foreach ($items as [$id, $mid, $buttonHash]) {
-              $row = ['offer_id'=>'tg_'.$id,'post_url'=>'https://t.me/anytour/'.$mid,'verified'=>false];
-              try {
-                  $raw = captionPublicBytes('https://t.me/s/anytour?before='.((int)$mid+1), $rates);
-                  $row['http'] = $raw['http'] ?? null;
-                  if (!$raw['ok']) {
-                      $row['reason'] = $raw['reason'] ?? 'public_read_unavailable';
-                  } else {
-                      $view = parsePublicRead($raw['body'], 'anytour', $mid);
-                      $row['caption_sha256'] = $view['caption_sha256'];
-                      $row['caption_first_line'] = explode("\\n", $view['caption'])[0];
-                      $row['published_unixtime'] = $view['published_unixtime'];
-                      $row['photo_marker_sha256'] = $view['photo_marker_sha256'];
-                      $row['inline_button_sha256'] = count($view['buttons'])===1 ? $view['buttons'][0]['url_sha256'] : null;
-                      $row['verified'] = $view['url'] === $row['post_url'] && $view['single_photo']
-                          && $row['inline_button_sha256'] === $buttonHash;
-                  }
-              } catch (Throwable $error) {
-                  $row['reason'] = reasonRead($error);
-              }
-              $rows[] = $row;
-          }
-          echo jsonRead(['operation'=>'telegram_four_public_read','provider_writes'=>0,'rows'=>$rows]), PHP_EOL;
-          ''')
-          PY
-          php -l public-read.php
-          php public-read.php > pub/targets.json
-          cat pub/targets.json
-      - name: Preserve the exact public observations
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1566-telegram-four-public-proof
-          path: pub/targets.json
-          retention-days: 7
+          test "$(git rev-parse HEAD)" = 'cb12c21d70215bb45f1f2cf8718d5884bd892b8c'
+          node tools/release_priority.js --admit 1787 'a61048b07d2b521f5fc1b48bd2bb328cf8e646a6' 'cb12c21d70215bb45f1f2cf8718d5884bd892b8c'
