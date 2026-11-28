@@ -50,8 +50,11 @@ function maxEditPlan(string $path, string $expected, ?array $approval = null): a
     $required = ['kind', 'hotel', 'hotel_name', 'target_mid', 'target_ms', 'target_url', 'target_fingerprint',
         'source_publication', 'source_version', 'source_content_hash', 'source_mid', 'source_url', 'caption'];
     maxEditNeed(is_array($plan) && array_diff($required, array_keys($plan)) === []
-        && array_diff(array_keys($plan), [...$required, 'source_aliases', 'target_photo_count']) === [], 'reviewed_plan_scope_changed');
-    maxEditNeed($plan['kind'] === 'expired_reviewed_photo_promotion' && ($approval !== null || in_array($plan['hotel'], MAX_FIRST_GROUP, true))
+        && array_diff(array_keys($plan), [...$required, 'source_aliases', 'target_photo_count',
+            'target_photo_order_sha256', 'target_caption_sha256', 'target_markup_sha256']) === [], 'reviewed_plan_scope_changed');
+    $preserveAlbum = $plan['kind'] === 'same_hotel_album_button';
+    maxEditNeed(($plan['kind'] === 'expired_reviewed_photo_promotion' || ($preserveAlbum && $approval !== null))
+        && ($approval !== null || in_array($plan['hotel'], MAX_FIRST_GROUP, true))
         && !in_array($plan['hotel'], [174, 415], true)
         && is_int($plan['target_ms']) && $plan['target_ms'] > 0
         && is_int($plan['source_publication']) && $plan['source_publication'] > 0
@@ -71,10 +74,18 @@ function maxEditPlan(string $path, string $expected, ?array $approval = null): a
             'unapproved_target_album');
     }
     $caption = $plan['caption'];
-    maxEditNeed(is_string($caption) && trim($caption) === $caption && mb_strlen($caption) >= 60
-        && mb_strlen($caption) <= 1300 && !preg_match('/(?:https?:\/\/|₽|\$|€|\b(?:RUB|USD|EUR)\b|\bруб(?:\.|лей|ля)?\b)/iu', $caption)
-        && str_contains(mb_strtolower(explode("\n", $caption, 2)[0]), mb_strtolower($plan['hotel_name'])),
-        'reviewed_caption_invalid');
+    if ($preserveAlbum) {
+        maxEditNeed(isset($plan['target_photo_count']) && $caption === '', 'unapproved_target_album');
+        foreach (['target_photo_order_sha256', 'target_caption_sha256', 'target_markup_sha256'] as $field) {
+            maxEditNeed(is_string($plan[$field] ?? null)
+                && preg_match('/\A[a-f0-9]{64}\z/D', $plan[$field]) === 1, 'invalid_original_album_fingerprint');
+        }
+    } else {
+        maxEditNeed(is_string($caption) && trim($caption) === $caption && mb_strlen($caption) >= 60
+            && mb_strlen($caption) <= 1300 && !preg_match('/(?:https?:\/\/|₽|\$|€|\b(?:RUB|USD|EUR)\b|\bруб(?:\.|лей|ля)?\b)/iu', $caption)
+            && str_contains(mb_strtolower(explode("\n", $caption, 2)[0]), mb_strtolower($plan['hotel_name'])),
+            'reviewed_caption_invalid');
+    }
     $aliases = $plan['source_aliases'] ?? [$plan['hotel_name']];
     maxEditNeed(is_array($aliases) && array_is_list($aliases) && count($aliases) >= 1
         && count($aliases) <= 6, 'reviewed_hotel_aliases_invalid');
@@ -137,6 +148,12 @@ function maxEditTarget(PDO $pdo, array $plan): array
         && maxEditExistingPublication($pdo, $plan['target_mid']) === null, 'old_promotion_changed_or_already_bound');
     $photos = maxEditPhotos($snapshot);
     maxEditNeed(count($photos) === ($plan['target_photo_count'] ?? 1), 'reviewed_target_photo_count_changed');
+    if (($plan['kind'] ?? '') === 'same_hotel_album_button') {
+        maxEditNeed(hash_equals($plan['target_photo_order_sha256'], hash('sha256', maxEditJson($photos))),
+            'target_album_order_changed');
+        maxEditValidatePost($target, ['target_ms'=>$plan['target_ms'], 'target_url'=>$plan['target_url'],
+            'target_photo_ids'=>$photos], $plan);
+    }
     return $photos;
 }
 
@@ -178,7 +195,9 @@ function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $
         'source_publication' => $plan['source_publication'], 'source_version' => (int)$sourceRow['version_id'],
         'source_content_hash' => $sourceRow['content_hash'],
         'source_mid' => $plan['source_mid'], 'source_url' => $plan['source_url'], 'source_photo_id' => $sourceIds[0],
-        'target_config' => (int)$channel['config_version'], 'caption_sha256' => hash('sha256', $plan['caption']),
+        'target_config' => (int)$channel['config_version'],
+        'caption_sha256' => $plan['kind'] === 'same_hotel_album_button'
+            ? $plan['target_caption_sha256'] : hash('sha256', $plan['caption']),
     ];
     return [$proof, $channel, $sourceToken];
 }
@@ -191,10 +210,16 @@ function maxEditReceipt($file, array $data): void
 
 function maxEditValidatePost(array $read, array $proof, array $plan): void
 {
+    $snapshot = $read['snapshot'];
+    $preserveAlbum = ($plan['kind'] ?? '') === 'same_hotel_album_button';
+    $contentMatches = $preserveAlbum
+        ? hash_equals($plan['target_caption_sha256'], hash('sha256', (string)$snapshot['text']))
+            && hash_equals($plan['target_markup_sha256'], hash('sha256', maxEditJson($snapshot['markup'] ?? [])))
+            && maxEditPhotos($snapshot) === $proof['target_photo_ids']
+        : $snapshot['text'] === $plan['caption'] && maxEditPhotos($snapshot) === [$proof['source_photo_id']];
     maxEditNeed((string)($read['message']['timestamp'] ?? '') === (string)$proof['target_ms']
-        && empty($read['message']['link']) && $read['snapshot']['post_url'] === $proof['target_url']
-        && $read['snapshot']['text'] === $plan['caption']
-        && maxEditPhotos($read['snapshot']) === [$proof['source_photo_id']], 'updated_text_photo_or_history_unconfirmed');
+        && empty($read['message']['link']) && $snapshot['post_url'] === $proof['target_url']
+        && $contentMatches, 'updated_text_photo_or_history_unconfirmed');
 }
 
 /** Reconcile an ambiguous body response by reading the same old MID once. */
@@ -331,22 +356,31 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         maxEditReceipt($file, ['state' => 'first_edit_started', 'checkpoint_sha256' => $sealed,
             'plan_sha256' => $planSha] + $proof);
         $started = true;
-        $changed = maxEditBodyOnce($file, $plan, $proof, static function() use ($plan,$imageToken): array {
-            $put = MaxTransport::request('https://platform-api2.max.ru', MAX_SEARCH_TOKEN, 'PUT', '/messages',
-                ['message_id' => $plan['target_mid']],
-                ['text' => htmlspecialchars($plan['caption'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 'format' => 'html',
-                    'attachments' => [['type' => 'image', 'payload' => ['token' => $imageToken]]]], null);
-            return ['success'=>is_array($put) && ($put['success'] ?? false) === true, 'http'=>(int)(MaxTransport::lastError()['http_code'] ?? 0)];
-        }, 'maxEditRead');
-        unset($imageToken);
-        maxEditReceipt($file, ['state' => 'same_message_text_and_hotel_photo_verified']);
+        $preserveAlbum = $plan['kind'] === 'same_hotel_album_button';
+        if ($preserveAlbum) {
+            $changed = maxEditRead($plan['target_mid'], MAIN_MAX);
+            maxEditValidatePost($changed, $proof, $plan);
+            maxEditNeed(empty($changed['snapshot']['keyboard']), 'target_keyboard_changed');
+            maxEditReceipt($file, ['state' => 'original_album_verified', 'media_writes'=>0]);
+        } else {
+            $changed = maxEditBodyOnce($file, $plan, $proof, static function() use ($plan,$imageToken): array {
+                $put = MaxTransport::request('https://platform-api2.max.ru', MAX_SEARCH_TOKEN, 'PUT', '/messages',
+                    ['message_id' => $plan['target_mid']],
+                    ['text' => htmlspecialchars($plan['caption'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), 'format' => 'html',
+                        'attachments' => [['type' => 'image', 'payload' => ['token' => $imageToken]]]], null);
+                return ['success'=>is_array($put) && ($put['success'] ?? false) === true, 'http'=>(int)(MaxTransport::lastError()['http_code'] ?? 0)];
+            }, 'maxEditRead');
+            unset($imageToken);
+            maxEditReceipt($file, ['state' => 'same_message_text_and_hotel_photo_verified']);
+        }
         $nowChannel = $registry->channel(MAX_PROJECT, 'max', MAX_BOT, MAIN_MAX);
         maxEditNeed(is_array($nowChannel) && (int)$nowChannel['config_version'] === $proof['target_config'],
             'channel_changed_after_edit');
         $snapshot = $changed['snapshot'];
         $snapshot['metadata']['hotel_catalog_id'] = $plan['hotel'];
         $snapshot['metadata']['logical_id'] = 'commercial-main-hotel-' . $plan['hotel'] . '-v1';
-        $snapshot['metadata']['observation_kind'] = 'authorized_admin_content_edit';
+        $snapshot['metadata']['observation_kind'] = $preserveAlbum
+            ? 'authorized_admin_album_button' : 'authorized_admin_content_edit';
         $snapshot['metadata']['source_event_id'] = $lock . ':native-edit';
         $snapshot['metadata']['source_revision_ms'] = (string)(int)floor(microtime(true) * 1000);
         $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot, '', $channel['bot_url']);
@@ -388,6 +422,8 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $receipt = ['state' => 'existing_max_message_updated_and_verified', 'publication_id' => $id, 'version_id' => $version,
             'body_photo_button_verified' => true, 'button_url_sha256'=>hash('sha256',$button),
             'button_label_sha256'=>hash('sha256',$channel['button_text']), 'source_photo_sha256'=>hash('sha256',$proof['source_photo_id']), 'new_posts' => 0, 'ad_writes' => 0] + $proof;
+        if ($preserveAlbum) $receipt += ['album_preserved'=>true, 'media_writes'=>0,
+            'photo_count'=>count($proof['target_photo_ids'])];
         maxEditReceipt($file, $receipt);
         echo maxEditJson($receipt), "\n";
         return 0;
