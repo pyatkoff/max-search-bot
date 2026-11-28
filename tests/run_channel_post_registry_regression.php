@@ -840,12 +840,12 @@ $bindingDiagnostic = static function (string $stage, ?string $mid, Throwable $er
     throw new RuntimeException('source_binding_diagnostic_fixture_did_not_fail');
 };
 postCheck('source binding diagnostic preserves only an approved public phase, MID and reason',
-    $bindingDiagnostic('public', '21', new RuntimeException('hotel_source_binding_public_preimage_changed')),
-    ['stage'=>'public','reason'=>'hotel_source_binding_public_preimage_changed','source_message_id'=>'21']);
+    $bindingDiagnostic('public', '21', new RuntimeException('hotel_source_binding_public_preimage_changed'))
+        === ['stage'=>'public','reason'=>'hotel_source_binding_public_preimage_changed','source_message_id'=>'21']);
 $privateDiagnostic = $bindingDiagnostic('bootstrap', null,
     new Error('Class Secret\\ProjectConfig token=private SQL=SELECT url=https://internal.invalid stack trace'));
 postCheck('source binding diagnostic replaces private exception content with a fixed reason',
-    $privateDiagnostic, ['stage'=>'bootstrap','reason'=>'transfer_verification_failed']);
+    $privateDiagnostic === ['stage'=>'bootstrap','reason'=>'transfer_verification_failed']);
 postCheck('source binding diagnostic JSON excludes exception text, SQL, URL, token and stack',
     preg_match('/Secret|ProjectConfig|SELECT|https:|token|stack/i', json_encode($privateDiagnostic, JSON_THROW_ON_ERROR)) === 0);
 postCheck('source binding diagnostic rejects a MID outside the four-row packet',
