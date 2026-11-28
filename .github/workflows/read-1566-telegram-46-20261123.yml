@@ -16,7 +16,7 @@ jobs:
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '8ac0cfd4d0a9542be574c44ede83609ffe643c00' && github.run_attempt == 1
+      github.event.before == '955ed601c57c30c52f577074beb6025c9e2ea8c5' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
-          test "$(git rev-parse HEAD^)" = '8ac0cfd4d0a9542be574c44ede83609ffe643c00'
+          test "$(git rev-parse HEAD^)" = '955ed601c57c30c52f577074beb6025c9e2ea8c5'
           test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
       - name: Check out main for the existing release verifier
@@ -40,12 +40,6 @@ jobs:
         with:
           ref: refs/heads/main
           path: accepted
-          persist-credentials: false
-      - name: Check out the checked release receipt verifier from PR 1786
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: eb3890a951e43c0f6b8305d5ecc26ec5ba5342de
-          path: release-verifier
           persist-credentials: false
       - name: Authenticate the current accepted release before bounded host observation
         working-directory: accepted
@@ -57,7 +51,7 @@ jobs:
           node - <<'NODE'
           const fs = require('node:fs');
           const { execFileSync } = require('node:child_process');
-          const release = require('../release-verifier/tools/deployment_release');
+          const release = require('./tools/deployment_release');
 
           function currentMain(api) {
             return api('GET', release.API_ROOT + '/git/ref/heads/main').then(ref => ref.object.sha);
