@@ -17,7 +17,7 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 58d50a4aebaa720d91260c41dc6e9121347adf951730327791b81ea92fc3d600
+          READER_SHA256: 4dc9a0f9cc8cb0649be3d97d5bc97bd29c0d7c2fcfc50a675dbc4febf6e76252
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUF0SmF6SVRpcDcxaS96QndDYk0zVgp5U0pVVXlBOUVVdGhpeXZweDJZK3FJVnc0OExIQUVUamcwcXQxcmRZbnVpc2kvU1NVcDNGQkhXbldGbWR5ZGovCjJFYWh2K3I2blk4YXFoanorRTU4MXg4YjNlMUFneVZaMi9RMm8vVEhMclF5L0QvMDg5cTZxVXBsTEROVWo5NUgKb0VLRWNRenQzenJyYjdvNnNBZ3JxYThhUUZtdStnRkRkMWZUa2oxYmZmTTA5bGY4WlZQSlR2N2N6UEVZaXR1UgpUWTJiWDB3Tm5wbzdWM3RZcy9Zd1ZBWk9pcytlb0dlOWJKeVB5NXFTQWZ3NWtib0syQmowM3piZTFNMWQwOVlzCkZYODZ1eVFtOUh6U2Y0eHJlRi9pNVdZaDZSWjFGVXhuRFBlTDhWdHBhREhwWEY2eWF6MnAvaURtRytvaWc1SFMKRFFJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           mkdir -p audit
@@ -145,7 +145,7 @@ jobs:
               params = {'ids': COUNTER, 'metrics': 'ym:s:visits,ym:s:users', 'date1': RESULT['period'][0],
                         'date2': RESULT['period'][1], 'accuracy': 'full', 'filters': 'EXISTS(' + prefix + ')'}
               if dimension:
-                  params.update(dimensions=dimension, limit=1500)
+                  params.update(dimensions=dimension, limit=10000)
               raw = request(token, 'https://api-metrika.yandex.net/stat/v1/data?' + urllib.parse.urlencode(params))
               out = {'http': 200, 'totals': raw.get('totals'), 'sampled': raw.get('sampled'),
                      'sample_share': raw.get('sample_share'), 'data_lag': raw.get('data_lag'),
@@ -157,6 +157,25 @@ jobs:
                                             if isinstance(value, str) and re.fullmatch(r'max_[1-9][0-9]{0,18}', value))
                   out['returned_rows'] = len(rows)
               return out
+          
+          
+          def retargeting(token):
+              fields = ['Id', 'Name', 'IsAvailable', 'Scope', 'AvailableForTargetsInAdGroupTypes', 'Rules']
+              raw = request(token, 'https://api.direct.yandex.com/json/v501/retargetinglists',
+                            {'method': 'get', 'params': {'FieldNames': fields}}, direct=True)
+              result = raw['result']
+              rows = result['RetargetingLists']
+              matches = []
+              for row in rows:
+                  name = row.get('Name', '')
+                  if not isinstance(name, str) or not re.search(r'\bmax[\s_-]*2\b|max2[_-]|hotel.?posts|оффер.{0,25}(?:max|макс)', name, re.I):
+                      continue
+                  safe = {field: row.get(field) for field in fields if field not in ('Name', 'Rules')}
+                  safe['criteria_ids'] = sorted({arg['ExternalId'] for rule in row.get('Rules', [])
+                                                for arg in rule.get('Arguments', []) if type(arg.get('ExternalId')) is int})
+                  matches.append(safe)
+              return {'http': 200, 'total_rules_returned': len(rows), 'limited_by': result.get('LimitedBy'),
+                      'max2_named_candidates': matches}
           
           
           def audiences(token):
@@ -175,10 +194,8 @@ jobs:
           
           def collect(token):
               for name, read in (
-                  ('direct_feed', feeds),
-                  ('metrika_context', metrika),
                   ('metrika_offer_ids', lambda key: metrika(key, dimension='ym:s:paramsLevel3', use_offer=True)),
-                  ('existing_audiences', audiences),
+                  ('direct_retargeting', retargeting),
               ):
                   try:
                       RESULT['checks'][name] = read(token)
