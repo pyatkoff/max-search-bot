@@ -1,80 +1,58 @@
-name: "#1566 Build the existing MAX editor input for Fujairah Rotana"
+name: "#1566 Classify all old Fujairah price fragments without opening links"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
-permissions:
-  actions: read
-  contents: read
+permissions: {}
 jobs:
-  prepare:
+  read:
     if: ${{ !github.event.deleted && github.run_attempt == 1 && github.repository == 'pyatkoff/max-search-bot' }}
+    timeout-minutes: 2
     runs-on: ubuntu-latest
-    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 746fdf538b3d487cd70f281aebdab0cade7ca7af
-          persist-credentials: false
-      - name: Authenticate the native receipts and compile the data-only plan
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Read the exact post and only classify its saved link destinations
         run: |
-          set -euo pipefail
-          umask 077
-          work="$RUNNER_TEMP/rotana-1566"
-          mkdir "$work"
-          cat > "$work/scope.json" <<'JSON'
-          {"version":1,"archive_run_id":"45630394590","archive_sha256":"354407dec77c2ffc3b8ed739e5a3f3aac422a0120578c0501183bbe36ea8d795","archive_registry_sha256":"87e89936cd126c53013d213f9fa952f5e6d498350de4b0c5768b01088067c285","rows":[{"hotel_id":2559,"name":"Fujairah Rotana Resort","source_id":1127,"source_url":"https://max.ru/channel_anytour/AaG3_YiLGwU","target_mid":"mid.ffffc1752b045fed019f272e99a915c3","target_url":"https://max.ru/anytour/AZ8nLpmpFcM","target_ms":1783068793257,"target_fingerprint":"384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e","target_photo_count":1,"source_mid":"mid.ffffb6caf0606fed01a1b7fd888b1b05","caption_without_price":"✈️ Туры в Fujairah Rotana Resort & Spa\n📍 Аль-Ака, Фуджейра, ОАЭ\n\nСемейный отель у моря. На территории — пляж, бассейн и детский клуб. У берега можно заняться снорклингом.","original_legacy_identity_sha256":"4df3912898bd8fb5d0685014d10afb5db8513140cb4dfd546b4cde08a64fa278"}],"native_source":{"operation":"max_commercial_album_sources_read_only","run_id":46184842471,"attempt":1,"job_id":141102324381,"workflow_head":"4abb7d4510dd490ca9890fb6342d1f3743422dc1","artifact_id":15278624447,"zip_sha256":"ee50da1f80ab22ba8e7cf4eaa74555302fd14c06f1c42962f45e7078ca2506f2","json_sha256":"4ce605d48bbd1c0916a3db691ea0ea72bfdaf1b180ab1d793acf20440ee7f595","repository_sha":"882655ae31774ab408d48269be4d92984d321a30","application_sha":"882655ae31774ab408d48269be4d92984d321a30"},"route_readback":{"repository":"pyatkoff/tour-max","run_id":46184711251,"job_id":141101906394,"observed_utc":"2026-11-28T20:07:35+00:00","write_calls":0},"price_review":{"mode":"caption_without_fixed_price"}}
-          JSON
-          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15032515599/zip > "$work/archive.zip"
-          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15278624447/zip > "$work/native.zip"
-          python3 - "$work" <<'PY'
+          python3 - <<'PY'
+          from datetime import datetime, timezone
           from hashlib import sha256
-          from pathlib import Path
-          from zipfile import ZipFile
-          import json, sys
+          from html.parser import HTMLParser
+          from urllib.parse import parse_qsl, urlsplit
+          from urllib.request import Request, urlopen
+          import json, re
 
-          directory = Path(sys.argv[1])
-          scope = json.loads((directory / "scope.json").read_bytes())
-          for name, zip_digest, json_digest in [
-              ("archive", scope["archive_sha256"], scope["archive_registry_sha256"]),
-              ("native", scope["native_source"]["zip_sha256"], scope["native_source"]["json_sha256"]),
-          ]:
-              path = directory / (name + ".zip")
-              assert sha256(path.read_bytes()).hexdigest() == zip_digest
-              with ZipFile(path) as archive:
-                  assert archive.namelist() == ["registry.json"]
-                  assert archive.getinfo("registry.json").file_size <= 1_000_000
-                  assert archive.testzip() is None
-                  raw = archive.read("registry.json")
-              assert sha256(raw).hexdigest() == json_digest
-              (directory / (name + ".json")).write_bytes(raw)
+          url = "https://max.ru/anytour/AZ8nLpmpFcM"
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.rows = []
+                  self.anchor = None
+              def handle_starttag(self, tag, attrs):
+                  if tag == "a":
+                      self.anchor = [dict(attrs).get("href", ""), []]
+              def handle_data(self, data):
+                  if self.anchor is not None:
+                      self.anchor[1].append(data)
+              def handle_endtag(self, tag):
+                  if tag == "a" and self.anchor is not None:
+                      self.rows.append((" ".join("".join(self.anchor[1]).split()), self.anchor[0]))
+                      self.anchor = None
+
+          req = Request(url, headers={"User-Agent":"Mozilla/5.0"})
+          with urlopen(req, timeout=14) as resp:
+              assert resp.url == url and resp.status == 200
+              body = resp.read(1_000_001)
+          assert len(body)<=1_000_000
+          parser=Links()
+          parser.feed(body.decode("utf-8","replace"))
+          prices=[]
+          for label, href in parser.rows:
+              if not re.search(r"[0-9]{2,}",label):
+                  continue
+              link=urlsplit(href)
+              prices.append({"label":label[:70],"scheme":link.scheme,"host":link.hostname,
+                             "path_sha256":sha256(link.path.encode()).hexdigest(),
+                             "query_keys":sorted({k for k,v in parse_qsl(link.query)}),
+                             "href_sha256":sha256(href.encode()).hexdigest()})
+          print("MAX_FUJAIRAH_PRICE_LINK_EVIDENCE="+json.dumps({"url":url,"observed_utc":datetime.now(timezone.utc).isoformat(),
+                "public_anchors":len(parser.rows),"prices":prices,"writes":0,"ad_clicks":0},ensure_ascii=False))
           PY
-          sha="$(sha256sum "$work/scope.json" | cut -d' ' -f1)"
-          php -r '
-          function maxEditNeed(bool $condition, string $reason): void {
-              if (!$condition) throw new RuntimeException($reason);
-          }
-          function maxEditJson(array $value): string {
-              return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-          }
-          require "tools/direct_demand/operations/max-existing-photo/batch_input.php";
-          $dir = $argv[1];
-          $raw = file_get_contents($dir . "/scope.json");
-          $scope = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-          $native = $scope["native_source"];
-          $result = maxBatchInput($raw, $argv[2], file_get_contents($dir . "/archive.json"),
-              file_get_contents($dir . "/native.json"), $native["json_sha256"], $native["repository_sha"], $native["application_sha"]);
-          echo maxEditJson(["ready"=>array_map(static fn($row)=>["plan_sha256"=>$row["sha256"]],$result["ready"]),
-              "held"=>$result["held"],"provider_writes"=>$result["provider_writes"],"write_admission"=>false]);
-          ' "$work" "$sha" > "$work/preview.json"
-          echo "MAX_ROTANA_SCOPE_SHA256=$sha"
-          echo "MAX_ROTANA_PREVIEW=$(cat "$work/preview.json")"
-          mkdir "$work/proof"
-          cp "$work/scope.json" "$work/preview.json" "$work/proof/"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: max-1566-rotana-editor-preview
-          path: ${{ runner.temp }}/rotana-1566/proof
-          retention-days: 7
