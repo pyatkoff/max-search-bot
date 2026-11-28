@@ -834,6 +834,45 @@ postCheck('main hotel binding replay does not change the current version',
     $mainBindingReplay[0]['state'] === 'already_restored'
     && $mainBindingReplay[0]['version_id'] === $mainBindingAfter['version_id']);
 
+$mainObservationPlan = \AnyTour\ExistingPostBatch\telegramMainHotelBindingPlan(
+    'df64b34bbbed3df7a1c2af3408f5135e3cc01ac908fbc7bd5f8dd22406a862b9');
+$mainObservationJournal = [];
+$mainObservationPublic = [];
+$mainObservationReadback = \AnyTour\ExistingPostBatch\checkTelegramSourceBindingObservations(
+    $mainObservationPlan,
+    true,
+    static function(array $row) use (&$mainObservationJournal): void {
+        $mainObservationJournal[] = $row['source_message_id'];
+    },
+    static function(array $row) use (&$mainObservationPublic): array {
+        $mainObservationPublic[] = $row['source_message_id'];
+        return ['source_message_id'=>$row['source_message_id']];
+    }
+);
+$mainObservationExpected = array_column($mainObservationPlan, 'source_message_id');
+$mainObservationJournalCounts = array_count_values($mainObservationJournal);
+postCheck('main binding command orchestration checks all five public posts between two journal fences',
+    count($mainObservationReadback) === 5
+    && $mainObservationPublic === $mainObservationExpected
+    && array_keys($mainObservationJournalCounts) === $mainObservationExpected
+    && count(array_filter($mainObservationJournalCounts, static fn(int $count): bool => $count === 2)) === 5);
+$crossProfileRefused = false;
+try {
+    \AnyTour\ExistingPostBatch\checkTelegramSourceBindingObservations(
+        $mainObservationPlan,
+        false,
+        static fn(array $row) => null,
+        static fn(array $row): array => []
+    );
+} catch (RuntimeException $error) {
+    $failure = \AnyTour\ExistingPostBatch\sourceBindingDiagnosticFailure($error);
+    $crossProfileRefused = $failure === [
+        'stage'=>'evidence',
+        'reason'=>'hotel_source_binding_diagnostic_scope_invalid',
+    ];
+}
+postCheck('main binding command refuses the small-channel diagnostic profile', $crossProfileRefused);
+
 $publicBindingUrl = 'https://t.me/any_toour/21';
 $publicBindingButton = 'https://t.me/anyru_bot?start=p_'.str_repeat('a', 24);
 $publicBindingLabel = '✈️ Узнать стоимость тура';

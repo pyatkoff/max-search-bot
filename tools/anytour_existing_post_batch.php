@@ -33,10 +33,12 @@ const SOURCE_BINDING_DIAGNOSTIC_STAGES = [
     'evidence', 'runtime', 'bootstrap', 'project', 'operations', 'journal',
     'public', 'database', 'channel', 'transaction', 'rows',
 ];
-const SOURCE_BINDING_DIAGNOSTIC_MIDS = ['11', '13', '21', '23'];
+const SOURCE_BINDING_SOURCE_MIDS = ['11', '13', '21', '23'];
+const SOURCE_BINDING_MAIN_MIDS = ['1763', '1784', '1787', '1788', '1790'];
 const SOURCE_BINDING_DIAGNOSTIC_REASONS = [
     'hotel_source_binding_changed',
     'hotel_source_binding_channel_changed',
+    'hotel_source_binding_diagnostic_scope_invalid',
     'hotel_source_binding_evidence_changed',
     'hotel_source_binding_held',
     'hotel_source_binding_operations_changed',
@@ -76,12 +78,13 @@ final class SourceBindingDiagnosticException extends RuntimeException
 }
 
 /** Run one fixed read-only phase without exposing an underlying exception. */
-function sourceBindingDiagnosticStage(string $stage, ?string $mid, callable $work)
+function sourceBindingDiagnosticStage(string $stage, ?string $mid, callable $work, bool $mainChannel = false)
 {
-    requirePost(in_array($stage, SOURCE_BINDING_DIAGNOSTIC_STAGES, true)
-        && ($mid === null || in_array($mid, SOURCE_BINDING_DIAGNOSTIC_MIDS, true)),
-        'hotel_source_binding_diagnostic_scope_invalid');
+    $diagnosticMids = $mainChannel ? SOURCE_BINDING_MAIN_MIDS : SOURCE_BINDING_SOURCE_MIDS;
     try {
+        requirePost(in_array($stage, SOURCE_BINDING_DIAGNOSTIC_STAGES, true)
+            && ($mid === null || in_array($mid, $diagnosticMids, true)),
+            'hotel_source_binding_diagnostic_scope_invalid');
         return $work();
     } catch (Throwable $error) {
         $reason = transferReason($error);
@@ -823,7 +826,7 @@ function telegramSourceBindingRow(PDO $pdo, string $sql, array $params): ?array
 function observeTelegramSourceBindingPublic(array $row, callable $read, bool $mainChannel = false): array
 {
     $mid = $row['source_message_id'];
-    $knownMids = $mainChannel ? ['1763', '1784', '1787', '1788', '1790'] : ['11', '13', '21', '23'];
+    $knownMids = $mainChannel ? SOURCE_BINDING_MAIN_MIDS : SOURCE_BINDING_SOURCE_MIDS;
     requirePost(in_array($mid, $knownMids, true), 'hotel_source_binding_public_scope_invalid');
     $handle = $mainChannel ? 'anytour' : 'any_toour';
     $url = 'https://t.me/'.$handle.'/'.$mid;
@@ -843,6 +846,34 @@ function observeTelegramSourceBindingPublic(array $row, callable $read, bool $ma
     return ['source_message_id'=>$mid, 'embed_sha256'=>$embedded['html_sha256'], 'archive_sha256'=>$archive['html_sha256'],
         'caption_sha256'=>$embedded['caption_sha256'], 'photo_marker_sha256'=>$embedded['photo_marker_sha256'],
         'published_unixtime'=>$embedded['published_unixtime'], 'button_sha256'=>$button['url_sha256']];
+}
+
+/** Run both journal fences and the public reads through one exact channel profile. */
+function checkTelegramSourceBindingObservations(array $rows, bool $mainChannel,
+    callable $journalCheck, callable $publicCheck): array
+{
+    $expectedMids = $mainChannel ? SOURCE_BINDING_MAIN_MIDS : SOURCE_BINDING_SOURCE_MIDS;
+    $actualMids = array_map(static fn(array $row): string => (string)($row['source_message_id'] ?? ''), $rows);
+    $expectedSorted = $expectedMids;
+    $actualSorted = $actualMids;
+    sort($expectedSorted, SORT_STRING);
+    sort($actualSorted, SORT_STRING);
+    sourceBindingDiagnosticStage('evidence', null, static function () use ($actualSorted, $expectedSorted): void {
+        requirePost($actualSorted === $expectedSorted, 'hotel_source_binding_diagnostic_scope_invalid');
+    }, $mainChannel);
+
+    $publicReadback = [];
+    foreach ($rows as $row) {
+        $mid = (string)$row['source_message_id'];
+        sourceBindingDiagnosticStage('journal', $mid, static fn() => $journalCheck($row), $mainChannel);
+        $publicReadback[] = sourceBindingDiagnosticStage(
+            'public', $mid, static fn() => $publicCheck($row), $mainChannel);
+    }
+    foreach ($rows as $row) {
+        $mid = (string)$row['source_message_id'];
+        sourceBindingDiagnosticStage('journal', $mid, static fn() => $journalCheck($row), $mainChannel);
+    }
+    return $publicReadback;
 }
 
 /** This packet binds the five already published posts to the original registry and public observations. */
@@ -993,18 +1024,13 @@ function checkTelegramSourceBindings(string $root, string $applicationSha, strin
     sourceBindingDiagnosticStage('operations', null, static function (): void {
         requirePost(realpath(POST_OPS) === POST_OPS && is_dir(POST_OPS), 'hotel_source_binding_operations_changed');
     });
-    $publicReadback = [];
-    foreach ($rows as $row) {
-        $mid = $row['source_message_id'];
-        sourceBindingDiagnosticStage('journal', $mid,
-            static fn() => assertTransferSourceJournalClear($row['source_publication_id']));
-        $publicReadback[] = sourceBindingDiagnosticStage('public', $mid,
-            static fn() => observeTelegramSourceBindingPublic($row, __NAMESPACE__.'\\readTransferPublicUrl', $mainChannel));
-    }
-    foreach ($rows as $row) {
-        sourceBindingDiagnosticStage('journal', $row['source_message_id'],
-            static fn() => assertTransferSourceJournalClear($row['source_publication_id']));
-    }
+    $publicReadback = checkTelegramSourceBindingObservations(
+        $rows,
+        $mainChannel,
+        static fn(array $row) => assertTransferSourceJournalClear($row['source_publication_id']),
+        static fn(array $row) => observeTelegramSourceBindingPublic(
+            $row, __NAMESPACE__.'\\readTransferPublicUrl', $mainChannel)
+    );
     sourceBindingDiagnosticStage('runtime', null, static fn() => transferRuntime($root, $applicationSha));
     $pdo = sourceBindingDiagnosticStage('database', null, static fn() => ConversationDb::connection());
     sourceBindingDiagnosticStage('database', null, static function () use ($pdo): void {
