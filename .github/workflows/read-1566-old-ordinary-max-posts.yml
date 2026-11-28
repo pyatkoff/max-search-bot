@@ -1,4 +1,4 @@
-name: "#1566 Read Stella Makadi from an exact data request"
+name: "#1566 Read Fujairah Rotana from an exact data request"
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
             check(commit.files?.length===1 && commit.files[0].filename===requestPath &&
               ['added','modified'].includes(commit.files[0].status), 'read_request_must_be_data_only')
             const request = await api('GET', R.API_ROOT+'/contents/'+requestPath+'?ref='+sha, undefined, true)
-            check(R.keys(request,['hotel_id','repository_sha','requested_utc']) && request.hotel_id===466 &&
+            check(R.keys(request,['hotel_id','repository_sha','requested_utc']) && request.hotel_id===2559 &&
               R.sha(request.repository_sha) && R.stamp(request.requested_utc),'invalid_stella_read_request')
 
             const archivePath = R.API_ROOT+'/actions/runs/45630394590'
@@ -76,8 +76,8 @@ jobs:
             check(record.blob===latest.blob && record.record_digest===latest.record_digest,'accepted_release_changed')
             require('node:fs').appendFileSync(process.env.GITHUB_ENV,
               'VERIFIED_MAX_APP='+actual.application_sha+'\nVERIFIED_MAX_REPO='+actual.repository_sha+'\n')
-            console.log('MAX_STELLA_DATA_REQUEST_ACCEPTED='+sha)
-            console.log('MAX_STELLA_RELEASE_ACCEPTED='+actual.repository_sha)
+            console.log('MAX_ROTANA_DATA_REQUEST_ACCEPTED='+sha)
+            console.log('MAX_ROTANA_RELEASE_ACCEPTED='+actual.repository_sha)
           }
           read().catch(e=>{console.error('read_request_refused='+(e.code||e.message));process.exitCode=1})
           NODE
@@ -119,7 +119,7 @@ jobs:
                   $out['channel_config_version']=(int)$channel['config_version'];
                   maxTransferNativeEditor($channel,['channel_id'=>MAIN_MAX,'config_version'=>$out['channel_config_version']]);
                   $out['target_editor_rights']=true;
-                  foreach (json_decode('[{"hotel_id":466,"name":"Stella Makadi Beach Resort & Spa","source_id":1057,"source_url":"https://max.ru/channel_anytour/AaG31NW7Nsc","target_mid":"mid.ffffc1752b045fed01a0aa565299012a","target_url":"https://max.ru/anytour/AaCqVlKZASo","target_ms":1789564179097,"target_fingerprint":"3104fbf1774231d929e73be1ab8a798957954757269336833ed428ab64549b2d","target_photo_count":6}]',true,16,JSON_THROW_ON_ERROR) as $row) {
+                  foreach (json_decode('[{"hotel_id":2559,"name":"Fujairah Rotana Resort","source_id":1127,"source_url":"https://max.ru/channel_anytour/AaG3_YiLGwU","target_mid":"mid.ffffc1752b045fed019f272e99a915c3","target_url":"https://max.ru/anytour/AZ8nLpmpFcM","target_ms":1783068793257,"target_fingerprint":"384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e","target_photo_count":1}]',true,16,JSON_THROW_ON_ERROR) as $row) {
                       try {
                           $source=$registry->publication($row['source_id']);
                           $mid=$source['message_id']??null;
@@ -212,7 +212,7 @@ jobs:
           print('MAX_ALBUM_SCOPED_READ='+json.dumps(d,ensure_ascii=False,separators=(',',':')))
           print('MAX_ALBUM_SCOPED_SHA256='+hashlib.sha256(raw).hexdigest())
           assert d['ok'] and d['provider_writes']==0 and d['db_writes']==0
-          assert [row['hotel_id'] for row in d['rows']] == [466] or set(d.get('row_errors',{})) == {'466'}
+          assert [row['hotel_id'] for row in d['rows']] == [2559] or set(d.get('row_errors',{})) == {'2559'}
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
