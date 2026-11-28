@@ -1,4 +1,4 @@
-name: "#1566 Read unresolved old commercial MAX photo posts"
+name: "#1566 Read exact hotel offers and three MAX archive candidates"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
@@ -18,10 +18,12 @@ jobs:
           from urllib.error import HTTPError, URLError
           from urllib.request import Request, urlopen
           from datetime import datetime, timezone
+          from xml.etree import ElementTree
+          from unicodedata import normalize
           import json
           import re
 
-          sources = json.loads('[{"url":"https://max.ru/anytour/AZnkPdKofYQ","mid":"mid.ffffc1752b045fed0199e43dd2a87d84","photo_count":1},{"url":"https://max.ru/anytour/AZunpJAQdFw","mid":"mid.ffffc1752b045fed019ba7a49010745c","photo_count":1},{"url":"https://max.ru/anytour/AZvvdczbYAo","mid":"mid.ffffc1752b045fed019bef75ccdb600a","photo_count":7},{"url":"https://max.ru/anytour/AZwymV1GDrA","mid":"mid.ffffc1752b045fed019c32995d460eb0","photo_count":9},{"url":"https://max.ru/anytour/AZ3ZIwgTd3g","mid":"mid.ffffc1752b045fed019dd92308137778","photo_count":1},{"url":"https://max.ru/anytour/AZ6rVgdvPUA","mid":"mid.ffffc1752b045fed019eab56076f3d40","photo_count":1},{"url":"https://max.ru/anytour/AZ8nLpmpFcM","mid":"mid.ffffc1752b045fed019f272e99a915c3","photo_count":1},{"url":"https://max.ru/anytour/AZ-3aMozWT8","mid":"mid.ffffc1752b045fed019fb768ca33593f","photo_count":8},{"url":"https://max.ru/anytour/AZ_RCJ53Xsw","mid":"mid.ffffc1752b045fed019fd1089e775ecc","photo_count":9},{"url":"https://max.ru/anytour/AZ_bV9KmN9s","mid":"mid.ffffc1752b045fed019fdb57d2a637db","photo_count":9}]')
+          sources = json.loads('[{"url":"https://max.ru/anytour/AZvvdczbYAo","mid":"mid.ffffc1752b045fed019bef75ccdb600a","photo_count":7},{"url":"https://max.ru/anytour/AZwymV1GDrA","mid":"mid.ffffc1752b045fed019c32995d460eb0","photo_count":9},{"url":"https://max.ru/anytour/AZ8nLpmpFcM","mid":"mid.ffffc1752b045fed019f272e99a915c3","photo_count":1}]')
 
           class Page(HTMLParser):
               def __init__(self):
@@ -63,7 +65,7 @@ jobs:
                       result.update({
                           "title":compact(parser.meta.get("og:title",""),240),
                           "description":compact(parser.meta.get("og:description",""),400),
-                          "body_excerpt":compact(" ".join(parser.pieces),820),
+                          "body_excerpt":compact(" ".join(parser.pieces).split("Перейти к посту",1)[0],3000),
                           "public_photo":bool(parser.meta.get("og:image")),
                           "html_sha256":sha256(body).hexdigest(),
                       })
@@ -78,4 +80,24 @@ jobs:
               print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
           print("MAX_OLD_PUBLIC_RECEIPT=" + json.dumps({"requested":len(sources),"source_run":46183744826,
                 "observed_at":datetime.now(timezone.utc).isoformat(),"writes":0,"ad_clicks":0}))
+          tokens = (("x", "belek"), ("chateau", "village"), ("фуджейра",), ("fujairah",))
+          for kind in ("max", "all"):
+              receipt = {"feed":kind,"offers":[]}
+              try:
+                  request = Request("https://app.anytoour.ru/feed/hotel-posts-"+kind+".xml")
+                  with urlopen(request,timeout=24) as response:
+                      data = response.read(5_000_001)
+                  if len(data) <= 5_000_000:
+                      for entry in ElementTree.fromstring(data).findall("./shop/offers/offer"):
+                          offer_id = entry.get("id", "")
+                          name = entry.findtext("name", "")
+                          words = set(re.findall(r"\w+", normalize("NFKD",name.lower())))
+                          if not offer_id.startswith("max_") or not any(all(word in words for word in group) for group in tokens):
+                              continue
+                          link = entry.findtext("url","")
+                          receipt["offers"].append({"id":offer_id,"name":name,"has_picture":bool(entry.findtext("picture")),
+                                                    "has_yclid":"{yclid}" in link,"url_sha256":sha256(link.encode()).hexdigest()})
+              except (HTTPError, URLError, TimeoutError, ElementTree.ParseError) as error:
+                  receipt.update({"error":type(error).__name__,"http":getattr(error,"code",None)})
+              print("MAX_ARCHIVE_OFFER_NAMES=" + json.dumps(receipt, ensure_ascii=False))
           PY
