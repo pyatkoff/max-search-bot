@@ -1,7 +1,7 @@
 name: "#1566 Read four hotel transfer candidates"
 on:
   push:
-    branches: [ops/anytour-hotel-four-read-20261123, ops/anytour-hotel-source-bindings-read-20261128]
+    branches: [ops/anytour-hotel-four-read-20261123, ops/anytour-hotel-source-bindings-read-20261128, ops/anytour-hotel-source-bindings-diagnostic-20261128]
 permissions:
   contents: read
   actions: read
@@ -46,6 +46,7 @@ jobs:
           case "$GITHUB_REF:$READ_OPERATION" in
             refs/heads/ops/anytour-hotel-four-read-20261123:hotel_four_registry) ;;
             refs/heads/ops/anytour-hotel-source-bindings-read-20261128:telegram_hotel_source_binding_v1) ;;
+            refs/heads/ops/anytour-hotel-source-bindings-diagnostic-20261128:telegram_hotel_source_binding_v1) ;;
             *) exit 2 ;;
           esac
           test "$REPOSITORY_SHA" = "$GITHUB_SHA"
