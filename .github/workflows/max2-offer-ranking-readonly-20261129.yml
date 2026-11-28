@@ -1,0 +1,324 @@
+name: MAX2 offer popularity read only
+on:
+  push:
+    branches: [audit/max2-offer-ranking-readonly-20261129]
+    paths:
+      - .github/workflows/max2-offer-ranking-readonly-20261129.yml
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read MAX2 visit counts by offer
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: dffac612d169a38371f39ce4e8027b2b15241b715d8941182934e442b6de50be
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUF0SmF6SVRpcDcxaS96QndDYk0zVgp5U0pVVXlBOUVVdGhpeXZweDJZK3FJVnc0OExIQUVUamcwcXQxcmRZbnVpc2kvU1NVcDNGQkhXbldGbWR5ZGovCjJFYWh2K3I2blk4YXFoanorRTU4MXg4YjNlMUFneVZaMi9RMm8vVEhMclF5L0QvMDg5cTZxVXBsTEROVWo5NUgKb0VLRWNRenQzenJyYjdvNnNBZ3JxYThhUUZtdStnRkRkMWZUa2oxYmZmTTA5bGY4WlZQSlR2N2N6UEVZaXR1UgpUWTJiWDB3Tm5wbzdWM3RZcy9Zd1ZBWk9pcytlb0dlOWJKeVB5NXFTQWZ3NWtib0syQmowM3piZTFNMWQwOVlzCkZYODZ1eVFtOUh6U2Y0eHJlRi9pNVdZaDZSWjFGVXhuRFBlTDhWdHBhREhwWEY2eWF6MnAvaURtRytvaWc1SFMKRFFJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          mkdir -p audit
+          cat > audit/max2-offer-readonly.py <<'MAX2_READER'
+          """Read aggregate visits by the exact hierarchy of the MAX2 offer parameter."""
+          import json
+          import os
+          import re
+          import signal
+          import subprocess
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone
+          from pathlib import Path
+          
+          ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
+          CLIENT_LOGIN = 'anytour2024tp'
+          COUNTER = 98615635
+          RESULT = {
+              'probe_id': 'max2-offer-ranking-readonly-20261129',
+              'server_writes': False,
+              'advertising_writes': False,
+              'database_opened': False,
+              'token_exported': False,
+              'period': ['2026-11-21', '2026-11-27'],
+              'checks': {},
+          }
+          
+          class Stop(Exception):
+              def __init__(self, code):
+                  self.info = {'code': code}
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          def load_local_config():
+              """Retain the checked 122e556 loader's directory, origin and dotenv guards."""
+              from dotenv import dotenv_values
+              if Path.cwd() != ROOT or ROOT.resolve() != ROOT:
+                  raise Stop('EXACT_DIRECTORY_REQUIRED')
+              envfile = ROOT / '.env'
+              if envfile.is_symlink() or not envfile.is_file() or envfile.stat().st_size > 65536:
+                  raise Stop('LOCAL_ENV_NOT_CONFIRMED')
+              safe_env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': os.environ.get('HOME', '/'),
+                          'GIT_OPTIONAL_LOCKS': '0', 'GIT_TERMINAL_PROMPT': '0',
+                          'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+              def git(*args):
+                  process = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+                      '-c', 'core.hooksPath=/dev/null', '-C', str(ROOT), *args],
+                      capture_output=True, text=True, timeout=10, env=safe_env)
+                  if process.returncode or len(process.stdout) > 4096:
+                      raise Stop('PROJECT_IDENTITY_CHECK_FAILED')
+                  return process.stdout.strip()
+              if git('rev-parse', '--show-toplevel') != str(ROOT):
+                  raise Stop('PROJECT_IDENTITY_MISMATCH')
+              if git('config', '--get', 'remote.origin.url') not in (
+                  'git@github.com:pyatkoff/yandex-direct-autopilot.git',
+                  'https://github.com/pyatkoff/yandex-direct-autopilot.git',
+                  'https://github.com/pyatkoff/yandex-direct-autopilot'):
+                  raise Stop('PROJECT_IDENTITY_MISMATCH')
+              sha = git('rev-parse', 'HEAD')
+              if not re.fullmatch('[0-9a-f]{40}', sha):
+                  raise Stop('INVALID_INSTALLED_REVISION')
+              RESULT['installed_sha'] = sha
+              cfg = dotenv_values(envfile, interpolate=False)
+              def conf(key, default=''):
+                  return os.environ.get(key, cfg.get(key, default))
+              if str(conf('READ_ONLY')).lower() != 'true':
+                  raise Stop('READ_ONLY_NOT_TRUE')
+              if str(conf('YANDEX_DIRECT_SANDBOX', 'false')).lower() not in ('false', '0'):
+                  raise Stop('SANDBOX_ENABLED')
+              token = conf('YANDEX_OAUTH_TOKEN')
+              if not isinstance(token, str) or not token or re.search(r'\s', token):
+                  raise Stop('LOCAL_TOKEN_MISSING_OR_INVALID')
+              return token
+          
+          
+          def request(token, url, body=None, *, direct=False):
+              headers = {'Accept': 'application/json', 'Accept-Language': 'ru',
+                         'Authorization': ('Bearer ' if direct else 'OAuth ') + token}
+              if direct:
+                  headers['Client-Login'] = CLIENT_LOGIN
+                  headers['Content-Type'] = 'application/json; charset=utf-8'
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(url, data=data, headers=headers)
+              with urllib.request.build_opener(NoRedirect()).open(req, timeout=12) as response:
+                  raw = response.read(2_097_153)
+              if len(raw) > 2_097_152:
+                  raise Stop('RESPONSE_TOO_LARGE')
+              obj = json.loads(raw)
+              if not isinstance(obj, dict):
+                  raise Stop('INVALID_RESPONSE')
+              if obj.get('error') or obj.get('errors'):
+                  error = obj.get('error')
+                  code = error.get('error_code') if isinstance(error, dict) else None
+                  raise Stop('API_ERROR_' + str(code) if type(code) is int else 'API_ERROR')
+              return obj
+          
+          
+          def metrika(token):
+              dimensions = ['ym:s:paramsLevel1', 'ym:s:paramsLevel2', 'ym:s:paramsLevel3']
+              metrics = ['ym:s:visits', 'ym:s:users', 'ym:s:paramsNumber']
+              params = {
+                  'ids': COUNTER, 'metrics': ','.join(metrics), 'dimensions': ','.join(dimensions),
+                  'date1': RESULT['period'][0], 'date2': RESULT['period'][1],
+                  'accuracy': 'full', 'limit': 10000, 'sort': '-ym:s:visits',
+                  'filters': "EXISTS(ym:s:paramsLevel1=='max2_public_context_v1' AND ym:s:paramsLevel2=='offer_id')",
+              }
+              raw = request(token, 'https://api-metrika.yandex.net/stat/v1/data?' + urllib.parse.urlencode(params))
+              if raw.get('sampled') is not False or not isinstance(raw.get('total_rows'), int):
+                  raise Stop('SAMPLING_OR_TOTALS_UNCONFIRMED')
+              rows = raw.get('data', [])
+              if len(rows) == 10000 or len(rows) != raw['total_rows']:
+                  raise Stop('INCOMPLETE_RANKING')
+              allowed = set(['max_1004', 'max_1014', 'max_1015', 'max_1026', 'max_1028', 'max_1029', 'max_1032', 'max_1033', 'max_1035', 'max_1042', 'max_106', 'max_1065', 'max_1067', 'max_1070', 'max_1071', 'max_1074', 'max_1077', 'max_107938', 'max_107940', 'max_107965', 'max_108', 'max_108090', 'max_108146', 'max_108167', 'max_108234', 'max_109', 'max_1095', 'max_1096', 'max_109655', 'max_109786', 'max_110', 'max_1100', 'max_1105', 'max_111', 'max_111045', 'max_111129', 'max_1112', 'max_111801', 'max_1124', 'max_1126', 'max_113', 'max_1133', 'max_1134', 'max_113553', 'max_1139', 'max_114', 'max_1140', 'max_1141', 'max_1142', 'max_1143', 'max_1145', 'max_1148', 'max_1149', 'max_1150', 'max_1151', 'max_1154', 'max_115918', 'max_1165', 'max_116932', 'max_1173', 'max_1183', 'max_11847', 'max_118475', 'max_1186', 'max_1189', 'max_119046', 'max_1196', 'max_1198', 'max_1199', 'max_1201', 'max_120209', 'max_1203', 'max_12104', 'max_12107', 'max_12111', 'max_12112', 'max_12114', 'max_12116', 'max_12117', 'max_12119', 'max_1216', 'max_1217', 'max_1221', 'max_123247', 'max_1246', 'max_125', 'max_1257', 'max_1258', 'max_1273', 'max_127349', 'max_128087', 'max_128508', 'max_1287', 'max_1291', 'max_129161', 'max_1293', 'max_1294', 'max_129406', 'max_1313', 'max_132', 'max_132016', 'max_132294', 'max_133', 'max_1330', 'max_1331', 'max_1334', 'max_1335', 'max_1336', 'max_1337', 'max_1339', 'max_134', 'max_1344', 'max_1346', 'max_1348', 'max_1352', 'max_1353', 'max_1354', 'max_1362', 'max_1370', 'max_1379', 'max_1380', 'max_13837', 'max_13853', 'max_13873', 'max_13996', 'max_140', 'max_140013', 'max_1402', 'max_14133', 'max_14135', 'max_14140', 'max_1416', 'max_1417', 'max_1420', 'max_1421', 'max_1422', 'max_1429', 'max_1433', 'max_1436', 'max_1439', 'max_1440', 'max_1449', 'max_1451', 'max_1452', 'max_1453', 'max_1465', 'max_1469', 'max_1483', 'max_1491', 'max_1494', 'max_150', 'max_1501', 'max_1507', 'max_1512', 'max_1518', 'max_1521', 'max_1531', 'max_1543', 'max_1551', 'max_1555', 'max_1559', 'max_1563', 'max_1569', 'max_15693', 'max_15774', 'max_1579', 'max_1582', 'max_1583', 'max_15857', 'max_15872', 'max_15873', 'max_15879', 'max_1588', 'max_1589', 'max_159', 'max_15904', 'max_15905', 'max_15913', 'max_15917', 'max_1614', 'max_163', 'max_1647', 'max_1649', 'max_165', 'max_1684', 'max_1690', 'max_1699', 'max_1702', 'max_1712', 'max_174', 'max_17480', 'max_17595', 'max_17608', 'max_17669', 'max_178', 'max_195', 'max_1959', 'max_1960', 'max_1962', 'max_1963', 'max_1971', 'max_1972', 'max_1980', 'max_1981', 'max_1983', 'max_2006', 'max_2015', 'max_20288', 'max_206', 'max_20971', 'max_212', 'max_213', 'max_21475', 'max_21476', 'max_21477', 'max_2175', 'max_218', 'max_21817', 'max_21847', 'max_2219', 'max_2222', 'max_22791', 'max_231', 'max_23283', 'max_233', 'max_235', 'max_236', 'max_23766', 'max_240', 'max_2404', 'max_241', 'max_24492', 'max_245', 'max_2451', 'max_246', 'max_2460', 'max_2466', 'max_2469', 'max_247', 'max_2470', 'max_24778', 'max_2479', 'max_2489', 'max_24898', 'max_249', 'max_2490', 'max_24909', 'max_2491', 'max_250', 'max_2514', 'max_2519', 'max_2522', 'max_253', 'max_2536', 'max_2554', 'max_2559', 'max_2569', 'max_2575', 'max_2588', 'max_2591', 'max_260', 'max_26044', 'max_262', 'max_264', 'max_265', 'max_26530', 'max_266', 'max_267', 'max_268', 'max_273', 'max_27316', 'max_27349', 'max_27426', 'max_27642', 'max_27646', 'max_27647', 'max_27652', 'max_278', 'max_281', 'max_2810', 'max_28159', 'max_28325', 'max_28326', 'max_28327', 'max_28460', 'max_28509', 'max_28512', 'max_28581', 'max_28666', 'max_28668', 'max_287', 'max_28754', 'max_28779', 'max_288', 'max_293', 'max_306', 'max_310', 'max_32226', 'max_32232', 'max_32322', 'max_32339', 'max_32342', 'max_32412', 'max_325', 'max_32575', 'max_32577', 'max_33531', 'max_340', 'max_3405', 'max_341', 'max_342', 'max_343', 'max_3434', 'max_344', 'max_3452', 'max_352', 'max_358', 'max_36453', 'max_365', 'max_371', 'max_37168', 'max_37364', 'max_37376', 'max_37396', 'max_37527', 'max_37668', 'max_380', 'max_381', 'max_382', 'max_386', 'max_389', 'max_393', 'max_40222', 'max_4032', 'max_4054', 'max_4060', 'max_4071', 'max_4074', 'max_4079', 'max_408', 'max_40895', 'max_4090', 'max_4091', 'max_41149', 'max_415', 'max_416', 'max_418', 'max_4184', 'max_4191', 'max_4235', 'max_4262', 'max_42662', 'max_4270', 'max_42928', 'max_4294', 'max_43204', 'max_4343', 'max_43569', 'max_43689', 'max_43827', 'max_441', 'max_443', 'max_4432', 'max_4499', 'max_4522', 'max_454', 'max_45496', 'max_45516', 'max_462', 'max_465', 'max_466', 'max_46672', 'max_46724', 'max_46770', 'max_469', 'max_47025', 'max_473', 'max_475', 'max_476', 'max_482', 'max_483', 'max_48795', 'max_488', 'max_49084', 'max_49342', 'max_49365', 'max_497', 'max_498', 'max_501', 'max_502', 'max_50624', 'max_50659', 'max_50869', 'max_512', 'max_51238', 'max_513', 'max_51931', 'max_526', 'max_52925', 'max_53514', 'max_53617', 'max_538', 'max_54193', 'max_54592', 'max_54914', 'max_55511', 'max_55574', 'max_55647', 'max_55721', 'max_55828', 'max_56092', 'max_56236', 'max_57025', 'max_57028', 'max_57039', 'max_57064', 'max_57066', 'max_57217', 'max_574', 'max_57650', 'max_57652', 'max_57672', 'max_57682', 'max_57720', 'max_58473', 'max_59116', 'max_595', 'max_599', 'max_60433', 'max_61591', 'max_61623', 'max_61760', 'max_62504', 'max_63191', 'max_632', 'max_63673', 'max_63674', 'max_63833', 'max_64130', 'max_64670', 'max_64672', 'max_64895', 'max_649', 'max_64914', 'max_64918', 'max_65020', 'max_65164', 'max_65254', 'max_65712', 'max_65779', 'max_65782', 'max_65877', 'max_66198', 'max_66496', 'max_66555', 'max_669', 'max_67910', 'max_685', 'max_68661', 'max_689', 'max_68907', 'max_68971', 'max_68984', 'max_69116', 'max_69260', 'max_69261', 'max_70030', 'max_70048', 'max_70233', 'max_703', 'max_706', 'max_71147', 'max_71241', 'max_71259', 'max_713', 'max_72910', 'max_73082', 'max_73257', 'max_73342', 'max_73343', 'max_73477', 'max_73974', 'max_74032', 'max_74503', 'max_748', 'max_75040', 'max_75100', 'max_75377', 'max_75538', 'max_76029', 'max_76588', 'max_766', 'max_768', 'max_77358', 'max_77625', 'max_77685', 'max_77818', 'max_77914', 'max_78002', 'max_78200', 'max_78251', 'max_7831', 'max_78905', 'max_79059', 'max_79071', 'max_791', 'max_7935', 'max_7938', 'max_800', 'max_80397', 'max_80431', 'max_80605', 'max_80713', 'max_80964', 'max_81154', 'max_81173', 'max_8127', 'max_81358', 'max_81578', 'max_818', 'max_82067', 'max_82106', 'max_82212', 'max_82567', 'max_82606', 'max_82649', 'max_83059', 'max_83106', 'max_839', 'max_85417', 'max_8916', 'max_8964', 'max_90236', 'max_91404', 'max_9287', 'max_932', 'max_9321', 'max_9354', 'max_9373', 'max_9374', 'max_9404', 'max_9432', 'max_948', 'max_949', 'max_95165', 'max_954', 'max_955', 'max_956', 'max_961', 'max_964', 'max_967', 'max_969', 'max_970', 'max_973', 'max_975', 'max_981', 'max_98713', 'max_98723', 'max_996'])
+              matches = []
+              seen = set()
+              for row in rows:
+                  a, b, value = [dim.get('name') for dim in row.get('dimensions', [])]
+                  if (a, b) != ('max2_public_context_v1', 'offer_id'):
+                      continue
+                  if value not in allowed:
+                      continue
+                  visits, users, params_number = row.get('metrics', [])
+                  if value in seen or any(not isinstance(n, (int, float)) or n < 0 or n != int(n)
+                                          for n in (visits, users, params_number)):
+                      raise Stop('INVALID_OFFER_ROW')
+                  seen.add(value)
+                  matches.append({'offer_id': value, 'visits': int(visits),
+                                  'users': int(users), 'parameter_occurrences': int(params_number)})
+              if not matches:
+                  raise Stop('NO_OFFER_ROWS')
+              matches.sort(key=lambda row: (-row['visits'], -row['users'], int(row['offer_id'][4:])))
+              return {'http': 200, 'counter': COUNTER, 'sampled': raw['sampled'],
+                      'sample_share': raw.get('sample_share'), 'total_rows': raw['total_rows'],
+                      'dimension_path': ['max2_public_context_v1', 'offer_id'], 'offers': matches}
+          
+          
+          def collect(token):
+              for name, read in (
+                  ('metrika_offer_ranking', metrika),
+              ):
+                  try:
+                      RESULT['checks'][name] = read(token)
+                  except urllib.error.HTTPError as error:
+                      RESULT['checks'][name] = {'http': error.code, 'code': 'READ_FAILED'}
+                      error.close()
+                  except Stop as error:
+                      RESULT['checks'][name] = error.info
+                  except (ValueError, KeyError, TypeError, OSError):
+                      RESULT['checks'][name] = {'code': 'INVALID_RESPONSE_OR_TRANSPORT'}
+              RESULT['status'] = ('COLLECTED' if all(row.get('http') == 200 for row in RESULT['checks'].values())
+                                  else 'PARTIAL')
+          
+          
+          def timeout(*_):
+              raise Stop('TIME_BUDGET')
+          
+          if __name__ == '__main__':
+              signal.signal(signal.SIGALRM, timeout)
+              signal.alarm(85)
+              try:
+                  collect(load_local_config())
+              except Stop as error:
+                  RESULT.update(error.info, status='READ_FAILED')
+              except Exception:
+                  RESULT.update(code='LOCAL_READER_FAILED', status='READ_FAILED')
+              finally:
+                  signal.alarm(0)
+              RESULT['finished_at_utc'] = datetime.now(timezone.utc).isoformat()
+              print(json.dumps(RESULT, ensure_ascii=False, allow_nan=False))
+          
+          MAX2_READER
+          cat > run-max2-observer.py <<'MAX2_RUNNER'
+          """Reuse established SSH credentials and continuity pin; publish ciphertext only."""
+          import base64
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          
+          PIN = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
+          
+          
+          class SafeStop(Exception):
+              pass
+          
+          
+          def execute(work):
+              if not all(os.environ.get(k) for k in ('SSH_KEY', 'SSH_HOST', 'SSH_USER')):
+                  raise SafeStop('ESTABLISHED_SSH_SETTINGS_UNAVAILABLE')
+              try:
+                  raw = os.environ['SSH_KEY'].replace('\r', '')
+                  raw = raw.replace('\\n', '\n') if 'PRIVATE KEY' in raw else base64.b64decode(raw).decode()
+                  key = work / 'key'
+                  key.write_text(raw.rstrip() + '\n')
+                  key.chmod(0o600)
+              except Exception:
+                  raise SafeStop('SSH_KEY_FORMAT_INVALID') from None
+              host = os.environ['SSH_HOST']
+              user = os.environ['SSH_USER']
+              if not re.fullmatch(r'[A-Za-z0-9_.:-]+', host) or host.startswith('-') or not re.fullmatch(r'[A-Za-z0-9_-]+', user):
+                  raise SafeStop('SSH_TARGET_INVALID')
+              scan = subprocess.run(['ssh-keyscan', '-T', '10', '-t', 'ed25519,ecdsa,rsa', host],
+                                    capture_output=True, text=True, timeout=35)
+              matches = []
+              for line in scan.stdout.splitlines():
+                  fields = line.split()
+                  if len(fields) < 3 or fields[0].startswith('#'):
+                      continue
+                  try:
+                      fp = 'SHA256:' + base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+                  except Exception:
+                      continue
+                  if fp == PIN:
+                      matches.append(line)
+              if not matches:
+                  raise SafeStop('HOST_CONTINUITY_PIN_MISMATCH_STOP')
+              known = work / 'known_hosts'
+              known.write_text('\n'.join(matches) + '\n')
+              reader = Path('audit/max2-offer-readonly.py').read_bytes()
+              if hashlib.sha256(reader).hexdigest() != os.environ['READER_SHA256']:
+                  raise SafeStop('REVIEWED_READER_CHANGED')
+              compile(reader, 'fixed-yandex-access-reader', 'exec')
+              options = ['-i', str(key), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+                         '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(known),
+                         '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=15',
+                         '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2']
+              remote = 'cd /var/www/anytoour/data/www/d.anytoour.ru && .venv/bin/python -I -B -'
+              with (work / 'report.json').open('wb') as output, (work / 'error').open('wb') as error:
+                  try:
+                      process = subprocess.run(['ssh', *options, user + '@' + host, remote], input=reader,
+                                               stdout=output, stderr=error, timeout=280)
+                  except subprocess.TimeoutExpired:
+                      raise SafeStop('SSH_EXECUTION_TIMEOUT') from None
+              if process.returncode:
+                  detail = (work / 'error').read_text(errors='replace')[:8000]
+                  if 'No such file or directory' in detail or "can't cd" in detail:
+                      raise SafeStop('REMOTE_DIRECTORY_OR_VENV_MISSING')
+                  if 'Permission denied' in detail:
+                      raise SafeStop('SSH_AUTHENTICATION_OR_PERMISSION_FAILED')
+                  if 'Host key verification failed' in detail:
+                      raise SafeStop('HOST_VERIFICATION_FAILED')
+                  raise SafeStop('SSH_EXECUTION_FAILED')
+              path = work / 'report.json'
+              if path.stat().st_size > 4_000_000:
+                  raise SafeStop('REPORT_SIZE_BOUND')
+              report = json.loads(path.read_bytes())
+              if report.get('probe_id') != 'max2-offer-ranking-readonly-20261129':
+                  raise SafeStop('REPORT_SCOPE_MISMATCH')
+              if any(report.get(k) is not False for k in ('server_writes', 'advertising_writes', 'database_opened', 'token_exported')):
+                  raise SafeStop('REPORT_SAFETY_FLAGS_INVALID')
+              return report
+          
+          
+          def main():
+              os.umask(0o077)
+              with tempfile.TemporaryDirectory(prefix='yandex-access-', dir=os.environ['RUNNER_TEMP']) as temp:
+                  try:
+                      report = execute(Path(temp))
+                  except SafeStop as error:
+                      report = {'status': 'TRANSPORT_OR_REPORT_FAILED', 'error_code': str(error)}
+                  except Exception:
+                      report = {'status': 'TRANSPORT_OR_REPORT_FAILED', 'error_code': 'RUNNER_FAILED'}
+                  public = serialization.load_pem_public_key(base64.b64decode(os.environ['REPORT_PUBLIC_KEY_B64']))
+                  data = json.dumps(report, ensure_ascii=False, allow_nan=False).encode()
+                  key, nonce = AESGCM.generate_key(bit_length=256), os.urandom(12)
+                  aad = ('max2-offer-ranking-readonly-20261129-' + os.environ['GITHUB_SHA']).encode()
+                  wrapped = public.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+                  enc = AESGCM(key).encrypt(nonce, data, aad)
+                  b64 = lambda value: base64.b64encode(value).decode()
+                  envelope = {'schema': 1, 'workflow_sha': os.environ['GITHUB_SHA'], 'aad': b64(aad),
+                              'nonce': b64(nonce), 'wrapped_key': b64(wrapped), 'ciphertext': b64(enc)}
+                  output = Path('encrypted-max2-offer')
+                  output.mkdir(exist_ok=True)
+                  (output / 'max2-offer.enc.json').write_text(json.dumps(envelope))
+                  state = report.get('status')
+                  print('READ_RESULT=' + (state if state in ('COLLECTED', 'PARTIAL', 'READ_FAILED', 'TRANSPORT_OR_REPORT_FAILED') else 'UNKNOWN'))
+                  print('ENCRYPTED_REPORT_READY')
+          
+          
+          if __name__ == '__main__':
+              main()
+          
+          
+          MAX2_RUNNER
+          python3 -m py_compile audit/max2-offer-readonly.py run-max2-observer.py
+          python3 run-max2-observer.py
+      - name: Retain encrypted report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: max2-offer-readonly
+          path: encrypted-max2-offer/*.enc.json
+          retention-days: 3
+          if-no-files-found: error
+
