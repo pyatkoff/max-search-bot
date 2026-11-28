@@ -1,4 +1,4 @@
-name: "#1566 Read original Telegram edit observations for six hotel destinations"
+name: "#1566 Verify eight independent Telegram hotel routes in the next wave"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
@@ -16,7 +16,7 @@ jobs:
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '64363b2c7b33a7f0166bde415f20b4166b0ce1e5' && github.run_attempt == 1
+      github.event.before == '9ce7807de297f4b9c43307a9d2197aae35dcf611' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
-          test "$(git rev-parse HEAD^)" = '64363b2c7b33a7f0166bde415f20b4166b0ce1e5'
+          test "$(git rev-parse HEAD^)" = '9ce7807de297f4b9c43307a9d2197aae35dcf611'
           test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
       - name: Check out main for the existing release verifier
@@ -174,7 +174,7 @@ jobs:
               assert re.fullmatch(expression,value) and source.count(marker)==1
               source=source.replace(marker,value)
           entry=r'''
-          $pairs = [12125 => ["626", "230", "p_mKEYgVBSxa2-U0--KBjpL_S4", "903c28677ee98731dd63b482294aee14320c79c63cde1bc5ed2bffc772e399ca"], 547 => ["624", "237", "p_Ij2wd8r3kHNa_gB7-F00Xq52", "d85b2601045bf41e08e33c7df22c9b0637c0151eb4e64a909ee0af633579f64f"], 341 => ["298", "277", "p_Sxorh2MILY_Cpvu0BW7EiGPi", "afb135aa96f699ef3cdd774951ba9c158a0c2eb92fdf8e055210b26d83799df1"], 132016 => ["550", "325", "p_vcy9NZZwXaVtvOrRkPoyQGMK", "ff8c76c20c05d4d758ea6f2739e91e288023f05c2b379a0610c92ec6b54ff1b6"], 253 => ["144", "612", "p_Z7JroaPNw2OtOCRhJU0wkE4D", "1633db99f8f63aef5bf17908f8fa4abeaa24a29883546d17f99cd6b91f8efbd6"], 4079 => ["498", "805", "p_kxf8Ybu5hX_5CND_q7Y9RgLH", "1004ab354d71beb87e71a13d6165ecb0815b006762db2811ee4d54202c279256"]];
+          $pairs = [50869 => ["513","1784","p_kwZT6U2eDztkfjcBk280oSse","24bde0f15777cdd7b3a5676a4992a4902f4389aaa71cae7eadf2ef8ede4fa311"], 240 => ["22","501","p_hLLhAxNIo75YtuCbqQJnlWUU","f9fbba4347d36eb58177c0172ccf2280e1664fb83b40dd10a451c57993875d24"], 1074 => ["189","232","p_mcUc9-JQzxKEF9oADbG6eV_Z","f6f97fe0dbeb867bc61ddd7fc9e382cb29fb11628cffe1c253a04f95622c320f"], 1439 => ["300","954","p_x7QU4I4myojh_xngLbNQPY7Q","d8c86ece2cad834548556dd388036e4a039dcb101bb57b00ff0b2c4958d824f7"], 28581 => ["326","270","p_m_6kKuoVqsi3qeCykzo35S69","80b1f7876df1e03936edeff0b8af96e38a90b53c5cb7260d7b6103af288f4ddf"], 90236 => ["275","1763","p_D5a95exKoczhkoHBfnnaL6b9","7a618c3a17a9f0c8347e828dab6e9c4cdc28d168062151adcf1cc2e2a26e40f5"], 1971 => ["15","1316","",""], 115918 => ["100","1319","",""]];
           $out = ['operation' => 'hotel_existing_six_route_observation', 'read_only' => true,
               'repository_sha' => REPOSITORY_SHA, 'application_sha' => APPLICATION_SHA,
               'native_run_id' => NATIVE_RUN_ID, 'rows' => []];
@@ -210,7 +210,7 @@ jobs:
                   try {
                       $sourcePost = publicationRead($pdo, $registry, 10, $from);
                       $targetPost = publicationRead($pdo, $registry, 6, $to);
-                      $binding = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $token);
+                      $binding = $token === '' ? null : $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $token);
                       $project = static function (?array $post): ?array {
                           if ($post === null) return null;
                           return array_intersect_key($post, array_flip(['publication_id', 'version_id', 'state', 'post_url', 'hotel_id',
@@ -316,7 +316,7 @@ jobs:
           d=json.load(open('pub/registry.json'))
           assert d['read_only'] is True and d['operation']=='hotel_existing_six_route_observation'
           if d['ok']:
-              assert len(d['rows'])==6 and {x['offer_id'] for x in d['rows']}=={'tg_12125','tg_547','tg_341','tg_132016','tg_253','tg_4079'}
+              assert len(d['rows'])==8 and {x['offer_id'] for x in d['rows']}=={'tg_50869','tg_240','tg_1074','tg_1439','tg_28581','tg_90236','tg_1971','tg_115918'}
           print(json.dumps(d))
           PY
           test "$status" -eq 0
@@ -324,7 +324,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-telegram-six-route-observation
+          name: issue-1566-telegram-next-eight-observation
           path: |
             pub/registry.json
           retention-days: 7
