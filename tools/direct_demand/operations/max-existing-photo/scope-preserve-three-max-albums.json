@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "archive_run_id": "46192322319",
+  "archive_sha256": "887a45391af310e2e700bb0feb4ea58424942e460c3cccb50fce7ee5b37c6907",
+  "archive_registry_sha256": "c9adda3f4b39b45feeae97e42323b54846b409b690ee77ae46fb498616b72c1e",
+  "rows": [
+    {
+      "hotel_id": 88750,
+      "name": "The X Belek",
+      "source_id": 814,
+      "source_url": "https://max.ru/channel_anytour/AaG3MmMJYLc",
+      "target_mid": "mid.ffffc1752b045fed019bef75ccdb600a",
+      "target_url": "https://max.ru/anytour/AZvvdczbYAo",
+      "target_ms": 1769249033435,
+      "target_fingerprint": "f5f0bddff60d2bf78920b57d9ff1de0c2b2d457b29fddc56968a9af882ec3794",
+      "target_photo_count": 7,
+      "source_mid": "mid.ffffb6caf0606fed01a1b732630960b7",
+      "mode": "same_hotel_album_button",
+      "original_legacy_identity_sha256": "5dc4339c79577386fb9aa7bab6d60ecc16dae5b94df9bdbd2b5a6d73ec57c0a0",
+      "target_photo_order_sha256": "06974f63ccbf2d5714235234ef37fe263e83a83bc7714c652fbb798aff28a558",
+      "target_caption_sha256": "906a053c0a5e2c79ce7c79f7ce195f45d5654c9c9242e576cfd0120571716fd4",
+      "target_markup_sha256": "e525818683c5731d09d1d6013051e31bae30bf55c65173b05cb188d314ddf754"
+    },
+    {
+      "hotel_id": 116932,
+      "name": "Chateau Du Village",
+      "source_id": 514,
+      "source_url": "https://max.ru/channel_anytour/AaG15qI5McY",
+      "target_mid": "mid.ffffc1752b045fed019c32995d460eb0",
+      "target_url": "https://max.ru/anytour/AZwymV1GDrA",
+      "target_ms": 1770375437638,
+      "target_fingerprint": "e4db114aad5a526a1cfa8c7755c5edba176dae441eb0e04542240ce869b08277",
+      "target_photo_count": 9,
+      "source_mid": "mid.ffffb6caf0606fed01a1b5e6a23931c6",
+      "mode": "same_hotel_album_button",
+      "original_legacy_identity_sha256": "8502bdd4652d4302305ebf5d54a95f5d90b69fa14e92a84f31ee5921326af10e",
+      "target_photo_order_sha256": "2fa249ed98c3133994dc24d6ab6e451f42bbba9fcadfe2d5a16be4123771c9bc",
+      "target_caption_sha256": "6aae7e4e52340d1afebf8defab749fdadc50e8971337463beee77895b2b048e8",
+      "target_markup_sha256": "4576d2a6987e1d5de35ff3bf90877dd9f192ec2d7e43e44cbc0e066ea05c81ee"
+    },
+    {
+      "hotel_id": 119046,
+      "name": "Sugar Marina",
+      "source_id": 1116,
+      "source_url": "https://max.ru/channel_anytour/AaG38ye_T4k",
+      "target_mid": "mid.ffffc1752b045fed019fdb57d2a637db",
+      "target_url": "https://max.ru/anytour/AZ_bV9KmN9s",
+      "target_ms": 1786091393702,
+      "target_fingerprint": "d454a4417b060ac51e1e28da031dd8936c7dd900b04d55f6c528471eac981d8b",
+      "target_photo_count": 9,
+      "source_mid": "mid.ffffb6caf0606fed01a1b7f327bf4f89",
+      "mode": "same_hotel_album_button",
+      "original_legacy_identity_sha256": "d2a7bfa00355eda5a23f2b9ed39fe24cb45f3b7cef9c929589e922ba06125f7c",
+      "target_photo_order_sha256": "04b10a5d43829013579dbfd92920189eb683f89bdbfd1dbc4dda59de90cb0e9c",
+      "target_caption_sha256": "569d9dc9bf22cd4811561730916b198093a6b04562498433e88efd1a8d00acd4",
+      "target_markup_sha256": "27a3bc7d73a20b0be293381ab37f4e1b2153980e62257b0426d5a4056a9143f5"
+    }
+  ],
+  "native_source": {
+    "operation": "max_commercial_album_sources_read_only",
+    "run_id": 46193760660,
+    "attempt": 1,
+    "job_id": 141130204992,
+    "workflow_head": "a1cfb8fb8338c1c53843872d4ab36a74212aa91c",
+    "artifact_id": 15282193727,
+    "zip_sha256": "f7b3f1b565ba7fa9c8f59f36993ec7c58ee8628f5a476cf3fdec2c85b512172f",
+    "json_sha256": "6ddb8ba161e1943289ebe8fbd132f4c2f208ecf756a8481e8599cdfec814205b",
+    "repository_sha": "047f633b6892324f5bb67b83b708973d1dd6812e",
+    "application_sha": "047f633b6892324f5bb67b83b708973d1dd6812e"
+  },
+  "route_readback": {
+    "repository": "pyatkoff/tour-max",
+    "run_id": 46193199648,
+    "job_id": 141128455058,
+    "observed_utc": "2026-11-28T21:45:37+00:00",
+    "write_calls": 0
+  }
+}

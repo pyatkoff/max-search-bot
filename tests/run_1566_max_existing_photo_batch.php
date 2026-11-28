@@ -60,6 +60,18 @@ $compileAlbum=static function (array $s, array $a, array $n) use ($encode,$repo,
 };
 $album=$compileAlbum($albumScope,$albumRows,$albumSource);
 check(($album['ready'][241]['plan']['target_photo_count']??null)===3,'pin exact reviewed historical album');
+$buttonScope = $albumScope;
+$buttonNative = $albumSource;
+$buttonScope['rows'][0]['mode'] = 'same_hotel_album_button';
+foreach (['target_photo_order_sha256','target_caption_sha256','target_markup_sha256'] as $field) {
+    $buttonScope['rows'][0][$field] = $buttonNative['rows'][0][$field] = hash('sha256',$field);
+}
+$approvedAlbum = $compileAlbum($buttonScope,$albumRows,$buttonNative);
+check($approvedAlbum['ready'][241]['plan']['kind'] === 'same_hotel_album_button'
+    && $approvedAlbum['ready'][241]['plan']['caption'] === '', 'compile preserved album without replacement caption');
+$buttonNative['rows'][0]['target_photo_order_sha256'] = str_repeat('0',64);
+check($compileAlbum($buttonScope,$albumRows,$buttonNative)['held']===[241=>'invalid_original_album_fingerprint'],
+    'reject altered ordered media evidence before publishing');
 $albumRows['rows'][0]['media'][1]='video';
 check($compileAlbum($albumScope,$albumRows,$albumSource)['held']===[241=>'target_changed_or_occupied'],'reject a mixed-media target');
 $albumScope['native_source']['operation']='max_seven_source_rights';
@@ -159,4 +171,28 @@ try {
     if (file_exists($leasePath.'.previous')) unlink($leasePath.'.previous');
     if (file_exists($leasePath)) unlink($leasePath);
 }
+$albumPhotos = [
+    ['provider'=>'max','type'=>'image','photo_id'=>'11'],
+    ['provider'=>'max','type'=>'image','photo_id'=>'22'],
+    ['provider'=>'max','type'=>'image','photo_id'=>'33'],
+];
+$albumCaption = 'Same hotel in the existing photo album';
+$albumMarkup = [['type'=>'strong','from'=>0,'length'=>10]];
+$albumUrl = 'https://max.ru/anytour/AZ_bV9KmN9s';
+$albumRead = ['message'=>['timestamp'=>1234],
+    'snapshot'=>['text'=>$albumCaption,'markup'=>$albumMarkup,'attachments'=>$albumPhotos,'post_url'=>$albumUrl]];
+$albumPlan = ['kind'=>'same_hotel_album_button',
+    'target_caption_sha256'=>hash('sha256', $albumCaption),
+    'target_markup_sha256'=>hash('sha256', maxEditJson($albumMarkup))];
+$albumProof = ['target_ms'=>1234,'target_url'=>$albumUrl,'target_photo_ids'=>['11','22','33']];
+maxEditValidatePost($albumRead, $albumProof, $albumPlan);
+$wrongOrder = $albumRead;
+$wrongOrder['snapshot']['attachments'] = array_reverse($albumPhotos);
+check(refuses(fn()=>maxEditValidatePost($wrongOrder,$albumProof,$albumPlan),'updated_text_photo_or_history_unconfirmed'),
+    'a button-only edit must preserve every photo in order');
+$wrongMarkup = $albumRead;
+$wrongMarkup['snapshot']['markup'] = [];
+check(refuses(fn()=>maxEditValidatePost($wrongMarkup,$albumProof,$albumPlan),'updated_text_photo_or_history_unconfirmed'),
+    'a button-only edit must preserve the native caption markup');
+
 echo "MAX seven input, publisher lease and no-replay source regression passed\n";
