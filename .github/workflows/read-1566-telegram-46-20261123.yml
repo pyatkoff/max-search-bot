@@ -15,7 +15,7 @@ jobs:
       github.event.repository.id == 1342493152 &&
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
-      github.event.before == '4e036f4ff5bb9068a92fbaeeb6eb757e4b049720' && github.run_attempt == 1
+      github.event.before == 'fdcfdf3e56e4ffc88695ba6d7a6e629e1c366066' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
