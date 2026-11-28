@@ -1,4 +1,4 @@
-name: "Read the current large MAX prices and one new PRICE receipt"
+name: "#1566 Match the priority 500 hotels with the full MAX channel history"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -12,160 +12,183 @@ concurrency:
   group: anytour-issue-1566-registry-read
   cancel-in-progress: false
 jobs:
-  verify_public:
+  registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
-      github.event.repository.id == 1342493152 && github.event.sender.id == 226193297 && github.event.created == false &&
+      github.event.repository.id == 1342493152 &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '89485a4beb056d03d558914036f73a25d8c70e04' &&
+      github.event.sender.id == 226193297 &&
+      github.event.created == false &&
+      github.event.before == '308fe479a4687e45aa76a407408ecfb9e5fa4fbc' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
-      - name: Read both public XML endpoints without visiting advertising links
+      - name: Check out the exact candidate packet
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out main for the existing release verifier
+        uses: actions/checkout@v4
+        with:
+          ref: 047f633b6892324f5bb67b83b708973d1dd6812e
+          path: accepted
+          persist-credentials: false
+      - name: Require current accepted release and actual application
+        working-directory: accepted
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from concurrent.futures import ThreadPoolExecutor
-          import base64
-          import datetime
-          from zoneinfo import ZoneInfo
-          import hashlib
-          import json
-          import urllib.request
-          import html
-          from html.parser import HTMLParser
-          import os
-          import pathlib
-          import re
-          import subprocess
-          import urllib.parse
-          import xml.etree.ElementTree as ET
-
-          def read(scope):
-              url=f"https://app.anytoour.ru/feed/hotel-posts-{scope}.xml"
-              output=pathlib.Path(os.environ["RUNNER_TEMP"])/(scope+".xml")
-              proc=subprocess.run(["curl","--silent","--show-error","--connect-timeout","5","--max-time","15","--max-filesize","8000000",
-                   "--proto","=https","--write-out","%{http_code} %{time_connect} %{time_appconnect} %{time_starttransfer} %{size_download}",
-                   "--output",str(output),url],capture_output=True,text=True,timeout=18)
-              detail={"exit":proc.returncode,"http_and_timings":proc.stdout.strip()}
-              if proc.returncode or not proc.stdout.startswith("200 "):
-                  return scope,detail
-              try:
-                  data=output.read_bytes()
-                  root=ET.fromstring(data)
-                  rows=root.findall(".//offer")
-                  ids=[o.get("id") for o in rows]
-                  ids_unique=all(ids) and len(ids)==len(set(ids))
-                  expected=json.loads('{"max_99713":null,"max_73343":null,"max_43689":null,"max_139":null,"max_2470":null,"max_56092":null,"max_59114":null,"max_63191":null,"max_76588":null,"max_77914":null,"max_106":null,"max_111":null,"max_114":null,"max_2588":null,"max_57028":null,"max_65877":null,"max_63674":null,"max_64918":null,"max_358":null,"max_107938":null,"max_954":null,"max_73055":null,"max_47025":null,"max_12107":null,"max_132":null,"max_469":null,"max_12111":null,"max_70048":null,"max_82606":null,"max_1344":null,"max_260":null,"max_2493":null,"max_3452":null,"max_4181":null,"max_37668":null,"max_43676":null,"max_64895":null,"max_73974":null,"max_74503":null,"max_1972":null,"max_32342":null,"max_241":null,"max_15693":null,"max_293":null,"max_408":null,"max_1260":null,"max_24909":null,"max_800":null,"max_949":null}')
-                  exact={}
-                  for o in rows:
-                      oid=o.get("id")
-                      if oid not in expected:
-                          continue
-                      url=o.findtext("url","")
-                      plain=urllib.parse.unquote(url)
-                      match=re.search(r"_ctx1_([A-Za-z0-9_-]+)",plain)
-                      context=json.loads(base64.urlsafe_b64decode(match[1]+"="*(-len(match[1])%4))) if match else {}
-                      ts=re.findall(r"Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}) МСК\.",o.findtext("description",""))
-                      stamp=datetime.datetime.strptime(ts[0],"%d.%m.%Y, %H:%M").replace(tzinfo=ZoneInfo("Europe/Moscow")) if len(ts)==1 else None
-                      freshness=datetime.datetime.now(ZoneInfo("Europe/Moscow"))-stamp if stamp else None
-                      exact[oid]={"offer_context":context.get("offer_id")==oid,"alias":context.get("post_id"),"origin_host":urllib.parse.urlsplit(url).hostname,"direct_anytour":urllib.parse.urlsplit(url).hostname in ("max.ru","www.max.ru") and urllib.parse.urlsplit(url).path.startswith("/anytour/"),
-                                  "observed_msk":stamp.isoformat() if stamp else None,
-                                  "price_within_36h":freshness is not None and 0<=freshness.total_seconds()<=129600,
-                                  "url_sha256":hashlib.sha256(url.encode()).hexdigest(),
-                                  "attribution_macros":all("{"+k+"}" in plain for k in ("yclid","campaign_id","region_id")),
-                                  "price":o.findtext("price",""),"picture_present":bool(o.findtext("picture",""))}
-                  return scope,dict(detail,offers=len(ids),unique=ids_unique,exact=exact)
-              except (ET.ParseError,OSError,ValueError) as exc:
-                  return scope,dict(detail,error=type(exc).__name__)
-
-          class Preview(HTMLParser):
-              def __init__(self):
-                  super().__init__(convert_charrefs=True)
-                  self.meta={}
-              def handle_starttag(self, tag, attrs):
-                  if tag=="meta":
-                      d=dict(attrs)
-                      if d.get("property"):
-                          self.meta[d["property"]]=d.get("content","")
-
-          def page(entry):
-              key,url=entry
-              try:
-                  req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Cache-Control":"no-cache"})
-                  with urllib.request.urlopen(req,timeout=10) as r:
-                      raw=r.read(3000001)
-                      assert r.status==200 and r.geturl()==url and len(raw)<=3000000
-                  parser=Preview()
-                  parser.feed(raw.decode("utf-8"))
-                  caption=parser.meta.get("og:description","")
-                  img=parser.meta.get("og:image","").strip()
-                  image_response=None
-                  if key in ("469_source","469_target") and img:
-                      target=urllib.parse.urlsplit(img)
-                      assert target.scheme=="https" and target.port in (None,443) and target.username is None and target.password is None
-                      assert re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}",target.hostname or "") and len(img)<1800
-                      probe=subprocess.run(["curl","--silent","--show-error","--proto","=https","--connect-timeout","4","--max-time","10","--max-filesize","8000000","--range","0-255","--output","/dev/null","--write-out","%{http_code} %{content_type} %{size_download}",img],capture_output=True,text=True,timeout=12)
-                      fields=probe.stdout.strip().split()
-                      image_response={"verified":probe.returncode==0 and len(fields)==3 and fields[0] in ("200","206") and fields[1].startswith("image/") and fields[2].isdigit() and int(fields[2])>0,
-                         "http":fields[0] if fields else None,"content_type":fields[1] if len(fields)>1 else None}
-                  return key,{"image_response":image_response,"photo_preview":bool(img),"photo_sha256":hashlib.sha256(img.encode()).hexdigest() if img else None,
-                       "sultan_gardens_heading":"Sultan Gardens" in caption[:180],
-                       "literal_amp_escape":bool(re.search(r"&amp;|&#0*38;|&#x0*26;",caption,re.I)),
-                       "amp_character_present":"&" in caption,
-                       "heading":caption.splitlines()[0][:120] if caption else None}
-              except (OSError,ValueError,AssertionError):
-                  return key,{"result":"public_read_unavailable"}
-
-          with ThreadPoolExecutor(max_workers=3) as pool:
-              feeds=dict(pool.map(read,("max","all")))
-              pages={}
-          print("HOTEL_FEED_RECOVERY_READ="+json.dumps({"observed_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                "feeds":feeds,"public_posts":pages,"route_writes":0,"feed_writes":0,"ad_clicks":0},separators=(",",":")))
-          PY
-
-      - name: Read visible prices and photo previews on the exact three MAX posts
-        continue-on-error: true
+          export READ_REPOSITORY_SHA="$(git rev-parse HEAD)"
+          node - <<'NODE'
+          const fs = require('node:fs')
+          const R = require('./tools/deployment_release')
+          const expectedMain = '047f633b6892324f5bb67b83b708973d1dd6812e'
+          async function check() {
+            const expected = process.env.READ_REPOSITORY_SHA
+            const token = process.env.GITHUB_TOKEN
+            const api = R.makeReadApi(token)
+            const current = async () => (await api('GET', R.API_ROOT+'/git/ref/heads/main')).object.sha
+            if (expected !== expectedMain || await current() !== expected) throw Error('main_changed')
+            const observed = await R.readRecord(api)
+            const resolution = await R.resolveCurrent(api, {sha:expected}, observed)
+            if (!resolution.ready || resolution.repository_sha !== expected || !/^[a-f0-9]{40}$/.test(resolution.application_sha)) throw Object.assign(Error('release_pending'),{code:'release_pending'})
+            const latest = await R.readRecord(api)
+            if (latest.blob !== observed.blob || latest.record_digest !== observed.record_digest || await current() !== expected) throw Error('accepted_release_changed')
+            fs.appendFileSync(process.env.GITHUB_ENV, 'REPOSITORY_SHA='+expected+'\nAPPLICATION_SHA='+resolution.application_sha+'\n')
+          }
+          async function admit() {
+            const until = Date.now() + 85000
+            for (;;) {
+              try { return await check() }
+              catch (e) {
+                if (!['release_pending','record_changed'].includes(e.code || e.message) || Date.now() >= until) throw e
+                await new Promise(resolve=>setTimeout(resolve, 10000))
+              }
+            }
+          }
+          admit().catch(error => { console.error('read_release_refused', error.code || error.message || 'release_not_accepted'); process.exitCode=1 })
+          NODE
+      - name: Bind the reviewed MAX reader to this installation and run
+        shell: bash
         run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
           python3 - <<'PY'
-          from concurrent.futures import ThreadPoolExecutor
-          from html.parser import HTMLParser
-          import json, re, urllib.request
+          import hashlib, os, pathlib, re
+          source = pathlib.Path('tools/direct_demand/operations/read-1566-max-archive-20261123.php').read_bytes()
+          assert hashlib.sha256(source).hexdigest() == '55076c54733c655d08b87540cc66fb3588c51542322356ca4e270043e9347475'
+          app = os.environ['APPLICATION_SHA']
+          repo = os.environ['REPOSITORY_SHA']
+          run = os.environ['GITHUB_RUN_ID']
+          assert re.fullmatch(r'[a-f0-9]{40}', app) and re.fullmatch(r'[a-f0-9]{40}', repo) and re.fullmatch(r'[1-9][0-9]*', run)
+          original = source.decode()
+          names = "[[64918,\"You & Me Maldives\"],[241,\"Pickalbatros Makadi Resort\"],[293,\"Pickalbatros Laguna Vista\"],[358,\"Rixos Sharm El Sheikh\"],[1569,\"Utopia World\"],[2493,\"W Maldives\"],[4079,\"Sunny Beach Resort\"],[4091,\"Vinpearl Resort Nha Trang\"],[7458,\"Four Seasons Resort The Nam Hai, Hoi An\"],[15693,\"The Makadi Spa\"],[75100,\"Barut Goia\"],[246,\"JAZ Fayrouz\"],[253,\"Safir Sharm Waterfalls Resort\"],[466,\"Stella Beach Resort & Spa Makadi Bay\"],[132,\"Beach Albatros Resort\"],[150,\"Pickalbatros Citadel\"],[206,\"Palace Beach Hotel\"],[231,\"The Grand Makadi\"],[266,\"Lido Sharm\"],[288,\"King Tut Aqua Park Beach Resort\"],[371,\"Reef Oasis Beach Resort\"],[483,\"SUNRISE Royal Makadi Resort\"],[713,\"Naithonburi Beach Resort\"],[768,\"Royal Cliff Beach Terrace\"],[1096,\"Club Hotel Phaselis Rose\"],[1257,\"Bellis Deluxe Hotel\"],[1972,\"Moreno Horizon Spa & Resort\"],[2588,\"Jumeirah Beach Hotel\"],[11791,\"Sofitel Mauritius L’Impérial Resort & Spa\"],[12111,\"Mövenpick Sharm El Sheikh\"],[14140,\"Stella Makadi Gardens Resort & Spa\"],[26844,\"OUTRIGGER Mauritius Beach Resort\"],[28460,\"Akra V\"],[54605,\"Fairmont Fujairah Beach Resort\"],[64914,\"Stella Di Mare Dubai Marina\"],[82106,\"Rixos Premium Alamein\"],[107938,\"The Marin Phuket\"],[43689,\"Fusion Resort Cam Ranh\"],[236,\"Grand Rotana Resort & Spa\"],[381,\"Rehana Royal Beach Resort Aqua Park & Spa\"],[454,\"JAZ Solaya\"],[465,\"Stella Di Mare Beach Hotel & Spa\"],[1035,\"Lara Barut Collection\"],[1105,\"Club Hotel Turan Prince World\"],[1451,\"Delphin BE Grand Resort\"],[1960,\"Amwaj Beach Club Abu Soma\"],[2470,\"Sun Siyam Olhuveli\"],[3415,\"Royal Holiday Palace\"],[4270,\"Dusit Thani Laguna Phuket\"],[50869,\"Riu Sri Lanka\"],[51238,\"Radisson Blu Galle\"],[56092,\"Gravity Hotel & Aqua Park Hurghada\"],[63191,\"Jumeirah Saadiyat Island\"],[77914,\"Sunrise Tucana Resort\"],[79071,\"Wyndham Garden Grandworld Phu Quoc\"],[85417,\"Jawakara Islands Maldives\"],[106,\"Aladdin Beach Resort\"],[109,\"Pickalbatros Aqua Vista\"],[114,\"Ali Baba Palace\"],[125,\"Pickalbatros Aqua Blu Sharm\"],[133,\"Pickalbatros Aqua Park Hurghada\"],[174,\"Pickalbatros Dana Beach Resort\"],[195,\"Dreams Beach Resort\"],[240,\"Happy Life Village Dahab\"],[247,\"Long Beach Resort Hurghada\"],[263,\"Steigenberger Coraya Beach\"],[268,\"JAZ Makadi Saraya Resort\"],[272,\"Continental Hotel Hurghada\"],[287,\"Kempinski Hotel Soma Bay\"],[302,\"Lotus Bay Beach Resort\"],[341,\"Nubian Village\"],[389,\"Pickalbatros Royal Moderna\"],[393,\"Pickalbatros Royal Grand\"],[408,\"Savoy Sharm El Sheikh\"],[415,\"Seagull Beach Resort\"],[441,\"Siva Grand Beach\"],[497,\"Titanic Resort & Aqua Park\"],[513,\"Naama Bay Hotel & Resort\"],[599,\"Centara Grand Mirage Beach Resort Pattaya\"],[632,\"Dusit Thani Pattaya\"],[706,\"Paradox Resort Phuket\"],[800,\"Sugar Marina Resort Art Karon Beach\"],[932,\"Titanic Palace\"],[948,\"Adalya Bliss\"],[954,\"Akka Alinda Hotel\"],[955,\"Akka Antedon Hotel\"],[975,\"Nirvana Dolce Vita\"],[996,\"Corendon Playa Kemer\"],[1032,\"Acanthus Cennet Barut Collection\"],[1033,\"Barut Hemera\"],[1055,\"Blue Star Hotel\"],[1067,\"Catamaran Quality Times\"],[1074,\"Gural Premier Belek\"],[1100,\"Club Hotel Sera\"],[1124,\"Club Hotel Sidelya\"],[1142,\"Crystal Flora Beach Resort\"],[1143,\"Crystal Paraiso Aqua Collection\"],[1149,\"Qvor Kirman Premium\"],[1151,\"Delphin Palace\"],[1221,\"Megasaray Resort Side\"],[1313,\"L'oceanica Beach Resort\"],[1334,\"Leodikya Kirman Premium\"],[1336,\"Limak Arcadia Sport Resort\"],[1344,\"Lonicera Resort & Spa\"],[1402,\"Orange County Kemer\"],[1420,\"Papillon Ayscha\"],[1421,\"Papillon Belvil\"],[1429,\"Dobedan World Palace\"],[1439,\"Rai Premium Tekirova\"],[1588,\"Kremlin Palace\"],[1589,\"Swandor Topkapi Palace\"],[1647,\"Grand Yazici Club Turban\"],[1959,\"AMC Royal Hotel & Spa\"],[1971,\"Pickalbatros Palace Resort Sharm El Sheikh\"],[1981,\"JAZ Neo Naama Bay\"],[2435,\"COMO Cocoa Island\"],[2436,\"Conrad Maldives Rangali Island\"],[2457,\"Six Senses Kanuhura\"],[2458,\"Komandoo Island Resort & Spa\"],[2478,\"Shangri La Villingili Resort & Spa\"],[2522,\"Beach Rotana\"],[2794,\"Cinnamon Bentota Beach\"],[3405,\"Maxx Royal Belek\"],[3452,\"Liberty Hotels Lykia\"],[4054,\"Muine Century Beach Resort & Spa\"],[4060,\"Ocean Star Resort\"],[4074,\"Seahorse Resort\"],[8020,\"The Lamai Samui\"],[8094,\"Phulay Bay, a Ritz Carlton Reserve\"],[9321,\"Club Marvy\"],[9373,\"Sunrise Diamond Beach Resort\"],[12107,\"JAZ Fanara Resort & Residence\"],[12114,\"JAZ Elite Palace 16+\"],[13870,\"Steigenberger Makadi 16+\"],[14135,\"Hawaii Resort Phu Quoc\"],[15873,\"White City Resort\"],[15879,\"Belazur Kirman Signature\"],[22791,\"Thien Thanh Phu Quoc Resort\"],[23723,\"Banyan Tree Lang Co\"],[27426,\"Rubi Platinum Spa Resort & Suites\"],[27652,\"Lucida Beach Hotel\"],[28272,\"Anantara Layan Phuket Resort\"],[28327,\"Nirvana Mediterranean Excellence\"],[28509,\"Green World Hotel Nha Trang\"],[28581,\"Ma Biche Kemer By Werde Hotels\"],[28754,\"Kleopatra Atlas\"],[30158,\"БОГАТЫРЬ\"],[32322,\"Four Seasons Resort Dubai at Jumeirah Beach\"],[32342,\"Vinpearl Resort & Spa Phu Quoc\"],[40222,\"JAZ Aquaviva\"],[41149,\"Vinpearl Resort & Spa Nha Trang Bay\"],[41495,\"Liberty Central Nha Trang\"],[45496,\"Asia Beach Resort & Spa\"],[46670,\"Trendy Lara\"],[49084,\"Titanic Luxury Collection Bodrum\"],[54193,\"SOL by Melia Phu Quoc\"],[55511,\"Trendy Verbena Beach\"],[57650,\"Red Sun Nha Trang Hotel\"],[58088,\"Cape Kudu Hotel\"],[61159,\"Aloft Palm Jumeirah\"],[61623,\"InterContinental Phu Quoc Long Beach Resort\"],[65108,\"The Westin Maldives Miriandhoo Resort\"],[65164,\"Vinpearl Beachfront Nha Trang\"],[65712,\"Granada Luxury Beach\"],[65877,\"Vesna Hotel\"],[66547,\"VARU by Atmosphere\"],[66564,\"Erica Nha Trang\"],[69116,\"Selectum Noa Resort Cam Ranh\"],[73082,\"Hilton Abu Dhabi Yas Island\"],[73343,\"The Grand Palace\"],[73477,\"Siyam World Maldives\"],[74503,\"NG Phaselis Bay\"],[76318,\"Le Méridien Maldives Resort & Spa\"],[80713,\"Wyndham Residences The Palm\"],[82504,\"Madifushi Private Island\"],[82606,\"Lonicera World Hotel\"],[82716,\"NH Collection Dubai The Palm\"],[90236,\"The V Luxury Resort\"],[91404,\"Swissotel Sharm El Sheikh Managed By Rixos\"],[98723,\"Cleopatra Luxury Resort Sharm Adults Only\"],[115918,\"Rixos Radamis\"],[126417,\"Radisson RED Danang\"],[127988,\"JW Marriott Hotel & Suites Saigon\"],[131884,\"Courtyard by Marriott Danang Han River\"],[24909,\"Graceland Khao Lak Beach Resort\"],[1260,\"IC Hotels Santai Family Resort\"],[132016,\"Voyage Kundu\"],[547,\"Anantara Mai Khao Phuket Villas\"],[12125,\"OZEN Reserve Bolifushi\"],[81173,\"White Hills Resort\"],[12112,\"Sunrise Aqua Joy Resort\"],[111801,\"JAZ Elite Asteria\"],[245,\"JAZ Sharm Dreams\"],[250,\"Swiss Inn Resort Hurghada\"],[310,\"Pickalbatros Golf Beach Resort\"],[67910,\"Rixos Premium Magawish Suites & Villas\"],[1422,\"Papillon Zeugma Relaxury\"],[118475,\"Flow Spectrum Resort Sahl Hasheesh\"],[128087,\"Wyndham Garden Phuket Kamala\"],[386,\"Monte Carlo Sharm Resort & Spa\"],[129161,\"Rewaya Majestic Resort\"],[21817,\"Asteria Collection Side\"],[63674,\"Radisson Blu Resort Phu Quoc\"],[50624,\"Diamond Bay Hotel\"],[2219,\"My Home Resort\"],[352,\"Parrotel Aqua Park Resort\"],[61760,\"Saadiyat Rotana Resort & Villas\"],[24898,\"Melissa Kata Beach Resort\"],[1042,\"Belek Beach Resort\"],[113292,\"Granada Luxury Red\"],[119046,\"Sugar Marina Resort Pop Kata Beach\"],[70030,\"Utopia Beach Club\"],[28704,\"Selectum Collection Bodrum\"],[68907,\"Amarina Abu Soma Resort & Aquapark\"],[418,\"SRNTY Sea Reef\"],[9434,\"FANTASIA DE LUXE\"],[325,\"Minamark Resort & Spa\"],[2575,\"Rixos Al Mairid Ras Al Khaimah\"],[443,\"Mercure Hurghada\"],[20288,\"Palm Beach Resort\"],[473,\"Sunny Days El Palacio\"],[2460,\"Kuredu Island Resort\"],[218,\"Four Seasons Resort Sharm El Sheikh\"],[56236,\"Rixos Premium Dubai\"],[2519,\"Atlantis The Palm\"],[23283,\"Rixos Bab Al Bahr\"],[69260,\"Radisson Blu Resort Cam Ranh\"],[61591,\"Vinpearl Empire Nha Trang Affiliated by Meliá\"],[28666,\"Hane Family Resort\"],[46672,\"J'adore Deluxe Hotel & Spa\"],[109900,\"Dream Fun World\"],[111129,\"Side Moon Palace\"],[111045,\"Vox Maris Resort\"],[1077,\"Club Aqua Plaza\"],[1146,\"Akra Antalya\"],[9374,\"Sunrise Arabian Beach Resort\"],[498,\"Titanic Beach Spa & Aqua Park\"],[157359,\"Avia Resort Hotel & Spa\"],[482,\"Sunrise Mamlouk Palace Resort\"],[476,\"Sunrise Garden Beach Resort\"],[32577,\"Sunrise Montemare Resort\"],[4191,\"Tropitel Sahl Hasheesh\"],[416,\"Sunrise Crystal Bay Resort\"],[478,\"Sunrise Holidays Resort\"],[237,\"Sunrise Alma Bay Resort\"],[32575,\"Sunrise Alora Aqua Park Resort\"],[112914,\"Sunrise Anjum Resort\"],[64895,\"Meraki Resort Hurghada\"],[262,\"JAZ Aquamarine\"],[12117,\"JAZ Bluemarine\"],[12119,\"Steigenberger ALDAU Beach\"],[26044,\"Steigenberger Aqua Magic\"],[66150,\"Steigenberger Pure Lifestyle\"],[232,\"JAZ Elite Casa del Mar Beach\"],[233,\"JAZ Casa del Mar Resort\"],[13872,\"JAZ Makadina\"],[13873,\"JAZ Makadi Oasis Resort & Club\"],[280,\"JAZ Makadi Star & Spa\"],[456,\"JAZ Neo Dar El Madina\"],[265,\"JAZ Lamaya Resort\"],[21475,\"Baron Palace Sahl Hasheesh\"],[1963,\"Baron Resort Sharm El Sheikh\"],[37668,\"Rixos Premium Seagate\"],[55574,\"Pickalbatros White Beach Resort\"],[383,\"JAZ Grand Marsa\"],[108090,\"JAZ Elite Amara\"],[172,\"Pickalbatros Sands Port Ghalib\"],[275,\"Pickalbatros The Palace Port Ghalib\"],[173,\"Pickalbatros Oasis Port Ghalib\"],[110,\"Pickalbatros Jungle Aqua Park\"],[57028,\"Pickalbatros Aqua Park Sharm\"],[178,\"Desert Rose\"],[107965,\"Pickalbatros Laguna Club\"],[78898,\"Pickalbatros Blu Spa\"],[83105,\"Pickalbatros Vita Resort Portofino\"],[69155,\"Steigenberger Resort Alaya\"],[69409,\"Steigenberger Resort Ras Soma\"],[43204,\"Steigenberger Alcazar\"],[1983,\"JAZ Neo Sharks Bay\"],[435,\"Sheraton Soma Bay Resort\"],[109149,\"The Breakers Soma Bay\"],[79059,\"Pickalbatros Water Valley Resort\"],[269,\"TUI BLUE Samaya\"],[80964,\"Meraki Sharm 16+\"],[264,\"JAZ Dahabeya\"],[73342,\"JAZ Soma Beach\"],[278,\"JAZ Belvedere\"],[13869,\"JAZ Neo Saraya Palms\"],[267,\"Iberotel Makadi Beach\"],[384,\"JAZ Neo Reef Marsa\"],[281,\"JAZ Mirabel Beach\"],[75725,\"JAZ Costa Mares 16+\"],[249,\"Hilton Hurghada Plaza\"],[315,\"Hurghada Marriott Beach Resort\"],[260,\"Park Regency Sharm El Sheikh\"],[273,\"Palm Royale Soma Bay\"],[469,\"Sultan Gardens Resort\"],[21477,\"Mövenpick Waterpark Resort & Spa Soma Bay\"],[60589,\"JAZ Neo Ivory\"],[328,\"Mövenpick El Gouna\"],[282,\"JAZ Mirabel Club\"],[235,\"The Grand Resort\"],[382,\"Renaissance Golden View Beach\"],[464,\"Steigenberger Golf Resort El Gouna\"],[103021,\"The Chedi El Gouna\"],[129,\"Cook's Club El Gouna 16+\"],[165,\"Coral Sea Water World\"],[12116,\"Coral Sea Aqua Club\"],[111,\"Pickalbatros Palace Resort Hurghada\"],[163,\"Coral Sea Holiday Resort & Aqua Park\"],[68323,\"Sunrise Solara Aqua Park Resort\"],[56091,\"Ancient Sands Golf Resort & Residences\"],[103124,\"Iberotel Luxor by JAZ\"],[488,\"Three Corners Fayrouz Plaza Beach Resort\"],[139,\"Brayka Bay Resort\"],[342,\"The Oberoi Beach Resort Sahl Hasheesh\"],[1291,\"Akra Kemer\"],[15869,\"Akra Sorgun TUI Blue Sensatori\"],[75377,\"Liberty Fabay\"],[1582,\"Voyage Belek Golf & Spa\"],[1449,\"Rixos Premium Belek\"],[1453,\"Rixos Premium Tekirova\"],[9432,\"Delphin Imperial Lara\"],[1583,\"Voyage Sorgun\"],[1379,\"Miracle Resort\"],[1133,\"Concorde De Luxe Resort\"],[27316,\"Regnum Carya\"],[1559,\"Titanic Deluxe Lara\"],[1417,\"Paloma Grida\"],[1348,\"Seven Seas Hotel Life\"],[1199,\"Gloria Serenity Resort\"],[1464,\"Royal Wings Hotel\"],[9322,\"Paloma Pasha\"],[1672,\"Kempinski Hotel Barbaros Bay\"],[1659,\"TUI BLUE Sarigerme Park\"],[21695,\"TUI BLUE Seno\"],[28668,\"Rixos Premium Gocek\"],[55205,\"Eftalia Ocean\"],[1715,\"Voyage Torba\"],[1543,\"Susesi Luxury Resort\"],[17480,\"TUI BLUE Palm Garden\"],[78251,\"Cullinan Belek\"],[1216,\"Rox Resort Hotel\"],[1095,\"Side Star Resort\"],[24462,\"Uga Jungle Beach\"],[43236,\"Sun Siyam Pasikudah\"],[101694,\"NOOE Maldives Kunaavashi\"],[2469,\"Nika Island Resort & Spa\"],[1352,\"Sherwood Exclusive Kemer\"],[37360,\"Sueno Hotels Deluxe Belek\"],[45199,\"Side Star Park\"],[613,\"Andaman Embrace Patong\"],[108146,\"Anda Barut Collection\"],[1362,\"Pine Beach Belek\"],[68984,\"Le Meridien Khao Lak Resort & Spa\"],[703,\"Phuket Marriott Resort & Spa Merlin Beach\"],[462,\"Sphinx Aqua Park Beach Resort\"],[2050,\"Pullman Pattaya Hotel G\"],[1354,\"Mirage Park Resort\"],[969,\"Gural Premier Tekirova\"],[55647,\"Barut B Suites\"],[120117,\"Khao Lak Marriott Beach Resort & Spa\"],[1065,\"Calista Luxury Resort\"],[116932,\"Chateau Du Village\"],[748,\"Phuket Graceland Resort & Spa\"],[73974,\"Alma Resort Cam Ranh\"],[140,\"Golden Beach Resort\"],[8053,\"Novotel Phuket Vintage Park\"],[58987,\"Seashells Phu Quoc Hotel & Spa\"],[33313,\"Sugar Marina Surf Kata Beach\"],[66555,\"Best Western Premier Sonasea Phu Quoc Resort\"],[110289,\"Club Privé by Rixos Sharm El Sheikh\"],[103731,\"Comodo Nha Trang Hotel\"],[21847,\"Vogue Hotel Supreme Bodrum\"],[512,\"Tropitel Dahab Oasis\"],[15871,\"Crystal Sunset Pearl Collection\"],[20971,\"Sugar Marina Resort Nautical Kata Beach\"],[1653,\"Hilton Dalaman Sarigerme Resort & Spa\"],[501,\"Empire Beach Aqua Park\"],[502,\"Empire Hotel Aqua Park\"],[95165,\"Annova Nha Trang Hotel\"],[50659,\"Sheraton Phu Quoc Long Beach Resort\"],[69261,\"Virgo Hotel\"],[64670,\"Orbit Resort & Spa\"],[4095,\"Yasaka Saigon Nhatrang\"],[13941,\"Blue Pearl Hotel\"],[4071,\"Saigon Mui Ne Resort\"],[54592,\"Granada Luxury Belek\"],[57217,\"Wyndham Grand Phu Quoc\"],[4432,\"Barcelo Coconut Island\"],[1337,\"Limak Atlantis De Luxe\"],[380,\"Rehana Sharm Resort\"],[82567,\"Phuket Emerald Beach Resort\"],[1294,\"Nirvana Cosmopolitan\"],[26530,\"Royal Star Beach Resort\"],[964,\"Crystal Aura Aqua Collection\"],[57066,\"Duyen Ha Resort Cam Ranh\"],[2015,\"Diamond Cottage Resort & Spa\"],[1026,\"Baia Lara Hotel\"],[1350,\"Asteria Family Resort Belek\"],[1140,\"Crystal De Luxe Comfort Collection\"],[1203,\"Goldcity Hotel\"],[55828,\"Selectum Luxury Resort Belek\"],[108167,\"Asteria Mui Ne Resort\"],[47025,\"Adalya Elite Lara\"],[1353,\"Asteria Family Resort Side\"],[47470,\"The Sol Hotel\"],[27647,\"Asteria Bloom Side\"],[1512,\"Spice Hotel & Spa\"],[75041,\"Rubi Platinum Sign\"],[1258,\"IC Hotels Green Palace\"],[66496,\"The Art Nest Hotel Nha Trang\"],[981,\"Ananas Hotel\"],[128508,\"Seaside Boutique Hotel\"],[45516,\"Praha Hotel\"],[15905,\"Royal Garden Beach Hotel\"],[58473,\"Ca Ty Muine Resort\"],[1507,\"Sirene Belek Hotel\"],[65020,\"Costabella Resort Nha Trang\"],[83189,\"The Time Hotel\"],[95159,\"Phuket Kata Resotel\"],[55721,\"TND Hotel\"],[16750,\"Dendro Hotel\"],[340,\"Nubian Island\"],[28325,\"Quattro Beach Resort & Spa\"],[1486,\"Selcukhan Hotel\"],[37527,\"Kimeros Park Holiday Village\"],[48863,\"Sensitive Premium Resort & Spa\"],[15889,\"Grand Park Lara\"],[27642,\"Aska Lara Resort & Spa\"],[76588,\"LIU Resorts\"],[1145,\"Miarosa Kemer Beach\"],[37364,\"Water Side Resort & Spa\"],[17669,\"Ramada Resort By Wyndham Side\"],[1346,\"Selectum Family Comfort Side\"],[120209,\"Lusso Sorgun\"],[1183,\"Fame Residence Kemer & Spa\"],[76515,\"Side Amour Hotel\"],[1684,\"Marmaris Park Hotel\"],[1614,\"Blue Bay Platinum\"],[1228,\"Senza Garden Holiday Club\"],[1134,\"Concordia Celes Hotel\"],[47027,\"Sidemarin Kirman Premium\"],[1101,\"Sidera Kirman Premium\"],[70233,\"Crystal World Of Colours Comfort Collection\"],[1287,\"Kemer Dream Hotel\"],[16794,\"Senza The Inn Resort & Spa\"],[1293,\"Crystal Centro Pearl Collection\"],[37168,\"Litore Resort Hotel & Spa\"],[69184,\"Lonicera Premium\"],[9303,\"Sundia By Liberty Oludeniz\"],[59563,\"Prestige Garden Hotel\"],[74032,\"Serano Club Resort\"],[1521,\"Sultan Of Side\"],[123374,\"Regnum The Crown\"],[1501,\"Selectum Family Resort Side\"],[1139,\"Crystal Admiral\"],[15872,\"Crystal Waterworld Aqua Collection\"],[1141,\"Crystal Family Resort & Spa\"],[28159,\"VONRESORT Golden Beach\"],[1014,\"Side Star Elegance\"],[28326,\"Port Nature Luxury Resort Hotel & Spa\"],[961,\"Utopia Resort & Residence\"],[1433,\"Pirate’s Beach Club\"],[1246,\"Holiday Park Resort\"],[1070,\"Cesars Side\"],[28512,\"Karmir Resort & Spa\"],[78905,\"Serenity Queen Hotel\"],[1273,\"Lago Hotel\"],[88750,\"The X Belek\"],[28779,\"Dream Family Club\"],[37396,\"Orka Lotus Beach\"],[9419,\"Aqua Fantasy Aquapark Hotel & Spa\"],[365,\"Parrotel Beach Resort\"],[1494,\"Rixos Downtown Antalya\"],[1456,\"Sealife Kemer Resort\"],[990,\"Arabella World Hotel\"],[3434,\"Diamond Excellence Resort & Spa\"],[1474,\"Saturn Palace Resort\"],[1292,\"Kempinski Hotel The Dome\"],[1465,\"Rubi Hotel\"],[1015,\"Arcanus Hotels Sorgun\"],[1649,\"Grand Yazici Club Marmaris Palace\"],[28448,\"La Blanche Island Bodrum\"],[1716,\"Selectum Colours Bodrum\"],[7985,\"Kata Silver Sand\"],[30095,\"Сочи Парк Отель\"],[1236,\"Prestige Alanya\"],[1029,\"Crystal Tat Beach Pearl Collection\"],[1331,\"Crystal Prestige Pearl Collection\"],[81578,\"Arcanus Hotels Trendline Side\"],[1591,\"TUI Blue Xanthe\"],[77625,\"Araliya Beach Resort & Spa\"],[2810,\"Hikka Tranz by Cinnamon\"],[1585,\"A Good Life Utopia Family Resort\"],[70289,\"Alexia Resort & Spa\"],[123757,\"Seher Side Quality Resort & Spa\"],[21673,\"TUI Blue Barut Andiz\"],[1126,\"Sun Heaven Hotel\"],[1469,\"Senza Grand Santana\"]]"
+          names = names.replace('\\', '\\\\').replace("'", "\\'")
+          marker = 'function archiveRow(array $message, array $registered, array $previous): array'
+          text_marker = "    $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message);"
+          assert original.count(marker) == original.count(text_marker) == 1
+          definitions = r'''function maxPriorityNormalize(string $value): string
+          {
+              $value = mb_strtolower($value, 'UTF-8');
+              $value = str_replace(['&', 'ё'], [' and ', 'е'], $value);
+              return trim(preg_replace('/[^\pL\pN]+/u', ' ', $value) ?? '');
+          }
 
-          class MaxPreview(HTMLParser):
-              def __init__(self):
-                  super().__init__(convert_charrefs=True)
-                  self.meta={}
-              def handle_starttag(self, tag, attrs):
-                  if tag=="meta":
-                      fields=dict(attrs)
-                      if fields.get("property"):
-                          self.meta[fields["property"]]=fields.get("content","")
-
-          def inspect(row):
-              offer,url,expected=row
-              try:
-                  req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Cache-Control":"no-cache"})
-                  with urllib.request.urlopen(req,timeout=10) as response:
-                      raw=response.read(3000001)
-                      assert response.status==200 and response.geturl()==url and len(raw)<=3000000
-                  page=MaxPreview()
-                  page.feed(raw.decode("utf-8"))
-                  caption=page.meta.get("og:description","")
-                  prices=[re.sub(r"[^0-9]", "", amount) for amount in
-                          re.findall(r"([0-9]+(?:[ \u00a0\u202f][0-9]{3})*)\s*(?:₽|руб)",caption)]
-                  return offer,{"caption_ok":bool(caption),"heading":caption.splitlines()[0][:96] if caption else "",
-                                "photo_preview":bool(page.meta.get("og:image","")),"visible_prices":prices,
-                                "expected":expected,"matches_feed":expected in prices}
-              except (OSError,AssertionError,ValueError):
-                  return offer,{"result":"public_read_unavailable"}
-
-          with ThreadPoolExecutor(max_workers=3) as pool:
-              out=dict(pool.map(inspect,[["max_12107","https://max.ru/anytour/AZwjaZt4Kz8","138354"],["max_469","https://max.ru/anytour/AZ6sX9HGLTk","140889"],["max_12111","https://max.ru/anytour/AZ6wa60cTlw","145346"]]))
-          print("MAX_ATTRIBUTED_PUBLIC_POSTS="+json.dumps(out,ensure_ascii=False,separators=(",",":")))
+          function maxPriorityScan(array $message): array
+          {
+              static $needles;
+              if ($needles === null) {
+                  $names = json_decode(MAX_PRIORITY_HOTELS_JSON, true, 32, JSON_THROW_ON_ERROR);
+                  $needles = [];
+                  foreach ($names as [$id, $name]) {
+                      $shortName = preg_replace('/\s*\([^()]*\)\s*/u', ' ', $name) ?? $name;
+                      $variants = array_unique(array_map('maxPriorityNormalize', [$name, $shortName]));
+                      foreach ($variants as $variant) {
+                          if (mb_strlen($variant, 'UTF-8') >= 5) $needles[$id][] = ' ' . $variant . ' ';
+                      }
+                  }
+              }
+              $raw = $message['body']['text'] ?? '';
+              if (!is_string($raw)) $raw = '';
+              $raw = html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+              $lines = preg_split('/\R/u', $raw) ?: [];
+              $lines = array_values(array_filter($lines, static fn($line) => trim($line) !== ''));
+              $whole = ' ' . maxPriorityNormalize($raw) . ' ';
+              $heading = ' ' . maxPriorityNormalize(implode("\n", array_slice($lines, 0, 2))) . ' ';
+              $headingMatches = [];
+              $captionMatches = [];
+              foreach ($needles as $id => $variants) {
+                  foreach ($variants as $needle) {
+                      if (str_contains($heading, $needle)) $headingMatches[$id] = (int)$id;
+                      if (str_contains($whole, $needle)) $captionMatches[$id] = (int)$id;
+                  }
+              }
+              return ['caption_present' => trim($raw) !== '', 'heading_hotel_ids' => array_values($headingMatches),
+                      'caption_hotel_ids' => array_values($captionMatches)];
+          }'''
+          original = original.replace(marker, "const MAX_PRIORITY_HOTELS_JSON = '" + names + "';\n\n" + definitions + "\n\n" + marker)
+          merge = "    $row += maxPriorityScan($message);\n    $row['registry_hotel_id'] = isset($registered[$mid]) ? $registered[$mid] : null;"
+          original = original.replace(text_marker, merge + '\n' + text_marker)
+          registry_query = "$statement = $pdo->prepare('SELECT external_message_id FROM post_publications WHERE post_channel_id = ?');"
+          query_with_hotel = "$statement = $pdo->prepare(\"SELECT p.external_message_id, CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')) ELSE NULL END AS hotel_catalog_id FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id = ?\");"
+          assert original.count(registry_query) == 1
+          original = original.replace(registry_query, query_with_hotel)
+          key_map = "$registered = array_fill_keys($statement->fetchAll(PDO::FETCH_COLUMN), true);"
+          assert original.count(key_map) == 1
+          original = original.replace(key_map, "$registered = []; foreach ($statement->fetchAll(PDO::FETCH_NUM) as [$mid, $hotel]) { $registered[$mid] = ctype_digit((string)$hotel) ? (int)$hotel : 0; }")
+          guard = "if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {"
+          call = '        $output = runArchive();'
+          assert original.count(guard) == original.count(call) == 1
+          check = "if (trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD')) !== '" + app + "' || trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no')) !== '') { throw new RuntimeException('RELEASE_CHANGED'); }"
+          provenance = "$output += ['native_run_id'=>'" + run + "', 'application_sha'=>'" + app + "', 'repository_sha'=>'" + repo + "'];"
+          isolation = r"""function readArchiveWithEditorLease(): array
+          {
+              $path = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              if (is_link($path) || !is_file($path)) throw new RuntimeException('EDITOR_LEASE_UNKNOWN');
+              $lease = fopen($path, 'rb');
+              if (!is_resource($lease)) throw new RuntimeException('EDITOR_LEASE_UNKNOWN');
+              try {
+                  if (!flock($lease, LOCK_SH | LOCK_NB)) throw new RuntimeException('EDITOR_BUSY');
+                  $stage = 'ARCHIVE_BOOTSTRAP_FAILED';
+                  require_once ARCHIVE_APP . '/config.php';
+                  require_once ARCHIVE_APP . '/services/ChannelPostEntryService.php';
+                  if (ProjectConfig::projectId() !== 'anytour') throw new RuntimeException('WRONG_PROJECT');
+                  $stage = 'ARCHIVE_REGISTRY_READ_FAILED';
+                  $pdo = ConversationDb::connection();
+                  $stamp = static function () use ($pdo): string {
+                      $pdo->exec('SET TRANSACTION READ ONLY');
+                      $pdo->beginTransaction();
+                      try {
+                          $q = $pdo->query('SELECT id,external_message_id,current_version_id,observed_revision_ms FROM post_publications WHERE post_channel_id=4 ORDER BY id');
+                          return hash('sha256', json_encode($q->fetchAll(PDO::FETCH_NUM), JSON_THROW_ON_ERROR));
+                      } finally {
+                          $pdo->rollBack();
+                      }
+                  };
+                  $before = $stamp();
+                  $stage = 'ARCHIVE_NATIVE_READ_FAILED';
+                  $output = runArchive();
+                  $stage = 'ARCHIVE_REGISTRY_READ_FAILED';
+                  if (!hash_equals($before, $stamp())) throw new RuntimeException('REGISTRY_CHANGED');
+                  $output['price_content_shared_lease'] = true;
+                  $output['registry_versions_before_after_sha256'] = $before;
+                  return $output;
+              } catch (Throwable $error) {
+                  if (preg_match('/\A[A-Z_]{3,50}\z/D', $error->getMessage())) throw $error;
+                  throw new RuntimeException($stage ?? 'ARCHIVE_LEASE_FAILED', 0, $error);
+              } finally {
+                  fclose($lease);
+              }
+          }"""
+          program = original.replace(call, "        " + check + "\n        $output = readArchiveWithEditorLease();\n        " + check + "\n        " + provenance).replace(guard, isolation + "\n\nif (PHP_SAPI === 'cli') {")
+          pathlib.Path('pub/read-only.php').write_text(program)
           PY
+          php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -198,89 +221,60 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read canonical identity, exact PRICE journal and visible content under the existing shared lease
+      - name: Read the full channel archive and occupied native identifiers
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
         run: |
           set -euo pipefail
+          umask 077
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP'
-          <?php
-          declare(strict_types=1);
-          use function AnyTour\ExistingPostBatch\maxTransferRead;
-          ini_set('display_errors','0');
-          $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $base='/var/www/anytoour/data/channel-post-operations';
-          $app=trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD'));
-          $out=['ok'=>false,'at'=>gmdate('c'),'application_sha'=>$app,'provider_writes'=>0,'db_writes'=>0,'rows'=>[]];
-          ob_start();
-          try {
-              if(getcwd()!==$root || !in_array($app,['69e41c8011b4c67692f631cf435dd20d90676c72'],true)) throw new RuntimeException('installed_head_changed');
-              require_once $root.'/config.php';
-              require_once $root.'/services/PromotedHotelPriceWriter.php';
-              require_once $root.'/services/ChannelPostEntryService.php';
-              require_once $root.'/tools/anytour_existing_post_max_transfer.php';
-              if(ProjectConfig::projectId()!=='anytour') throw new RuntimeException('wrong_project');
-              $path=$base.'/monitor-price-after-collection-v1.jsonl';
-              $lease=is_file($path)&&!is_link($path)?fopen($path,'rb'):null;
-              if(!is_resource($lease)||!flock($lease,LOCK_SH|LOCK_NB)) throw new RuntimeException('editor_busy');
-              $db=ConversationDb::connection();
-              $db->exec('SET TRANSACTION READ ONLY');
-              $db->beginTransaction();
-              try {
-                  $registry=new ChannelPostRegistryService($db);
-                  $config=json_decode(file_get_contents($root.'/config/promoted_hotel_price_targets.json'),true,32,JSON_THROW_ON_ERROR);
-                  foreach(json_decode('[{"hotel_id":12107,"platform":"max","publication_id":3604,"url":"https://max.ru/anytour/AZwjaZt4Kz8","mid":"mid.ffffc1752b045fed019c23699b782b3f","price":"138354","observed":"2026-11-24T23:14:00+03:00"},{"hotel_id":469,"platform":"max","publication_id":3606,"url":"https://max.ru/anytour/AZ6sX9HGLTk","mid":"mid.ffffc1752b045fed019eac5fd1c62d39","price":"140889","observed":"2026-11-24T23:14:00+03:00"},{"hotel_id":12111,"platform":"max","publication_id":3607,"url":"https://max.ru/anytour/AZ6wa60cTlw","mid":"mid.ffffc1752b045fed019eb06bad1c4e5c","price":"145346","observed":"2026-11-25T10:22:00+03:00"},{"hotel_id":64895,"platform":"max","publication_id":3617,"url":"https://max.ru/anytour/AZ-OUsaPJjg","mid":"mid.ffffc1752b045fed019f8e52c68f2638","price":"129010","observed":"2026-11-26T03:28:00+03:00"},{"hotel_id":260,"platform":"max","publication_id":3611,"url":"https://max.ru/anytour/AZ7UVbXteP8","mid":"mid.ffffc1752b045fed019ed455b5ed78ff","price":"125304","observed":"2026-11-26T07:48:00+03:00"},{"hotel_id":107938,"platform":"max","publication_id":3862,"url":"https://max.ru/anytour/AZwEq2zVLGY","mid":"mid.ffffc1752b045fed019c04ab6cd52c66","price":"219449","observed":"2026-11-25T21:31:00+03:00"}]',true,32,JSON_THROW_ON_ERROR) as $plan) {
-                      $id=$plan['publication_id']; $item=$plan;
-                      try {
-                          $post=$registry->publication($id);
-                          $snapshot=$post['snapshot']??[];
-                          $meta=$snapshot['metadata']??[];
-                          $item['registry_identity']=is_array($post)&&($post['platform']??null)==='max'
-                              &&($post['channel_id']??null)==='-68765999669267'
-                              &&($post['message_id']??$post['external_message_id']??null)===$plan['mid']
-                              &&($snapshot['post_url']??null)===$plan['url']&&(int)($meta['hotel_catalog_id']??0)===$plan['hotel_id'];
-                          $item['registry_state']=$post['state']??null; $item['version']=$post['version_id']??null;
-                          $bindings=array_values(array_filter($config,static fn($r)=>$r['platform']==='max'&&$r['hotel_id']===$plan['hotel_id']));
-                          $item['price_bound']=count($bindings)===1&&$bindings[0]['url']===$plan['url']&&$bindings[0]['publication_id']===$id;
-                          $item['price_observation']=$meta['promoted_price_observed_at']??null;
-                          $item['feed_observation_installed']=is_string($item['price_observation'])&&strtotime($item['price_observation'])===strtotime($plan['observed']);
-                          $receipt=$base.'/promoted-hotel-price-revisions-v1/'.$id.'.json';
-                          $j=is_file($receipt)&&!is_link($receipt)&&filesize($receipt)<=4096?json_decode(file_get_contents($receipt),true,16,JSON_THROW_ON_ERROR):[];
-                          $item['price_receipt_state']=$j['state']??null;
-                          $item['price_receipt_matches_version']=($j['hotel']??null)===$plan['hotel_id']&&($j['platform']??null)==='max'
-                              &&($j['url']??null)===$plan['url']&&($j['new_version']??null)===(int)$item['version']
-                              &&($j['next_hash']??null)===hash('sha256',(string)($snapshot['text']??''));
-                          $pub=PromotedHotelPriceWriter::maxPublicCaption(PromotedHotelPriceWriter::publicBytes($plan['url']),$plan['url']);
-                          $item['public_caption_matches_registry']=$pub===($snapshot['text']??null);
-                          $visible=[];
-                          preg_match_all('/(?:от\s+)?(\d+(?:[\s\x{00a0}\x{202f}]\d{3})*)\s*(?:₽|руб)/iu',$pub,$matches);
-                          foreach($matches[1]??[] as $digits) $visible[]=preg_replace('/\D/u','',$digits);
-                          $item['public_price_matches_feed']=in_array($plan['price'],$visible,true);
-                          $item['public_amounts']=array_slice(array_values(array_unique($visible)),0,6);
-                          if($item['registry_identity']&&$item['registry_state']==='sent') {
-                              [$msg,$seen]=maxTransferRead(['message_id'=>$plan['mid'],'url'=>$plan['url'],'channel_id'=>'-68765999669267']);
-                              $btn=ChannelPostButtonTransport::buttonUrl($post);
-                              $ctx=ChannelPostEntryService::resolve('max',$post['start_payload'],$registry);
-                              $item['native_photo_matches']=count($seen['attachments'])===1
-                                  &&isset($seen['attachments'][0]['photo_id'])
-                                  &&$seen['attachments'][0]['photo_id']===($snapshot['attachments'][0]['photo_id']??null);
-                              $item['native_caption_matches']=$seen['text']===($snapshot['text']??null);
-                              $item['native_hotel_button_matches']=$btn!==''&&ChannelPostIncomingAdapter::containsOnlyButton($seen,$btn,$post['channel']['button_text'])
-                                  &&(int)($ctx['publication_id']??0)===$id;
-                          }
-                      }catch(Throwable $e){$item['failure']=preg_match('/\A[a-z_]{3,64}\z/D',$e->getMessage())?$e->getMessage():'read_unavailable';}
-                      $out['rows'][]=$item;
-                  }
-                  $out['ok']=true;
-              }finally{$db->rollBack();flock($lease,LOCK_UN);fclose($lease);}
-          }catch(Throwable $e){$out['failure']=preg_match('/\A[a-z_]{3,64}\z/D',$e->getMessage())?$e->getMessage():'reader_unavailable';}
-          ob_end_clean();
-          echo 'MAX_FRESH_PRICE_PUBLICATIONS='.json_encode($out,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR).PHP_EOL;
-          PHP
-      - name: Remove runner-only connection material
+          status=0
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > "$RUNNER_TEMP/max-archive-original.json" || status=$?
+          if test "$status" -ne 0; then
+            python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ['RUNNER_TEMP']) / 'max-archive-original.json'
+          try:
+              d = json.loads(p.read_bytes())
+              print("Archive read failed:", str(d.get('error', 'NO_RECEIPT'))[:80])
+          except (OSError, ValueError):
+              print("Archive read failed before a receipt was produced")
+          PY
+            exit "$status"
+          fi
+          python3 - <<'PY'
+          import collections, hashlib, json, os, pathlib, re
+          original = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'max-archive-original.json').read_bytes()
+          d = json.loads(original)
+          assert d['ok'] and d['history_complete'] and d['messages'] > 0 and d['price_content_shared_lease'] is True
+          assert re.fullmatch(r'[a-f0-9]{64}', d['registry_versions_before_after_sha256'])
+          assert d['native_run_id'] == os.environ['GITHUB_RUN_ID']
+          assert d['application_sha'] == os.environ['APPLICATION_SHA'] and d['repository_sha'] == os.environ['REPOSITORY_SHA']
+          rows = d['rows']
+          assert len(rows) == len({r['mid'] for r in rows}) == len({r['url'] for r in rows}) == d['messages']
+          assert collections.Counter(r['status'] for r in rows) == d['categories']
+          for row in rows:
+              assert re.fullmatch(r'mid\.ffffc1752b045fed[0-9a-f]{16}', row['mid']) and re.fullmatch(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', row['url'])
+              row.pop('text', None)
+              assert isinstance(row['heading_hotel_ids'], list) and isinstance(row['caption_hotel_ids'], list)
+          d.update(operation='priority_500_max_archive_matches', priority_count=500, production_writes=0, provider_writes=0,
+                   original_receipt_sha256=hashlib.sha256(original).hexdigest())
+          pathlib.Path('pub/registry.json').write_text(json.dumps(d,ensure_ascii=False,indent=2)+'\n')
+          print(json.dumps({k:d[k] for k in ('operation','native_run_id','read_utc','pages','messages','categories','application_sha','repository_sha','original_receipt_sha256')}, sort_keys=True))
+          PY
+      - name: Save the bounded native observation
         if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-max-priority-500-native-matches
+          path: pub/registry.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/max-archive-original.json" pub/read-only.php
