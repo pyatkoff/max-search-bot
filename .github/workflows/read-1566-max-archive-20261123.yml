@@ -1,103 +1,58 @@
-name: "#1566 Read exact hotel offers and three MAX archive candidates"
+name: "#1566 Identify the old Fujairah links without opening them"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
 permissions: {}
 jobs:
-  public:
+  read:
     if: ${{ !github.event.deleted && github.run_attempt == 1 && github.repository == 'pyatkoff/max-search-bot' }}
+    timeout-minutes: 2
     runs-on: ubuntu-latest
-    timeout-minutes: 4
     steps:
-      - name: Read exact old public posts without opening external links
+      - name: Read the exact post and only classify its saved link destinations
         run: |
           python3 - <<'PY'
+          from datetime import datetime, timezone
           from hashlib import sha256
           from html.parser import HTMLParser
-          from urllib.error import HTTPError, URLError
+          from urllib.parse import parse_qsl, urlsplit
           from urllib.request import Request, urlopen
-          from datetime import datetime, timezone
-          from xml.etree import ElementTree
-          from unicodedata import normalize
-          import json
-          import re
+          import json, re
 
-          sources = json.loads('[{"url":"https://max.ru/anytour/AZvvdczbYAo","mid":"mid.ffffc1752b045fed019bef75ccdb600a","photo_count":7},{"url":"https://max.ru/anytour/AZwymV1GDrA","mid":"mid.ffffc1752b045fed019c32995d460eb0","photo_count":9},{"url":"https://max.ru/anytour/AZ8nLpmpFcM","mid":"mid.ffffc1752b045fed019f272e99a915c3","photo_count":1}]')
-
-          class Page(HTMLParser):
+          url = "https://max.ru/anytour/AZ8nLpmpFcM"
+          class Links(HTMLParser):
               def __init__(self):
                   super().__init__()
-                  self.meta = {}
-                  self.in_body = False
-                  self.skip = False
-                  self.pieces = []
+                  self.rows = []
+                  self.anchor = None
               def handle_starttag(self, tag, attrs):
-                  attrs = dict(attrs)
-                  if tag == "meta":
-                      self.meta[attrs.get("property", attrs.get("name"))] = attrs.get("content", "")
-                  if tag == "body":
-                      self.in_body = True
-                  if tag in {"script", "style", "svg"}:
-                      self.skip = True
-              def handle_endtag(self, tag):
-                  if tag in {"script", "style", "svg"}:
-                      self.skip = False
+                  if tag == "a":
+                      self.anchor = [dict(attrs).get("href", ""), []]
               def handle_data(self, data):
-                  if self.in_body and not self.skip and data.strip():
-                      self.pieces.append(data.strip())
+                  if self.anchor is not None:
+                      self.anchor[1].append(data)
+              def handle_endtag(self, tag):
+                  if tag == "a" and self.anchor is not None:
+                      self.rows.append((" ".join("".join(self.anchor[1]).split()), self.anchor[0]))
+                      self.anchor = None
 
-          def compact(text, maximum):
-              text = re.sub(r'https?://\S+', '[ссылка]', text)
-              return ' '.join(text.split())[:maximum]
-
-          for row in sources:
-              result = dict(row)
-              try:
-                  request = Request(row["url"], headers={"User-Agent":"Mozilla/5.0","Accept":"text/html"})
-                  with urlopen(request, timeout=10) as response:
-                      body = response.read(1_000_001)
-                      result["status"] = response.status
-                      result["exact_url"] = response.url == row["url"]
-                  if len(body) <= 1_000_000 and result["exact_url"]:
-                      parser = Page()
-                      parser.feed(body.decode("utf-8", "replace"))
-                      result.update({
-                          "title":compact(parser.meta.get("og:title",""),240),
-                          "description":compact(parser.meta.get("og:description",""),400),
-                          "body_excerpt":compact(" ".join(parser.pieces).split("Перейти к посту",1)[0],3000),
-                          "public_photo":bool(parser.meta.get("og:image")),
-                          "html_sha256":sha256(body).hexdigest(),
-                      })
-              except HTTPError as error:
-                  result.update({"status":error.code,"retry_after":error.headers.get("Retry-After")})
-                  print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
-                  if result["retry_after"] or error.code == 429:
-                      break
+          req = Request(url, headers={"User-Agent":"Mozilla/5.0"})
+          with urlopen(req, timeout=14) as resp:
+              assert resp.url == url and resp.status == 200
+              body = resp.read(1_000_001)
+          assert len(body)<=1_000_000
+          parser=Links()
+          parser.feed(body.decode("utf-8","replace"))
+          prices=[]
+          for label, href in parser.rows:
+              if not re.search(r"(187\s*327|215\s*129|221\s*577)",label):
                   continue
-              except (URLError, TimeoutError):
-                  result["error"] = "read_unavailable"
-              print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
-          print("MAX_OLD_PUBLIC_RECEIPT=" + json.dumps({"requested":len(sources),"source_run":46183744826,
-                "observed_at":datetime.now(timezone.utc).isoformat(),"writes":0,"ad_clicks":0}))
-          tokens = (("x", "belek"), ("chateau", "village"), ("фуджейра",), ("fujairah",))
-          for kind in ("max", "all"):
-              receipt = {"feed":kind,"offers":[]}
-              try:
-                  request = Request("https://app.anytoour.ru/feed/hotel-posts-"+kind+".xml")
-                  with urlopen(request,timeout=24) as response:
-                      data = response.read(5_000_001)
-                  if len(data) <= 5_000_000:
-                      for entry in ElementTree.fromstring(data).findall("./shop/offers/offer"):
-                          offer_id = entry.get("id", "")
-                          name = entry.findtext("name", "")
-                          words = set(re.findall(r"\w+", normalize("NFKD",name.lower())))
-                          if not offer_id.startswith("max_") or not any(all(word in words for word in group) for group in tokens):
-                              continue
-                          link = entry.findtext("url","")
-                          receipt["offers"].append({"id":offer_id,"name":name,"has_picture":bool(entry.findtext("picture")),
-                                                    "has_yclid":"{yclid}" in link,"url_sha256":sha256(link.encode()).hexdigest()})
-              except (HTTPError, URLError, TimeoutError, ElementTree.ParseError) as error:
-                  receipt.update({"error":type(error).__name__,"http":getattr(error,"code",None)})
-              print("MAX_ARCHIVE_OFFER_NAMES=" + json.dumps(receipt, ensure_ascii=False))
+              link=urlsplit(href)
+              prices.append({"label":label[:70],"scheme":link.scheme,"host":link.hostname,
+                             "path_sha256":sha256(link.path.encode()).hexdigest(),
+                             "query_keys":sorted({k for k,v in parse_qsl(link.query)}),
+                             "href_sha256":sha256(href.encode()).hexdigest()})
+          print("MAX_FUJAIRAH_PRICE_LINK_EVIDENCE="+json.dumps({"url":url,"observed_utc":datetime.now(timezone.utc).isoformat(),
+                "public_anchors":len(parser.rows),"prices":prices,"writes":0,"ad_clicks":0},ensure_ascii=False))
           PY
