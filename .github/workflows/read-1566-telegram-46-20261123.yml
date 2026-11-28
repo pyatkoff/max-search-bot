@@ -1,33 +1,400 @@
-name: "#1566 Read final admission for the nine Telegram routes"
+name: "#1566 Verify three independent Telegram ROUTE candidates"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
     paths: ['.github/workflows/read-1566-telegram-46-20261123.yml']
 permissions:
   contents: read
-  pull-requests: read
-  issues: read
   actions: read
+  issues: read
+  pull-requests: read
 jobs:
-  release-read:
+  registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.repository.id == 1342493152 &&
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
-      github.event.before == '8bb610a8b68450b3312e27d3f38eb49a672e98a2' && github.run_attempt == 1
+      github.event.deleted == false && github.event.after == github.sha &&
+      github.event.before == '0f3aed55959799cb4a5d1fd33d7565d9b05987a5' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check out the exact read-only observation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: '6ca5b9035c9017d28f525aadc27e42e7544ed733'
+          ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
-      - name: Read ordinary release admission for the exact ROUTE candidate
+      - name: Verify the exact forward change
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
+          test "$(git rev-parse HEAD^)" = '0f3aed55959799cb4a5d1fd33d7565d9b05987a5'
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
+          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
+      - name: Check out main for the existing release verifier
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          path: accepted
+          persist-credentials: false
+      - name: Authenticate the current accepted release before bounded host observation
+        working-directory: accepted
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '6ca5b9035c9017d28f525aadc27e42e7544ed733'
-          node tools/release_priority.js --admit 1788 'a12452f3c9e350fbbd3f041efa2d2540157459de' '6ca5b9035c9017d28f525aadc27e42e7544ed733'
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          const release = require('./tools/deployment_release');
+
+          function currentMain(api) {
+            return api('GET', release.API_ROOT + '/git/ref/heads/main').then(ref => ref.object.sha);
+          }
+
+          async function check() {
+            const repositorySha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            const api = release.makeReadApi(process.env.GITHUB_TOKEN);
+            if (!release.sha(repositorySha) || await currentMain(api) !== repositorySha) {
+              throw Error('main_changed');
+            }
+
+            const before = await release.readRecord(api);
+            const { release: accepted, installation } = release.validateRelease(before.record);
+            if (accepted.release.run_attempt !== 1) throw Error('unsupported_installation_attempt');
+            let resolved;
+            let observationOnly = false;
+            const exactInstallation = accepted.kind === 'installed' &&
+              accepted.repository_sha === accepted.application_sha;
+            const pendingExactInstall = accepted.phase === 'pending_closure' && exactInstallation;
+            const pendingCurrentInstall = pendingExactInstall && accepted.repository_sha === repositorySha;
+            // The canonical resolver accepts a verified installation without a release-slot
+            // binding. A previously accepted installation can support observation only.
+            const unboundExactInstall = pendingExactInstall &&
+              await release.currentBinding(api, accepted.repository_sha) === null;
+            if ((accepted.phase === 'pending_terminal' && release.positive(accepted.closure?.run_id)) ||
+                unboundExactInstall) {
+              await release.requireAncestry(api, accepted.repository_sha, repositorySha);
+              resolved = await release.resolveCurrent(api, { sha: accepted.repository_sha }, before);
+              if (!resolved.ready || resolved.repository_sha !== accepted.repository_sha ||
+                  resolved.application_sha !== accepted.application_sha || resolved.kind !== accepted.kind) {
+                throw Error('installation_not_accepted');
+              }
+              if (unboundExactInstall && !pendingCurrentInstall) observationOnly = true;
+            } else if (pendingCurrentInstall) {
+              // The verified installation may be observed, with no write admission.
+              await release.authenticatePublication(api, before);
+              await release.requireOps(api, repositorySha);
+              observationOnly = true;
+              resolved = { repository_sha: repositorySha, application_sha: repositorySha,
+                kind: accepted.kind, ready: false, perform_actions: false };
+            } else {
+              throw Error('current_release_terminal_unavailable');
+            }
+
+            // Retain interoperability with installed publisher workflows from before
+            // snapshot support, so an independent reader rollout does not stop writes.
+            const writerPath = release.PREFIX + 'edit-1566-ranked-46-historical-telegram.yml';
+            const writer = await api('GET', release.API_ROOT + '/contents/' + writerPath
+              + '?ref=' + resolved.application_sha);
+            if (writer?.type !== 'file' || writer.path !== writerPath || writer.encoding !== 'base64'
+                || typeof writer.content !== 'string' || !Number.isSafeInteger(writer.size)
+                || writer.size < 1 || writer.size > 64000) {
+              throw Error('installed_writer_contract_unconfirmed');
+            }
+            const writerBytes = Buffer.from(writer.content.replace(/\n/g, ''), 'base64');
+            if (writerBytes.length !== writer.size || release.gitBlob(writerBytes) !== writer.sha) {
+              throw Error('installed_writer_contract_changed');
+            }
+            const readOnlySnapshot = writerBytes.includes('--allow-read-only-snapshot');
+            if (observationOnly && !readOnlySnapshot) throw Error('installed_snapshot_not_supported');
+
+            const after = await release.readRecord(api);
+            if (before.blob !== after.blob || before.record_digest !== after.record_digest) {
+              throw Error('accepted_record_changed');
+            }
+            if (await currentMain(api) !== repositorySha) throw Error('main_changed');
+
+            const baselineCurrent = !observationOnly && resolved.repository_sha === repositorySha &&
+              resolved.application_sha === repositorySha;
+            if ((process.env.RANKED_LEGACY_TARGET_ONLY === '1' || process.env.RANKED_TRIAD_SOURCE_IDENTITY_ONLY === '1') &&
+                (!baselineCurrent || !readOnlySnapshot || accepted.phase !== 'pending_terminal' ||
+                 !release.positive(accepted.closure?.run_id))) {
+              throw Error('scoped_observation_requires_current_closed_app');
+            }
+            fs.mkdirSync('../pub', { recursive: true });
+            fs.writeFileSync('../pub/accepted-read-admission.json', JSON.stringify({
+              read_only: true, current_main_sha: repositorySha, application_sha: resolved.application_sha,
+              read_only_snapshot: readOnlySnapshot,
+              observation_only: observationOnly,
+              write_admission: false, baseline_current_for_writer: baselineCurrent, canonical: resolved,
+              record_commit: before.commit, record_blob: before.blob,
+              original_installation_deploy: installation.run_id,
+              original_closer: accepted.closure?.run_id ?? null, checked_at_utc: new Date().toISOString()
+            }) + '\n');
+            console.log('Accepted Telegram read baseline', repositorySha, resolved.application_sha,
+              installation.run_id, accepted.closure?.run_id ?? null, 'current_for_writer=' + baselineCurrent,
+              'observation_only=' + observationOnly);
+            fs.appendFileSync(process.env.GITHUB_ENV,
+              'REPOSITORY_SHA=' + repositorySha + '\nAPPLICATION_SHA=' + resolved.application_sha +
+              '\nRANKED_BASELINE_CURRENT=' + (baselineCurrent ? '1' : '0') +
+              '\nRANKED_READ_ONLY_SNAPSHOT=' + (readOnlySnapshot ? '1' : '0') +
+              '\nRANKED_OBSERVATION_ONLY=' + (observationOnly ? '1' : '0') + '\n');
+          }
+          check().catch(error => {
+            console.error('readonly_accepted_installation_refused', error.code || error.message);
+            process.exitCode = 1;
+          });
+          NODE
+      - name: Bind exact destinations to the admitted release
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p pub
+          python3 - <<'PY'
+          import os,pathlib,re
+          source=pathlib.Path('tools/direct_demand/operations/read-1566-telegram-46-20261123.php').read_text()
+          assert source.count("$out=['schema'=>1") == 1
+          source=source[:source.index("$out=['schema'=>1")]
+          for key,expression in [('APPLICATION_SHA','[a-f0-9]{40}'),('REPOSITORY_SHA','[a-f0-9]{40}'),('NATIVE_RUN_ID','[1-9][0-9]{0,19}')]:
+              value=os.environ['GITHUB_RUN_ID' if key=='NATIVE_RUN_ID' else key]
+              marker='__'+key+'__'
+              assert re.fullmatch(expression,value) and source.count(marker)==1
+              source=source.replace(marker,value)
+          entry=r'''
+          $pairs = [245 => ["107","1788","p_1rsff3LIBvduQH1q4l8AfMRe","95776f90fc660e4b4c242ad9a01655d65993d3c4b3338fbdf82b840ceeb46886"], 1422 => ["174","1787","p_jrEOpBUjrmL_R-I4YlY9XfiC","874bfdd65b79e767f088f437a3e13b7f121b99bafc746396edafa6bf9a72bfa6"], 1042 => ["414","1790","p_RXuBhbYQ4M_Ygzn8x5DFjGqE","f410e0c2f8bb0daa7ae3d9f4ada40e6f7da9b6dc32cf56d5e376263726fce802"]];
+          $out = ['operation' => 'hotel_existing_six_route_observation', 'read_only' => true,
+              'repository_sha' => REPOSITORY_SHA, 'application_sha' => APPLICATION_SHA,
+              'native_run_id' => NATIVE_RUN_ID, 'rows' => []];
+          $pdo = null;
+          try {
+              runtimeRead();
+              requireRead(serverReadBudgetRead(resourcesRead())['allowed'], 'server_resource_hold');
+              ob_start();
+              try {
+                  require APP.'/config.php';
+                  require_once APP.'/services/ProjectConfig.php';
+                  require_once APP.'/services/ChannelPostRegistryService.php';
+                  require_once APP.'/services/ChannelPostButtonTransport.php';
+                  require_once APP.'/services/ChannelPostRuntime.php';
+              } finally {
+                  ob_end_clean();
+              }
+              requireRead(ProjectConfig::projectId() === 'anytour', 'project_changed');
+              $pdo = ConversationDb::connection();
+              requireRead($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'mysql_required');
+              $version = $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+              requireRead(is_string($version) && $version !== '', 'mysql_version_unavailable');
+              $limit = stripos($version, 'mariadb') !== false ? 'SET SESSION max_statement_time=0.6' : 'SET SESSION MAX_EXECUTION_TIME=600';
+              requireRead($pdo->exec($limit) !== false && $pdo->exec('SET SESSION TRANSACTION READ ONLY') !== false
+                  && $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') !== false && $pdo->beginTransaction(), 'readonly_snapshot_unavailable');
+              $registry = new ChannelPostRegistryService($pdo);
+              $source = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1002262666616');
+              $target = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+              requireRead((int)($source['id'] ?? 0) === 10, 'source_channel_changed');
+              requireRead((int)($target['id'] ?? 0) === 6 && ($target['source_key'] ?? '') === 'tg_anytour_msk', 'target_channel_changed');
+              foreach ($pairs as $hotel => [$from, $to, $token, $buttonHash]) {
+                  $entry = ['offer_id' => 'tg_'.$hotel, 'source_mid' => $from, 'target_mid' => $to];
+                  try {
+                      $sourcePost = publicationRead($pdo, $registry, 10, $from);
+                      $targetPost = publicationRead($pdo, $registry, 6, $to);
+                      $targetButton = (string)($targetPost['button_url'] ?? '');
+                      if (preg_match('~\\Ahttps://t\\.me/anyru_bot\\?start=(p_[A-Za-z0-9_-]{8,60})\\z~D', $targetButton, $tokenMatch) === 1) {
+                          $token = $tokenMatch[1];
+                          $buttonHash = hash('sha256', $targetButton);
+                      }
+                      $binding = $token === '' ? null : $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $token);
+                      $project = static function (?array $post): ?array {
+                          if ($post === null) return null;
+                          return array_intersect_key($post, array_flip(['publication_id', 'version_id', 'state', 'post_url', 'hotel_id',
+                              'current_token_resolves', 'one_expected_button', 'native_claim_held_or_unknown', 'accepted_message_receipt_verified', 'receipt']));
+                      };
+                      $entry += ['source' => $project($sourcePost), 'target' => $project($targetPost),
+                          'archive_button_lookup' => is_array($binding) ? [
+                              'publication_id' => $binding['publication_id'] ?? null, 'version_id' => $binding['version_id'] ?? null,
+                              'hotel_id' => $binding['snapshot']['metadata']['hotel_catalog_id'] ?? null,
+                              'post_url' => $binding['snapshot']['post_url'] ?? null] : null,
+                          'target_button_sha256' => $buttonHash !== '' ? $buttonHash : null,
+                          'target_button_matches_registry' => $buttonHash !== '' && isset($targetPost['button_url'])
+                              && hash_equals($buttonHash, hash('sha256', $targetPost['button_url']))];
+                      $history = $pdo->prepare('SELECT id,state,snapshot_json FROM post_versions WHERE publication_id=? ORDER BY version_number DESC LIMIT 20');
+                      $observations = $pdo->prepare('SELECT COUNT(*) FROM post_observations WHERE publication_id=? AND version_id=? AND source_event_key=?');
+                      $entry['matching_authenticated_edit_candidates'] = [];
+                      if (isset($targetPost['publication_id'])) {
+                          $history->execute([(int)$targetPost['publication_id']]);
+                          foreach ($history->fetchAll(PDO::FETCH_ASSOC) as $versionRow) {
+                              $snapshot = json_decode((string)$versionRow['snapshot_json'], true, 48, JSON_THROW_ON_ERROR);
+                              $metadata = $snapshot['metadata'] ?? [];
+                              $raw = $snapshot['raw_body'] ?? [];
+                              $button = $raw['reply_markup']['inline_keyboard'][0][0] ?? [];
+                              $url = $button['url'] ?? '';
+                              if (!is_string($url) || !hash_equals($buttonHash, hash('sha256',$url)) ||
+                                  (string)($raw['message_id'] ?? '') !== $to ||
+                                  (string)($raw['chat']['id'] ?? '') !== '-1001845835645' ||
+                                  !is_int($raw['edit_date'] ?? null)) continue;
+                              $event = $metadata['source_event_id'] ?? '';
+                              if (!is_string($event) || $event === '') continue;
+                              $observations->execute([(int)$targetPost['publication_id'],(int)$versionRow['id'],hash('sha256',$event)]);
+                              $entry['matching_authenticated_edit_candidates'][] = ['version_id'=>(int)$versionRow['id'],
+                                  'version_state'=>$versionRow['state'],'edit_timestamp'=>$raw['edit_date'],
+                                  'observation_kind'=>$metadata['observation_kind'] ?? null,
+                                  'source_event_recorded'=>(int)$observations->fetchColumn() === 1];
+                          }
+                      }
+                  } catch (Throwable $error) {
+                      $entry['reason'] = reasonRead($error);
+                  }
+                  $out['rows'][] = $entry;
+              }
+              $pdo->rollBack();
+              $out['ok'] = true;
+          } catch (Throwable $error) {
+              if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+              $out['ok'] = false;
+              $out['reason'] = reasonRead($error);
+          }
+          echo jsonRead($out), PHP_EOL;
+          exit($out['ok'] ? 0 : 2);
+          
+          '''
+          pathlib.Path('pub/read-only.php').write_text(source+entry)
+          PY
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read admitted Telegram pairs without provider writes
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          status=0
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || status=$?
+          python3 - <<'PY'
+          import json
+          d=json.load(open('pub/registry.json'))
+          assert d['read_only'] is True and d['operation']=='hotel_existing_six_route_observation'
+          if d['ok']:
+              assert len(d['rows'])==3 and {x['offer_id'] for x in d['rows']}=={'tg_245','tg_1422','tg_1042'}
+          print(json.dumps(d))
+          PY
+          test "$status" -eq 0
+      - name: Preserve the original bounded pair observation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-telegram-three-native
+          path: |
+            pub/registry.json
+          retention-days: 7
+          if-no-files-found: warn
+  public-targets:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.repository.id == 1342493152 &&
+      github.actor == 'pyatkoff' &&
+      github.event.sender.id == 226193297 &&
+      github.event.created == false && github.event.forced == false &&
+      github.event.before == '0f3aed55959799cb4a5d1fd33d7565d9b05987a5' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Read exact Telegram archive entries and confirm their buttons
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '0f3aed55959799cb4a5d1fd33d7565d9b05987a5'
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
+          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
+          mkdir -p pub
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tools/direct_demand/operations/read-1566-telegram-46-20261123.php')
+          script=p.read_text()
+          assert script.count("$out=['schema'=>1")==1
+          script=script[:script.index("$out=['schema'=>1")]
+          Path('public-read.php').write_text(script+'''
+          $items = json_decode('[[245,"1788","95776f90fc660e4b4c242ad9a01655d65993d3c4b3338fbdf82b840ceeb46886",1794745986],[1422,"1787","874bfdd65b79e767f088f437a3e13b7f121b99bafc746396edafa6bf9a72bfa6",1794570684],[1042,"1790","f410e0c2f8bb0daa7ae3d9f4ada40e6f7da9b6dc32cf56d5e376263726fce802",1794913040]]', true, 8, JSON_THROW_ON_ERROR);
+          $rates = [];
+          $rows = [];
+          foreach ($items as [$id, $mid, $buttonHash, $publishedAt]) {
+              $row = ['offer_id'=>'tg_'.$id,'post_url'=>'https://t.me/anytour/'.$mid,'verified'=>false];
+              try {
+                  $raw = captionPublicBytes('https://t.me/s/anytour?before='.((int)$mid+1), $rates);
+                  $row['http'] = $raw['http'] ?? null;
+                  if (!$raw['ok']) {
+                      $row['reason'] = $raw['reason'] ?? 'public_read_unavailable';
+                  } else {
+                      $view = parsePublicRead($raw['body'], 'anytour', $mid);
+                      $row['caption_sha256'] = $view['caption_sha256'];
+                      $row['caption_first_line'] = explode("\\n", $view['caption'])[0];
+                      $row['published_unixtime'] = $view['published_unixtime'];
+                      $row['photo_marker_sha256'] = $view['photo_marker_sha256'];
+                      $row['inline_button_sha256'] = count($view['buttons'])===1 ? $view['buttons'][0]['url_sha256'] : null;
+                      $row['verified'] = $view['url'] === $row['post_url'] && $view['single_photo']
+                          && (int)$row['published_unixtime'] === $publishedAt
+                          && $row['inline_button_sha256'] === $buttonHash;
+                  }
+              } catch (Throwable $error) {
+                  $row['reason'] = reasonRead($error);
+              }
+              $rows[] = $row;
+          }
+          echo jsonRead(['operation'=>'telegram_three_public_read','provider_writes'=>0,'rows'=>$rows]), PHP_EOL;
+          ''')
+          PY
+          php -l public-read.php
+          php public-read.php > pub/targets.json
+          cat pub/targets.json
+      - name: Preserve the exact public observations
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-telegram-three-public-proof
+          path: pub/targets.json
+          retention-days: 7
