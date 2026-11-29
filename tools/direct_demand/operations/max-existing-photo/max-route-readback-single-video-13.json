@@ -1,4 +1,14 @@
 {
-  "publisher_pr": 1802,
-  "prepare_only": true
+  "publisher_pr": 1803,
+  "prepare_only": true,
+  "native_source": {
+    "run_id": 46297994453,
+    "job_id": 141456239439,
+    "artifact_id": 15324658986,
+    "workflow_head": "6dd49b37e283a75d014359e4205fbbbcfe1cd700",
+    "repository_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "zip_sha256": "25164e58440d093c8881aa2bc4fce00e3d01d150a61055720dec2c65279e7345",
+    "json_sha256": "e71d64dbfd44f15a7a0753478c2dd7fd38172201a6e03d5ed8e33fdc4c6f318a"
+  }
 }
