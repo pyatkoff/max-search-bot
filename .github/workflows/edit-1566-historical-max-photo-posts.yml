@@ -28,7 +28,7 @@ env:
   MAX_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback.json
   MAX_FUJAIRAH_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
   MAX_SUGAR_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
-  MAX_PUBLISHER_REVIEW: 'PENDING_NUMBER'
+  MAX_PUBLISHER_REVIEW: '1793'
 jobs:
   validate_source:
     if: github.event_name == 'pull_request'
@@ -115,7 +115,7 @@ jobs:
           jq -e '.provider_writes == 0 and .ready == [2559] and (.held | length) == 0' "$stage/plan.json"
 
       - name: Compile the sealed Sugar Marina button-only package
-        if: github.event.pull_request.number == PENDING_NUMBER
+        if: github.event.pull_request.number == 1793
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
