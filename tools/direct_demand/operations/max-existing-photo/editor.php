@@ -173,7 +173,7 @@ function maxEditRequireMediaPreimage(array $read, array $plan): array
     $snapshot = $read['snapshot'];
     $media = maxEditOrderedVideoMedia($snapshot);
     $text = (string)($snapshot['text'] ?? '');
-    $hotelName = $plan['name'] ?? $plan['hotel_name'];
+    $hotelName = $plan['name'] ?? $plan['source_aliases'][0] ?? $plan['hotel_name'];
     maxEditNeed(empty($snapshot['keyboard']) && empty($read['message']['link'])
         && ($snapshot['post_url'] ?? '') === $plan['target_url']
         && (int)($read['message']['timestamp'] ?? 0) === $plan['target_ms']
@@ -376,14 +376,18 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         }
         $pdo = ConversationDb::connection();
         $registry = new ChannelPostRegistryService($pdo);
-        $key = substr(hash('sha256', MAIN_MAX . '|' . $plan['target_mid']), 0, 36);
+        $preserveMedia = $plan['kind'] === 'same_hotel_media_button';
+        maxEditNeed(!$preserveMedia || method_exists($registry, 'registerReviewedMaxMediaPublication'),
+            'reviewed_max_media_fence_unavailable');
         if ($preparing) {
             // This snapshot is provisional. The writer re-reads the pair under the exclusive lease.
             maxEditNeed($pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') !== false
                 && $pdo->beginTransaction(), 'read_only_snapshot_unavailable');
             $readOnlyTransaction = true;
         }
-        $lock = 'anytour-1566-main-max-' . $key;
+        $lock = $preserveMedia
+            ? ChannelPostRegistryService::reviewedMaxMediaLockName($plan['target_mid'])
+            : 'anytour-1566-main-max-' . substr(hash('sha256', MAIN_MAX . '|' . $plan['target_mid']), 0, 36);
         $directory = $base . '/' . $lock;
         maxEditNeed(realpath($base) === $base && !is_link($directory) && !file_exists($directory), 'target_receipt_exists_no_replay');
         if ($mode === '--apply') {
@@ -415,7 +419,6 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         }
         maxEditNeed(hash_equals($approved, $sealed), 'approved_checkpoint_changed');
         maxEditInstalled($sha);
-        $preserveMedia = $plan['kind'] === 'same_hotel_media_button';
         $targetMediaKey = $preserveMedia ? 'target_media_ids' : 'target_photo_ids';
         maxEditNeed(maxEditTarget($pdo, $plan) === $proof[$targetMediaKey], 'original_target_changed_before_edit');
         if (is_resource($lease)) {
@@ -456,15 +459,14 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $snapshot = $changed['snapshot'];
         $snapshot['metadata']['hotel_catalog_id'] = $plan['hotel'];
         $snapshot['metadata']['logical_id'] = 'commercial-main-hotel-' . $plan['hotel'] . '-v1';
-        $snapshot['metadata']['observation_kind'] = match (true) {
-            $preserveMedia => 'authorized_admin_media_button',
-            $preserveAlbum => 'authorized_admin_album_button',
-            default => 'authorized_admin_content_edit',
-        };
+        $snapshot['metadata']['observation_kind'] = $preserveAlbum
+            ? 'authorized_admin_album_button' : 'authorized_admin_content_edit';
         $snapshot['metadata']['source_event_id'] = $lock . ':native-edit';
         $snapshot['metadata']['source_revision_ms'] = (string)(int)floor(microtime(true) * 1000);
         $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot, '', $channel['bot_url']);
-        $registered = $registry->registerPublication(MAX_PROJECT, 'max', MAX_BOT, MAIN_MAX, $plan['target_mid'], $snapshot);
+        $registered = $preserveMedia
+            ? $registry->registerReviewedMaxMediaPublication($plan['target_mid'], $snapshot)
+            : $registry->registerPublication(MAX_PROJECT, 'max', MAX_BOT, MAIN_MAX, $plan['target_mid'], $snapshot);
         maxEditNeed(is_array($registered) && ($registered['external_message_id'] ?? '') === $plan['target_mid']
             && (int)($registered['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
             'canonical_hotel_binding_unconfirmed');
