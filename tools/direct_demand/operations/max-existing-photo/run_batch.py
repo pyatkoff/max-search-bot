@@ -88,11 +88,14 @@ def prepared_checkpoints(known, held, rows):
 def run_batch(scope, plan, visit, emit, prepared=None):
     known, held = plan_rows(scope, plan)
     checkpoints = None if prepared is None else prepared_checkpoints(known, held, prepared)
+    route_held = set(scope.get("route_readback", {}).get("route_held", [])) if ordered_copy(scope) else set()
     states = {}
     stop = None
     for hotel in known:
         if hotel in held:
             response = {"state": "stopped_before_edit", "reason": held[hotel]}
+        elif hotel in route_held:
+            response = {"state": "stopped_before_edit", "reason": "route_check_held"}
         elif stop is not None:
             response = {"state": "untouched", "reason": stop}
         else:
@@ -126,13 +129,19 @@ def stage_binding(stage):
             for name in ("scope.json", "native-targets.json", "native-source.json")}
 
 
+def ordered_copy(scope):
+    return scope.get("native_source", {}).get("operation") in {
+        "max_ordered_100_existing_posts_read_only", "max_ordered_11_exact_source_headings_read_only",
+    }
+
+
 def editorial_scope(raw):
     scope = json.loads(raw)
     route = scope["route_readback"]
     if not isinstance(route, dict) or not ROUTE_READ_IDENTITY.issubset(route):
         raise ValueError("invalid_route_read_identity")
-    scope["route_readback"] = {key: value for key, value in route.items()
-                              if key not in ROUTE_READ_IDENTITY}
+    refreshed = ROUTE_READ_IDENTITY | {"route_held"} if ordered_copy(scope) else ROUTE_READ_IDENTITY
+    scope["route_readback"] = {key: value for key, value in route.items() if key not in refreshed}
     return json.dumps(scope, sort_keys=True, separators=(",", ":"))
 
 

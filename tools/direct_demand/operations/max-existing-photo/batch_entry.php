@@ -52,6 +52,10 @@ function maxBatchEntry(array $argv): int
         $admitted = maxBatchLoad($archive, $source, $sourceSha, $repo, $app);
         $approval = $admitted['ready'][(int)$id] ?? null;
         maxEditNeed(is_array($approval), $admitted['held'][(int)$id] ?? 'hotel_outside_reviewed_batch');
+        if ($editorMode === '--apply' && ($approval['plan']['kind'] ?? null) === 'ordered_source_copy') {
+            maxEditNeed(($approval['route_held'] ?? null) === false, 'target_route_occupied');
+            maxEditRequireFreshRoute($approval['route_observed_utc'] ?? null, microtime(true));
+        }
         $checkpoint = $argv[8] ?? null;
         maxEditNeed($checkpoint === null || preg_match('/\A[a-f0-9]{64}\z/D', $checkpoint) === 1, 'invalid_checkpoint');
         $path = tempnam(sys_get_temp_dir(),'reviewed-max-plan-');

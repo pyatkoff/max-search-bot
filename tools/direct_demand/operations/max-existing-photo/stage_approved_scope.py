@@ -7,6 +7,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import sys
 import zipfile
 
 from run_batch import read_preparation
@@ -20,6 +21,97 @@ def require(condition, reason):
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
+
+ORDERED_OPERATION = "max_ordered_100_existing_posts_read_only"
+ORDERED_HEADING_OPERATION = "max_ordered_11_exact_source_headings_read_only"
+ORDERED_OPERATIONS = {ORDERED_OPERATION, ORDERED_HEADING_OPERATION}
+ORDERED_MODE = "ordered_source_copy"
+ORDERED_ARCHIVE_RUN = "46195119335"
+ORDERED_ARCHIVE_ZIP = "b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d"
+ORDERED_ARCHIVE_JSON = "403d5a293079cf8b5949fdb514db5bfadf04a372576d9bb20eaebd9a4bcbaed0"
+NATIVE_BINDING_KEYS = ("run_id", "job_id", "artifact_id", "workflow_head", "repository_sha",
+                       "application_sha", "zip_sha256", "json_sha256")
+
+
+def build_ordered_scope(pairs_file, pairs_sha, archive_zip, native_zip, binding_file):
+    """Compile only rows actually observed by the authenticated reader, preserving source order."""
+    pairs = json.loads(read_verified(pairs_file, pairs_sha, 256_000))
+    require(isinstance(pairs, list) and 0 < len(pairs) <= 100, "expected 1 to 100 ordered rows")
+    for field in ("hotel_id", "offer_id", "source_id", "source_url", "target_mid", "target_url"):
+        require(len({row[field] for row in pairs}) == len(pairs), f"duplicate {field} in ordered batch")
+    binding = json.loads(binding_file.read_bytes())
+    require(set(binding) == set(NATIVE_BINDING_KEYS), "invalid ordered native binding")
+    for key in ("run_id", "job_id", "artifact_id"):
+        require(type(binding[key]) is int and binding[key] > 0, "invalid native identity")
+    for key in ("workflow_head", "repository_sha", "application_sha"):
+        require(isinstance(binding[key], str) and re.fullmatch("[0-9a-f]{40}", binding[key]), "invalid native head")
+    archive = json.loads(registry_zip(archive_zip, ORDERED_ARCHIVE_ZIP, ORDERED_ARCHIVE_JSON))
+    targets = {row["mid"]: row for row in archive["rows"]}
+    receipt = json.loads(registry_zip(native_zip, binding["zip_sha256"], binding["json_sha256"]))
+    require(receipt["ok"] is True and receipt["operation"] in ORDERED_OPERATIONS
+            and str(receipt["native_run_id"]) == str(binding["run_id"])
+            and str(receipt["archive_run"]) == ORDERED_ARCHIVE_RUN
+            and receipt["scope_sha256"] == pairs_sha
+            and all(receipt[key] == binding[key] for key in ("repository_sha", "application_sha"))
+            and receipt["target_editor_rights"] is True
+            and all(receipt[key] == 0 for key in ("db_writes", "production_writes", "provider_writes", "bot_starts", "ad_clicks"))
+            and len(receipt["rows"]) == len(pairs), "invalid ordered read-only receipt")
+    later = targets.get(receipt["later_post_mid"])
+    require(later and later["published_ms"] == receipt["later_post_timestamp"], "invalid later channel post")
+    rows, held = [], []
+    for pair, actual in zip(pairs, receipt["rows"]):
+        require(all(actual[key] == pair[key] for key in ("hotel_id", "offer_id", "target_mid"))
+                and actual["write_admission"] is False, "ordered pair identity changed")
+        if actual["state"] == "hold":
+            require(isinstance(actual.get("reason"), str) and re.fullmatch("[A-Z_]{3,50}", actual["reason"]),
+                    "ordered native hold lacks a reason")
+            held.append({"hotel_id": actual["hotel_id"], "reason": actual["reason"]})
+            continue
+        require(actual["state"] == "observed_for_full_replacement", "unknown ordered preflight state")
+        source, target = actual["source"], actual["target"]
+        old = targets[pair["target_mid"]]
+        require(old["registered"] is False and old["fingerprint"] == pair["target_fingerprint"]
+                and old["media"] == pair["target_media"] and old["url"] == pair["target_url"]
+                and old["published_ms"] == pair["target_ms"] < later["published_ms"]
+                and old["mid"] != later["mid"], "old target differs from approved input")
+        require(all(source[key] == pair[key] for key in ("hotel_id", "source_id", "source_url", "target_mid"))
+                and all(target[key] == pair[key] for key in ("hotel_id", "target_mid", "target_url", "target_fingerprint", "target_media"))
+                and target["registered"] is False and target["published_ms"] == pair["target_ms"]
+                and target["provider_url_matches"] is True and source["existing_main_hotel_bindings"] == 0,
+                "observed pair differs from approved input")
+        row = {field: pair[field] for field in ("hotel_id", "name", "source_id", "source_url", "target_mid",
+                                                 "target_url", "target_ms", "target_fingerprint", "target_media")}
+        for field in ("source_mid", "source_version", "source_caption_sha256", "source_photo_sha256"):
+            row[field] = source[field]
+        if receipt["operation"] == ORDERED_HEADING_OPERATION:
+            require(actual["source_name"] == pair["source_name"]
+                    and re.fullmatch("[a-f0-9]{40}", actual["canonical_map_git_blob"])
+                    and source["source_mid"] == pair["original_mid"]
+                    and source["source_caption_sha256"] == pair["original_caption_sha256"],
+                    "canonical source heading does not match the original post")
+            row["source_name"] = actual["source_name"]
+            row["canonical_map_git_blob"] = actual["canonical_map_git_blob"]
+        if source["source_catalog_id"] == 0:
+            row["original_legacy_identity_sha256"] = source["original_legacy_identity_sha256"]
+        rows.append({**row, "mode": ORDERED_MODE, "later_post_mid": later["mid"],
+                     "later_post_timestamp": later["published_ms"]})
+    require(rows, "no observed pairs available to prepare")
+    return {"version": 1, "archive_run_id": ORDERED_ARCHIVE_RUN, "archive_sha256": ORDERED_ARCHIVE_ZIP,
+            "archive_registry_sha256": ORDERED_ARCHIVE_JSON, "ordered_pairs_sha256": pairs_sha,
+            "ordered_input_count": len(pairs), "ordered_native_held": held,
+            "rows": rows, "native_source": {**binding, "attempt": 1, "operation": receipt["operation"]},
+            "route_readback": {"repository": "pyatkoff/tour-max", "write_calls": 0, "run_id": 0,
+                               "job_id": 0, "observed_utc": ""}}
+
+
+def verify_ordered_activation(scope, activation):
+    prior = scope["native_source"]
+    require(prior["operation"] in ORDERED_OPERATIONS and 0 < len(scope["rows"]) <= 100
+            and all(row["mode"] == ORDERED_MODE for row in scope["rows"])
+            and activation.get("native_source") == {key: prior[key] for key in NATIVE_BINDING_KEYS},
+            "ordered activation differs from the verified receipt")
+    require(activation.get("prepare_only") is True or "preparation_source" in activation,
+            "ordered apply requires its saved preparation")
 
 def verify_activation(commit, before, head, path):
     require(commit.get("sha") == head and [row["sha"] for row in commit.get("parents", [])] == [before],
@@ -51,7 +143,15 @@ def verify_adopted_publisher(comparison, reviewed, activation_path):
 
 
 def replace_route_read(scope, route):
-    require(isinstance(route, dict) and set(route) == {"targets", "run_id", "job_id", "observed_utc"},
+    require(isinstance(route, dict), "invalid MAX2 route evidence")
+    held = route.get("route_held")
+    fields = set(route)
+    if held is not None and scope.get("native_source", {}).get("operation") in ORDERED_OPERATIONS:
+        legal = {row["hotel_id"] for row in scope["rows"]}
+        require(isinstance(held, list) and all(type(value) is int and value in legal for value in held)
+                and len(set(held)) == len(held), "unexpected held MAX target")
+        fields.discard("route_held")
+    require(fields == {"targets", "run_id", "job_id", "observed_utc"},
             "unexpected MAX2 route evidence fields")
     targets = [{"offer_id": "max_" + str(row["hotel_id"]), "target_mid": row["target_mid"]}
                for row in scope["rows"]]
@@ -66,6 +166,8 @@ def replace_route_read(scope, route):
             "invalid approved MAX2 read policy")
     for key in ("run_id", "job_id", "observed_utc"):
         readback[key] = route[key]
+    if scope.get("native_source", {}).get("operation") in ORDERED_OPERATIONS:
+        readback["route_held"] = held or []
 
 
 def verify_fujairah_activation(scope, activation):
@@ -231,6 +333,18 @@ def stage_preparation(file, expected, stage):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["build-ordered"]:
+        parser = argparse.ArgumentParser(description=build_ordered_scope.__doc__)
+        parser.add_argument("pairs", type=Path)
+        parser.add_argument("pairs_sha256")
+        parser.add_argument("archive", type=Path)
+        parser.add_argument("native", type=Path)
+        parser.add_argument("binding", type=Path)
+        parser.add_argument("output", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        compiled = build_ordered_scope(args.pairs, args.pairs_sha256, args.archive, args.native, args.binding)
+        args.output.write_text(json.dumps(compiled, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", type=Path)
     parser.add_argument("digest")

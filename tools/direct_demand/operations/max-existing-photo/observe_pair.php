@@ -16,7 +16,13 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
     $photoCount = $r['target_photo_count'] ?? 1;
     $preserveMedia = maxEditPreservesMedia($r['mode'] ?? '');
     $mediaEvidence = [];
-    if ($preserveMedia) {
+    $ordered = ($r['mode'] ?? '') === 'ordered_source_copy';
+    if ($ordered) {
+        $read = maxEditRead($r['target_mid'], MAIN_MAX);
+        $target = $read['message'];
+        $before = $read['snapshot'];
+        maxEditOrderedPreimage($read, $r);
+    } elseif ($preserveMedia) {
         $read = maxEditRead($r['target_mid'], MAIN_MAX);
         $target = $read['message'];
         $before = $read['snapshot'];
@@ -53,8 +59,9 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
     $oneRegistryUrl=count($buttons)===1 && $button!=='' && ($buttons[0]['url']??'')===$button
         && (!isset($buttons[0]['type'])||$buttons[0]['type']==='link') && trim((string)($buttons[0]['text']??''))!=='';
     $samePublication=is_array($resolved)&&(int)($resolved['publication_id']??0)===$r['source_id']&&($resolved['message_id']??null)===$mid;
-    $hotelNameInNative=mb_stripos(mb_substr($nativeText,0,300),$r['name'])!==false;
-    $targetMatches=(int)$target['timestamp']===$r['target_ms'] && !$before['keyboard'] && empty($target['link'])
+    $sourceName = $ordered ? ($r['source_name'] ?? $r['name']) : $r['name'];
+    $hotelNameInNative=mb_stripos(mb_substr($nativeText,0,300),$sourceName)!==false;
+    $targetMatches=(int)$target['timestamp']===$r['target_ms'] && ($ordered || !$before['keyboard']) && empty($target['link'])
         && hash_equals($r['target_fingerprint'],ChannelPostIncomingAdapter::contentFingerprint($before));
     $result=['hotel_id'=>$id,'source_id'=>$r['source_id'],'source_mid'=>$mid,'source_version'=>$publication['version_id'],
         'source_content_sha256'=>$publication['content_hash'],'source_photo_sha256'=>hash('sha256',(string)($photo['photo_id']??'')),

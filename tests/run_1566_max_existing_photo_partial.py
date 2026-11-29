@@ -86,6 +86,23 @@ assert applied == [1, 4, 5]
 assert staged[2]["state"] == "stopped_before_edit" and staged[5]["state"] == "unobserved"
 assert staged[6]["state"] == staged[7]["state"] == "untouched"
 
+# A refreshed route may block one already prepared hotel without invalidating siblings.
+ordered = {**scope, "native_source": {"operation": "max_ordered_100_existing_posts_read_only"},
+           "route_readback": {"run_id": 1, "job_id": 2, "observed_utc": "", "write_calls": 0}}
+restricted = {**ordered, "route_readback": {**ordered["route_readback"], "route_held": [1]}}
+assert module.editorial_scope(json.dumps(ordered)) == module.editorial_scope(json.dumps(restricted))
+assert module.editorial_scope(json.dumps(scope | {"route_readback": ordered["route_readback"]})) != module.editorial_scope(
+    json.dumps(scope | {"route_readback": restricted["route_readback"]}))
+ordered_applies = []
+def ordered_visit(mode, hotel, checkpoint):
+    assert mode == "--batch-apply" and hotel != 1
+    ordered_applies.append(hotel)
+    return {"state": "stopped_before_edit", "reason": "target_receipt_exists_no_replay"}
+
+ordered_states = module.run_batch(restricted, plan, ordered_visit, lambda row: None, prepared)
+assert ordered_states[1]["state"] == "stopped_before_edit" and ordered_states[1]["reason"] == "route_check_held"
+assert ordered_applies == [4, 5, 6, 7]
+
 for invalid in (prepared[:-1], prepared[:2] + [prepared[0] | {"hotel_id": 3}] + prepared[3:]):
     try:
         module.run_batch(scope, plan, apply_visit, lambda row: None, invalid)
