@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "archive_run_id": "46195119335",
+  "archive_sha256": "b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d",
+  "archive_registry_sha256": "403d5a293079cf8b5949fdb514db5bfadf04a372576d9bb20eaebd9a4bcbaed0",
+  "rows": [
+    {
+      "hotel_id": 713,
+      "name": "Naithonburi Beach Resort",
+      "source_id": 698,
+      "source_url": "https://max.ru/channel_anytour/AaG2y3YGbx0",
+      "source_mid": "mid.ffffb6caf0606fed01a1b6cb76066f1d",
+      "target_mid": "mid.ffffc1752b045fed019c660b5cdf2d44",
+      "target_url": "https://max.ru/anytour/AZxmC1zfLUQ",
+      "target_ms": 1771238546655,
+      "target_fingerprint": "f0846a25ec9d816c4c344c0f72fa5963c67fa4c2c2cf46381f807158cd84aa9d",
+      "mode": "same_hotel_media_caption",
+      "same_hotel_commercial_media_reviewed": true,
+      "target_media": [
+        "video",
+        "image",
+        "image",
+        "image",
+        "image",
+        "image",
+        "image",
+        "image",
+        "image"
+      ],
+      "original_legacy_identity_sha256": "33af4e0a02f5301808e0e0f6cefa05b2c6d77dc20884887e923302c542c1b6db",
+      "target_media_order_sha256": "bff3188b7f9c83496c08fcb9ad7923d688e654cea8b5faeac1d42f0fa2710f66",
+      "target_caption_sha256": "9d4205f5288766ea34c1c82fbdcb3cbf31f60488a8da65c7ae5a367931ece8df",
+      "target_markup_sha256": "05cc04038f1b1b9fb8c088db81264bc5575244eca0cefab6178c501000639393",
+      "caption_without_price": "Naithonburi Beach Resort 4★ · Пхукет, пляж Най-Тон\n\nМоре через дорогу, зелёная территория и бассейн с белым песком. Отель подойдёт для спокойного пляжного отдыха вдвоём или с детьми.\n\nРассчитайте тур на свои даты по кнопке ниже."
+    }
+  ],
+  "native_source": {
+    "operation": "max_commercial_media_sources_read_only",
+    "run_id": 46261761085,
+    "attempt": 1,
+    "job_id": 141342812485,
+    "workflow_head": "fb8cd2f29766d0e95023e526222851cacf5222af",
+    "artifact_id": 15310865071,
+    "zip_sha256": "1f4c0fdb6046df22a2db0ff3cb5132abb01d86ee82150e50490ba46de9d4bcd2",
+    "json_sha256": "1fccb501efdb7337cba85c394f513ab3409a61dfd5b736e80336f9a2e7210e1d",
+    "repository_sha": "640b269e4d6bdc1f59216cbc3ed7ddd65ecef63b",
+    "application_sha": "640b269e4d6bdc1f59216cbc3ed7ddd65ecef63b"
+  },
+  "route_readback": {
+    "repository": "pyatkoff/tour-max",
+    "run_id": 46196107229,
+    "job_id": 141137557683,
+    "observed_utc": "2026-11-28T22:20:11+00:00",
+    "write_calls": 0
+  }
+}

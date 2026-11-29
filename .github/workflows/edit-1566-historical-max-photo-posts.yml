@@ -8,6 +8,7 @@ on:
       - tools/direct_demand/operations/max-existing-photo/max-route-readback.json
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
+      - tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json
 permissions:
   contents: read
   actions: read
@@ -28,6 +29,7 @@ env:
   MAX_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback.json
   MAX_FUJAIRAH_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
   MAX_SUGAR_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
+  MAX_NAITHONBURI_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json
   MAX_PUBLISHER_REVIEW: '1793'
 jobs:
   validate_source:
@@ -138,6 +140,64 @@ jobs:
             "$native_sha" "$repo" "$app" > "$stage/plan.json"
           jq -e '.provider_writes == 0 and .ready == [119046] and (.held | length) == 0' "$stage/plan.json"
 
+      - name: Bind Naithonburi to the original archive and native editor receipt
+        if: github.event.pull_request.number == 1794 && github.repository == 'pyatkoff/max-search-bot'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15283356330/zip" > "$RUNNER_TEMP/max-archive-713.zip"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15310865071/zip" > "$RUNNER_TEMP/max-native-713.zip"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import hashlib, io, json, sys, zipfile
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+
+          def original(file, sha256):
+              with (root / file).open('rb') as stream:
+                  zipped = stream.read(4_000_001)
+              assert 0 < len(zipped) <= 4_000_000 and hashlib.sha256(zipped).hexdigest() == sha256
+              with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
+                  assert archive.namelist() == ['registry.json']
+                  assert 0 < archive.getinfo('registry.json').file_size <= 2_000_000
+                  raw = archive.read('registry.json')
+              return json.loads(raw), hashlib.sha256(raw).hexdigest()
+
+          archive, archive_sha = original('max-archive-713.zip',
+              'b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d')
+          native, native_sha = original('max-native-713.zip',
+              '1f4c0fdb6046df22a2db0ff3cb5132abb01d86ee82150e50490ba46de9d4bcd2')
+          assert archive['native_run_id'] == '46195119335' and archive['history_complete'] is True
+          assert archive['provider_writes'] == archive['production_writes'] == 0
+          assert archive['price_content_shared_lease'] is True
+          assert native['native_run_id'] == '46261761085' and native['target_editor_rights'] is True
+          assert native['production_writes'] == native['ad_clicks'] == native['bot_starts'] == 0
+          assert native['application_sha'] == '640b269e4d6bdc1f59216cbc3ed7ddd65ecef63b'
+          mid = 'mid.ffffc1752b045fed019c660b5cdf2d44'
+          matches = [row for row in archive['rows'] if row['mid'] == mid]
+          assert len(matches) == 1 and len(native['rows']) == 1
+          historic = matches[0]
+          row = native['rows'][0]
+          target, source = row['target'], row['source']
+          assert row['hotel_id'] == 713 and target['target_mid'] == source['target_mid'] == mid
+          assert historic['url'] == target['target_url'] == 'https://max.ru/anytour/AZxmC1zfLUQ'
+          assert historic['published_ms'] == target['published_ms']
+          assert historic['registered'] is False and historic['keyboard_present'] is False
+          assert target['publication_id'] is None and target['button_count'] == 0
+          assert historic['media'] == target['target_media'] == ['video'] + ['image'] * 8
+          assert historic['fingerprint'] == target['target_fingerprint']
+          assert source['source_id'] == 698 and source['source_version'] == 18595
+          assert source['source_held'] == source['existing_main_hotel_bindings'] == 0
+          assert source['original_legacy_identity_sha256'] == '33af4e0a02f5301808e0e0f6cefa05b2c6d77dc20884887e923302c542c1b6db'
+          print('MAX_TV713_ORIGINALS_BOUND=' + json.dumps({
+              'mid': mid, 'archive_registry_sha256': archive_sha, 'native_registry_sha256': native_sha,
+              'evidence_only': True, 'write_admission': False, 'provider_writes': 0
+          }, separators=(',', ':')))
+          PY
+
   prepare:
     if: >-
       github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
@@ -181,12 +241,15 @@ jobs:
           mkdir -p pub/stage
           tool=workflow-source/tools/direct_demand/operations/max-existing-photo
           gh api "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" > pub/activation.json
+          activation_path="$(jq -er '.files[0].filename' pub/activation.json)"
+          if [[ "$activation_path" == "$MAX_NAITHONBURI_ACTIVATION_PATH" ]]; then
+            MAX_PUBLISHER_REVIEW=1794
+          fi
           [[ "$MAX_PUBLISHER_REVIEW" =~ ^[1-9][0-9]*$ ]]
           reviewed="$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$MAX_PUBLISHER_REVIEW" --jq 'select(.merged == true and .base.ref == "audit/1566-main-hotel-registry-20261119") | .merge_commit_sha')"
           [[ "$reviewed" =~ ^[a-f0-9]{40}$ ]]
           gh api "/repos/$GITHUB_REPOSITORY/compare/$reviewed...$GITHUB_SHA" > pub/approved-diff.json
           export MAX_REVIEWED_PUBLISHER="$reviewed"
-          activation_path="$(jq -er '.files[0].filename' pub/activation.json)"
           case "$activation_path" in
             "$MAX_ACTIVATION_PATH") ;;
             "$MAX_FUJAIRAH_ACTIVATION_PATH")
@@ -204,6 +267,14 @@ jobs:
               MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-sugar-pop-album-119046.json
               MAX_PACKET_SHA=15d57d38d989824c49dd59b10bd83a4a0b9a954391e668c9bb7da55153cf3ca6
               ;;
+            "$MAX_NAITHONBURI_ACTIVATION_PATH")
+              export MAX_NAITHONBURI_SCOPE=1
+              export MAX_NATIVE_ID=15310865071
+              export MAX_ARCHIVE_ID=15283356330
+              export MAX_PREPARED_ARTIFACT_ID=''
+              MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-naithonburi-713-20261129.json
+              MAX_PACKET_SHA=49d1b6e7867dd05721e702f446c7e8254d8593d711173093f787792208299166
+              ;;
             *) exit 2 ;;
           esac
           export MAX_ACTIVATION_PATH="$activation_path"
@@ -216,14 +287,15 @@ jobs:
           verify_adopted_publisher(comparison, os.environ["MAX_REVIEWED_PUBLISHER"], os.environ["MAX_ACTIVATION_PATH"])
           PYTHON
           packet_root=packet
-          if [[ "${MAX_FUJAIRAH_SCOPE:-}" == 1 || "${MAX_SUGAR_SCOPE:-}" == 1 ]]; then
+          if [[ "${MAX_FUJAIRAH_SCOPE:-}" == 1 || "${MAX_SUGAR_SCOPE:-}" == 1 || "${MAX_NAITHONBURI_SCOPE:-}" == 1 ]]; then
             packet_root=workflow-source
           fi
           install -m600 "$packet_root/$MAX_PACKET_PATH" pub/manifest.json
           printf '%s  %s\n' "$MAX_PACKET_SHA" pub/manifest.json | sha256sum --check --strict
           PYTHONPATH="$tool" python3 - "workflow-source/$MAX_ACTIVATION_PATH" <<'PYTHON'
           import json, os, pathlib, sys
-          from stage_approved_scope import apply_activation, verify_fujairah_activation, verify_sugar_activation
+          from stage_approved_scope import (apply_activation, verify_fujairah_activation, verify_sugar_activation,
+                                            verify_naithonburi_activation)
           pub=pathlib.Path("pub")
           manifest=pub/"manifest.json"
           scope=json.loads(manifest.read_bytes())
@@ -236,6 +308,8 @@ jobs:
               verify_fujairah_activation(scope, activation)
           if os.environ.get("MAX_SUGAR_SCOPE") == "1":
               verify_sugar_activation(scope, activation)
+          if os.environ.get("MAX_NAITHONBURI_SCOPE") == "1":
+              verify_naithonburi_activation(scope, activation)
           changed=apply_activation(scope, activation)
           if activation.get("prepare_only"):
               (pub/"prepare-only").touch()
@@ -268,9 +342,7 @@ jobs:
           const scope=JSON.parse(require('node:fs').readFileSync('pub/manifest.json','utf8'))
           const native=scope.native_source
           function check(ok,reason){if(!ok)throw Error(reason)}
-          async function requireWriteAdmission(){
-            const fresh=Date.parse(scope.route_readback.observed_utc)
-            check(Date.now()>=fresh&&Date.now()-fresh<=720000,'route_receipt_stale')
+          async function requireInstalledAdmission(){
             // Authenticate the accepted installation, regardless of main moving.
             // The server rechecks this application under the installer's exact lock.
             const location=await R.readRecord(api)
@@ -282,6 +354,11 @@ jobs:
             const latest=await R.readRecord(api)
             check(latest.blob===location.blob&&latest.record_digest===location.record_digest,'deployment_result_changed')
             console.log('MAX_ACCEPTED_APPLICATION='+current.application_sha)
+          }
+          async function requireWriteAdmission(){
+            const fresh=Date.parse(scope.route_readback.observed_utc)
+            check(Date.now()>=fresh&&Date.now()-fresh<=720000,'route_receipt_stale')
+            await requireInstalledAdmission()
           }
           async function receipt(id,head,path,jobId,artifactId,digest,name,readRole=null){
             const base=root+'/actions/runs/'+id
@@ -317,13 +394,18 @@ jobs:
               check(native.artifact_id===Number(process.env.MAX_NATIVE_ID),'scope_evidence_identity_changed')
               const fujairah=scope.rows.length===1&&scope.rows[0].hotel_id===2559
               const sugar=scope.rows.length===1&&scope.rows[0].hotel_id===119046
-              const nativeReader=sugar
+              const naithonburi=scope.rows.length===1&&scope.rows[0].hotel_id===713
+              const nativeReader=naithonburi
+                ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-naithonburi-editor-input',branch:'ops/1566-max-archive-inventory-20261123'}
+                : sugar
                 ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-sugar-pop-scope',branch:'ops/1566-max-archive-inventory-20261123'}
                 : fujairah
                 ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-rotana-accepted-app',branch:'ops/1566-max-archive-inventory-20261123'}
                 : {path:'.github/workflows/read-1566-old-ordinary-max-posts.yml',name:'max-commercial-album-sources',branch:'audit/1566-main-hotel-registry-20261119'}
               const originalReads=[
-                sugar
+                naithonburi
+                  ? receipt(Number(scope.archive_run_id),'19a8a29a0fe8807d351f6472fbcf1fd1d86c7480','.github/workflows/read-1566-max-archive-20261123.yml',141134458813,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'anytour-max-full-archive-classified',{branch:'ops/1566-max-archive-inventory-20261123',job:'registry'})
+                  : sugar
                   ? receipt(Number(scope.archive_run_id),'c595850c446a0da015a9e4627350d054215604b3','.github/workflows/read-1566-max-archive-20261123.yml',141125712844,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'anytour-max-priority-500-native-matches',{branch:'ops/1566-max-archive-inventory-20261123',job:'registry'})
                   : receipt(Number(scope.archive_run_id),'3a9195debcfbeb703a220895871f5a40a61d3010','.github/workflows/read-1566-max-archive-20261123.yml',139261677044,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'issue-1566-main-max-archive-inventory'),
                 receipt(native.run_id,native.workflow_head,nativeReader.path,native.job_id,Number(process.env.MAX_NATIVE_ID),native.zip_sha256,nativeReader.name,{branch:nativeReader.branch,job:'registry'})
@@ -336,6 +418,7 @@ jobs:
                 '.github/workflows/read-1566-old-ordinary-max-posts.yml',Number(process.env.MAX_PREPARED_JOB_ID),
                 Number(process.env.MAX_PREPARED_ARTIFACT_ID),process.env.MAX_PREPARED_ZIP_SHA,'issue-1566-max-native-prepare-proof',{branch:'audit/1566-main-hotel-registry-20261119',job:'prepare_only'}))
               await Promise.all(originalReads)
+              if(naithonburi) await requireInstalledAdmission()
               return
             }
             check(mode==='authorize-write','invalid_admission_mode')
@@ -591,7 +674,7 @@ jobs:
           for r in original:
               if r['hotel_id'] not in states:
                   continue
-              plan={'id':r['hotel_id'],'url':r['target_url'],'title':r['name'],
+              plan={'id':r['hotel_id'],'url':r['target_url'],'title':r.get('display_name',r['name']),
                     'caption':r.get('caption_without_price')}
               if r.get('mode')=='same_hotel_album_button':
                   proof=native_by_hotel[r['hotel_id']]
@@ -599,12 +682,32 @@ jobs:
                       and proof.get('media_writes') == 0 and proof.get('photo_count') == r['target_photo_count']
                       and proof.get('caption_sha256') == r['target_caption_sha256']
                       and proof.get('body_photo_button_verified') is True)
+              if r.get('mode') in ('same_hotel_media_button','same_hotel_media_caption'):
+                  proof=native_by_hotel[r['hotel_id']]
+                  caption_update=r['mode']=='same_hotel_media_caption'
+                  expected_caption=(hashlib.sha256(plan['caption'].encode()).hexdigest()
+                      if caption_update else r['target_caption_sha256'])
+                  plan['original_media_native_verified']=(proof.get('original_media_preserved') is True
+                      and proof.get('media_writes') == 0 and proof.get('media_count') == len(r['target_media'])
+                      and proof.get('target_media_order_sha256') == r['target_media_order_sha256']
+                      and proof.get('caption_sha256') == expected_caption
+                      and (not caption_update or proof.get('updated_caption_verified') is True)
+                      and proof.get('target_markup_sha256') == r['target_markup_sha256']
+                      and proof.get('body_photo_button_verified') is True)
+                  if not caption_update:
+                      plan['caption']=None
+                  plan['video_only']='image' not in r['target_media']
               plans.append(plan)
           class Page(HTMLParser):
               def __init__(self):
                   super().__init__(convert_charrefs=True)
-                  self.parts=[]; self.hide=0; self.meta={}
+                  self.parts=[]; self.hide=0; self.meta={}; self.has_video_preview=False
               def handle_starttag(self,t,a):
+                  attrs=dict(a)
+                  if t=='video' and (attrs.get('poster') or attrs.get('src')):
+                      self.has_video_preview=True
+                  if t=='img' and re.match(r'https://iv\.okcdn\.ru/videoPreview(?:[/?]|$)', attrs.get('src') or ''):
+                      self.has_video_preview=True
                   if t in ('script','style'): self.hide+=1
                   if t=='meta':
                       d=dict(a)
@@ -633,10 +736,16 @@ jobs:
                        'public_button_label_visible':'Рассчитать на мои даты' in visible,
                        'page_sha256':hashlib.sha256(raw).hexdigest(),
                        'escaped_variant_visible': '&amp;' in visible or '&amp;' in declared}
-                  if row['caption'] is None:
-                      out['album_native_verified']=row.get('album_native_verified',False)
-                  out['verified']=out['named'] and out['photo_preview'] and (
-                      caption_matches if caption_matches is not None else out['album_native_verified'])
+                  if caption_matches is not None:
+                      content_verified=caption_matches and row.get('original_media_native_verified',True)
+                  elif 'original_media_native_verified' in row:
+                      out['original_media_native_verified']=content_verified=row['original_media_native_verified']
+                  else:
+                      out['album_native_verified']=content_verified=row.get('album_native_verified',False)
+                  media_preview=out['photo_preview']
+                  if row.get('video_only'):
+                      out['public_video_preview']=media_preview=p.has_video_preview
+                  out['verified']=out['named'] and media_preview and content_verified
                   return out
               except urllib.error.HTTPError as error:
                   retry_after = error.headers.get('Retry-After')

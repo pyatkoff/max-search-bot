@@ -18,7 +18,8 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
     maxEditNeed(($archive['ok'] ?? false) === true && $archive['history_complete'] === true && $archive['price_content_shared_lease'] === true
         && $archive['native_run_id'] === $scope['archive_run_id'] && $archive['production_writes'] === 0 && $archive['provider_writes'] === 0, 'invalid_archive');
     $sourceOperation = $scope['native_source']['operation'] ?? 'max_seven_source_rights';
-    maxEditNeed(in_array($sourceOperation, ['max_seven_source_rights', 'max_five_ranked_read_only', 'max_next_twelve_read_only', 'max_next_nine_read_only', 'max_three_matched_candidates_read_only', 'max_commercial_album_sources_read_only'], true), 'invalid_native_operation');
+    maxEditNeed(in_array($sourceOperation, ['max_seven_source_rights', 'max_five_ranked_read_only', 'max_next_twelve_read_only', 'max_next_nine_read_only', 'max_three_matched_candidates_read_only', 'max_commercial_album_sources_read_only',
+        'max_commercial_media_sources_read_only'], true), 'invalid_native_operation');
     maxEditNeed(($source['ok'] ?? false) === true && $source['operation'] === $sourceOperation
         && $source['application_sha'] === $release && $source['repository_sha'] === $sourceRef && $source['archive_run'] === (int)$scope['archive_run_id']
         && $source['provider_writes'] === 0 && $source['db_writes'] === 0 && $source['bot_starts'] === 0, 'invalid_native_evidence');
@@ -47,19 +48,36 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         $id = $row['hotel_id'];
         try {
             $target = $targets[$row['target_mid']] ?? null;
+            $mode = $row['mode'] ?? 'replace_photo_and_caption';
+            maxEditNeed(in_array($mode, ['replace_photo_and_caption','same_hotel_album_button','same_hotel_media_button','same_hotel_media_caption'], true),
+                'unknown_album_edit_mode');
+            $preserveAlbum = $mode === 'same_hotel_album_button';
+            $preserveMedia = maxEditPreservesMedia($mode);
             $photoCount = $row['target_photo_count'] ?? 1;
-            maxEditNeed(is_int($photoCount) && $photoCount >= 1 && $photoCount <= 11
-                && ($photoCount === 1 || $sourceOperation === 'max_commercial_album_sources_read_only'),
-                'unapproved_target_album');
-            maxEditNeed(is_array($target) && $target['registered'] === false && $target['media'] === array_fill(0, $photoCount, 'image')
+            if ($preserveMedia) {
+                $expectedMedia = $row['target_media'] ?? null;
+                maxEditRequireVideoMediaTypes($expectedMedia);
+                if ($mode === 'same_hotel_media_caption') {
+                    maxEditNeed(in_array('image', $expectedMedia, true)
+                        && is_string($row['caption_without_price'] ?? null) && trim($row['caption_without_price']) !== '',
+                        'unapproved_target_media');
+                }
+                maxEditNeed($sourceOperation === 'max_commercial_media_sources_read_only'
+                    && ($row['same_hotel_commercial_media_reviewed'] ?? null) === true
+                    && !array_key_exists('target_photo_count', $row) && !array_key_exists('target_photo_order_sha256', $row),
+                    'unapproved_target_media');
+            } else {
+                maxEditNeed(is_int($photoCount) && $photoCount >= 1 && $photoCount <= 11
+                    && ($photoCount === 1 || $sourceOperation === 'max_commercial_album_sources_read_only'),
+                    'unapproved_target_album');
+                $expectedMedia = array_fill(0, $photoCount, 'image');
+            }
+            maxEditNeed(is_array($target) && $target['registered'] === false && $target['media'] === $expectedMedia
                 && $target['keyboard_present'] === false && $target['linked_message'] === false
                 && $target['published_ms'] === $row['target_ms'] && $target['url'] === $row['target_url']
                 && hash_equals($row['target_fingerprint'], $target['fingerprint']), 'target_changed_or_occupied');
             $observed = $native[$id] ?? [];
             maxBatchValidateNativeRow($row, $observed);
-            $mode = $row['mode'] ?? 'replace_photo_and_caption';
-            maxEditNeed(in_array($mode, ['replace_photo_and_caption','same_hotel_album_button'], true), 'unknown_album_edit_mode');
-            $preserveAlbum = $mode === 'same_hotel_album_button';
             $hashes = [];
             if ($preserveAlbum) {
                 maxEditNeed($photoCount >= 2 && $sourceOperation === 'max_commercial_album_sources_read_only',
@@ -71,10 +89,15 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
                     $hashes[$field] = $hash;
                 }
             }
-            $caption = $preserveAlbum ? '' : $row['caption_without_price'];
+            if ($preserveMedia) {
+                $hashes = array_intersect_key($row, array_flip([
+                    'target_media', 'target_media_order_sha256', 'target_caption_sha256', 'target_markup_sha256',
+                ]));
+            }
+            $caption = $preserveAlbum || $mode === 'same_hotel_media_button' ? '' : $row['caption_without_price'];
             $displayName = $row['display_name'] ?? $row['name'];
             maxEditNeed($displayName === $row['name'] || $displayName === str_replace(' & ', ' and ', $row['name']), 'invalid_display_hotel_name');
-            $plan = ['kind'=>$preserveAlbum ? 'same_hotel_album_button' : 'expired_reviewed_photo_promotion',
+            $plan = ['kind'=>($preserveAlbum || $preserveMedia) ? $mode : 'expired_reviewed_photo_promotion',
                 'hotel'=>$id, 'hotel_name'=>$displayName,
                 'target_mid'=>$row['target_mid'],'target_ms'=>$row['target_ms'],'target_url'=>$row['target_url'],
                 'target_fingerprint'=>$row['target_fingerprint'], 'source_publication'=>$row['source_id'],
@@ -129,6 +152,16 @@ function maxBatchValidateNativeRow(array $row, array $observed): void
     foreach (['source_caption_nonempty','native_source_photo_reusable','source_caption_matches_registry','source_photo_matches_registry',
         'source_single_registry_button','target_matches_native_archive'] as $field) {
         maxEditNeed(($observed[$field] ?? null) === true, 'missing_native_proof');
+    }
+    if (maxEditPreservesMedia($row['mode'] ?? '')) {
+        maxEditNeed(($observed['target_original_commercial_checked'] ?? null) === true
+            && ($observed['target_media'] ?? null) === ($row['target_media'] ?? null),
+            'invalid_original_media_fingerprint');
+        foreach (['target_media_order_sha256', 'target_caption_sha256', 'target_markup_sha256'] as $field) {
+            $digest = $row[$field] ?? null;
+            maxEditNeed(is_string($digest) && preg_match('/\A[a-f0-9]{64}\z/D', $digest) === 1
+                && $digest === ($observed[$field] ?? null), 'invalid_original_media_fingerprint');
+        }
     }
     foreach (['target_occupied','source_held','target_or_hotel_registry_conflicts'] as $field) {
         maxEditNeed(($observed[$field] ?? null) === 0, 'source_or_target_busy');

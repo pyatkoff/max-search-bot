@@ -14,7 +14,21 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
     $mid = $publication['message_id'];
     [$source, $snap] = maxTransferRead(['message_id'=>$mid,'url'=>$r['source_url'],'channel_id'=>'-80492244209683']);
     $photoCount = $r['target_photo_count'] ?? 1;
-    if ($photoCount === 1) {
+    $preserveMedia = maxEditPreservesMedia($r['mode'] ?? '');
+    $mediaEvidence = [];
+    if ($preserveMedia) {
+        $read = maxEditRead($r['target_mid'], MAIN_MAX);
+        $target = $read['message'];
+        $before = $read['snapshot'];
+        $media = maxEditRequireMediaPreimage($read, $r);
+        $mediaEvidence = [
+            'target_original_commercial_checked'=>true,
+            'target_media'=>array_column($media, 0),
+            'target_media_order_sha256'=>hash('sha256', maxEditJson($media)),
+            'target_caption_sha256'=>hash('sha256', (string)$before['text']),
+            'target_markup_sha256'=>hash('sha256', maxEditJson($before['markup'] ?? [])),
+        ];
+    } elseif ($photoCount === 1) {
         [$target, $before] = maxTransferRead(['message_id'=>$r['target_mid'],'url'=>$r['target_url'],'channel_id'=>'-68765999669267']);
     } else {
         $read = maxEditRead($r['target_mid'], MAIN_MAX);
@@ -62,5 +76,5 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
     $missing=array_values(array_filter($checks,static fn($k)=>!$result[$k]));
     foreach (['target_occupied','source_held','target_or_hotel_registry_conflicts'] as $k) if($result[$k])$missing[]=$k;
     $result['blockers']=$missing;
-    return $result;
+    return $result + $mediaEvidence;
 }
