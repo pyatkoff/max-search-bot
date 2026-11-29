@@ -187,6 +187,7 @@ with tempfile.TemporaryDirectory() as directory:
     archive_head = "3a9195debcfbeb703a220895871f5a40a61d3010"
     (pub / "manifest.json").write_text(json.dumps({
         "archive_run_id": "45630394590", "archive_sha256": "a" * 64,
+        "rows": [{"hotel_id": 466}],
         "native_source": {"attempt": 1, "artifact_id": 22, "run_id": 23, "job_id": 24,
                           "workflow_head": "b" * 40, "zip_sha256": "c" * 64,
                           "repository_sha": "d" * 40, "application_sha": "d" * 40},
@@ -202,11 +203,12 @@ exports.makeReadApi = () => async (_, endpoint) => {
   const id = archive ? 45630394590 : native.run_id
   const head = archive ? process.env.TEST_ARCHIVE_HEAD : native.workflow_head
   const path = archive ? '.github/workflows/read-1566-max-archive-20261123.yml'
-    : '.github/workflows/read-1566-old-ordinary-max-posts.yml'
+    : process.env.TEST_NATIVE_PATH || '.github/workflows/read-1566-old-ordinary-max-posts.yml'
   if (endpoint.includes('/jobs')) return {total_count:1,jobs:[{id:archive?139261677044:native.job_id,conclusion:'success',
     name:process.env.TEST_AUDIT_JOB}]}
   if (endpoint.includes('/artifacts')) return {total_count:1,artifacts:[{
-    id:archive?15032515599:native.artifact_id,name:archive?'issue-1566-main-max-archive-inventory':'max-commercial-album-sources',
+    id:archive?15032515599:native.artifact_id,name:archive?'issue-1566-main-max-archive-inventory':
+      process.env.TEST_NATIVE_NAME || 'max-commercial-album-sources',
     expired:false,digest:'sha256:'+(archive?archiveDigest:native.zip_sha256),workflow_run:{id,head_sha:head}
   }]}
   return {id,head_sha:head,path,head_branch:process.env.TEST_AUDIT_BRANCH,repository:{id:1342493152},actor:{id:226193297},
@@ -261,6 +263,25 @@ exports.resolveCurrent = async (api, input, location) => {
                                 env=environment | {field: value, "TEST_MODE": "verify-originals"},
                                 capture_output=True, text=True, check=False)
         assert result.returncode != 0 and result.stderr.strip() == "original_audit_role_changed", result.stderr
+
+    manifest_path = pub / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["rows"] = [{"hotel_id": 2559}]
+    manifest_path.write_text(json.dumps(manifest))
+    fujairah_environment = environment | {
+        "TEST_MODE": "verify-originals",
+        "TEST_AUDIT_BRANCH": "ops/1566-max-archive-inventory-20261123",
+        "TEST_NATIVE_PATH": ".github/workflows/read-1566-max-archive-20261123.yml",
+        "TEST_NATIVE_NAME": "anytour-max-rotana-accepted-app",
+    }
+    for changes, expected in [
+        ({}, ""),
+        ({"TEST_AUDIT_BRANCH": "audit/1566-main-hotel-registry-20261119"}, "original_audit_role_changed"),
+        ({"TEST_NATIVE_NAME": "max-commercial-album-sources"}, "original_artifact_changed"),
+    ]:
+        result = subprocess.run(["node", admission, "verify-originals"], cwd=stage,
+                                env=fujairah_environment | changes, capture_output=True, text=True)
+        assert (result.returncode == 0) == (not expected) and result.stderr.strip() == expected, result.stderr
 
 print("MAX writes authenticate the accepted installation without consulting main or the shared release slot")
 
@@ -374,6 +395,36 @@ for forbidden in ({"prepare_only": True}, activation_route | {"prepare_only": Tr
     else:
         raise AssertionError("Invalid split preparation request was accepted")
 print("One data-only activation can refresh the native receipt, with post, archive and publication policy fixed")
+
+from stage_approved_scope import verify_fujairah_activation
+
+fujairah_scope = json.loads(
+    (root / "tools/direct_demand/operations/max-existing-photo/scope-fujairah-2559-20261129.json").read_bytes()
+)
+fujairah_source = {key: fujairah_scope["native_source"][key] for key in fresh}
+fujairah_request = {"native_source": fujairah_source, "prepare_only": True}
+verify_fujairah_activation(fujairah_scope, fujairah_request)
+assert not apply_activation(fujairah_scope, fujairah_request)
+for invalid_scope, invalid_request in [
+    (baseline, fujairah_request),
+    (fujairah_scope, fujairah_request | {"native_source": fujairah_source | {"artifact_id": 9}}),
+    (fujairah_scope, {"native_source": fujairah_source}),
+]:
+    try:
+        verify_fujairah_activation(invalid_scope, invalid_request)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("An unreviewed Fujairah target or proof was accepted")
+fujairah_apply = activation_route | {"native_source": fujairah_source, "preparation_source": prepared_source}
+verify_fujairah_activation(fujairah_scope, fujairah_apply)
+try:
+    apply_activation(fujairah_scope, fujairah_apply)
+except ValueError as error:
+    assert "targets differ" in str(error)
+else:
+    raise AssertionError("A Stella route receipt was accepted for Fujairah")
+print("Fujairah requires its exact native proof, target and separate preparation")
 
 # Exercise the actual observer extracted from the existing workflow.
 from collections import Counter
