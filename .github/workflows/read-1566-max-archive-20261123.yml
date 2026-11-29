@@ -94,14 +94,14 @@ jobs:
           PY
 
   archive_photo_candidates:
-    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == 'f3c333e251910aaecd69b54b33ed55417e8ec0e8' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
+    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == '59d063b5fa1dd62fb0663df31923addea9cd60a0' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
       actions: read
       issues: read
     steps:
-      - name: Select unseen photo targets from the saved archive receipt
+      - name: Identify unreviewed photo and mixed posts and match the Chanalai offer
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -111,11 +111,14 @@ jobs:
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15283356330/zip" > archive.zip
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7167231926" > journal-index.json
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7230378470" > journal-current.json
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7254525261" > journal-continuation.json
           python3 - <<'PY'
           from collections import Counter
           from hashlib import sha256
           from pathlib import Path
           from zipfile import ZipFile
+          from urllib.request import urlopen, Request
+          import xml.etree.ElementTree as ET
           import json
           import re
 
@@ -133,17 +136,18 @@ jobs:
           assert snapshot['production_writes'] == snapshot['provider_writes'] == 0
           rows = snapshot['rows']
           assert len(rows) == snapshot['messages'] == len({row['mid'] for row in rows})
-          journals = '\n'.join(json.loads(Path(path).read_bytes())['body'] for path in ('journal-index.json','journal-current.json'))
+          journals = '\n'.join(json.loads(Path(path).read_bytes())['body'] for path in ('journal-index.json','journal-current.json','journal-continuation.json'))
           known_urls = set(re.findall(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', journals))
           known_mids = set(re.findall(r'mid\.ffffc1752b045fed[0-9a-f]{16}', journals))
 
           seen = Counter()
-          fresh = []
+          uncertain_photo = []
+          mixed = []
           for row in rows:
               assert re.fullmatch(r'mid\.ffffc1752b045fed[0-9a-f]{16}', row['mid'])
               assert re.fullmatch(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', row['url'])
               media = row['media']
-              if not media or any(kind != 'image' for kind in media):
+              if 'image' not in media or any(kind not in {'image','video'} for kind in media):
                   continue
               if row['registered'] is not False or row['keyboard_present'] or row['linked_message'] or row['status'] in {'already_known','attributed_link_present'}:
                   seen['occupied_or_attributed'] += 1
@@ -158,12 +162,33 @@ jobs:
                   continue
               heading = row['heading_hotel_ids']
               caption = row['caption_hotel_ids']
-              if 'commercial' not in flags and len(heading) != 1:
-                  seen['insufficient_commercial_evidence'] += 1
-                  continue
-              fresh.append({'mid':row['mid'], 'url':row['url'], 'status':row['status'], 'photos':len(media),
-                            'heading':heading, 'caption':caption, 'flags':sorted(flags), 'summary':preview})
-          fresh.sort(key=lambda row:(len(row['heading']) != 1, 'commercial' not in row['flags'], row['photos'] != 1))
-          print('MAX_NEXT_ARCHIVE_PHOTO_CANDIDATES='+json.dumps({'rows':fresh[:24], 'count':len(fresh), 'excluded':seen,
-                                                              'source':46195119335, 'provider_writes':0},ensure_ascii=False))
+              item = {'mid':row['mid'], 'url':row['url'], 'status':row['status'],
+                      'photos':media.count('image'), 'videos':media.count('video'),
+                      'heading':heading, 'caption':caption, 'flags':sorted(flags), 'summary':preview}
+              if item['videos']:
+                  if ('commercial' in flags and (len(heading) == 1 or len(caption) == 1)):
+                      mixed.append(item)
+              elif 'commercial' not in flags and len(heading) != 1:
+                  uncertain_photo.append(item)
+          print('MAX_UNCHECKED_PHOTO_MEDIA='+json.dumps({'photos_without_markers':uncertain_photo,
+                    'unreviewed_commercial_mixed':mixed,'excluded':seen,'source':46195119335}, ensure_ascii=False))
+
+          try:
+              endpoint = 'https://app.anytoour.ru/feed/hotel-posts-max.xml'
+              with urlopen(Request(endpoint, headers={'User-Agent':'AnyTour-HOTEL-readonly/1.0'}),timeout=10) as response:
+                  assert response.geturl() == endpoint
+                  xml = response.read(12_000_001)
+              assert len(xml) <= 12_000_000
+              root = ET.fromstring(xml)
+              offers = root.findall('.//offer')
+              assert len(offers) > 500
+              rows = []
+              for offer in offers:
+                  name = offer.findtext('name', default='')
+                  identifier = offer.get('id','')
+                  if re.search(r'chanalai|tropical\s+karon',name,re.I) and re.fullmatch(r'max_[1-9][0-9]*',identifier):
+                      rows.append({'offer_id':identifier,'name':name,'has_picture':bool(offer.findtext('picture'))})
+              print('MAX_CHANALAI_OFFER_MATCHES='+json.dumps({'matches':rows,'total':len(offers),'writes':0},ensure_ascii=False))
+          except Exception as error:
+              print('MAX_CHANALAI_FEED_UNAVAILABLE='+type(error).__name__)
           PY
