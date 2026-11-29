@@ -92,6 +92,12 @@ $mixed = $compileAlbum($mixedScope, $mixedArchive, $mixedNative);
 check(array_keys($mixed['ready']) === [241, 15693]
     && $mixed['ready'][15693]['plan']['target_media'] === ['image', 'video']
     && $mixed['ready'][241]['plan']['caption'] === '', 'compile single-video and mixed-media button-only rows');
+$captionScope = $mixedScope;
+$captionScope['rows'][0]['mode'] = $captionScope['rows'][1]['mode'] = 'same_hotel_media_caption';
+$captionBatch = $compileAlbum($captionScope, $mixedArchive, $mixedNative);
+check($captionBatch['held'] === [241=>'unapproved_target_media'] && array_keys($captionBatch['ready']) === [15693]
+    && $captionBatch['ready'][15693]['plan']['caption'] === $captionScope['rows'][1]['caption_without_price'],
+    'compile the exact price-free caption only when the target has a photo');
 $wrongMediaEvidence = $mixedNative;
 $wrongMediaEvidence['rows'][0]['target_media_order_sha256'] = str_repeat('0', 64);
 $partialMedia = $compileAlbum($mixedScope, $mixedArchive, $wrongMediaEvidence);
@@ -252,6 +258,23 @@ $rotated = $originalMixed;
 $rotated['snapshot']['attachments'][1]['token'] = 'new-video-token';
 check(maxEditRequireMediaPreimage($rotated, $originalMixedPlan) === $ordered, 'rotated tokens retain the original stable clip');
 maxEditValidatePost($rotated, $originalMixedProof, $originalMixedPlan);
+$captionPlan = array_replace($originalMixedPlan, ['kind'=>'same_hotel_media_caption',
+    'caption'=>'Same Hotel Resort · Рассчитайте тур на свои даты']);
+$captionInput = $rotated;
+$captionInput['snapshot']['attachments'][0]['token'] = 'original-photo-token';
+$payload = maxEditMediaCaptionBody($captionInput, $captionPlan, 'https://max.ru/'.MAX_BOT.'?start=p_'.str_repeat('a',24));
+check($payload['text'] === $captionPlan['caption']
+    && array_column($payload['attachments'], 'type') === ['image','video','inline_keyboard']
+    && $payload['attachments'][0]['payload']['token'] === 'original-photo-token'
+    && $payload['attachments'][1]['payload']['token'] === 'new-video-token'
+    && $payload['attachments'][2]['payload']['buttons'][0][0]['text'] === 'Рассчитать на мои даты',
+    'one caption-plus-button payload preserves the exact original photo and clip in order');
+$afterCaption = $rotated;
+$afterCaption['snapshot']['text'] = $captionPlan['caption'];
+$afterCaption['snapshot']['markup'] = [];
+maxEditValidatePost($afterCaption, $originalMixedProof, $captionPlan);
+check(refuses(fn()=>maxEditValidatePost($rotated,$originalMixedProof,$captionPlan), 'updated_text_photo_or_history_unconfirmed'),
+    'a stale original caption does not prove a completed media-caption update');
 $wrongClip = $originalMixed;
 $wrongClip['snapshot']['attachments'][1]['video_id'] = '877';
 check(refuses(fn()=>maxEditValidatePost($wrongClip,$originalMixedProof,$originalMixedPlan),

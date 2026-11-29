@@ -49,14 +49,19 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         try {
             $target = $targets[$row['target_mid']] ?? null;
             $mode = $row['mode'] ?? 'replace_photo_and_caption';
-            maxEditNeed(in_array($mode, ['replace_photo_and_caption','same_hotel_album_button','same_hotel_media_button'], true),
+            maxEditNeed(in_array($mode, ['replace_photo_and_caption','same_hotel_album_button','same_hotel_media_button','same_hotel_media_caption'], true),
                 'unknown_album_edit_mode');
             $preserveAlbum = $mode === 'same_hotel_album_button';
-            $preserveMedia = $mode === 'same_hotel_media_button';
+            $preserveMedia = maxEditPreservesMedia($mode);
             $photoCount = $row['target_photo_count'] ?? 1;
             if ($preserveMedia) {
                 $expectedMedia = $row['target_media'] ?? null;
                 maxEditRequireVideoMediaTypes($expectedMedia);
+                if ($mode === 'same_hotel_media_caption') {
+                    maxEditNeed(in_array('image', $expectedMedia, true)
+                        && is_string($row['caption_without_price'] ?? null) && trim($row['caption_without_price']) !== '',
+                        'unapproved_target_media');
+                }
                 maxEditNeed($sourceOperation === 'max_commercial_media_sources_read_only'
                     && ($row['same_hotel_commercial_media_reviewed'] ?? null) === true
                     && !array_key_exists('target_photo_count', $row) && !array_key_exists('target_photo_order_sha256', $row),
@@ -89,7 +94,7 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
                     'target_media', 'target_media_order_sha256', 'target_caption_sha256', 'target_markup_sha256',
                 ]));
             }
-            $caption = $preserveAlbum || $preserveMedia ? '' : $row['caption_without_price'];
+            $caption = $preserveAlbum || $mode === 'same_hotel_media_button' ? '' : $row['caption_without_price'];
             $displayName = $row['display_name'] ?? $row['name'];
             maxEditNeed($displayName === $row['name'] || $displayName === str_replace(' & ', ' and ', $row['name']), 'invalid_display_hotel_name');
             $plan = ['kind'=>($preserveAlbum || $preserveMedia) ? $mode : 'expired_reviewed_photo_promotion',
@@ -148,7 +153,7 @@ function maxBatchValidateNativeRow(array $row, array $observed): void
         'source_single_registry_button','target_matches_native_archive'] as $field) {
         maxEditNeed(($observed[$field] ?? null) === true, 'missing_native_proof');
     }
-    if (($row['mode'] ?? '') === 'same_hotel_media_button') {
+    if (maxEditPreservesMedia($row['mode'] ?? '')) {
         maxEditNeed(($observed['target_original_commercial_checked'] ?? null) === true
             && ($observed['target_media'] ?? null) === ($row['target_media'] ?? null),
             'invalid_original_media_fingerprint');

@@ -599,15 +599,20 @@ jobs:
                       and proof.get('media_writes') == 0 and proof.get('photo_count') == r['target_photo_count']
                       and proof.get('caption_sha256') == r['target_caption_sha256']
                       and proof.get('body_photo_button_verified') is True)
-              if r.get('mode')=='same_hotel_media_button':
+              if r.get('mode') in ('same_hotel_media_button','same_hotel_media_caption'):
                   proof=native_by_hotel[r['hotel_id']]
+                  caption_update=r['mode']=='same_hotel_media_caption'
+                  expected_caption=(hashlib.sha256(plan['caption'].encode()).hexdigest()
+                      if caption_update else r['target_caption_sha256'])
                   plan['original_media_native_verified']=(proof.get('original_media_preserved') is True
                       and proof.get('media_writes') == 0 and proof.get('media_count') == len(r['target_media'])
                       and proof.get('target_media_order_sha256') == r['target_media_order_sha256']
-                      and proof.get('caption_sha256') == r['target_caption_sha256']
+                      and proof.get('caption_sha256') == expected_caption
+                      and (not caption_update or proof.get('updated_caption_verified') is True)
                       and proof.get('target_markup_sha256') == r['target_markup_sha256']
                       and proof.get('body_photo_button_verified') is True)
-                  plan['caption']=None
+                  if not caption_update:
+                      plan['caption']=None
                   plan['video_only']='image' not in r['target_media']
               plans.append(plan)
           class Page(HTMLParser):
@@ -649,7 +654,7 @@ jobs:
                        'page_sha256':hashlib.sha256(raw).hexdigest(),
                        'escaped_variant_visible': '&amp;' in visible or '&amp;' in declared}
                   if caption_matches is not None:
-                      content_verified=caption_matches
+                      content_verified=caption_matches and row.get('original_media_native_verified',True)
                   elif 'original_media_native_verified' in row:
                       out['original_media_native_verified']=content_verified=row['original_media_native_verified']
                   else:

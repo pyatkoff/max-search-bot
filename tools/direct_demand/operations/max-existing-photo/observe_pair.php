@@ -14,7 +14,7 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
     $mid = $publication['message_id'];
     [$source, $snap] = maxTransferRead(['message_id'=>$mid,'url'=>$r['source_url'],'channel_id'=>'-80492244209683']);
     $photoCount = $r['target_photo_count'] ?? 1;
-    $preserveMedia = ($r['mode'] ?? '') === 'same_hotel_media_button';
+    $preserveMedia = maxEditPreservesMedia($r['mode'] ?? '');
     $mediaEvidence = [];
     if ($preserveMedia) {
         $read = maxEditRead($r['target_mid'], MAIN_MAX);
