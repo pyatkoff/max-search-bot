@@ -330,6 +330,62 @@ nativePostCheck('native UNKNOWN is durable across completion attempts from anoth
     nativeTransferReject(fn()=>$registry->completeTelegramHotelTransfer($nativeUnknownReservation,$nativeUnknownRow,$nativeUnknownPlan,$nativeUnknownResponse),'hotel_transfer_target_held')
     && $unknownBeforeAdoption===$pdo->query('SELECT * FROM post_versions WHERE publication_id='.$nativeUnknownPost['publication_id'])->fetchAll());
 
+
+$nativeMediaConfig = ['project_key'=>'anytour','platform'=>'max','bot_key'=>'id9704048781_1_bot',
+    'channel_id'=>'-68765999669267','source_key'=>'max_anytour_msk1','display_name'=>'Main MAX native fixture',
+    'bot_url'=>'https://max.ru/id9704048781_1_bot','button_text'=>'Рассчитать на мои даты','is_enabled'=>true];
+$nativeMediaChannel = $registry->channel('anytour','max','id9704048781_1_bot','-68765999669267');
+if (!$nativeMediaChannel) {
+    $nativeMediaChannel = $registry->configureChannel($nativeMediaConfig);
+    $nativeMediaChannel = $registry->configureChannel($nativeMediaConfig+['expected_version'=>(int)$nativeMediaChannel['config_version']]);
+}
+$nativeMediaMessage = [
+    'recipient'=>['chat_type'=>'channel','chat_id'=>'-68765999669267'],
+    'timestamp'=>1791972390000,'url'=>'https://max.ru/anytour/NativeMediaFixture',
+    'body'=>['mid'=>'mid.ffffc1752b045fed019a2b6a2c11fd90','text'=>'Native commercial hotel media','markup'=>[],
+        'attachments'=>[['type'=>'video','payload'=>['id'=>'713','token'=>'native_video_token_713']]]],
+];
+$nativeMediaSnapshot = ChannelPostIncomingAdapter::maxSnapshot($nativeMediaMessage);
+$nativeMediaRow = [
+    'project_key'=>'anytour','bot_key'=>'id9704048781_1_bot','channel_id'=>'-68765999669267',
+    'source_key'=>'max_anytour_msk1','channel_config_version'=>(int)$nativeMediaChannel['config_version'],
+    'target_mid'=>$nativeMediaMessage['body']['mid'],'target_url'=>$nativeMediaMessage['url'],
+    'target_ms'=>$nativeMediaMessage['timestamp'],'hotel_catalog_id'=>713,
+    'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($nativeMediaSnapshot),
+];
+$nativeMediaPlan = hash('sha256','native-max-hotel-media-plan');
+$secondPdo->exec('SET SESSION innodb_lock_wait_timeout=1');
+$nativeMediaCompetingBlocked = false;
+$nativeMediaAuthorize = static function () use ($otherRegistry,$nativeMediaRow,$nativeMediaPlan,$nativeMediaSnapshot,&$nativeMediaCompetingBlocked): bool {
+    try { $otherRegistry->reserveMaxHotelMediaEdit($nativeMediaRow,$nativeMediaPlan,$nativeMediaSnapshot,static fn(): bool=>true); }
+    catch (PDOException $error) { $nativeMediaCompetingBlocked = (int)($error->errorInfo[1]??0)===1205; }
+    return $nativeMediaCompetingBlocked;
+};
+$nativeMediaReservation = $registry->reserveMaxHotelMediaEdit($nativeMediaRow,$nativeMediaPlan,$nativeMediaSnapshot,$nativeMediaAuthorize);
+nativePostCheck('native MAX reservation serializes two editor sessions on the exact identity',
+    $nativeMediaCompetingBlocked
+    && nativeTransferReject(fn()=>$otherRegistry->reserveMaxHotelMediaEdit($nativeMediaRow,$nativeMediaPlan,$nativeMediaSnapshot,static fn(): bool=>true),
+        'max_hotel_media_identity_exists'));
+$nativeMediaObserved = $nativeMediaSnapshot; $nativeMediaObserved['metadata']['source_event_id']='native-max-media-late';
+$otherRegistry->registerPublication('anytour','max','id9704048781_1_bot','-68765999669267',$nativeMediaRow['target_mid'],$nativeMediaObserved);
+nativePostCheck('native ordinary worker, direct claim and reconcile claim all leave MAX reservation untouched',
+    !in_array($nativeMediaReservation['publication_id'],array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot'),'publication_id'),true)
+    && $otherRegistry->claimPublication($nativeMediaReservation['publication_id'],$nativeMediaReservation['version_id'])===null
+    && $otherRegistry->claimPublication($nativeMediaReservation['publication_id'],$nativeMediaReservation['version_id'],true)===null
+    && $otherRegistry->assertMaxHotelMediaEditReservation($nativeMediaReservation,$nativeMediaRow,$nativeMediaPlan)===$nativeMediaReservation);
+$nativeMediaFinal=$nativeMediaMessage;
+$nativeMediaFinal['body']['attachments'][]=['type'=>'inline_keyboard','payload'=>['buttons'=>[[
+    ['type'=>'link','text'=>'Рассчитать на мои даты',
+     'url'=>'https://max.ru/id9704048781_1_bot?start='.$nativeMediaReservation['start_payload']],
+]]]];
+$nativeMediaDone=$otherRegistry->completeMaxHotelMediaEditReservation($nativeMediaReservation,$nativeMediaRow,$nativeMediaPlan,$nativeMediaFinal);
+$nativeMediaCount=(int)$pdo->query('SELECT COUNT(*) FROM post_versions WHERE publication_id='.$nativeMediaReservation['publication_id'])->fetchColumn();
+$nativeMediaAgain=$registry->completeMaxHotelMediaEditReservation($nativeMediaReservation,$nativeMediaRow,$nativeMediaPlan,$nativeMediaFinal);
+nativePostCheck('native MAX completion is one accepted version and duplicate completion is read only',
+    $nativeMediaDone['state']==='sent' && !$nativeMediaDone['already_completed']
+    && $nativeMediaAgain['already_completed'] && $nativeMediaAgain['version_id']===$nativeMediaDone['version_id']
+    && $nativeMediaCount===(int)$pdo->query('SELECT COUNT(*) FROM post_versions WHERE publication_id='.$nativeMediaReservation['publication_id'])->fetchColumn());
+
 require_once dirname(__DIR__).'/fixtures/channel_post_zero_write_recovery.php';
 runChannelPostZeroWriteRecoveryChecks($pdo, 'nativePostCheck', $secondPdo);
 echo 'NATIVE CHANNEL POST MYSQL OK (' . $passed . " checks)\n";
