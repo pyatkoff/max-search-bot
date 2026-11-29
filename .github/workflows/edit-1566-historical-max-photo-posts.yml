@@ -8,6 +8,7 @@ on:
       - tools/direct_demand/operations/max-existing-photo/max-route-readback.json
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
+      - tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json
 permissions:
   contents: read
   actions: read
@@ -28,6 +29,7 @@ env:
   MAX_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback.json
   MAX_FUJAIRAH_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
   MAX_SUGAR_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
+  MAX_NAITHONBURI_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json
   MAX_PUBLISHER_REVIEW: '1793'
 jobs:
   validate_source:
@@ -239,12 +241,15 @@ jobs:
           mkdir -p pub/stage
           tool=workflow-source/tools/direct_demand/operations/max-existing-photo
           gh api "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" > pub/activation.json
+          activation_path="$(jq -er '.files[0].filename' pub/activation.json)"
+          if [[ "$activation_path" == "$MAX_NAITHONBURI_ACTIVATION_PATH" ]]; then
+            MAX_PUBLISHER_REVIEW=1794
+          fi
           [[ "$MAX_PUBLISHER_REVIEW" =~ ^[1-9][0-9]*$ ]]
           reviewed="$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$MAX_PUBLISHER_REVIEW" --jq 'select(.merged == true and .base.ref == "audit/1566-main-hotel-registry-20261119") | .merge_commit_sha')"
           [[ "$reviewed" =~ ^[a-f0-9]{40}$ ]]
           gh api "/repos/$GITHUB_REPOSITORY/compare/$reviewed...$GITHUB_SHA" > pub/approved-diff.json
           export MAX_REVIEWED_PUBLISHER="$reviewed"
-          activation_path="$(jq -er '.files[0].filename' pub/activation.json)"
           case "$activation_path" in
             "$MAX_ACTIVATION_PATH") ;;
             "$MAX_FUJAIRAH_ACTIVATION_PATH")
@@ -262,6 +267,14 @@ jobs:
               MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-sugar-pop-album-119046.json
               MAX_PACKET_SHA=15d57d38d989824c49dd59b10bd83a4a0b9a954391e668c9bb7da55153cf3ca6
               ;;
+            "$MAX_NAITHONBURI_ACTIVATION_PATH")
+              export MAX_NAITHONBURI_SCOPE=1
+              export MAX_NATIVE_ID=15310865071
+              export MAX_ARCHIVE_ID=15283356330
+              export MAX_PREPARED_ARTIFACT_ID=''
+              MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-naithonburi-713-20261129.json
+              MAX_PACKET_SHA=49d1b6e7867dd05721e702f446c7e8254d8593d711173093f787792208299166
+              ;;
             *) exit 2 ;;
           esac
           export MAX_ACTIVATION_PATH="$activation_path"
@@ -274,14 +287,15 @@ jobs:
           verify_adopted_publisher(comparison, os.environ["MAX_REVIEWED_PUBLISHER"], os.environ["MAX_ACTIVATION_PATH"])
           PYTHON
           packet_root=packet
-          if [[ "${MAX_FUJAIRAH_SCOPE:-}" == 1 || "${MAX_SUGAR_SCOPE:-}" == 1 ]]; then
+          if [[ "${MAX_FUJAIRAH_SCOPE:-}" == 1 || "${MAX_SUGAR_SCOPE:-}" == 1 || "${MAX_NAITHONBURI_SCOPE:-}" == 1 ]]; then
             packet_root=workflow-source
           fi
           install -m600 "$packet_root/$MAX_PACKET_PATH" pub/manifest.json
           printf '%s  %s\n' "$MAX_PACKET_SHA" pub/manifest.json | sha256sum --check --strict
           PYTHONPATH="$tool" python3 - "workflow-source/$MAX_ACTIVATION_PATH" <<'PYTHON'
           import json, os, pathlib, sys
-          from stage_approved_scope import apply_activation, verify_fujairah_activation, verify_sugar_activation
+          from stage_approved_scope import (apply_activation, verify_fujairah_activation, verify_sugar_activation,
+                                            verify_naithonburi_activation)
           pub=pathlib.Path("pub")
           manifest=pub/"manifest.json"
           scope=json.loads(manifest.read_bytes())
@@ -294,6 +308,8 @@ jobs:
               verify_fujairah_activation(scope, activation)
           if os.environ.get("MAX_SUGAR_SCOPE") == "1":
               verify_sugar_activation(scope, activation)
+          if os.environ.get("MAX_NAITHONBURI_SCOPE") == "1":
+              verify_naithonburi_activation(scope, activation)
           changed=apply_activation(scope, activation)
           if activation.get("prepare_only"):
               (pub/"prepare-only").touch()
@@ -326,9 +342,7 @@ jobs:
           const scope=JSON.parse(require('node:fs').readFileSync('pub/manifest.json','utf8'))
           const native=scope.native_source
           function check(ok,reason){if(!ok)throw Error(reason)}
-          async function requireWriteAdmission(){
-            const fresh=Date.parse(scope.route_readback.observed_utc)
-            check(Date.now()>=fresh&&Date.now()-fresh<=720000,'route_receipt_stale')
+          async function requireInstalledAdmission(){
             // Authenticate the accepted installation, regardless of main moving.
             // The server rechecks this application under the installer's exact lock.
             const location=await R.readRecord(api)
@@ -340,6 +354,11 @@ jobs:
             const latest=await R.readRecord(api)
             check(latest.blob===location.blob&&latest.record_digest===location.record_digest,'deployment_result_changed')
             console.log('MAX_ACCEPTED_APPLICATION='+current.application_sha)
+          }
+          async function requireWriteAdmission(){
+            const fresh=Date.parse(scope.route_readback.observed_utc)
+            check(Date.now()>=fresh&&Date.now()-fresh<=720000,'route_receipt_stale')
+            await requireInstalledAdmission()
           }
           async function receipt(id,head,path,jobId,artifactId,digest,name,readRole=null){
             const base=root+'/actions/runs/'+id
@@ -375,13 +394,18 @@ jobs:
               check(native.artifact_id===Number(process.env.MAX_NATIVE_ID),'scope_evidence_identity_changed')
               const fujairah=scope.rows.length===1&&scope.rows[0].hotel_id===2559
               const sugar=scope.rows.length===1&&scope.rows[0].hotel_id===119046
-              const nativeReader=sugar
+              const naithonburi=scope.rows.length===1&&scope.rows[0].hotel_id===713
+              const nativeReader=naithonburi
+                ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-naithonburi-editor-input',branch:'ops/1566-max-archive-inventory-20261123'}
+                : sugar
                 ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-sugar-pop-scope',branch:'ops/1566-max-archive-inventory-20261123'}
                 : fujairah
                 ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-rotana-accepted-app',branch:'ops/1566-max-archive-inventory-20261123'}
                 : {path:'.github/workflows/read-1566-old-ordinary-max-posts.yml',name:'max-commercial-album-sources',branch:'audit/1566-main-hotel-registry-20261119'}
               const originalReads=[
-                sugar
+                naithonburi
+                  ? receipt(Number(scope.archive_run_id),'19a8a29a0fe8807d351f6472fbcf1fd1d86c7480','.github/workflows/read-1566-max-archive-20261123.yml',141134458813,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'anytour-max-full-archive-classified',{branch:'ops/1566-max-archive-inventory-20261123',job:'registry'})
+                  : sugar
                   ? receipt(Number(scope.archive_run_id),'c595850c446a0da015a9e4627350d054215604b3','.github/workflows/read-1566-max-archive-20261123.yml',141125712844,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'anytour-max-priority-500-native-matches',{branch:'ops/1566-max-archive-inventory-20261123',job:'registry'})
                   : receipt(Number(scope.archive_run_id),'3a9195debcfbeb703a220895871f5a40a61d3010','.github/workflows/read-1566-max-archive-20261123.yml',139261677044,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'issue-1566-main-max-archive-inventory'),
                 receipt(native.run_id,native.workflow_head,nativeReader.path,native.job_id,Number(process.env.MAX_NATIVE_ID),native.zip_sha256,nativeReader.name,{branch:nativeReader.branch,job:'registry'})
@@ -394,6 +418,7 @@ jobs:
                 '.github/workflows/read-1566-old-ordinary-max-posts.yml',Number(process.env.MAX_PREPARED_JOB_ID),
                 Number(process.env.MAX_PREPARED_ARTIFACT_ID),process.env.MAX_PREPARED_ZIP_SHA,'issue-1566-max-native-prepare-proof',{branch:'audit/1566-main-hotel-registry-20261119',job:'prepare_only'}))
               await Promise.all(originalReads)
+              if(naithonburi) await requireInstalledAdmission()
               return
             }
             check(mode==='authorize-write','invalid_admission_mode')

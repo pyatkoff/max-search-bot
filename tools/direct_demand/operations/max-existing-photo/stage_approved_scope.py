@@ -39,6 +39,7 @@ def verify_adopted_publisher(comparison, reviewed, activation_path):
         "tools/direct_demand/operations/max-existing-photo/max-route-readback.json",
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json",
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json",
+        "tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json",
         "tools/direct_demand/operations/max-existing-photo/fujairah-caption-correction.json",
         ".github/workflows/read-1566-old-ordinary-max-posts.yml",
         "tools/direct_demand/operations/max-existing-photo/max-native-read-request.json",
@@ -92,6 +93,24 @@ def verify_sugar_activation(scope, activation):
             "Sugar Marina native evidence differs from the reviewed receipt")
     require(activation.get("prepare_only") is True or "preparation_source" in activation,
             "Sugar Marina apply requires its saved preparation")
+
+
+def verify_naithonburi_activation(scope, activation):
+    require(isinstance(activation, dict), "invalid Naithonburi activation")
+    require([row["hotel_id"] for row in scope["rows"]] == [713], "invalid approved Naithonburi scope")
+    row = scope["rows"][0]
+    require(row["target_mid"] == "mid.ffffc1752b045fed019c660b5cdf2d44"
+            and row["mode"] == "same_hotel_media_caption" and row["target_media"] == ["video"] + ["image"] * 8,
+            "invalid approved Naithonburi target")
+    prior = scope["native_source"]
+    provided = activation.get("native_source")
+    require(isinstance(provided, dict)
+            and type(provided.get("run_id")) is int and provided["run_id"] > prior["run_id"]
+            and type(provided.get("artifact_id")) is int and provided["artifact_id"] != prior["artifact_id"]
+            and provided.get("application_sha") != prior["application_sha"],
+            "Naithonburi requires fresh native evidence for the accepted application")
+    require(activation.get("prepare_only") is True or "preparation_source" in activation,
+            "Naithonburi apply requires its saved preparation")
 
 
 def apply_activation(scope, activation):
