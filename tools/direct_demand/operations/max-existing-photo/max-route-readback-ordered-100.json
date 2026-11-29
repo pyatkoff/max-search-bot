@@ -1,6 +1,142 @@
 {
   "publisher_pr": 1810,
-  "prepare_only": true,
+  "targets": [
+    {
+      "offer_id": "max_1100",
+      "target_mid": "mid.ffffc1752b045fed019b8912034134b2"
+    },
+    {
+      "offer_id": "max_1142",
+      "target_mid": "mid.ffffc1752b045fed019b9351a62c2ff1"
+    },
+    {
+      "offer_id": "max_1143",
+      "target_mid": "mid.ffffc1752b045fed019b977c6a243c1f"
+    },
+    {
+      "offer_id": "max_1149",
+      "target_mid": "mid.ffffc1752b045fed019b9de24b483a10"
+    },
+    {
+      "offer_id": "max_1151",
+      "target_mid": "mid.ffffc1752b045fed019ba7a49010745c"
+    },
+    {
+      "offer_id": "max_1221",
+      "target_mid": "mid.ffffc1752b045fed019bb191b6fb0a29"
+    },
+    {
+      "offer_id": "max_1334",
+      "target_mid": "mid.ffffc1752b045fed019bb6a2a7d6450a"
+    },
+    {
+      "offer_id": "max_1402",
+      "target_mid": "mid.ffffc1752b045fed019bc626978a37fd"
+    },
+    {
+      "offer_id": "max_1420",
+      "target_mid": "mid.ffffc1752b045fed019bd0faa38b535a"
+    },
+    {
+      "offer_id": "max_1421",
+      "target_mid": "mid.ffffc1752b045fed019bd0ff375f1090"
+    },
+    {
+      "offer_id": "max_1429",
+      "target_mid": "mid.ffffc1752b045fed019bd5cad9be1f04"
+    },
+    {
+      "offer_id": "max_1439",
+      "target_mid": "mid.ffffc1752b045fed019be0bf1a841f91"
+    },
+    {
+      "offer_id": "max_1588",
+      "target_mid": "mid.ffffc1752b045fed019beae380394932"
+    },
+    {
+      "offer_id": "max_1589",
+      "target_mid": "mid.ffffc1752b045fed019bef75ccdb600a"
+    },
+    {
+      "offer_id": "max_1647",
+      "target_mid": "mid.ffffc1752b045fed019bf538dc4352cd"
+    },
+    {
+      "offer_id": "max_1981",
+      "target_mid": "mid.ffffc1752b045fed019bfef701880847"
+    },
+    {
+      "offer_id": "max_2435",
+      "target_mid": "mid.ffffc1752b045fed019c09b0cb847a5a"
+    },
+    {
+      "offer_id": "max_2436",
+      "target_mid": "mid.ffffc1752b045fed019c0e8904cf529c"
+    },
+    {
+      "offer_id": "max_2457",
+      "target_mid": "mid.ffffc1752b045fed019c0e8f162313bb"
+    },
+    {
+      "offer_id": "max_2458",
+      "target_mid": "mid.ffffc1752b045fed019c1429ac36789c"
+    },
+    {
+      "offer_id": "max_2522",
+      "target_mid": "mid.ffffc1752b045fed019c2d6b05c44cef"
+    },
+    {
+      "offer_id": "max_2794",
+      "target_mid": "mid.ffffc1752b045fed019c32995d460eb0"
+    },
+    {
+      "offer_id": "max_4060",
+      "target_mid": "mid.ffffc1752b045fed019c3d251ce044cd"
+    },
+    {
+      "offer_id": "max_4074",
+      "target_mid": "mid.ffffc1752b045fed019c4275e8de19f0"
+    },
+    {
+      "offer_id": "max_8020",
+      "target_mid": "mid.ffffc1752b045fed019c475a85cd4a3c"
+    },
+    {
+      "offer_id": "max_9321",
+      "target_mid": "mid.ffffc1752b045fed019c575d6d7202cb"
+    },
+    {
+      "offer_id": "max_9373",
+      "target_mid": "mid.ffffc1752b045fed019c5ca20dca51fb"
+    },
+    {
+      "offer_id": "max_12114",
+      "target_mid": "mid.ffffc1752b045fed019c669b83763340"
+    },
+    {
+      "offer_id": "max_13870",
+      "target_mid": "mid.ffffc1752b045fed019c6bff92fc577c"
+    },
+    {
+      "offer_id": "max_14135",
+      "target_mid": "mid.ffffc1752b045fed019c7014dc45769a"
+    },
+    {
+      "offer_id": "max_15873",
+      "target_mid": "mid.ffffc1752b045fed019c7554103139cc"
+    },
+    {
+      "offer_id": "max_23723",
+      "target_mid": "mid.ffffc1752b045fed019c8558e6737a0c"
+    },
+    {
+      "offer_id": "max_27426",
+      "target_mid": "mid.ffffc1752b045fed019c898faa786412"
+    }
+  ],
+  "run_id": 46310811555,
+  "job_id": 141496534133,
+  "observed_utc": "2026-11-29T21:12:29+00:00",
   "native_source": {
     "run_id": 46310591557,
     "job_id": 141495857950,
@@ -10,5 +146,12 @@
     "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
     "zip_sha256": "e49a7d35eb167cff7f170cd62863ca01b8e87156b47bbca441bf45bc6a69297b",
     "json_sha256": "9b3bf48b048723cf71c1645b45561dfe1ac6ca65be551956b3b6132b58d18bc9"
+  },
+  "preparation_source": {
+    "run_id": 46310783205,
+    "job_id": 141496446794,
+    "artifact_id": 15329702943,
+    "workflow_head": "5fdfb336b7b6c8397b022d06abd687ee6ae01264",
+    "zip_sha256": "ea72a14a470007e20f62ceec9fba1687c597389ae3d0759bf3fb9305673c0718"
   }
 }
