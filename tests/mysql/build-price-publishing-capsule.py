@@ -18,14 +18,17 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
-def build(repo, dest):
-    manifest = json.loads(Path(__file__).with_name("price-publishing-capsule-v1.json").read_text())
+def build(repo, dest, version):
+    require(version in ('v0', 'v1'), 'unknown fixture capsule version')
+    manifest = json.loads(Path(__file__).with_name(f"price-publishing-capsule-{version}.json").read_text())
     require(manifest["scope"] == "native_fixture_only" and manifest["write_admission"] is False, "fixture scope")
     pins = manifest["original_pins"]
     extra = manifest["extra_observed_php"]
     require(len(pins) == 23 and len(extra) == 5 and not set(pins) & set(extra), "exact inventory")
     expected = pins | extra
     ref = manifest["app_commit"]
+    require(ref == {'v0': 'fdbd09ba7da404369c31ebeea18667a7dca38830',
+                    'v1': '9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83'}[version], 'unexpected fixture source')
     require(re.fullmatch(r"[0-9a-f]{40}", ref), "exact commit required")
 
     def git(*args):
@@ -46,7 +49,7 @@ def build(repo, dest):
         target.write_bytes(raw)
         target.chmod(0o400)
     require(not (dest/"config.php").exists() and not (dest/"project.php").exists(), "unexpected config")
-    print("PRICE_CAPSULE_V1_BUILT "+json.dumps(dict(source=ref, files=len(expected), original_pins=len(pins),
+    print("PRICE_CAPSULE_BUILT "+json.dumps(dict(version=version, source=ref, files=len(expected), original_pins=len(pins),
           additional_observed=len(extra), php_files=sum(p.endswith(".php") for p in expected),
           production_writes=0, write_admission=False)), flush=True)
 
@@ -55,5 +58,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--dest", type=Path, required=True)
+    parser.add_argument('--version', choices=['v0', 'v1'], default='v1')
     args = parser.parse_args()
-    build(args.repo, args.dest)
+    build(args.repo, args.dest, args.version)
