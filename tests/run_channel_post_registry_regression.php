@@ -1194,5 +1194,79 @@ postCheck('publisher media accepted receipt stays idempotent without clearing a 
     && $claimedSourceBefore === $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=952 ORDER BY id')->fetchAll()
     && $allAfter === $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=3848 ORDER BY id')->fetchAll());
 
+
+$mediaConfig = ['project_key'=>'anytour','platform'=>'max','bot_key'=>'id9704048781_1_bot',
+    'channel_id'=>'-68765999669267','source_key'=>'max_anytour_msk1','display_name'=>'Main MAX fixture',
+    'bot_url'=>'https://max.ru/id9704048781_1_bot','button_text'=>'Рассчитать на мои даты','is_enabled'=>true];
+$mediaChannel = $registry->configureChannel($mediaConfig);
+$mediaChannel = $registry->configureChannel($mediaConfig + ['expected_version'=>(int)$mediaChannel['config_version']]);
+$mediaMessage = [
+    'recipient'=>['chat_type'=>'channel','chat_id'=>'-68765999669267'],
+    'timestamp'=>1791972290000,'url'=>'https://max.ru/anytour/MediaFixture',
+    'body'=>['mid'=>'mid.ffffc1752b045fed019ba2b6a2c11fd9','text'=>'Commercial Hotel media fixture','markup'=>[],
+        'attachments'=>[['type'=>'video','payload'=>['id'=>'1971','token'=>'video_token_1971']]]],
+];
+$mediaSnapshot = ChannelPostIncomingAdapter::maxSnapshot($mediaMessage);
+$mediaFingerprint = ChannelPostIncomingAdapter::contentFingerprint($mediaSnapshot);
+$mediaRow = [
+    'project_key'=>'anytour','bot_key'=>'id9704048781_1_bot','channel_id'=>'-68765999669267',
+    'source_key'=>'max_anytour_msk1','channel_config_version'=>(int)$mediaChannel['config_version'],
+    'target_mid'=>$mediaMessage['body']['mid'],'target_url'=>$mediaMessage['url'],'target_ms'=>$mediaMessage['timestamp'],
+    'hotel_catalog_id'=>1971,'target_fingerprint'=>$mediaFingerprint,
+];
+$mediaPlan = hash('sha256','max-hotel-media-plan-fixture');
+$mediaBefore = (int)$pdo->query('SELECT COUNT(*) FROM post_publications')->fetchColumn();
+postCheck('MAX media reservation defaults denied without allocating identity',
+    manualPostThrows(fn()=>$registry->reserveMaxHotelMediaEdit($mediaRow,$mediaPlan,$mediaSnapshot),'max_hotel_media_approval_required')
+    && $mediaBefore === (int)$pdo->query('SELECT COUNT(*) FROM post_publications')->fetchColumn());
+$mediaReservation = $registry->reserveMaxHotelMediaEdit($mediaRow,$mediaPlan,$mediaSnapshot,static fn(): bool=>true);
+$mediaHeld = $registry->publication($mediaReservation['publication_id']);
+postCheck('MAX media reservation is exact held work invisible to both ordinary claim paths',
+    $mediaHeld['state']==='requires_attention' && $mediaHeld['error_reason']==='max_hotel_media_reserved'
+    && !in_array($mediaReservation['publication_id'],array_column($registry->pendingPublications('anytour','max','id9704048781_1_bot'),'publication_id'),true)
+    && $registry->claimPublication($mediaReservation['publication_id'],$mediaReservation['version_id']) === null
+    && $registry->claimPublication($mediaReservation['publication_id'],$mediaReservation['version_id'],true) === null
+    && $registry->assertMaxHotelMediaEditReservation($mediaReservation,$mediaRow,$mediaPlan)===$mediaReservation);
+postCheck('a second editor cannot reuse the exact MAX target identity',
+    manualPostThrows(fn()=>$registry->reserveMaxHotelMediaEdit($mediaRow,$mediaPlan,$mediaSnapshot,static fn(): bool=>true),
+        'max_hotel_media_identity_exists'));
+$mediaObserved = $mediaSnapshot;
+$mediaObserved['metadata']['source_event_id'] = 'max-media-late-before-write';
+$mediaObservedResult = $registry->registerPublication('anytour','max','id9704048781_1_bot','-68765999669267',
+    $mediaRow['target_mid'],$mediaObserved);
+postCheck('late matching native observation preserves the held reservation and cannot enqueue work',
+    $mediaObservedResult['version_id']===$mediaReservation['version_id']
+    && !in_array($mediaReservation['publication_id'],array_column($registry->pendingPublications('anytour','max','id9704048781_1_bot'),'publication_id'),true)
+    && $registry->assertMaxHotelMediaEditReservation($mediaReservation,$mediaRow,$mediaPlan)===$mediaReservation);
+$pdo->prepare("UPDATE post_versions SET state='claimed',claim_token=?,claimed_at=? WHERE id=?")
+    ->execute([str_repeat('a',32),'2000-01-01 00:00:00',$mediaReservation['version_id']]);
+$registry->pendingPublications('anytour','max','id9704048781_1_bot');
+$mediaExpired = $registry->publication($mediaReservation['publication_id']);
+postCheck('expired accidental prewrite lease restores the MAX editor fence instead of ordinary pending',
+    $mediaExpired['state']==='requires_attention' && $mediaExpired['error_reason']==='max_hotel_media_reserved'
+    && $mediaExpired['claim_token']===null && $registry->claimPublication($mediaReservation['publication_id'],$mediaReservation['version_id'])===null);
+$mediaFinal = $mediaMessage;
+$mediaFinal['body']['attachments'][] = ['type'=>'inline_keyboard','payload'=>['buttons'=>[[
+    ['type'=>'link','text'=>'Рассчитать на мои даты',
+     'url'=>'https://max.ru/id9704048781_1_bot?start='.$mediaReservation['start_payload']],
+]]]];
+$mediaDone = $registry->completeMaxHotelMediaEditReservation($mediaReservation,$mediaRow,$mediaPlan,$mediaFinal);
+$mediaVersions = $pdo->query('SELECT * FROM post_versions WHERE publication_id='.$mediaReservation['publication_id'].' ORDER BY id')->fetchAll();
+$mediaAgain = $registry->completeMaxHotelMediaEditReservation($mediaReservation,$mediaRow,$mediaPlan,$mediaFinal);
+postCheck('matching native MAX readback completes once without opening a queue writer',
+    $mediaDone['state']==='sent' && !$mediaDone['already_completed']
+    && $mediaDone['snapshot']['metadata']['hotel_catalog_id']===1971
+    && $mediaDone['receipt']['provider_write_attempts']===1 && $mediaDone['receipt']['original_media_preserved']
+    && $mediaAgain['already_completed'] && $mediaAgain['version_id']===$mediaDone['version_id']
+    && $mediaVersions===$pdo->query('SELECT * FROM post_versions WHERE publication_id='.$mediaReservation['publication_id'].' ORDER BY id')->fetchAll()
+    && !in_array($mediaReservation['publication_id'],array_column($registry->pendingPublications('anytour','max','id9704048781_1_bot'),'publication_id'),true));
+$mediaLateFinal = ChannelPostIncomingAdapter::maxSnapshot($mediaFinal);
+$mediaLateFinal['metadata']['source_event_id']='max-media-late-after-write';
+$mediaLate = $registry->registerPublication('anytour','max','id9704048781_1_bot','-68765999669267',
+    $mediaRow['target_mid'],$mediaLateFinal);
+postCheck('late final observation resolves to the accepted version without replay',
+    $mediaLate['version_id']===$mediaDone['version_id'] && $mediaLate['state']==='sent'
+    && $registry->claimPublication($mediaLate['publication_id'],$mediaLate['version_id'])===null);
+
 echo 'OK ' . $passed . " channel post registry checks\n";
 
