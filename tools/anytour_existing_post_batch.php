@@ -963,6 +963,7 @@ function checkTelegramSourceBindings(string $root, string $applicationSha, strin
         ob_start();
         try {
             require_once $root.'/config.php';
+            require_once $root.'/services/ProjectConfig.php';
             require_once $root.'/services/ChannelPostRegistryService.php';
         } finally {
             ob_end_clean();
