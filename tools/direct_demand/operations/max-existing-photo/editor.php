@@ -350,7 +350,7 @@ function maxEditReviewedMediaBody(array $attachments, array $plan, string $butto
 function maxEditApplyReviewedMedia(
     ChannelPostRegistryService $registry, int $id, int $version, array $plan, array &$proof,
     $file, $lease, string $leasePath, string $routeObservedUtc, bool &$started
-): void {
+): array {
     $attachments = maxEditMediaCaptionAttachments(maxEditRead($plan['target_mid'], MAIN_MAX), $plan);
     maxEditAssertLeaseIdentity($lease, $leasePath);
     maxEditInstalled($proof['installed_sha']);
@@ -398,6 +398,7 @@ function maxEditApplyReviewedMedia(
         ['http_status'=>$status, 'verified'=>true, 'write_attempts'=>1,
             'content_preserved'=>true, 'button_verified'=>true] + $readbackReceipt),
         'reviewed_media_registry_result_unknown');
+    return $readback;
 }
 
 /** Reconcile an ambiguous body response by reading the same old MID once. */
@@ -616,10 +617,11 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $id = (int)$registered['publication_id'];
         $version = (int)$registered['version_id'];
         maxEditReceipt($file, ['state' => 'existing_message_registered', 'publication_id' => $id, 'version_id' => $version]);
+        $reviewedReadback = null;
         if ($reviewedMediaWrite) {
             maxEditNeed(($registered['state'] ?? '') === 'pending' && is_resource($lease),
                 'reviewed_media_registry_not_pending');
-            maxEditApplyReviewedMedia($registry, $id, $version, $plan, $proof,
+            $reviewedReadback = maxEditApplyReviewedMedia($registry, $id, $version, $plan, $proof,
                 $file, $lease, $leasePath, $batchApproval['route_observed_utc'], $started);
         } elseif (($registered['state'] ?? '') === 'pending') {
             maxEditInstalled($sha);
@@ -658,7 +660,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             && ($final['snapshot']['post_url'] ?? '') === $proof['target_url']
             && (int)($final['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
             'final_registry_state_unconfirmed');
-        $last = maxEditRead($plan['target_mid'], MAIN_MAX);
+        $last = $reviewedReadback ?? maxEditRead($plan['target_mid'], MAIN_MAX);
         maxEditValidatePost($last, $proof, $plan);
         $button = ChannelPostButtonTransport::buttonUrl($final);
         $buttonLabel = $reviewedMediaWrite ? MAX_REVIEWED_MEDIA_CTA : $channel['button_text'];
