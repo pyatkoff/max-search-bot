@@ -219,7 +219,7 @@ final class PromotedHotelPriceWriter
                     'previous_price_receipt_mismatch');
                 if ($platform === 'telegram') {
                     $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
-                    $buttonText = (string)$post['channel']['button_text'];
+                    $buttonText = ChannelPostButtonTransport::buttonLabel($post);
                     self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
                     self::need($published['buttons'] === [['text'=>$buttonText, 'url'=>$buttonUrl]],
                         'public_telegram_button_unverified');
@@ -245,7 +245,7 @@ final class PromotedHotelPriceWriter
         self::need($this->channelsVerified[$channelKey], 'channel_edit_rights_unverified');
         $photo = self::photo($snapshot, $platform);
         $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
-        $buttonText = (string)$post['channel']['button_text'];
+        $buttonText = ChannelPostButtonTransport::buttonLabel($post);
         self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
         $markup = $snapshot['markup'];
         $forward = null;

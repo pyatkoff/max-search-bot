@@ -332,8 +332,10 @@ nativePostCheck('native UNKNOWN is durable across completion attempts from anoth
     && $unknownBeforeAdoption===$pdo->query('SELECT * FROM post_versions WHERE publication_id='.$nativeUnknownPost['publication_id'])->fetchAll());
 
 $reviewedChannel = '-68765999669267';
+$reviewedChannelButton = '✈️ Рассчитать на мои даты';
+$hotelDatesButton = ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA;
 $registry->configureChannel(array_replace($configuration, [
-    'channel_id'=>$reviewedChannel, 'is_enabled'=>true, 'expected_version'=>0,
+    'channel_id'=>$reviewedChannel, 'button_text'=>$reviewedChannelButton, 'is_enabled'=>true, 'expected_version'=>0,
 ]));
 $reviewedMid = 'mid.ffffc1752b045fed01234567890abcde';
 $otherMid = 'mid.ffffc1752b045fed01234567890abcdf';
@@ -373,7 +375,7 @@ try {
             'mid'=>$reviewedMid,'text'=>$media['text'],'markup'=>[], 'attachments'=>[
                 ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
                 ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
-                    'type'=>'link','text'=>'Рассчитать на мои даты','url'=>$button,
+                    'type'=>'link','text'=>$reviewedChannelButton,'url'=>$button,
                 ]]]]],
             ],
         ],
@@ -404,12 +406,20 @@ try {
 
 $sentMid = 'mid.ffffc1752b045fed01234567890abcaa';
 $sentMedia = array_replace($media, ['metadata'=>['hotel_catalog_id'=>2223]]);
+$sentMedia['attachments'][] = ['provider'=>'max','type'=>'image','photo_id'=>'456','token'=>'fixture-photo'];
 $sentLock = ChannelPostRegistryService::reviewedMaxMediaLockName($sentMid);
 $getLock->execute([$sentLock]);
 nativePostCheck('second reviewed MAX completion fixture owns its exact MID lock', (int)$getLock->fetchColumn() === 1);
 $getLock->closeCursor();
 try {
-    $sentReviewed = $registry->registerReviewedMaxMediaPublication($sentMid, $sentMedia);
+    nativePostCheck('generic snapshots cannot set the reviewed MAX hotel CTA',
+        !isset($registry->registerPublication('anytour','max','id9704048781_1_bot',$reviewedChannel,$otherMid,
+            array_replace($sentMedia, ['metadata'=>['reviewed_max_hotel_dates_button'=>true]]))['publication_button_text']));
+    $sentReviewed = $registry->registerReviewedMaxMediaPublication($sentMid, $sentMedia, true);
+    nativePostCheck('reviewed MAX CTA is scoped while the configured channel label remains intact',
+        ChannelPostButtonTransport::buttonLabel($sentReviewed) === $hotelDatesButton
+        && $sentReviewed['channel']['button_text'] === $reviewedChannelButton
+        && $registry->channel('anytour','max','id9704048781_1_bot',$reviewedChannel)['button_text'] === $reviewedChannelButton);
     $sentClaim = $registry->claimPublication($sentReviewed['publication_id'],$sentReviewed['version_id']);
     nativePostCheck('second reviewed MAX fixture starts one exact write', is_array($sentClaim)
         && $registry->markExternalWriteStarted($sentReviewed['publication_id'],$sentReviewed['version_id'],$sentClaim['claim_token']));
@@ -418,15 +428,26 @@ try {
         'timestamp'=>1796000000000,'url'=>$sentMedia['post_url'], 'body'=>[
             'mid'=>$sentMid,'text'=>$sentMedia['text'],'markup'=>[], 'attachments'=>[
                 ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
+                ['type'=>'image','payload'=>['photo_id'=>'456','token'=>'fixture-photo']],
                 ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
-                    'type'=>'link','text'=>'Рассчитать на мои даты','url'=>$sentButton,
+                    'type'=>'link','text'=>$hotelDatesButton,'url'=>$sentButton,
                 ]]]]],
             ],
         ],
     ];
     $sentSnapshot = ChannelPostIncomingAdapter::maxSnapshot($sentMessage);
+    $wrongLabel = $sentMessage;
+    $wrongLabel['body']['attachments'][2]['payload']['buttons'][0][0]['text'] = $reviewedChannelButton;
+    $wrongLabelRefused = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $sentReviewed, ChannelPostIncomingAdapter::maxSnapshot($wrongLabel), 'media_caption');
+    } catch (InvalidArgumentException $error) {
+        $wrongLabelRefused = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('scoped GET proof rejects the original configured label for this publication', $wrongLabelRefused);
     $readback = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
-        $registry->publication($sentReviewed['publication_id']), $sentSnapshot, 'existing_media_button');
+        $registry->publication($sentReviewed['publication_id']), $sentSnapshot, 'media_caption');
     $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,
         'http_results'=>[
             ['operation'=>'bot_identity','http'=>200,'transport_error'=>0],
@@ -438,6 +459,9 @@ try {
     nativePostCheck('reviewed MAX final readback stays bound to the owner session and current one-attempt version',
         !$otherRegistry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
             $sentClaim['claim_token'],'sent','verified',$readback)
+        && !$registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',
+            array_replace($readback, ['reviewed_button_text_sha256'=>hash('sha256', $reviewedChannelButton)]))
         && $registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
             $sentClaim['claim_token'],'sent','verified',$readback));
     $sentFinal = $registry->publication($sentReviewed['publication_id']);
@@ -445,6 +469,25 @@ try {
         $sentFinal['state']==='sent' && $sentFinal['write_attempts']===1
         && !$registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
             $sentClaim['claim_token'],'sent','verified',$readback));
+    $goodEcho = (new ChannelPostAutomationService($otherRegistry))->receive('max',
+        ['update_type'=>'message_edited','timestamp'=>1796000000001,'message'=>$sentMessage],
+        'anytour','id9704048781_1_bot');
+    $providerEcho = $otherRegistry->registerProviderObservation('anytour','id9704048781_1_bot',
+        $sentFinal['channel'],$sentMessage,1796000000000);
+    nativePostCheck('webhook and provider read preserve a completed scoped CTA and exact version',
+        ($goodEcho['state'] ?? '') === 'sent' && $goodEcho['version_id'] === $sentFinal['version_id']
+        && $providerEcho['version_id'] === $sentFinal['version_id']);
+    $afterPrice = array_replace($sentSnapshot, ['text'=>'Новая цена у того же отеля']);
+    $afterPrice['metadata']['source_event_id'] = 'fixture-price-scoped-cta';
+    $afterPrice['metadata']['source_revision_ms'] = '1796000000002';
+    $afterPrice['metadata']['observation_kind'] = 'authorized_admin_content_edit';
+    $priceVersion = $otherRegistry->registerPublication('anytour','max','id9704048781_1_bot',
+        $reviewedChannel,$sentMid,$afterPrice);
+    nativePostCheck('PRICE successor and ordinary publication reads retain the original scoped CTA',
+        $priceVersion['version_id'] !== $sentFinal['version_id']
+        && $priceVersion['start_payload'] === $sentFinal['start_payload']
+        && ChannelPostButtonTransport::buttonLabel($priceVersion) === $hotelDatesButton
+        && $priceVersion['channel']['button_text'] === $reviewedChannelButton);
 } finally {
     $releaseLock->execute([$sentLock]);
     $releaseLock->closeCursor();
