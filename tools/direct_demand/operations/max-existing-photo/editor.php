@@ -343,6 +343,7 @@ function maxEditApplyMediaCaption(
     maxEditRequireFreshRoute($routeObservedUtc, microtime(true));
     $claim = $registry->claimPublication($id, $version);
     maxEditNeed(is_array($claim) && ($claim['external_message_id'] ?? '') === $plan['target_mid']
+        && ($claim['channel']['button_text'] ?? '') === MAX_REVIEWED_MEDIA_CTA
         && (int)($claim['channel']['config_version'] ?? 0) === $proof['target_config']
         && (int)($claim['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
         'reviewed_media_claim_changed');
@@ -481,6 +482,11 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             maxEditNeed($held, 'same_target_edit_in_progress');
         }
         [$proof, $channel, $imageToken] = maxEditEvidence($pdo, $registry, $plan, $sha);
+        if ($updateMediaCaption) {
+            // The ordinary MAX observer also verifies the configured label.
+            maxEditNeed(($channel['button_text'] ?? '') === MAX_REVIEWED_MEDIA_CTA,
+                'reviewed_media_cta_not_canonical');
+        }
         if ($batchApproval !== null) {
             require_once __DIR__ . '/batch_input.php';
             require_once __DIR__ . '/observe_pair.php';
