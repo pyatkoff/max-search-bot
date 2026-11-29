@@ -20,6 +20,9 @@ final class ChannelPostRegistryService
     private const MAX_SNAPSHOT_BYTES = 131072;
     private const MANUAL_TELEGRAM_REPAIR = 'aloft_public_keyboard';
     private const HISTORICAL_PUBLISHER_KEYBOARD_HOLD = 'historical_publisher_keyboard_pilot';
+    private const REVIEWED_MAX_MEDIA = 'authorized_admin_media_button';
+    private const REVIEWED_MAX_CHANNEL = '-68765999669267';
+    private const REVIEWED_MAX_BOT = 'id9704048781_1_bot';
 
     public function __construct(?PDO $pdo = null)
     {
@@ -126,6 +129,58 @@ final class ChannelPostRegistryService
     public function registerPublication(string $projectKey, string $platform, string $botKey, string $channelId, string $messageId, array $snapshot): ?array
     {
         return $this->registerObservation($projectKey,$platform,$botKey,$channelId,$messageId,$snapshot);
+    }
+
+    public static function reviewedMaxMediaLockName(string $mid): string
+    {
+        if (preg_match('/\Amid\.ffffc1752b045fed[0-9a-f]{16}\z/D', $mid) !== 1) {
+            throw new InvalidArgumentException('reviewed_max_media_target_invalid');
+        }
+        return 'anytour-1566-main-max-' . substr(hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $mid), 0, 36);
+    }
+
+    /** The exact editor holds CONTENT/PRICE and this MID's existing MySQL lock. */
+    public function registerReviewedMaxMediaPublication(string $messageId, array $snapshot): ?array
+    {
+        self::reviewedMaxMediaLockName($messageId);
+        $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
+        if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
+            || $videos === [] || in_array('', $videos, true)) {
+            throw new InvalidArgumentException('reviewed_max_media_hotel_invalid');
+        }
+        $snapshot['metadata']['observation_kind'] = self::REVIEWED_MAX_MEDIA;
+        return $this->registerObservation('anytour', 'max', self::REVIEWED_MAX_BOT,
+            self::REVIEWED_MAX_CHANNEL, $messageId, $snapshot, null, true);
+    }
+
+    private function ownsReviewedMaxMediaLock(string $messageId): bool
+    {
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return false;
+        $row = $this->fetch('SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS owns_lock', [self::reviewedMaxMediaLockName($messageId)]);
+        return (int)($row['owns_lock'] ?? 0) === 1;
+    }
+
+    /** Immutable original snapshots fence even a later authenticated version, until the original is sent. */
+    private function reviewedMaxMediaFencePredicate(): string
+    {
+        $kind = "JSON_EXTRACT(fence.snapshot_json,'$.metadata.observation_kind')";
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $kind = "JSON_UNQUOTE($kind)";
+        }
+        return "NOT (fence.state='sent' AND fence.write_attempts=1) AND CASE WHEN JSON_VALID(fence.snapshot_json) THEN $kind END = ?";
+    }
+
+    private function reviewedMaxMediaClaimAllowed(array $publication): bool
+    {
+        if ($publication['project_key'] !== 'anytour' || $publication['platform'] !== 'max'
+            || $publication['bot_key'] !== self::REVIEWED_MAX_BOT || $publication['channel_id'] !== self::REVIEWED_MAX_CHANNEL) {
+            return true;
+        }
+        $fence = $this->fetch('SELECT fence.id FROM post_versions fence WHERE fence.publication_id=? AND '
+            . $this->reviewedMaxMediaFencePredicate() . ' ORDER BY fence.id LIMIT 1',
+            [$publication['publication_id'], self::REVIEWED_MAX_MEDIA]);
+        return !$fence || ((int)$fence['id'] === $publication['version_id']
+            && $this->ownsReviewedMaxMediaLock($publication['external_message_id']));
     }
 
     /**
@@ -1078,8 +1133,11 @@ final class ChannelPostRegistryService
         return ['text'=>$body['text'],'markup'=>$body['markup']??[],'media'=>$media,'forward'=>$message['link']??null];
     }
 
-    private function registerObservation(string $projectKey, string $platform, string $botKey, string $channelId, string $messageId, array $snapshot, ?int $providerConfigVersion=null): ?array
+    private function registerObservation(string $projectKey, string $platform, string $botKey, string $channelId, string $messageId, array $snapshot, ?int $providerConfigVersion=null, bool $reviewedMaxMedia=false): ?array
     {
+        if (!$reviewedMaxMedia && ($snapshot['metadata']['observation_kind'] ?? null) === self::REVIEWED_MAX_MEDIA) {
+            throw new InvalidArgumentException('reviewed_max_media_registration_required');
+        }
         $messageId = self::identity($messageId, 191);
         $suppliedHash = (string)($snapshot['content_hash'] ?? '');
         if ($suppliedHash !== '' && !preg_match('/\A[a-f0-9]{64}\z/D', $suppliedHash)) throw new InvalidArgumentException('invalid_post_content_hash');
@@ -1089,12 +1147,13 @@ final class ChannelPostRegistryService
         // Transport adapters hash stable photo IDs and exclude our own button,
         // expiring CDN URLs, access tokens and platform edit timestamps.
         $hash = $suppliedHash !== '' ? $suppliedHash : hash('sha256', self::json(self::canonicalArray($fingerprint)));
-        return $this->transaction(function () use ($projectKey, $platform, $botKey, $channelId, $messageId, $snapshot, $hash, $suppliedHash, $providerConfigVersion): ?array {
+        return $this->transaction(function () use ($projectKey, $platform, $botKey, $channelId, $messageId, $snapshot, $hash, $suppliedHash, $providerConfigVersion, $reviewedMaxMedia): ?array {
             // Locking reads see current MySQL state even under REPEATABLE READ.
             // The publication and its configured source commit in the same scope.
             $channel = $this->channel($projectKey, $platform, $botKey, $channelId, true, true);
             if (!$channel || ($providerConfigVersion !== null && (int)$channel['config_version'] !== $providerConfigVersion)) return null;
             $publication = $this->fetch('SELECT * FROM post_publications WHERE post_channel_id=? AND external_message_id=?' . $this->lock(), [(int)$channel['id'], $messageId]);
+            if ($reviewedMaxMedia && ($publication || !$this->ownsReviewedMaxMediaLock($messageId))) return null;
             if (!$publication) {
                 $token = self::publicationToken();
                 $this->execute('INSERT INTO post_publications (post_channel_id,source_id,external_message_id,start_payload,created_at) VALUES (?,?,?,?,?)', [(int)$channel['id'], (int)$channel['source_id'], $messageId, $token, self::now()]);
@@ -1271,8 +1330,16 @@ final class ChannelPostRegistryService
         $manualPattern = '%"repair_kind":"' . self::MANUAL_TELEGRAM_REPAIR . '"%';
         $publisherPilotExclusion = self::historicalPublisherKeyboardQueueExclusion();
         if($expireLeases)$this->execute("UPDATE post_versions SET state=CASE WHEN write_attempts>0 THEN 'unknown' WHEN receipt_json LIKE ? THEN 'requires_attention' ELSE 'pending' END,claim_token=NULL,claimed_at=NULL,error_reason=CASE WHEN write_attempts=0 AND receipt_json LIKE ? THEN 'manual_approval_required' ELSE 'claim_expired' END,updated_at=? WHERE publication_id IN (SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id WHERE p.project_key=? AND pc.platform=? AND pc.bot_key=? AND " . $publisherPilotExclusion . ") AND state IN ('claimed','write_started') AND claimed_at<?", [$manualPattern, $manualPattern, self::now(), $projectKey, $platform, $botKey, $cutoff]);
-        $query = $this->pdo->prepare("SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id JOIN conversation_sources s ON s.id=pp.source_id AND s.id=pc.source_id AND s.project_id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id WHERE p.project_key=? AND pc.platform=? AND pc.bot_key=? AND pc.is_enabled=1 AND p.is_active=1 AND s.is_active=1 AND s.channel=pc.platform AND s.handling_mode IN ('manager','ask') AND v.state IN ('pending','unknown') AND " . $publisherPilotExclusion . " AND NOT EXISTS (SELECT 1 FROM post_versions fence WHERE fence.publication_id=pp.id AND fence.receipt_json LIKE ?) ORDER BY CASE WHEN v.state='pending' THEN 0 ELSE 1 END ASC,v.id ASC LIMIT " . $limit);
-        $query->execute([$projectKey, $platform, $botKey, $manualPattern]);
+        $reviewedExclusion = '';
+        $arguments = [$projectKey, $platform, $botKey, $manualPattern];
+        if ($projectKey === 'anytour' && $platform === 'max' && $botKey === self::REVIEWED_MAX_BOT) {
+            $reviewedExclusion = ' AND (pc.channel_id<>? OR NOT EXISTS (SELECT 1 FROM post_versions fence'
+                . ' WHERE fence.publication_id=pp.id AND ' . $this->reviewedMaxMediaFencePredicate() . '))';
+            $arguments[] = self::REVIEWED_MAX_CHANNEL;
+            $arguments[] = self::REVIEWED_MAX_MEDIA;
+        }
+        $query = $this->pdo->prepare("SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id JOIN conversation_sources s ON s.id=pp.source_id AND s.id=pc.source_id AND s.project_id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id WHERE p.project_key=? AND pc.platform=? AND pc.bot_key=? AND pc.is_enabled=1 AND p.is_active=1 AND s.is_active=1 AND s.channel=pc.platform AND s.handling_mode IN ('manager','ask') AND v.state IN ('pending','unknown') AND " . $publisherPilotExclusion . " AND NOT EXISTS (SELECT 1 FROM post_versions fence WHERE fence.publication_id=pp.id AND fence.receipt_json LIKE ?)" . $reviewedExclusion . " ORDER BY CASE WHEN v.state='pending' THEN 0 ELSE 1 END ASC,v.id ASC LIMIT " . $limit);
+        $query->execute($arguments);
         $rows = [];
         foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $id) {
             $publication = $this->publication((int)$id);
@@ -1285,7 +1352,7 @@ final class ChannelPostRegistryService
     {
         return $this->transaction(function () use ($publicationId, $versionId, $reconcileOnly): ?array {
             $publication = $this->publication($publicationId);
-            if (!$publication || $publication['version_id'] !== $versionId) return null;
+            if (!$publication || $publication['version_id'] !== $versionId || !$this->reviewedMaxMediaClaimAllowed($publication)) return null;
             if (self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return null;
             if ($publication['platform'] === 'telegram' && $publication['channel_id'] === '-1001845835645'
                 && $publication['external_message_id'] === '1678' && $this->manualFenceReceipt($publicationId) !== null) return null;
@@ -1426,7 +1493,7 @@ final class ChannelPostRegistryService
             // Serialize the final write decision with album-member registration.
             $this->fetch('SELECT id FROM post_publications WHERE id=?' . $this->lock(), [$publicationId]);
             $publication = $this->publication($publicationId);
-            if (!$publication || $publication['version_id'] !== $versionId) return false;
+            if (!$publication || $publication['version_id'] !== $versionId || !$this->reviewedMaxMediaClaimAllowed($publication)) return false;
             if (self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return false;
             if (!empty($publication['manual_button_repair'])) {
                 try {

@@ -330,6 +330,54 @@ nativePostCheck('native UNKNOWN is durable across completion attempts from anoth
     nativeTransferReject(fn()=>$registry->completeTelegramHotelTransfer($nativeUnknownReservation,$nativeUnknownRow,$nativeUnknownPlan,$nativeUnknownResponse),'hotel_transfer_target_held')
     && $unknownBeforeAdoption===$pdo->query('SELECT * FROM post_versions WHERE publication_id='.$nativeUnknownPost['publication_id'])->fetchAll());
 
+$reviewedChannel = '-68765999669267';
+$registry->configureChannel(array_replace($configuration, [
+    'channel_id'=>$reviewedChannel, 'is_enabled'=>true, 'expected_version'=>0,
+]));
+$reviewedMid = 'mid.ffffc1752b045fed01234567890abcde';
+$otherMid = 'mid.ffffc1752b045fed01234567890abcdf';
+$media = [
+    'text'=>'Туры в тестовый отель', 'post_url'=>'https://max.ru/anytour/AbcDeF12345',
+    'attachments'=>[['provider'=>'max','type'=>'video','video_id'=>'123','token'=>'fixture-token']],
+    'metadata'=>['hotel_catalog_id'=>2222],
+];
+$lockName = ChannelPostRegistryService::reviewedMaxMediaLockName($reviewedMid);
+$getLock = $pdo->prepare('SELECT GET_LOCK(?,0)');
+$releaseLock = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+nativePostCheck('reviewed MAX medium cannot be registered without its named lock',
+    $otherRegistry->registerReviewedMaxMediaPublication($reviewedMid, $media) === null);
+$getLock->execute([$lockName]);
+nativePostCheck('explicit MAX editor acquires the named lock on its PDO', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    nativePostCheck('a separate MySQL session and a wrong MID cannot borrow editor authority',
+        $otherRegistry->registerReviewedMaxMediaPublication($reviewedMid, $media) === null
+        && $registry->registerReviewedMaxMediaPublication($otherMid, $media) === null);
+    $reviewed = $registry->registerReviewedMaxMediaPublication($reviewedMid, $media);
+    $pub = $reviewed['publication_id'];
+    $version = $reviewed['version_id'];
+    $publicationIds = array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot',25), 'publication_id');
+    nativePostCheck('reviewed MAX media is outside both ordinary discovery and a direct claim from a separate session',
+        $reviewed['state']==='pending' && !in_array($pub,$publicationIds,true)
+        && $otherRegistry->claimPublication($pub,$version) === null);
+    nativePostCheck('reviewed registration never absorbs an existing publication',
+        $registry->registerReviewedMaxMediaPublication($reviewedMid,$media) === null);
+    $explicit = $registry->claimPublication($pub,$version);
+    nativePostCheck('only the current owner can atomically claim and start the exact reviewed write',
+        is_array($explicit) && !$otherRegistry->markExternalWriteStarted($pub,$version,$explicit['claim_token'])
+        && $registry->markExternalWriteStarted($pub,$version,$explicit['claim_token']));
+    $registry->finishPublication($pub,$version,$explicit['claim_token'],'unknown','fixture_lost_ack');
+    $later = $registry->registerPublication('anytour','max','id9704048781_1_bot',$reviewedChannel,$reviewedMid,
+        array_replace($media,['text'=>'Новая нативная подпись для исходного MID']));
+    $idsAfterObservation = array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot',25), 'publication_id');
+    nativePostCheck('late observations cannot move an ambiguous reviewed write onto the ordinary queue',
+        $later['version_id'] !== $version && !in_array($pub,$idsAfterObservation,true)
+        && $registry->claimPublication($pub,$later['version_id']) === null);
+} finally {
+    $releaseLock->execute([$lockName]);
+    $releaseLock->closeCursor();
+}
+
 require_once dirname(__DIR__).'/fixtures/channel_post_zero_write_recovery.php';
 runChannelPostZeroWriteRecoveryChecks($pdo, 'nativePostCheck', $secondPdo);
 echo 'NATIVE CHANNEL POST MYSQL OK (' . $passed . " checks)\n";
