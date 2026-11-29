@@ -17,7 +17,7 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 340d97abdfd5b48c45592ab78920e543417a06a1e9dbd553872a46aca67a962a
+          READER_SHA256: 1cce0fab51e861d45782a1639b912177fd92d1fd93a0e13cf7e36219b70a3e0b
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF2OFcya0t0MmpnbHpRZzZwc0luYgpqVnJKRGVXa1BoY09xTnpONlN2S1JRcHZZWEkvUEpUMHh3SkdYbndjRTl1WEo3WnF3OVBHN25XRE0yZENDR2xJCmhTMDlOZ2U1NGZ4QWJXb2NMQWp0djg3YjJZTEEyNExUOWg2MVcrVEdlelF3Y21JL1I3NExvVlJrQisyV2N0WjcKYTk3RkxpWVRib090ckRoOEI2dEdjMU5JMzI0RlZTdllKbGlwc2NsZFlDZjVSVkZqZTlVb2ZtQ1VHbXNCakdTNQoxVFEvdVBKMUdRUitnRnRZZkpVYVJGTTVJRmZOM2lBRFNRSEtDT3AxT1VaeWtjOVV2dnFldWFzNjNqb1YzTU9MCnVnZDNieU1pRlI1TDNEU2dOWTlyS1h1b2VKc1Nvelh3aS9VRFptcC93L1UyaXh5akZST003aUoxR284L002K3AKVE5ST0l1WHVIekpvdmh5UHlSSUZ1cmJrd0RCeGpJSm96bHlrbXhyb2c1bzNFVXdCSWg5Z0hOL0hEK3RzYm4zcwpyNlVBQ0tSaDMwejAxNUdSR1hYTHFYZFVjTlIxR2FyYVI1cFhMQWE5eklTTUM3YTcvcEtRN1gzRmxDUzhyMmNJClNKQlVNSkxsTnQwSXNMSW5CUVIvRWFwOWhCNm45dEFrdDZUS2tmNUhRM2IxQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           mkdir -p audit
@@ -133,11 +133,23 @@ jobs:
           
           def options_before(value):
               fields = {'alternative_cdn', 'async', 'clickmap', 'ecommerce', 'in_one_line',
-                        'informer', 'track_hash', 'visor', 'xml_site', 'ytm'}
+                        'informer', 'track_hash', 'visor', 'xml_site', 'ytm',
+                        'ecommerce_object', 'modules', 'ssr'}
               if not set(value) <= fields:
                   RESULT['unrecognized_option_names'] = sorted(set(value) - fields)
                   raise Stop('CODE_OPTION_SCHEMA_CHANGED')
-              options = {key: flag(raw) for key, raw in value.items() if key != 'informer'}
+              options = {key: flag(raw) for key, raw in value.items()
+                         if key not in ('informer', 'ecommerce_object', 'modules')}
+              if 'ecommerce_object' in value:
+                  container = value['ecommerce_object']
+                  if container not in ('dataLayer', '', None):
+                      raise Stop('EXISTING_CUSTOM_ECOMMERCE_CONTAINER')
+                  options['ecommerce_object'] = container
+              if 'modules' in value:
+                  modules = value['modules']
+                  if not isinstance(modules, (list, dict)):
+                      raise Stop('UNEXPECTED_CODE_MODULES_TYPE')
+                  options['modules'] = modules
               if 'informer' in value:
                   informer = value['informer']
                   if not isinstance(informer, dict):
@@ -152,6 +164,7 @@ jobs:
                        if key not in ('code', 'code_options', 'activity_status', 'update_time', 'last_update_time')}
               opts = options_before(value['code_options'])
               opts.pop('ecommerce', None)
+              opts.pop('ecommerce_object', None)
               clone['code_options'] = opts
               return clone
           
@@ -165,9 +178,10 @@ jobs:
               settings = options_before(before['code_options'])
               if 'ecommerce' not in settings:
                   raise Stop('ECOMMERCE_PREIMAGE_MISSING')
-              RESULT['before'] = {'ecommerce': settings['ecommerce'], 'goal_count': len(before['goals'])}
+              RESULT['before'] = {'ecommerce': settings['ecommerce'], 'goal_count': len(before['goals']), 'container': settings.get('ecommerce_object')}
               if not settings['ecommerce']:
                   settings['ecommerce'] = True
+                  settings['ecommerce_object'] = 'dataLayer'
                   RESULT['put_attempted'] = True
                   try:
                       metrika_request(token, COUNTER_URL, {'counter': {'id': COUNTER, 'code_options': settings}})
@@ -181,6 +195,7 @@ jobs:
               current = options_before(after['code_options'])
               RESULT['after'] = {'ecommerce': current.get('ecommerce'),
                                  'default_container_in_generated_code': code_initializes(after),
+                                 'container': current.get('ecommerce_object'),
                                  'goal_count': len(after['goals']), 'goals_unchanged': before['goals'] == after['goals']}
               old_other = without_ecommerce(before)
               new_other = without_ecommerce(after)
