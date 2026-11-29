@@ -87,7 +87,8 @@ assert staged[2]["state"] == "stopped_before_edit" and staged[5]["state"] == "un
 assert staged[6]["state"] == staged[7]["state"] == "untouched"
 
 # A refreshed route may block one already prepared hotel without invalidating siblings.
-ordered = {**scope, "native_source": {"operation": "max_ordered_100_existing_posts_read_only"},
+ordered = {"rows": [row | {"target_mid": f"mid.{row['hotel_id']}"} for row in scope["rows"]],
+           "native_source": {"operation": "max_ordered_100_existing_posts_read_only"},
            "route_readback": {"run_id": 1, "job_id": 2, "observed_utc": "", "write_calls": 0}}
 restricted = {**ordered, "route_readback": {**ordered["route_readback"], "route_held": [1]}}
 assert module.editorial_scope(json.dumps(ordered)) == module.editorial_scope(json.dumps(restricted))
@@ -102,6 +103,35 @@ def ordered_visit(mode, hotel, checkpoint):
 ordered_states = module.run_batch(restricted, plan, ordered_visit, lambda row: None, prepared)
 assert ordered_states[1]["state"] == "stopped_before_edit" and ordered_states[1]["reason"] == "route_check_held"
 assert ordered_applies == [4, 5, 6, 7]
+
+local_hold = {"state": "held_no_retry", "reason": "final_registry_state_unconfirmed", "ordered_source_copy": True,
+              "hotel_id": 1, "target_mid": "mid.1", "publication_id": 4010, "version_id": 18938,
+              "isolated_registry_reason": "another_worker_owns_target"}
+for change, continues in [({}, True), ({"isolated_registry_reason": "provider_rejected_edit"}, True),
+                          ({"isolated_registry_reason": "channel_worker_unavailable"}, False),
+                          ({"target_mid": "mid.7"}, False), ({"version_id": None}, False),
+                          ({"reason": "editor_lock_unavailable"}, False),
+                          ({"state": "unobserved"}, False), ({"journal_error": True}, False)]:
+    visited = []
+    def visit_held(mode, hotel, checkpoint):
+        assert mode == "--batch-apply" and checkpoint == "a" * 64
+        visited.append(hotel)
+        if hotel == 1:
+            return local_hold | change
+        return {"state": "existing_max_message_updated_and_verified", "hotel_id": hotel,
+                "body_photo_button_verified": True, "button_url_sha256": "a"*64,
+                "source_photo_sha256": "b"*64, "caption_sha256": "c"*64}
+    result = module.run_batch(ordered, plan, visit_held, lambda row: None, prepared)
+    assert visited == ([1, 4, 5, 6, 7] if continues else [1])
+    assert result[1]["state"] != "existing_max_message_updated_and_verified"
+    assert result[4]["state"] == ("existing_max_message_updated_and_verified" if continues else "untouched")
+
+repeated = {**ordered, "rows": [*ordered["rows"][:-1], {"hotel_id": 7, "target_mid": "mid.1"}]}
+try:
+    module.run_batch(repeated, plan, lambda *_: sys.exit("visited duplicate scope"), lambda row: None, prepared)
+    raise AssertionError("Duplicate target MID admitted")
+except ValueError as error:
+    assert str(error) == "duplicate_ordered_target"
 
 for invalid in (prepared[:-1], prepared[:2] + [prepared[0] | {"hotel_id": 3}] + prepared[3:]):
     try:

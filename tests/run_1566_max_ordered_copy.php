@@ -145,3 +145,48 @@ foreach ([['video'], ['video','image'], ['image','image'], ['image']] as $types)
 }
 
 echo "Ordered MAX replacements verified for one video, mixed media, photo album and single photo.\n";
+
+$plan = ['hotel'=>1067, 'target_mid'=>$targetMid, 'target_url'=>maxEditUrl($targetMid, MAIN_MAX)];
+$row = ['publication_id'=>4010, 'version_id'=>18938, 'external_message_id'=>$targetMid,
+    'snapshot'=>['post_url'=>$plan['target_url'], 'metadata'=>['hotel_catalog_id'=>1067]],
+    'state'=>'claimed', 'claim_token'=>str_repeat('a', 32), 'claimed_at'=>gmdate('Y-m-d H:i:s')];
+$contended = ['state'=>'requires_attention', 'reason'=>'target_not_claimable'];
+$sent = array_replace($row, ['state'=>'sent', 'claim_token'=>null, 'claimed_at'=>null]);
+$reads = 0;
+$observe = static function (int $id) use (&$reads, $sent): array {
+    expectResult($id === 4010, 'Poll original registered row only');
+    ++$reads;
+    return $sent;
+};
+expectResult(maxEditObserveOrderedPublication($row, 4010, 18938, $plan, $contended, $observe) === $sent
+    && $reads === 1, 'Other worker completes before verification');
+expectResult(maxEditOrderedLocalFailure($row, $contended) === 'another_worker_owns_target', 'Live competing claim is local');
+expectResult(maxEditOrderedLocalFailure(array_replace($row, ['claimed_at'=>'2000-01-01 00:00:01']), $contended) === null,
+    'Expired claim never certifies an isolated hold');
+$failed = ['state'=>'unknown', 'reason'=>'channel_worker_unavailable'];
+maxEditObserveOrderedPublication($row, 4010, 18938, $plan, $failed, $observe);
+maxEditObserveOrderedPublication($row, 4010, 18939, $plan, $contended, $observe);
+maxEditObserveOrderedPublication($row, 4010, 18938, array_replace($plan, ['target_mid'=>'other']), $contended, $observe);
+expectResult($reads === 1 && maxEditOrderedLocalFailure($row, $failed) === null, 'Stop on unavailable worker or different row');
+
+$requests = array_map(static fn(string $op): array => ['operation'=>$op,
+    'http'=>$op === 'append_button' ? 422 : 200, 'transport_error'=>false],
+    ['bot_identity', 'channel_rights', 'current_post', 'append_button', 'verify_post']);
+$worker = ['publication_id'=>4010, 'version_id'=>18938, 'state'=>'requires_attention', 'reason'=>'provider_rejected_edit',
+    'reconcile_only'=>false, 'receipt'=>['request_count'=>5, 'write_attempts'=>1, 'content_preserved'=>true,
+        'button_verified'=>false, 'http_results'=>$requests]];
+$refused = array_replace($sent, ['state'=>'requires_attention', 'error_reason'=>'provider_rejected_edit', 'write_attempts'=>1]);
+expectResult(maxEditOrderedLocalFailure($refused, $worker) === 'provider_rejected_edit', 'Single target refusal and readback');
+foreach ([401, 403, 429, 500, 503, 0] as $status) {
+    $outage = $worker;
+    $outage['receipt']['http_results'][3]['http'] = $status;
+    expectResult(maxEditOrderedLocalFailure($refused, $outage) === null, 'Shared failures stop subsequent writes');
+}
+$outage = $worker;
+$outage['receipt']['http_results'][4]['transport_error'] = true;
+expectResult(maxEditOrderedLocalFailure($refused, $outage) === null, 'Unknown verification transport stops subsequent writes');
+$changed = array_replace($worker, ['reason'=>'post_changed_since_event', 'receipt'=>['write_attempts'=>0, 'request_count'=>3,
+    'http_results'=>array_slice($requests, 0, 3)]]);
+expectResult(maxEditOrderedLocalFailure(array_replace($refused, ['error_reason'=>'post_changed_since_event', 'write_attempts'=>0]),
+    $changed) === 'post_changed_since_event', 'Observed change on this post before button write');
+echo "Late completion, isolated registry failures and shared transport stops verified.\n";
