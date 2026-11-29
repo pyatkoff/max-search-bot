@@ -660,7 +660,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             && ($final['snapshot']['post_url'] ?? '') === $proof['target_url']
             && (int)($final['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
             'final_registry_state_unconfirmed');
-        $last = $reviewedReadback ?? maxEditRead($plan['target_mid'], MAIN_MAX);
+        $last = $singleVideoButton ? $reviewedReadback : maxEditRead($plan['target_mid'], MAIN_MAX);
         maxEditValidatePost($last, $proof, $plan);
         $button = ChannelPostButtonTransport::buttonUrl($final);
         $buttonLabel = $reviewedMediaWrite ? MAX_REVIEWED_MEDIA_CTA : $channel['button_text'];
