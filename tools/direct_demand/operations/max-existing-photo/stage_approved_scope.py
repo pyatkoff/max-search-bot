@@ -38,6 +38,7 @@ def verify_adopted_publisher(comparison, reviewed, activation_path):
         activation_path,
         "tools/direct_demand/operations/max-existing-photo/max-route-readback.json",
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json",
+        "tools/direct_demand/operations/max-existing-photo/fujairah-caption-correction.json",
         ".github/workflows/read-1566-old-ordinary-max-posts.yml",
         "tools/direct_demand/operations/max-existing-photo/max-native-read-request.json",
     }

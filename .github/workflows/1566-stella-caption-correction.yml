@@ -1,11 +1,13 @@
-name: "#1566 Verify or correct the existing Stella caption"
+name: "#1566 Correct the caption of an existing accepted MAX post"
 on:
   pull_request:
     branches: [audit/1566-main-hotel-registry-20261119]
     paths: ['tools/direct_demand/operations/max-existing-photo/correct_stella_caption.php', '.github/workflows/1566-stella-caption-correction.yml']
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
-    paths: ['tools/direct_demand/operations/max-existing-photo/stella-caption-correction.json']
+    paths:
+      - tools/direct_demand/operations/max-existing-photo/stella-caption-correction.json
+      - tools/direct_demand/operations/max-existing-photo/fujairah-caption-correction.json
 permissions:
   contents: read
   actions: read
@@ -29,7 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      FIX_PATH: tools/direct_demand/operations/max-existing-photo/stella-caption-correction.json
+      STELLA_FIX_PATH: tools/direct_demand/operations/max-existing-photo/stella-caption-correction.json
+      FUJAIRAH_FIX_PATH: tools/direct_demand/operations/max-existing-photo/fujairah-caption-correction.json
+      CAPTION_PUBLISHER_REVIEW: 'REVIEW_NUMBER_PENDING'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -52,14 +56,28 @@ jobs:
           const get=path=>api('GET',R.API_ROOT+path)
           const check=(ok,reason)=>{if(!ok)throw Error(reason)}
           async function main() {
-            const req=JSON.parse(fs.readFileSync('approved/'+process.env.FIX_PATH,'utf8'))
-            check(R.keys(req,['app','observed_utc','route_run','route_job'])&&R.sha(req.app)&&R.stamp(req.observed_utc)
-              &&Number.isSafeInteger(req.route_run)&&req.route_run>0&&Number.isSafeInteger(req.route_job)&&req.route_job>0,'invalid_fix_request')
             const commit=await get('/commits/'+process.env.GITHUB_SHA)
+            const fixPath=commit.files?.[0]?.filename
+            const fujairah=fixPath===process.env.FUJAIRAH_FIX_PATH
             check(commit.parents?.length===1&&commit.parents[0].sha===process.env.BEFORE&&commit.files?.length===1
-              &&commit.files[0].filename===process.env.FIX_PATH,'fix_input_must_be_data_only')
-            const original=await get('/actions/runs/46121282067')
-            check(original.head_sha==='68ab79976acf847e38f95c5cf75fca811fe472c2'&&original.conclusion==='success','original_write_changed')
+              &&(fujairah||fixPath===process.env.STELLA_FIX_PATH),'fix_input_must_be_data_only')
+            const req=JSON.parse(fs.readFileSync('approved/'+fixPath,'utf8'))
+            const fields=['app','observed_utc','route_run','route_job']
+            if(fujairah) fields.push('hotel_id')
+            check(R.keys(req,fields)&&(!fujairah||req.hotel_id===2559)&&R.sha(req.app)&&R.stamp(req.observed_utc)
+              &&Number.isSafeInteger(req.route_run)&&req.route_run>0&&Number.isSafeInteger(req.route_job)&&req.route_job>0,'invalid_fix_request')
+            if(fujairah){
+              const review=await get('/pulls/'+process.env.CAPTION_PUBLISHER_REVIEW)
+              check(review.merged===true&&review.base.ref==='audit/1566-main-hotel-registry-20261119'
+                &&R.sha(review.merge_commit_sha),'caption_scope_not_adopted')
+              const diff=await get('/compare/'+review.merge_commit_sha+'...'+process.env.GITHUB_SHA)
+              check(diff.merge_base_commit?.sha===review.merge_commit_sha&&diff.behind_by===0
+                &&diff.files?.length===1&&diff.files[0].filename===fixPath,'caption_scope_changed')
+            }
+            const original=await get('/actions/runs/'+(fujairah?46235292073:46121282067))
+            const originalHead=fujairah?'e630a4c19ee95458c60780dd32e1770bae70528c':'68ab79976acf847e38f95c5cf75fca811fe472c2'
+            check(original.head_sha===originalHead&&original.conclusion==='success','original_write_changed')
+            fs.appendFileSync(process.env.GITHUB_ENV,'FIX_PATH='+fixPath+'\n')
             const location=await R.readRecord(api)
             const {release}=R.validateRelease(location.record)
             const current=await R.resolveCurrent(api,{sha:release.repository_sha},location)
@@ -92,12 +110,70 @@ jobs:
           sha="$(sha256sum pub/stage/request.json | cut -d' ' -f1)"
           tar -C pub/stage -cf pub/approved.tar request.json correct_stella_caption.php execute.sh
           bash approved/tools/direct_demand/operations/max-existing-photo/run_remote_batch.sh apply "$sha" < pub/approved.tar | tee pub/result.txt
+      - name: Read the corrected Fujairah post at its original public address
+        if: env.FIX_PATH == env.FUJAIRAH_FIX_PATH
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, re, urllib.request
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from datetime import datetime, timezone
+
+          class PublicPost(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.parts, self.meta, self.hidden = [], {}, 0
+
+              def handle_starttag(self, tag, attrs):
+                  if tag in ("script", "style"):
+                      self.hidden += 1
+                  if tag == "meta":
+                      attrs = dict(attrs)
+                      self.meta[attrs.get("property")] = attrs.get("content", "")
+
+              def handle_endtag(self, tag):
+                  if tag in ("script", "style") and self.hidden:
+                      self.hidden -= 1
+
+              def handle_data(self, data):
+                  if not self.hidden and data.strip():
+                      self.parts.append(data.strip())
+
+          row = json.loads(Path('approved/tools/direct_demand/operations/max-existing-photo/scope-fujairah-2559-20261129.json').read_text())['rows'][0]
+          expected_url = "https://max.ru/anytour/AZ8nLpmpFcM"
+          assert row['hotel_id'] == 2559 and row['target_url'] == expected_url
+          correction = [json.loads(line.split("=", 1)[1]) for line in Path("pub/result.txt").read_text().splitlines()
+                        if line.startswith("MAX_FUJAIRAH_CAPTION_CORRECTION=")]
+          assert len(correction) == 1 and correction[0]['state'] == 'edited_verified'
+          assert correction[0]['publication_id'] == 3929 and correction[0]['url'] == expected_url
+          expected = row['caption_without_price'].replace("Fujairah Rotana Resort & Spa", "Fujairah Rotana Resort and Spa", 1)
+          assert hashlib.sha256(expected.encode()).hexdigest() == correction[0]['caption_sha256']
+          req = urllib.request.Request(expected_url, headers={"User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"})
+          with urllib.request.urlopen(req, timeout=12) as response:
+              status, raw = response.status, response.read(3_000_001)
+              assert response.geturl() == expected_url and status == 200 and len(raw) <= 3_000_000
+          page = PublicPost()
+          page.feed(raw.decode('utf-8'))
+          visible = ' '.join(page.parts).split('Другие публикации канала', 1)[0]
+          norm = lambda text: re.sub(r'\s+', ' ', text).strip()
+          verified = bool(page.meta.get('og:image')) and (
+              norm(expected) in norm(visible) or norm(expected) in norm(page.meta.get('og:description', '')))
+          out = {'hotel_id': 2559, 'url': expected_url, 'http': status, 'verified': verified,
+                 'observed_utc': datetime.now(timezone.utc).isoformat(),
+                 'page_sha256': hashlib.sha256(raw).hexdigest()}
+          Path('pub/public-observation.json').write_text(json.dumps(out) + '\n')
+          print('MAX_FUJAIRAH_PUBLIC_READ=' + json.dumps(out, separators=(',', ':')))
+          assert verified
+          PY
       - name: Preserve the original correction receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: issue-1566-stella-caption-correction
-          path: pub/result.txt
+          path: |
+            pub/result.txt
+            pub/public-observation.json
           retention-days: 7
       - if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
