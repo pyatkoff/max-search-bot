@@ -85,10 +85,26 @@ def prepared_checkpoints(known, held, rows):
     return checkpoints
 
 
+def isolated_registry_hold(response, hotel, target_mid):
+    return (bool(target_mid) and response.get("state") == "held_no_retry"
+            and response.get("reason") == "final_registry_state_unconfirmed"
+            and not response.get("journal_error") and response.get("ordered_source_copy") is True
+            and response.get("hotel_id") == hotel and response.get("target_mid") == target_mid
+            and all(type(response.get(key)) is int and response[key] > 0 for key in ("publication_id", "version_id"))
+            and response.get("isolated_registry_reason") in {
+                "another_worker_owns_target", "post_changed_since_event", "invalid_attachment", "image_token_missing",
+                "video_token_invalid", "unsupported_media", "attachment_limit", "provider_rejected_edit",
+            })
+
+
 def run_batch(scope, plan, visit, emit, prepared=None):
     known, held = plan_rows(scope, plan)
     checkpoints = None if prepared is None else prepared_checkpoints(known, held, prepared)
-    route_held = set(scope.get("route_readback", {}).get("route_held", [])) if ordered_copy(scope) else set()
+    ordered = ordered_copy(scope)
+    targets = {row["hotel_id"]: row["target_mid"] for row in scope["rows"]} if ordered else {}
+    if ordered and (len(targets) != len(known) or len(set(targets.values())) != len(known)):
+        raise ValueError("duplicate_ordered_target")
+    route_held = set(scope.get("route_readback", {}).get("route_held", [])) if ordered else set()
     states = {}
     stop = None
     for hotel in known:
@@ -109,7 +125,8 @@ def run_batch(scope, plan, visit, emit, prepared=None):
                 response = visit("--batch-apply", hotel, response["checkpoint_sha256"])
             state = response.get("state")
             if state in {"held_no_retry","unobserved"}:
-                stop = "previous_write_requires_reconciliation"
+                if not isolated_registry_hold(response, hotel, targets.get(hotel)):
+                    stop = "previous_write_requires_reconciliation"
             elif state == "stopped_before_edit" and response.get("reason") in SHARED_UNAVAILABLE:
                 stop = "shared_publisher_unavailable"
             elif state == "existing_max_message_updated_and_verified":

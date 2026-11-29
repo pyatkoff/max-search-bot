@@ -527,6 +527,69 @@ function maxEditRequireFreshRoute(mixed $observedUtc, float $now): void
     maxEditNeed($age >= 0 && $age <= 720, 'route_receipt_stale');
 }
 
+function maxEditSameOrderedPublication(?array $row, int $id, int $version, array $plan): bool
+{
+    return $id > 0 && $version > 0 && ($row['publication_id'] ?? null) === $id
+        && ($row['version_id'] ?? null) === $version && ($row['external_message_id'] ?? null) === $plan['target_mid']
+        && ($row['snapshot']['post_url'] ?? null) === $plan['target_url']
+        && (int)($row['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'];
+}
+
+function maxEditAnotherWorkerOwnsRow(?array $row, ?array $worker): bool
+{
+    $claimedAt = $row['claimed_at'] ?? null;
+    $since = is_string($claimedAt) && preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $claimedAt)
+        ? strtotime($claimedAt . ' UTC') : false;
+    return ($worker === null || ($worker['state'] ?? '') === 'requires_attention' && ($worker['reason'] ?? '') === 'target_not_claimable')
+        && in_array($row['state'] ?? '', ['claimed', 'write_started'], true)
+        && is_string($row['claim_token'] ?? null) && preg_match('/\A[a-f0-9]{32}\z/D', $row['claim_token']) === 1
+        && $since !== false && $since <= time() && time() - $since < 300;
+}
+
+function maxEditObserveOrderedPublication(?array $row, int $id, int $version, array $plan, ?array $worker, callable $read): ?array
+{
+    // Another worker may finish the exact registered version before our native verification.
+    for ($poll = 0; $poll < 8 && maxEditSameOrderedPublication($row, $id, $version, $plan)
+        && maxEditAnotherWorkerOwnsRow($row, $worker); ++$poll) {
+        usleep(250000);
+        $row = $read($id);
+    }
+    return $row;
+}
+
+function maxEditOrderedLocalFailure(array $row, ?array $worker): ?string
+{
+    if (maxEditAnotherWorkerOwnsRow($row, $worker)) return 'another_worker_owns_target';
+    $reason = $worker['reason'] ?? '';
+    if (($worker['state'] ?? null) !== 'requires_attention' || ($worker['reconcile_only'] ?? null) !== false
+        || ($worker['publication_id'] ?? null) !== $row['publication_id'] || ($worker['version_id'] ?? null) !== $row['version_id']
+        || $row['state'] !== 'requires_attention' || ($row['error_reason'] ?? null) !== $reason
+        || ($row['claim_token'] ?? null) !== null || ($row['claimed_at'] ?? null) !== null) return null;
+    $receipt = $worker['receipt'] ?? [];
+    $operations = ['bot_identity', 'channel_rights', 'current_post'];
+    if ($reason === 'provider_rejected_edit') {
+        $operations = array_merge($operations, ['append_button', 'verify_post']);
+        if (($receipt['write_attempts'] ?? null) !== 1 || ($receipt['content_preserved'] ?? null) !== true
+            || ($receipt['button_verified'] ?? null) !== false) return null;
+    } elseif (!in_array($reason, ['post_changed_since_event', 'invalid_attachment', 'image_token_missing',
+        'video_token_invalid', 'unsupported_media', 'attachment_limit'], true) || ($receipt['write_attempts'] ?? null) !== 0) {
+        return null;
+    }
+    $requests = $receipt['http_results'] ?? [];
+    if (!is_array($requests) || array_column($requests, 'operation') !== $operations
+        || ($receipt['request_count'] ?? null) !== count($operations)
+        || ($row['write_attempts'] ?? null) !== $receipt['write_attempts']) return null;
+    foreach ($requests as $request) {
+        if (($request['transport_error'] ?? null) !== false) return null;
+        $http = $request['http'] ?? null;
+        if ($request['operation'] === 'append_button') {
+            // A generic HTTP failure, authentication error or backoff is shared.
+            if (!in_array($http, [400, 404, 409, 410, 422], true)) return null;
+        } elseif ($http !== 200) return null;
+    }
+    return $reason;
+}
+
 function maxEditRun(array $argv, ?array $batchApproval = null): int
 {
     $lease = null;
@@ -707,6 +770,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $version = (int)$registered['version_id'];
         maxEditReceipt($file, ['state' => 'existing_message_registered', 'publication_id' => $id, 'version_id' => $version]);
         $reviewedReadback = null;
+        $buttonWorker = null;
         if ($reviewedMediaWrite) {
             maxEditNeed(($registered['state'] ?? '') === 'pending' && is_resource($lease),
                 'reviewed_media_registry_not_pending');
@@ -742,9 +806,19 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
                 }
                 return $response;
             });
-            (new ChannelPostAutomationService($registry, $transport))->processPublication(MAX_PROJECT, 'max', MAX_BOT, $id, $version);
+            $buttonWorker = (new ChannelPostAutomationService($registry, $transport))->processPublication(MAX_PROJECT, 'max', MAX_BOT, $id, $version);
         }
         $final = $registry->publication($id);
+        if ($ordered) {
+            $final = maxEditObserveOrderedPublication($final, $id, $version, $plan, $buttonWorker, [$registry, 'publication']);
+            if (maxEditSameOrderedPublication($final, $id, $version, $plan) && $final['state'] !== 'sent') {
+                $local = maxEditOrderedLocalFailure($final, $buttonWorker);
+                if ($local !== null) {
+                    maxEditAssertLeaseIdentity($lease, $leasePath);
+                    $proof += ['isolated_registry_reason'=>$local, 'publication_id'=>$id, 'version_id'=>$version];
+                }
+            }
+        }
         maxEditNeed(is_array($final) && (int)$final['version_id'] === $version && $final['state'] === 'sent'
             && ($final['snapshot']['post_url'] ?? '') === $proof['target_url']
             && (int)($final['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
