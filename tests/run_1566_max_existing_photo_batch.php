@@ -250,6 +250,20 @@ $originalMixedPlan = [
     'target_media_order_sha256'=>hash('sha256', maxEditJson([['image','11'],['video','876']])),
 ] + array_diff_key($albumPlan, ['kind'=>true]);
 $ordered = maxEditRequireMediaPreimage($originalMixed, $originalMixedPlan);
+$legacyMarkup = $originalMixed;
+$legacyMarkup['snapshot']['markup'] = [['type'=>'link','from'=>0,'length'=>4,'url'=>'https://max.ru/anytour/Поездка']];
+$legacyMarkupPlan = array_replace($originalMixedPlan, [
+    'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($legacyMarkup['snapshot']),
+    'target_markup_sha256'=>hash('sha256', json_encode($legacyMarkup['snapshot']['markup'], JSON_THROW_ON_ERROR)),
+]);
+check($legacyMarkupPlan['target_markup_sha256'] !== hash('sha256', maxEditJson($legacyMarkup['snapshot']['markup']))
+    && maxEditRequireMediaPreimage($legacyMarkup, $legacyMarkupPlan) === $ordered,
+    'accept original native markup with legacy JSON escaping');
+$changedLegacyMarkup = $legacyMarkup;
+$changedLegacyMarkup['snapshot']['markup'][0]['length'] = 5;
+$legacyMarkupPlan['target_fingerprint'] = ChannelPostIncomingAdapter::contentFingerprint($changedLegacyMarkup['snapshot']);
+check(refuses(fn()=>maxEditRequireMediaPreimage($changedLegacyMarkup,$legacyMarkupPlan), 'original_media_preimage_changed'),
+    'reject an actual native markup change even with a matching separate fingerprint');
 $originalMixedProof = ['target_ms'=>1234, 'target_url'=>$albumUrl, 'target_media_ids'=>$ordered];
 $differentHotel = array_replace($originalMixedPlan, ['hotel_name'=>'Different Resort']);
 check(refuses(fn()=>maxEditRequireMediaPreimage($originalMixed,$differentHotel), 'original_media_preimage_changed'),

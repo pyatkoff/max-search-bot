@@ -26,7 +26,8 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
             'target_media'=>array_column($media, 0),
             'target_media_order_sha256'=>hash('sha256', maxEditJson($media)),
             'target_caption_sha256'=>hash('sha256', (string)$before['text']),
-            'target_markup_sha256'=>hash('sha256', maxEditJson($before['markup'] ?? [])),
+            // maxEditRequireMediaPreimage verified this exact original digest.
+            'target_markup_sha256'=>$r['target_markup_sha256'],
         ];
     } elseif ($photoCount === 1) {
         [$target, $before] = maxTransferRead(['message_id'=>$r['target_mid'],'url'=>$r['target_url'],'channel_id'=>'-68765999669267']);

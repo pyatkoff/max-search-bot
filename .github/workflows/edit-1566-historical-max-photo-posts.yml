@@ -198,36 +198,6 @@ jobs:
           }, separators=(',', ':')))
           PY
 
-      - name: Read the original held preparation receipt without running the editor
-        if: github.repository == 'pyatkoff/max-search-bot' && github.head_ref == 'audit/1566-tv713-preparation-receipt'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15312656216/zip" > "$RUNNER_TEMP/tv713-held-preparation.zip"
-          python3 - "$RUNNER_TEMP/tv713-held-preparation.zip" <<'PY'
-          import hashlib, io, json, re, sys, zipfile
-          with open(sys.argv[1], 'rb') as f:
-              data = f.read(1_000_001)
-          assert 0 < len(data) <= 1_000_000
-          assert hashlib.sha256(data).hexdigest() == 'd02b1462b10c98913c1375ebcda42cae9b4e31d473e46535fa5f2004f06a37c1'
-          with zipfile.ZipFile(io.BytesIO(data)) as z:
-              assert set(z.namelist()) == {'manifest.json','batch-plan.json','preparation.json'}
-              assert 0 < z.getinfo('preparation.json').file_size <= 128_000
-              raw = z.read('preparation.json')
-          proof = json.loads(raw)
-          assert proof['provider_writes'] == 0
-          row, = proof['rows']
-          assert row['hotel_id'] == 713
-          assert re.fullmatch('[a-z_]{1,80}', row['state'])
-          assert re.fullmatch('[a-z_]{1,100}', row['reason'])
-          print('MAX_TV713_HOLD=' + json.dumps({
-              'hotel_id': row['hotel_id'], 'state': row['state'], 'reason': row['reason'],
-              'original_preparation_sha256': hashlib.sha256(raw).hexdigest()
-          }, separators=(',', ':')))
-          PY
-
   prepare:
     if: >-
       github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
@@ -273,7 +243,7 @@ jobs:
           gh api "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" > pub/activation.json
           activation_path="$(jq -er '.files[0].filename' pub/activation.json)"
           if [[ "$activation_path" == "$MAX_NAITHONBURI_ACTIVATION_PATH" ]]; then
-            MAX_PUBLISHER_REVIEW=1794
+            MAX_PUBLISHER_REVIEW=1799
           fi
           [[ "$MAX_PUBLISHER_REVIEW" =~ ^[1-9][0-9]*$ ]]
           reviewed="$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$MAX_PUBLISHER_REVIEW" --jq 'select(.merged == true and .base.ref == "audit/1566-main-hotel-registry-20261119") | .merge_commit_sha')"
