@@ -334,7 +334,7 @@ function maxEditMediaCaptionBody(array $attachments, array $plan, string $button
 
 /** Run one admitted edit using the existing fenced registry and MAX transport. */
 function maxEditApplyMediaCaption(
-    ChannelPostRegistryService $registry, int $id, int $version, array $plan, array $proof,
+    ChannelPostRegistryService $registry, int $id, int $version, array $plan, array &$proof,
     $file, $lease, string $leasePath, string $routeObservedUtc, bool &$started
 ): void {
     $attachments = maxEditMediaCaptionAttachments(maxEditRead($plan['target_mid'], MAIN_MAX), $plan);
@@ -342,8 +342,10 @@ function maxEditApplyMediaCaption(
     maxEditInstalled($proof['installed_sha']);
     maxEditRequireFreshRoute($routeObservedUtc, microtime(true));
     $claim = $registry->claimPublication($id, $version);
+    $label = !is_array($claim) ? null : (method_exists(ChannelPostButtonTransport::class, 'buttonLabel')
+        ? ChannelPostButtonTransport::buttonLabel($claim) : ($claim['channel']['button_text'] ?? null));
     maxEditNeed(is_array($claim) && ($claim['external_message_id'] ?? '') === $plan['target_mid']
-        && ($claim['channel']['button_text'] ?? '') === MAX_REVIEWED_MEDIA_CTA
+        && $label === MAX_REVIEWED_MEDIA_CTA
         && (int)($claim['channel']['config_version'] ?? 0) === $proof['target_config']
         && (int)($claim['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
         'reviewed_media_claim_changed');
@@ -356,12 +358,15 @@ function maxEditApplyMediaCaption(
     $status = 0;
     try {
         $put = MaxTransport::request('https://platform-api2.max.ru', MAX_SEARCH_TOKEN, 'PUT', '/messages',
-            ['message_id'=>$plan['target_mid']], $body, null);
+            ['message_id'=>$plan['target_mid']], $body, null, true);
         $status = (int)(MaxTransport::lastError()['http_code'] ?? 0);
+        if (in_array($status, [429, 503], true)) {
+            $proof['retry_after_at'] = MaxTransport::lastRetryAfterAt();
+        }
         maxEditReceipt($file, ['state'=>'reviewed_media_result_received',
             'provider_explicit_success'=>is_array($put) && ($put['success'] ?? false) === true,
-            'provider_error_http'=>$status]);
-        maxEditNeed($status !== 429, 'provider_backoff');
+            'provider_error_http'=>$status] + array_intersect_key($proof, ['retry_after_at'=>true]));
+        maxEditNeed(!in_array($status, [429, 503], true), 'provider_backoff');
         $readback = maxEditRead($plan['target_mid'], MAIN_MAX);
         maxEditValidatePost($readback, $proof, $plan);
         maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($readback['snapshot'], $button, MAX_REVIEWED_MEDIA_CTA),
@@ -371,7 +376,7 @@ function maxEditApplyMediaCaption(
         );
     } catch (Throwable $error) {
         $registry->finishPublication($id, $version, $token, 'unknown',
-            $status === 429 ? 'provider_backoff' : 'reviewed_media_readback_unknown',
+            in_array($status, [429, 503], true) ? 'provider_backoff' : 'reviewed_media_readback_unknown',
             ['http_status'=>$status, 'write_attempts'=>1]);
         throw $error;
     }
@@ -467,6 +472,8 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $preserveMedia = maxEditPreservesMedia($plan['kind']);
         maxEditNeed(!$updateMediaCaption || method_exists($registry, 'reviewedMaxMediaReadbackReceipt'),
             'reviewed_media_owner_readback_unavailable');
+        maxEditNeed(!$updateMediaCaption || $mode !== '--apply' || method_exists(MaxTransport::class, 'lastRetryAfterAt'),
+            'reviewed_media_retry_after_unavailable');
         maxEditNeed(!$preserveMedia || method_exists($registry, 'registerReviewedMaxMediaPublication'),
             'reviewed_max_media_fence_unavailable');
         if ($preparing) {
@@ -488,10 +495,13 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             maxEditNeed($held, 'same_target_edit_in_progress');
         }
         [$proof, $channel, $imageToken] = maxEditEvidence($pdo, $registry, $plan, $sha);
+        $scopedCta = $updateMediaCaption && defined(ChannelPostRegistryService::class . '::REVIEWED_MAX_HOTEL_DATES_CTA')
+            && ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA === MAX_REVIEWED_MEDIA_CTA
+            && method_exists(ChannelPostButtonTransport::class, 'buttonLabel');
         if ($updateMediaCaption) {
-            // The ordinary MAX observer also verifies the configured label.
-            maxEditNeed(($channel['button_text'] ?? '') === MAX_REVIEWED_MEDIA_CTA,
+            maxEditNeed($scopedCta || ($channel['button_text'] ?? '') === MAX_REVIEWED_MEDIA_CTA,
                 'reviewed_media_cta_not_canonical');
+            $proof['scoped_cta'] = $scopedCta;
         }
         if ($batchApproval !== null) {
             require_once __DIR__ . '/batch_input.php';
@@ -573,9 +583,13 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $snapshot['metadata']['source_event_id'] = $lock . ':native-edit';
         $snapshot['metadata']['source_revision_ms'] = (string)(int)floor(microtime(true) * 1000);
         $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot, '', $channel['bot_url']);
-        $registered = $preserveMedia
-            ? $registry->registerReviewedMaxMediaPublication($plan['target_mid'], $snapshot)
-            : $registry->registerPublication(MAX_PROJECT, 'max', MAX_BOT, MAIN_MAX, $plan['target_mid'], $snapshot);
+        if ($scopedCta) {
+            $registered = $registry->registerReviewedMaxMediaPublication($plan['target_mid'], $snapshot, true);
+        } elseif ($preserveMedia) {
+            $registered = $registry->registerReviewedMaxMediaPublication($plan['target_mid'], $snapshot);
+        } else {
+            $registered = $registry->registerPublication(MAX_PROJECT, 'max', MAX_BOT, MAIN_MAX, $plan['target_mid'], $snapshot);
+        }
         maxEditNeed(is_array($registered) && ($registered['external_message_id'] ?? '') === $plan['target_mid']
             && (int)($registered['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
             'canonical_hotel_binding_unconfirmed');
