@@ -1,5 +1,410 @@
 {
   "publisher_pr": 1813,
+  "targets": [
+    {
+      "offer_id": "max_27652",
+      "target_mid": "mid.ffffc1752b045fed019c8a7b4d1d01aa"
+    },
+    {
+      "offer_id": "max_28272",
+      "target_mid": "mid.ffffc1752b045fed019c8f35b45462b8"
+    },
+    {
+      "offer_id": "max_28327",
+      "target_mid": "mid.ffffc1752b045fed019c99bf3f337cbb"
+    },
+    {
+      "offer_id": "max_28509",
+      "target_mid": "mid.ffffc1752b045fed019c9f5dae410ae9"
+    },
+    {
+      "offer_id": "max_28754",
+      "target_mid": "mid.ffffc1752b045fed019caa6790895bd4"
+    },
+    {
+      "offer_id": "max_30158",
+      "target_mid": "mid.ffffc1752b045fed019cae1821961d2b"
+    },
+    {
+      "offer_id": "max_32322",
+      "target_mid": "mid.ffffc1752b045fed019cc81581ed7e25"
+    },
+    {
+      "offer_id": "max_40222",
+      "target_mid": "mid.ffffc1752b045fed019ccca9cab557ba"
+    },
+    {
+      "offer_id": "max_41149",
+      "target_mid": "mid.ffffc1752b045fed019cd368e188272e"
+    },
+    {
+      "offer_id": "max_41495",
+      "target_mid": "mid.ffffc1752b045fed019cdc5a78da2f39"
+    },
+    {
+      "offer_id": "max_45496",
+      "target_mid": "mid.ffffc1752b045fed019ce752070f786d"
+    },
+    {
+      "offer_id": "max_46670",
+      "target_mid": "mid.ffffc1752b045fed019cf147283d75ce"
+    },
+    {
+      "offer_id": "max_49084",
+      "target_mid": "mid.ffffc1752b045fed019cf7102522571e"
+    },
+    {
+      "offer_id": "max_54193",
+      "target_mid": "mid.ffffc1752b045fed019cfbb84012065e"
+    },
+    {
+      "offer_id": "max_55511",
+      "target_mid": "mid.ffffc1752b045fed019d10ff4955129b"
+    },
+    {
+      "offer_id": "max_57650",
+      "target_mid": "mid.ffffc1752b045fed019d1a96678e38da"
+    },
+    {
+      "offer_id": "max_58088",
+      "target_mid": "mid.ffffc1752b045fed019d1fde95846aa6"
+    },
+    {
+      "offer_id": "max_435",
+      "target_mid": "mid.ffffc1752b045fed019d2ed8a79c6355"
+    },
+    {
+      "offer_id": "max_65108",
+      "target_mid": "mid.ffffc1752b045fed019d3e45fa3c0aee"
+    },
+    {
+      "offer_id": "max_65164",
+      "target_mid": "mid.ffffc1752b045fed019d43409f1a1c5b"
+    },
+    {
+      "offer_id": "max_65712",
+      "target_mid": "mid.ffffc1752b045fed019d53a38c143ee1"
+    },
+    {
+      "offer_id": "max_66547",
+      "target_mid": "mid.ffffc1752b045fed019d5dd0e7831750"
+    },
+    {
+      "offer_id": "max_66564",
+      "target_mid": "mid.ffffc1752b045fed019d627edfc84db6"
+    },
+    {
+      "offer_id": "max_69116",
+      "target_mid": "mid.ffffc1752b045fed019d67ba52433fc3"
+    },
+    {
+      "offer_id": "max_73082",
+      "target_mid": "mid.ffffc1752b045fed019d81803bad7a37"
+    },
+    {
+      "offer_id": "max_73477",
+      "target_mid": "mid.ffffc1752b045fed019d85a338ea1b27"
+    },
+    {
+      "offer_id": "max_76318",
+      "target_mid": "mid.ffffc1752b045fed019d8b7ae19959cd"
+    },
+    {
+      "offer_id": "max_80713",
+      "target_mid": "mid.ffffc1752b045fed019d90dddeec7355"
+    },
+    {
+      "offer_id": "max_82504",
+      "target_mid": "mid.ffffc1752b045fed019d97340e5d3b52"
+    },
+    {
+      "offer_id": "max_91404",
+      "target_mid": "mid.ffffc1752b045fed019da0f779396440"
+    },
+    {
+      "offer_id": "max_98723",
+      "target_mid": "mid.ffffc1752b045fed019dab2238085f14"
+    },
+    {
+      "offer_id": "max_126417",
+      "target_mid": "mid.ffffc1752b045fed019dafc2bfd06b56"
+    },
+    {
+      "offer_id": "max_127988",
+      "target_mid": "mid.ffffc1752b045fed019db5147edc22ca"
+    },
+    {
+      "offer_id": "max_131884",
+      "target_mid": "mid.ffffc1752b045fed019dbfab201a6b9e"
+    },
+    {
+      "offer_id": "max_12112",
+      "target_mid": "mid.ffffc1752b045fed019dca21ecde5ba8"
+    },
+    {
+      "offer_id": "max_111801",
+      "target_mid": "mid.ffffc1752b045fed019dd46098e13b40"
+    },
+    {
+      "offer_id": "max_250",
+      "target_mid": "mid.ffffc1752b045fed019dd92308137778"
+    },
+    {
+      "offer_id": "max_310",
+      "target_mid": "mid.ffffc1752b045fed019dde4a7cf24d00"
+    },
+    {
+      "offer_id": "max_129161",
+      "target_mid": "mid.ffffc1752b045fed019de2999f1f21ce"
+    },
+    {
+      "offer_id": "max_21817",
+      "target_mid": "mid.ffffc1752b045fed019deda50ad36b43"
+    },
+    {
+      "offer_id": "max_50624",
+      "target_mid": "mid.ffffc1752b045fed019df33ab40533f5"
+    },
+    {
+      "offer_id": "max_2219",
+      "target_mid": "mid.ffffc1752b045fed019dfcb7b6d4590a"
+    },
+    {
+      "offer_id": "max_61760",
+      "target_mid": "mid.ffffc1752b045fed019e070cb7e6429d"
+    },
+    {
+      "offer_id": "max_24898",
+      "target_mid": "mid.ffffc1752b045fed019e1be1361f2e5d"
+    },
+    {
+      "offer_id": "max_113292",
+      "target_mid": "mid.ffffc1752b045fed019e1be6e30439c5"
+    },
+    {
+      "offer_id": "max_28704",
+      "target_mid": "mid.ffffc1752b045fed019e211511282a2d"
+    },
+    {
+      "offer_id": "max_9434",
+      "target_mid": "mid.ffffc1752b045fed019e2b4cd7832083"
+    },
+    {
+      "offer_id": "max_443",
+      "target_mid": "mid.ffffc1752b045fed019e314dbc081d6e"
+    },
+    {
+      "offer_id": "max_20288",
+      "target_mid": "mid.ffffc1752b045fed019e3a786f9f2f1b"
+    },
+    {
+      "offer_id": "max_473",
+      "target_mid": "mid.ffffc1752b045fed019e4a6c10843f00"
+    },
+    {
+      "offer_id": "max_2460",
+      "target_mid": "mid.ffffc1752b045fed019e4f9d60f121d5"
+    },
+    {
+      "offer_id": "max_56236",
+      "target_mid": "mid.ffffc1752b045fed019e5510474f73d2"
+    },
+    {
+      "offer_id": "max_2519",
+      "target_mid": "mid.ffffc1752b045fed019e5f5d3e9a1c92"
+    },
+    {
+      "offer_id": "max_69260",
+      "target_mid": "mid.ffffc1752b045fed019e64cd85d1114d"
+    },
+    {
+      "offer_id": "max_61591",
+      "target_mid": "mid.ffffc1752b045fed019e6e7f5a2431bb"
+    },
+    {
+      "offer_id": "max_28666",
+      "target_mid": "mid.ffffc1752b045fed019e82e6a18167c7"
+    },
+    {
+      "offer_id": "max_46672",
+      "target_mid": "mid.ffffc1752b045fed019e889feceb0e13"
+    },
+    {
+      "offer_id": "max_109900",
+      "target_mid": "mid.ffffc1752b045fed019e8e2537e07d60"
+    },
+    {
+      "offer_id": "max_111129",
+      "target_mid": "mid.ffffc1752b045fed019e9320db922723"
+    },
+    {
+      "offer_id": "max_111045",
+      "target_mid": "mid.ffffc1752b045fed019ea2044a97156d"
+    },
+    {
+      "offer_id": "max_1077",
+      "target_mid": "mid.ffffc1752b045fed019eab56076f3d40"
+    },
+    {
+      "offer_id": "max_1146",
+      "target_mid": "mid.ffffc1752b045fed019ebaf0bbe8177e"
+    },
+    {
+      "offer_id": "max_9374",
+      "target_mid": "mid.ffffc1752b045fed019ebfd9ecb82551"
+    },
+    {
+      "offer_id": "max_498",
+      "target_mid": "mid.ffffc1752b045fed019ee4406b3f4530"
+    },
+    {
+      "offer_id": "max_157359",
+      "target_mid": "mid.ffffc1752b045fed019eee618646596d"
+    },
+    {
+      "offer_id": "max_109149",
+      "target_mid": "mid.ffffc1752b045fed019ef394dadd0d39"
+    },
+    {
+      "offer_id": "max_476",
+      "target_mid": "mid.ffffc1752b045fed019efe2453ab5cfe"
+    },
+    {
+      "offer_id": "max_4191",
+      "target_mid": "mid.ffffc1752b045fed019f0d66825c5fd5"
+    },
+    {
+      "offer_id": "max_416",
+      "target_mid": "mid.ffffc1752b045fed019f127ab59d1b13"
+    },
+    {
+      "offer_id": "max_478",
+      "target_mid": "mid.ffffc1752b045fed019f177ed8df1943"
+    },
+    {
+      "offer_id": "max_237",
+      "target_mid": "mid.ffffc1752b045fed019f1ca0532d1966"
+    },
+    {
+      "offer_id": "max_32575",
+      "target_mid": "mid.ffffc1752b045fed019f21eba96a41be"
+    },
+    {
+      "offer_id": "max_262",
+      "target_mid": "mid.ffffc1752b045fed019f45cb8a5460f6"
+    },
+    {
+      "offer_id": "max_12117",
+      "target_mid": "mid.ffffc1752b045fed019f4b34e8c351a4"
+    },
+    {
+      "offer_id": "max_12119",
+      "target_mid": "mid.ffffc1752b045fed019f5ab011cf675c"
+    },
+    {
+      "offer_id": "max_26044",
+      "target_mid": "mid.ffffc1752b045fed019f5fb7403c2ce1"
+    },
+    {
+      "offer_id": "max_66150",
+      "target_mid": "mid.ffffc1752b045fed019f6f1ed3b46d12"
+    },
+    {
+      "offer_id": "max_232",
+      "target_mid": "mid.ffffc1752b045fed019f797f36fd3412"
+    },
+    {
+      "offer_id": "max_233",
+      "target_mid": "mid.ffffc1752b045fed019f7ef2b5a36e25"
+    },
+    {
+      "offer_id": "max_13872",
+      "target_mid": "mid.ffffc1752b045fed019f88dabe0a43c4"
+    },
+    {
+      "offer_id": "max_13873",
+      "target_mid": "mid.ffffc1752b045fed019fb768ca33593f"
+    },
+    {
+      "offer_id": "max_280",
+      "target_mid": "mid.ffffc1752b045fed019fc6b5b0852353"
+    },
+    {
+      "offer_id": "max_456",
+      "target_mid": "mid.ffffc1752b045fed019fd1089e775ecc"
+    },
+    {
+      "offer_id": "max_265",
+      "target_mid": "mid.ffffc1752b045fed019ffa43c2db4f05"
+    },
+    {
+      "offer_id": "max_21475",
+      "target_mid": "mid.ffffc1752b045fed01a0004248d7106d"
+    },
+    {
+      "offer_id": "max_79059",
+      "target_mid": "mid.ffffc1752b045fed01a00a14f33d1197"
+    },
+    {
+      "offer_id": "max_55574",
+      "target_mid": "mid.ffffc1752b045fed01a013c8cf581536"
+    },
+    {
+      "offer_id": "max_383",
+      "target_mid": "mid.ffffc1752b045fed01a0196c6f954334"
+    },
+    {
+      "offer_id": "max_108090",
+      "target_mid": "mid.ffffc1752b045fed01a01f1442cd5959"
+    },
+    {
+      "offer_id": "max_172",
+      "target_mid": "mid.ffffc1752b045fed01a038d11d861bf7"
+    },
+    {
+      "offer_id": "max_275",
+      "target_mid": "mid.ffffc1752b045fed01a0436e70941072"
+    },
+    {
+      "offer_id": "max_173",
+      "target_mid": "mid.ffffc1752b045fed01a05c190f737852"
+    },
+    {
+      "offer_id": "max_110",
+      "target_mid": "mid.ffffc1752b045fed01a07b1ca0190add"
+    },
+    {
+      "offer_id": "max_107965",
+      "target_mid": "mid.ffffc1752b045fed01a09ffb7e7877b1"
+    },
+    {
+      "offer_id": "max_78898",
+      "target_mid": "mid.ffffc1752b045fed01a0af80c55271ab"
+    },
+    {
+      "offer_id": "max_83105",
+      "target_mid": "mid.ffffc1752b045fed01a0b3e82d481ad9"
+    },
+    {
+      "offer_id": "max_69155",
+      "target_mid": "mid.ffffc1752b045fed01a0ce2c57ef1951"
+    },
+    {
+      "offer_id": "max_69409",
+      "target_mid": "mid.ffffc1752b045fed01a0e25556124d78"
+    },
+    {
+      "offer_id": "max_43204",
+      "target_mid": "mid.ffffc1752b045fed01a0f23cd1603d4a"
+    },
+    {
+      "offer_id": "max_1983",
+      "target_mid": "mid.ffffc1752b045fed01a110eaf65b0cae"
+    }
+  ],
+  "run_id": 46313004154,
+  "job_id": 141503449920,
+  "observed_utc": "2026-11-29T21:35:47+00:00",
   "native_source": {
     "run_id": 46312838648,
     "job_id": 141502924689,
@@ -10,5 +415,11 @@
     "zip_sha256": "e43749d129235c76c9d350d14362f81b918c15f43c0d4168c316a342a8e48921",
     "json_sha256": "1dcf2d248b2783b0bd50874cf79f6516176203e416065848aaf1e92c2c8e9c0e"
   },
-  "prepare_only": true
+  "preparation_source": {
+    "run_id": 46313091885,
+    "job_id": 141503728029,
+    "artifact_id": 15330119110,
+    "zip_sha256": "f0ebd819a884be603093fa4ca0a9f6581c7d1350ffd85734dcda80b906168077",
+    "workflow_head": "69d767b7445f40571288ae18efe73e3fd3fa1fce"
+  }
 }
