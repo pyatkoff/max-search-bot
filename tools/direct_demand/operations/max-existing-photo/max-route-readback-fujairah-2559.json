@@ -1,0 +1,13 @@
+{
+  "prepare_only": true,
+  "native_source": {
+    "run_id": 46216256548,
+    "job_id": 141200942213,
+    "artifact_id": 15291044675,
+    "workflow_head": "df138d450fc82f0edf6128e8d5f74e1e0aff3668",
+    "repository_sha": "047f633b6892324f5bb67b83b708973d1dd6812e",
+    "application_sha": "047f633b6892324f5bb67b83b708973d1dd6812e",
+    "zip_sha256": "0218df31ccff53367f54c8ce44ca6d9aee74c5f77e563b43ed67c8da5265fd22",
+    "json_sha256": "de17d896290d7927c4f7eff266cbdcdd99d8c40bb9332ed6fcb3fd44658aaf38"
+  }
+}
