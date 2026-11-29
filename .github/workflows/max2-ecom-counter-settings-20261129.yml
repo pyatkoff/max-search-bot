@@ -17,7 +17,7 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 20ee87ff5e937d905af679242d4a470708b19221a2850a342fc9707f00bd64ca
+          READER_SHA256: 522f4492c2192f68a26602443bd761a4eedab0fe321cbe29a3e91bdfeff56e04
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF0M1hBek9ZcWk4NFphNktpcXpDYwo5dnFjWFRuVDhFYWpaUjA4aGVQUFBxemx2U09OMW4ydGlkdm5iK0FRMldkYm9Id0s0aDN0TlMrdmhTblQ0NFdNCjFEMUpyWG5hRFVzeWVkVDZpWDZ6ZDcxemNCREcrbndvUEtraUxQTzFlT1o2MUQzbFk2Mk5sUzg3bElDRWRaYkUKZG9GWURxV1lMNXZTVXFmazhGWFB0c2l0ZFYzK2xnU1RKZTBRaWVwTGxrbnBReGlHRVhKakpiSnZocnRqdkE5UgprUjhaK0doMWNuQThOOFFyRGdhNVkwbFpEdU53eUl0KzY1V0JkdEludHdCcHo5VW5NNUhKRmdEelJkc2xvTFZ4CncxNUdVMFFFdGIxZE1aMXZqSXRXT0JqYWdjZElvWmV3N204SXNHYmE3ajExcTV2VGMvcDNEdk9PVTgzdGNSMTYKdVVSME8zSy9NTzFESGxyYUQvN3FxTGEzeFBPMDhkUmxFY2lnbnU3TXdGLzBObHRtVHE3MnBkek5BcFRtbm9DVwpNODNuOUdnMkxTeE1pZTk3b2FWbEo4TDBxQnlqdXlnbUZwdHJjSzB6UFVleGdON0wxMjU2NUZndkc5MHg5Mk84CldEWGhYNWRJeEZyMTBWMS9ibjNJcUpHWTRTUTIweGtGQUFSWDFDOGNxK3Q1QWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           mkdir -p audit
@@ -124,19 +124,28 @@ jobs:
                   raise Stop('COUNTER_IDENTITY_MISMATCH')
               options = counter.get('code_options')
               ecommerce = options.get('ecommerce') if isinstance(options, dict) else None
+              original_ecommerce_type = type(ecommerce).__name__
+              if ((type(ecommerce) is int and ecommerce in (0, 1))
+                      or (type(ecommerce) is str and ecommerce in ('0', '1', 'true', 'false'))):
+                  ecommerce = ecommerce in (1, '1', 'true')
               if ecommerce is not None and type(ecommerce) is not bool:
                   if type(ecommerce) is not str or not re.fullmatch(r'[A-Za-z_$][A-Za-z0-9_$]{0,63}', ecommerce):
                       ecommerce = 'unknown_format'
               code = counter.get('code')
               container = None
+              literal = None
               if isinstance(code, str):
                   match = re.search(r'["\']?ecommerce["\']?\s*:\s*["\']([A-Za-z_$][A-Za-z0-9_$]{0,63})["\']', code)
                   if match:
                       container = match.group(1)
+                  marker = re.search(r'["\']?ecommerce["\']?\s*:\s*(true|false|0|1)\b', code)
+                  if marker:
+                      literal = marker.group(1)
               return {'id': counter['id'], 'code_options_present': isinstance(options, dict),
                   'ecommerce_option_present': isinstance(options, dict) and 'ecommerce' in options,
                   'ecommerce_option': ecommerce, 'code_present': isinstance(code, str),
-                  'container_name_from_code': container}
+                  'container_name_from_code': container, 'ecommerce_raw_type': original_ecommerce_type,
+                  'ecommerce_literal_from_code': literal}
           
           
           def main():
