@@ -119,14 +119,12 @@ def verify_single_video_activation(scope, activation):
     require([row["hotel_id"] for row in scope["rows"]] == ids
             and all(row["mode"] == "same_hotel_media_button" and row["target_media"] == ["video"]
                     for row in scope["rows"]), "activation differs from the reviewed single-video scope")
-    if activation.get("prepare_only") is True:
-        keys = ("run_id", "job_id", "artifact_id", "workflow_head", "repository_sha",
-                "application_sha", "zip_sha256", "json_sha256")
-        original = {key: scope["native_source"][key] for key in keys}
-        require(activation.get("native_source") == original, "single-video prepare requires the reviewed native receipt")
-    else:
-        require("native_source" not in activation and "preparation_source" in activation,
-                "single-video apply requires its saved preparation and reviewed native receipt")
+    keys = ("run_id", "job_id", "artifact_id", "workflow_head", "repository_sha",
+            "application_sha", "zip_sha256", "json_sha256")
+    original = {key: scope["native_source"][key] for key in keys}
+    require(activation.get("native_source") == original, "single-video activation requires the reviewed native receipt")
+    require(activation.get("prepare_only") is True or "preparation_source" in activation,
+            "single-video apply requires its saved preparation")
 
 
 def apply_activation(scope, activation):
