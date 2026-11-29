@@ -17,7 +17,7 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 8e63acfe394fa3fe7e1ebf2957a801acdf38428b7226cf20d7183c24cd2b537b
+          READER_SHA256: f3e7c1a0672dbcb34b6d6877fe44135f7cb531f8817b67f0cab548fa08a98752
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF2OFcya0t0MmpnbHpRZzZwc0luYgpqVnJKRGVXa1BoY09xTnpONlN2S1JRcHZZWEkvUEpUMHh3SkdYbndjRTl1WEo3WnF3OVBHN25XRE0yZENDR2xJCmhTMDlOZ2U1NGZ4QWJXb2NMQWp0djg3YjJZTEEyNExUOWg2MVcrVEdlelF3Y21JL1I3NExvVlJrQisyV2N0WjcKYTk3RkxpWVRib090ckRoOEI2dEdjMU5JMzI0RlZTdllKbGlwc2NsZFlDZjVSVkZqZTlVb2ZtQ1VHbXNCakdTNQoxVFEvdVBKMUdRUitnRnRZZkpVYVJGTTVJRmZOM2lBRFNRSEtDT3AxT1VaeWtjOVV2dnFldWFzNjNqb1YzTU9MCnVnZDNieU1pRlI1TDNEU2dOWTlyS1h1b2VKc1Nvelh3aS9VRFptcC93L1UyaXh5akZST003aUoxR284L002K3AKVE5ST0l1WHVIekpvdmh5UHlSSUZ1cmJrd0RCeGpJSm96bHlrbXhyb2c1bzNFVXdCSWg5Z0hOL0hEK3RzYm4zcwpyNlVBQ0tSaDMwejAxNUdSR1hYTHFYZFVjTlIxR2FyYVI1cFhMQWE5eklTTUM3YTcvcEtRN1gzRmxDUzhyMmNJClNKQlVNSkxsTnQwSXNMSW5CUVIvRWFwOWhCNm45dEFrdDZUS2tmNUhRM2IxQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           mkdir -p audit
@@ -182,7 +182,7 @@ jobs:
               if not settings['ecommerce']:
                   RESULT['put_attempted'] = True
                   try:
-                      metrika_request(token, COUNTER_URL, {'counter': {'code_options': {'ecommerce': True}}})
+                      metrika_request(token, COUNTER_URL, {'counter': {'code_options': {'ecommerce': 1}}})
                       RESULT['put_result'] = 'HTTP_200'
                   except urllib.error.HTTPError as error:
                       RESULT['put_result'] = http_error(error)
