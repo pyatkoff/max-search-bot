@@ -866,9 +866,9 @@ hook_test_check(count($monitorPins)===23
     &&$monitorPins['integrations/ChannelPostApiTransport.php']==='8c6d048f6167828f17b8b38779050f6b7eb37c78'
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
     &&$monitorPins['services/ChannelPostButtonTransport.php']==='8faa690c9bf1e1985d5b0b25c1116619b4667069'
-    &&$monitorPins['services/ChannelPostRegistryService.php']==='37b401a38bf487d2147d0379a4f6541013972c0d'
+    &&$monitorPins['services/ChannelPostRegistryService.php']==='2093920f6af905e28bc1849ed6c4490c3b19884e'
     &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
-    &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_pr1797_monitor_pins_missing');
+    &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_pr1800_monitor_pins_missing');
 $bundlePath=tempnam(sys_get_temp_dir(),'monitor-pin-test-');
 try {
     exec('python3 '.escapeshellarg(__DIR__.'/build-monitor-price-hook.py').' '.escapeshellarg($bundlePath),$bundleOutput,$bundleExit);
