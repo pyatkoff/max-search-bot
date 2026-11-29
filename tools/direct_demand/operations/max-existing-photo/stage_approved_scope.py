@@ -36,6 +36,8 @@ def verify_adopted_publisher(comparison, reviewed, activation_path):
     files = {row["filename"] for row in comparison.get("files", [])}
     allowed = {
         activation_path,
+        "tools/direct_demand/operations/max-existing-photo/max-route-readback.json",
+        "tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json",
         ".github/workflows/read-1566-old-ordinary-max-posts.yml",
         "tools/direct_demand/operations/max-existing-photo/max-native-read-request.json",
     }
@@ -59,6 +61,20 @@ def replace_route_read(scope, route):
             "invalid approved MAX2 read policy")
     for key in ("run_id", "job_id", "observed_utc"):
         readback[key] = route[key]
+
+
+def verify_fujairah_activation(scope, activation):
+    """Limit the independent scope to the reviewed native receipt and prepared apply."""
+    require(isinstance(activation, dict), "invalid Fujairah activation")
+    require([row["hotel_id"] for row in scope["rows"]] == [2559]
+            and scope["rows"][0]["target_mid"] == "mid.ffffc1752b045fed019f272e99a915c3",
+            "invalid approved Fujairah target")
+    provided = activation.get("native_source")
+    reviewed = scope["native_source"]
+    require(isinstance(provided, dict) and all(reviewed.get(key) == value for key, value in provided.items()),
+            "Fujairah native evidence differs from the reviewed receipt")
+    require(activation.get("prepare_only") is True or "preparation_source" in activation,
+            "Fujairah apply requires its saved preparation")
 
 
 def apply_activation(scope, activation):
