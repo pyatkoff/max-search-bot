@@ -1,0 +1,464 @@
+name: Create and verify isolated MAX2 RSYA draft
+on:
+  push:
+    branches: [audit/max2-rsya-draft-20261129]
+    paths:
+      - .github/workflows/max2-rsya-draft-20261129.yml
+permissions:
+  contents: read
+concurrency:
+  group: max2-rsya-draft-4154660
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.run_attempt == '1' && !github.event.forced && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Prepare and check the one approved campaign draft
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 5322ca401b5d0f86b7def2e7e211e85f8dba85f9006e83ed1efebd4c106e5222
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFyeko2dS9SdUZUQzdnaTkyLzZYZQpweHBaVDZsMWJFVFBmVmU1aFNZNVAxMlN1eDBCc1FrcVFNQm01d0owUk5JaHNBRDZidHdUT2huZm9DWW9IbWZqCkhhK04wMUN3SVNzM2VHM2xRV1FsSkU1VDk2bWc0TWgzWXFsU0IxWkQ3dkdSLzJjbUp1c1dOcENGUzE3VDZuYmcKcklzTDVGeE5GZ0lIRkI1eGVrakJSTHdqelVPSDBjbmt4VUxIMUQ0dW1WMzVKejhPYWdERFJHelMvbFJVeWRvdQpnUm42NUQzWlJEZnR0Mmh0bjlrTHNMRkgrcDJWdm53RjErWjZyUGR2cGFhU1lONzZwdllzWERpaVJqZ09xcjlHCk9pVG9kSlRVMHlkTjVaR3Jia0xUR1Myd0ZsUjBEUzhHRGo1WVFIbFVYcHBYZ1phTjRKbGtNUHlpMlZYZDFZa1MKczYwYmtOejNLOHAzUkM5Q1F5aWZEYWtIVzBWc0xoQmFsTDVLaVFZTjBrTy9MaW5vOWp3Slhnb0xNb01EaUJiRApCNGRZWk03UEZJem5qdHVCRGRNODh5ekw2UzB6Y3J0c3FrMURCY2s4TzY3S2NLejlCaWZDazJWc2RmQ1k3M3ZhClBwQ1J2MnNyRHpJT0pwb3M1V3hNa3RRVW5mbmppVTdSSjZHdVpFVGJFZ1hWQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          mkdir -p audit
+          cat > audit/max2-offer-readonly.py <<'MAX2_READER'
+          """Read one existing Metrika counter's Ecommerce setting."""
+          import json
+          import os
+          import re
+          import signal
+          import subprocess
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone
+          from pathlib import Path
+          
+          ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
+          CLIENT_LOGIN = 'anytour2024tp'
+          COUNTER = 98615635
+          RESULT = {
+              'probe_id': 'max2-rsya-draft-20261129',
+              'server_writes': False,
+              'database_opened': False,
+              'token_exported': False,
+              'checks': {},
+          }
+          
+          class Stop(Exception):
+              def __init__(self, code):
+                  self.info = {'code': code}
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          def load_local_config():
+              """Retain the checked 122e556 loader's directory, origin and dotenv guards."""
+              from dotenv import dotenv_values
+              if Path.cwd() != ROOT or ROOT.resolve() != ROOT:
+                  raise Stop('EXACT_DIRECTORY_REQUIRED')
+              envfile = ROOT / '.env'
+              if envfile.is_symlink() or not envfile.is_file() or envfile.stat().st_size > 65536:
+                  raise Stop('LOCAL_ENV_NOT_CONFIRMED')
+              safe_env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': os.environ.get('HOME', '/'),
+                          'GIT_OPTIONAL_LOCKS': '0', 'GIT_TERMINAL_PROMPT': '0',
+                          'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+              def git(*args):
+                  process = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+                      '-c', 'core.hooksPath=/dev/null', '-C', str(ROOT), *args],
+                      capture_output=True, text=True, timeout=10, env=safe_env)
+                  if process.returncode or len(process.stdout) > 4096:
+                      raise Stop('PROJECT_IDENTITY_CHECK_FAILED')
+                  return process.stdout.strip()
+              if git('rev-parse', '--show-toplevel') != str(ROOT):
+                  raise Stop('PROJECT_IDENTITY_MISMATCH')
+              if git('config', '--get', 'remote.origin.url') not in (
+                  'git@github.com:pyatkoff/yandex-direct-autopilot.git',
+                  'https://github.com/pyatkoff/yandex-direct-autopilot.git',
+                  'https://github.com/pyatkoff/yandex-direct-autopilot'):
+                  raise Stop('PROJECT_IDENTITY_MISMATCH')
+              sha = git('rev-parse', 'HEAD')
+              if not re.fullmatch('[0-9a-f]{40}', sha):
+                  raise Stop('INVALID_INSTALLED_REVISION')
+              RESULT['installed_sha'] = sha
+              cfg = dotenv_values(envfile, interpolate=False)
+              def conf(key, default=''):
+                  return os.environ.get(key, cfg.get(key, default))
+              if str(conf('READ_ONLY')).lower() != 'true':
+                  raise Stop('READ_ONLY_NOT_TRUE')
+              if str(conf('YANDEX_DIRECT_SANDBOX', 'false')).lower() not in ('false', '0'):
+                  raise Stop('SANDBOX_ENABLED')
+              token = conf('YANDEX_OAUTH_TOKEN')
+              if not isinstance(token, str) or not token or re.search(r'\s', token):
+                  raise Stop('LOCAL_TOKEN_MISSING_OR_INVALID')
+              return token
+          
+          
+          from datetime import timedelta
+          from zoneinfo import ZoneInfo
+          
+          DIRECT = 'https://api.direct.yandex.com/json/v501/'
+          FEED = 4154660
+          WORKING_FEED = 3978204
+          FEED_NAME = 'AnyTour MAX2 Search3 — отдельный фид 20261129 / 40d1305f'
+          FILE_NAME = 'anytour-max2-search3-retargeting-branded-20261129.xml'
+          CAMPAIGN = '[Черновик] Энитур MAX2 — товарный ретаргетинг РСЯ — 4154660'
+          GROUP = 'MAX2 — все отели фида 4154660'
+          REGION = 225
+          DRAFT_BUDGET = 300_000_000
+          FALLBACK_TEXT = 'Туры в выбранный отель. Сравните даты и цены у Энитура.'
+          PERMITTED_WRITES = frozenset({'campaigns', 'adgroups', 'ads'})
+          READ_ONLY_SERVICE = frozenset({'feeds', 'campaigns', 'adgroups', 'ads', 'dictionaries'})
+          FEED_FIELDS = ['Id', 'Name', 'BusinessType', 'SourceType', 'UpdatedAt',
+                         'CampaignIds', 'NumberOfItems', 'Status', 'TitleAndTextSources']
+          CAMPAIGN_FIELDS = ['Id', 'Name', 'Type', 'StartDate', 'State', 'Status', 'StatusPayment']
+          
+          RESULT.update(existing_campaigns_written=False, feeds_written=False,
+                        start_or_moderate_sent=False, add_attempts={}, entities={})
+          
+          def need(condition, code):
+              if not condition:
+                  raise Stop(code)
+          
+          def call(token, service, params, *, method='get'):
+              allowed_read = method == 'get' and service in READ_ONLY_SERVICE
+              allowed_regions = service == 'dictionaries' and method == 'getGeoRegions'
+              allowed_add = method == 'add' and service in PERMITTED_WRITES
+              need(allowed_read or allowed_regions or allowed_add, 'METHOD_SCOPE_REJECTED')
+              req = urllib.request.Request(
+                  DIRECT + service,
+                  headers={'Authorization': 'Bearer ' + token, 'Client-Login': CLIENT_LOGIN,
+                           'Accept': 'application/json', 'Accept-Language': 'ru',
+                           'Content-Type': 'application/json; charset=utf-8'},
+                  data=json.dumps({'method':method, 'params':params}, ensure_ascii=False).encode('utf-8'),
+                  method='POST')
+              with urllib.request.build_opener(NoRedirect()).open(req, timeout=15) as response:
+                  blob = response.read(2_097_153)
+              need(len(blob) <= 2_097_152, 'RESPONSE_TOO_LARGE')
+              data = json.loads(blob)
+              need(isinstance(data, dict), 'UNEXPECTED_DIRECT_ENVELOPE')
+              if 'error' in data:
+                  error = data['error']
+                  RESULT['last_error'] = {'method':method, 'service':service,
+                                          'returned': {key:error[key] for key in
+                                          ('error_code', 'error_string', 'error_detail', 'request_id') if key in error}}
+                  raise Stop('DIRECT_API_REJECTED')
+              return data['result']
+          
+          def add_once(token, service, collection, item):
+              attempts = RESULT['add_attempts']
+              need(attempts.get(service) is None, 'DUPLICATE_ADD_ATTEMPT')
+              attempts[service] = {'submitted': True}
+              result = call(token, service, {collection:[item]}, method='add')
+              rows = result.get('AddResults')
+              need(isinstance(rows, list) and len(rows) == 1, 'UNEXPECTED_ADD_RESPONSE')
+              row = rows[0]
+              attempts[service]['warnings'] = row.get('Warnings', [])
+              attempts[service]['errors'] = row.get('Errors', [])
+              need(not row.get('Errors'), 'DIRECT_ADD_REJECTED')
+              identity = row.get('Id')
+              need(type(identity) is int and identity > 0, 'ADD_ID_UNCONFIRMED')
+              attempts[service]['id'] = identity
+              return identity
+          
+          def feed_rows(token):
+              rows = call(token, 'feeds', {'SelectionCriteria':{'Ids':[FEED, WORKING_FEED]},
+                                          'FieldNames':FEED_FIELDS,
+                                          'FileFeedFieldNames':['Filename']})['Feeds']
+              need(len(rows) == 2 and {row['Id'] for row in rows} == {FEED, WORKING_FEED}, 'FEED_IDENTITY_MISMATCH')
+              return {row['Id']:row for row in rows}
+          
+          def verify_feed_inventory(row):
+              need(row['Id'] == FEED and row['Name'] == FEED_NAME and row.get('SourceType') == 'FILE'
+                   and row.get('Status') == 'DONE' and row.get('NumberOfItems') == 987
+                   and (row.get('FileFeed') or {}).get('Filename') == FILE_NAME,
+                   'TARGET_FEED_CHANGED')
+          
+          def campaign_query(token, criteria, **extra):
+              return call(token, 'campaigns', {'SelectionCriteria':criteria, 'FieldNames':CAMPAIGN_FIELDS,
+                     'UnifiedCampaignFieldNames':['CounterIds', 'BiddingStrategy'], **extra})
+          
+          def find_draft(token):
+              found = []
+              page = {'Limit':500,'Offset':0}
+              for _ in range(20):
+                  result = campaign_query(token, {'Types':['UNIFIED_CAMPAIGN']}, Page=page)
+                  found.extend(row for row in result['Campaigns'] if row['Name'] == CAMPAIGN)
+                  offset = result.get('LimitedBy')
+                  if offset is None:
+                      need(len(found) <= 1, 'DRAFT_NAME_DUPLICATE')
+                      return found[0]['Id'] if found else None
+                  need(type(offset) is int and offset > page['Offset'], 'CAMPAIGN_PAGINATION_STALLED')
+                  page['Offset'] = offset
+              raise Stop('CAMPAIGN_LOOKUP_LIMIT')
+          
+          def campaign_state(token, identity):
+              rows = campaign_query(token, {'Ids':[identity]})['Campaigns']
+              need(len(rows) == 1 and rows[0]['Id'] == identity and rows[0]['Name'] == CAMPAIGN,
+                   'DRAFT_CAMPAIGN_IDENTITY_MISMATCH')
+              row = rows[0]
+              RESULT['entities']['campaign'] = row
+              need(row['Status'] == 'DRAFT' and row['State'] == 'OFF'
+                   and row['Type'] == 'UNIFIED_CAMPAIGN', 'CAMPAIGN_NOT_DRAFT_OFF')
+              u = row['UnifiedCampaign']
+              need(u['CounterIds'].get('Items') == [COUNTER], 'COUNTER_BINDING_MISMATCH')
+              strategy = u['BiddingStrategy']
+              need(strategy['Search']['BiddingStrategyType'] == 'SERVING_OFF'
+                   and strategy['Network']['BiddingStrategyType'] == 'WB_MAXIMUM_CLICKS', 'PLACEMENT_STRATEGY_MISMATCH')
+              places = strategy['Network'].get('PlacementTypes')
+              if places:
+                  need(places.get('Network') == 'YES' and places.get('Maps') in ('NO', None), 'NETWORK_PLACEMENTS_MISMATCH')
+              else:
+                  RESULT['network_placement_readback'] = 'NETWORK_STRATEGY_ONLY'
+          
+          def groups(token, campaign):
+              result = call(token, 'adgroups', {'SelectionCriteria':{'CampaignIds':[campaign]},
+                            'FieldNames':['Id','Name','CampaignId','RegionIds','Type','Status'],
+                            'UnifiedAdGroupFieldNames':['OfferRetargeting']})
+              rows = result['AdGroups']
+              need(not result.get('LimitedBy') and len(rows) <= 1, 'UNEXPECTED_EXTRA_GROUPS')
+              return rows
+          
+          def require_group(row, campaign):
+              RESULT['entities']['group'] = row
+              need(row['Name'] == GROUP and row['CampaignId'] == campaign and row['RegionIds'] == [REGION]
+                   and row['UnifiedAdGroup']['OfferRetargeting'] == 'YES', 'GROUP_BINDING_MISMATCH')
+              return row['Id']
+          
+          def ads(token, campaign):
+              result = call(token, 'ads', {'SelectionCriteria':{'CampaignIds':[campaign]},
+                            'FieldNames':['Id','CampaignId','AdGroupId','Type','Status','State'],
+                            'ShoppingAdFieldNames':['FeedId','GenerationScopes','FeedFilterConditions',
+                                                    'FeedProcessingStatus','TitleSources','TextSources','DefaultTexts']})
+              rows = result['Ads']
+              need(not result.get('LimitedBy') and len(rows) <= 1, 'UNEXPECTED_EXTRA_ADS')
+              return rows
+          
+          def require_ad(row, campaign, group):
+              RESULT['entities']['ad'] = row
+              need(row['CampaignId'] == campaign and row['AdGroupId'] == group and row['Type'] == 'SHOPPING_AD'
+                   and row['Status'] == 'DRAFT' and row['State'] == 'OFF', 'SHOPPING_AD_NOT_DRAFT_OFF')
+              item = row['ShoppingAd']
+              need(item['FeedId'] == FEED and item['GenerationScopes'] == ['OFFER']
+                   and not (item.get('FeedFilterConditions') or {}).get('Items'), 'SHOPPING_FEED_SCOPE_MISMATCH')
+          
+          def new_campaign(token):
+              start = (datetime.now(ZoneInfo('Europe/Moscow')).date() + timedelta(days=1)).isoformat()
+              return add_once(token, 'campaigns', 'Campaigns', {
+                  'Name': CAMPAIGN, 'StartDate': start, 'TimeZone':'Europe/Moscow',
+                  'UnifiedCampaign':{
+                      'CounterIds':{'Items':[COUNTER]},
+                      'BiddingStrategy':{
+                          'Search':{'BiddingStrategyType':'SERVING_OFF'},
+                          'Network':{'BiddingStrategyType':'WB_MAXIMUM_CLICKS',
+                                     'WbMaximumClicks':{'WeeklySpendLimit':DRAFT_BUDGET},
+                                     'PlacementTypes':{'Network':'YES','Maps':'NO'}}
+                      }
+                  }
+              })
+          
+          def new_ad(token, group, target_feed):
+              item = {'FeedId':FEED, 'GenerationScopes':['OFFER'], 'DefaultTexts':[FALLBACK_TEXT]}
+              sources = (target_feed.get('TitleAndTextSources') or {}).get('Items', [])
+              for parameter, requested in [('TitleSources','name'), ('TextSources','description')]:
+                  advertised = next((name for name in sources if name.casefold() == requested), None)
+                  if advertised:
+                      item[parameter] = [advertised]
+              return add_once(token, 'ads', 'Ads', {'AdGroupId':group, 'ShoppingAd':item})
+          
+          def execute(token):
+              RESULT['phase'] = 'OAUTH_PREFLIGHT'
+              geo = call(token, 'dictionaries', {'SelectionCriteria':{'RegionIds':[REGION]},
+                          'FieldNames':['GeoRegionId','GeoRegionName']}, method='getGeoRegions')['GeoRegions']
+              need(geo == [{'GeoRegionId':REGION,'GeoRegionName':'Россия'}], 'TARGET_GEO_CHANGED')
+              RESULT['geo'] = geo[0]
+              inventory = feed_rows(token)
+              feed = inventory[FEED]
+              verify_feed_inventory(feed)
+              RESULT['target_feed_before'] = feed
+              RESULT['baseline_feed_before'] = inventory[WORKING_FEED]
+              identity = find_draft(token)
+              bindings = (feed.get('CampaignIds') or {}).get('Items', [])
+              need(not bindings or (identity is not None and bindings == [identity]), 'FEED_ALREADY_BOUND_ELSEWHERE')
+          
+              RESULT['phase'] = 'DRAFT_CAMPAIGN'
+              if identity is None:
+                  identity = new_campaign(token)
+              campaign_state(token, identity)
+          
+              RESULT['phase'] = 'DRAFT_GROUP'
+              rows = groups(token, identity)
+              if not rows:
+                  group = add_once(token, 'adgroups', 'AdGroups', {'CampaignId':identity,'Name':GROUP,
+                                'RegionIds':[REGION], 'UnifiedAdGroup':{'OfferRetargeting':'YES'}})
+                  rows = groups(token, identity)
+                  need(len(rows) == 1 and rows[0]['Id'] == group, 'DRAFT_GROUP_ADD_NOT_READABLE')
+              group = require_group(rows[0], identity)
+          
+              RESULT['phase'] = 'DRAFT_SHOPPING_AD'
+              rows = ads(token, identity)
+              if not rows:
+                  ad = new_ad(token, group, feed)
+                  rows = ads(token, identity)
+                  need(len(rows) == 1 and rows[0]['Id'] == ad, 'DRAFT_AD_ADD_NOT_READABLE')
+              require_ad(rows[0], identity, group)
+          
+              RESULT['phase'] = 'FINAL_READBACK'
+              campaign_state(token, identity)
+              final_inventory = feed_rows(token)
+              verify_feed_inventory(final_inventory[FEED])
+              RESULT['target_feed_after'] = final_inventory[FEED]
+              RESULT['working_feed_preserved'] = inventory[WORKING_FEED] == final_inventory[WORKING_FEED]
+              RESULT['target_feed_current_bindings'] = (final_inventory[FEED].get('CampaignIds') or {}).get('Items', [])
+              RESULT['status'] = 'VERIFIED_DRAFT'
+          
+          def main():
+              signal.alarm(180)
+              try:
+                  execute(load_local_config())
+              except Stop as error:
+                  RESULT.update(error.info, status='STOPPED')
+              except urllib.error.HTTPError as error:
+                  RESULT.update(code='HTTP_'+str(error.code), status='STOPPED')
+              except Exception as error:
+                  RESULT.update(code=type(error).__name__, status='STOPPED')
+              finally:
+                  signal.alarm(0)
+              RESULT['finished_at_utc'] = datetime.now(timezone.utc).isoformat()
+              print(json.dumps(RESULT, ensure_ascii=False, allow_nan=False))
+          
+          if __name__ == '__main__':
+              main()
+          MAX2_READER
+          cat > run-max2-observer.py <<'MAX2_RUNNER'
+          """Reuse established SSH credentials and continuity pin; publish ciphertext only."""
+          import base64
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          
+          PIN = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
+          
+          
+          class SafeStop(Exception):
+              pass
+          
+          
+          def execute(work):
+              if not all(os.environ.get(k) for k in ('SSH_KEY', 'SSH_HOST', 'SSH_USER')):
+                  raise SafeStop('ESTABLISHED_SSH_SETTINGS_UNAVAILABLE')
+              try:
+                  raw = os.environ['SSH_KEY'].replace('\r', '')
+                  raw = raw.replace('\\n', '\n') if 'PRIVATE KEY' in raw else base64.b64decode(raw).decode()
+                  key = work / 'key'
+                  key.write_text(raw.rstrip() + '\n')
+                  key.chmod(0o600)
+              except Exception:
+                  raise SafeStop('SSH_KEY_FORMAT_INVALID') from None
+              host = os.environ['SSH_HOST']
+              user = os.environ['SSH_USER']
+              if not re.fullmatch(r'[A-Za-z0-9_.:-]+', host) or host.startswith('-') or not re.fullmatch(r'[A-Za-z0-9_-]+', user):
+                  raise SafeStop('SSH_TARGET_INVALID')
+              scan = subprocess.run(['ssh-keyscan', '-T', '10', '-t', 'ed25519,ecdsa,rsa', host],
+                                    capture_output=True, text=True, timeout=35)
+              matches = []
+              for line in scan.stdout.splitlines():
+                  fields = line.split()
+                  if len(fields) < 3 or fields[0].startswith('#'):
+                      continue
+                  try:
+                      fp = 'SHA256:' + base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+                  except Exception:
+                      continue
+                  if fp == PIN:
+                      matches.append(line)
+              if not matches:
+                  raise SafeStop('HOST_CONTINUITY_PIN_MISMATCH_STOP')
+              known = work / 'known_hosts'
+              known.write_text('\n'.join(matches) + '\n')
+              reader = Path('audit/max2-offer-readonly.py').read_bytes()
+              if hashlib.sha256(reader).hexdigest() != os.environ['READER_SHA256']:
+                  raise SafeStop('REVIEWED_READER_CHANGED')
+              compile(reader, 'fixed-yandex-access-reader', 'exec')
+              options = ['-i', str(key), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+                         '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(known),
+                         '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=15',
+                         '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2']
+              remote = 'cd /var/www/anytoour/data/www/d.anytoour.ru && .venv/bin/python -I -B -'
+              with (work / 'report.json').open('wb') as output, (work / 'error').open('wb') as error:
+                  try:
+                      process = subprocess.run(['ssh', *options, user + '@' + host, remote], input=reader,
+                                               stdout=output, stderr=error, timeout=280)
+                  except subprocess.TimeoutExpired:
+                      raise SafeStop('SSH_EXECUTION_TIMEOUT') from None
+              if process.returncode:
+                  detail = (work / 'error').read_text(errors='replace')[:8000]
+                  if 'No such file or directory' in detail or "can't cd" in detail:
+                      raise SafeStop('REMOTE_DIRECTORY_OR_VENV_MISSING')
+                  if 'Permission denied' in detail:
+                      raise SafeStop('SSH_AUTHENTICATION_OR_PERMISSION_FAILED')
+                  if 'Host key verification failed' in detail:
+                      raise SafeStop('HOST_VERIFICATION_FAILED')
+                  raise SafeStop('SSH_EXECUTION_FAILED')
+              path = work / 'report.json'
+              if path.stat().st_size > 4_000_000:
+                  raise SafeStop('REPORT_SIZE_BOUND')
+              report = json.loads(path.read_bytes())
+              if report.get('probe_id') != 'max2-rsya-draft-20261129':
+                  raise SafeStop('REPORT_SCOPE_MISMATCH')
+              if any(report.get(k) is not False for k in ('server_writes', 'existing_campaigns_written', 'feeds_written', 'start_or_moderate_sent', 'database_opened', 'token_exported')):
+                  raise SafeStop('REPORT_SAFETY_FLAGS_INVALID')
+              return report
+          
+          
+          def main():
+              os.umask(0o077)
+              with tempfile.TemporaryDirectory(prefix='yandex-access-', dir=os.environ['RUNNER_TEMP']) as temp:
+                  try:
+                      report = execute(Path(temp))
+                  except SafeStop as error:
+                      report = {'status': 'TRANSPORT_OR_REPORT_FAILED', 'error_code': str(error)}
+                  except Exception:
+                      report = {'status': 'TRANSPORT_OR_REPORT_FAILED', 'error_code': 'RUNNER_FAILED'}
+                  public = serialization.load_pem_public_key(base64.b64decode(os.environ['REPORT_PUBLIC_KEY_B64']))
+                  data = json.dumps(report, ensure_ascii=False, allow_nan=False).encode()
+                  key, nonce = AESGCM.generate_key(bit_length=256), os.urandom(12)
+                  aad = ('max2-rsya-draft-20261129-' + os.environ['GITHUB_SHA']).encode()
+                  wrapped = public.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+                  enc = AESGCM(key).encrypt(nonce, data, aad)
+                  b64 = lambda value: base64.b64encode(value).decode()
+                  envelope = {'schema': 1, 'workflow_sha': os.environ['GITHUB_SHA'], 'aad': b64(aad),
+                              'nonce': b64(nonce), 'wrapped_key': b64(wrapped), 'ciphertext': b64(enc)}
+                  output = Path('encrypted-max2-offer')
+                  output.mkdir(exist_ok=True)
+                  (output / 'max2-offer.enc.json').write_text(json.dumps(envelope))
+                  state = report.get('status')
+                  print('READ_RESULT=' + (state if state in ('VERIFIED_DRAFT', 'STOPPED', 'TRANSPORT_OR_REPORT_FAILED') else 'UNKNOWN'))
+                  print('ENCRYPTED_REPORT_READY')
+          
+          
+          if __name__ == '__main__':
+              main()
+          MAX2_RUNNER
+          python3 -m py_compile audit/max2-offer-readonly.py run-max2-observer.py
+          python3 run-max2-observer.py
+      - name: Retain encrypted report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: max2-rsya-draft-receipt
+          path: encrypted-max2-offer/*.enc.json
+          retention-days: 3
+          if-no-files-found: error
+
+
