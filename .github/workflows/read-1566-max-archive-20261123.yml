@@ -1,4 +1,4 @@
-name: "#1566 Refresh TV2559 prepared inputs against the newly accepted application"
+name: "#1566 Read the independent existing Sugar Marina Resort Pop photo-album scope"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -19,7 +19,7 @@ jobs:
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
       github.event.created == false &&
-      github.event.before == '522805c8381228f26ab5fc30eaf226a693f553d2' &&
+      github.event.before == 'df138d450fc82f0edf6128e8d5f74e1e0aff3668' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -79,7 +79,7 @@ jobs:
           ref: 59d8e86437049fb0a859fea8072624aa8a4763a8
           path: album-editor
           persist-credentials: false
-      - name: Build the existing read-only observer for TV2559
+      - name: Build the existing read-only observer for TV119046
         shell: bash
         run: |
           set -euo pipefail
@@ -89,7 +89,7 @@ jobs:
           $root='/var/www/anytoour/data/www/app.anytoour.ru';
           $app='VERIFIED_NATIVE_APP_PIN';
           $out=['ok'=>false,'operation'=>'max_commercial_album_sources_read_only','repository_sha'=>'VERIFIED_NATIVE_REPO_PIN','application_sha'=>$app,
-              'native_run_id'=>'NATIVE_RUN_PIN','archive_run'=>45630394590,'provider_writes'=>0,'db_writes'=>0,'bot_starts'=>0,'rows'=>[]];
+              'native_run_id'=>'NATIVE_RUN_PIN','archive_run'=>46192322319,'provider_writes'=>0,'db_writes'=>0,'bot_starts'=>0,'rows'=>[]];
           ob_start();
           try {
               maxEditInstalled($app);
@@ -112,7 +112,7 @@ jobs:
                   $out['channel_config_version']=(int)$channel['config_version'];
                   maxTransferNativeEditor($channel,['channel_id'=>MAIN_MAX,'config_version'=>$out['channel_config_version']]);
                   $out['target_editor_rights']=true;
-                  foreach (json_decode('[{"hotel_id":2559,"name":"Fujairah Rotana Resort","source_id":1127,"source_url":"https://max.ru/channel_anytour/AaG3_YiLGwU","target_mid":"mid.ffffc1752b045fed019f272e99a915c3","target_url":"https://max.ru/anytour/AZ8nLpmpFcM","target_ms":1783068793257,"target_fingerprint":"384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e","target_photo_count":1}]',true,16,JSON_THROW_ON_ERROR) as $row) {
+                  foreach (json_decode('[{"hotel_id":119046,"name":"Sugar Marina","source_id":1116,"source_url":"https://max.ru/channel_anytour/AaG38ye_T4k","target_mid":"mid.ffffc1752b045fed019fdb57d2a637db","target_url":"https://max.ru/anytour/AZ_bV9KmN9s","target_ms":1786091393702,"target_fingerprint":"d454a4417b060ac51e1e28da031dd8936c7dd900b04d55f6c528471eac981d8b","target_photo_count":9}]',true,16,JSON_THROW_ON_ERROR) as $row) {
                       try {
                           $source=$registry->publication($row['source_id']);
                           $mid=$source['message_id']??null;
@@ -121,6 +121,16 @@ jobs:
                           $row['source_mid']=$mid;
                           $out['resolved_source_mid']=$mid;
                           $proof=maxBatchObservePair($db,$registry,$channel,$row);
+                          $target = maxEditRead($row['target_mid'], MAIN_MAX);
+                          $snap = $target['snapshot'];
+                          $photoIds = maxEditPhotos($snap);
+                          maxEditNeed(count($photoIds) === $row['target_photo_count'] &&
+                              hash_equals($row['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($snap)) &&
+                              empty($snap['keyboard']) && empty($target['message']['link']), 'target_album_changed');
+                          $proof['target_photo_count'] = count($photoIds);
+                          $proof['target_photo_order_sha256'] = hash('sha256', maxEditJson($photoIds));
+                          $proof['target_caption_sha256'] = hash('sha256', (string)$snap['text']);
+                          $proof['target_markup_sha256'] = hash('sha256', maxEditJson($snap['markup'] ?? []));
 
                           $identity=[];foreach (['hotel_id','source_id','source_mid','native_source_date_ms','source_version','source_content_sha256','source_photo_sha256','source_caption_sha256','target_mid'] as $key) $identity[]=$proof[$key]??null;
                           $proof['original_legacy_identity_sha256']=hash('sha256',maxEditJson($identity));
@@ -222,7 +232,7 @@ jobs:
           assert result['native_run_id'] == os.environ['GITHUB_RUN_ID']
           assert result['application_sha'] == os.environ['APPLICATION_SHA'] and result['repository_sha'] == os.environ['REPOSITORY_SHA']
           scope = [row['hotel_id'] for row in result['rows']]
-          assert scope == [2559], result.get('row_errors',{})
+          assert scope == [119046], result.get('row_errors',{})
           result['original_receipt_sha256'] = hashlib.sha256(raw).hexdigest()
           pathlib.Path('pub/registry.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
           print('MAX_EXACT_REGISTERED_ROUTE_TARGETS='+json.dumps(result,ensure_ascii=False,separators=(',',':')))
@@ -231,7 +241,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: anytour-max-rotana-accepted-app
+          name: anytour-max-sugar-pop-scope
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
