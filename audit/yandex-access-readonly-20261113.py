@@ -199,7 +199,13 @@ def api(token, deadline):
         data=json.loads(raw)
         error=data.get('error')
         if error:
-            raise Stop('DIRECT_API_REJECTED',receipt['http'],error.get('error_code'))
+            rejection=Stop('DIRECT_API_REJECTED',receipt['http'],error.get('error_code'))
+            rejection.info['service']=service
+            for field in ('error_string','error_detail'):
+                value=error.get(field)
+                if isinstance(value,str):
+                    rejection.info[field]=value.replace(token,'[redacted]')[:240]
+            raise rejection
         doc=data.get('result')
         key=SERVICES[service]
         if not isinstance(doc,dict) or not isinstance(doc.get(key),list):
@@ -238,7 +244,7 @@ def collect(get):
     feed_ids=set()
     site_ids=defaultdict(set)
     ad_types=Counter()
-    for ids in batches(current,20):
+    for ids in batches(current,10):
         params={'SelectionCriteria':{'CampaignIds':ids,'States':['ON']},
                 'FieldNames':['Id','CampaignId','AdGroupId','State','Type','Subtype'],**ADS_FIELDS}
         for ad in pages(get,'ads',params,300):
