@@ -20,7 +20,7 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 5322ca401b5d0f86b7def2e7e211e85f8dba85f9006e83ed1efebd4c106e5222
+          READER_SHA256: 33252bcc0fa0c6cd2b33413460114ca628a6b7ec20594065e5bf62122589cb40
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFyeko2dS9SdUZUQzdnaTkyLzZYZQpweHBaVDZsMWJFVFBmVmU1aFNZNVAxMlN1eDBCc1FrcVFNQm01d0owUk5JaHNBRDZidHdUT2huZm9DWW9IbWZqCkhhK04wMUN3SVNzM2VHM2xRV1FsSkU1VDk2bWc0TWgzWXFsU0IxWkQ3dkdSLzJjbUp1c1dOcENGUzE3VDZuYmcKcklzTDVGeE5GZ0lIRkI1eGVrakJSTHdqelVPSDBjbmt4VUxIMUQ0dW1WMzVKejhPYWdERFJHelMvbFJVeWRvdQpnUm42NUQzWlJEZnR0Mmh0bjlrTHNMRkgrcDJWdm53RjErWjZyUGR2cGFhU1lONzZwdllzWERpaVJqZ09xcjlHCk9pVG9kSlRVMHlkTjVaR3Jia0xUR1Myd0ZsUjBEUzhHRGo1WVFIbFVYcHBYZ1phTjRKbGtNUHlpMlZYZDFZa1MKczYwYmtOejNLOHAzUkM5Q1F5aWZEYWtIVzBWc0xoQmFsTDVLaVFZTjBrTy9MaW5vOWp3Slhnb0xNb01EaUJiRApCNGRZWk03UEZJem5qdHVCRGRNODh5ekw2UzB6Y3J0c3FrMURCY2s4TzY3S2NLejlCaWZDazJWc2RmQ1k3M3ZhClBwQ1J2MnNyRHpJT0pwb3M1V3hNa3RRVW5mbmppVTdSSjZHdVpFVGJFZ1hWQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           mkdir -p audit
@@ -98,9 +98,6 @@ jobs:
               return token
           
           
-          from datetime import timedelta
-          from zoneinfo import ZoneInfo
-          
           DIRECT = 'https://api.direct.yandex.com/json/v501/'
           FEED = 4154660
           WORKING_FEED = 3978204
@@ -108,10 +105,11 @@ jobs:
           FILE_NAME = 'anytour-max2-search3-retargeting-branded-20261129.xml'
           CAMPAIGN = '[Черновик] Энитур MAX2 — товарный ретаргетинг РСЯ — 4154660'
           GROUP = 'MAX2 — все отели фида 4154660'
+          RESUME_CAMPAIGN = 716854059
+          RESUME_GROUP = 5833892981
           REGION = 225
-          DRAFT_BUDGET = 300_000_000
           FALLBACK_TEXT = 'Туры в выбранный отель. Сравните даты и цены у Энитура.'
-          PERMITTED_WRITES = frozenset({'campaigns', 'adgroups', 'ads'})
+          PERMITTED_WRITES = frozenset({'ads'})
           READ_ONLY_SERVICE = frozenset({'feeds', 'campaigns', 'adgroups', 'ads', 'dictionaries'})
           FEED_FIELDS = ['Id', 'Name', 'BusinessType', 'SourceType', 'UpdatedAt',
                          'CampaignIds', 'NumberOfItems', 'Status', 'TitleAndTextSources']
@@ -129,6 +127,8 @@ jobs:
               allowed_regions = service == 'dictionaries' and method == 'getGeoRegions'
               allowed_add = method == 'add' and service in PERMITTED_WRITES
               need(allowed_read or allowed_regions or allowed_add, 'METHOD_SCOPE_REJECTED')
+              if method == 'add':
+                  need(params['Ads'][0]['AdGroupId'] == RESUME_GROUP, 'WRITE_TARGET_REJECTED')
               req = urllib.request.Request(
                   DIRECT + service,
                   headers={'Authorization': 'Bearer ' + token, 'Client-Login': CLIENT_LOGIN,
@@ -234,8 +234,9 @@ jobs:
                             'FieldNames':['Id','CampaignId','AdGroupId','Type','Status','State'],
                             'ShoppingAdFieldNames':['FeedId','GenerationScopes','FeedFilterConditions',
                                                     'FeedProcessingStatus','TitleSources','TextSources','DefaultTexts']})
-              rows = result['Ads']
-              need(not result.get('LimitedBy') and len(rows) <= 1, 'UNEXPECTED_EXTRA_ADS')
+              need(set(result) <= {'Ads', 'LimitedBy'}, 'AD_LIST_UNEXPECTED_FIELDS')
+              rows = result.get('Ads', [])
+              need(isinstance(rows, list) and not result.get('LimitedBy') and len(rows) <= 1, 'UNEXPECTED_EXTRA_ADS')
               return rows
           
           def require_ad(row, campaign, group):
@@ -245,21 +246,6 @@ jobs:
               item = row['ShoppingAd']
               need(item['FeedId'] == FEED and item['GenerationScopes'] == ['OFFER']
                    and not (item.get('FeedFilterConditions') or {}).get('Items'), 'SHOPPING_FEED_SCOPE_MISMATCH')
-          
-          def new_campaign(token):
-              start = (datetime.now(ZoneInfo('Europe/Moscow')).date() + timedelta(days=1)).isoformat()
-              return add_once(token, 'campaigns', 'Campaigns', {
-                  'Name': CAMPAIGN, 'StartDate': start, 'TimeZone':'Europe/Moscow',
-                  'UnifiedCampaign':{
-                      'CounterIds':{'Items':[COUNTER]},
-                      'BiddingStrategy':{
-                          'Search':{'BiddingStrategyType':'SERVING_OFF'},
-                          'Network':{'BiddingStrategyType':'WB_MAXIMUM_CLICKS',
-                                     'WbMaximumClicks':{'WeeklySpendLimit':DRAFT_BUDGET},
-                                     'PlacementTypes':{'Network':'YES','Maps':'NO'}}
-                      }
-                  }
-              })
           
           def new_ad(token, group, target_feed):
               item = {'FeedId':FEED, 'GenerationScopes':['OFFER'], 'DefaultTexts':[FALLBACK_TEXT]}
@@ -286,17 +272,12 @@ jobs:
               need(not bindings or (identity is not None and bindings == [identity]), 'FEED_ALREADY_BOUND_ELSEWHERE')
           
               RESULT['phase'] = 'DRAFT_CAMPAIGN'
-              if identity is None:
-                  identity = new_campaign(token)
+              need(identity == RESUME_CAMPAIGN, 'CREATED_CAMPAIGN_NOT_FOUND')
               campaign_state(token, identity)
           
               RESULT['phase'] = 'DRAFT_GROUP'
               rows = groups(token, identity)
-              if not rows:
-                  group = add_once(token, 'adgroups', 'AdGroups', {'CampaignId':identity,'Name':GROUP,
-                                'RegionIds':[REGION], 'UnifiedAdGroup':{'OfferRetargeting':'YES'}})
-                  rows = groups(token, identity)
-                  need(len(rows) == 1 and rows[0]['Id'] == group, 'DRAFT_GROUP_ADD_NOT_READABLE')
+              need(len(rows) == 1 and rows[0]['Id'] == RESUME_GROUP, 'CREATED_GROUP_NOT_FOUND')
               group = require_group(rows[0], identity)
           
               RESULT['phase'] = 'DRAFT_SHOPPING_AD'
@@ -460,5 +441,6 @@ jobs:
           path: encrypted-max2-offer/*.enc.json
           retention-days: 3
           if-no-files-found: error
+
 
 
