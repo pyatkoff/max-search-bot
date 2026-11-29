@@ -29,4 +29,41 @@ foreach (['CURLOPT_SSL_VERIFYPEER => true', 'CURLOPT_SSL_VERIFYHOST => 2', 'MAX_
     maxTlsTransportAssert(str_contains($config, $needle), 'central MAX TLS config is missing: ' . $needle);
 }
 
+require_once $root . '/services/MaxTransport.php';
+
+$collectRetryAfter = new ReflectionMethod(MaxTransport::class, 'retryAfterHeaderCollector');
+$collect = static function (array $lines) use ($collectRetryAfter): array {
+    $deadline = $status = null;
+    $header = $collectRetryAfter->invokeArgs(null, [&$deadline, &$status]);
+    foreach ($lines as $line) {
+        maxTlsTransportAssert($header(null, $line) === strlen($line), 'header observer must consume the complete line');
+    }
+    return [$status, $deadline];
+};
+$now = time();
+$future = $now + 120;
+$httpDate = gmdate('D, d M Y H:i:s \G\M\T', $future);
+[$status, $deadline] = $collect(["HTTP/1.1 100 Continue\r\n", "\r\n", "HTTP/2 429\r\n", "rEtRy-AfTeR:\t30 \r\n", "\r\n"]);
+maxTlsTransportAssert($status === 429 && is_int($deadline) && $deadline >= $now + 30 && $deadline <= time() + 30,
+    '429 captures numeric Retry-After as an absolute deadline');
+
+maxTlsTransportAssert($collect(["HTTP/1.1 503 Unavailable\r\n", "Retry-After: {$httpDate}\r\n", "\r\n"]) === [503, $future],
+    '503 captures a valid GMT HTTP date');
+maxTlsTransportAssert($collect(["HTTP/1.1 429 Too Many Requests\r\n", "Retry-After: 30\r\n", "\r\n", "HTTP/2 200\r\n", "\r\n"]) === [200, null],
+    'a new response section clears earlier Retry-After');
+
+foreach ([
+    ["Retry-After: unavailable\r\n"],
+    ["Retry-After: Mon, 01 Jan 2024 00:00:00 GMT\0\r\n"],
+    ["Retry-After: 2147483648\r\n"],
+    ["Retry-After: 30\r\n", "retry-after: 60\r\n"],
+    ["Retry-After: 30\r\n", "\tunexpected continuation\r\n"],
+    ["Retry-After: " . str_repeat('0', 128) . "\r\n"],
+    ["\r\n", "Retry-After: 30\r\n"],
+] as $headers) {
+    maxTlsTransportAssert($collect(array_merge(["HTTP/2 429\r\n"], $headers)) === [429, null],
+        'missing, malformed, oversized, duplicate or trailer Retry-After stays unknown');
+}
+maxTlsTransportAssert(MaxTransport::lastRetryAfterAt() === null, 'header validation does not change the last request state');
+
 echo "MAX transport TLS verification contract OK\n";
