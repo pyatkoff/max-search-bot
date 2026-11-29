@@ -10,6 +10,7 @@ on:
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-single-video-13.json
+      - tools/direct_demand/operations/max-existing-photo/max-route-readback-next-video.json
 permissions:
   contents: read
   actions: read
@@ -32,6 +33,7 @@ env:
   MAX_SUGAR_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
   MAX_NAITHONBURI_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json
   MAX_SINGLE_VIDEO_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-single-video-13.json
+  MAX_NEXT_VIDEO_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-next-video.json
   MAX_PUBLISHER_REVIEW: '1793'
 jobs:
   validate_source:
@@ -49,7 +51,10 @@ jobs:
           bash -n tools/direct_demand/operations/max-existing-photo/run_remote_batch.sh
 
       - name: Compile the exact single-video scope offline from original receipts
-        if: github.event.pull_request.head.ref == 'ops/1566-approve-existing-max-single-video-13' && github.repository == 'pyatkoff/max-search-bot'
+        if: >-
+          github.repository == 'pyatkoff/max-search-bot' &&
+          (github.event.pull_request.head.ref == 'ops/1566-approve-existing-max-single-video-13' ||
+           github.event.pull_request.head.ref == 'ops/1566-approve-next-max-videos')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -58,26 +63,33 @@ jobs:
           umask 077
           tool=tools/direct_demand/operations/max-existing-photo
           scope="$tool/scope-single-video-13-20261129.json"
+          scope_hash="1c6ca24d7fdf27597717270060e14325182286a61e52238a1667df93db143387"
+          if [[ "$GITHUB_HEAD_REF" == "ops/1566-approve-next-max-videos" ]]; then
+            scope="$tool/scope-next-video-20261129.json"
+            scope_hash="55e21f4ea923b666b8445d9bddf266ca6ba2153bab1a7230d3ece67f66c26480"
+          fi
           stage=pub/single-video-check
           mkdir -p "$stage"
           install -m600 "$tool"/{editor.php,batch_input.php,batch_entry.php,observe_pair.php} "$stage/"
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15283356330/zip" > "$stage/archive.zip"
           native="$(jq -er .native_source.artifact_id "$scope")"
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$native/zip" > "$stage/native.zip"
-          python3 "$tool/stage_approved_scope.py" "$scope" 1c6ca24d7fdf27597717270060e14325182286a61e52238a1667df93db143387 "$stage/archive.zip" "$stage/native.zip" "$stage"
+          python3 "$tool/stage_approved_scope.py" "$scope" "$scope_hash" "$stage/archive.zip" "$stage/native.zip" "$stage"
           php -l "$stage/batch_input.php"
           hash="$(sha256sum "$stage/native-source.json" | cut -d' ' -f1)"
           repo="$(jq -er .native_source.repository_sha "$scope")"
           app="$(jq -er .native_source.application_sha "$scope")"
-          php "$stage/editor.php" --batch-plan "$stage/native-targets.json" "$stage/native-source.json" "$hash" "$repo" "$app" > "$stage/plan.json"
+          php "$stage/editor.php" --batch-plan "$stage/native-targets.json" "$stage/native-source.json" "$hash" "$repo" "$app" > "$stage/plan.json" || { cat "$stage/plan.json"; exit 1; }
           python3 - "$stage" <<'PY'
           import json, pathlib, sys
           stage=pathlib.Path(sys.argv[1])
           native=json.loads((stage/"native-source.json").read_bytes())
           actual=json.loads((stage/"plan.json").read_bytes())
           allowed=[row["hotel_id"] for row in native["rows"] if row["state"] == "native_preflight_passed"]
-          assert actual["provider_writes"] == 0 and actual["ready"] == allowed
-          assert len(actual["ready"]) + len(actual["held"]) == len(native["rows"])
+          scope=json.loads((stage/"scope.json").read_bytes())
+          selected=[row["hotel_id"] for row in scope["rows"]]
+          assert actual["provider_writes"] == 0 and actual["ready"] == [hotel for hotel in allowed if hotel in selected]
+          assert len(actual["ready"]) + len(actual["held"]) == len(selected)
           PY
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -283,6 +295,11 @@ jobs:
             export MAX_SINGLE_VIDEO_SCOPE=1
             MAX_PUBLISHER_REVIEW="$(jq -er .publisher_pr "workflow-source/$activation_path")"
           fi
+          if [[ "$activation_path" == "$MAX_NEXT_VIDEO_ACTIVATION_PATH" ]]; then
+            export MAX_SINGLE_VIDEO_SCOPE=1
+            export MAX_NEXT_VIDEO_SCOPE=1
+            MAX_PUBLISHER_REVIEW="$(jq -er .publisher_pr "workflow-source/$activation_path")"
+          fi
           [[ "$MAX_PUBLISHER_REVIEW" =~ ^[1-9][0-9]*$ ]]
           reviewed="$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$MAX_PUBLISHER_REVIEW" --jq 'select(.merged == true and .base.ref == "audit/1566-main-hotel-registry-20261119") | .merge_commit_sha')"
           [[ "$reviewed" =~ ^[a-f0-9]{40}$ ]]
@@ -318,6 +335,12 @@ jobs:
               export MAX_PREPARED_ARTIFACT_ID=''
               MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-single-video-13-20261129.json
               MAX_PACKET_SHA=1c6ca24d7fdf27597717270060e14325182286a61e52238a1667df93db143387
+              ;;
+            "$MAX_NEXT_VIDEO_ACTIVATION_PATH")
+              export MAX_ARCHIVE_ID=15283356330
+              export MAX_PREPARED_ARTIFACT_ID=''
+              MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-next-video-20261129.json
+              MAX_PACKET_SHA=55e21f4ea923b666b8445d9bddf266ca6ba2153bab1a7230d3ece67f66c26480
               ;;
             *) exit 2 ;;
           esac
@@ -447,7 +470,9 @@ jobs:
               const sugar=scope.rows.length===1&&scope.rows[0].hotel_id===119046
               const naithonburi=scope.rows.length===1&&scope.rows[0].hotel_id===713
               const singleVideo=process.env.MAX_SINGLE_VIDEO_SCOPE==='1'
-              const nativeReader=singleVideo
+              const nativeReader=process.env.MAX_NEXT_VIDEO_SCOPE==='1'
+                ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-next-10-preflight',branch:'ops/1566-max-archive-inventory-20261123'}
+                : singleVideo
                 ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-single-video-native-preflight',branch:'ops/1566-max-archive-inventory-20261123'}
                 : naithonburi
                 ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-naithonburi-editor-input',branch:'ops/1566-max-archive-inventory-20261123'}

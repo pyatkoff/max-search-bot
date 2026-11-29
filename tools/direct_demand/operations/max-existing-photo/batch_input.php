@@ -19,8 +19,9 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         && $archive['native_run_id'] === $scope['archive_run_id'] && $archive['production_writes'] === 0 && $archive['provider_writes'] === 0, 'invalid_archive');
     $sourceOperation = $scope['native_source']['operation'] ?? 'max_seven_source_rights';
     maxEditNeed(in_array($sourceOperation, ['max_seven_source_rights', 'max_five_ranked_read_only', 'max_next_twelve_read_only', 'max_next_nine_read_only', 'max_three_matched_candidates_read_only', 'max_commercial_album_sources_read_only',
-        'max_commercial_media_sources_read_only', 'max_single_video_native_preflight_read_only'], true), 'invalid_native_operation');
-    $singleVideo = $sourceOperation === 'max_single_video_native_preflight_read_only';
+        'max_commercial_media_sources_read_only', 'max_single_video_native_preflight_read_only', 'max_next_video_targets_read_only'], true), 'invalid_native_operation');
+    $nextVideo = $sourceOperation === 'max_next_video_targets_read_only';
+    $singleVideo = $nextVideo || $sourceOperation === 'max_single_video_native_preflight_read_only';
     maxEditNeed(($source['ok'] ?? false) === true && $source['operation'] === $sourceOperation
         && $source['application_sha'] === $release && $source['repository_sha'] === $sourceRef && $source['archive_run'] === (int)$scope['archive_run_id']
         && $source['provider_writes'] === 0 && $source['db_writes'] === 0 && $source['bot_starts'] === 0, 'invalid_native_evidence');
@@ -41,14 +42,20 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         maxEditNeed(count(array_unique(array_column($rows, $field))) === count($rows), 'duplicate_or_missing_scope_key');
     }
     if ($singleVideo) {
+        $nativeIds = $nextVideo ? [1074,352,9374,82716,81173,386,61760,23283,32577,129406] : array_column($rows, 'hotel_id');
         maxEditNeed(($source['installed_reviewed_media_fence'] ?? null) === true
             && ($source['ad_clicks'] ?? null) === 0
-            && array_column($source['rows'], 'hotel_id') === array_column($rows, 'hotel_id'), 'invalid_single_video_native_scope');
+            && array_column($source['rows'], 'hotel_id') === $nativeIds, 'invalid_single_video_native_scope');
     }
     $targets = array_column($archive['rows'], null, 'mid');
     $native = array_column($source['rows'], null, 'hotel_id');
-    maxEditNeed(count($targets) === count($archive['rows']) && count($native) === count($source['rows'])
-        && array_diff(array_keys($native), array_column($rows, 'hotel_id')) === [], 'conflicting_evidence');
+    maxEditNeed(count($targets) === count($archive['rows']) && count($native) === count($source['rows']),
+        'conflicting_evidence');
+    if ($nextVideo) {
+        $native = array_intersect_key($native, array_flip(array_column($rows, 'hotel_id')));
+        maxEditNeed(count($native) === count($rows), 'missing_admitted_native_evidence');
+    }
+    maxEditNeed(array_diff(array_keys($native), array_column($rows, 'hotel_id')) === [], 'conflicting_evidence');
     $out = ['ready'=>[], 'held'=>[], 'provider_writes'=>0];
     foreach ($rows as $row) {
         $id = $row['hotel_id'];
