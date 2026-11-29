@@ -1232,6 +1232,7 @@ postCheck('a second editor cannot reuse the exact MAX target identity',
         'max_hotel_media_identity_exists'));
 $mediaObserved = $mediaSnapshot;
 $mediaObserved['metadata']['source_event_id'] = 'max-media-late-before-write';
+$mediaObserved['content_hash'] = $mediaFingerprint;
 $mediaObservedResult = $registry->registerPublication('anytour','max','id9704048781_1_bot','-68765999669267',
     $mediaRow['target_mid'],$mediaObserved);
 postCheck('late matching native observation preserves the held reservation and cannot enqueue work',
@@ -1262,6 +1263,7 @@ postCheck('matching native MAX readback completes once without opening a queue w
     && !in_array($mediaReservation['publication_id'],array_column($registry->pendingPublications('anytour','max','id9704048781_1_bot'),'publication_id'),true));
 $mediaLateFinal = ChannelPostIncomingAdapter::maxSnapshot($mediaFinal);
 $mediaLateFinal['metadata']['source_event_id']='max-media-late-after-write';
+$mediaLateFinal['content_hash']=$mediaFingerprint;
 $mediaLate = $registry->registerPublication('anytour','max','id9704048781_1_bot','-68765999669267',
     $mediaRow['target_mid'],$mediaLateFinal);
 postCheck('late final observation resolves to the accepted version without replay',
