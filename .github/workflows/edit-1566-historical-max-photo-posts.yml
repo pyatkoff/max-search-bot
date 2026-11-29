@@ -810,7 +810,8 @@ jobs:
                   declared=norm(p.meta.get('og:description',''))
                   exact=norm(row['caption']) if row['caption'] is not None else None
                   caption_matches=(exact in visible or exact in declared) if exact is not None else None
-                  out={'hotel_id':row['id'],'url':url,'http':status,'named':row['title'] in visible or row['title'] in declared,
+                  title = row['title'].casefold()
+                  out={'hotel_id':row['id'],'url':url,'http':status,'named':title in visible.casefold() or title in declared.casefold(),
                        'caption_matches':caption_matches,'photo_preview':bool(p.meta.get('og:image')),
                        'public_button_label_visible':'Рассчитать на мои даты' in visible,
                        'page_sha256':hashlib.sha256(raw).hexdigest(),
