@@ -51,7 +51,12 @@ manifestCheck('PR workflow executes the canonical runner for its required groups
     && str_contains($workflow, 'php tests/run_required_group.php architecture ci-architecture-core')
     && str_contains($workflow, 'php tests/run_required_group.php architecture "ci-$REQUIRED_CHECK_GROUP"')
     && str_contains($workflow, '"$BACKEND_PROFILE" == telegram-public-observer'));
-manifestCheck('PR workflow preserves all final regression gates including native MySQL', strpos($workflow, 'regression:') !== false && strpos($workflow, 'name: regression') !== false && strpos($workflow, 'needs: [change-scope, inventory, php-syntax, required, prepared-mysql, appleservice39-mysql, hotel-catalogue, oauth]') !== false && strpos($workflow, 'test "$PREPARED_MYSQL_RESULT" = success') !== false && strpos($workflow, 'test "$APPLESERVICE39_MYSQL_RESULT" = success') !== false && strpos($workflow, 'test "$HOTEL_RESULT" = success') !== false && strpos($workflow, 'php tests/mysql/appleservice39-publisher.php') !== false);
+manifestCheck('PR workflow preserves all final regression gates including native MySQL', strpos($workflow, 'regression:') !== false && strpos($workflow, 'name: regression') !== false && strpos($workflow, 'needs: [change-scope, inventory, php-syntax, required, prepared-mysql, appleservice39-mysql, hotel-catalogue, oauth, price-preflight]') !== false && strpos($workflow, 'test "$PREPARED_MYSQL_RESULT" = success') !== false && strpos($workflow, 'test "$APPLESERVICE39_MYSQL_RESULT" = success') !== false && strpos($workflow, 'test "$HOTEL_RESULT" = success') !== false && strpos($workflow, 'php tests/mysql/appleservice39-publisher.php') !== false);
+manifestCheck('PRICE preflight is pinned outside MAX and required for PRs without changing manual validation',
+    str_contains($workflow, 'uses: pyatkoff/poisk-turov-test/.github/workflows/price-publishing-preflight.yml@184eb5a0a1d44e3deb5f0d6c2e04a5c4cffda867')
+    && str_contains($workflow, 'PRICE_PREFLIGHT_RESULT: ${{ needs.price-preflight.result }}')
+    && str_contains($workflow, 'pull_request) test "$PRICE_PREFLIGHT_RESULT" = success ;;')
+    && str_contains($workflow, 'workflow_dispatch) test "$PRICE_PREFLIGHT_RESULT" = skipped ;;'));
 manifestCheck('PR workflow persists required-check timing artifacts', strpos($workflow, 'REQUIRED_CHECK_REPORT:') !== false && strpos($workflow, 'actions/upload-artifact@v4') !== false && strpos($workflow, 'required-check-report-') !== false);
 
 // Read the actual deployment graph and execute its aggregate. A missing lane
