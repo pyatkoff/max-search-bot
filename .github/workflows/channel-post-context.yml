@@ -25,6 +25,7 @@ on:
       - 'tests/mysql/price-publishing-dependency-trace.php'
       - 'tests/mysql/price-publishing-capsule*'
       - 'tests/mysql/build-price-publishing-capsule.py'
+      - 'tests/mysql/prepare-price-shared-root-fixture.py'
       - '.github/workflows/channel-post-context.yml'
       - '.github/workflows/ci-change-scope.yml'
       - 'tools/ci_change_scope.js'
@@ -159,10 +160,17 @@ jobs:
           for file in monitor-price-contract.php monitor-price-hook-contract.php monitor-price-editor-write-v1.php; do
             cp "$ops/$file" "$fixture/"
           done
-          git show "$test_ref:tests/price-core/test-price-editor-native-loop.php" > "$capsule/tests/mysql/price-editor-native-loop.php"
+          git show "$test_ref:tests/price-core/test-price-editor-native-loop.php" > "$RUNNER_TEMP/price-editor-native-original.php"
+          python3 tests/mysql/prepare-price-shared-root-fixture.py "$RUNNER_TEMP/price-editor-native-original.php" "$capsule/tests/mysql/price-editor-native-loop.php"
+          shared="$RUNNER_TEMP/price-editor-shared-data"
+          mkdir -m 700 "$shared"
           opts=(-d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client)
           php -l "$capsule/tests/mysql/price-editor-native-loop.php"
-          php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-editor-native-loop.php" "$fixture/original-editor.php" "$fixture" "$capsule"
+          (cd "$capsule" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/price-capsule-before.sha"
+          (cd "$shared" && php "${opts[@]}" -d "open_basedir=$capsule:$shared" "$capsule/tests/mysql/price-editor-native-loop.php" "$fixture/original-editor.php" "$fixture" "$capsule" "$shared")
+          (cd "$capsule" && sha256sum --check --strict "$RUNNER_TEMP/price-capsule-before.sha")
+          test "$(find "$shared" -type f -name 'receipt-*.jsonl' | wc -l)" -eq 14
+          echo PRICE_EDITOR_CODE_AND_SHARED_DATA_SEPARATED_OK
 
   mixed-price-mysql:
     name: PRICE mixed runtime (${{ matrix.pair }})
