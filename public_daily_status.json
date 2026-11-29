@@ -1,40 +1,40 @@
 {
     "ok": true,
-    "generated_at": "2026-11-29T12:18:58+00:00",
+    "generated_at": "2026-11-29T12:43:03+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 38,
-        "raw_sessions": 38,
+        "sessions": 39,
+        "raw_sessions": 39,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 38,
+            "resolved": 39,
             "unresolved": 0
         },
-        "started": 34,
+        "started": 35,
         "needs_collected": 4,
         "tours_opened": 4,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 25,
-        "manager_replied": 14,
-        "customer_replied_after_manager": 5,
+        "manager_requested": 26,
+        "manager_replied": 15,
+        "customer_replied_after_manager": 6,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 14,
+            "answered_after_90s": 15,
             "still_unanswered": 1,
-            "measured_responses": 14,
-            "avg_seconds": 43623,
+            "measured_responses": 15,
+            "avg_seconds": 40859,
             "max_seconds": 70415
         },
         "drop_points": {
             "manager_requested": 11,
             "collecting_needs": 9,
             "manager_replied": 9,
-            "customer_replied_after_manager": 5,
+            "customer_replied_after_manager": 6,
             "started_only": 4
         },
         "flags": {
@@ -50,11 +50,11 @@
             "post_tour_manager_cta_shown": 0,
             "manager_requested": 17,
             "manager_replied": 12,
-            "customer_replied_after_manager": 3
+            "customer_replied_after_manager": 4
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-11-29T12:18:58Z",
+        "sampled_at": "2026-11-29T12:43:03Z",
         "available": true,
         "error": null,
         "mode": "send",
