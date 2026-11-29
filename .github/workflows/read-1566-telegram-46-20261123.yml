@@ -19,7 +19,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '5b9e308cdca4840eb03c598da283ef34b93311cd' && github.run_attempt == 1
+      github.event.before == '2b412c123314d27e2d4c1c3c4cdb29243e94dc0c' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -45,7 +45,7 @@ jobs:
 
           workflow = '.github/workflows/read-1566-telegram-46-20261123.yml'
           reader = 'tools/direct_demand/operations/read-1566-telegram-46-20261123.php'
-          parent = '5b9e308cdca4840eb03c598da283ef34b93311cd'
+          parent = '2b412c123314d27e2d4c1c3c4cdb29243e94dc0c'
           reader_blob = '6e7846b14d7818eaab1383eb45723f33286055ad'
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           head = os.environ['GITHUB_SHA']
@@ -413,6 +413,13 @@ jobs:
            $chat=$r['data']['result']??[];
            $sourceBinding=($r['http']??0)===200&&empty($r['transport_error'])&&($r['data']['ok']??null)===true&&($chat['type']??null)==='channel'&&(string)($chat['id']??'')==='-1002262666616'&&strtolower((string)($chat['username']??''))==='any_toour';
            $out['native_public_channel_binding']=['anytour'=>$username,'any_toour'=>$sourceBinding];
+           $out['source_channel_binding_diagnostics']=[
+               'http_status'=>(int)($r['http']??0), 'transport_ok'=>empty($r['transport_error']),
+               'provider_ok'=>($r['data']['ok']??null)===true,
+               'channel_type_matches'=>($chat['type']??null)==='channel',
+               'channel_id_matches'=>(string)($chat['id']??'')==='-1002262666616',
+               'channel_username_matches'=>strtolower((string)($chat['username']??''))==='any_toour',
+           ];
            $out['native_read_request_count']=(int)($out['native_channel_rights']['receipt']['request_count']??0)+(int)$canReadSourceChannel;
            $shared=false;
            if(!$snapshot&&!$legacyTargetOnly){
