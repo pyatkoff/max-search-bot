@@ -55,7 +55,7 @@ final class ChannelPostAutomationService
                     'state'=>(string)$publication['state'], 'publication_id'=>$publicationId, 'version_id'=>$versionId];
             }
             $url = ChannelPostButtonTransport::buttonUrl($publication);
-            $label = (string)$publication['channel']['button_text'];
+            $label = ChannelPostButtonTransport::buttonLabel($publication);
             $original = $event['snapshot'];
             $telegramAlbum = $platform === 'telegram' && str_starts_with($event['external_message_id'], 'group:');
             $observedTarget = $telegramAlbum ? ChannelPostTelegramAlbum::target((array)$publication['snapshot']) : $snapshot;

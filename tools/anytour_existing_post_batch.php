@@ -181,7 +181,7 @@ function editHotelExisting(PDO $pdo, ChannelPostRegistryService $registry, array
     $q->closeCursor();
 
     $button = ChannelPostButtonTransport::buttonUrl($post);
-    $buttonText = (string)$post['channel']['button_text'];
+    $buttonText = ChannelPostButtonTransport::buttonLabel($post);
     $context = ChannelPostEntryService::resolve($platform, $post['start_payload']);
     requirePost($button !== '' && $buttonText !== '' && (int)($context['publication_id'] ?? 0) === $id
         && (string)($context['external_message_id'] ?? '') === $mid, 'button_context_not_exact');

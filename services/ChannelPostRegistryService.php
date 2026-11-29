@@ -23,6 +23,7 @@ final class ChannelPostRegistryService
     private const REVIEWED_MAX_MEDIA = 'authorized_admin_media_button';
     private const REVIEWED_MAX_CHANNEL = '-68765999669267';
     private const REVIEWED_MAX_BOT = 'id9704048781_1_bot';
+    public const REVIEWED_MAX_HOTEL_DATES_CTA = 'Рассчитать на мои даты';
 
     public function __construct(?PDO $pdo = null)
     {
@@ -140,15 +141,18 @@ final class ChannelPostRegistryService
     }
 
     /** The exact editor holds CONTENT/PRICE and this MID's existing MySQL lock. */
-    public function registerReviewedMaxMediaPublication(string $messageId, array $snapshot): ?array
+    public function registerReviewedMaxMediaPublication(string $messageId, array $snapshot, bool $hotelDatesButton = false): ?array
     {
         self::reviewedMaxMediaLockName($messageId);
         $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
         if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
-            || $videos === [] || in_array('', $videos, true)) {
+            || $videos === [] || in_array('', $videos, true)
+            || ($hotelDatesButton && !in_array('image', array_column((array)($snapshot['attachments'] ?? []), 'type'), true))) {
             throw new InvalidArgumentException('reviewed_max_media_hotel_invalid');
         }
         $snapshot['metadata']['observation_kind'] = self::REVIEWED_MAX_MEDIA;
+        unset($snapshot['metadata']['reviewed_max_hotel_dates_button']);
+        if ($hotelDatesButton) $snapshot['metadata']['reviewed_max_hotel_dates_button'] = true;
         return $this->registerObservation('anytour', 'max', self::REVIEWED_MAX_BOT,
             self::REVIEWED_MAX_CHANNEL, $messageId, $snapshot, null, true);
     }
@@ -184,12 +188,31 @@ final class ChannelPostRegistryService
     }
 
 
+    private static function reviewedMaxMediaChannel(array $channel): bool
+    {
+        return ($channel['project_key'] ?? '') === 'anytour' && ($channel['platform'] ?? '') === 'max'
+            && ($channel['bot_key'] ?? '') === self::REVIEWED_MAX_BOT
+            && ($channel['channel_id'] ?? '') === self::REVIEWED_MAX_CHANNEL;
+    }
+
     private static function reviewedMaxMediaPublication(array $publication): bool
     {
-        return ($publication['project_key'] ?? '') === 'anytour' && ($publication['platform'] ?? '') === 'max'
-            && ($publication['bot_key'] ?? '') === self::REVIEWED_MAX_BOT
-            && ($publication['channel_id'] ?? '') === self::REVIEWED_MAX_CHANNEL
+        return self::reviewedMaxMediaChannel($publication)
             && ($publication['snapshot']['metadata']['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA;
+    }
+
+    /** The exact initial editor version owns the CTA even when price or content creates a successor. */
+    private function reviewedMaxMediaButtonText(array $channel, int $publicationId, int $versionNumber, array $snapshot): ?string
+    {
+        if (!self::reviewedMaxMediaChannel($channel)) return null;
+        if ($versionNumber > 1) {
+            $original = $this->fetch('SELECT snapshot_json FROM post_versions WHERE publication_id=? AND version_number=1', [$publicationId]);
+            $snapshot = json_decode((string)($original['snapshot_json'] ?? ''), true) ?: [];
+        }
+        $metadata = $snapshot['metadata'] ?? [];
+        return ($metadata['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA
+            && ($metadata['reviewed_max_hotel_dates_button'] ?? false) === true
+            ? self::REVIEWED_MAX_HOTEL_DATES_CTA : null;
     }
 
     private static function reviewedMaxMediaOrder(array $snapshot): string
@@ -231,8 +254,8 @@ final class ChannelPostRegistryService
             throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
         $button = self::reviewedMaxMediaButtonUrl($publication);
         $stored = (array)$publication['snapshot'];
-        if (!ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button,
-                (string)($publication['channel']['button_text'] ?? ''))
+        $buttonText = (string)($publication['publication_button_text'] ?? $publication['channel']['button_text'] ?? '');
+        if (!ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button, $buttonText)
             || !hash_equals(ChannelPostIncomingAdapter::contentFingerprint($stored),
                 ChannelPostIncomingAdapter::contentFingerprint($snapshot, $button,
                     (string)($publication['channel']['bot_url'] ?? '')))
@@ -244,6 +267,7 @@ final class ChannelPostRegistryService
             'reviewed_content_sha256'=>ChannelPostIncomingAdapter::contentFingerprint($stored),
             'reviewed_media_order_sha256'=>self::reviewedMaxMediaOrder($stored),
             'reviewed_button_url_sha256'=>hash('sha256', $button),
+            'reviewed_button_text_sha256'=>hash('sha256', $buttonText),
             'reviewed_post_url_sha256'=>hash('sha256', (string)$stored['post_url']),
             'reviewed_message_sha256'=>hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $publication['external_message_id']),
         ];
@@ -268,6 +292,9 @@ final class ChannelPostRegistryService
                 'reviewed_post_url_sha256'=>hash('sha256', (string)($stored['post_url'] ?? '')),
                 'reviewed_message_sha256'=>hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $current['external_message_id']),
             ];
+            if (isset($current['publication_button_text'])) {
+                $expected['reviewed_button_text_sha256'] = hash('sha256', $current['publication_button_text']);
+            }
             foreach ($expected as $key => $value)
                 if (!is_string($receipt[$key] ?? null) || !hash_equals($value, $receipt[$key])) return false;
             if ($receipt['reviewed_readback_mode'] === 'existing_media_button') {
@@ -1233,8 +1260,11 @@ final class ChannelPostRegistryService
 
     private function registerObservation(string $projectKey, string $platform, string $botKey, string $channelId, string $messageId, array $snapshot, ?int $providerConfigVersion=null, bool $reviewedMaxMedia=false): ?array
     {
-        if (!$reviewedMaxMedia && ($snapshot['metadata']['observation_kind'] ?? null) === self::REVIEWED_MAX_MEDIA) {
-            throw new InvalidArgumentException('reviewed_max_media_registration_required');
+        if (!$reviewedMaxMedia) {
+            if (($snapshot['metadata']['observation_kind'] ?? null) === self::REVIEWED_MAX_MEDIA) {
+                throw new InvalidArgumentException('reviewed_max_media_registration_required');
+            }
+            unset($snapshot['metadata']['reviewed_max_hotel_dates_button']);
         }
         $messageId = self::identity($messageId, 191);
         $suppliedHash = (string)($snapshot['content_hash'] ?? '');
@@ -1279,9 +1309,12 @@ final class ChannelPostRegistryService
                 // A changed reference must still append a held native snapshot.
                 $manualContextChanged = $reference($priorManual) !== $reference($snapshot);
             }
+            $buttonText = (string)$channel['button_text'];
             $previousHash = $previous ? (string)$previous['content_hash'] : '';
             if ($previous && $platform === 'max') {
                 $priorSnapshot = json_decode((string)$previous['snapshot_json'], true) ?: [];
+                $buttonText = $this->reviewedMaxMediaButtonText($channel, (int)$publication['id'],
+                    (int)$previous['version_number'], $priorSnapshot) ?? $buttonText;
                 $videoIds = ChannelPostIncomingAdapter::maxVideoIds($priorSnapshot);
                 // Compare old snapshots under the current identity contract;
                 // never rewrite their immutable hash or create work for renewal.
@@ -1295,7 +1328,7 @@ final class ChannelPostRegistryService
             }
             if ($providerConfigVersion !== null) {
                 if ($previous && (!hash_equals($previousHash,$hash) || $previous['state'] !== 'sent'
-                    || ChannelPostIncomingAdapter::containsOnlyButton($snapshot,rtrim((string)$channel['bot_url'],'/').'?start='.rawurlencode((string)$publication['start_payload']),(string)$channel['button_text']))) return $this->publication((int)$publication['id']);
+                    || ChannelPostIncomingAdapter::containsOnlyButton($snapshot,rtrim((string)$channel['bot_url'],'/').'?start='.rawurlencode((string)$publication['start_payload']),$buttonText))) return $this->publication((int)$publication['id']);
                 $snapshot['metadata']['source_event_id']='provider-read:'.hash('sha256',$messageId.'|'.$hash.'|'.($previous['id']??'new'));
             }
             $sourceEvent = (string)($snapshot['metadata']['source_event_id'] ?? '');
@@ -1369,7 +1402,7 @@ final class ChannelPostRegistryService
                 && ($snapshot['metadata']['capability'] ?? '') === 'supported'
                 && !ChannelPostIncomingAdapter::containsOnlyButton($snapshot,
                     rtrim((string)$channel['bot_url'], '/') . '?start=' . rawurlencode((string)$publication['start_payload']),
-                    (string)$channel['button_text']);
+                    $buttonText);
             // Album observations also append immutable per-member clocks when the body is unchanged.
             if ($album || $keyboardCorrection || $manualContextChanged || !$previous || !hash_equals($previousHash, $hash)
                 || ($publisherKeyboardHold && $sourceEventKey !== null)) {
@@ -1826,7 +1859,8 @@ final class ChannelPostRegistryService
                 || !hash_equals(ChannelPostIncomingAdapter::contentFingerprint($snapshot), ChannelPostIncomingAdapter::contentFingerprint($observed))
                 || ($snapshot['text'] ?? null) !== ($observed['text'] ?? null)
                 || ($snapshot['post_url'] ?? null) !== ($observed['post_url'] ?? null)
-                || !ChannelPostIncomingAdapter::containsOnlyButton($observed, $url, (string)$channel['button_text'])) throw new RuntimeException('observed_post_does_not_match');
+                || !ChannelPostIncomingAdapter::containsOnlyButton($observed, $url,
+                    (string)($current['publication_button_text'] ?? $channel['button_text']))) throw new RuntimeException('observed_post_does_not_match');
             if (!$apply) return $current;
             foreach ($receipt['http_results'] as &$read) $read['transport_error'] = 0;
             unset($read);
@@ -1999,6 +2033,8 @@ final class ChannelPostRegistryService
         $row['write_attempted'] = $row['write_attempts'] > 0;
         $row['reconcile_only'] = $row['state'] === 'unknown' || $row['write_attempted'];
         $row['channel'] = $channel;
+        $buttonText = $this->reviewedMaxMediaButtonText($channel, $row['publication_id'], $row['version_number'], $row['snapshot']);
+        if ($buttonText !== null) $row['publication_button_text'] = $buttonText;
         if (($row['receipt']['repair_kind'] ?? null) === self::MANUAL_TELEGRAM_REPAIR) {
             $row['manual_button_repair'] = true;
             $row['publisher'] = ['username'=>$row['receipt']['publisher_username'] ?? '',
@@ -2109,7 +2145,7 @@ final class ChannelPostRegistryService
         if (in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption'], true))
             $safe['reviewed_readback_mode'] = $receipt['reviewed_readback_mode'];
         foreach (['plan_digest','public_baseline_sha256','provider_result_sha256','reviewed_content_sha256',
-            'reviewed_media_order_sha256','reviewed_button_url_sha256','reviewed_post_url_sha256','reviewed_message_sha256'] as $key) {
+            'reviewed_media_order_sha256','reviewed_button_url_sha256','reviewed_button_text_sha256','reviewed_post_url_sha256','reviewed_message_sha256'] as $key) {
             if (is_string($receipt[$key] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $receipt[$key])) $safe[$key] = $receipt[$key];
         }
         foreach (['body_unchanged_by_method','public_caption_matched','publication_date_matched','media_type_duration_matched'] as $key) {
