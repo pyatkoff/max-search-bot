@@ -1,0 +1,14 @@
+{
+  "publisher_pr": 1805,
+  "prepare_only": true,
+  "native_source": {
+    "run_id": 46299937993,
+    "job_id": 141462289140,
+    "artifact_id": 15325925985,
+    "workflow_head": "0391bc517cac278d99ac68d9934b54ca1335b439",
+    "repository_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "zip_sha256": "f0e96efca7e7567a19bd8308868a13519e4dac71eadc727217890bc6fe0b2947",
+    "json_sha256": "138a515e7e2fd214bdf7572c3209e4acf40b9a616bf38376f6ef5fda0ad6624f"
+  }
+}
