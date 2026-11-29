@@ -159,7 +159,9 @@ foreach($platforms as $platform=>$cfg){
     traceCheck($current['state']==='sent'&&$current['version_id']!==$sent['version_id']
         &&$current['start_payload']===$sent['start_payload']&&$current['snapshot']['text']==='Fixture new price 90000'
         &&$current['snapshot']['attachments']===$sent['snapshot']['attachments']
-        &&ChannelPostButtonTransport::buttonLabel($current)===$label&&$current['write_attempts']===0&&$writes===1
+        &&($current['publication_button_text']??$current['channel']['button_text'])===$label
+        &&ChannelPostIncomingAdapter::containsOnlyButton($current['snapshot'],ChannelPostButtonTransport::buttonUrl($current),$label)
+        &&$current['write_attempts']===0&&$writes===1
         &&is_array($resolved)&&$resolved['version_id']===$current['version_id']
         &&$registry->versionForPublication($currentId,$sent['version_id'])['snapshot']['text']==='Fixture old price 100000',
         $platform.' PRICE successor preserves MID/photo/CTA/token and resolves exact new version without second button write');
