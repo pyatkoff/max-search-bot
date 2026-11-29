@@ -864,10 +864,11 @@ hook_test_check($legacyPins['services/ChannelPostAutomationService.php']==='f597
     &&$legacyPins['services/ChannelPostRegistryService.php']==='a407757b9ac54a9e286900d34385d519d22b8c84','legacy_manual_pin_scope_changed');
 hook_test_check(count($monitorPins)===23
     &&$monitorPins['integrations/ChannelPostApiTransport.php']==='8c6d048f6167828f17b8b38779050f6b7eb37c78'
-    &&$monitorPins['services/ChannelPostAutomationService.php']==='9914ff7af27ab714204f7478a75a5dd971de152d'
-    &&$monitorPins['services/ChannelPostButtonTransport.php']==='2dffadf8679caf6e9ed364a45ecfc44f7eb67388'
-    &&$monitorPins['services/ChannelPostRegistryService.php']==='27a9dd92c7babf110f109b299ac7643b5e387407'
-    &&$monitorPins['services/ChannelPostReconciliationService.php']==='1fa260e9720a8421227ecbe740bfbe33a42e398d','reviewed_pr1657_monitor_pins_missing');
+    &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
+    &&$monitorPins['services/ChannelPostButtonTransport.php']==='8faa690c9bf1e1985d5b0b25c1116619b4667069'
+    &&$monitorPins['services/ChannelPostRegistryService.php']==='37b401a38bf487d2147d0379a4f6541013972c0d'
+    &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
+    &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_pr1797_monitor_pins_missing');
 $bundlePath=tempnam(sys_get_temp_dir(),'monitor-pin-test-');
 try {
     exec('python3 '.escapeshellarg(__DIR__.'/build-monitor-price-hook.py').' '.escapeshellarg($bundlePath),$bundleOutput,$bundleExit);
