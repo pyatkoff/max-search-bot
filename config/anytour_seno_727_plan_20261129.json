@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "operation": "anytour_hotel_transfer_seno_727_20261129",
+  "execution": "explicit_owner_apply_only",
+  "native_preflight": {
+    "run_id": "46266574355",
+    "run_attempt": 1,
+    "artifact_id": 15312621427,
+    "artifact_zip_sha256": "1076e67c594eb38317a7caf14dbafdf7a729e59f85e9ebd1932da61b7e81fa8a",
+    "registry_sha256": "d3fd20efcc78e0cdc79aafbf7af3c14898b0af1f779769f12cc48796286a1cb0",
+    "checkpoint_sha256": "5d66aab4ab10dded3d06835a7978ea7eed01c3b05c2eb155bee4d10d0d85eade",
+    "repository_sha": "4434e628bb3c5d636f7440beb1a16cdcb90a5f48",
+    "application_sha": "4434e628bb3c5d636f7440beb1a16cdcb90a5f48"
+  },
+  "monitor_source_url": null,
+  "price_policy": "omit_previous_price_keep_hotel_calculation_button",
+  "rows": [
+    {
+      "hotel_id": 21695,
+      "source_message_id": "166",
+      "source_publication_id": 420,
+      "source_version_id": 16434,
+      "source_content_hash": "78eb357a3453dc0da747f76aecdc19d0732e696507bab685118fda31574fe503",
+      "source_caption_sha256": "f1a085702ca8e23e63fb95b896d1d78926e2ccacf001d720987dce73e6e24b59",
+      "source_file_id_sha256": "701c0388f1771eb8fc8fd090b16129f4cfeddc8b79c8a807aa7a43f8ec19e58d",
+      "source_file_unique_id_sha256": "b90d764ff866d16afa1e8a244ce5029d3d09e3799d4677bba2cec432ac50015c",
+      "target_message_id": "727",
+      "target_published_unixtime": 1720185370,
+      "target_caption_sha256": "5a99ad6328ce1ae4efb41424ea52ba19ab27e60f55d8c6312dbb6f4925bece4f",
+      "target_photo_marker_sha256": "6ac64836eb3947b45934a5efa8417ed9409257dbe434a9c825ccce5a617151ca",
+      "target_config_version": 2,
+      "next_caption": "TUI BLUE Seno 16+ — отдых в бухте Сарыгерме\n\nОтель на склоне над бухтой подойдёт для спокойного отдыха вдвоём. У отеля есть зона на песчаном пляже, до неё ходит шаттл. На территории пять бассейнов, включая панорамный, и спа-центр.\n\nНажмите «Рассчитать на мои даты» — подберём тур на ваши даты.",
+      "next_caption_sha256": "1d9daa15fc62aa12b192b7dd0c6caf32f89149589659705b154187588321ca05",
+      "button_text": "✈️ Рассчитать на мои даты",
+      "bot_url": "https://t.me/anyru_bot",
+      "price_template": "",
+      "price_record_id": null,
+      "source_photo_marker_sha256": "8608ed7b0197d9d230a9e5fe0f000bc8bdf6edb8fef7883e5b110b5f6e1da054"
+    }
+  ]
+}

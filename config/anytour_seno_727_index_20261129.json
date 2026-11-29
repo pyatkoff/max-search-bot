@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "native_preflight": {
+    "run_id": "46266574355",
+    "run_attempt": 1,
+    "artifact_id": 15312621427,
+    "artifact_zip_sha256": "1076e67c594eb38317a7caf14dbafdf7a729e59f85e9ebd1932da61b7e81fa8a",
+    "registry_sha256": "d3fd20efcc78e0cdc79aafbf7af3c14898b0af1f779769f12cc48796286a1cb0",
+    "checkpoint_sha256": "5d66aab4ab10dded3d06835a7978ea7eed01c3b05c2eb155bee4d10d0d85eade",
+    "repository_sha": "4434e628bb3c5d636f7440beb1a16cdcb90a5f48",
+    "application_sha": "4434e628bb3c5d636f7440beb1a16cdcb90a5f48"
+  },
+  "native_source": {
+    "head_sha": "2cccf3030a8aafc60f283c2cf0580d72a7a0c996",
+    "job_id": 141357765518,
+    "step": "Read admitted Telegram pairs without provider writes",
+    "artifact_name": "issue-1566-telegram-ranked-preflight"
+  },
+  "native_zip_bytes": 5581,
+  "plans": [
+    {
+      "path": "config/anytour_seno_727_plan_20261129.json",
+      "sha256": "b312fa4f6ab05fec3517195cf3cb791d7967e17b7e438bef50265432c2f54648",
+      "bytes": 2543,
+      "git_blob": "d3f01f69e08d19e488c733bfa86d6289fe7f24bc"
+    }
+  ]
+}
