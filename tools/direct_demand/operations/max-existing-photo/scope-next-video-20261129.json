@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "archive_run_id": "46195119335",
+  "archive_sha256": "b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d",
+  "archive_registry_sha256": "403d5a293079cf8b5949fdb514db5bfadf04a372576d9bb20eaebd9a4bcbaed0",
+  "rows": [
+    {
+      "hotel_id": 82716,
+      "source_id": 971,
+      "source_url": "https://max.ru/channel_anytour/AaG3lmXKcZQ",
+      "target_mid": "mid.ffffc1752b045fed019ef8b30b7b1628",
+      "target_url": "https://max.ru/anytour/AZ74swt7Fig",
+      "target_ms": 1782288943995,
+      "target_fingerprint": "cf80f8ce6f899adbc2bf6ccba5dbaf685f022895c5a796ec81dafd7fee9b3844",
+      "target_media": [
+        "video"
+      ],
+      "name": "NH Collection Dubai The Palm",
+      "mode": "same_hotel_media_button",
+      "source_mid": "mid.ffffb6caf0606fed01a1b79665ca7194",
+      "source_version": 17001,
+      "original_legacy_identity_sha256": "56c7043170ac022d7841fd5d269f0d370ed9f6bc6b69f4c759eccf962951fd67",
+      "target_native_markup_sha256": "0d305642867e8642c96abb53978a509372616a9c0b68932263ead97a1ec59f5c",
+      "target_markup_sha256": "c3616bdbdc37fe2e75e5aeb01fc896d95cb2c28d1b8909fc47508209524efd85",
+      "target_caption_sha256": "66049fc3b2ae160bc9ae2f8bde71997d799dc0e3d3db4fad98022907171a8839",
+      "target_media_order_sha256": "703090b2a79a52807aa81ed9ef995dbd68b51c54c1631db0aea89db0aaa57fe7",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 81173,
+      "source_id": 147,
+      "source_url": "https://max.ru/channel_anytour/AaGb6NgvJvM",
+      "target_mid": "mid.ffffc1752b045fed019e40a7c736677e",
+      "target_url": "https://max.ru/anytour/AZ5Ap8c2Z34",
+      "target_ms": 1779201197878,
+      "target_fingerprint": "32b3512bed09ae08458c01f23ba79efcda0b7f06160343e7a8bbb77e133a1f61",
+      "target_media": [
+        "video"
+      ],
+      "name": "White Hills Resort",
+      "mode": "same_hotel_media_button",
+      "source_mid": "mid.ffffb6caf0606fed01a19be8d82f26f3",
+      "source_version": 17528,
+      "original_legacy_identity_sha256": "baffd032e3b8899decf4158d401af7491799773e0f7d9321d7da8403c09028df",
+      "target_native_markup_sha256": "6215b76087fa88c4a4999f359ae5464494c4932b162575abac42b5fbd0de9c56",
+      "target_markup_sha256": "41fc90dd402ab7854ca8f89c6b77830310974ab01bcc88258d62dba7ad09b724",
+      "target_caption_sha256": "70d08ea27c9d8118fbc8ffdd6ef2adf331a92922f414418957d803af1f87aee3",
+      "target_media_order_sha256": "ac0c7e7810b5323974fe1561430977d04be8702598cc3e6ef2cac1ca46f7db24",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 386,
+      "source_id": 529,
+      "source_url": "https://max.ru/channel_anytour/AaG1_6LVUx8",
+      "target_mid": "mid.ffffc1752b045fed019fa27dca7703a5",
+      "target_url": "https://max.ru/anytour/AZ-ifcp3A6U",
+      "target_ms": 1785137580663,
+      "target_fingerprint": "a18c21b753d8cb7e88deea5a80ddd5a124735179105f57c0f369e345169a93cb",
+      "target_media": [
+        "video"
+      ],
+      "name": "Monte Carlo Sharm",
+      "mode": "same_hotel_media_button",
+      "source_mid": "mid.ffffb6caf0606fed01a1b5ffa2d5531f",
+      "source_version": 17192,
+      "original_legacy_identity_sha256": "b5b2995d9b8f45a5e9f09df244353cf8a1f366c9b11eb4218b595a83ac12cf5c",
+      "target_native_markup_sha256": "b2d065def5ed983c8f325559025e0ef0ada38ea6892e9cae756027da5d1a3740",
+      "target_markup_sha256": "446a7f9ccf274402aa7832a0aad4a946b3a8bf39f06b49574c263ba26d8beb85",
+      "target_caption_sha256": "68b08f73f9d6d6c28e9edf768e60b42c3e473bf07ea3b2b6198b60d60b9b3a53",
+      "target_media_order_sha256": "bc960331fc35018d37e8628d3d18eb7ffa654a19e2f7c81aafcc18dee1ddf4bb",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 23283,
+      "source_id": 1789,
+      "source_url": "https://max.ru/channel_anytour/AaHqHeq5RUE",
+      "target_mid": "mid.ffffc1752b045fed01a08b24beb60c11",
+      "target_url": "https://max.ru/anytour/AaCLJL62DBE",
+      "target_ms": 1789040836278,
+      "target_fingerprint": "8b9e050bf5dddd22385bdc22847f4ad3da354b76c1ab76d80231949904bf5349",
+      "target_media": [
+        "video"
+      ],
+      "name": "Rixos Bab Al Bahr",
+      "mode": "same_hotel_media_button",
+      "source_mid": "mid.ffffb6caf0606fed01a1ea1deab94541",
+      "source_version": 17898,
+      "original_legacy_identity_sha256": "f9bb2e504c39e8d654a8285d01efba137b81f0e6bf26c1b80df745ac96f3c658",
+      "target_native_markup_sha256": "649c3d26e31656c4a12191c287770bfc19d488f26d08dd166874b074b05666af",
+      "target_markup_sha256": "ef9c2ad1db7d3878db755060d85fa70cca7410ae7eb93662c9e61c3baec6fc1c",
+      "target_caption_sha256": "212cd6b38d72d6067978ff0d873c32728e00719f543888dd2f9010c24603e3cd",
+      "target_media_order_sha256": "7576277f5dc3df223d59f92caa4299907aadc21dc9f8a65ca87e0ae0ffd78532",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 32577,
+      "source_id": 157,
+      "source_url": "https://max.ru/channel_anytour/AaGcCXAYYwg",
+      "target_mid": "mid.ffffc1752b045fed019e78e40bf155e4",
+      "target_url": "https://max.ru/anytour/AZ545AvxVeQ",
+      "target_ms": 1780144671729,
+      "target_fingerprint": "462206f3c3f6c6655ff01c141d52d3a7f77241fe23a30b218684ab6bcce1c040",
+      "target_media": [
+        "video"
+      ],
+      "name": "Montemare Resort",
+      "mode": "same_hotel_media_button",
+      "source_mid": "mid.ffffb6caf0606fed01a19c0970186308",
+      "source_version": 17601,
+      "original_legacy_identity_sha256": "543f1f1c0c4e82cc0754f08b464f08f072d9a0b7a84ce3d88ace5b52c929ba57",
+      "target_native_markup_sha256": "7177934d5d1f60f60f1a15860acde30cdde088acf50d761454cf821a6f3bcbfa",
+      "target_markup_sha256": "3137835191ef8c678d3c78b734f5bcfdf64fe7cfa295b655d1a3cf5ba1a5b567",
+      "target_caption_sha256": "1f80563cc3b4b8eecbec491e27a9c41f9b06c9c3baa0d4bd44bef7329e3de04b",
+      "target_media_order_sha256": "610683517db89b06fc10a078d31fab1bc41098da48d5330643bd1c0a77749977",
+      "same_hotel_commercial_media_reviewed": true
+    }
+  ],
+  "native_source": {
+    "run_id": 46299937993,
+    "job_id": 141462289140,
+    "artifact_id": 15325925985,
+    "zip_sha256": "f0e96efca7e7567a19bd8308868a13519e4dac71eadc727217890bc6fe0b2947",
+    "json_sha256": "138a515e7e2fd214bdf7572c3209e4acf40b9a616bf38376f6ef5fda0ad6624f",
+    "workflow_head": "0391bc517cac278d99ac68d9934b54ca1335b439",
+    "repository_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "attempt": 1,
+    "operation": "max_next_video_targets_read_only"
+  },
+  "route_readback": {
+    "repository": "pyatkoff/tour-max",
+    "run_id": 46299935181,
+    "job_id": 141462281132,
+    "observed_utc": "2026-11-29T19:16:24+00:00",
+    "write_calls": 0
+  }
+}

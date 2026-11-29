@@ -41,6 +41,7 @@ def verify_adopted_publisher(comparison, reviewed, activation_path):
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json",
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json",
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-single-video-13.json",
+        "tools/direct_demand/operations/max-existing-photo/max-route-readback-next-video.json",
         "tools/direct_demand/operations/max-existing-photo/fujairah-caption-correction.json",
         ".github/workflows/read-1566-old-ordinary-max-posts.yml",
         "tools/direct_demand/operations/max-existing-photo/max-native-read-request.json",
@@ -115,7 +116,10 @@ def verify_naithonburi_activation(scope, activation):
 
 
 def verify_single_video_activation(scope, activation):
-    ids = [1971, 150, 247, 996, 1124, 61159, 115918, 128087, 70030, 68907, 112914, 178, 120209]
+    if scope["native_source"]["operation"] == "max_next_video_targets_read_only":
+        ids = [82716, 81173, 386, 23283, 32577]
+    else:
+        ids = [1971, 150, 247, 996, 1124, 61159, 115918, 128087, 70030, 68907, 112914, 178, 120209]
     require([row["hotel_id"] for row in scope["rows"]] == ids
             and all(row["mode"] == "same_hotel_media_button" and row["target_media"] == ["video"]
                     for row in scope["rows"]), "activation differs from the reviewed single-video scope")
