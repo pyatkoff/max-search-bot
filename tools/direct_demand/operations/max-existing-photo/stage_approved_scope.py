@@ -40,6 +40,7 @@ def verify_adopted_publisher(comparison, reviewed, activation_path):
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json",
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json",
         "tools/direct_demand/operations/max-existing-photo/max-route-readback-naithonburi-713.json",
+        "tools/direct_demand/operations/max-existing-photo/max-route-readback-single-video-13.json",
         "tools/direct_demand/operations/max-existing-photo/fujairah-caption-correction.json",
         ".github/workflows/read-1566-old-ordinary-max-posts.yml",
         "tools/direct_demand/operations/max-existing-photo/max-native-read-request.json",
@@ -111,6 +112,16 @@ def verify_naithonburi_activation(scope, activation):
             "Naithonburi requires fresh native evidence for the accepted application")
     require(activation.get("prepare_only") is True or "preparation_source" in activation,
             "Naithonburi apply requires its saved preparation")
+
+
+def verify_single_video_activation(scope, activation):
+    ids = [1971, 150, 247, 996, 1124, 61159, 115918, 128087, 70030, 68907, 112914, 178, 120209]
+    require([row["hotel_id"] for row in scope["rows"]] == ids
+            and all(row["mode"] == "same_hotel_media_button" and row["target_media"] == ["video"]
+                    for row in scope["rows"]), "activation differs from the reviewed single-video scope")
+    require("native_source" not in activation, "single-video activation uses the exact reviewed native receipt")
+    require(activation.get("prepare_only") is True or "preparation_source" in activation,
+            "single-video apply requires its saved preparation")
 
 
 def apply_activation(scope, activation):
