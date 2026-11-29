@@ -17,13 +17,11 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: max2-ecom-live/activate.py:190: SyntaxWarning: invalid escape se
+          READER_SHA256: f42612e86c3bc9ac7e99a059b58af5edf8c0fa1a78b117714e8adea4a13352d2
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF2OFcya0t0MmpnbHpRZzZwc0luYgpqVnJKRGVXa1BoY09xTnpONlN2S1JRcHZZWEkvUEpUMHh3SkdYbndjRTl1WEo3WnF3OVBHN25XRE0yZENDR2xJCmhTMDlOZ2U1NGZ4QWJXb2NMQWp0djg3YjJZTEEyNExUOWg2MVcrVEdlelF3Y21JL1I3NExvVlJrQisyV2N0WjcKYTk3RkxpWVRib090ckRoOEI2dEdjMU5JMzI0RlZTdllKbGlwc2NsZFlDZjVSVkZqZTlVb2ZtQ1VHbXNCakdTNQoxVFEvdVBKMUdRUitnRnRZZkpVYVJGTTVJRmZOM2lBRFNRSEtDT3AxT1VaeWtjOVV2dnFldWFzNjNqb1YzTU9MCnVnZDNieU1pRlI1TDNEU2dOWTlyS1h1b2VKc1Nvelh3aS9VRFptcC93L1UyaXh5akZST003aUoxR284L002K3AKVE5ST0l1WHVIekpvdmh5UHlSSUZ1cmJrd0RCeGpJSm96bHlrbXhyb2c1bzNFVXdCSWg5Z0hOL0hEK3RzYm4zcwpyNlVBQ0tSaDMwejAxNUdSR1hYTHFYZFVjTlIxR2FyYVI1cFhMQWE5eklTTUM3YTcvcEtRN1gzRmxDUzhyMmNJClNKQlVNSkxsTnQwSXNMSW5CUVIvRWFwOWhCNm45dEFrdDZUS2tmNUhRM2IxQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           mkdir -p audit
           cat > audit/max2-offer-readonly.py <<'MAX2_READER'
-            if isinstance(location, str) and re.fullmatch('[a-zA-Z_0-9.\[\]-]{1,100}', location):
-          028206d375d1c3051ce5d62d60acc4df242df5f52d84cd594219b2b9478ef781  max2-ecom-live/activate.py
           """Enable Ecommerce on exactly the approved counter, then verify."""
           import json
           import os
@@ -213,7 +211,7 @@ jobs:
                   entry = json.loads(error.read(8192))['errors'][0]
                   name = entry.get('error_type')
                   location = entry.get('location')
-                  if isinstance(location, str) and re.fullmatch('[a-zA-Z_0-9.\[\]-]{1,100}', location):
+                  if isinstance(location, str) and re.fullmatch(r'[a-zA-Z_0-9.\[\]-]{1,100}', location):
                       RESULT['api_error_location'] = location
                   message = entry.get('message')
                   if name in ('invalid_json', 'invalid_parameter', 'missing_parameter') and isinstance(message, str):
@@ -369,4 +367,5 @@ jobs:
           path: encrypted-max2-offer/*.enc.json
           retention-days: 3
           if-no-files-found: error
+
 
