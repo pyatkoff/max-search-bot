@@ -146,10 +146,12 @@ final class ChannelPostRegistryService
     {
         self::reviewedMaxMediaLockName($messageId);
         $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
-        $media = array_column((array)($snapshot['attachments'] ?? []), 'type');
+        $attachments = (array)($snapshot['attachments'] ?? []);
+        $media = array_column($attachments, 'type');
+        $singleVideo = count($attachments) === 1 && $media === ['video'];
         if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
             || $videos === [] || in_array('', $videos, true)
-            || ($hotelDatesButton && $media !== ['video'] && !in_array('image', $media, true))) {
+            || ($hotelDatesButton && !$singleVideo && !in_array('image', $media, true))) {
             throw new InvalidArgumentException('reviewed_max_media_hotel_invalid');
         }
         $snapshot['metadata']['observation_kind'] = self::REVIEWED_MAX_MEDIA;
@@ -243,11 +245,20 @@ final class ChannelPostRegistryService
         return $base . '?start=' . rawurlencode($token);
     }
 
+    private static function reviewedMaxScopedVideoButton(array $publication): bool
+    {
+        $snapshot = $publication['snapshot'] ?? [];
+        $attachments = (array)($snapshot['attachments'] ?? []);
+        return ($snapshot['metadata']['reviewed_max_hotel_dates_button'] ?? false) === true
+            && count($attachments) === 1 && array_column($attachments, 'type') === ['video'];
+    }
+
     /** Convert one authenticated exact GET to a token-free completion proof. */
     public static function reviewedMaxMediaReadbackReceipt(array $publication, array $snapshot, string $mode): array
     {
         if (!self::reviewedMaxMediaPublication($publication)
-            || !in_array($mode, ['existing_media_button', 'media_caption', 'scoped_media_button'], true))
+            || !in_array($mode, ['existing_media_button', 'media_caption', 'scoped_media_button'], true)
+            || (($mode === 'scoped_media_button') !== self::reviewedMaxScopedVideoButton($publication)))
             throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
         $raw = $snapshot['raw_body'] ?? null;
         if (!is_array($raw) || ($raw['body']['mid'] ?? '') !== $publication['external_message_id']
@@ -283,7 +294,8 @@ final class ChannelPostRegistryService
             || ($written['state'] ?? '') !== 'write_started' || (int)($written['write_attempts'] ?? 0) !== 1
             || ($receipt['verified'] ?? null) !== true || ($receipt['content_preserved'] ?? null) !== true
             || ($receipt['button_verified'] ?? null) !== true || (int)($receipt['write_attempts'] ?? 0) !== 1
-            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button'], true))
+            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button'], true)
+            || (($receipt['reviewed_readback_mode'] === 'scoped_media_button') !== self::reviewedMaxScopedVideoButton($current)))
             return false;
         try {
             $stored = (array)$current['snapshot'];
