@@ -23,6 +23,8 @@ on:
       - 'tests/visual/fixtures/post-channel-shell.php'
       - 'tests/mysql/channel-post-registry.php'
       - 'tests/mysql/price-publishing-dependency-trace.php'
+      - 'tests/mysql/price-publishing-capsule*'
+      - 'tests/mysql/build-price-publishing-capsule.py'
       - '.github/workflows/channel-post-context.yml'
       - '.github/workflows/ci-change-scope.yml'
       - 'tools/ci_change_scope.js'
@@ -119,4 +121,15 @@ jobs:
           CHANNEL_POST_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=channel_post_registry_test;charset=utf8mb4
           CHANNEL_POST_TEST_MYSQL_USER: root
           CHANNEL_POST_TEST_MYSQL_PASSWORD: post-context-test-only
-        run: php -d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client tests/mysql/price-publishing-dependency-trace.php
+        run: |
+          set -euo pipefail
+          capsule="$RUNNER_TEMP/price-publishing-capsule-v1"
+          git fetch --no-tags --depth=1 origin 9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83
+          python3 tests/mysql/build-price-publishing-capsule.py --repo "$GITHUB_WORKSPACE" --dest "$capsule"
+          mkdir -p "$capsule/tests/mysql"
+          cp tests/mysql/price-publishing-dependency-trace.php tests/mysql/price-publishing-capsule-peer.php "$capsule/tests/mysql/"
+          opts=(-d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client)
+          php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-publishing-dependency-trace.php"
+          php "${opts[@]}" -d "open_basedir=$GITHUB_WORKSPACE" tests/mysql/price-publishing-capsule-peer.php app
+          php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-publishing-capsule-peer.php" capsule
+          echo PRICE_CAPSULE_NATIVE_BIDIRECTIONAL_OK
