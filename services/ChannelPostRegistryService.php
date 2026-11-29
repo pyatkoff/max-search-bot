@@ -20,6 +20,9 @@ final class ChannelPostRegistryService
     private const MAX_SNAPSHOT_BYTES = 131072;
     private const MANUAL_TELEGRAM_REPAIR = 'aloft_public_keyboard';
     private const HISTORICAL_PUBLISHER_KEYBOARD_HOLD = 'historical_publisher_keyboard_pilot';
+    private const REVIEWED_MAX_MEDIA = 'authorized_admin_media_button';
+    private const REVIEWED_MAX_CHANNEL = '-68765999669267';
+    private const REVIEWED_MAX_BOT = 'id9704048781_1_bot';
 
     public function __construct(?PDO $pdo = null)
     {
@@ -126,6 +129,156 @@ final class ChannelPostRegistryService
     public function registerPublication(string $projectKey, string $platform, string $botKey, string $channelId, string $messageId, array $snapshot): ?array
     {
         return $this->registerObservation($projectKey,$platform,$botKey,$channelId,$messageId,$snapshot);
+    }
+
+    public static function reviewedMaxMediaLockName(string $mid): string
+    {
+        if (preg_match('/\Amid\.ffffc1752b045fed[0-9a-f]{16}\z/D', $mid) !== 1) {
+            throw new InvalidArgumentException('reviewed_max_media_target_invalid');
+        }
+        return 'anytour-1566-main-max-' . substr(hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $mid), 0, 36);
+    }
+
+    /** The exact editor holds CONTENT/PRICE and this MID's existing MySQL lock. */
+    public function registerReviewedMaxMediaPublication(string $messageId, array $snapshot): ?array
+    {
+        self::reviewedMaxMediaLockName($messageId);
+        $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
+        if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
+            || $videos === [] || in_array('', $videos, true)) {
+            throw new InvalidArgumentException('reviewed_max_media_hotel_invalid');
+        }
+        $snapshot['metadata']['observation_kind'] = self::REVIEWED_MAX_MEDIA;
+        return $this->registerObservation('anytour', 'max', self::REVIEWED_MAX_BOT,
+            self::REVIEWED_MAX_CHANNEL, $messageId, $snapshot, null, true);
+    }
+
+    private function ownsReviewedMaxMediaLock(string $messageId): bool
+    {
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return false;
+        $row = $this->fetch('SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS owns_lock', [self::reviewedMaxMediaLockName($messageId)]);
+        return (int)($row['owns_lock'] ?? 0) === 1;
+    }
+
+    /** Immutable original snapshots fence even a later authenticated version, until the original is sent. */
+    private function reviewedMaxMediaFencePredicate(): string
+    {
+        $kind = "JSON_EXTRACT(fence.snapshot_json,'$.metadata.observation_kind')";
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $kind = "JSON_UNQUOTE($kind)";
+        }
+        return "NOT (fence.state='sent' AND fence.write_attempts=1) AND CASE WHEN JSON_VALID(fence.snapshot_json) THEN $kind END = ?";
+    }
+
+    private function reviewedMaxMediaClaimAllowed(array $publication): bool
+    {
+        if ($publication['project_key'] !== 'anytour' || $publication['platform'] !== 'max'
+            || $publication['bot_key'] !== self::REVIEWED_MAX_BOT || $publication['channel_id'] !== self::REVIEWED_MAX_CHANNEL) {
+            return true;
+        }
+        $fence = $this->fetch('SELECT fence.id FROM post_versions fence WHERE fence.publication_id=? AND '
+            . $this->reviewedMaxMediaFencePredicate() . ' ORDER BY fence.id LIMIT 1',
+            [$publication['publication_id'], self::REVIEWED_MAX_MEDIA]);
+        return !$fence || ((int)$fence['id'] === $publication['version_id']
+            && $this->ownsReviewedMaxMediaLock($publication['external_message_id']));
+    }
+
+
+    private static function reviewedMaxMediaPublication(array $publication): bool
+    {
+        return ($publication['project_key'] ?? '') === 'anytour' && ($publication['platform'] ?? '') === 'max'
+            && ($publication['bot_key'] ?? '') === self::REVIEWED_MAX_BOT
+            && ($publication['channel_id'] ?? '') === self::REVIEWED_MAX_CHANNEL
+            && ($publication['snapshot']['metadata']['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA;
+    }
+
+    private static function reviewedMaxMediaOrder(array $snapshot): string
+    {
+        $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
+        $order = [];
+        foreach ((array)($snapshot['attachments'] ?? []) as $index => $attachment) {
+            if (!is_array($attachment)) throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+            $type = (string)($attachment['type'] ?? '');
+            $stable = $type === 'video' ? (string)($videos[$index] ?? '')
+                : (string)($attachment['photo_id'] ?? $attachment['file_unique_id'] ?? '');
+            if (!in_array($type, ['image', 'video'], true) || $stable === '')
+                throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+            $order[] = ['type'=>$type, 'stable_id'=>$stable];
+        }
+        if ($order === []) throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        return hash('sha256', self::json($order));
+    }
+
+    private static function reviewedMaxMediaButtonUrl(array $publication): string
+    {
+        $token = (string)($publication['start_payload'] ?? '');
+        $base = rtrim((string)($publication['channel']['bot_url'] ?? ''), '/');
+        if (!preg_match('/\Ap_[A-Za-z0-9_-]{8,60}\z/D', $token) || $base === '')
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        return $base . '?start=' . rawurlencode($token);
+    }
+
+    /** Convert one authenticated exact GET to a token-free completion proof. */
+    public static function reviewedMaxMediaReadbackReceipt(array $publication, array $snapshot, string $mode): array
+    {
+        if (!self::reviewedMaxMediaPublication($publication)
+            || !in_array($mode, ['existing_media_button', 'media_caption'], true))
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        $raw = $snapshot['raw_body'] ?? null;
+        if (!is_array($raw) || ($raw['body']['mid'] ?? '') !== $publication['external_message_id']
+            || (string)($raw['recipient']['chat_id'] ?? '') !== self::REVIEWED_MAX_CHANNEL
+            || ($raw['recipient']['chat_type'] ?? '') !== 'channel')
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        $button = self::reviewedMaxMediaButtonUrl($publication);
+        $stored = (array)$publication['snapshot'];
+        if (!ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button,
+                (string)($publication['channel']['button_text'] ?? ''))
+            || !hash_equals(ChannelPostIncomingAdapter::contentFingerprint($stored),
+                ChannelPostIncomingAdapter::contentFingerprint($snapshot, $button,
+                    (string)($publication['channel']['bot_url'] ?? '')))
+            || ($stored['post_url'] ?? '') === '' || ($stored['post_url'] ?? '') !== ($snapshot['post_url'] ?? '')
+            || !hash_equals(self::reviewedMaxMediaOrder($stored), self::reviewedMaxMediaOrder($snapshot)))
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        return [
+            'reviewed_readback_mode'=>$mode,
+            'reviewed_content_sha256'=>ChannelPostIncomingAdapter::contentFingerprint($stored),
+            'reviewed_media_order_sha256'=>self::reviewedMaxMediaOrder($stored),
+            'reviewed_button_url_sha256'=>hash('sha256', $button),
+            'reviewed_post_url_sha256'=>hash('sha256', (string)$stored['post_url']),
+            'reviewed_message_sha256'=>hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $publication['external_message_id']),
+        ];
+    }
+
+    private function reviewedMaxMediaSentAllowed(?array $current, array $written, array $receipt): bool
+    {
+        if (!$current || !self::reviewedMaxMediaPublication($current)
+            || (int)$current['version_id'] !== (int)$written['id']
+            || !$this->ownsReviewedMaxMediaLock((string)$current['external_message_id'])
+            || ($written['state'] ?? '') !== 'write_started' || (int)($written['write_attempts'] ?? 0) !== 1
+            || ($receipt['verified'] ?? null) !== true || ($receipt['content_preserved'] ?? null) !== true
+            || ($receipt['button_verified'] ?? null) !== true || (int)($receipt['write_attempts'] ?? 0) !== 1
+            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption'], true))
+            return false;
+        try {
+            $stored = (array)$current['snapshot'];
+            $expected = [
+                'reviewed_content_sha256'=>ChannelPostIncomingAdapter::contentFingerprint($stored),
+                'reviewed_media_order_sha256'=>self::reviewedMaxMediaOrder($stored),
+                'reviewed_button_url_sha256'=>hash('sha256', self::reviewedMaxMediaButtonUrl($current)),
+                'reviewed_post_url_sha256'=>hash('sha256', (string)($stored['post_url'] ?? '')),
+                'reviewed_message_sha256'=>hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $current['external_message_id']),
+            ];
+            foreach ($expected as $key => $value)
+                if (!is_string($receipt[$key] ?? null) || !hash_equals($value, $receipt[$key])) return false;
+            if ($receipt['reviewed_readback_mode'] === 'existing_media_button') {
+                $steps = $receipt['http_results'] ?? [];
+                if (!is_array($steps) || array_column($steps, 'operation') !==
+                    ['bot_identity', 'channel_rights', 'current_post', 'append_button', 'verify_post']) return false;
+                foreach ($steps as $step)
+                    if (($step['http'] ?? 0) !== 200 || ($step['transport_error'] ?? 1) !== 0) return false;
+            }
+            return true;
+        } catch (Throwable $ignored) { return false; }
     }
 
     /**
@@ -641,223 +794,6 @@ final class ChannelPostRegistryService
             || !hash_equals(ChannelPostIncomingAdapter::contentFingerprint($current), ChannelPostIncomingAdapter::contentFingerprint($observed))) throw new RuntimeException('hotel_transfer_target_changed');
     }
 
-
-    /**
-     * Exact existing-message reservation for a reviewed MAX hotel-media editor.
-     * The held version is a durable fence, never ordinary queue work.
-     */
-    public function reserveMaxHotelMediaEdit(array $row, string $planDigest, array $snapshot, ?callable $authorize = null): array
-    {
-        $row = self::maxHotelMediaEditRow($row, $planDigest);
-        $snapshot = self::snapshot($snapshot);
-        return $this->transaction(function () use ($row, $planDigest, $snapshot, $authorize): array {
-            $channel = $this->maxHotelMediaEditChannel($row);
-            $hash = ChannelPostIncomingAdapter::contentFingerprint($snapshot, '', (string)$channel['bot_url']);
-            if (!hash_equals($row['target_fingerprint'], $hash)
-                || ($snapshot['metadata']['capability'] ?? '') !== 'supported'
-                || !empty($snapshot['keyboard'])
-                || ($snapshot['post_url'] ?? '') !== $row['target_url']
-                || (string)($snapshot['raw_body']['timestamp'] ?? '') !== (string)$row['target_ms']) {
-                throw new RuntimeException('max_hotel_media_preimage_changed');
-            }
-            $existing = $this->fetch('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=?' . $this->lock(),
-                [(int)$channel['id'], $row['target_mid']]);
-            if ($existing) throw new RuntimeException('max_hotel_media_identity_exists');
-            if ($authorize === null || $authorize($row, $planDigest, $hash) !== true) {
-                throw new RuntimeException('max_hotel_media_approval_required');
-            }
-            $token = self::publicationToken();
-            $now = self::now();
-            $this->execute('INSERT INTO post_publications (post_channel_id,source_id,external_message_id,start_payload,created_at) VALUES (?,?,?,?,?)',
-                [(int)$channel['id'], (int)$channel['source_id'], $row['target_mid'], $token, $now]);
-            $publicationId = (int)$this->pdo->lastInsertId();
-            $rowDigest = hash('sha256', self::json(self::canonicalArray($row)));
-            $receipt = [
-                'reservation_kind'=>'max_hotel_media_v1', 'plan_digest'=>$planDigest,
-                'row_digest'=>$rowDigest, 'preimage_sha256'=>$hash,
-                'owner_token_sha256'=>hash('sha256', $token),
-            ];
-            $this->execute("INSERT INTO post_versions (publication_id,version_number,content_hash,snapshot_json,state,write_attempts,error_reason,receipt_json,created_at,updated_at) VALUES (?,?,?,?,'requires_attention',0,'max_hotel_media_reserved',?,?,?)",
-                [$publicationId, 1, $hash, self::json($snapshot), self::json($receipt), $now, $now]);
-            $versionId = (int)$this->pdo->lastInsertId();
-            $this->execute('UPDATE post_publications SET current_version_id=? WHERE id=?', [$versionId, $publicationId]);
-            return self::maxHotelMediaEditReservation($channel, $row, $planDigest, $publicationId, $versionId, $token, $hash);
-        });
-    }
-
-    /** Queue, direct claim and reconcile-only claim must not consume this reservation. */
-    public function assertMaxHotelMediaEditReservation(array $reservation, array $row, string $planDigest): array
-    {
-        $row = self::maxHotelMediaEditRow($row, $planDigest);
-        return $this->transaction(function () use ($reservation, $row, $planDigest): array {
-            $channel = $this->maxHotelMediaEditChannel($row);
-            $identity = $this->maxHotelMediaEditIdentity($reservation, $channel, $row, $planDigest);
-            $current = $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?' . $this->lock(),
-                [(int)$identity['current_version_id'], (int)$identity['id']]);
-            $fence = $this->maxHotelMediaEditFenceReceipt((int)$identity['id']);
-            if (!$current || !$fence || $current['state'] !== 'requires_attention'
-                || !in_array((string)$current['error_reason'], ['max_hotel_media_reserved','max_hotel_media_observed'], true)
-                || (int)$current['write_attempts'] !== 0 || $current['claim_token'] !== null || $current['claimed_at'] !== null
-                || !hash_equals($row['target_fingerprint'], (string)$current['content_hash'])) {
-                throw new RuntimeException('max_hotel_media_reservation_changed');
-            }
-            return $reservation;
-        });
-    }
-
-    /**
-     * Adopt one authenticated final MAX readback after the private editor journal
-     * has recorded its only provider attempt. This method performs no provider call.
-     */
-    public function completeMaxHotelMediaEditReservation(array $reservation, array $row, string $planDigest, array $message): array
-    {
-        $row = self::maxHotelMediaEditRow($row, $planDigest);
-        $channel = $this->maxHotelMediaEditChannel($row);
-        $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message);
-        $button = rtrim((string)$channel['bot_url'], '/') . '?start=' . rawurlencode((string)($reservation['start_payload'] ?? ''));
-        if (!$snapshot || ($message['body']['mid'] ?? '') !== $row['target_mid']
-            || (string)($message['recipient']['chat_id'] ?? '') !== $row['channel_id']
-            || ($message['recipient']['chat_type'] ?? '') !== 'channel'
-            || (string)($message['timestamp'] ?? '') !== (string)$row['target_ms']
-            || ($snapshot['post_url'] ?? '') !== $row['target_url']
-            || ($snapshot['metadata']['capability'] ?? '') !== 'supported'
-            || !hash_equals($row['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($snapshot, '', (string)$channel['bot_url']))
-            || !ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button, (string)$channel['button_text'])) {
-            throw new RuntimeException('max_hotel_media_readback_unconfirmed');
-        }
-        return $this->transaction(function () use ($reservation, $row, $planDigest, $message, $snapshot, $channel): array {
-            $identity = $this->maxHotelMediaEditIdentity($reservation, $channel, $row, $planDigest);
-            $done = $this->fetch("SELECT id,receipt_json FROM post_versions WHERE publication_id=? AND receipt_json LIKE '%\"completion_kind\":\"max_hotel_media_v1\"%' ORDER BY id LIMIT 1" . $this->lock(),
-                [(int)$identity['id']]);
-            if ($done) {
-                $receipt = json_decode((string)$done['receipt_json'], true);
-                if (!is_array($receipt) || !hash_equals($planDigest, (string)($receipt['plan_digest'] ?? ''))
-                    || !hash_equals((string)$reservation['row_digest'], (string)($receipt['row_digest'] ?? ''))
-                    || !hash_equals((string)$reservation['reservation_digest'], (string)($receipt['reservation_digest'] ?? ''))) {
-                    throw new RuntimeException('max_hotel_media_reservation_changed');
-                }
-                $result = $this->publication((int)$identity['id']);
-                if (!$result || (int)$result['version_id'] !== (int)$done['id'] || $result['state'] !== 'sent') {
-                    throw new RuntimeException('max_hotel_media_reservation_changed');
-                }
-                $result['already_completed'] = true;
-                return $result;
-            }
-            $held = $this->fetch("SELECT id FROM post_versions WHERE publication_id=? AND (write_attempts>0 OR state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL) LIMIT 1" . $this->lock(),
-                [(int)$identity['id']]);
-            $current = $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?' . $this->lock(),
-                [(int)$identity['current_version_id'], (int)$identity['id']]);
-            if ($held || !$current || $current['state'] !== 'requires_attention'
-                || !in_array((string)$current['error_reason'], ['max_hotel_media_reserved','max_hotel_media_observed'], true)
-                || !hash_equals($row['target_fingerprint'], (string)$current['content_hash'])) {
-                throw new RuntimeException('max_hotel_media_reservation_changed');
-            }
-            $version = (int)$this->fetch('SELECT COALESCE(MAX(version_number),0) AS n FROM post_versions WHERE publication_id=?' . $this->lock(),
-                [(int)$identity['id']])['n'] + 1;
-            $snapshot['title'] = (string)($snapshot['title'] ?? '');
-            $snapshot['metadata']['hotel_catalog_id'] = $row['hotel_catalog_id'];
-            $snapshot['metadata']['logical_id'] = 'commercial-main-hotel-' . $row['hotel_catalog_id'] . '-v1';
-            $snapshot['metadata']['observation_kind'] = 'authorized_admin_media_button';
-            $snapshot['metadata']['max_hotel_media_plan_digest'] = $planDigest;
-            $snapshot['metadata']['source_event_id'] = 'max-hotel-media:' . hash('sha256', self::json(self::canonicalArray($message)));
-            $snapshot = self::snapshot($snapshot);
-            $responseDigest = hash('sha256', self::json(self::canonicalArray($message)));
-            $receipt = [
-                'completion_kind'=>'max_hotel_media_v1', 'plan_digest'=>$planDigest,
-                'row_digest'=>$reservation['row_digest'], 'reservation_digest'=>$reservation['reservation_digest'],
-                'provider_response_sha256'=>$responseDigest, 'provider_write_attempts'=>1,
-                'original_media_preserved'=>true, 'button_verified'=>true,
-            ];
-            $now = self::now();
-            $this->execute("INSERT INTO post_versions (publication_id,version_number,content_hash,snapshot_json,state,write_attempts,error_reason,receipt_json,created_at,updated_at) VALUES (?,?,?,?,'sent',0,'',?,?,?)",
-                [(int)$identity['id'], $version, $row['target_fingerprint'], self::json($snapshot), self::json($receipt), $now, $now]);
-            $versionId = (int)$this->pdo->lastInsertId();
-            $this->execute('UPDATE post_publications SET current_version_id=? WHERE id=?', [$versionId, (int)$identity['id']]);
-            $result = $this->publication((int)$identity['id']) ?? throw new RuntimeException('max_hotel_media_reservation_changed');
-            $result['already_completed'] = false;
-            return $result;
-        });
-    }
-
-    private static function maxHotelMediaEditRow(array $row, string $planDigest): array
-    {
-        $keys = ['project_key','bot_key','channel_id','source_key','channel_config_version','target_mid',
-            'target_url','target_ms','hotel_catalog_id','target_fingerprint'];
-        if (array_keys($row) !== $keys || !preg_match('/\A[a-f0-9]{64}\z/D', $planDigest)
-            || $row['project_key'] !== 'anytour' || $row['bot_key'] !== 'id9704048781_1_bot'
-            || $row['channel_id'] !== '-68765999669267' || $row['source_key'] !== 'max_anytour_msk1'
-            || !is_int($row['channel_config_version']) || $row['channel_config_version'] < 1
-            || !is_string($row['target_mid']) || !preg_match('/\Amid\.[0-9a-f]{32}\z/D', $row['target_mid'])
-            || !is_string($row['target_url']) || !preg_match('/\Ahttps:\/\/max\.ru\/anytour\/[A-Za-z0-9_-]{1,100}\z/D', $row['target_url'])
-            || !is_int($row['target_ms']) || $row['target_ms'] < 1
-            || !is_int($row['hotel_catalog_id']) || $row['hotel_catalog_id'] < 1
-            || !is_string($row['target_fingerprint']) || !preg_match('/\A[a-f0-9]{64}\z/D', $row['target_fingerprint'])) {
-            throw new RuntimeException('max_hotel_media_scope_invalid');
-        }
-        return $row;
-    }
-
-    private function maxHotelMediaEditChannel(array $row): array
-    {
-        $channel = $this->channel($row['project_key'], 'max', $row['bot_key'], $row['channel_id'], true, true);
-        if (!$channel || $channel['source_key'] !== $row['source_key']
-            || (int)$channel['config_version'] !== $row['channel_config_version']) {
-            throw new RuntimeException('max_hotel_media_channel_changed');
-        }
-        return $channel;
-    }
-
-    private static function maxHotelMediaEditReservation(array $channel, array $row, string $planDigest,
-        int $publicationId, int $versionId, string $token, string $preimage): array
-    {
-        $reservation = [
-            'reservation_kind'=>'max_hotel_media_v1', 'publication_id'=>$publicationId, 'version_id'=>$versionId,
-            'post_channel_id'=>(int)$channel['id'], 'target_mid'=>$row['target_mid'], 'start_payload'=>$token,
-            'plan_digest'=>$planDigest, 'row_digest'=>hash('sha256', self::json(self::canonicalArray($row))),
-            'preimage_sha256'=>$preimage, 'owner_token_sha256'=>hash('sha256', $token),
-        ];
-        $reservation['reservation_digest'] = hash('sha256', self::json(self::canonicalArray($reservation)));
-        return $reservation;
-    }
-
-    private function maxHotelMediaEditFenceReceipt(int $publicationId): ?array
-    {
-        $row = $this->fetch("SELECT receipt_json FROM post_versions WHERE publication_id=? AND receipt_json LIKE '%\"reservation_kind\":\"max_hotel_media_v1\"%' ORDER BY id LIMIT 1",
-            [$publicationId]);
-        $receipt = $row ? json_decode((string)$row['receipt_json'], true) : null;
-        return is_array($receipt) && ($receipt['reservation_kind'] ?? '') === 'max_hotel_media_v1' ? $receipt : null;
-    }
-
-    private function maxHotelMediaEditIdentity(array $reservation, array $channel, array $row, string $planDigest): array
-    {
-        $identity = $this->fetch('SELECT * FROM post_publications WHERE id=?' . $this->lock(),
-            [(int)($reservation['publication_id'] ?? 0)]);
-        if (!$identity || (int)$identity['post_channel_id'] !== (int)$channel['id']
-            || (string)$identity['external_message_id'] !== $row['target_mid']
-            || !is_string($reservation['start_payload'] ?? null)
-            || !hash_equals((string)$identity['start_payload'], (string)$reservation['start_payload'])) {
-            throw new RuntimeException('max_hotel_media_reservation_changed');
-        }
-        $initial = $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?' . $this->lock(),
-            [(int)($reservation['version_id'] ?? 0), (int)$identity['id']]);
-        $expected = self::maxHotelMediaEditReservation($channel, $row, $planDigest, (int)$identity['id'],
-            (int)($initial['id'] ?? 0), (string)$identity['start_payload'], $row['target_fingerprint']);
-        foreach ($expected as $key=>$value) {
-            if (!array_key_exists($key, $reservation) || !is_scalar($reservation[$key])
-                || !hash_equals((string)$value, (string)$reservation[$key])) {
-                throw new RuntimeException('max_hotel_media_reservation_changed');
-            }
-        }
-        $fence = $this->maxHotelMediaEditFenceReceipt((int)$identity['id']);
-        if (!$initial || !$fence || !hash_equals($planDigest, (string)($fence['plan_digest'] ?? ''))
-            || !hash_equals($reservation['row_digest'], (string)($fence['row_digest'] ?? ''))
-            || !hash_equals($row['target_fingerprint'], (string)($fence['preimage_sha256'] ?? ''))
-            || !hash_equals($reservation['owner_token_sha256'], (string)($fence['owner_token_sha256'] ?? ''))) {
-            throw new RuntimeException('max_hotel_media_reservation_changed');
-        }
-        return $identity;
-    }
-
     private static function publicationToken(): string
     {
         return 'p_' . rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
@@ -1295,8 +1231,11 @@ final class ChannelPostRegistryService
         return ['text'=>$body['text'],'markup'=>$body['markup']??[],'media'=>$media,'forward'=>$message['link']??null];
     }
 
-    private function registerObservation(string $projectKey, string $platform, string $botKey, string $channelId, string $messageId, array $snapshot, ?int $providerConfigVersion=null): ?array
+    private function registerObservation(string $projectKey, string $platform, string $botKey, string $channelId, string $messageId, array $snapshot, ?int $providerConfigVersion=null, bool $reviewedMaxMedia=false): ?array
     {
+        if (!$reviewedMaxMedia && ($snapshot['metadata']['observation_kind'] ?? null) === self::REVIEWED_MAX_MEDIA) {
+            throw new InvalidArgumentException('reviewed_max_media_registration_required');
+        }
         $messageId = self::identity($messageId, 191);
         $suppliedHash = (string)($snapshot['content_hash'] ?? '');
         if ($suppliedHash !== '' && !preg_match('/\A[a-f0-9]{64}\z/D', $suppliedHash)) throw new InvalidArgumentException('invalid_post_content_hash');
@@ -1306,12 +1245,13 @@ final class ChannelPostRegistryService
         // Transport adapters hash stable photo IDs and exclude our own button,
         // expiring CDN URLs, access tokens and platform edit timestamps.
         $hash = $suppliedHash !== '' ? $suppliedHash : hash('sha256', self::json(self::canonicalArray($fingerprint)));
-        return $this->transaction(function () use ($projectKey, $platform, $botKey, $channelId, $messageId, $snapshot, $hash, $suppliedHash, $providerConfigVersion): ?array {
+        return $this->transaction(function () use ($projectKey, $platform, $botKey, $channelId, $messageId, $snapshot, $hash, $suppliedHash, $providerConfigVersion, $reviewedMaxMedia): ?array {
             // Locking reads see current MySQL state even under REPEATABLE READ.
             // The publication and its configured source commit in the same scope.
             $channel = $this->channel($projectKey, $platform, $botKey, $channelId, true, true);
             if (!$channel || ($providerConfigVersion !== null && (int)$channel['config_version'] !== $providerConfigVersion)) return null;
             $publication = $this->fetch('SELECT * FROM post_publications WHERE post_channel_id=? AND external_message_id=?' . $this->lock(), [(int)$channel['id'], $messageId]);
+            if ($reviewedMaxMedia && ($publication || !$this->ownsReviewedMaxMediaLock($messageId))) return null;
             if (!$publication) {
                 $token = self::publicationToken();
                 $this->execute('INSERT INTO post_publications (post_channel_id,source_id,external_message_id,start_payload,created_at) VALUES (?,?,?,?,?)', [(int)$channel['id'], (int)$channel['source_id'], $messageId, $token, self::now()]);
@@ -1322,8 +1262,6 @@ final class ChannelPostRegistryService
             $manualFence = $projectKey === 'anytour' && $platform === 'telegram' && $botKey === 'anyru_bot'
                 && $channelId === '-1001845835645' && $messageId === '1678'
                 ? $this->manualFenceReceipt((int)$publication['id']) : null;
-            $maxHotelMediaFence = $platform === 'max'
-                ? $this->maxHotelMediaEditFenceReceipt((int)$publication['id']) : null;
             if ($manualFence !== null) {
                 $snapshot = $this->manualSuccessorSnapshot((int)$publication['id'], $snapshot, $manualFence);
                 if ($suppliedHash === '') {
@@ -1372,10 +1310,7 @@ final class ChannelPostRegistryService
             }
             $album = $platform === 'telegram' && str_starts_with($messageId, 'group:') && ChannelPostTelegramAlbum::isAlbum($snapshot);
             $albumOperation = ['state' => 'pending', 'write_attempts' => 0, 'receipt' => [], 'reason' => ''];
-            if ($maxHotelMediaFence !== null) {
-                $albumOperation = ['state'=>'requires_attention', 'write_attempts'=>0,
-                    'receipt'=>$maxHotelMediaFence + ['native_observation'=>true], 'reason'=>'max_hotel_media_observed'];
-            } elseif ($manualFence !== null) {
+            if ($manualFence !== null) {
                 // Native observations remain native immutable snapshots. They
                 // invalidate the reviewed public version without granting work.
                 $albumOperation = ['state'=>'requires_attention', 'write_attempts'=>0,
@@ -1491,11 +1426,18 @@ final class ChannelPostRegistryService
         $limit = max(1, min(25, $limit));
         $cutoff = gmdate('Y-m-d H:i:s', time() - self::LEASE_SECONDS);
         $manualPattern = '%"repair_kind":"' . self::MANUAL_TELEGRAM_REPAIR . '"%';
-        $maxMediaPattern = '%"reservation_kind":"max_hotel_media_v1"%';
         $publisherPilotExclusion = self::historicalPublisherKeyboardQueueExclusion();
-        if($expireLeases)$this->execute("UPDATE post_versions SET state=CASE WHEN write_attempts>0 THEN 'unknown' WHEN receipt_json LIKE ? OR receipt_json LIKE ? THEN 'requires_attention' ELSE 'pending' END,claim_token=NULL,claimed_at=NULL,error_reason=CASE WHEN write_attempts=0 AND receipt_json LIKE ? THEN 'manual_approval_required' WHEN write_attempts=0 AND receipt_json LIKE ? THEN 'max_hotel_media_reserved' ELSE 'claim_expired' END,updated_at=? WHERE publication_id IN (SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id WHERE p.project_key=? AND pc.platform=? AND pc.bot_key=? AND " . $publisherPilotExclusion . ") AND state IN ('claimed','write_started') AND claimed_at<?", [$manualPattern, $maxMediaPattern, $manualPattern, $maxMediaPattern, self::now(), $projectKey, $platform, $botKey, $cutoff]);
-        $query = $this->pdo->prepare("SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id JOIN conversation_sources s ON s.id=pp.source_id AND s.id=pc.source_id AND s.project_id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id WHERE p.project_key=? AND pc.platform=? AND pc.bot_key=? AND pc.is_enabled=1 AND p.is_active=1 AND s.is_active=1 AND s.channel=pc.platform AND s.handling_mode IN ('manager','ask') AND v.state IN ('pending','unknown') AND " . $publisherPilotExclusion . " AND NOT EXISTS (SELECT 1 FROM post_versions fence WHERE fence.publication_id=pp.id AND (fence.receipt_json LIKE ? OR fence.receipt_json LIKE ?)) ORDER BY CASE WHEN v.state='pending' THEN 0 ELSE 1 END ASC,v.id ASC LIMIT " . $limit);
-        $query->execute([$projectKey, $platform, $botKey, $manualPattern, $maxMediaPattern]);
+        if($expireLeases)$this->execute("UPDATE post_versions SET state=CASE WHEN write_attempts>0 THEN 'unknown' WHEN receipt_json LIKE ? THEN 'requires_attention' ELSE 'pending' END,claim_token=NULL,claimed_at=NULL,error_reason=CASE WHEN write_attempts=0 AND receipt_json LIKE ? THEN 'manual_approval_required' ELSE 'claim_expired' END,updated_at=? WHERE publication_id IN (SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id WHERE p.project_key=? AND pc.platform=? AND pc.bot_key=? AND " . $publisherPilotExclusion . ") AND state IN ('claimed','write_started') AND claimed_at<?", [$manualPattern, $manualPattern, self::now(), $projectKey, $platform, $botKey, $cutoff]);
+        $reviewedExclusion = '';
+        $arguments = [$projectKey, $platform, $botKey, $manualPattern];
+        if ($projectKey === 'anytour' && $platform === 'max' && $botKey === self::REVIEWED_MAX_BOT) {
+            $reviewedExclusion = ' AND (pc.channel_id<>? OR NOT EXISTS (SELECT 1 FROM post_versions fence'
+                . ' WHERE fence.publication_id=pp.id AND ' . $this->reviewedMaxMediaFencePredicate() . '))';
+            $arguments[] = self::REVIEWED_MAX_CHANNEL;
+            $arguments[] = self::REVIEWED_MAX_MEDIA;
+        }
+        $query = $this->pdo->prepare("SELECT pp.id FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id JOIN projects p ON p.id=pc.project_id JOIN conversation_sources s ON s.id=pp.source_id AND s.id=pc.source_id AND s.project_id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id WHERE p.project_key=? AND pc.platform=? AND pc.bot_key=? AND pc.is_enabled=1 AND p.is_active=1 AND s.is_active=1 AND s.channel=pc.platform AND s.handling_mode IN ('manager','ask') AND v.state IN ('pending','unknown') AND " . $publisherPilotExclusion . " AND NOT EXISTS (SELECT 1 FROM post_versions fence WHERE fence.publication_id=pp.id AND fence.receipt_json LIKE ?)" . $reviewedExclusion . " ORDER BY CASE WHEN v.state='pending' THEN 0 ELSE 1 END ASC,v.id ASC LIMIT " . $limit);
+        $query->execute($arguments);
         $rows = [];
         foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $id) {
             $publication = $this->publication((int)$id);
@@ -1508,11 +1450,10 @@ final class ChannelPostRegistryService
     {
         return $this->transaction(function () use ($publicationId, $versionId, $reconcileOnly): ?array {
             $publication = $this->publication($publicationId);
-            if (!$publication || $publication['version_id'] !== $versionId) return null;
+            if (!$publication || $publication['version_id'] !== $versionId || !$this->reviewedMaxMediaClaimAllowed($publication)) return null;
             if (self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return null;
             if ($publication['platform'] === 'telegram' && $publication['channel_id'] === '-1001845835645'
                 && $publication['external_message_id'] === '1678' && $this->manualFenceReceipt($publicationId) !== null) return null;
-            if ($this->maxHotelMediaEditFenceReceipt($publicationId) !== null) return null;
             // Telegram albums have distinct per-member edit claims.
             if ($publication['platform'] === 'telegram' && str_starts_with((string)$publication['external_message_id'], 'group:')) return null;
             $expected = $reconcileOnly ? 'unknown' : 'pending';
@@ -1650,7 +1591,7 @@ final class ChannelPostRegistryService
             // Serialize the final write decision with album-member registration.
             $this->fetch('SELECT id FROM post_publications WHERE id=?' . $this->lock(), [$publicationId]);
             $publication = $this->publication($publicationId);
-            if (!$publication || $publication['version_id'] !== $versionId) return false;
+            if (!$publication || $publication['version_id'] !== $versionId || !$this->reviewedMaxMediaClaimAllowed($publication)) return false;
             if (self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return false;
             if (!empty($publication['manual_button_repair'])) {
                 try {
@@ -1675,8 +1616,12 @@ final class ChannelPostRegistryService
             $publication = $this->publication($publicationId);
             if ($publication && self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return false;
             $written = $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?', [$versionId, $publicationId]);
+            if (!$written) return false;
             $stored = json_decode((string)($written['receipt_json'] ?? ''), true) ?: [];
             $receipt = self::retainTelegramRecoveryHistory($stored, $receipt);
+            $writtenSnapshot = json_decode((string)$written['snapshot_json'], true) ?: [];
+            if ($state === 'sent' && ($writtenSnapshot['metadata']['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA
+                && !$this->reviewedMaxMediaSentAllowed($publication, $written, $receipt)) return false;
             $manual = self::manualPlanReceipt($stored);
             if ($manual !== []) {
                 if ($state === 'pending') return false;
@@ -1711,6 +1656,7 @@ final class ChannelPostRegistryService
     {
         $publication = $this->publication($publicationId);
         if (!$publication || $publication['version_id'] !== $versionId) return false;
+        if (self::reviewedMaxMediaPublication($publication)) return false;
         if (self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return false;
         if ($publication['platform'] === 'telegram' && $publication['channel_id'] === '-1001845835645'
             && $publication['external_message_id'] === '1678' && $this->manualFenceReceipt($publicationId) !== null) return false;
@@ -2160,7 +2106,10 @@ final class ChannelPostRegistryService
         foreach (['credential_version','channel_config_version'] as $key) {
             if (is_int($receipt[$key] ?? null) && $receipt[$key] > 0) $safe[$key] = $receipt[$key];
         }
-        foreach (['plan_digest','public_baseline_sha256','provider_result_sha256'] as $key) {
+        if (in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption'], true))
+            $safe['reviewed_readback_mode'] = $receipt['reviewed_readback_mode'];
+        foreach (['plan_digest','public_baseline_sha256','provider_result_sha256','reviewed_content_sha256',
+            'reviewed_media_order_sha256','reviewed_button_url_sha256','reviewed_post_url_sha256','reviewed_message_sha256'] as $key) {
             if (is_string($receipt[$key] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $receipt[$key])) $safe[$key] = $receipt[$key];
         }
         foreach (['body_unchanged_by_method','public_caption_matched','publication_date_matched','media_type_duration_matched'] as $key) {
