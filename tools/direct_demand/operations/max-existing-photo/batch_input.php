@@ -19,7 +19,9 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         && $archive['native_run_id'] === $scope['archive_run_id'] && $archive['production_writes'] === 0 && $archive['provider_writes'] === 0, 'invalid_archive');
     $sourceOperation = $scope['native_source']['operation'] ?? 'max_seven_source_rights';
     maxEditNeed(in_array($sourceOperation, ['max_seven_source_rights', 'max_five_ranked_read_only', 'max_next_twelve_read_only', 'max_next_nine_read_only', 'max_three_matched_candidates_read_only', 'max_commercial_album_sources_read_only',
-        'max_commercial_media_sources_read_only', 'max_single_video_native_preflight_read_only', 'max_next_video_targets_read_only'], true), 'invalid_native_operation');
+        'max_commercial_media_sources_read_only', 'max_single_video_native_preflight_read_only', 'max_next_video_targets_read_only',
+        'max_ordered_100_existing_posts_read_only', 'max_ordered_11_exact_source_headings_read_only'], true), 'invalid_native_operation');
+    $ordered = in_array($sourceOperation, ['max_ordered_100_existing_posts_read_only','max_ordered_11_exact_source_headings_read_only'], true);
     $nextVideo = $sourceOperation === 'max_next_video_targets_read_only';
     $singleVideo = $nextVideo || $sourceOperation === 'max_single_video_native_preflight_read_only';
     maxEditNeed(($source['ok'] ?? false) === true && $source['operation'] === $sourceOperation
@@ -47,11 +49,21 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
             && ($source['ad_clicks'] ?? null) === 0
             && array_column($source['rows'], 'hotel_id') === $nativeIds, 'invalid_single_video_native_scope');
     }
+    if ($ordered) {
+        $passed = array_filter($source['rows'], static fn(array $row): bool =>
+            ($row['state'] ?? null) === 'observed_for_full_replacement');
+        maxEditNeed(count($source['rows']) >= 1 && count($source['rows']) <= 100 && ($source['ad_clicks'] ?? null) === 0
+            && ($source['production_writes'] ?? null) === 0
+            && is_string($scope['ordered_pairs_sha256'] ?? null)
+            && hash_equals($scope['ordered_pairs_sha256'], $source['scope_sha256'] ?? '')
+            && array_column($passed, 'hotel_id') === array_column($rows, 'hotel_id'),
+            'invalid_ordered_native_scope');
+    }
     $targets = array_column($archive['rows'], null, 'mid');
     $native = array_column($source['rows'], null, 'hotel_id');
     maxEditNeed(count($targets) === count($archive['rows']) && count($native) === count($source['rows']),
         'conflicting_evidence');
-    if ($nextVideo) {
+    if ($nextVideo || $ordered) {
         $native = array_intersect_key($native, array_flip(array_column($rows, 'hotel_id')));
         maxEditNeed(count($native) === count($rows), 'missing_admitted_native_evidence');
     }
@@ -62,12 +74,20 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         try {
             $target = $targets[$row['target_mid']] ?? null;
             $mode = $row['mode'] ?? 'replace_photo_and_caption';
-            maxEditNeed(in_array($mode, ['replace_photo_and_caption','same_hotel_album_button','same_hotel_media_button','same_hotel_media_caption'], true),
+            maxEditNeed(in_array($mode, ['replace_photo_and_caption','same_hotel_album_button','same_hotel_media_button','same_hotel_media_caption',
+                'ordered_source_copy'], true) && ($mode === 'ordered_source_copy') === $ordered,
                 'unknown_album_edit_mode');
             $preserveAlbum = $mode === 'same_hotel_album_button';
             $preserveMedia = maxEditPreservesMedia($mode);
             $photoCount = $row['target_photo_count'] ?? 1;
-            if ($preserveMedia) {
+            if ($ordered) {
+                $expectedMedia = $row['target_media'] ?? null;
+                maxEditNeed(is_array($expectedMedia) && array_is_list($expectedMedia) && $expectedMedia !== []
+                    && array_diff($expectedMedia, ['video','image']) === []
+                    && ($row['later_post_mid'] ?? null) === $source['later_post_mid']
+                    && ($row['later_post_timestamp'] ?? null) === $source['later_post_timestamp']
+                    && $row['target_ms'] < $row['later_post_timestamp'], 'invalid_ordered_target');
+            } elseif ($preserveMedia) {
                 $expectedMedia = $row['target_media'] ?? null;
                 maxEditRequireVideoMediaTypes($expectedMedia);
                 if ($mode === 'same_hotel_media_caption') {
@@ -93,6 +113,10 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
             $observed = $native[$id] ?? [];
             if ($singleVideo) {
                 $observed = maxBatchSingleVideoObservation($row, $observed);
+            } elseif ($ordered) {
+                maxEditNeed(isset($row['source_name']) === ($sourceOperation === 'max_ordered_11_exact_source_headings_read_only'),
+                    'unexpected_ordered_source_heading');
+                $observed = maxBatchOrderedObservation($row, $observed);
             }
             maxBatchValidateNativeRow($row, $observed);
             $hashes = [];
@@ -111,10 +135,15 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
                     'target_media', 'target_media_order_sha256', 'target_caption_sha256', 'target_markup_sha256',
                 ]));
             }
-            $caption = $preserveAlbum || $mode === 'same_hotel_media_button' ? '' : $row['caption_without_price'];
+            if ($ordered) {
+                $hashes = array_intersect_key($row, array_flip([
+                    'source_caption_sha256', 'target_media', 'later_post_mid', 'later_post_timestamp',
+                ]));
+            }
+            $caption = $ordered || $preserveAlbum || $mode === 'same_hotel_media_button' ? '' : $row['caption_without_price'];
             $displayName = $row['display_name'] ?? $row['name'];
             maxEditNeed($displayName === $row['name'] || $displayName === str_replace(' & ', ' and ', $row['name']), 'invalid_display_hotel_name');
-            $plan = ['kind'=>($preserveAlbum || $preserveMedia) ? $mode : 'expired_reviewed_photo_promotion',
+            $plan = ['kind'=>($ordered || $preserveAlbum || $preserveMedia) ? $mode : 'expired_reviewed_photo_promotion',
                 'hotel'=>$id, 'hotel_name'=>$displayName,
                 'target_mid'=>$row['target_mid'],'target_ms'=>$row['target_ms'],'target_url'=>$row['target_url'],
                 'target_fingerprint'=>$row['target_fingerprint'], 'source_publication'=>$row['source_id'],
@@ -126,17 +155,60 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
             if ($displayName !== $row['name']) {
                 $plan['source_aliases'] = [$row['name']];
             }
+            if ($ordered && isset($row['source_name'])) {
+                $plan['source_aliases'] = [$row['source_name']];
+            }
             $out['ready'][$id] = ['plan'=>$plan, 'sha256'=>hash('sha256', maxEditJson($plan)),
                 'source_photo_sha256'=>$observed['source_photo_sha256'], 'source_caption_sha256'=>$observed['source_caption_sha256'],
                 'config_version'=>(int)$source['channel_config_version'], 'approved_row'=>$row];
             if (array_key_exists('route_readback', $scope)) {
                 $out['ready'][$id]['route_observed_utc'] = $scope['route_readback']['observed_utc'] ?? null;
             }
+            if ($ordered) {
+                $out['ready'][$id]['route_held'] = in_array($id, $scope['route_readback']['route_held'] ?? [], true);
+            }
         } catch (RuntimeException $e) {
             $out['held'][$id] = $e->getMessage();
         }
     }
     return $out;
+}
+
+/** Bind the selected row to the actual source and the pre-edit state of the same destination. */
+function maxBatchOrderedObservation(array $row, array $evidence): array
+{
+    $source = $evidence['source'] ?? [];
+    $target = $evidence['target'] ?? [];
+    if (isset($row['source_name'])) {
+        maxEditNeed(($evidence['source_name'] ?? null) === $row['source_name']
+            && is_string($row['canonical_map_git_blob'] ?? null)
+            && preg_match('/\A[a-f0-9]{40}\z/D', $row['canonical_map_git_blob']) === 1
+            && ($evidence['canonical_map_git_blob'] ?? null) === $row['canonical_map_git_blob'],
+            'ordered_source_heading_changed');
+    }
+    maxEditNeed(($evidence['state'] ?? null) === 'observed_for_full_replacement'
+        && ($evidence['write_admission'] ?? null) === false
+        && ($evidence['offer_id'] ?? null) === 'max_'.$row['hotel_id']
+        && ($source['source_url'] ?? null) === $row['source_url']
+        && ($source['source_version'] ?? null) === $row['source_version']
+        && ($source['source_photo_sha256'] ?? null) === $row['source_photo_sha256']
+        && ($source['source_caption_sha256'] ?? null) === $row['source_caption_sha256']
+        && ($source['source_button_resolves_publication'] ?? null) === true
+        && ($target['hotel_id'] ?? null) === $row['hotel_id']
+        && ($target['target_mid'] ?? null) === $row['target_mid']
+        && ($target['target_url'] ?? null) === $row['target_url']
+        && ($target['provider_url_matches'] ?? null) === true
+        && ($target['published_ms'] ?? null) === $row['target_ms']
+        && ($target['target_fingerprint'] ?? null) === $row['target_fingerprint']
+        && ($target['target_media'] ?? null) === $row['target_media']
+        && ($target['registered'] ?? null) === false
+        && ($target['linked_message'] ?? null) === false && ($target['button_count'] ?? null) === 0,
+        'ordered_source_or_target_changed');
+    return $source + [
+        'target_url'=>$row['target_url'], 'target_matches_native_archive'=>true, 'target_occupied'=>0,
+        'target_or_hotel_registry_conflicts'=>$source['existing_main_hotel_bindings'],
+        'blockers'=>$source['source_catalog_id'] === 0 ? ['source_hotel_id_matches','source_button_resolves_to_hotel'] : [],
+    ];
 }
 
 /** Convert the exact, successful, original read-only observation into the editor input. */
