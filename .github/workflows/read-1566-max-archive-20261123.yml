@@ -1,4 +1,4 @@
-name: "#1566 Recompile the TV2559 data-only scope on the accepted application"
+name: "#1566 Compile the independent TV119046 MAX photo-album button scope"
 on:
   push:
     branches: [audit/1566-max-archive-link-read-20261128]
@@ -8,13 +8,13 @@ permissions:
   contents: read
 jobs:
   prepare:
-    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == 'd2e0ae9139b45bd34fa042edf2b6ad37a4e25f47' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
+    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == '44e06c21cff07894ba77ba4e3905850a25dd4085' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 746fdf538b3d487cd70f281aebdab0cade7ca7af
+          ref: f0ea9dbc83102956057b458db499137267a3a7cb
           persist-credentials: false
       - name: Authenticate the native receipts and compile the data-only plan
         env:
@@ -25,10 +25,10 @@ jobs:
           work="$RUNNER_TEMP/rotana-1566"
           mkdir "$work"
           cat > "$work/scope.json" <<'JSON'
-          {"version":1,"archive_run_id":"45630394590","archive_sha256":"354407dec77c2ffc3b8ed739e5a3f3aac422a0120578c0501183bbe36ea8d795","archive_registry_sha256":"87e89936cd126c53013d213f9fa952f5e6d498350de4b0c5768b01088067c285","rows":[{"hotel_id":2559,"name":"Fujairah Rotana Resort","source_id":1127,"source_url":"https://max.ru/channel_anytour/AaG3_YiLGwU","target_mid":"mid.ffffc1752b045fed019f272e99a915c3","target_url":"https://max.ru/anytour/AZ8nLpmpFcM","target_ms":1783068793257,"target_fingerprint":"384544e103c3cac9a24437de42edbbe02f3ada8c049370275fff48a6e116576e","target_photo_count":1,"source_mid":"mid.ffffb6caf0606fed01a1b7fd888b1b05","caption_without_price":"✈️ Туры в Fujairah Rotana Resort & Spa\n📍 Аль-Ака, Фуджейра, ОАЭ\n\nСемейный отель у моря. На территории — пляж, бассейн и детский клуб. У берега можно заняться снорклингом.","original_legacy_identity_sha256":"4df3912898bd8fb5d0685014d10afb5db8513140cb4dfd546b4cde08a64fa278"}],"native_source":{"operation":"max_commercial_album_sources_read_only","run_id":46216256548,"attempt":1,"job_id":141200942213,"workflow_head":"df138d450fc82f0edf6128e8d5f74e1e0aff3668","artifact_id":15291044675,"zip_sha256":"0218df31ccff53367f54c8ce44ca6d9aee74c5f77e563b43ed67c8da5265fd22","json_sha256":"de17d896290d7927c4f7eff266cbdcdd99d8c40bb9332ed6fcb3fd44658aaf38","repository_sha":"047f633b6892324f5bb67b83b708973d1dd6812e","application_sha":"047f633b6892324f5bb67b83b708973d1dd6812e"},"route_readback":{"repository":"pyatkoff/tour-max","run_id":46184711251,"job_id":141101906394,"observed_utc":"2026-11-28T20:07:35+00:00","write_calls":0},"price_review":{"mode":"caption_without_fixed_price"}}
+          {"version":1,"archive_run_id":"46192322319","archive_sha256":"887a45391af310e2e700bb0feb4ea58424942e460c3cccb50fce7ee5b37c6907","archive_registry_sha256":"c9adda3f4b39b45feeae97e42323b54846b409b690ee77ae46fb498616b72c1e","rows":[{"hotel_id":119046,"name":"Sugar Marina","source_id":1116,"source_url":"https://max.ru/channel_anytour/AaG38ye_T4k","target_mid":"mid.ffffc1752b045fed019fdb57d2a637db","target_url":"https://max.ru/anytour/AZ_bV9KmN9s","target_ms":1786091393702,"target_fingerprint":"d454a4417b060ac51e1e28da031dd8936c7dd900b04d55f6c528471eac981d8b","target_photo_count":9,"source_mid":"mid.ffffb6caf0606fed01a1b7f327bf4f89","mode":"same_hotel_album_button","original_legacy_identity_sha256":"d2a7bfa00355eda5a23f2b9ed39fe24cb45f3b7cef9c929589e922ba06125f7c","target_photo_order_sha256":"04b10a5d43829013579dbfd92920189eb683f89bdbfd1dbc4dda59de90cb0e9c","target_caption_sha256":"569d9dc9bf22cd4811561730916b198093a6b04562498433e88efd1a8d00acd4","target_markup_sha256":"27a3bc7d73a20b0be293381ab37f4e1b2153980e62257b0426d5a4056a9143f5"}],"native_source":{"operation":"max_commercial_album_sources_read_only","run_id":46224996580,"attempt":1,"job_id":141227942003,"workflow_head":"a3e0917f67f304f89803cb4a1737ddcd35af6533","artifact_id":15295441725,"zip_sha256":"bb4a1e376e50ad8a0428c6599c6b1968408709906b1ee211d35958664553827a","json_sha256":"ddecc28ed872edf4b41e0b79654177a9c1f848a35bf2fdf62b5e7ad8cde077e6","repository_sha":"047f633b6892324f5bb67b83b708973d1dd6812e","application_sha":"047f633b6892324f5bb67b83b708973d1dd6812e"},"route_readback":{"repository":"pyatkoff/tour-max","run_id":46193199648,"job_id":141128455058,"observed_utc":"2026-11-28T21:45:37+00:00","write_calls":0}}
           JSON
-          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15032515599/zip > "$work/archive.zip"
-          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15291044675/zip > "$work/native.zip"
+          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15282112183/zip > "$work/archive.zip"
+          gh api /repos/pyatkoff/max-search-bot/actions/artifacts/15295441725/zip > "$work/native.zip"
           python3 - "$work" <<'PY'
           from hashlib import sha256
           from pathlib import Path
@@ -66,15 +66,23 @@ jobs:
           $native = $scope["native_source"];
           $result = maxBatchInput($raw, $argv[2], file_get_contents($dir . "/archive.json"),
               file_get_contents($dir . "/native.json"), $native["json_sha256"], $native["repository_sha"], $native["application_sha"]);
-          echo maxEditJson(["ready"=>array_map(static fn($row)=>["plan_sha256"=>$row["sha256"]],$result["ready"]),
+          echo maxEditJson(["ready"=>array_map(static fn($row)=>["plan_sha256"=>$row["sha256"],"kind"=>$row["plan"]["kind"],"target_photo_count"=>$row["plan"]["target_photo_count"]],$result["ready"]),
               "held"=>$result["held"],"provider_writes"=>$result["provider_writes"],"write_admission"=>false]);
           ' "$work" "$sha" > "$work/preview.json"
-          echo "MAX_ROTANA_SCOPE_SHA256=$sha"
-          echo "MAX_ROTANA_PREVIEW=$(cat "$work/preview.json")"
+          python3 - "$work/preview.json" <<'PY'
+          import json, pathlib, sys
+          data=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          assert data["provider_writes"]==0 and data["write_admission"] is False
+          assert not data["held"]
+          assert {int(k):v["target_photo_count"] for k,v in data["ready"].items()}=={119046:9}
+          assert all(v["kind"]=="same_hotel_album_button" for v in data["ready"].values())
+          print("MAX_ALBUM_COMPILER_PREVIEW="+json.dumps(data,separators=(",",":")))
+          PY
+          echo "MAX_ALBUM_SCOPE_SHA256=$sha"
           mkdir "$work/proof"
           cp "$work/scope.json" "$work/preview.json" "$work/proof/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: max-1566-rotana-editor-preview
+          name: max-1566-sugar-pop-album-button-preview
           path: ${{ runner.temp }}/rotana-1566/proof
           retention-days: 7
