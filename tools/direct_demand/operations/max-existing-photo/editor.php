@@ -366,6 +366,9 @@ function maxEditApplyMediaCaption(
         maxEditValidatePost($readback, $proof, $plan);
         maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($readback['snapshot'], $button, MAX_REVIEWED_MEDIA_CTA),
             'single_native_context_button_unconfirmed');
+        $readbackReceipt = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $claim, $readback['snapshot'], 'media_caption'
+        );
     } catch (Throwable $error) {
         $registry->finishPublication($id, $version, $token, 'unknown',
             $status === 429 ? 'provider_backoff' : 'reviewed_media_readback_unknown',
@@ -374,7 +377,8 @@ function maxEditApplyMediaCaption(
     }
     maxEditNeed($registry->finishPublication($id, $version, $token, 'sent', 'verified',
         ['http_status'=>$status, 'verified'=>true, 'write_attempts'=>1,
-            'content_preserved'=>true, 'button_verified'=>true]), 'reviewed_media_registry_result_unknown');
+            'content_preserved'=>true, 'button_verified'=>true] + $readbackReceipt),
+        'reviewed_media_registry_result_unknown');
 }
 
 /** Reconcile an ambiguous body response by reading the same old MID once. */
@@ -461,6 +465,8 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $pdo = ConversationDb::connection();
         $registry = new ChannelPostRegistryService($pdo);
         $preserveMedia = maxEditPreservesMedia($plan['kind']);
+        maxEditNeed(!$updateMediaCaption || method_exists($registry, 'reviewedMaxMediaReadbackReceipt'),
+            'reviewed_media_owner_readback_unavailable');
         maxEditNeed(!$preserveMedia || method_exists($registry, 'registerReviewedMaxMediaPublication'),
             'reviewed_max_media_fence_unavailable');
         if ($preparing) {
