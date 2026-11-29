@@ -1,143 +1,94 @@
-name: "#1566 Preview the installed MAX editor for one video and one mixed-media post"
+name: "#1566 Check the documented MAX channel-ID permalink for the two held posts"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
-permissions:
-  contents: read
-  actions: read
-  issues: read
-  pull-requests: read
-concurrency:
-  group: anytour-issue-1566-registry-read
-  cancel-in-progress: false
+permissions: {}
 jobs:
-  registry:
-    if: >-
-      github.repository == 'pyatkoff/max-search-bot' &&
-      github.event.repository.id == 1342493152 &&
-      github.actor == 'pyatkoff' &&
-      github.event.sender.id == 226193297 &&
-      github.event.created == false &&
-      github.event.before == '2cbda0a0690999eddc451a08134fdd851fec5a34' &&
-      github.run_attempt == 1
+  public:
+    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == '93a8d449614ea97aa6bfd316457999c3e7892f64' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 4
     steps:
-      - name: Check out the exact candidate packet
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Check out main for the existing release verifier
-        uses: actions/checkout@v4
-        with:
-          ref: 047f633b6892324f5bb67b83b708973d1dd6812e
-          path: accepted
-          persist-credentials: false
-      - name: Require a verified installed release while main may be deploying
-        working-directory: accepted
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
+      - name: Read only exact provider permalinks and one known public control
         run: |
-          set -euo pipefail
-          export READ_REPOSITORY_SHA="$(git rev-parse HEAD)"
-          node - <<'NODE'
-          const fs = require('node:fs')
-          const R = require('./tools/deployment_release')
-          const expectedMain = '047f633b6892324f5bb67b83b708973d1dd6812e'
-          async function check() {
-            const expected = process.env.READ_REPOSITORY_SHA
-            const token = process.env.GITHUB_TOKEN
-            const api = R.makeReadApi(token)
-            if (expected !== expectedMain) throw Error('verifier_source_changed')
-            const observed = await R.readRecord(api)
-            const {release} = R.validateRelease(observed.record)
-            const installed = release.repository_sha
-            if (!['6ca5b9035c9017d28f525aadc27e42e7544ed733',expectedMain].includes(installed)) throw Error('installed_source_outside_verified_window')
-            const resolution = await R.resolveCurrent(api, {sha:installed}, observed)
-            if (!resolution.ready || resolution.repository_sha !== installed || !/^[a-f0-9]{40}$/.test(resolution.application_sha)) throw Object.assign(Error('release_pending'),{code:'release_pending'})
-            const latest = await R.readRecord(api)
-            if (latest.blob !== observed.blob || latest.record_digest !== observed.record_digest) throw Error('accepted_release_changed')
-            fs.appendFileSync(process.env.GITHUB_ENV, 'REPOSITORY_SHA='+installed+'\nAPPLICATION_SHA='+resolution.application_sha+'\n')
-          }
-          async function admit() {
-            const until = Date.now() + 145000
-            for (;;) {
-              try { return await check() }
-              catch (e) {
-                if (!['release_pending','record_changed'].includes(e.code || e.message) || Date.now() >= until) throw e
-                await new Promise(resolve=>setTimeout(resolve, 10000))
-              }
-            }
-          }
-          admit().catch(error => { console.error('read_release_refused', error.code || error.message || 'release_not_accepted'); process.exitCode=1 })
-          NODE
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
           python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          from hashlib import sha256
+          from html.parser import HTMLParser
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          from datetime import datetime, timezone
+          import json
+          import re
+
+          sources = json.loads('[{"offer":"control_public","url":"https://max.ru/anytour/AaCF4YtORgI","slug":"AaCF4YtORgI","hotel":"Parrotel Aqua Park"},{"offer":"control_alias","url":"https://max.ru/c/-68765999669267/AaCF4YtORgI","slug":"AaCF4YtORgI","hotel":"Parrotel Aqua Park"},{"offer":"max_63674","url":"https://max.ru/c/-68765999669267/AaAuJeZbQAc","slug":"AaAuJeZbQAc","hotel":"Radisson Blu Resort Phu Quoc"},{"offer":"max_59114","url":"https://max.ru/c/-68765999669267/AaDYcRGJKpQ","slug":"AaDYcRGJKpQ","hotel":"Akdora Elite"}]')
+
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.meta = {}
+                  self.in_body = False
+                  self.skip = False
+                  self.pieces = []
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag == "meta":
+                      self.meta[attrs.get("property", attrs.get("name"))] = attrs.get("content", "")
+                  if tag == "body":
+                      self.in_body = True
+                  if tag in {"script", "style", "svg"}:
+                      self.skip = True
+              def handle_endtag(self, tag):
+                  if tag in {"script", "style", "svg"}:
+                      self.skip = False
+              def handle_data(self, data):
+                  if self.in_body and not self.skip and data.strip():
+                      self.pieces.append(data.strip())
+
+          def compact(text, maximum):
+              text = re.sub(r'https?://\S+', '[ссылка]', text)
+              return ' '.join(text.split())[:maximum]
+
+          class PermitPermalinkRedirect(HTTPRedirectHandler):
+              def __init__(self, slug):
+                  self.allowed = {"https://max.ru/anytour/" + slug, "https://max.ru/c/-68765999669267/" + slug}
+
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  if newurl not in self.allowed:
+                      raise HTTPError(req.full_url, code, "unexpected redirect", headers, fp)
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          for row in sources:
+              result = dict(row)
+              try:
+                  request = Request(row["url"], headers={"User-Agent":"Mozilla/5.0","Accept":"text/html"})
+                  with build_opener(PermitPermalinkRedirect(row["slug"])).open(request, timeout=10) as response:
+                      body = response.read(1_000_001)
+                      result["status"] = response.status
+                      result["final_url"] = response.url
+                      result["retry_after"] = response.headers.get("Retry-After")
+                      result["exact_url"] = response.url == row["url"]
+                  if len(body) <= 1_000_000:
+                      parser = Page()
+                      parser.feed(body.decode("utf-8", "replace"))
+                      result.update({
+                          "title":compact(parser.meta.get("og:title",""),240),
+                          "description":compact(parser.meta.get("og:description",""),400),
+                          "body_excerpt":compact(" ".join(parser.pieces),820),
+                          "public_photo":bool(parser.meta.get("og:image")),
+                          "html_sha256":sha256(body).hexdigest(),
+                      })
+              except HTTPError as error:
+                  result.update({"status":error.code,"retry_after":error.headers.get("Retry-After")})
+                  print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
+                  if result["retry_after"] or error.code == 429:
+                      break
+                  continue
+              except (URLError, TimeoutError):
+                  result["error"] = "read_unavailable"
+              print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
+              if result.get("retry_after"):
+                  break
+          print("MAX_OLD_PUBLIC_RECEIPT=" + json.dumps({"requested":len(sources),"source_run":46190015027,
+                "observed_at":datetime.now(timezone.utc).isoformat(),"writes":0,"ad_clicks":0}))
           PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Run the installed existing-MAX editor in preview mode for both exact timestamps
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$APPLICATION_SHA" = 047f633b6892324f5bb67b83b708973d1dd6812e
-          mkdir pub
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
-                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php tools/recover_max_channel_post.php --expected-sha=047f633b6892324f5bb67b83b708973d1dd6812e --channel-id=-68765999669267 --published-ms=1767961436865; php tools/recover_max_channel_post.php --expected-sha=047f633b6892324f5bb67b83b708973d1dd6812e --channel-id=-68765999669267 --published-ms=1771238546655' > pub/stock-preview.jsonl
-          python3 - <<'PY'
-          import hashlib,json,pathlib
-          raw=pathlib.Path("pub/stock-preview.jsonl").read_bytes()
-          rows=[json.loads(line) for line in raw.splitlines()]
-          assert [row["published_ms"] for row in rows]==[1767961436865,1771238546655]
-          assert [(r["image_count"],r["video_count"],r["media_count"]) for r in rows]==[(0,1,1),(8,1,9)]
-          assert all(r["ok"] and r["state"]=="preview" and r["database_writes"]==r["provider_writes"]==0 for r in rows)
-          print("MAX_STOCK_VIDEO_PREVIEW="+json.dumps({"rows":rows,"receipt_sha256":hashlib.sha256(raw).hexdigest()},separators=(",",":")))
-          PY
-      - name: Save the bounded native observation
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: anytour-stock-editor-video-preview
-          path: pub/stock-preview.jsonl
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Remove runner connection material
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
