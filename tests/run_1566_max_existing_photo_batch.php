@@ -72,6 +72,39 @@ check($approvedAlbum['ready'][241]['plan']['kind'] === 'same_hotel_album_button'
 $buttonNative['rows'][0]['target_photo_order_sha256'] = str_repeat('0',64);
 check($compileAlbum($buttonScope,$albumRows,$buttonNative)['held']===[241=>'invalid_original_album_fingerprint'],
     'reject altered ordered media evidence before publishing');
+$mixedScope = $scope;
+$mixedArchive = $archive;
+$mixedNative = $source;
+$mixedScope['rows'] = array_slice($mixedScope['rows'], 0, 2);
+$mixedArchive['rows'] = array_slice($mixedArchive['rows'], 0, 2);
+$mixedNative['rows'] = array_slice($mixedNative['rows'], 0, 2);
+$mixedScope['native_source']['operation'] = $mixedNative['operation'] = 'max_commercial_media_sources_read_only';
+foreach ([['video'], ['image', 'video']] as $index => $types) {
+    $mixedScope['rows'][$index]['mode'] = 'same_hotel_media_button';
+    $mixedScope['rows'][$index]['same_hotel_commercial_media_reviewed'] = true;
+    $mixedScope['rows'][$index]['target_media'] = $mixedNative['rows'][$index]['target_media'] = $mixedArchive['rows'][$index]['media'] = $types;
+    foreach (['target_media_order_sha256', 'target_caption_sha256', 'target_markup_sha256'] as $field) {
+        $mixedScope['rows'][$index][$field] = $mixedNative['rows'][$index][$field] = hash('sha256', 'reviewed-'.$index.'-'.$field);
+    }
+}
+$mixed = $compileAlbum($mixedScope, $mixedArchive, $mixedNative);
+check(array_keys($mixed['ready']) === [241, 15693]
+    && $mixed['ready'][15693]['plan']['target_media'] === ['image', 'video']
+    && $mixed['ready'][241]['plan']['caption'] === '', 'compile single-video and mixed-media button-only rows');
+$wrongMediaEvidence = $mixedNative;
+$wrongMediaEvidence['rows'][0]['target_media_order_sha256'] = str_repeat('0', 64);
+$partialMedia = $compileAlbum($mixedScope, $mixedArchive, $wrongMediaEvidence);
+check($partialMedia['held'] === [241=>'invalid_original_media_fingerprint']
+    && array_keys($partialMedia['ready']) === [15693], 'a changed clip holds only its own row');
+$unreviewedMedia = $mixedScope;
+unset($unreviewedMedia['rows'][0]['same_hotel_commercial_media_reviewed']);
+check($compileAlbum($unreviewedMedia, $mixedArchive, $mixedNative)['held'] === [241=>'unapproved_target_media'],
+    'require an explicit same-hotel commercial-media review');
+$wrongTypeOrder = $mixedArchive;
+$wrongTypeOrder['rows'][1]['media'] = ['video', 'image'];
+check($compileAlbum($mixedScope, $wrongTypeOrder, $mixedNative)['held'] === [15693=>'target_changed_or_occupied'],
+    'media type order is exact before preparation');
+
 $albumRows['rows'][0]['media'][1]='video';
 check($compileAlbum($albumScope,$albumRows,$albumSource)['held']===[241=>'target_changed_or_occupied'],'reject a mixed-media target');
 $albumScope['native_source']['operation']='max_seven_source_rights';
@@ -194,5 +227,35 @@ $wrongMarkup = $albumRead;
 $wrongMarkup['snapshot']['markup'] = [];
 check(refuses(fn()=>maxEditValidatePost($wrongMarkup,$albumProof,$albumPlan),'updated_text_photo_or_history_unconfirmed'),
     'a button-only edit must preserve the native caption markup');
+
+require_once dirname(__DIR__).'/integrations/ChannelPostIncomingAdapter.php';
+$originalMixed = $albumRead;
+$originalMixed['snapshot']['attachments'] = [
+    ['provider'=>'max', 'type'=>'image', 'photo_id'=>'11'],
+    ['provider'=>'max', 'type'=>'video', 'video_id'=>'876', 'token'=>'old-video-token'],
+];
+$originalMixedPlan = [
+    'kind'=>'same_hotel_media_button', 'target_media'=>['image','video'], 'target_ms'=>1234, 'target_url'=>$albumUrl,
+    'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($originalMixed['snapshot']),
+    'target_media_order_sha256'=>hash('sha256', maxEditJson([['image','11'],['video','876']])),
+] + array_diff_key($albumPlan, ['kind'=>true]);
+$ordered = maxEditRequireMediaPreimage($originalMixed, $originalMixedPlan);
+$originalMixedProof = ['target_ms'=>1234, 'target_url'=>$albumUrl, 'target_media_ids'=>$ordered];
+$rotated = $originalMixed;
+$rotated['snapshot']['attachments'][1]['token'] = 'new-video-token';
+check(maxEditRequireMediaPreimage($rotated, $originalMixedPlan) === $ordered, 'rotated tokens retain the original stable clip');
+maxEditValidatePost($rotated, $originalMixedProof, $originalMixedPlan);
+$wrongClip = $originalMixed;
+$wrongClip['snapshot']['attachments'][1]['video_id'] = '877';
+check(refuses(fn()=>maxEditValidatePost($wrongClip,$originalMixedProof,$originalMixedPlan),
+    'updated_text_photo_or_history_unconfirmed'), 'reject a substituted clip after the write');
+$withoutStableId = $originalMixed;
+unset($withoutStableId['snapshot']['attachments'][1]['video_id']);
+check(refuses(fn()=>maxEditRequireMediaPreimage($withoutStableId,$originalMixedPlan), 'native_media_id_unconfirmed'),
+    'a video token alone cannot identify the original clip');
+$foreignKeyboard = $originalMixed;
+$foreignKeyboard['snapshot']['keyboard'] = [[['text'=>'Other button']]];
+check(refuses(fn()=>maxEditRequireMediaPreimage($foreignKeyboard,$originalMixedPlan), 'original_media_preimage_changed'),
+    'stop before replacing a concurrently added keyboard');
 
 echo "MAX seven input, publisher lease and no-replay source regression passed\n";

@@ -599,6 +599,15 @@ jobs:
                       and proof.get('media_writes') == 0 and proof.get('photo_count') == r['target_photo_count']
                       and proof.get('caption_sha256') == r['target_caption_sha256']
                       and proof.get('body_photo_button_verified') is True)
+              if r.get('mode')=='same_hotel_media_button':
+                  proof=native_by_hotel[r['hotel_id']]
+                  plan['original_media_native_verified']=(proof.get('original_media_preserved') is True
+                      and proof.get('media_writes') == 0 and proof.get('media_count') == len(r['target_media'])
+                      and proof.get('target_media_order_sha256') == r['target_media_order_sha256']
+                      and proof.get('caption_sha256') == r['target_caption_sha256']
+                      and proof.get('target_markup_sha256') == r['target_markup_sha256']
+                      and proof.get('body_photo_button_verified') is True)
+                  plan['caption']=None
               plans.append(plan)
           class Page(HTMLParser):
               def __init__(self):
@@ -633,10 +642,13 @@ jobs:
                        'public_button_label_visible':'Рассчитать на мои даты' in visible,
                        'page_sha256':hashlib.sha256(raw).hexdigest(),
                        'escaped_variant_visible': '&amp;' in visible or '&amp;' in declared}
-                  if row['caption'] is None:
-                      out['album_native_verified']=row.get('album_native_verified',False)
-                  out['verified']=out['named'] and out['photo_preview'] and (
-                      caption_matches if caption_matches is not None else out['album_native_verified'])
+                  if caption_matches is not None:
+                      content_verified=caption_matches
+                  elif 'original_media_native_verified' in row:
+                      out['original_media_native_verified']=content_verified=row['original_media_native_verified']
+                  else:
+                      out['album_native_verified']=content_verified=row.get('album_native_verified',False)
+                  out['verified']=out['named'] and out['photo_preview'] and content_verified
                   return out
               except urllib.error.HTTPError as error:
                   retry_after = error.headers.get('Retry-After')
