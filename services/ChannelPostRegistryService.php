@@ -24,6 +24,7 @@ final class ChannelPostRegistryService
     private const REVIEWED_MAX_CHANNEL = '-68765999669267';
     private const REVIEWED_MAX_BOT = 'id9704048781_1_bot';
     public const REVIEWED_MAX_HOTEL_DATES_CTA = 'Рассчитать на мои даты';
+    public const REVIEWED_MAX_SINGLE_VIDEO_DATES_CTA = true;
 
     public function __construct(?PDO $pdo = null)
     {
@@ -145,9 +146,12 @@ final class ChannelPostRegistryService
     {
         self::reviewedMaxMediaLockName($messageId);
         $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
+        $attachments = (array)($snapshot['attachments'] ?? []);
+        $media = array_column($attachments, 'type');
+        $singleVideo = count($attachments) === 1 && $media === ['video'];
         if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
             || $videos === [] || in_array('', $videos, true)
-            || ($hotelDatesButton && !in_array('image', array_column((array)($snapshot['attachments'] ?? []), 'type'), true))) {
+            || ($hotelDatesButton && !$singleVideo && !in_array('image', $media, true))) {
             throw new InvalidArgumentException('reviewed_max_media_hotel_invalid');
         }
         $snapshot['metadata']['observation_kind'] = self::REVIEWED_MAX_MEDIA;
@@ -241,11 +245,20 @@ final class ChannelPostRegistryService
         return $base . '?start=' . rawurlencode($token);
     }
 
+    private static function reviewedMaxScopedVideoButton(array $publication): bool
+    {
+        $snapshot = $publication['snapshot'] ?? [];
+        $attachments = (array)($snapshot['attachments'] ?? []);
+        return ($snapshot['metadata']['reviewed_max_hotel_dates_button'] ?? false) === true
+            && count($attachments) === 1 && array_column($attachments, 'type') === ['video'];
+    }
+
     /** Convert one authenticated exact GET to a token-free completion proof. */
     public static function reviewedMaxMediaReadbackReceipt(array $publication, array $snapshot, string $mode): array
     {
         if (!self::reviewedMaxMediaPublication($publication)
-            || !in_array($mode, ['existing_media_button', 'media_caption'], true))
+            || !in_array($mode, ['existing_media_button', 'media_caption', 'scoped_media_button'], true)
+            || (($mode === 'scoped_media_button') !== self::reviewedMaxScopedVideoButton($publication)))
             throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
         $raw = $snapshot['raw_body'] ?? null;
         if (!is_array($raw) || ($raw['body']['mid'] ?? '') !== $publication['external_message_id']
@@ -281,7 +294,8 @@ final class ChannelPostRegistryService
             || ($written['state'] ?? '') !== 'write_started' || (int)($written['write_attempts'] ?? 0) !== 1
             || ($receipt['verified'] ?? null) !== true || ($receipt['content_preserved'] ?? null) !== true
             || ($receipt['button_verified'] ?? null) !== true || (int)($receipt['write_attempts'] ?? 0) !== 1
-            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption'], true))
+            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button'], true)
+            || (($receipt['reviewed_readback_mode'] === 'scoped_media_button') !== self::reviewedMaxScopedVideoButton($current)))
             return false;
         try {
             $stored = (array)$current['snapshot'];
@@ -2142,7 +2156,7 @@ final class ChannelPostRegistryService
         foreach (['credential_version','channel_config_version'] as $key) {
             if (is_int($receipt[$key] ?? null) && $receipt[$key] > 0) $safe[$key] = $receipt[$key];
         }
-        if (in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption'], true))
+        if (in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button'], true))
             $safe['reviewed_readback_mode'] = $receipt['reviewed_readback_mode'];
         foreach (['plan_digest','public_baseline_sha256','provider_result_sha256','reviewed_content_sha256',
             'reviewed_media_order_sha256','reviewed_button_url_sha256','reviewed_button_text_sha256','reviewed_post_url_sha256','reviewed_message_sha256'] as $key) {

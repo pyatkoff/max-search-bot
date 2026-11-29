@@ -404,6 +404,52 @@ try {
 }
 
 
+$singleMid = 'mid.ffffc1752b045fed01234567890abcab';
+$singleLock = ChannelPostRegistryService::reviewedMaxMediaLockName($singleMid);
+nativePostCheck('scoped single-video registration requires the exact MID lock',
+    $registry->registerReviewedMaxMediaPublication($singleMid, $media, true) === null);
+$getLock->execute([$singleLock]);
+nativePostCheck('owner acquires the exact single-video lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $single = $registry->registerReviewedMaxMediaPublication($singleMid, $media, true);
+    nativePostCheck('one original video supports its own exact hotel CTA',
+        is_array($single) && ChannelPostButtonTransport::buttonLabel($single) === $hotelDatesButton
+        && $single['channel']['button_text'] === $reviewedChannelButton);
+    $claim = $registry->claimPublication($single['publication_id'], $single['version_id']);
+    nativePostCheck('single-video pilot marks one exact write',
+        $registry->markExternalWriteStarted($single['publication_id'], $single['version_id'], $claim['claim_token']));
+    $message = ['recipient'=>['chat_id'=>(int)$reviewedChannel,'chat_type'=>'channel'],
+        'timestamp'=>1796000000000,'url'=>$media['post_url'], 'body'=>[
+            'mid'=>$singleMid,'text'=>$media['text'],'markup'=>[], 'attachments'=>[
+                ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
+                ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+                    'type'=>'link','text'=>$hotelDatesButton,'url'=>ChannelPostButtonTransport::buttonUrl($claim),
+                ]]]]],
+            ],
+        ],
+    ];
+    $proof = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+        $claim, ChannelPostIncomingAdapter::maxSnapshot($message), 'scoped_media_button');
+    $proof += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true];
+    $wrongModeRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $claim, ChannelPostIncomingAdapter::maxSnapshot($message), 'media_caption');
+    } catch (InvalidArgumentException $error) {
+        $wrongModeRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('single-video proof cannot be issued or accepted in another mode',
+        $wrongModeRejected && !$registry->finishPublication($single['publication_id'], $single['version_id'],
+            $claim['claim_token'], 'sent', 'verified', array_replace($proof, ['reviewed_readback_mode'=>'media_caption'])));
+    nativePostCheck('single-video completion records the exact clip and scoped CTA',
+        $registry->finishPublication($single['publication_id'], $single['version_id'], $claim['claim_token'],
+            'sent', 'verified', $proof));
+} finally {
+    $releaseLock->execute([$singleLock]);
+    $releaseLock->closeCursor();
+}
+
 $sentMid = 'mid.ffffc1752b045fed01234567890abcaa';
 $sentMedia = array_replace($media, ['metadata'=>['hotel_catalog_id'=>2223]]);
 $sentMedia['attachments'][] = ['provider'=>'max','type'=>'image','photo_id'=>'456','token'=>'fixture-photo'];
@@ -448,6 +494,13 @@ try {
     nativePostCheck('scoped GET proof rejects the original configured label for this publication', $wrongLabelRefused);
     $readback = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
         $registry->publication($sentReviewed['publication_id']), $sentSnapshot, 'media_caption');
+    $scopedVideoModeRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($sentClaim, $sentSnapshot, 'scoped_media_button');
+    } catch (InvalidArgumentException $error) {
+        $scopedVideoModeRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('mixed media cannot use the single-video proof mode', $scopedVideoModeRejected);
     $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,
         'http_results'=>[
             ['operation'=>'bot_identity','http'=>200,'transport_error'=>0],
