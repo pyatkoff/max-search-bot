@@ -122,9 +122,10 @@ ADS_FIELDS = {
     'ShoppingAdFieldNames':['SitelinkSetId','FeedId'],
     'ListingAdFieldNames':['SitelinkSetId','FeedId'],
 }
-ROUTE_FIELDS={'Href','TrackingUrl','DomainUrl'}
+ROUTE_FIELDS={'Href','TrackingUrl','DomainUrl','Url'}
 SERVICES={
     'campaigns':'Campaigns','ads':'Ads','sitelinks':'SitelinksSets','adgroups':'AdGroups',
+    'feeds':'Feeds',
 }
 RESULT.pop('wordstat',None)
 
@@ -264,7 +265,7 @@ def collect(get):
     RESULTS={'requested':len(site_ids),'seen':0}
     RESULT['sitelink_sets']=RESULTS
     for ids in batches(sorted(site_ids),50):
-        params={'SelectionCriteria':{'Ids':ids},'FieldNames':['Id','Sitelinks'],'SitelinkFieldNames':['Href']}
+        params={'SelectionCriteria':{'Ids':ids},'FieldNames':['Id'],'SitelinkFieldNames':['Href']}
         for links in pages(get,'sitelinks',params,100):
             RESULTS['seen']+=1
             for mid,kind in sorted(set().union(*(hits(u) for u in urls(links)))):
@@ -272,7 +273,7 @@ def collect(get):
                                                'active_ads_using_set':len(site_ids[links['Id']])})
     RESULT['sitelinks_complete']=RESULTS['seen']==RESULTS['requested']
     RESULT['adgroup_count']=0
-    for ids in batches(current,20):
+    for ids in batches(current,10):
         params={'SelectionCriteria':{'CampaignIds':ids},'FieldNames':['Id','CampaignId','Type'],
           'DynamicTextAdGroupFieldNames':['DomainUrl'],'DynamicTextFeedAdGroupFieldNames':['FeedId'],
           'SmartAdGroupFieldNames':['FeedId']}
@@ -285,6 +286,14 @@ def collect(get):
     RESULT['adgroups_complete']=True
     RESULT['feed_ids_observed']=len(feed_ids)
     RESULT['feed_contents_checked']=False
+    RESULT['feed_metadata_seen']=0
+    for ids in batches(sorted(feed_ids),25):
+        params={'SelectionCriteria':{'Ids':ids},'FieldNames':['Id','SourceType','Status'],
+          'UrlFeedFieldNames':['Url']}
+        for feed in pages(get,'feeds',params,100):
+            RESULT['feed_metadata_seen']+=1
+            for mid,kind in sorted(set().union(*(hits(u) for u in urls(feed)))):
+                RESULT['link_hits'][mid].append({'location':'feed_source','kind':kind})
 
 
 def main():
