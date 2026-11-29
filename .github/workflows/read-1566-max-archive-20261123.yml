@@ -1,4 +1,4 @@
-name: "#1566 Read the independent existing Sugar Marina Resort Pop photo-album scope"
+name: "#1566 Classify fourteen previously mapped same-hotel videos in the native MAX archive"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -19,7 +19,7 @@ jobs:
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
       github.event.created == false &&
-      github.event.before == 'df138d450fc82f0edf6128e8d5f74e1e0aff3668' &&
+      github.event.before == 'a3e0917f67f304f89803cb4a1737ddcd35af6533' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -74,97 +74,21 @@ jobs:
           }
           admit().catch(error => { console.error('read_release_refused', error.code || error.message || 'release_not_accepted'); process.exitCode=1 })
           NODE
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 59d8e86437049fb0a859fea8072624aa8a4763a8
-          path: album-editor
-          persist-credentials: false
-      - name: Build the existing read-only observer for TV119046
+      - name: Bind the reviewed MAX reader to this installation and run
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           mkdir pub
-          cat > pub/reader-tail.php <<'PHP'
-          $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $app='VERIFIED_NATIVE_APP_PIN';
-          $out=['ok'=>false,'operation'=>'max_commercial_album_sources_read_only','repository_sha'=>'VERIFIED_NATIVE_REPO_PIN','application_sha'=>$app,
-              'native_run_id'=>'NATIVE_RUN_PIN','archive_run'=>46192322319,'provider_writes'=>0,'db_writes'=>0,'bot_starts'=>0,'rows'=>[]];
-          ob_start();
-          try {
-              maxEditInstalled($app);
-              require $root.'/config.php';
-              require_once $root.'/services/ChannelPostRuntime.php';
-              require_once $root.'/services/ChannelPostEntryService.php';
-              require_once $root.'/services/ChannelPostAutomationService.php';
-              require_once $root.'/services/MaxTransport.php';
-              require_once $root.'/tools/anytour_existing_post_max_transfer.php';
-              $db=ConversationDb::connection();
-              maxEditNeed($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') !== false
-                  && $db->beginTransaction(), 'read_only_snapshot_unavailable');
-              try {
-                  $registry=new ChannelPostRegistryService($db);
-                  $channel=$registry->channel(MAX_PROJECT,'max',MAX_BOT,MAIN_MAX);
-                  $out['channel_id_in_registry']=$channel['id']??null;
-                  $out['button_text']=$channel['button_text']??null;
-                  maxEditNeed(is_array($channel)&&(int)$channel['id']===MAIN_REGISTRY
-                      &&is_string($out['button_text'])&&trim($out['button_text'])!=='','main_channel_edit_not_ready');
-                  $out['channel_config_version']=(int)$channel['config_version'];
-                  maxTransferNativeEditor($channel,['channel_id'=>MAIN_MAX,'config_version'=>$out['channel_config_version']]);
-                  $out['target_editor_rights']=true;
-                  foreach (json_decode('[{"hotel_id":119046,"name":"Sugar Marina","source_id":1116,"source_url":"https://max.ru/channel_anytour/AaG38ye_T4k","target_mid":"mid.ffffc1752b045fed019fdb57d2a637db","target_url":"https://max.ru/anytour/AZ_bV9KmN9s","target_ms":1786091393702,"target_fingerprint":"d454a4417b060ac51e1e28da031dd8936c7dd900b04d55f6c528471eac981d8b","target_photo_count":9}]',true,16,JSON_THROW_ON_ERROR) as $row) {
-                      try {
-                          $source=$registry->publication($row['source_id']);
-                          $mid=$source['message_id']??null;
-                          maxEditNeed(is_string($mid)&&maxEditUrl($mid,HOTEL_MAX)===$row['source_url'],
-                              'source_url_registry_mismatch');
-                          $row['source_mid']=$mid;
-                          $out['resolved_source_mid']=$mid;
-                          $proof=maxBatchObservePair($db,$registry,$channel,$row);
-                          $target = maxEditRead($row['target_mid'], MAIN_MAX);
-                          $snap = $target['snapshot'];
-                          $photoIds = maxEditPhotos($snap);
-                          maxEditNeed(count($photoIds) === $row['target_photo_count'] &&
-                              hash_equals($row['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($snap)) &&
-                              empty($snap['keyboard']) && empty($target['message']['link']), 'target_album_changed');
-                          $proof['target_photo_count'] = count($photoIds);
-                          $proof['target_photo_order_sha256'] = hash('sha256', maxEditJson($photoIds));
-                          $proof['target_caption_sha256'] = hash('sha256', (string)$snap['text']);
-                          $proof['target_markup_sha256'] = hash('sha256', maxEditJson($snap['markup'] ?? []));
-
-                          $identity=[];foreach (['hotel_id','source_id','source_mid','native_source_date_ms','source_version','source_content_sha256','source_photo_sha256','source_caption_sha256','target_mid'] as $key) $identity[]=$proof[$key]??null;
-                          $proof['original_legacy_identity_sha256']=hash('sha256',maxEditJson($identity));
-                          $out['rows'][]=$proof;
-                      } catch (Throwable $e) {
-                          $out['row_errors'][$row['hotel_id']]=preg_match('/\A[a-z_]{3,85}\z/D',$e->getMessage())?$e->getMessage():'read_unavailable';
-                      }
-                  }
-                  $out['ok']=true;
-              } finally { $db->rollBack(); }
-              maxEditInstalled($app);
-              $out['observed_utc']=gmdate(DATE_ATOM);
-          } catch (Throwable $e) {
-              $out['ok']=false;
-              $out['failure']=preg_match('/\A[a-z_]{3,85}\z/D',$e->getMessage())?$e->getMessage():'read_unavailable';
-          }
-          ob_end_clean();
-          echo maxEditJson($out),PHP_EOL;
-          exit($out['ok']?0:2);
-          PHP
           python3 - <<'PY'
-          import os,pathlib,re
-          home=pathlib.Path('album-editor/tools/direct_demand/operations/max-existing-photo')
-          editor=(home/'editor.php').read_text().split("if (PHP_SAPI !== 'cli' || realpath(",1)[0]
-          observer=(home/'observe_pair.php').read_text().split('declare(strict_types=1);',1)[1]
-          tail=pathlib.Path('pub/reader-tail.php').read_text()
-          match={'VERIFIED_NATIVE_APP_PIN':os.environ['APPLICATION_SHA'],'VERIFIED_NATIVE_REPO_PIN':os.environ['REPOSITORY_SHA']}
-          for key,val in match.items():
-              assert re.fullmatch('[a-f0-9]{40}',val) and tail.count(key)==1
-              tail=tail.replace(key,val)
-          run=os.environ['GITHUB_RUN_ID']
-          assert re.fullmatch(r'[1-9][0-9]*',run) and tail.count('NATIVE_RUN_PIN')==1
-          tail=tail.replace('NATIVE_RUN_PIN',run)
-          pathlib.Path('pub/read-only.php').write_text(editor+observer+'\n'+tail)
+          import os, pathlib, re
+          src = "<?php\ndeclare(strict_types=1);\n\nconst SCOPED_ROOT = '/var/www/anytoour/data/www/app.anytoour.ru';\nconst SCOPED_CHAT = '-68765999669267';\n\nfunction exactAssert(bool $ok, string $reason): void {\n    if (!$ok) throw new RuntimeException($reason);\n}\n\nfunction inspectVideoCandidate(PDO $db, ChannelPostRegistryService $registry, array $channel, array $row): array {\n    [$hotel,$mid,$url,$title,$expectedMedia] = $row;\n    $q = $db->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=? LIMIT 2');\n    $q->execute([(int)$channel['id'],$mid]);\n    $matches = $q->fetchAll(PDO::FETCH_COLUMN);\n    exactAssert(count($matches) < 2, 'TARGET_REGISTRY_NOT_UNIQUE');\n    $publication = $matches ? $registry->publication((int)$matches[0]) : null;\n    exactAssert(!$matches || (is_array($publication)&&$publication['external_message_id']===$mid\n        && $publication['channel_id']===SCOPED_CHAT),'REGISTRY_IDENTITY_CHANGED');\n    $native = ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);\n    $http = (int)($native['http'] ?? 0);\n    exactAssert(!in_array($http,[429,503],true),'RETRY_AFTER_STOP');\n    $message = $native['data'] ?? null;\n    exactAssert($http===200 && empty($native['transport_error']) && is_array($message)\n        && ($message['body']['mid']??null)===$mid\n        && (string)($message['recipient']['chat_id']??'')===SCOPED_CHAT\n        && ($message['recipient']['chat_type']??'')==='channel','PROVIDER_IDENTITY_UNCONFIRMED');\n    $snap=ChannelPostIncomingAdapter::maxSnapshot($message);\n    exactAssert(is_array($snap),'PROVIDER_SNAPSHOT_UNAVAILABLE');\n    $media=array_column($snap['attachments'],'type');\n    $types=array_count_values($media);\n    $expectedTypes=array_count_values($expectedMedia);\n    $text=(string)$snap['text'];\n    $review=preg_match('/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|туристов|гостей)|наши туристы.{0,75}(?:отдохнул|рассказал|поделил)|впечатления наших туристов)/iu',$text)===1;\n    $manager=preg_match('/(?:наш[аи] менеджер|менеджер.{0,35}(?:видео|рассказыва|показыва|инспекц)|отч[её]т менеджера|видеокружок)/iu',$text)===1;\n    $commercial=preg_match('/(?:тур[ыа]?|предложени|отдых|брониров|вылет)/iu',$text)===1;\n    $author=preg_match('/(?:что бы выбрал сам турагент|выбор турагента для своего отдыха)/iu',$text)===1;\n    $blocks = [\n        'tourist_review' => $review,'manager_video' => $manager,'author_review' => $author,\n        'dominican_republic' => preg_match('/доминикан|punta cana/iu',$text)===1\n    ];\n    $keyboard=(array)($snap['keyboard']??[]);\n    $buttonCount=array_sum(array_map(static fn($r):int=>is_array($r)?count($r):0,$keyboard));\n    return [\n        'hotel_id'=>$hotel,'target_mid'=>$mid,'target_url'=>$url,'provider_url_matches'=>($message['url']??'')===$url,\n        'published_ms'=>(int)($message['timestamp']??0),'publication_id'=>$publication['publication_id']??null,'version_id'=>$publication['version_id']??null,\n        'registered_hotel_id'=>(int)($publication['snapshot']['metadata']['hotel_catalog_id']??0),\n        'title_matches'=>mb_stripos($text,$title)!==false,'commercial_caption_signal'=>$commercial,\n        'protection_signals'=>$blocks,'media_counts'=>(object)$types,'media_composition_matches'=>$types==$expectedTypes,\n        'attachment_order_sha256'=>hash('sha256',json_encode(array_map(static fn(array $a):array=>[\n            $a['type']??null,$a['photo_id']??$a['video_id']??$a['id']??null],$snap['attachments']),JSON_THROW_ON_ERROR)),\n        'button_count'=>$buttonCount,'linked_message'=>!empty($message['link']),\n        'caption_sha256'=>hash('sha256',$text),'native_edit_capability'=>$snap['metadata']['capability']??null,\n        'editor_path_accepted'=>false\n    ];\n}\n\nini_set('display_errors', '0');\nob_start();\n$out = ['ok'=>false,'native_run_id'=>'NATIVE_RUN_PIN','application_sha'=>'APPLICATION_PIN','repository_sha'=>'REPOSITORY_PIN',\n    'production_writes'=>0, 'bot_starts'=>0, 'ad_clicks'=>0, 'rows'=>[]];\ntry {\n    $assertRelease = static function (): void {\n        exactAssert(PHP_SAPI === 'cli' && getcwd() === SCOPED_ROOT\n            && trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD')) === 'VERIFIED_HEAD_PIN'\n            && trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no')) === '', 'RELEASE_CHANGED');\n    };\n    $assertRelease();\n    require SCOPED_ROOT.'/config.php';\n    require_once SCOPED_ROOT.'/services/ChannelPostRuntime.php';\n    require_once SCOPED_ROOT.'/services/ChannelPostEntryService.php';\n    require_once SCOPED_ROOT.'/services/ChannelPostButtonTransport.php';\n    require_once SCOPED_ROOT.'/tools/anytour_existing_post_max_transfer.php';\n    $db = ConversationDb::connection();\n    exactAssert($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') !== false\n        && $db->beginTransaction(), 'SQL_READ_ONLY_UNAVAILABLE');\n    try {\n        $registry = new ChannelPostRegistryService($db);\n        $identity = ChannelPostRuntime::identity('max');\n        exactAssert(($identity['project_key'] ?? null) === 'anytour' && is_string($identity['bot_key'] ?? null), 'MAX_IDENTITY_CHANGED');\n        $channel = $registry->channel('anytour', 'max', $identity['bot_key'], SCOPED_CHAT);\n        exactAssert(is_array($channel) && (int)$channel['id'] === 4, 'MAX_CHANNEL_CHANGED');\n        \\AnyTour\\ExistingPostBatch\\maxTransferNativeEditor($channel, [\n            'channel_id'=>SCOPED_CHAT, 'config_version'=>(int)$channel['config_version']\n        ]);\n        $out['editor_rights_checked_read_only'] = true;\n        $targets = json_decode('[[120209,\"mid.ffffc1752b045fed019a585c1aaa1f39\",\"https://max.ru/anytour/AZpYXBqqHzk\",\"Lusso Sorgun\",[\"video\"]],[70030,\"mid.ffffc1752b045fed019a6ded555074aa\",\"https://max.ru/anytour/AZpt7VVQdKo\",\"Utopia Beach Club\",[\"video\"]],[1971,\"mid.ffffc1752b045fed019ba2b6a2c11fd9\",\"https://max.ru/anytour/AZuitqLBH9k\",\"Pickalbatros Palace Resort\",[\"video\"]],[713,\"mid.ffffc1752b045fed019c660b5cdf2d44\",\"https://max.ru/anytour/AZxmC1zfLUQ\",\"Naithonburi Beach Resort\",[\"image\",\"image\",\"image\",\"image\",\"image\",\"image\",\"image\",\"image\",\"video\"]],[115918,\"mid.ffffc1752b045fed019cf0e2ae584483\",\"https://max.ru/anytour/AZzw4q5YRIM\",\"Rixos Radamis\",[\"video\"]],[996,\"mid.ffffc1752b045fed019d24a66aed09d5\",\"https://max.ru/anytour/AZ0kpmrtCdU\",\"Corendon Playa Kemer\",[\"video\"]],[68907,\"mid.ffffc1752b045fed019d71932b30617b\",\"https://max.ru/anytour/AZ1xkyswYXs\",\"Amarina Abu Soma Resort\",[\"video\"]],[247,\"mid.ffffc1752b045fed019d868060613f9a\",\"https://max.ru/anytour/AZ2GgGBhP5o\",\"Long Beach Resort\",[\"video\"]],[178,\"mid.ffffc1752b045fed019dba83de551c3f\",\"https://max.ru/anytour/AZ26g95VHD8\",\"Desert Rose\",[\"video\"]],[112914,\"mid.ffffc1752b045fed019e9cf4b2645d32\",\"https://max.ru/anytour/AZ6c9LJkXTI\",\"Sunrise Anjum Resort\",[\"video\"]],[150,\"mid.ffffc1752b045fed019f5094a9745409\",\"https://max.ru/anytour/AZ9QlKl0VAk\",\"Pickalbatros Citadel\",[\"video\"]],[128087,\"mid.ffffc1752b045fed019f93423d06001e\",\"https://max.ru/anytour/AZ-TQj0GAB4\",\"Wyndham Garden Phuket Kamala\",[\"video\"]],[1124,\"mid.ffffc1752b045fed019fd65dc0d62fc3\",\"https://max.ru/anytour/AZ_WXcDWL8M\",\"Club Hotel Sidelya\",[\"video\"]],[61159,\"mid.ffffc1752b045fed019ff0e23bf611f5\",\"https://max.ru/anytour/AZ_w4jv2EfU\",\"Aloft Palm Jumeirah\",[\"video\"]]]',true,16,JSON_THROW_ON_ERROR);\n        foreach ($targets as $row) {\n            try {\n                $out['rows'][] = inspectVideoCandidate($db, $registry, $channel, $row);\n            } catch (Throwable $error) {\n                $reason = $error->getMessage();\n                $out['rows'][] = ['hotel_id'=>$row[0], 'reason'=>preg_match('/\\A[A-Z_]{3,50}\\z/D',$reason)?$reason:'NATIVE_READ_UNCONFIRMED'];\n                if ($reason === 'RETRY_AFTER_STOP') break;\n            }\n        }\n    } finally {\n        $db->rollBack();\n    }\n    $assertRelease();\n    $out['ok'] = true;\n} catch (Throwable $error) {\n    $reason = $error->getMessage();\n    $out['error'] = preg_match('/\\A[A-Z_]{3,50}\\z/D',$reason)?$reason:'NATIVE_READ_FAILED';\n}\n$out['read_utc'] = gmdate(DATE_ATOM);\nob_end_clean();\necho json_encode($out, JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR), PHP_EOL;\nexit($out['ok'] ? 0 : 1);\n"
+          pins = {'NATIVE_RUN_PIN':('GITHUB_RUN_ID',r'[1-9][0-9]*'), 'APPLICATION_PIN':('APPLICATION_SHA',r'[a-f0-9]{40}'), 'VERIFIED_HEAD_PIN':('APPLICATION_SHA',r'[a-f0-9]{40}'), 'REPOSITORY_PIN':('REPOSITORY_SHA',r'[a-f0-9]{40}')}
+          for marker,(var,pattern) in pins.items():
+              value=os.environ[var]
+              assert re.fullmatch(pattern,value) and src.count(marker)==1
+              src=src.replace(marker,value)
+          pathlib.Path('pub/read-only.php').write_text(src)
           PY
           php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
@@ -199,7 +123,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read the previously scoped source and target from accepted APP
+      - name: Read fourteen precise MAX message IDs and their existing media and bindings
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -218,7 +142,7 @@ jobs:
           p = pathlib.Path(os.environ['RUNNER_TEMP']) / 'max-archive-original.json'
           try:
               d = json.loads(p.read_bytes())
-              print("Archive read failed:", str(d.get('failure', 'NO_RECEIPT'))[:80])
+              print("Archive read failed:", str(d.get('error', 'NO_RECEIPT'))[:80])
           except (OSError, ValueError):
               print("Archive read failed before a receipt was produced")
           PY
@@ -228,11 +152,12 @@ jobs:
           import hashlib, json, os, pathlib
           raw = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'max-archive-original.json').read_bytes()
           result = json.loads(raw)
-          assert result['ok'] and not any(result[k] for k in ('provider_writes','db_writes','bot_starts'))
+          assert result['ok'] and not any(result[k] for k in ('production_writes','bot_starts','ad_clicks'))
           assert result['native_run_id'] == os.environ['GITHUB_RUN_ID']
           assert result['application_sha'] == os.environ['APPLICATION_SHA'] and result['repository_sha'] == os.environ['REPOSITORY_SHA']
           scope = [row['hotel_id'] for row in result['rows']]
-          assert scope == [119046], result.get('row_errors',{})
+          assert scope == [120209,70030,1971,713,115918,996,68907,247,178,112914,150,128087,1124,61159][:len(scope)] and scope
+          assert len(scope) == 14 or result['rows'][-1].get('reason') == 'RETRY_AFTER_STOP'
           result['original_receipt_sha256'] = hashlib.sha256(raw).hexdigest()
           pathlib.Path('pub/registry.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
           print('MAX_EXACT_REGISTERED_ROUTE_TARGETS='+json.dumps(result,ensure_ascii=False,separators=(',',':')))
@@ -241,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: anytour-max-sugar-pop-scope
+          name: anytour-max-fourteen-native-video-candidates
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
