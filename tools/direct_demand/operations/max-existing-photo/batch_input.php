@@ -19,7 +19,8 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         && $archive['native_run_id'] === $scope['archive_run_id'] && $archive['production_writes'] === 0 && $archive['provider_writes'] === 0, 'invalid_archive');
     $sourceOperation = $scope['native_source']['operation'] ?? 'max_seven_source_rights';
     maxEditNeed(in_array($sourceOperation, ['max_seven_source_rights', 'max_five_ranked_read_only', 'max_next_twelve_read_only', 'max_next_nine_read_only', 'max_three_matched_candidates_read_only', 'max_commercial_album_sources_read_only',
-        'max_commercial_media_sources_read_only'], true), 'invalid_native_operation');
+        'max_commercial_media_sources_read_only', 'max_single_video_native_preflight_read_only'], true), 'invalid_native_operation');
+    $singleVideo = $sourceOperation === 'max_single_video_native_preflight_read_only';
     maxEditNeed(($source['ok'] ?? false) === true && $source['operation'] === $sourceOperation
         && $source['application_sha'] === $release && $source['repository_sha'] === $sourceRef && $source['archive_run'] === (int)$scope['archive_run_id']
         && $source['provider_writes'] === 0 && $source['db_writes'] === 0 && $source['bot_starts'] === 0, 'invalid_native_evidence');
@@ -38,6 +39,11 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
     $rows = $scope['rows'];
     foreach (['hotel_id','source_id','source_mid','source_url','target_mid','target_url'] as $field) {
         maxEditNeed(count(array_unique(array_column($rows, $field))) === count($rows), 'duplicate_or_missing_scope_key');
+    }
+    if ($singleVideo) {
+        maxEditNeed(($source['installed_reviewed_media_fence'] ?? null) === true
+            && ($source['ad_clicks'] ?? null) === 0
+            && array_column($source['rows'], 'hotel_id') === array_column($rows, 'hotel_id'), 'invalid_single_video_native_scope');
     }
     $targets = array_column($archive['rows'], null, 'mid');
     $native = array_column($source['rows'], null, 'hotel_id');
@@ -62,7 +68,8 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
                         && is_string($row['caption_without_price'] ?? null) && trim($row['caption_without_price']) !== '',
                         'unapproved_target_media');
                 }
-                maxEditNeed($sourceOperation === 'max_commercial_media_sources_read_only'
+                maxEditNeed(($sourceOperation === 'max_commercial_media_sources_read_only'
+                        || ($singleVideo && $mode === 'same_hotel_media_button' && $expectedMedia === ['video']))
                     && ($row['same_hotel_commercial_media_reviewed'] ?? null) === true
                     && !array_key_exists('target_photo_count', $row) && !array_key_exists('target_photo_order_sha256', $row),
                     'unapproved_target_media');
@@ -77,6 +84,9 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
                 && $target['published_ms'] === $row['target_ms'] && $target['url'] === $row['target_url']
                 && hash_equals($row['target_fingerprint'], $target['fingerprint']), 'target_changed_or_occupied');
             $observed = $native[$id] ?? [];
+            if ($singleVideo) {
+                $observed = maxBatchSingleVideoObservation($row, $observed);
+            }
             maxBatchValidateNativeRow($row, $observed);
             $hashes = [];
             if ($preserveAlbum) {
@@ -120,6 +130,39 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
         }
     }
     return $out;
+}
+
+/** Convert the exact, successful, original read-only observation into the editor input. */
+function maxBatchSingleVideoObservation(array $row, array $evidence): array
+{
+    maxEditNeed(($evidence['state'] ?? null) === 'native_preflight_passed'
+        && ($evidence['write_admission'] ?? null) === false, 'native_single_video_preflight_held');
+    $source = $evidence['source'];
+    $target = $evidence['target'];
+    maxEditNeed($source['source_version'] === $row['source_version']
+        && $source['source_url'] === $row['source_url']
+        && $source['source_catalog_id'] === 0
+        && hash_equals($row['original_legacy_identity_sha256'], $source['original_legacy_identity_sha256'])
+        && $target['publication_id'] === null && $target['provider_url_matches'] === true
+        && $target['published_ms'] === $row['target_ms'] && $target['target_fingerprint'] === $row['target_fingerprint']
+        && $target['native_edit_capability'] === 'supported' && $target['editor_title_prefix'] === true
+        && $target['commercial_caption_signal'] === true && $target['editor_protected_signal'] === false
+        && !in_array(true, $target['protection_signals'], true) && $target['manager_mentioned'] === false
+        && $target['target_media'] === ['video'] && $target['stable_media_ids'] === 1
+        && $target['button_count'] === 0 && $target['linked_message'] === false
+        && $target['markup_sha256'] === $row['target_native_markup_sha256'], 'single_video_preimage_changed');
+    return $source + [
+        'target_url'=>$target['target_url'],
+        'target_matches_native_archive'=>true,
+        'target_original_commercial_checked'=>true,
+        'target_occupied'=>0,
+        'target_or_hotel_registry_conflicts'=>$source['existing_main_hotel_bindings'],
+        'target_media'=>$target['target_media'],
+        'target_media_order_sha256'=>$target['attachment_order_sha256'],
+        'target_caption_sha256'=>$target['caption_sha256'],
+        'target_markup_sha256'=>$target['editor_markup_sha256'],
+        'blockers'=>['source_hotel_id_matches','source_button_resolves_to_hotel'],
+    ];
 }
 
 function maxBatchValidateNativeRow(array $row, array $observed): void

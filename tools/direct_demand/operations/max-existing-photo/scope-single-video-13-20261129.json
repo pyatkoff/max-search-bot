@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "archive_run_id": "46195119335",
+  "archive_sha256": "b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d",
+  "archive_registry_sha256": "403d5a293079cf8b5949fdb514db5bfadf04a372576d9bb20eaebd9a4bcbaed0",
+  "rows": [
+    {
+      "hotel_id": 1971,
+      "name": "Pickalbatros Palace Resort",
+      "source_id": 73,
+      "source_version": 16679,
+      "source_mid": "mid.ffffb6caf0606fed01a1798907fe189e",
+      "source_url": "https://max.ru/channel_anytour/AaF5iQf-GJ4",
+      "target_mid": "mid.ffffc1752b045fed019ba2b6a2c11fd9",
+      "target_url": "https://max.ru/anytour/AZuitqLBH9k",
+      "target_ms": 1767961436865,
+      "target_fingerprint": "a8133252a8f833853debc0b3a0154695520e5ca14629df535a88e26fdd8fc478",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "218cd8c1c0dc47a9d17e93fcbf8e907cc86d54ed2695cbb8f7791754a8161686",
+      "target_caption_sha256": "c0673744eb7f569e217da3a3de90651a3b2fe6ebc7d7406acba9b6bee240378b",
+      "target_markup_sha256": "bb32a80ea9d61b49de081e69a8010a648197e5ed99e038f368534b1c0c57fed3",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "57d12c535711658c3c84e92c56adf9e7b89e5ad0d9b5094a16bc0a8506c3d7dd",
+      "target_native_markup_sha256": "bd97f350d572400cab5fa614cbb7e420c156c17ade30fb95fdcb4a9fe35935a7",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 150,
+      "name": "Pickalbatros Citadel",
+      "source_id": 233,
+      "source_version": 18214,
+      "source_mid": "mid.ffffb6caf0606fed01a19e1e6dfc0021",
+      "source_url": "https://max.ru/channel_anytour/AaGeHm38ACE",
+      "target_mid": "mid.ffffc1752b045fed019f5094a9745409",
+      "target_url": "https://max.ru/anytour/AZ9QlKl0VAk",
+      "target_ms": 1783763347828,
+      "target_fingerprint": "bd7b3612348b4133e536121cbfea1ba755ab8c41aa0d7787a89ac034a904bc7e",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "a81f6ff0b25b3513891e0a42eae712911fc8625b46a3391c9592c74427e3a0c3",
+      "target_caption_sha256": "a23486ca8d995c3c8116383e94b5642cd9fe8d9645ae4a42bb86e94e0a2210e2",
+      "target_markup_sha256": "a68acc578353236f36ff23165dfed26542de7665d16decd1eb6c9cd5a3f2e016",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "e077407318cc5c2c154b20e1a29b8467d1d75f117f10ac8f86254d3041126ffe",
+      "target_native_markup_sha256": "7f7ed5615cd666483b452f6e8e22c6ea8f3db8ed6adb414df4d578cec1d1583e",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 247,
+      "name": "Long Beach Resort",
+      "source_id": 516,
+      "source_version": 16803,
+      "source_mid": "mid.ffffb6caf0606fed01a1b5e6b41b407d",
+      "source_url": "https://max.ru/channel_anytour/AaG15rQbQH0",
+      "target_mid": "mid.ffffc1752b045fed019d868060613f9a",
+      "target_url": "https://max.ru/anytour/AZ2GgGBhP5o",
+      "target_ms": 1776078053473,
+      "target_fingerprint": "a57d25ee784c0b98e0b30893d632ca0af1455e071453ccb323cb411c91edead0",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "47e58b3d8e8a765c306a96d38b0f7ed58afb4d86d582801332fc17185ede0bcb",
+      "target_caption_sha256": "dfda6f295f1316bbf04e6dd14ab2f227f232cf09dc3ee60cc1220b6a7da80202",
+      "target_markup_sha256": "75db116ceb712ea43633f7291201951b1c02a07bfdb317b17bb6f540c41fd13a",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "104e319733ab0f749cbe074f18376e4b5a73343c814cf35f47cad7fd9061e1d3",
+      "target_native_markup_sha256": "38f13782ede61b2d74b6089effa0378cc2dcba826481b3bff6206897a2eddfb6",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 996,
+      "name": "Corendon Playa Kemer",
+      "source_id": 755,
+      "source_version": 16185,
+      "source_mid": "mid.ffffb6caf0606fed01a1b7003f621afd",
+      "source_url": "https://max.ru/channel_anytour/AaG3AD9iGv0",
+      "target_mid": "mid.ffffc1752b045fed019d24a66aed09d5",
+      "target_url": "https://max.ru/anytour/AZ0kpmrtCdU",
+      "target_ms": 1774436379373,
+      "target_fingerprint": "c84b3dca657573e075123dc9438778b95b89ab63e2a0f0f3604907c3384998be",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "783811f93e86e31d7a9cce20820b57eb15be2cb7de12308e26928d0238076f7c",
+      "target_caption_sha256": "ce1c81bfe866907b024a5547efa506dc359bddcde13176b531aa5c373d7a1ab8",
+      "target_markup_sha256": "37ac9fa4a572c07c34827d309444e9aac38f8de9e44888fdeefbc6de4b79771c",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "938652b42885926311cab4556aac4a920cd594c1bb3254779fc9304d72df85fe",
+      "target_native_markup_sha256": "83ae8797294dc62520931cab0f83a60a7644adf57b7b880a629d83d523bdd17e",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 1124,
+      "name": "Club Hotel Sidelya",
+      "source_id": 944,
+      "source_version": 18797,
+      "source_mid": "mid.ffffb6caf0606fed01a1b781ebc84c13",
+      "source_url": "https://max.ru/channel_anytour/AaG3gevITBM",
+      "target_mid": "mid.ffffc1752b045fed019fd65dc0d62fc3",
+      "target_url": "https://max.ru/anytour/AZ_WXcDWL8M",
+      "target_ms": 1786007896278,
+      "target_fingerprint": "e45922d86079e2245a2fabfa02791e06dd70e8864702f107322b59967e8abc6e",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "e675825668e717f5cea3f11075810aaa278213ea0a8693c4749b99ad27363cb7",
+      "target_caption_sha256": "728d6748594425a279a68f783b82a9054f9e163faf35c836e2b0e0cb6f394cac",
+      "target_markup_sha256": "dc12a53cbe343d472384680b3667028844417317fa11034399ba57e47679abf5",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "1e57c5bcc6344ddcf00a11370fe6fdfdca0db30eeb0362425dbf10c8cf6a9d78",
+      "target_native_markup_sha256": "79ccbcdd05e10c144208173920ebc10de9031de29efb1f3f4ae742f34d814a91",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 61159,
+      "name": "Aloft Palm Jumeirah",
+      "source_id": 961,
+      "source_version": 17097,
+      "source_mid": "mid.ffffb6caf0606fed01a1b793e6431850",
+      "source_url": "https://max.ru/channel_anytour/AaG3k-ZDGFA",
+      "target_mid": "mid.ffffc1752b045fed019ff0e23bf611f5",
+      "target_url": "https://max.ru/anytour/AZ_w4jv2EfU",
+      "target_ms": 1786452786166,
+      "target_fingerprint": "4ba245c889bfc4ad9c141beb7f5836edc5557ee543af85ebc50ef2ae5234cd84",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "05ef62764a03e7d974fbbe1097482fb5035fddf8d5ebe4f39da45544f71e3597",
+      "target_caption_sha256": "0b6b663f77f6b395221d6edf6ac30231cf27cd224b4cc89f956a5b6f7b296e35",
+      "target_markup_sha256": "6dc44e20bf99596b76b50c568c78ea417bf4ddc848a73760f9716acbba668489",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "d11f458fb4c668487716274d5e718911a4050fa27deb6ec1bf23e705c4094092",
+      "target_native_markup_sha256": "9813c717c97a74546a94e5cebf8cbb6bdab8bacfe10b6e35ee30ae1dc4d4e2cd",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 115918,
+      "name": "Rixos Radamis",
+      "source_id": 284,
+      "source_version": 17856,
+      "source_mid": "mid.ffffb6caf0606fed01a19e8a66811267",
+      "source_url": "https://max.ru/channel_anytour/AaGeimaBEmc",
+      "target_mid": "mid.ffffc1752b045fed019cf0e2ae584483",
+      "target_url": "https://max.ru/anytour/AZzw4q5YRIM",
+      "target_ms": 1773567913560,
+      "target_fingerprint": "1db5e6a4d4d97935cad9e0a90845f4c0c983b004d6723ab6289c76c522df0b8f",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "1ed77b5876329a4f8c3bd09ad0f1189a98c340d2b01bd2189a6581ba7b80577c",
+      "target_caption_sha256": "3db8f8d17bff8142dd35adac2fd1b8670ff163ece39f49afcdb50c94b67536b2",
+      "target_markup_sha256": "ebe3b6ed31c73afac20ba27e3152fc425ad78e985437b74161e0c4cc210e640a",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "751149e34fb07df6154e3ba398298319560ea5dd953f592f2f9431f37de712db",
+      "target_native_markup_sha256": "642c9851741875904918db90a61dbd6beef49bdf7be4ee5e3b0f01ad2c9d9542",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 128087,
+      "name": "Wyndham Garden Phuket Kamala",
+      "source_id": 501,
+      "source_version": 15841,
+      "source_mid": "mid.ffffb6caf0606fed01a1b5d312c949c2",
+      "source_url": "https://max.ru/channel_anytour/AaG10xLJScI",
+      "target_mid": "mid.ffffc1752b045fed019f93423d06001e",
+      "target_url": "https://max.ru/anytour/AZ-TQj0GAB4",
+      "target_ms": 1784882019590,
+      "target_fingerprint": "e305d1480c285ca7c8c1430a1c17219e47b79c6e0177734bf64a6ea12ae2aa37",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "affafd1f4b0bc1de64f92a1e1cf7448a4f2b618959c4f13047b9a0d76d312fdc",
+      "target_caption_sha256": "ecae2adcae8a60f74bc763edc9aef5b4d3e4ef5a0bc26f3a374b2245c7fbe4c4",
+      "target_markup_sha256": "cd07718927485b968ca4427fc55556e639f73679be47957320607f5b9c5c5c63",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "5c0b27fad5bb6cd9b243c0c854506a742cd2b3d11ac2d13baa01cff51a3e39e4",
+      "target_native_markup_sha256": "32f7648d9fab91590c6a25544abe12ec9e6cefba652c108076b6d584be587033",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 70030,
+      "name": "Utopia Beach Club",
+      "source_id": 1149,
+      "source_version": 18182,
+      "source_mid": "mid.ffffb6caf0606fed01a1bb925f2a5786",
+      "source_url": "https://max.ru/channel_anytour/AaG7kl8qV4Y",
+      "target_mid": "mid.ffffc1752b045fed019a6ded555074aa",
+      "target_url": "https://max.ru/anytour/AZpt7VVQdKo",
+      "target_ms": 1762780861776,
+      "target_fingerprint": "9a4f0acfd843f5903e45699c1d9fd917cbaed01d69094fcf2ccebb2044eb28f2",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "4a9cb17ca22068f1e144de375c5586a4689adbc9749b0ad598128950e977e6ba",
+      "target_caption_sha256": "ce9ef2600be0f4cc8ae83595dfde26ace13d3529881f5288b8b988492aba8aaa",
+      "target_markup_sha256": "4c80b6f0983465c71d77990c15aad4363a74f799a4239009e427617a0e565105",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "d3ed67d3fcea426d6af38bd24d33b3e11b3078ca6ce414b8be79d26aac992f09",
+      "target_native_markup_sha256": "f54e6d9868aeb6daa80eeb0fd4aa0ad69c2c35e28dca809fceb7e7b4357b0b16",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 68907,
+      "name": "Amarina Abu Soma Resort",
+      "source_id": 1198,
+      "source_version": 18271,
+      "source_mid": "mid.ffffb6caf0606fed01a1d02af00f605a",
+      "source_url": "https://max.ru/channel_anytour/AaHQKvAPYFo",
+      "target_mid": "mid.ffffc1752b045fed019d71932b30617b",
+      "target_url": "https://max.ru/anytour/AZ1xkyswYXs",
+      "target_ms": 1775726963504,
+      "target_fingerprint": "5d1b53e869fa95a3baddff573431135195b2a4ce0a7a093729333ddaa586839b",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "f264967d0f7aa475966c243744dc08639b14260c5c84686f0a7e934df301c407",
+      "target_caption_sha256": "870df6de3bdb5361d2b7b51c0c1168c196b1ab04cb42cef3b34abdd4ec81c1f5",
+      "target_markup_sha256": "a5877c100f7b92b6e27d73f990cdeed6a9bee62b7b93451f96a085a0b60d8c5c",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "79dafccd49678f4e5da7b7af247cb6fb93edd1a13133bbd3955f8506489439cf",
+      "target_native_markup_sha256": "fa283395d936fe5d0557f1ce68ba2cda6762f1548252de7d24df4c05b917e019",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 112914,
+      "name": "Sunrise Anjum Resort",
+      "source_id": 184,
+      "source_version": 16747,
+      "source_mid": "mid.ffffb6caf0606fed01a19ce9b9eb18f1",
+      "source_url": "https://max.ru/channel_anytour/AaGc6bnrGPE",
+      "target_mid": "mid.ffffc1752b045fed019e9cf4b2645d32",
+      "target_url": "https://max.ru/anytour/AZ6c9LJkXTI",
+      "target_ms": 1780749742692,
+      "target_fingerprint": "5a4b5a61b1fa66125e745f67c25c8de95bfc31b0bbb6312b80f0287db016ddb3",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "984bb9d12a276e0ed788f7d9f5aba5e419ef92dce01f793884ae8a3bd3ed38a8",
+      "target_caption_sha256": "b57802e5e596c6676714fb3c9d8785d49a9a1f444a5ddcba13506828c6c37ced",
+      "target_markup_sha256": "a8c9d3b724a9e5659c07369020fa88072e54eae18da12845d0ec01fec25bfd70",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "fb694771d71e43ea72d424f5f0ed4099408ca8f6c6c7f24bdd95a14f96f5734d",
+      "target_native_markup_sha256": "9e634cf6aacaeedf0f0abb578b1ce09d5a45d9308a00e81f6fff9694aa79294a",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 178,
+      "name": "Desert Rose",
+      "source_id": 241,
+      "source_version": 18307,
+      "source_mid": "mid.ffffb6caf0606fed01a19e1ebf3e502c",
+      "source_url": "https://max.ru/channel_anytour/AaGeHr8-UCw",
+      "target_mid": "mid.ffffc1752b045fed019dba83de551c3f",
+      "target_url": "https://max.ru/anytour/AZ26g95VHD8",
+      "target_ms": 1776950697557,
+      "target_fingerprint": "ce34532d5a771661894e9277c26543760aaeebc5b31d16aca66741f3696d6db6",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "49297280fb8bd1cef73671b461518c8debe137d44404453a7416d6522624e7dc",
+      "target_caption_sha256": "f475b1b8828d561c5db8e57d653fa37a5f43503a2f5f912dfbf8b3502f5c2a7d",
+      "target_markup_sha256": "64c6d18aab3f60488f89ea00d69c559e30ff92365c1dbc4cd8fdf09056420309",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "0a9f065b200a04c811965945fec9ef243e35e0261bc3ee71171f1475c2ce0f90",
+      "target_native_markup_sha256": "3e81b2bb9ea8b1339003e03d2a11ca9b0d975d778f027fff4c71d497d6149b5b",
+      "same_hotel_commercial_media_reviewed": true
+    },
+    {
+      "hotel_id": 120209,
+      "name": "Lusso Sorgun",
+      "source_id": 734,
+      "source_version": 18083,
+      "source_mid": "mid.ffffb6caf0606fed01a1b6fc3cd41f7b",
+      "source_url": "https://max.ru/channel_anytour/AaG2_DzUH3s",
+      "target_mid": "mid.ffffc1752b045fed019a585c1aaa1f39",
+      "target_url": "https://max.ru/anytour/AZpYXBqqHzk",
+      "target_ms": 1762419022506,
+      "target_fingerprint": "1c8e3af305e562dd912657e9829a8286aecc3618a36e04c2b241629d0dd2e72d",
+      "target_media": [
+        "video"
+      ],
+      "target_media_order_sha256": "05a61d83d7920d80e5524bdeb15ab8db2a1583200497f154a4889abaaa70a20a",
+      "target_caption_sha256": "8bb44a5bfdab0b9c00eb049ed1ce14703077f66d8ba191fefc12311d91cabcad",
+      "target_markup_sha256": "e152ba4dfbd3f0e8479149b2d82a1eb7c15450839dea56f3a14d2c55c8d06879",
+      "mode": "same_hotel_media_button",
+      "original_legacy_identity_sha256": "2f6b2cd41e25ec829f7bc3bb0d4fbc0f3382634eb201c8963f7f45b03cb13e0b",
+      "target_native_markup_sha256": "6c8a73c300f666a36c5a13e8284825256c2c4d69058120f7bbe7aa89af102827",
+      "same_hotel_commercial_media_reviewed": true
+    }
+  ],
+  "native_source": {
+    "run_id": 46297994453,
+    "job_id": 141456239439,
+    "artifact_id": 15324658986,
+    "zip_sha256": "25164e58440d093c8881aa2bc4fce00e3d01d150a61055720dec2c65279e7345",
+    "json_sha256": "e71d64dbfd44f15a7a0753478c2dd7fd38172201a6e03d5ed8e33fdc4c6f318a",
+    "operation": "max_single_video_native_preflight_read_only",
+    "attempt": 1,
+    "workflow_head": "6dd49b37e283a75d014359e4205fbbbcfe1cd700",
+    "repository_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83"
+  },
+  "route_readback": {
+    "repository": "pyatkoff/tour-max",
+    "run_id": 46298137764,
+    "job_id": 141456696794,
+    "observed_utc": "2026-11-29T18:57:46+00:00",
+    "write_calls": 0
+  }
+}
