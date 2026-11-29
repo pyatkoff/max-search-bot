@@ -262,7 +262,12 @@ $captionPlan = array_replace($originalMixedPlan, ['kind'=>'same_hotel_media_capt
     'caption'=>'Same Hotel Resort · Рассчитайте тур на свои даты']);
 $captionInput = $rotated;
 $captionInput['snapshot']['attachments'][0]['token'] = 'original-photo-token';
-$payload = maxEditMediaCaptionBody($captionInput, $captionPlan, 'https://max.ru/'.MAX_BOT.'?start=p_'.str_repeat('a',24));
+$payload = maxEditMediaCaptionBody(maxEditMediaCaptionAttachments($captionInput, $captionPlan),
+    $captionPlan, 'https://max.ru/'.MAX_BOT.'?start=p_'.str_repeat('a',24));
+$noToken = $captionInput;
+unset($noToken['snapshot']['attachments'][0]['token']);
+check(refuses(fn()=>maxEditMediaCaptionAttachments($noToken,$captionPlan),'reviewed_media_token_unavailable'),
+    'missing reusable native photo token holds before creating a write intent');
 check($payload['text'] === $captionPlan['caption']
     && array_column($payload['attachments'], 'type') === ['image','video','inline_keyboard']
     && $payload['attachments'][0]['payload']['token'] === 'original-photo-token'

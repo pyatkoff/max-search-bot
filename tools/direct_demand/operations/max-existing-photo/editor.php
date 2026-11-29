@@ -304,13 +304,10 @@ function maxEditValidatePost(array $read, array $proof, array $plan): void
         && $contentMatches, 'updated_text_photo_or_history_unconfirmed');
 }
 
-/** Match the live message and reuse its ordered tokens. Only the text and keyboard change. */
-function maxEditMediaCaptionBody(array $read, array $plan, string $button): array
+/** Match the live message and reuse its ordered tokens. */
+function maxEditMediaCaptionAttachments(array $read, array $plan): array
 {
     maxEditRequireMediaPreimage($read, $plan);
-    maxEditNeed($plan['kind'] === 'same_hotel_media_caption'
-        && preg_match('~\Ahttps://max\.ru/' . preg_quote(MAX_BOT, '~') . '\?start=p_[A-Za-z0-9_-]{24}\z~D', $button) === 1,
-        'reviewed_media_button_unconfirmed');
     $attachments = [];
     foreach ($read['snapshot']['attachments'] as $attachment) {
         $type = $attachment['type'];
@@ -319,6 +316,14 @@ function maxEditMediaCaptionBody(array $read, array $plan, string $button): arra
             : is_string($token) && $token !== '', 'reviewed_media_token_unavailable');
         $attachments[] = ['type'=>$type, 'payload'=>['token'=>$token]];
     }
+    return $attachments;
+}
+
+function maxEditMediaCaptionBody(array $attachments, array $plan, string $button): array
+{
+    maxEditNeed($plan['kind'] === 'same_hotel_media_caption'
+        && preg_match('~\Ahttps://max\.ru/' . preg_quote(MAX_BOT, '~') . '\?start=p_[A-Za-z0-9_-]{24}\z~D', $button) === 1,
+        'reviewed_media_button_unconfirmed');
     $attachments[] = ['type'=>'inline_keyboard', 'payload'=>['buttons'=>[[[
         'type'=>'link', 'text'=>'Рассчитать на мои даты', 'url'=>$button,
     ]]]]];
@@ -328,8 +333,13 @@ function maxEditMediaCaptionBody(array $read, array $plan, string $button): arra
 
 /** Run one admitted edit using the existing fenced registry and MAX transport. */
 function maxEditApplyMediaCaption(
-    ChannelPostRegistryService $registry, int $id, int $version, array $plan, array $proof, $file, $lease, string $leasePath
+    ChannelPostRegistryService $registry, int $id, int $version, array $plan, array $proof,
+    $file, $lease, string $leasePath, string $routeObservedUtc, bool &$started
 ): void {
+    $attachments = maxEditMediaCaptionAttachments(maxEditRead($plan['target_mid'], MAIN_MAX), $plan);
+    maxEditAssertLeaseIdentity($lease, $leasePath);
+    maxEditInstalled($proof['installed_sha']);
+    maxEditRequireFreshRoute($routeObservedUtc, microtime(true));
     $claim = $registry->claimPublication($id, $version);
     maxEditNeed(is_array($claim) && ($claim['external_message_id'] ?? '') === $plan['target_mid']
         && ($claim['channel']['button_text'] ?? '') === 'Рассчитать на мои даты'
@@ -338,12 +348,10 @@ function maxEditApplyMediaCaption(
         'reviewed_media_claim_changed');
     $token = (string)$claim['claim_token'];
     $button = ChannelPostButtonTransport::buttonUrl($claim);
-    $body = maxEditMediaCaptionBody(maxEditRead($plan['target_mid'], MAIN_MAX), $plan, $button);
-    maxEditAssertLeaseIdentity($lease, $leasePath);
-    maxEditInstalled($proof['installed_sha']);
-    maxEditRequireFreshRoute($plan['route_observed_utc'], microtime(true));
+    $body = maxEditMediaCaptionBody($attachments, $plan, $button);
     maxEditReceipt($file, ['state'=>'reviewed_media_edit_started', 'publication_id'=>$id, 'version_id'=>$version]);
     maxEditNeed($registry->markExternalWriteStarted($id, $version, $token), 'write_claim_or_config_changed');
+    $started = true;
     $status = 0;
     try {
         $put = MaxTransport::request('https://platform-api2.max.ru', MAX_SEARCH_TOKEN, 'PUT', '/messages',
@@ -430,6 +438,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             && ($checking ? count($argv) === 5 : count($argv) === 6
                 && preg_match('/\A[a-f0-9]{64}\z/D', $approved) === 1), 'exact_mode_plan_and_release_required');
         $plan = maxEditPlan($path, $planSha, $batchApproval);
+        $updateMediaCaption = $plan['kind'] === 'same_hotel_media_caption';
         $base = '/var/www/anytoour/data/channel-post-operations';
         $leasePath = $base . '/monitor-price-after-collection-v1.jsonl';
         if ($batchApproval !== null && !$preparing) {
@@ -501,19 +510,24 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         if ($batchApproval !== null && array_key_exists('route_observed_utc', $batchApproval)) {
             maxEditRequireFreshRoute($batchApproval['route_observed_utc'], microtime(true));
         }
+        $captionOriginal = null;
+        if ($updateMediaCaption) {
+            maxEditNeed(is_resource($lease) && ($channel['button_text'] ?? '') === 'Рассчитать на мои даты',
+                'reviewed_media_button_unconfirmed');
+            maxEditRequireFreshRoute($batchApproval['route_observed_utc'] ?? null, microtime(true));
+            $captionOriginal = maxEditRead($plan['target_mid'], MAIN_MAX);
+            maxEditMediaCaptionAttachments($captionOriginal, $plan);
+        }
         maxEditNeed(mkdir($directory, 0700), 'target_receipt_exists_no_replay');
         $file = fopen($directory . '/receipt.jsonl', 'x');
         maxEditNeed(is_resource($file), 'durable_edit_receipt_create_failed');
-        maxEditReceipt($file, ['state' => 'first_edit_started', 'checkpoint_sha256' => $sealed,
-            'plan_sha256' => $planSha] + $proof);
-        $started = true;
+        maxEditReceipt($file, ['state' => $updateMediaCaption ? 'reviewed_media_preflight_admitted' : 'first_edit_started',
+            'checkpoint_sha256' => $sealed, 'plan_sha256' => $planSha] + $proof);
+        $started = !$updateMediaCaption;
         $preserveAlbum = $plan['kind'] === 'same_hotel_album_button';
-        $updateMediaCaption = $plan['kind'] === 'same_hotel_media_caption';
         if ($preserveAlbum || $preserveMedia) {
-            $changed = maxEditRead($plan['target_mid'], MAIN_MAX);
-            if ($updateMediaCaption) {
-                maxEditRequireMediaPreimage($changed, $plan);
-            } else {
+            $changed = $captionOriginal ?? maxEditRead($plan['target_mid'], MAIN_MAX);
+            if (!$updateMediaCaption) {
                 maxEditValidatePost($changed, $proof, $plan);
             }
             maxEditNeed(empty($changed['snapshot']['keyboard']), 'target_keyboard_changed');
@@ -560,8 +574,8 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         if ($updateMediaCaption) {
             maxEditNeed(($registered['state'] ?? '') === 'pending' && is_resource($lease),
                 'reviewed_media_registry_not_pending');
-            $plan['route_observed_utc'] = $batchApproval['route_observed_utc'] ?? null;
-            maxEditApplyMediaCaption($registry, $id, $version, $plan, $proof, $file, $lease, $leasePath);
+            maxEditApplyMediaCaption($registry, $id, $version, $plan, $proof,
+                $file, $lease, $leasePath, $batchApproval['route_observed_utc'], $started);
         } elseif (($registered['state'] ?? '') === 'pending') {
             maxEditInstalled($sha);
             maxEditReceipt($file, ['state' => 'existing_message_button_check_started', 'publication_id' => $id, 'version_id' => $version]);

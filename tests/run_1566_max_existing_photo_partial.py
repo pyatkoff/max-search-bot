@@ -34,6 +34,9 @@ assert visits==[("--batch-check",1),("--batch-apply",1),("--batch-check",2),("--
 assert states[3]["state"]=="stopped_before_edit" and all(states[n]["state"]=="untouched" for n in range(4,8))
 states,visits=exercise({"state":"stopped_before_edit","reason":"target_receipt_exists_no_replay"})
 assert len(visits)==12 and all(states[n]["state"]=="existing_max_message_updated_and_verified" for n in [1,4,5,6,7])
+states,visits=exercise({"state":"stopped_before_edit","reason":"reviewed_media_token_unavailable"})
+assert len(visits)==12 and states[2]["state"]=="stopped_before_edit"
+assert all(states[n]["state"]=="existing_max_message_updated_and_verified" for n in [1,4,5,6,7])
 states,visits=exercise({"state":"stopped_before_edit","reason":"editor_busy"})
 assert len(visits)==4 and states[4]["state"]=="untouched"
 print("Partial MAX confirmations, ambiguity and common lease passed")
