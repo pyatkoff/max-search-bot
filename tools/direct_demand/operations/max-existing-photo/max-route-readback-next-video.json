@@ -1,6 +1,30 @@
 {
   "publisher_pr": 1805,
-  "prepare_only": true,
+  "targets": [
+    {
+      "offer_id": "max_82716",
+      "target_mid": "mid.ffffc1752b045fed019ef8b30b7b1628"
+    },
+    {
+      "offer_id": "max_81173",
+      "target_mid": "mid.ffffc1752b045fed019e40a7c736677e"
+    },
+    {
+      "offer_id": "max_386",
+      "target_mid": "mid.ffffc1752b045fed019fa27dca7703a5"
+    },
+    {
+      "offer_id": "max_23283",
+      "target_mid": "mid.ffffc1752b045fed01a08b24beb60c11"
+    },
+    {
+      "offer_id": "max_32577",
+      "target_mid": "mid.ffffc1752b045fed019e78e40bf155e4"
+    }
+  ],
+  "run_id": 46299935181,
+  "job_id": 141462281132,
+  "observed_utc": "2026-11-29T19:16:24+00:00",
   "native_source": {
     "run_id": 46299937993,
     "job_id": 141462289140,
@@ -10,5 +34,12 @@
     "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
     "zip_sha256": "f0e96efca7e7567a19bd8308868a13519e4dac71eadc727217890bc6fe0b2947",
     "json_sha256": "138a515e7e2fd214bdf7572c3209e4acf40b9a616bf38376f6ef5fda0ad6624f"
+  },
+  "preparation_source": {
+    "run_id": 46300316682,
+    "job_id": 141463484853,
+    "artifact_id": 15325179634,
+    "workflow_head": "ab62f1f64427c3224ede096035eb75fbae7dfc70",
+    "zip_sha256": "42f0088ed4741e561a7b05c2187306c09ddbbdb730bc6a379b456c9d21011954"
   }
 }
