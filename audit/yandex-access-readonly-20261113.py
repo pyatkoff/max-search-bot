@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
 COUNTER = 98615635
 CLIENT_LOGIN = 'anytour2024tp'
-MAX_BYTES, TOTAL_SECONDS = 2 * 1024 * 1024, 90
+MAX_BYTES, TOTAL_SECONDS = 4 * 1024 * 1024, 180
 WORDSTAT_KEYS = ('WORDSTAT_OAUTH_TOKEN', 'YANDEX_WORDSTAT_OAUTH_TOKEN', 'YANDEX_WORDSTAT_TOKEN')
 DIRECT_BODY = {'method': 'get', 'params': {'SelectionCriteria': {},
                'FieldNames': ['Id'], 'Page': {'Limit': 1}}}
@@ -34,7 +34,7 @@ ENDPOINTS = {
         'phrase': 'замена аккумулятора iphone', 'period': 'monthly',
         'fromDate': '2024-11-01', 'toDate': '2026-10-31', 'regions': [22], 'devices': ['all']}),
 }
-RESULT = {'schema_version': 1, 'probe_id': 'appleservice39-yandex-access-20261113',
+RESULT = {'schema_version': 1, 'probe_id': 'anytour-legacy-tg-direct-20261129',
           'started_at_utc': datetime.now(timezone.utc).isoformat(),
           'server_writes': False, 'advertising_writes': False, 'database_opened': False,
           'token_exported': False, 'requests': [], 'errors': [],
@@ -90,204 +90,212 @@ def load_local_config():
         raise Stop('READ_ONLY_NOT_TRUE')
     if str(conf('YANDEX_DIRECT_SANDBOX', 'false')).lower() not in ('false', '0'):
         raise Stop('SANDBOX_ENABLED')
-    credential_pattern = r'(?:WORDSTAT_[A-Z0-9_]+|YANDEX_(?:WORDSTAT|CLOUD|SEARCH)_[A-Z0-9_]+|YC_[A-Z0-9_]*(?:TOKEN|KEY|SECRET|ID)[A-Z0-9_]*)'
-    names = {'YANDEX_OAUTH_TOKEN'} | {key for key in set(cfg) | set(os.environ)
-        if len(key) <= 80 and re.fullmatch(credential_pattern, key)}
-    if len(names) > 30:
-        raise Stop('CREDENTIAL_METADATA_BOUND')
-    present = lambda key: isinstance(conf(key), str) and bool(conf(key).strip())
-    RESULT['credential_presence'] = {key: present(key) for key in sorted(names)}
     token = conf('YANDEX_OAUTH_TOKEN')
     if not isinstance(token, str) or not token.strip() or re.search(r'\s', token):
         raise Stop('LOCAL_TOKEN_MISSING_OR_INVALID')
-    dedicated = [key for key in WORDSTAT_KEYS if present(key)]
-    selected = dedicated[0] if len(dedicated) == 1 else 'YANDEX_OAUTH_TOKEN'
-    wordstat_token = conf(selected)
-    if not isinstance(wordstat_token, str) or re.search(r'\s', wordstat_token):
-        raise Stop('WORDSTAT_TOKEN_INVALID')
-    RESULT['wordstat']['selected_token_key'] = selected
-    RESULT['wordstat']['token_selection'] = 'single_configured_wordstat_token' if len(dedicated) == 1 else 'existing_yandex_oauth_token'
     RESULT['local_config_verified'] = True
-    return token, wordstat_token, [conf(key) for key in names if present(key)]
+    return token, None, None
 
 
-def make_reader(tokens, deadline):
-    # Default ProxyHandler and HTTPSHandler retain inherited proxy/CA settings.
-    opener = urllib.request.build_opener(NoRedirect())
-    token, wordstat_token, sensitive_values = tokens
-    last_wordstat_start = None
-    def safe_body(body):
-        if isinstance(body, str):
-            for secret in sensitive_values:
-                if secret: body = body.replace(secret, '[REDACTED]')
-            return body
-        if isinstance(body, list): return [safe_body(value) for value in body]
-        if isinstance(body, dict):
-            return {safe_body(key): safe_body(value) for key, value in body.items()
-                    if key.casefold() not in ('authorization', 'proxy-authorization')}
-        return body
-    def read(name):
-        nonlocal last_wordstat_start
-        if name not in ENDPOINTS or name in {r['endpoint'] for r in RESULT['requests']}:
-            raise Stop('ENDPOINT_NOT_ALLOWED_OR_ALREADY_ATTEMPTED')
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or len(RESULT['requests']) >= 5:
-            raise Stop('REQUEST_BUDGET')
-        method, url, payload = ENDPOINTS[name]
-        wordstat = name.startswith('wordstat_')
-        if wordstat and last_wordstat_start is not None:
-            pace = max(0, 1 - (time.monotonic() - last_wordstat_start))
-            if pace >= remaining: raise Stop('TIME_BUDGET')
-            time.sleep(pace)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0: raise Stop('TIME_BUDGET')
-        headers = {'Accept': 'application/json', 'Accept-Language': 'ru',
-                   'Authorization': ('OAuth ' if name == 'metrika_counter' else 'Bearer ') + (wordstat_token if wordstat else token)}
-        if method == 'POST': headers['Content-Type'] = 'application/json; charset=utf-8'
-        if name == 'direct_campaign_access':
-            headers.update({'Client-Login': CLIENT_LOGIN, 'Content-Type': 'application/json; charset=utf-8'})
-        request = urllib.request.Request(url, data=json.dumps(payload, separators=(',', ':')).encode() if payload is not None else None,
-                                         headers=headers, method=method)
-        attempt = {'endpoint': name, 'method': method, 'http': None}
-        RESULT['requests'].append(attempt)
-        if wordstat:
-            last_wordstat_start = time.monotonic()
-            RESULT['wordstat']['requested'] = True
+from collections import Counter, defaultdict
+from urllib.parse import urlsplit, unquote
+
+CASE = {
+    '1725': ('4ce74t6fa6','d7d50re97y','n04mo9e8g3','w6h19rm98o','v54f5m0u0y','8z1n1p4rk1'),
+    '1706': ('k60i3nt32q',),
+    '1056': (),
+    '1077': (),
+}
+SLUG = {code: mid for mid,codes in CASE.items() for code in codes}
+ADS_FIELDS = {
+    'TextAdFieldNames':['Href','SitelinkSetId','TurboPageId'],
+    'ResponsiveAdFieldNames':['Href','SitelinkSetId'],
+    'DynamicTextAdFieldNames':['SitelinkSetId'],
+    'TextImageAdFieldNames':['Href','TurboPageId'],
+    'TextAdBuilderAdFieldNames':['Href','TurboPageId'],
+    'CpcVideoAdBuilderAdFieldNames':['Href','TurboPageId'],
+    'CpmBannerAdBuilderAdFieldNames':['Href'],
+    'CpmVideoAdBuilderAdFieldNames':['Href'],
+    'MobileAppAdFieldNames':['TrackingUrl'],
+    'MobileAppImageAdFieldNames':['TrackingUrl'],
+    'MobileAppAdBuilderAdFieldNames':['TrackingUrl'],
+    'ShoppingAdFieldNames':['SitelinkSetId','FeedId'],
+    'ListingAdFieldNames':['SitelinkSetId','FeedId'],
+}
+ROUTE_FIELDS={'Href','TrackingUrl','DomainUrl'}
+SERVICES={
+    'campaigns':'Campaigns','ads':'Ads','sitelinks':'SitelinksSets','adgroups':'AdGroups',
+}
+RESULT.pop('wordstat',None)
+
+
+def batches(rows, size):
+    for start in range(0,len(rows),size):
+        yield rows[start:start+size]
+
+
+def urls(raw):
+    for val in walk(raw, ROUTE_FIELDS):
+        if isinstance(val,str):
+            yield val
+
+
+def walk(val, keys):
+    if isinstance(val,list):
+        for item in val:
+            yield from walk(item,keys)
+    elif isinstance(val,dict):
+        for key, item in val.items():
+            if key in keys:
+                yield item
+            yield from walk(item,keys)
+
+
+def hits(value):
+    text=value
+    for _ in range(2):
+        text=unquote(text)
+    matches=set()
+    for start in re.finditer(r'(?=https?://)',text,re.I):
+        address=re.match(r'https?://[^\s<>"\']+',text[start.start():],re.I).group(0)
         try:
-            with opener.open(request, timeout=min(15, remaining)) as response:
-                status = response.status
-                raw = response.read(MAX_BYTES + 1)
-        except Stop:
-            raise
-        except urllib.error.HTTPError as error:
-            status = error.code
-            try: raw = error.read(MAX_BYTES + 1)
-            finally: error.close()
-        except Exception as failure:
-            reason = getattr(failure, 'reason', None)
-            detail = {'exception_class': type(failure).__name__, 'reason_class': type(reason).__name__}
-            for attr in ('errno', 'verify_code'):
-                value = getattr(reason, attr, None)
-                if type(value) is int: detail[attr] = value
-            attempt['network_error'] = detail
-            raise Stop('HTTPS_READ_FAILED') from None
-        attempt['http'] = status
-        if len(raw) > MAX_BYTES:
-            raise Stop('RESPONSE_TOO_LARGE', status)
+            url=urlsplit(address)
+            host=(url.hostname or '').casefold().removeprefix('www.')
+        except ValueError:
+            continue
+        path=url.path.casefold().rstrip('/')
+        telegram=re.fullmatch(r'/(?:s/)?anytour/([0-9]+)',path)
+        if host in {'t.me','telegram.me'} and telegram and telegram[1] in CASE:
+            matches.add((telegram[1],'telegram_post'))
+        landing=re.fullmatch(r'/poisk-turov-tg/([a-z0-9]{10})',path)
+        if host in {'anytour.online','anytoour.ru','app.anytoour.ru'} and landing and landing[1] in SLUG:
+            matches.add((SLUG[landing[1]],'retired_price_url'))
+    return matches
+
+
+def api(token, deadline):
+    opener=urllib.request.build_opener(NoRedirect())
+    def get(service, params):
+        if service not in SERVICES or len(RESULT['requests'])>=42 or time.monotonic()>=deadline:
+            raise Stop('READ_BUDGET')
+        request=urllib.request.Request('https://api.direct.yandex.com/json/v501/'+service,
+            method='POST',data=json.dumps({'method':'get','params':params}).encode(),
+            headers={'Authorization':'Bearer '+token,'Client-Login':CLIENT_LOGIN,
+                     'Content-Type':'application/json; charset=utf-8','Accept-Language':'ru'})
+        receipt={'service':service,'http':None}
+        RESULT['requests'].append(receipt)
         try:
-            def invalid_constant(_): raise ValueError('nonfinite')
-            body = json.loads(raw, parse_constant=invalid_constant)
-        except (ValueError, UnicodeDecodeError):
-            raise Stop('API_READ_REJECTED' if status != 200 else 'NON_JSON_RESPONSE', status) from None
-        if status != 200:
-            raise Stop('API_READ_REJECTED', status)
-        if not isinstance(body, dict):
-            raise Stop('INVALID_RESPONSE_SHAPE', status)
-        if body.get('errors') or body.get('error'):
-            error = body.get('error')
-            raise Stop('API_RESPONSE_ERROR', status, error.get('error_code') if isinstance(error, dict) else None)
-        if wordstat:
-            RESULT['wordstat']['responses'][name] = {'http': status, 'request': payload, 'raw_json': safe_body(body)}
-        return body
-    return read
+            with opener.open(request, timeout=min(15, max(1, deadline-time.monotonic()))) as response:
+                receipt['http']=response.status
+                raw=response.read(MAX_BYTES+1)
+        except urllib.error.HTTPError as err:
+            receipt['http']=err.code
+            err.close()
+            raise Stop('DIRECT_HTTP_REJECTED',receipt['http']) from None
+        except Exception:
+            raise Stop('DIRECT_TRANSPORT_FAILED') from None
+        if len(raw)>MAX_BYTES:
+            raise Stop('DIRECT_PAGE_TOO_LARGE',receipt['http'])
+        data=json.loads(raw)
+        error=data.get('error')
+        if error:
+            raise Stop('DIRECT_API_REJECTED',receipt['http'],error.get('error_code'))
+        doc=data.get('result')
+        key=SERVICES[service]
+        if not isinstance(doc,dict) or not isinstance(doc.get(key),list):
+            raise Stop('DIRECT_RESULT_INVALID',receipt['http'])
+        receipt['rows']=len(doc[key])
+        return doc[key],doc.get('LimitedBy')
+    return get
 
 
-def collect(read):
-    for endpoint in ('metrika_counter', 'direct_campaign_access'):
-        try:
-            body = read(endpoint)
-            if endpoint == 'metrika_counter':
-                counter = body.get('counter')
-                if not isinstance(counter, dict) or type(counter.get('id')) is not int or counter['id'] != COUNTER:
-                    raise Stop('EXACT_COUNTER_NOT_RETURNED')
-                status, zone = counter.get('status'), counter.get('time_zone_name')
-                if not isinstance(status, str) or not re.fullmatch('[A-Za-z_]{1,32}', status) or not isinstance(zone, str) or not re.fullmatch('[A-Za-z0-9_+/-]{1,64}', zone):
-                    raise Stop('INVALID_COUNTER_METADATA')
-                RESULT['metrika'] = {'access': 'confirmed', 'id': counter['id'], 'status': status, 'timezone': zone}
-            else:
-                result = body.get('result')
-                campaigns = result.get('Campaigns') if isinstance(result, dict) else None
-                if not isinstance(campaigns, list) or len(campaigns) > 1 or any(not isinstance(row, dict) or type(row.get('Id')) is not int or row['Id'] <= 0 for row in campaigns):
-                    raise Stop('DIRECT_GET_RESULT_NOT_CONFIRMED')
-                RESULT['direct'] = {'access': 'confirmed', 'campaign_rows_returned': len(campaigns), 'limit': 1}
-        except Stop as error:
-            RESULT['errors'].append({'stage': endpoint, **error.info})
-    collect_wordstat(read)
-    RESULT['status'] = 'COLLECTED' if not RESULT['errors'] else 'PARTIAL'
+def pages(get, service, params, limit, max_pages=20):
+    offset=0
+    for _ in range(max_pages):
+        rows, more=get(service,{**params,'Page':{'Limit':limit,'Offset':offset}})
+        yield from rows
+        if more is None:
+            return
+        if type(more) is not int or more<=offset:
+            raise Stop('DIRECT_PAGINATION_INVALID')
+        offset=more
+    raise Stop('DIRECT_PAGINATION_BOUND')
 
 
-def collect_wordstat(read):
+def collect(get):
+    campaigns=list(pages(get,'campaigns',{'SelectionCriteria':{},
+                                   'FieldNames':['Id','State','Type']},1000))
+    current=[c['Id'] for c in campaigns if c['State']=='ON']
+    RESULT['campaigns_seen']=len(campaigns)
+    RESULT['campaign_states']=dict(Counter(c['State'] for c in campaigns))
+    RESULT['campaigns_on']=len(current)
+    RESULT['ads_on']=0
+    RESULT['ad_type_counts']={}
+    RESULT['static_ads_complete']=False
+    RESULT['sitelinks_complete']=False
+    RESULT['adgroups_complete']=False
+    RESULT['link_hits']={mid:[] for mid in CASE}
+    feed_ids=set()
+    site_ids=defaultdict(set)
+    ad_types=Counter()
+    for ids in batches(current,20):
+        params={'SelectionCriteria':{'CampaignIds':ids,'States':['ON']},
+                'FieldNames':['Id','CampaignId','AdGroupId','State','Type','Subtype'],**ADS_FIELDS}
+        for ad in pages(get,'ads',params,300):
+            RESULT['ads_on']+=1
+            ad_types[ad.get('Type','UNKNOWN')]+=1
+            RESULT['ad_type_counts']=dict(ad_types)
+            identifiers={'campaign_id':ad['CampaignId'],'ad_id':ad['Id']}
+            found=set().union(*(hits(u) for u in urls(ad)))
+            for mid,kind in sorted(found):
+                RESULT['link_hits'][mid].append({**identifiers,'location':'ad','kind':kind})
+            for sid in walk(ad,{'SitelinkSetId'}):
+                if type(sid) is int: site_ids[sid].add(ad['Id'])
+            for fid in walk(ad,{'FeedId'}):
+                if type(fid) is int: feed_ids.add(fid)
+    RESULT['static_ads_complete']=True
+    RESULT['static_link_types']=dict(ad_types)
+    RESULTS={'requested':len(site_ids),'seen':0}
+    RESULT['sitelink_sets']=RESULTS
+    for ids in batches(sorted(site_ids),50):
+        params={'SelectionCriteria':{'Ids':ids},'FieldNames':['Id','Sitelinks'],'SitelinkFieldNames':['Href']}
+        for links in pages(get,'sitelinks',params,100):
+            RESULTS['seen']+=1
+            for mid,kind in sorted(set().union(*(hits(u) for u in urls(links)))):
+                RESULT['link_hits'][mid].append({'location':'sitelink','kind':kind,
+                                               'active_ads_using_set':len(site_ids[links['Id']])})
+    RESULT['sitelinks_complete']=RESULTS['seen']==RESULTS['requested']
+    RESULT['adgroup_count']=0
+    for ids in batches(current,20):
+        params={'SelectionCriteria':{'CampaignIds':ids},'FieldNames':['Id','CampaignId','Type'],
+          'DynamicTextAdGroupFieldNames':['DomainUrl'],'DynamicTextFeedAdGroupFieldNames':['FeedId'],
+          'SmartAdGroupFieldNames':['FeedId']}
+        for group in pages(get,'adgroups',params,300):
+            RESULT['adgroup_count']+=1
+            for mid,kind in sorted(set().union(*(hits(u) for u in urls(group)))):
+                RESULT['link_hits'][mid].append({'location':'adgroup','kind':kind,'campaign_id':group['CampaignId']})
+            for fid in walk(group,{'FeedId'}):
+                if type(fid) is int: feed_ids.add(fid)
+    RESULT['adgroups_complete']=True
+    RESULT['feed_ids_observed']=len(feed_ids)
+    RESULT['feed_contents_checked']=False
+
+
+def main():
     try:
-        tree = read('wordstat_regions')
-        matches = []
-        def visit(value, inherited_id=None):
-            if isinstance(value, list):
-                for child in value: visit(child)
-            elif isinstance(value, dict):
-                identity = value.get('regionId', value.get('id', inherited_id))
-                label = value.get('name', value.get('label', value.get('regionName')))
-                if str(identity) == '22' and isinstance(label, str) and label.casefold() in ('калининград', 'kaliningrad'):
-                    matches.append({'id': 22, 'name': label})
-                for key, child in value.items():
-                    if key == '22' and isinstance(child, str) and child.casefold() in ('калининград', 'kaliningrad'):
-                        matches.append({'id': 22, 'name': child})
-                    if isinstance(child, (dict, list)): visit(child, key if key.isdigit() else None)
-        visit(tree)
-        if not matches: raise Stop('KALININGRAD_CITY_NOT_RETURNED')
-        RESULT['wordstat']['region'] = matches[0]
-        RESULT['wordstat']['region_schema'] = 'returned_id_22_and_exact_city_name'
-    except Stop as error:
-        RESULT['errors'].append({'stage': 'wordstat_regions', **error.info})
-        RESULT['wordstat']['status'] = 'region_not_confirmed'
-        return
-    for endpoint, field in (('wordstat_top', 'topRequests'),):
-        try:
-            body = read(endpoint); rows = body.get(field)
-            if not isinstance(rows, list) or len(rows) > 10000:
-                raise Stop('WORDSTAT_ARRAY_NOT_RETURNED')
-            for row in rows:
-                if not isinstance(row, dict) or type(row.get('count')) is not int or row['count'] < 0:
-                    raise Stop('WORDSTAT_COUNT_INVALID')
-                if endpoint == 'wordstat_top':
-                    if not isinstance(row.get('phrase'), str) or not row['phrase']:
-                        raise Stop('WORDSTAT_PHRASE_INVALID')
-                else:
-                    try: datetime.strptime(row.get('date', ''), '%Y-%m-%d')
-                    except (ValueError, TypeError): raise Stop('WORDSTAT_DATE_INVALID') from None
-                    share = row.get('share')
-                    if type(share) not in (int, float) or not math.isfinite(share) or share < 0:
-                        raise Stop('WORDSTAT_SHARE_INVALID')
-            observation = RESULT['wordstat']['responses'][endpoint]
-            observation.update(schema_status='documented_array_confirmed', rows=len(rows))
-            if endpoint == 'wordstat_dynamics':
-                actual = [row['date'] for row in rows]
-                expected = [f'{2024 + (10 + i)//12}-{(10+i)%12+1:02}-01' for i in range(24)]
-                observation['requested_24_months_complete'] = actual == expected
-                observation['returned_dates'] = actual
-            else:
-                observation['period_validation'] = 'endpoint_declares_last_30_days_actual_freshness_not_independently_confirmed'
-        except Stop as error:
-            RESULT['errors'].append({'stage': endpoint, **error.info})
-            if error.info.get('http') in (401, 403, 410, 429) or error.info['code'] in ('TIME_BUDGET', 'REQUEST_BUDGET'):
-                break
-    RESULT['wordstat']['status'] = 'access_denied_or_incomplete' if any(row.get('stage', '').startswith('wordstat_') for row in RESULT['errors']) else 'responses_collected_for_review'
-
-
-if __name__ == '__main__':
-    def timeout(*_):
-        raise Stop('TIME_BUDGET')
-    signal.signal(signal.SIGALRM, timeout)
-    deadline = time.monotonic() + TOTAL_SECONDS
-    signal.alarm(TOTAL_SECONDS)
-    try:
-        RESULT['diagnostic_scope'] = 'Final bounded Wordstat-only transport classification; at most two calls, no passed API checks repeated'
-        collect_wordstat(make_reader(load_local_config(), deadline))
-        RESULT['status'] = 'COLLECTED' if not RESULT['errors'] else 'PARTIAL'
-    except Stop as error:
-        RESULT['errors'].append(error.info); RESULT['status'] = 'READ_FAILED'
+        token,_,_=load_local_config()
+        RESULT.pop('wordstat',None)
+        collect(api(token,time.monotonic()+TOTAL_SECONDS))
+        RESULT['status']='COLLECTED'
+    except Stop as err:
+        RESULT['status']='PARTIAL' if RESULT.get('ads_on') or RESULT.get('static_ads_complete') else 'READ_FAILED'
+        RESULT['errors'].append(err.info)
     except Exception:
-        RESULT['errors'].append({'code': 'LOCAL_READER_FAILED'}); RESULT['status'] = 'READ_FAILED'
-    finally:
-        signal.alarm(0)
-        RESULT['finished_at_utc'] = datetime.now(timezone.utc).isoformat()
-        print(json.dumps(RESULT, ensure_ascii=False, allow_nan=False))
+        RESULT['status']='PARTIAL' if RESULT.get('ads_on') or RESULT.get('static_ads_complete') else 'READ_FAILED'
+        RESULT['errors'].append({'code':'RESULT_CLASSIFICATION_FAILED'})
+    RESULT['finished_at_utc']=datetime.now(timezone.utc).isoformat()
+    print(json.dumps(RESULT,ensure_ascii=False,allow_nan=False))
+
+
+if __name__=='__main__':
+    main()

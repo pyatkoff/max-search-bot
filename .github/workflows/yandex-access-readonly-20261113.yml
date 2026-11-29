@@ -1,4 +1,4 @@
-name: Classify existing Wordstat HTTPS access
+name: Read active Direct links to four old Telegram posts
 on:
   push:
     branches: [audit/yandex-access-20261113]
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'b86956e5f0d59a4c3c3a3a9bd5429e1d980a70f2'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,13 +21,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Classify Wordstat HTTPS response without repeated passed checks
+      - name: Read existing Direct account destinations with no advertising writes
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 9bee0a34f6254c974bf18b4d579d48ca4dea65d0fa588daa1aa37ad0a0b1b9c7
-          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFuK0prVWhZZ0piaHdyUWd4cXlOQgo1djFTNzNROVllTGhXemNMeXRuWGJWUVNxNFdDSXpBTGRSWnduakhRRksvRmNOczlpQVRuN1FkQ0ttZWptN3I4ClNxWTY4RnJCUTYxK2lvbmVwOHNvYks1QkdxV2Fiak55d0dNMmViUmhZdG5oZE9tUVlMSjdpYmlRU3dEUUg5YzcKSGRQNXhNdERDOTE3U1BMYzd2eVI1TkNOaTJzQ3Z2ZFcxZWp2RU9XcWFwcDJsc2RRSnp3MkdWakIyQkdOM2xLdApCUzZpVkRPYTlCSTdWSHpENnh6Wmc5R21JZUV1WDRoSEZUNjVXejJBc0c2VFdkY3E3ZUJ2QXlReHZvbnpEM2srClEwWEZ4ZUMzdjExbWFYMUIzRHN2b1p6Ylg3bWozY05pZXVIWm13cE5uMVIxTzljcG5va1d1cnU1YnR0OUE1akkKeXdGdmcraHlHR1ExYjBzbWVxcnlESXhNMTFtMkJPOHlCZGpDUnNIakUxZC9la3J2d3BDSUFCZmxHYmJkRHErbwpiK3NuTWVoU3VuQzZOZ3YxVmNvY09xVFIvTlE5TDFsaHhKcnBFZko0a1YxRDUxVGhBQXJpV1IzSDlDVlZ1WElUCkJtTmhVS2NGMVJ1Q1dsQjhaSGhEbHhZMzdYQVdGY2IwUndGc2M0eWVEcTh6QWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+          READER_SHA256: 93dd3999f59ddfc4cc751b3f5850daf575a9b3bf3914822c02e2c705ebe7261d
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF4U01JZDk4U3UyK0FYVkh1enQyVApCZ243WWdaSlRhSlBVelFVenlHenBXd3FBQlNBRDc4MWNvOVAwZnM3R2dzWS9PaXlIVTJSUHkxTHRMR05LZjNRCnZ2WE0va1JzQ0czK1lsMHpkRHZXOGtMWWptREliYW1FcnJZUExwRStzMVVadkdtVUc1dEFzZkZpdmNpSWpyNFIKbGd0WllySHMzSFhPY0dEaS9JSnViZ0RLdDRJb3ZvSFFMWEtsNnRtV0xRZ3BiclMzT3dVWXQva1B0YjBQNTkybQpKdEJMZ1dUc0t6aXQzOS8vZE1DdVV2VTlKVU53UDFjNGdETmtROXIvMFZiUE9wc3R5Y0JVT2dPdnFXVWttYXB5CjQzNkViOHhhUnBqOU1kWEIrOGptOWVnQXN4N2dEdTVJTEF4VndBNnZ2VFNUK25JTDA4SmcxZ3ZwcEQvbW80VTAKMWc4dzFndFE2RFk3dEFHcXQrOWM4dFBSYjJDNi9SWmgrQzIvckM1K3BWV2RwUHMrWlJ4VXQ0amJEMVpZUmREYwpMYTkrYlB2d1g3NC9tMFkrNGV0TzB4VEJUSjd0OFN2Wi9qR2R6YW1nelRueVMyU0d2Sng0dVFzbUQ0UVVhdmduCkN3b2Y2MEFwM254blFIeFUxTHNCem0wVHIvVVdGVXNKS3luUzRISllzdDNkQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: python3 audit/yandex-access-runner-20261113.py
       - name: Retain ciphertext only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
