@@ -1,5 +1,5 @@
 {
-  "publisher_pr": 1803,
+  "publisher_pr": 1804,
   "targets": [
     {
       "offer_id": "max_1971",
@@ -54,9 +54,19 @@
       "target_mid": "mid.ffffc1752b045fed019a585c1aaa1f39"
     }
   ],
-  "run_id": 46298137764,
-  "job_id": 141456696794,
-  "observed_utc": "2026-11-29T18:57:46+00:00",
+  "run_id": 46299086164,
+  "job_id": 141459613922,
+  "observed_utc": "2026-11-29T19:07:31+00:00",
+  "native_source": {
+    "run_id": 46297994453,
+    "job_id": 141456239439,
+    "artifact_id": 15324658986,
+    "workflow_head": "6dd49b37e283a75d014359e4205fbbbcfe1cd700",
+    "repository_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
+    "zip_sha256": "25164e58440d093c8881aa2bc4fce00e3d01d150a61055720dec2c65279e7345",
+    "json_sha256": "e71d64dbfd44f15a7a0753478c2dd7fd38172201a6e03d5ed8e33fdc4c6f318a"
+  },
   "preparation_source": {
     "run_id": 46298841974,
     "job_id": 141458869739,
