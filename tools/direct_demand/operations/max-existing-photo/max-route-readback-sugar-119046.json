@@ -1,5 +1,13 @@
 {
-  "prepare_only": true,
+  "targets": [
+    {
+      "offer_id": "max_119046",
+      "target_mid": "mid.ffffc1752b045fed019fdb57d2a637db"
+    }
+  ],
+  "run_id": 46236109931,
+  "job_id": 141262386036,
+  "observed_utc": "2026-11-29T07:01:58+00:00",
   "native_source": {
     "run_id": 46224996580,
     "job_id": 141227942003,
@@ -9,5 +17,12 @@
     "json_sha256": "ddecc28ed872edf4b41e0b79654177a9c1f848a35bf2fdf62b5e7ad8cde077e6",
     "repository_sha": "047f633b6892324f5bb67b83b708973d1dd6812e",
     "application_sha": "047f633b6892324f5bb67b83b708973d1dd6812e"
+  },
+  "preparation_source": {
+    "run_id": 46236101838,
+    "job_id": 141262360162,
+    "artifact_id": 15300480922,
+    "workflow_head": "8a5be9b42e4c45ebe1df0c284f14963b9a4f4b85",
+    "zip_sha256": "7eb694fc9e9b9fb31c9b51027012df2919f95d8142d0f2f46086cefe4b199a35"
   }
 }
