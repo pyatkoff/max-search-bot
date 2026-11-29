@@ -57,14 +57,29 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
                 && hash_equals($row['target_fingerprint'], $target['fingerprint']), 'target_changed_or_occupied');
             $observed = $native[$id] ?? [];
             maxBatchValidateNativeRow($row, $observed);
-            $caption = $row['caption_without_price'];
+            $mode = $row['mode'] ?? 'replace_photo_and_caption';
+            maxEditNeed(in_array($mode, ['replace_photo_and_caption','same_hotel_album_button'], true), 'unknown_album_edit_mode');
+            $preserveAlbum = $mode === 'same_hotel_album_button';
+            $hashes = [];
+            if ($preserveAlbum) {
+                maxEditNeed($photoCount >= 2 && $sourceOperation === 'max_commercial_album_sources_read_only',
+                    'unapproved_target_album');
+                foreach (['target_photo_order_sha256','target_caption_sha256','target_markup_sha256'] as $field) {
+                    $hash = $row[$field] ?? null;
+                    maxEditNeed(is_string($hash) && preg_match('/\A[a-f0-9]{64}\z/D', $hash) === 1
+                        && $hash === ($observed[$field] ?? null), 'invalid_original_album_fingerprint');
+                    $hashes[$field] = $hash;
+                }
+            }
+            $caption = $preserveAlbum ? '' : $row['caption_without_price'];
             $displayName = $row['display_name'] ?? $row['name'];
             maxEditNeed($displayName === $row['name'] || $displayName === str_replace(' & ', ' and ', $row['name']), 'invalid_display_hotel_name');
-            $plan = ['kind'=>'expired_reviewed_photo_promotion', 'hotel'=>$id, 'hotel_name'=>$displayName,
+            $plan = ['kind'=>$preserveAlbum ? 'same_hotel_album_button' : 'expired_reviewed_photo_promotion',
+                'hotel'=>$id, 'hotel_name'=>$displayName,
                 'target_mid'=>$row['target_mid'],'target_ms'=>$row['target_ms'],'target_url'=>$row['target_url'],
                 'target_fingerprint'=>$row['target_fingerprint'], 'source_publication'=>$row['source_id'],
                 'source_version'=>$observed['source_version'],'source_content_hash'=>$observed['source_content_sha256'],
-                'source_mid'=>$row['source_mid'],'source_url'=>$row['source_url'],'caption'=>$caption];
+                'source_mid'=>$row['source_mid'],'source_url'=>$row['source_url'],'caption'=>$caption] + $hashes;
             if ($photoCount > 1) {
                 $plan['target_photo_count'] = $photoCount;
             }
