@@ -138,6 +138,64 @@ jobs:
             "$native_sha" "$repo" "$app" > "$stage/plan.json"
           jq -e '.provider_writes == 0 and .ready == [119046] and (.held | length) == 0' "$stage/plan.json"
 
+      - name: Bind Naithonburi to the original archive and native editor receipt
+        if: github.event.pull_request.number == 1794 && github.repository == 'pyatkoff/max-search-bot'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15283356330/zip" > "$RUNNER_TEMP/max-archive-713.zip"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15310865071/zip" > "$RUNNER_TEMP/max-native-713.zip"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import hashlib, io, json, sys, zipfile
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+
+          def original(file, sha256):
+              with (root / file).open('rb') as stream:
+                  zipped = stream.read(4_000_001)
+              assert 0 < len(zipped) <= 4_000_000 and hashlib.sha256(zipped).hexdigest() == sha256
+              with zipfile.ZipFile(io.BytesIO(zipped)) as archive:
+                  assert archive.namelist() == ['registry.json']
+                  assert 0 < archive.getinfo('registry.json').file_size <= 2_000_000
+                  raw = archive.read('registry.json')
+              return json.loads(raw), hashlib.sha256(raw).hexdigest()
+
+          archive, archive_sha = original('max-archive-713.zip',
+              'b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d')
+          native, native_sha = original('max-native-713.zip',
+              '1f4c0fdb6046df22a2db0ff3cb5132abb01d86ee82150e50490ba46de9d4bcd2')
+          assert archive['native_run_id'] == '46195119335' and archive['history_complete'] is True
+          assert archive['provider_writes'] == archive['production_writes'] == 0
+          assert archive['price_content_shared_lease'] is True
+          assert native['native_run_id'] == '46261761085' and native['target_editor_rights'] is True
+          assert native['production_writes'] == native['ad_clicks'] == native['bot_starts'] == 0
+          assert native['application_sha'] == '640b269e4d6bdc1f59216cbc3ed7ddd65ecef63b'
+          mid = 'mid.ffffc1752b045fed019c660b5cdf2d44'
+          matches = [row for row in archive['rows'] if row['mid'] == mid]
+          assert len(matches) == 1 and len(native['rows']) == 1
+          historic = matches[0]
+          row = native['rows'][0]
+          target, source = row['target'], row['source']
+          assert row['hotel_id'] == 713 and target['target_mid'] == source['target_mid'] == mid
+          assert historic['url'] == target['target_url'] == 'https://max.ru/anytour/AZxmC1zfLUQ'
+          assert historic['published_ms'] == target['published_ms']
+          assert historic['registered'] is False and historic['keyboard_present'] is False
+          assert target['publication_id'] is None and target['button_count'] == 0
+          assert historic['media'] == target['target_media'] == ['video'] + ['image'] * 8
+          assert historic['fingerprint'] == target['target_fingerprint']
+          assert source['source_id'] == 698 and source['source_version'] == 18595
+          assert source['source_held'] == source['existing_main_hotel_bindings'] == 0
+          assert source['original_legacy_identity_sha256'] == '33af4e0a02f5301808e0e0f6cefa05b2c6d77dc20884887e923302c542c1b6db'
+          print('MAX_TV713_ORIGINALS_BOUND=' + json.dumps({
+              'mid': mid, 'archive_registry_sha256': archive_sha, 'native_registry_sha256': native_sha,
+              'evidence_only': True, 'write_admission': False, 'provider_writes': 0
+          }, separators=(',', ':')))
+          PY
+
   prepare:
     if: >-
       github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
