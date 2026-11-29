@@ -133,6 +133,36 @@ jobs:
           php "${opts[@]}" -d "open_basedir=$GITHUB_WORKSPACE" tests/mysql/price-publishing-capsule-peer.php app
           php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-publishing-capsule-peer.php" capsule
           echo PRICE_CAPSULE_NATIVE_BIDIRECTIONAL_OK
+      - name: Exercise extracted PRICE caption loop on native shared registry
+        if: github.event_name == 'pull_request'
+        env:
+          CHANNEL_POST_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=channel_post_registry_test;charset=utf8mb4
+          CHANNEL_POST_TEST_MYSQL_USER: root
+          CHANNEL_POST_TEST_MYSQL_PASSWORD: post-context-test-only
+        run: |
+          set -euo pipefail
+          capsule="$RUNNER_TEMP/price-publishing-capsule-v1"
+          carrier="$RUNNER_TEMP/price-editor-carrier"
+          source_ref=b111df1fb4b2003970142b30a54ae459b750903f
+          test_ref=0be0c37dde2e000849f22011a0a2d670c83e3564
+          git fetch --no-tags --depth=1 origin "$source_ref"
+          git fetch --no-tags --depth=1 https://github.com/pyatkoff/poisk-turov-test.git "$test_ref"
+          git worktree add --detach "$carrier" "$source_ref"
+          test "$(git -C "$carrier" rev-parse HEAD)" = "$source_ref"
+          ops="$carrier/tools/direct_demand/operations"
+          fixture="$capsule/editor-fixture"
+          mkdir -p "$fixture"
+          cp "$ops/update-commercial-price-20261104-remaining1.php" "$fixture/original-editor.php"
+          git show "$test_ref:tests/price-core/price-editor-write-boundary-preview.diff" > "$RUNNER_TEMP/price-editor-native.diff"
+          git -C "$carrier" apply --check "$RUNNER_TEMP/price-editor-native.diff"
+          git -C "$carrier" apply "$RUNNER_TEMP/price-editor-native.diff"
+          for file in monitor-price-contract.php monitor-price-hook-contract.php monitor-price-editor-write-v1.php; do
+            cp "$ops/$file" "$fixture/"
+          done
+          git show "$test_ref:tests/price-core/test-price-editor-native-loop.php" > "$capsule/tests/mysql/price-editor-native-loop.php"
+          opts=(-d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client)
+          php -l "$capsule/tests/mysql/price-editor-native-loop.php"
+          php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-editor-native-loop.php" "$fixture/original-editor.php" "$fixture" "$capsule"
 
   mixed-price-mysql:
     name: PRICE mixed runtime (${{ matrix.pair }})
