@@ -33,22 +33,28 @@ require_once $root . '/services/MaxTransport.php';
 
 $collectRetryAfter = new ReflectionMethod(MaxTransport::class, 'retryAfterHeaderCollector');
 $collect = static function (array $lines) use ($collectRetryAfter): array {
-    $deadline = $status = null;
-    $header = $collectRetryAfter->invokeArgs(null, [&$deadline, &$status]);
+    $value = $status = null;
+    $header = $collectRetryAfter->invokeArgs(null, [&$value, &$status]);
     foreach ($lines as $line) {
         maxTlsTransportAssert($header(null, $line) === strlen($line), 'header observer must consume the complete line');
     }
-    return [$status, $deadline];
+    return [$status, $value];
 };
 $now = time();
 $future = $now + 120;
 $httpDate = gmdate('D, d M Y H:i:s \G\M\T', $future);
-[$status, $deadline] = $collect(["HTTP/1.1 100 Continue\r\n", "\r\n", "HTTP/2 429\r\n", "rEtRy-AfTeR:\t30 \r\n", "\r\n"]);
-maxTlsTransportAssert($status === 429 && is_int($deadline) && $deadline >= $now + 30 && $deadline <= time() + 30,
-    '429 captures numeric Retry-After as an absolute deadline');
+$retryDeadline = new ReflectionMethod(MaxTransport::class, 'retryAfterDeadline');
+$receivedAt = $now + 18;
+[$status, $retryAfter] = $collect(["HTTP/1.1 100 Continue\r\n", "\r\n", "HTTP/2 429\r\n", "rEtRy-AfTeR:\t30 \r\n", "\r\n"]);
+maxTlsTransportAssert($status === 429 && $retryAfter === 30
+    && $retryDeadline->invoke(null, $retryAfter, $receivedAt) === $receivedAt + 30,
+    'relative Retry-After starts after the complete response, including elapsed body time');
 
-maxTlsTransportAssert($collect(["HTTP/1.1 503 Unavailable\r\n", "Retry-After: {$httpDate}\r\n", "\r\n"]) === [503, $future],
-    '503 captures a valid GMT HTTP date');
+[$status, $retryAfter] = $collect(["HTTP/1.1 503 Unavailable\r\n", "Retry-After: {$httpDate}\r\n", "\r\n"]);
+maxTlsTransportAssert($status === 503 && $retryAfter instanceof DateTimeImmutable
+    && $retryDeadline->invoke(null, $retryAfter, $receivedAt) === $future
+    && $retryDeadline->invoke(null, $retryAfter, $future + 18) === $future,
+    'an absolute Retry-After retains its exact GMT time');
 maxTlsTransportAssert($collect(["HTTP/1.1 429 Too Many Requests\r\n", "Retry-After: 30\r\n", "\r\n", "HTTP/2 200\r\n", "\r\n"]) === [200, null],
     'a new response section clears earlier Retry-After');
 
@@ -65,13 +71,17 @@ foreach ([
         'missing, malformed, oversized, duplicate or trailer Retry-After stays unknown');
 }
 $curlFailure = new ReflectionMethod(MaxTransport::class, 'curlFailure');
-$failedBody = static function (int $httpStatus, array $headers) use ($collect, $curlFailure): array {
-    [$headerStatus, $deadline] = $collect($headers);
+$failedBody = static function (int $httpStatus, array $headers) use ($collect, $curlFailure, $retryDeadline, $receivedAt): array {
+    [$headerStatus, $retryAfter] = $collect($headers);
+    $deadline = $retryAfter === null ? null : $retryDeadline->invoke(null, $retryAfter, $receivedAt);
     return $curlFailure->invoke(null, $httpStatus, $headerStatus, $deadline, 18, 'short body');
 };
 $failure = $failedBody(429, ["HTTP/2 429\r\n", "Retry-After: {$httpDate}\r\n", "\r\n"]);
 maxTlsTransportAssert($failure['http_code'] === 429 && ($failure['retry_after_at'] ?? null) === $future,
     'late body failure preserves the completed final limiting response and trusted deadline');
+$failure = $failedBody(429, ["HTTP/2 429\r\n", "Retry-After: 30\r\n", "\r\n"]);
+maxTlsTransportAssert($failure['http_code'] === 429 && ($failure['retry_after_at'] ?? null) === $receivedAt + 30,
+    'late body failure starts the relative delay after the failure is observed');
 
 $failure = $failedBody(503, ["HTTP/2 503\r\n", "Retry-After: unknown\r\n", "\r\n"]);
 maxTlsTransportAssert($failure['http_code'] === 503 && !isset($failure['retry_after_at']),

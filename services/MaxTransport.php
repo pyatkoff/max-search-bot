@@ -26,12 +26,14 @@ class MaxTransport
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, strtoupper((string)$httpMethod));
         curl_setopt($ch, CURLOPT_HTTPHEADER, ['Authorization: ' . (string)$token,'Content-Type: application/json']);
         if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-        $retryAfterAt = null;
+        $retryAfter = null;
         $retryAfterStatus = null;
         if ($captureRetryAfter) {
-            curl_setopt($ch, CURLOPT_HEADERFUNCTION, self::retryAfterHeaderCollector($retryAfterAt, $retryAfterStatus));
+            curl_setopt($ch, CURLOPT_HEADERFUNCTION, self::retryAfterHeaderCollector($retryAfter, $retryAfterStatus));
         }
-        $response = curl_exec($ch);$errno = curl_errno($ch);$error = curl_error($ch);$httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);curl_close($ch);
+        $response = curl_exec($ch);
+        $retryAfterAt = $retryAfter === null ? null : self::retryAfterDeadline($retryAfter, (int)ceil(microtime(true)));
+        $errno = curl_errno($ch);$error = curl_error($ch);$httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);curl_close($ch);
         if ($response === false || $errno) {
             self::$lastError = self::curlFailure($httpCode, $retryAfterStatus, $retryAfterAt, $errno, $error);
             self::log($logFile, 'API CURL ERROR ' . $errno . ': ' . $error);return false;
@@ -65,36 +67,36 @@ class MaxTransport
         return $failure;
     }
 
-    private static function retryAfterHeaderCollector(?int &$deadline, ?int &$status): Closure
+    private static function retryAfterHeaderCollector(int|DateTimeImmutable|null &$value, ?int &$status): Closure
     {
         $currentStatus = null;
-        $candidateDeadline = null;
+        $candidate = null;
         $inHeaders = false;
         $seen = false;
         $previousWasRetryAfter = false;
-        return static function ($handle, string $line) use (&$deadline, &$status, &$currentStatus, &$candidateDeadline, &$inHeaders, &$seen, &$previousWasRetryAfter): int {
+        return static function ($handle, string $line) use (&$value, &$status, &$currentStatus, &$candidate, &$inHeaders, &$seen, &$previousWasRetryAfter): int {
             $length = strlen($line);
             if (preg_match('/\AHTTP\/[123](?:\.[01])?[ \t]+([1-5][0-9]{2})(?=[ \t\r\n])/', $line, $matches)) {
                 $currentStatus = (int)$matches[1];
-                $status = $deadline = $candidateDeadline = null;
+                $status = $value = $candidate = null;
                 $inHeaders = true;
                 $seen = $previousWasRetryAfter = false;
             } elseif ($line === "\r\n" || $line === "\n") {
                 // cURL can fail after delivering headers. Only a completed block is evidence.
                 if ($inHeaders) {
                     $status = $currentStatus;
-                    $deadline = $candidateDeadline;
+                    $value = $candidate;
                 }
                 $inHeaders = false;
             } elseif ($inHeaders && ($currentStatus === 429 || $currentStatus === 503)) {
                 if (strncasecmp($line, 'Retry-After:', 12) === 0) {
-                    $candidateDeadline = !$seen && $length <= 128
-                        ? self::parseRetryAfter(trim(rtrim(substr($line, 12), "\r\n"), " \t"), time())
+                    $candidate = !$seen && $length <= 128
+                        ? self::parseRetryAfter(trim(rtrim(substr($line, 12), "\r\n"), " \t"))
                         : null;
                     $seen = $previousWasRetryAfter = true;
                 } else {
                     if ($previousWasRetryAfter && in_array($line[0] ?? '', [' ', "\t"], true)) {
-                        $candidateDeadline = null;
+                        $candidate = null;
                     }
                     $previousWasRetryAfter = false;
                 }
@@ -103,15 +105,14 @@ class MaxTransport
         };
     }
 
-    private static function parseRetryAfter(string $value, int $now): ?int
+    private static function parseRetryAfter(string $value): int|DateTimeImmutable|null
     {
         if (preg_match('/\A[0-9]+\z/', $value)) {
             $digits = ltrim($value, '0');
             if (strlen($digits) > 10 || (strlen($digits) === 10 && strcmp($digits, '2147483647') > 0)) {
                 return null;
             }
-            $seconds = (int)$digits;
-            return $seconds <= PHP_INT_MAX - $now ? $now + $seconds : null;
+            return (int)$digits;
         }
         if (!preg_match('/\A[A-Za-z]{3}, [0-9]{2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT\z/', $value)) {
             return null;
@@ -121,7 +122,13 @@ class MaxTransport
         if ($date === false || $date->format($format) !== $value) {
             return null;
         }
-        return max($now, $date->getTimestamp());
+        return $date;
+    }
+
+    private static function retryAfterDeadline(int|DateTimeImmutable $value, int $receivedAt): ?int
+    {
+        if ($value instanceof DateTimeImmutable) return $value->getTimestamp();
+        return $value <= PHP_INT_MAX - $receivedAt ? $receivedAt + $value : null;
     }
 
     /** Fixed MAX webhook operations, strict TLS and bounded bodies; no legacy logs. */
