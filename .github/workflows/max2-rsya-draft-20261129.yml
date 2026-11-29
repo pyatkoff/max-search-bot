@@ -1,4 +1,4 @@
-name: Create and verify isolated MAX2 RSYA draft
+name: Verify isolated MAX2 RSYA draft
 on:
   push:
     branches: [audit/max2-rsya-draft-20261129]
@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Prepare and check the one approved campaign draft
+      - name: Read the draft settings, ad generation and Ecommerce
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 33252bcc0fa0c6cd2b33413460114ca628a6b7ec20594065e5bf62122589cb40
+          READER_SHA256: 89ea2e2590485b28fffffaad4a1bc70f77d2e7604fc762972d462f2d62970687
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFyeko2dS9SdUZUQzdnaTkyLzZYZQpweHBaVDZsMWJFVFBmVmU1aFNZNVAxMlN1eDBCc1FrcVFNQm01d0owUk5JaHNBRDZidHdUT2huZm9DWW9IbWZqCkhhK04wMUN3SVNzM2VHM2xRV1FsSkU1VDk2bWc0TWgzWXFsU0IxWkQ3dkdSLzJjbUp1c1dOcENGUzE3VDZuYmcKcklzTDVGeE5GZ0lIRkI1eGVrakJSTHdqelVPSDBjbmt4VUxIMUQ0dW1WMzVKejhPYWdERFJHelMvbFJVeWRvdQpnUm42NUQzWlJEZnR0Mmh0bjlrTHNMRkgrcDJWdm53RjErWjZyUGR2cGFhU1lONzZwdllzWERpaVJqZ09xcjlHCk9pVG9kSlRVMHlkTjVaR3Jia0xUR1Myd0ZsUjBEUzhHRGo1WVFIbFVYcHBYZ1phTjRKbGtNUHlpMlZYZDFZa1MKczYwYmtOejNLOHAzUkM5Q1F5aWZEYWtIVzBWc0xoQmFsTDVLaVFZTjBrTy9MaW5vOWp3Slhnb0xNb01EaUJiRApCNGRZWk03UEZJem5qdHVCRGRNODh5ekw2UzB6Y3J0c3FrMURCY2s4TzY3S2NLejlCaWZDazJWc2RmQ1k3M3ZhClBwQ1J2MnNyRHpJT0pwb3M1V3hNa3RRVW5mbmppVTdSSjZHdVpFVGJFZ1hWQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           mkdir -p audit
@@ -109,8 +109,8 @@ jobs:
           RESUME_GROUP = 5833892981
           REGION = 225
           FALLBACK_TEXT = 'Туры в выбранный отель. Сравните даты и цены у Энитура.'
-          PERMITTED_WRITES = frozenset({'ads'})
-          READ_ONLY_SERVICE = frozenset({'feeds', 'campaigns', 'adgroups', 'ads', 'dictionaries'})
+          READ_ONLY_SERVICE = frozenset({'feeds', 'campaigns', 'adgroups', 'ads'})
+          import time
           FEED_FIELDS = ['Id', 'Name', 'BusinessType', 'SourceType', 'UpdatedAt',
                          'CampaignIds', 'NumberOfItems', 'Status', 'TitleAndTextSources']
           CAMPAIGN_FIELDS = ['Id', 'Name', 'Type', 'StartDate', 'State', 'Status', 'StatusPayment']
@@ -122,13 +122,9 @@ jobs:
               if not condition:
                   raise Stop(code)
           
-          def call(token, service, params, *, method='get'):
-              allowed_read = method == 'get' and service in READ_ONLY_SERVICE
-              allowed_regions = service == 'dictionaries' and method == 'getGeoRegions'
-              allowed_add = method == 'add' and service in PERMITTED_WRITES
-              need(allowed_read or allowed_regions or allowed_add, 'METHOD_SCOPE_REJECTED')
-              if method == 'add':
-                  need(params['Ads'][0]['AdGroupId'] == RESUME_GROUP, 'WRITE_TARGET_REJECTED')
+          def call(token, service, params):
+              method = 'get'
+              need(service in READ_ONLY_SERVICE, 'METHOD_SCOPE_REJECTED')
               req = urllib.request.Request(
                   DIRECT + service,
                   headers={'Authorization': 'Bearer ' + token, 'Client-Login': CLIENT_LOGIN,
@@ -149,22 +145,6 @@ jobs:
                   raise Stop('DIRECT_API_REJECTED')
               return data['result']
           
-          def add_once(token, service, collection, item):
-              attempts = RESULT['add_attempts']
-              need(attempts.get(service) is None, 'DUPLICATE_ADD_ATTEMPT')
-              attempts[service] = {'submitted': True}
-              result = call(token, service, {collection:[item]}, method='add')
-              rows = result.get('AddResults')
-              need(isinstance(rows, list) and len(rows) == 1, 'UNEXPECTED_ADD_RESPONSE')
-              row = rows[0]
-              attempts[service]['warnings'] = row.get('Warnings', [])
-              attempts[service]['errors'] = row.get('Errors', [])
-              need(not row.get('Errors'), 'DIRECT_ADD_REJECTED')
-              identity = row.get('Id')
-              need(type(identity) is int and identity > 0, 'ADD_ID_UNCONFIRMED')
-              attempts[service]['id'] = identity
-              return identity
-          
           def feed_rows(token):
               rows = call(token, 'feeds', {'SelectionCriteria':{'Ids':[FEED, WORKING_FEED]},
                                           'FieldNames':FEED_FIELDS,
@@ -181,20 +161,6 @@ jobs:
           def campaign_query(token, criteria, **extra):
               return call(token, 'campaigns', {'SelectionCriteria':criteria, 'FieldNames':CAMPAIGN_FIELDS,
                      'UnifiedCampaignFieldNames':['CounterIds', 'BiddingStrategy'], **extra})
-          
-          def find_draft(token):
-              found = []
-              page = {'Limit':500,'Offset':0}
-              for _ in range(20):
-                  result = campaign_query(token, {'Types':['UNIFIED_CAMPAIGN']}, Page=page)
-                  found.extend(row for row in result['Campaigns'] if row['Name'] == CAMPAIGN)
-                  offset = result.get('LimitedBy')
-                  if offset is None:
-                      need(len(found) <= 1, 'DRAFT_NAME_DUPLICATE')
-                      return found[0]['Id'] if found else None
-                  need(type(offset) is int and offset > page['Offset'], 'CAMPAIGN_PAGINATION_STALLED')
-                  page['Offset'] = offset
-              raise Stop('CAMPAIGN_LOOKUP_LIMIT')
           
           def campaign_state(token, identity):
               rows = campaign_query(token, {'Ids':[identity]})['Campaigns']
@@ -247,54 +213,70 @@ jobs:
               need(item['FeedId'] == FEED and item['GenerationScopes'] == ['OFFER']
                    and not (item.get('FeedFilterConditions') or {}).get('Items'), 'SHOPPING_FEED_SCOPE_MISMATCH')
           
-          def new_ad(token, group, target_feed):
-              item = {'FeedId':FEED, 'GenerationScopes':['OFFER'], 'DefaultTexts':[FALLBACK_TEXT]}
-              sources = (target_feed.get('TitleAndTextSources') or {}).get('Items', [])
-              for parameter, requested in [('TitleSources','name'), ('TextSources','description')]:
-                  advertised = next((name for name in sources if name.casefold() == requested), None)
-                  if advertised:
-                      item[parameter] = [advertised]
-              return add_once(token, 'ads', 'Ads', {'AdGroupId':group, 'ShoppingAd':item})
+          STAT = 'https://api-metrika.yandex.net/stat/v1/data'
+          PRODUCT = "ym:s:productID=~'^max_[1-9][0-9]{0,18}$'"
+          DETAIL = "ym:s:productEventType=='detail'"
+          MINIAPP = "ym:s:productEventURL=~'^https://tour-max[.]ru/new/max2(/|[?]|$)'"
+          
+          def api(token, url):
+              request = urllib.request.Request(url, headers={
+                  'Accept': 'application/json', 'Accept-Language': 'ru', 'Authorization': 'OAuth ' + token})
+              with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
+                  raw = response.read(2_097_153)
+              if len(raw) > 2_097_152:
+                  raise Stop('RESPONSE_TOO_LARGE')
+              data = json.loads(raw)
+              if not isinstance(data, dict) or data.get('errors'):
+                  raise Stop('API_ERROR')
+              return data
+          
+          def report(token, day, params):
+              value = {'ids': COUNTER, 'date1': day, 'date2': day, 'accuracy': 'full', 'limit': 1000}
+              value.update(params)
+              return api(token, STAT + '?' + urllib.parse.urlencode(value))
+          
+          def products(token, day, *, from_miniapp):
+              filters = PRODUCT + ' AND ' + DETAIL
+              if from_miniapp:
+                  filters += ' AND ' + MINIAPP
+              raw = report(token, day, {'metrics': 'ym:s:productImpressions,ym:s:productImpressionsUniq',
+                                        'dimensions': 'ym:s:productID', 'filters': filters,
+                                        'sort': '-ym:s:productImpressions'})
+              offers = []
+              for row in raw.get('data', []):
+                  segment = row.get('dimensions', [])
+                  if len(segment) != 1:
+                      continue
+                  name = segment[0].get('name')
+                  if isinstance(name, str) and re.fullmatch('max_[1-9][0-9]{0,18}', name):
+                      offers.append([name, *row['metrics']])
+              return {'totals': raw.get('totals'), 'sampled': raw.get('sampled'),
+                      'rows': raw.get('total_rows'), 'offers': offers}
           
           def execute(token):
-              RESULT['phase'] = 'OAUTH_PREFLIGHT'
-              geo = call(token, 'dictionaries', {'SelectionCriteria':{'RegionIds':[REGION]},
-                          'FieldNames':['GeoRegionId','GeoRegionName']}, method='getGeoRegions')['GeoRegions']
-              need(geo == [{'GeoRegionId':REGION,'GeoRegionName':'Россия'}], 'TARGET_GEO_CHANGED')
-              RESULT['geo'] = geo[0]
-              inventory = feed_rows(token)
-              feed = inventory[FEED]
-              verify_feed_inventory(feed)
-              RESULT['target_feed_before'] = feed
-              RESULT['baseline_feed_before'] = inventory[WORKING_FEED]
-              identity = find_draft(token)
-              bindings = (feed.get('CampaignIds') or {}).get('Items', [])
-              need(not bindings or (identity is not None and bindings == [identity]), 'FEED_ALREADY_BOUND_ELSEWHERE')
-          
-              RESULT['phase'] = 'DRAFT_CAMPAIGN'
-              need(identity == RESUME_CAMPAIGN, 'CREATED_CAMPAIGN_NOT_FOUND')
-              campaign_state(token, identity)
-          
-              RESULT['phase'] = 'DRAFT_GROUP'
-              rows = groups(token, identity)
+              RESULT['phase'] = 'VERIFY_DRAFT_AND_GENERATION'
+              campaign_state(token, RESUME_CAMPAIGN)
+              rows = groups(token, RESUME_CAMPAIGN)
               need(len(rows) == 1 and rows[0]['Id'] == RESUME_GROUP, 'CREATED_GROUP_NOT_FOUND')
-              group = require_group(rows[0], identity)
-          
-              RESULT['phase'] = 'DRAFT_SHOPPING_AD'
-              rows = ads(token, identity)
-              if not rows:
-                  ad = new_ad(token, group, feed)
-                  rows = ads(token, identity)
-                  need(len(rows) == 1 and rows[0]['Id'] == ad, 'DRAFT_AD_ADD_NOT_READABLE')
-              require_ad(rows[0], identity, group)
-          
-              RESULT['phase'] = 'FINAL_READBACK'
-              campaign_state(token, identity)
-              final_inventory = feed_rows(token)
-              verify_feed_inventory(final_inventory[FEED])
-              RESULT['target_feed_after'] = final_inventory[FEED]
-              RESULT['working_feed_preserved'] = inventory[WORKING_FEED] == final_inventory[WORKING_FEED]
-              RESULT['target_feed_current_bindings'] = (final_inventory[FEED].get('CampaignIds') or {}).get('Items', [])
+              require_group(rows[0], RESUME_CAMPAIGN)
+              RESULTS = []
+              for check in range(3):
+                  rows = ads(token, RESUME_CAMPAIGN)
+                  need(len(rows) == 1 and rows[0]['Id'] == 1928415815263172687, 'CREATED_AD_NOT_FOUND')
+                  require_ad(rows[0], RESUME_CAMPAIGN, RESUME_GROUP)
+                  generation = rows[0]['ShoppingAd']['FeedProcessingStatus']
+                  RESULTS.append({'status':generation, 'at_utc':datetime.now(timezone.utc).isoformat()})
+                  if generation in ('PROCESSED','EMPTY_RESULT') or check == 2:
+                      break
+                  time.sleep(15)
+              RESULT['generation_reads'] = RESULTS
+              feed = feed_rows(token)[FEED]
+              verify_feed_inventory(feed)
+              RESULT['feed'] = feed
+              try:
+                  RESULT['today_native_ecommerce'] = products(token, '2026-11-29', from_miniapp=True)
+              except Exception as error:
+                  RESULT['ecommerce_error'] = type(error).__name__
               RESULT['status'] = 'VERIFIED_DRAFT'
           
           def main():
