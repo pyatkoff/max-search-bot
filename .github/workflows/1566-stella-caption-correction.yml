@@ -33,7 +33,7 @@ jobs:
     env:
       STELLA_FIX_PATH: tools/direct_demand/operations/max-existing-photo/stella-caption-correction.json
       FUJAIRAH_FIX_PATH: tools/direct_demand/operations/max-existing-photo/fujairah-caption-correction.json
-      CAPTION_PUBLISHER_REVIEW: 'REVIEW_NUMBER_PENDING'
+      CAPTION_PUBLISHER_REVIEW: '1792'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
