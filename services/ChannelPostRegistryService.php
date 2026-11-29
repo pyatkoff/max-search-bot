@@ -183,6 +183,104 @@ final class ChannelPostRegistryService
             && $this->ownsReviewedMaxMediaLock($publication['external_message_id']));
     }
 
+
+    private static function reviewedMaxMediaPublication(array $publication): bool
+    {
+        return ($publication['project_key'] ?? '') === 'anytour' && ($publication['platform'] ?? '') === 'max'
+            && ($publication['bot_key'] ?? '') === self::REVIEWED_MAX_BOT
+            && ($publication['channel_id'] ?? '') === self::REVIEWED_MAX_CHANNEL
+            && ($publication['snapshot']['metadata']['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA;
+    }
+
+    private static function reviewedMaxMediaOrder(array $snapshot): string
+    {
+        $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
+        $order = [];
+        foreach ((array)($snapshot['attachments'] ?? []) as $index => $attachment) {
+            if (!is_array($attachment)) throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+            $type = (string)($attachment['type'] ?? '');
+            $stable = $type === 'video' ? (string)($videos[$index] ?? '')
+                : (string)($attachment['photo_id'] ?? $attachment['file_unique_id'] ?? '');
+            if (!in_array($type, ['image', 'video'], true) || $stable === '')
+                throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+            $order[] = ['type'=>$type, 'stable_id'=>$stable];
+        }
+        if ($order === []) throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        return hash('sha256', self::json($order));
+    }
+
+    private static function reviewedMaxMediaButtonUrl(array $publication): string
+    {
+        $token = (string)($publication['start_payload'] ?? '');
+        $base = rtrim((string)($publication['channel']['bot_url'] ?? ''), '/');
+        if (!preg_match('/\Ap_[A-Za-z0-9_-]{8,60}\z/D', $token) || $base === '')
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        return $base . '?start=' . rawurlencode($token);
+    }
+
+    /** Convert one authenticated exact GET to a token-free completion proof. */
+    public static function reviewedMaxMediaReadbackReceipt(array $publication, array $snapshot, string $mode): array
+    {
+        if (!self::reviewedMaxMediaPublication($publication)
+            || !in_array($mode, ['existing_media_button', 'media_caption'], true))
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        $raw = $snapshot['raw_body'] ?? null;
+        if (!is_array($raw) || ($raw['body']['mid'] ?? '') !== $publication['external_message_id']
+            || (string)($raw['recipient']['chat_id'] ?? '') !== self::REVIEWED_MAX_CHANNEL
+            || ($raw['recipient']['chat_type'] ?? '') !== 'channel')
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        $button = self::reviewedMaxMediaButtonUrl($publication);
+        $stored = (array)$publication['snapshot'];
+        if (!ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button,
+                (string)($publication['channel']['button_text'] ?? ''))
+            || !hash_equals(ChannelPostIncomingAdapter::contentFingerprint($stored),
+                ChannelPostIncomingAdapter::contentFingerprint($snapshot, $button,
+                    (string)($publication['channel']['bot_url'] ?? '')))
+            || ($stored['post_url'] ?? '') === '' || ($stored['post_url'] ?? '') !== ($snapshot['post_url'] ?? '')
+            || !hash_equals(self::reviewedMaxMediaOrder($stored), self::reviewedMaxMediaOrder($snapshot)))
+            throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
+        return [
+            'reviewed_readback_mode'=>$mode,
+            'reviewed_content_sha256'=>ChannelPostIncomingAdapter::contentFingerprint($stored),
+            'reviewed_media_order_sha256'=>self::reviewedMaxMediaOrder($stored),
+            'reviewed_button_url_sha256'=>hash('sha256', $button),
+            'reviewed_post_url_sha256'=>hash('sha256', (string)$stored['post_url']),
+            'reviewed_message_sha256'=>hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $publication['external_message_id']),
+        ];
+    }
+
+    private function reviewedMaxMediaSentAllowed(?array $current, array $written, array $receipt): bool
+    {
+        if (!$current || !self::reviewedMaxMediaPublication($current)
+            || (int)$current['version_id'] !== (int)$written['id']
+            || !$this->ownsReviewedMaxMediaLock((string)$current['external_message_id'])
+            || ($written['state'] ?? '') !== 'write_started' || (int)($written['write_attempts'] ?? 0) !== 1
+            || ($receipt['verified'] ?? null) !== true || ($receipt['content_preserved'] ?? null) !== true
+            || ($receipt['button_verified'] ?? null) !== true || (int)($receipt['write_attempts'] ?? 0) !== 1
+            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption'], true))
+            return false;
+        try {
+            $stored = (array)$current['snapshot'];
+            $expected = [
+                'reviewed_content_sha256'=>ChannelPostIncomingAdapter::contentFingerprint($stored),
+                'reviewed_media_order_sha256'=>self::reviewedMaxMediaOrder($stored),
+                'reviewed_button_url_sha256'=>hash('sha256', self::reviewedMaxMediaButtonUrl($current)),
+                'reviewed_post_url_sha256'=>hash('sha256', (string)($stored['post_url'] ?? '')),
+                'reviewed_message_sha256'=>hash('sha256', self::REVIEWED_MAX_CHANNEL . '|' . $current['external_message_id']),
+            ];
+            foreach ($expected as $key => $value)
+                if (!is_string($receipt[$key] ?? null) || !hash_equals($value, $receipt[$key])) return false;
+            if ($receipt['reviewed_readback_mode'] === 'existing_media_button') {
+                $steps = $receipt['http_results'] ?? [];
+                if (!is_array($steps) || array_column($steps, 'operation') !==
+                    ['bot_identity', 'channel_rights', 'current_post', 'append_button', 'verify_post']) return false;
+                foreach ($steps as $step)
+                    if (($step['http'] ?? 0) !== 200 || ($step['transport_error'] ?? 1) !== 0) return false;
+            }
+            return true;
+        } catch (Throwable $ignored) { return false; }
+    }
+
     /**
      * Explicit editor only. Reserve an identity, never a native observation or
      * queued version. The caller owns durable approval and the once-only journal.
@@ -1518,8 +1616,12 @@ final class ChannelPostRegistryService
             $publication = $this->publication($publicationId);
             if ($publication && self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return false;
             $written = $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?', [$versionId, $publicationId]);
+            if (!$written) return false;
             $stored = json_decode((string)($written['receipt_json'] ?? ''), true) ?: [];
             $receipt = self::retainTelegramRecoveryHistory($stored, $receipt);
+            $writtenSnapshot = json_decode((string)$written['snapshot_json'], true) ?: [];
+            if ($state === 'sent' && ($writtenSnapshot['metadata']['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA
+                && !$this->reviewedMaxMediaSentAllowed($publication, $written, $receipt)) return false;
             $manual = self::manualPlanReceipt($stored);
             if ($manual !== []) {
                 if ($state === 'pending') return false;
@@ -1554,6 +1656,7 @@ final class ChannelPostRegistryService
     {
         $publication = $this->publication($publicationId);
         if (!$publication || $publication['version_id'] !== $versionId) return false;
+        if (self::reviewedMaxMediaPublication($publication)) return false;
         if (self::historicalPublisherKeyboardHold($publication, $publication['channel'])) return false;
         if ($publication['platform'] === 'telegram' && $publication['channel_id'] === '-1001845835645'
             && $publication['external_message_id'] === '1678' && $this->manualFenceReceipt($publicationId) !== null) return false;
@@ -2003,7 +2106,10 @@ final class ChannelPostRegistryService
         foreach (['credential_version','channel_config_version'] as $key) {
             if (is_int($receipt[$key] ?? null) && $receipt[$key] > 0) $safe[$key] = $receipt[$key];
         }
-        foreach (['plan_digest','public_baseline_sha256','provider_result_sha256'] as $key) {
+        if (in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption'], true))
+            $safe['reviewed_readback_mode'] = $receipt['reviewed_readback_mode'];
+        foreach (['plan_digest','public_baseline_sha256','provider_result_sha256','reviewed_content_sha256',
+            'reviewed_media_order_sha256','reviewed_button_url_sha256','reviewed_post_url_sha256','reviewed_message_sha256'] as $key) {
             if (is_string($receipt[$key] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $receipt[$key])) $safe[$key] = $receipt[$key];
         }
         foreach (['body_unchanged_by_method','public_caption_matched','publication_date_matched','media_type_duration_matched'] as $key) {

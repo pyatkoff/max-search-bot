@@ -10,6 +10,7 @@ if (!preg_match('/\Amysql:host=(127\.0\.0\.1|localhost|mysql);(?:port=([0-9]{1,5
     fwrite(STDERR, "Refusing non-ephemeral channel post MySQL configuration\n"); exit(1);
 }
 require_once dirname(__DIR__, 2) . '/services/ChannelPostRegistryService.php';
+require_once dirname(__DIR__, 2) . '/services/ChannelPostAutomationService.php';
 require_once dirname(__DIR__, 2) . '/services/MigrationRunner.php';
 $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false];
 $user = (string)(getenv('CHANNEL_POST_TEST_MYSQL_USER') ?: 'root');
@@ -366,6 +367,28 @@ try {
     nativePostCheck('only the current owner can atomically claim and start the exact reviewed write',
         is_array($explicit) && !$otherRegistry->markExternalWriteStarted($pub,$version,$explicit['claim_token'])
         && $registry->markExternalWriteStarted($pub,$version,$explicit['claim_token']));
+    $button = ChannelPostButtonTransport::buttonUrl($explicit);
+    $observedMessage = ['recipient'=>['chat_id'=>(int)$reviewedChannel,'chat_type'=>'channel'],
+        'timestamp'=>1796000000000,'url'=>$media['post_url'], 'body'=>[
+            'mid'=>$reviewedMid,'text'=>$media['text'],'markup'=>[], 'attachments'=>[
+                ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
+                ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+                    'type'=>'link','text'=>'Рассчитать на мои даты','url'=>$button,
+                ]]]]],
+            ],
+        ],
+    ];
+    $webhook = (new ChannelPostAutomationService($otherRegistry))->receive('max',
+        ['update_type'=>'message_edited','timestamp'=>1796000000000,'message'=>$observedMessage],
+        'anytour','id9704048781_1_bot');
+    nativePostCheck('matching reviewed MAX webhook is evidence only and cannot release write_started',
+        ($webhook['state'] ?? '') === 'write_started' && ($webhook['reason'] ?? '') === 'button_confirmation_held'
+        && $registry->publication($pub)['state'] === 'write_started');
+    nativePostCheck('reviewed MAX sent completion rejects another session and missing exact readback proof',
+        !$otherRegistry->finishPublication($pub,$version,$explicit['claim_token'],'sent','verified',
+            ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true])
+        && !$registry->finishPublication($pub,$version,$explicit['claim_token'],'sent','verified',
+            ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true]));
     $registry->finishPublication($pub,$version,$explicit['claim_token'],'unknown','fixture_lost_ack');
     $later = $registry->registerPublication('anytour','max','id9704048781_1_bot',$reviewedChannel,$reviewedMid,
         array_replace($media,['text'=>'Новая нативная подпись для исходного MID']));
@@ -375,6 +398,55 @@ try {
         && $registry->claimPublication($pub,$later['version_id']) === null);
 } finally {
     $releaseLock->execute([$lockName]);
+    $releaseLock->closeCursor();
+}
+
+
+$sentMid = 'mid.ffffc1752b045fed01234567890abcaa';
+$sentMedia = array_replace($media, ['metadata'=>['hotel_catalog_id'=>2223]]);
+$sentLock = ChannelPostRegistryService::reviewedMaxMediaLockName($sentMid);
+$getLock->execute([$sentLock]);
+nativePostCheck('second reviewed MAX completion fixture owns its exact MID lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $sentReviewed = $registry->registerReviewedMaxMediaPublication($sentMid, $sentMedia);
+    $sentClaim = $registry->claimPublication($sentReviewed['publication_id'],$sentReviewed['version_id']);
+    nativePostCheck('second reviewed MAX fixture starts one exact write', is_array($sentClaim)
+        && $registry->markExternalWriteStarted($sentReviewed['publication_id'],$sentReviewed['version_id'],$sentClaim['claim_token']));
+    $sentButton = ChannelPostButtonTransport::buttonUrl($sentClaim);
+    $sentMessage = ['recipient'=>['chat_id'=>(int)$reviewedChannel,'chat_type'=>'channel'],
+        'timestamp'=>1796000000000,'url'=>$sentMedia['post_url'], 'body'=>[
+            'mid'=>$sentMid,'text'=>$sentMedia['text'],'markup'=>[], 'attachments'=>[
+                ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
+                ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+                    'type'=>'link','text'=>'Рассчитать на мои даты','url'=>$sentButton,
+                ]]]]],
+            ],
+        ],
+    ];
+    $sentSnapshot = ChannelPostIncomingAdapter::maxSnapshot($sentMessage);
+    $readback = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+        $registry->publication($sentReviewed['publication_id']), $sentSnapshot, 'existing_media_button');
+    $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,
+        'http_results'=>[
+            ['operation'=>'bot_identity','http'=>200,'transport_error'=>0],
+            ['operation'=>'channel_rights','http'=>200,'transport_error'=>0],
+            ['operation'=>'current_post','http'=>200,'transport_error'=>0],
+            ['operation'=>'append_button','http'=>200,'transport_error'=>0],
+            ['operation'=>'verify_post','http'=>200,'transport_error'=>0],
+        ]];
+    nativePostCheck('reviewed MAX final readback stays bound to the owner session and current one-attempt version',
+        !$otherRegistry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',$readback)
+        && $registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',$readback));
+    $sentFinal = $registry->publication($sentReviewed['publication_id']);
+    nativePostCheck('reviewed MAX duplicate completion is read-only and does not record a second write',
+        $sentFinal['state']==='sent' && $sentFinal['write_attempts']===1
+        && !$registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',$readback));
+} finally {
+    $releaseLock->execute([$sentLock]);
     $releaseLock->closeCursor();
 }
 

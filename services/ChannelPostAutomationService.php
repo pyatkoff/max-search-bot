@@ -64,7 +64,15 @@ final class ChannelPostAutomationService
                 && ChannelPostIncomingAdapter::containsOnlyButton($original, $url, $label)
                 && ($telegramAlbum || ChannelPostIncomingAdapter::contentFingerprint((array)$publication['snapshot']) === $snapshot['content_hash'])
                 && ChannelPostIncomingAdapter::contentFingerprint($original, $url, (string)$channel['bot_url']) === ChannelPostIncomingAdapter::contentFingerprint($observedTarget, $url, (string)$channel['bot_url'])) {
-                $registry->confirmObservedButton($publicationId, $versionId, ['event_id' => $event['source_event_id'], 'verified' => true, 'reconciled' => ($publication['state'] ?? '') === 'unknown']);
+                $confirmed = $registry->confirmObservedButton($publicationId, $versionId,
+                    ['event_id'=>$event['source_event_id'], 'verified'=>true,
+                        'reconciled'=>($publication['state'] ?? '') === 'unknown']);
+                if (!$confirmed) {
+                    $current = $registry->publication($publicationId);
+                    return ['recognized'=>true, 'queued'=>false,
+                        'state'=>(string)($current['state'] ?? $publication['state'] ?? 'unknown'),
+                        'reason'=>'button_confirmation_held', 'publication_id'=>$publicationId, 'version_id'=>$versionId];
+                }
                 return ['recognized' => true, 'queued' => false, 'state' => 'sent', 'publication_id' => $publicationId, 'version_id' => $versionId];
             }
             if (($original['metadata']['capability'] ?? '') !== 'supported') {

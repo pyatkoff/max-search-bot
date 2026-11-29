@@ -137,7 +137,14 @@ final class ChannelPostButtonTransport
                         && self::hash($current['link'] ?? null) === self::hash($after['link'] ?? null);
                     $this->receipt['content_preserved'] = $contentEqual;
                     $this->receipt['button_verified'] = is_array($afterSnapshot) && ChannelPostIncomingAdapter::containsOnlyButton($afterSnapshot, $url, $label);
-                    if ($contentEqual && $this->receipt['button_verified']) return $this->result('sent', self::accepted($put, 'max') ? 'verified' : 'verified_after_unknown_response');
+                    if ($contentEqual && $this->receipt['button_verified']) {
+                        if (($snapshot['metadata']['observation_kind'] ?? '') === 'authorized_admin_media_button'
+                            && class_exists(ChannelPostRegistryService::class))
+                            $this->receipt = array_replace($this->receipt,
+                                ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+                                    $operation, $afterSnapshot, 'existing_media_button'));
+                        return $this->result('sent', self::accepted($put, 'max') ? 'verified' : 'verified_after_unknown_response');
+                    }
                 } catch (ChannelPostTransportFailure $e) {
                     $this->receipt['verification_reason'] = $e->getMessage();
                 }
