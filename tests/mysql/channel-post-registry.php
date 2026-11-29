@@ -432,6 +432,16 @@ try {
     $proof = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
         $claim, ChannelPostIncomingAdapter::maxSnapshot($message), 'scoped_media_button');
     $proof += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true];
+    $wrongModeRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $claim, ChannelPostIncomingAdapter::maxSnapshot($message), 'media_caption');
+    } catch (InvalidArgumentException $error) {
+        $wrongModeRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('single-video proof cannot be issued or accepted in another mode',
+        $wrongModeRejected && !$registry->finishPublication($single['publication_id'], $single['version_id'],
+            $claim['claim_token'], 'sent', 'verified', array_replace($proof, ['reviewed_readback_mode'=>'media_caption'])));
     nativePostCheck('single-video completion records the exact clip and scoped CTA',
         $registry->finishPublication($single['publication_id'], $single['version_id'], $claim['claim_token'],
             'sent', 'verified', $proof));
@@ -484,6 +494,13 @@ try {
     nativePostCheck('scoped GET proof rejects the original configured label for this publication', $wrongLabelRefused);
     $readback = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
         $registry->publication($sentReviewed['publication_id']), $sentSnapshot, 'media_caption');
+    $scopedVideoModeRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($sentClaim, $sentSnapshot, 'scoped_media_button');
+    } catch (InvalidArgumentException $error) {
+        $scopedVideoModeRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('mixed media cannot use the single-video proof mode', $scopedVideoModeRejected);
     $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,
         'http_results'=>[
             ['operation'=>'bot_identity','http'=>200,'transport_error'=>0],
