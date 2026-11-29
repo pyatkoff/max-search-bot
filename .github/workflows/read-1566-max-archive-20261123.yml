@@ -92,3 +92,78 @@ jobs:
           print("MAX_OLD_PUBLIC_RECEIPT=" + json.dumps({"requested":len(sources),"source_run":46190015027,
                 "observed_at":datetime.now(timezone.utc).isoformat(),"writes":0,"ad_clicks":0}))
           PY
+
+  archive_photo_candidates:
+    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == 'f3c333e251910aaecd69b54b33ed55417e8ec0e8' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      issues: read
+    steps:
+      - name: Select unseen photo targets from the saved archive receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/46195119335" > archive-run.json
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15283356330/zip" > archive.zip
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7167231926" > journal-index.json
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7230378470" > journal-current.json
+          python3 - <<'PY'
+          from collections import Counter
+          from hashlib import sha256
+          from pathlib import Path
+          from zipfile import ZipFile
+          import json
+          import re
+
+          run = json.loads(Path('archive-run.json').read_bytes())
+          assert run['id'] == 46195119335 and run['run_attempt'] == 1
+          assert run['status'] == 'completed' and run['conclusion'] == 'success'
+          assert run['head_branch'] == 'ops/1566-max-archive-inventory-20261123'
+          assert run['head_sha'] == '19a8a29a0fe8807d351f6472fbcf1fd1d86c7480'
+          archive_path = Path('archive.zip')
+          assert sha256(archive_path.read_bytes()).hexdigest() == 'b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d'
+          with ZipFile(archive_path) as archive:
+              assert archive.namelist() == ['registry.json'] and archive.testzip() is None
+              snapshot = json.loads(archive.read('registry.json'))
+          assert str(snapshot['native_run_id']) == '46195119335' and snapshot['history_complete'] is True
+          assert snapshot['production_writes'] == snapshot['provider_writes'] == 0
+          rows = snapshot['rows']
+          assert len(rows) == snapshot['messages'] == len({row['mid'] for row in rows})
+          journals = '\n'.join(json.loads(Path(path).read_bytes())['body'] for path in ('journal-index.json','journal-current.json'))
+          known_urls = set(re.findall(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', journals))
+          known_mids = set(re.findall(r'mid\.ffffc1752b045fed[0-9a-f]{16}', journals))
+
+          seen = Counter()
+          fresh = []
+          for row in rows:
+              assert re.fullmatch(r'mid\.ffffc1752b045fed[0-9a-f]{16}', row['mid'])
+              assert re.fullmatch(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', row['url'])
+              media = row['media']
+              if not media or any(kind != 'image' for kind in media):
+                  continue
+              if row['registered'] is not False or row['keyboard_present'] or row['linked_message'] or row['status'] in {'already_known','attributed_link_present'}:
+                  seen['occupied_or_attributed'] += 1
+                  continue
+              flags = set(row['content_flags'])
+              preview = (row.get('caption_preview') or '')[:130]
+              if flags & {'manager_video','tourist_review','editorial'} or re.search(r'доминикан|пунта.?кана|dominican', preview, re.I):
+                  seen['protected_or_out_of_scope'] += 1
+                  continue
+              if row['url'] in known_urls or row['mid'] in known_mids:
+                  seen['already_in_journal'] += 1
+                  continue
+              heading = row['heading_hotel_ids']
+              caption = row['caption_hotel_ids']
+              if 'commercial' not in flags and len(heading) != 1:
+                  seen['insufficient_commercial_evidence'] += 1
+                  continue
+              fresh.append({'mid':row['mid'], 'url':row['url'], 'status':row['status'], 'photos':len(media),
+                            'heading':heading, 'caption':caption, 'flags':sorted(flags), 'summary':preview})
+          fresh.sort(key=lambda row:(len(row['heading']) != 1, 'commercial' not in row['flags'], row['photos'] != 1))
+          print('MAX_NEXT_ARCHIVE_PHOTO_CANDIDATES='+json.dumps({'rows':fresh[:24], 'count':len(fresh), 'excluded':seen,
+                                                              'source':46195119335, 'provider_writes':0},ensure_ascii=False))
+          PY
