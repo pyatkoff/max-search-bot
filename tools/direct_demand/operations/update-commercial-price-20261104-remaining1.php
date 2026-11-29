@@ -117,13 +117,13 @@ try {
         // The /1678 repair and PR1732's /1047 keyboard pilot use separately fenced paths.
         // PRICE retains the ordinary identities and admits these exact runtime files.
         'integrations/ChannelPostApiTransport.php'=>'8c6d048f6167828f17b8b38779050f6b7eb37c78',
-        'services/ChannelPostAutomationService.php'=>'9914ff7af27ab714204f7478a75a5dd971de152d',
+        'services/ChannelPostAutomationService.php'=>'9f131fb514cc0261a1e85febba0a516be3eafb91',
         'services/ChannelPostEntryService.php'=>'67495424fdf415b489240e7115e9efedfb1d5c3b',
         'services/ConversationRecordClock.php'=>'8f1d5b9a4888174a0867408594a164fc776ddbe4',
-        'services/ChannelPostButtonTransport.php'=>'2dffadf8679caf6e9ed364a45ecfc44f7eb67388',
-        'services/ChannelPostRegistryService.php'=>'27a9dd92c7babf110f109b299ac7643b5e387407',
-        'services/ChannelPostReconciliationService.php'=>'1fa260e9720a8421227ecbe740bfbe33a42e398d',
-        'services/MaxTransport.php'=>'2cb4f8786b4704a8e62a3a9c40dc2cc73dad6159',
+        'services/ChannelPostButtonTransport.php'=>'8faa690c9bf1e1985d5b0b25c1116619b4667069',
+        'services/ChannelPostRegistryService.php'=>'37b401a38bf487d2147d0379a4f6541013972c0d',
+        'services/ChannelPostReconciliationService.php'=>'9ab5eb8af649a7dd1079071bd086f515f1ffb775',
+        'services/MaxTransport.php'=>'9401ae0787779997fe2fa399837e18789d17ca0e',
         'services/ProjectConfig.php'=>'63c17c8103412f8cff8cdcc4bbb062e744106af9',
         'services/ProjectConfiguration.php'=>'07019d473c588e3386ace42977db93092e8112e3',
     ]);
