@@ -7,6 +7,7 @@ on:
     paths:
       - tools/direct_demand/operations/max-existing-photo/max-route-readback.json
       - tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
+      - tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
 permissions:
   contents: read
   actions: read
@@ -26,7 +27,8 @@ env:
   MAX_PREPARED_ZIP_SHA: 331ad3064f2b524827c8ea89c4989a467b3cc39533c1c9a4dac1a8b03bc4c69b
   MAX_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback.json
   MAX_FUJAIRAH_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
-  MAX_PUBLISHER_REVIEW: '1792'
+  MAX_SUGAR_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-sugar-119046.json
+  MAX_PUBLISHER_REVIEW: '1793'
 jobs:
   validate_source:
     if: github.event_name == 'pull_request'
@@ -112,6 +114,30 @@ jobs:
             "$native_sha" "$repo" "$app" > "$stage/plan.json"
           jq -e '.provider_writes == 0 and .ready == [2559] and (.held | length) == 0' "$stage/plan.json"
 
+      - name: Compile the sealed Sugar Marina button-only package
+        if: github.event.pull_request.number == 1793
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          src=tools/direct_demand/operations/max-existing-photo
+          scope="$src/scope-sugar-pop-album-119046.json"
+          stage=pub/sugar-check
+          mkdir -p "$stage"
+          install -m600 "$src"/{editor.php,batch_input.php,batch_entry.php,observe_pair.php} "$stage/"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15282112183/zip" > "$stage/old.zip"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15295441725/zip" > "$stage/native.zip"
+          python3 "$src/stage_approved_scope.py" "$scope" 15d57d38d989824c49dd59b10bd83a4a0b9a954391e668c9bb7da55153cf3ca6 \
+            "$stage/old.zip" "$stage/native.zip" "$stage"
+          native_sha="$(sha256sum "$stage/native-source.json" | cut -d' ' -f1)"
+          app="$(jq -r .native_source.application_sha "$scope")"
+          repo="$(jq -r .native_source.repository_sha "$scope")"
+          php "$stage/editor.php" --batch-plan "$stage/native-targets.json" "$stage/native-source.json" \
+            "$native_sha" "$repo" "$app" > "$stage/plan.json"
+          jq -e '.provider_writes == 0 and .ready == [119046] and (.held | length) == 0' "$stage/plan.json"
+
   prepare:
     if: >-
       github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
@@ -170,6 +196,14 @@ jobs:
               MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-fujairah-2559-20261129.json
               MAX_PACKET_SHA=652f3dcada6bbaa58144f4a15f303bd6cf568a8e21ce6419a3c86220f5353a42
               ;;
+            "$MAX_SUGAR_ACTIVATION_PATH")
+              export MAX_SUGAR_SCOPE=1
+              export MAX_NATIVE_ID=15295441725
+              export MAX_ARCHIVE_ID=15282112183
+              export MAX_PREPARED_ARTIFACT_ID=''
+              MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-sugar-pop-album-119046.json
+              MAX_PACKET_SHA=15d57d38d989824c49dd59b10bd83a4a0b9a954391e668c9bb7da55153cf3ca6
+              ;;
             *) exit 2 ;;
           esac
           export MAX_ACTIVATION_PATH="$activation_path"
@@ -182,14 +216,14 @@ jobs:
           verify_adopted_publisher(comparison, os.environ["MAX_REVIEWED_PUBLISHER"], os.environ["MAX_ACTIVATION_PATH"])
           PYTHON
           packet_root=packet
-          if [[ "${MAX_FUJAIRAH_SCOPE:-}" == 1 ]]; then
+          if [[ "${MAX_FUJAIRAH_SCOPE:-}" == 1 || "${MAX_SUGAR_SCOPE:-}" == 1 ]]; then
             packet_root=workflow-source
           fi
           install -m600 "$packet_root/$MAX_PACKET_PATH" pub/manifest.json
           printf '%s  %s\n' "$MAX_PACKET_SHA" pub/manifest.json | sha256sum --check --strict
           PYTHONPATH="$tool" python3 - "workflow-source/$MAX_ACTIVATION_PATH" <<'PYTHON'
           import json, os, pathlib, sys
-          from stage_approved_scope import apply_activation, verify_fujairah_activation
+          from stage_approved_scope import apply_activation, verify_fujairah_activation, verify_sugar_activation
           pub=pathlib.Path("pub")
           manifest=pub/"manifest.json"
           scope=json.loads(manifest.read_bytes())
@@ -200,6 +234,8 @@ jobs:
           activation=json.loads(evidence)
           if os.environ.get("MAX_FUJAIRAH_SCOPE") == "1":
               verify_fujairah_activation(scope, activation)
+          if os.environ.get("MAX_SUGAR_SCOPE") == "1":
+              verify_sugar_activation(scope, activation)
           changed=apply_activation(scope, activation)
           if activation.get("prepare_only"):
               (pub/"prepare-only").touch()
@@ -280,11 +316,16 @@ jobs:
             if(mode==='verify-originals'){
               check(native.artifact_id===Number(process.env.MAX_NATIVE_ID),'scope_evidence_identity_changed')
               const fujairah=scope.rows.length===1&&scope.rows[0].hotel_id===2559
-              const nativeReader=fujairah
+              const sugar=scope.rows.length===1&&scope.rows[0].hotel_id===119046
+              const nativeReader=sugar
+                ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-sugar-pop-scope',branch:'ops/1566-max-archive-inventory-20261123'}
+                : fujairah
                 ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-rotana-accepted-app',branch:'ops/1566-max-archive-inventory-20261123'}
                 : {path:'.github/workflows/read-1566-old-ordinary-max-posts.yml',name:'max-commercial-album-sources',branch:'audit/1566-main-hotel-registry-20261119'}
               const originalReads=[
-                receipt(Number(scope.archive_run_id),'3a9195debcfbeb703a220895871f5a40a61d3010','.github/workflows/read-1566-max-archive-20261123.yml',139261677044,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'issue-1566-main-max-archive-inventory'),
+                sugar
+                  ? receipt(Number(scope.archive_run_id),'c595850c446a0da015a9e4627350d054215604b3','.github/workflows/read-1566-max-archive-20261123.yml',141125712844,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'anytour-max-priority-500-native-matches',{branch:'ops/1566-max-archive-inventory-20261123',job:'registry'})
+                  : receipt(Number(scope.archive_run_id),'3a9195debcfbeb703a220895871f5a40a61d3010','.github/workflows/read-1566-max-archive-20261123.yml',139261677044,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'issue-1566-main-max-archive-inventory'),
                 receipt(native.run_id,native.workflow_head,nativeReader.path,native.job_id,Number(process.env.MAX_NATIVE_ID),native.zip_sha256,nativeReader.name,{branch:nativeReader.branch,job:'registry'})
               ]
               const fs=require('node:fs')
@@ -545,8 +586,20 @@ jobs:
           confirmed='existing_max_message_updated_and_verified'
           observable={confirmed,'held_no_retry','unobserved'}
           states={r['hotel']:r['state'] for r in native if r.get('state') in observable}
-          plans=[{'id':r['hotel_id'],'url':r['target_url'],'title':r['name'],'caption':r['caption_without_price']}
-                 for r in original if r['hotel_id'] in states]
+          native_by_hotel={r['hotel']:r for r in native if r.get('state') in observable}
+          plans=[]
+          for r in original:
+              if r['hotel_id'] not in states:
+                  continue
+              plan={'id':r['hotel_id'],'url':r['target_url'],'title':r['name'],
+                    'caption':r.get('caption_without_price')}
+              if r.get('mode')=='same_hotel_album_button':
+                  proof=native_by_hotel[r['hotel_id']]
+                  plan['album_native_verified']=(proof.get('album_preserved') is True
+                      and proof.get('media_writes') == 0 and proof.get('photo_count') == r['target_photo_count']
+                      and proof.get('caption_sha256') == r['target_caption_sha256']
+                      and proof.get('body_photo_button_verified') is True)
+              plans.append(plan)
           class Page(HTMLParser):
               def __init__(self):
                   super().__init__(convert_charrefs=True)
@@ -573,13 +626,17 @@ jobs:
                   p=Page();p.feed(raw.decode('utf-8'))
                   visible=norm('\n'.join(p.parts).split('Другие публикации канала',1)[0])
                   declared=norm(p.meta.get('og:description',''))
-                  exact=norm(row['caption'])
+                  exact=norm(row['caption']) if row['caption'] is not None else None
+                  caption_matches=(exact in visible or exact in declared) if exact is not None else None
                   out={'hotel_id':row['id'],'url':url,'http':status,'named':row['title'] in visible or row['title'] in declared,
-                       'caption_matches':exact in visible or exact in declared,'photo_preview':bool(p.meta.get('og:image')),
+                       'caption_matches':caption_matches,'photo_preview':bool(p.meta.get('og:image')),
                        'public_button_label_visible':'Рассчитать на мои даты' in visible,
                        'page_sha256':hashlib.sha256(raw).hexdigest(),
                        'escaped_variant_visible': '&amp;' in visible or '&amp;' in declared}
-                  out['verified']=out['named'] and out['caption_matches'] and out['photo_preview']
+                  if row['caption'] is None:
+                      out['album_native_verified']=row.get('album_native_verified',False)
+                  out['verified']=out['named'] and out['photo_preview'] and (
+                      caption_matches if caption_matches is not None else out['album_native_verified'])
                   return out
               except urllib.error.HTTPError as error:
                   retry_after = error.headers.get('Retry-After')

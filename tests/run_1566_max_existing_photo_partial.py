@@ -426,6 +426,28 @@ else:
     raise AssertionError("A Stella route receipt was accepted for Fujairah")
 print("Fujairah requires its exact native proof, target and separate preparation")
 
+from stage_approved_scope import verify_sugar_activation
+
+sugar_scope = json.loads(
+    (root / "tools/direct_demand/operations/max-existing-photo/scope-sugar-pop-album-119046.json").read_bytes()
+)
+sugar_source = {key: sugar_scope["native_source"][key] for key in fresh}
+sugar_request = {"native_source": sugar_source, "prepare_only": True}
+verify_sugar_activation(sugar_scope, sugar_request)
+assert not apply_activation(sugar_scope, sugar_request)
+for invalid_scope, invalid_request in [
+    (fujairah_scope, sugar_request),
+    (sugar_scope, sugar_request | {"native_source": sugar_source | {"artifact_id": 9}}),
+    (sugar_scope, {"native_source": sugar_source}),
+]:
+    try:
+        verify_sugar_activation(invalid_scope, invalid_request)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("An unreviewed Sugar Marina target or proof was accepted")
+print("Sugar Marina requires the exact nine-photo album and separate preparation")
+
 # Exercise the actual observer extracted from the existing workflow.
 from collections import Counter
 from email.message import Message
