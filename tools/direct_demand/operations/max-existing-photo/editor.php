@@ -177,6 +177,14 @@ function maxEditOrderedVideoMedia(array $snapshot): array
     return $media;
 }
 
+function maxEditMediaMarkupMatches(array $markup, string $expected): bool
+{
+    // Older native receipts hashed the default JSON escaping. Both encodings
+    // describe the same structure and preserve key, span and array order.
+    return hash_equals($expected, hash('sha256', maxEditJson($markup)))
+        || hash_equals($expected, hash('sha256', json_encode($markup, JSON_THROW_ON_ERROR)));
+}
+
 function maxEditRequireMediaPreimage(array $read, array $plan): array
 {
     $snapshot = $read['snapshot'];
@@ -192,7 +200,7 @@ function maxEditRequireMediaPreimage(array $read, array $plan): array
         && array_column($media, 0) === $plan['target_media']
         && hash_equals($plan['target_media_order_sha256'], hash('sha256', maxEditJson($media)))
         && hash_equals($plan['target_caption_sha256'], hash('sha256', $text))
-        && hash_equals($plan['target_markup_sha256'], hash('sha256', maxEditJson($snapshot['markup'] ?? [])))
+        && maxEditMediaMarkupMatches($snapshot['markup'] ?? [], $plan['target_markup_sha256'])
         && hash_equals($plan['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($snapshot)),
         'original_media_preimage_changed');
     return $media;
@@ -296,7 +304,9 @@ function maxEditValidatePost(array $read, array $proof, array $plan): void
             ? $sameMedia && $snapshot['text'] === $plan['caption'] && ($snapshot['markup'] ?? []) === []
             : $sameMedia
                 && hash_equals($plan['target_caption_sha256'], hash('sha256', (string)$snapshot['text']))
-                && hash_equals($plan['target_markup_sha256'], hash('sha256', maxEditJson($snapshot['markup'] ?? [])));
+                && ($preserveMedia
+                    ? maxEditMediaMarkupMatches($snapshot['markup'] ?? [], $plan['target_markup_sha256'])
+                    : hash_equals($plan['target_markup_sha256'], hash('sha256', maxEditJson($snapshot['markup'] ?? []))));
     } else {
         $contentMatches = $snapshot['text'] === $plan['caption'] && maxEditPhotos($snapshot) === [$proof['source_photo_id']];
     }

@@ -243,7 +243,7 @@ jobs:
           gh api "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" > pub/activation.json
           activation_path="$(jq -er '.files[0].filename' pub/activation.json)"
           if [[ "$activation_path" == "$MAX_NAITHONBURI_ACTIVATION_PATH" ]]; then
-            MAX_PUBLISHER_REVIEW=1794
+            MAX_PUBLISHER_REVIEW=1799
           fi
           [[ "$MAX_PUBLISHER_REVIEW" =~ ^[1-9][0-9]*$ ]]
           reviewed="$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$MAX_PUBLISHER_REVIEW" --jq 'select(.merged == true and .base.ref == "audit/1566-main-hotel-registry-20261119") | .merge_commit_sha')"
