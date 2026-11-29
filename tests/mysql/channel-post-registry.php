@@ -367,6 +367,7 @@ nativePostCheck('native MAX reservation serializes two editor sessions on the ex
     && nativeTransferReject(fn()=>$otherRegistry->reserveMaxHotelMediaEdit($nativeMediaRow,$nativeMediaPlan,$nativeMediaSnapshot,static fn(): bool=>true),
         'max_hotel_media_identity_exists'));
 $nativeMediaObserved = $nativeMediaSnapshot; $nativeMediaObserved['metadata']['source_event_id']='native-max-media-late';
+$nativeMediaObserved['content_hash']=$nativeMediaRow['target_fingerprint'];
 $otherRegistry->registerPublication('anytour','max','id9704048781_1_bot','-68765999669267',$nativeMediaRow['target_mid'],$nativeMediaObserved);
 nativePostCheck('native ordinary worker, direct claim and reconcile claim all leave MAX reservation untouched',
     !in_array($nativeMediaReservation['publication_id'],array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot'),'publication_id'),true)
