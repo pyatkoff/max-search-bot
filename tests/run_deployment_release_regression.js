@@ -272,6 +272,14 @@ async function gitBridge(){
     await commonValueStateConsumer(f, a, a);
     await publicationOperationConsumer(f, a, a);
     await hotelRegistryReadConsumer(f, a, a);
+    await hotelRegistryReadConsumer(f, a, a, {
+      branch:'ops/anytour-hotel-source-bindings-read-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
+    await hotelRegistryReadConsumer(f, a, a, {
+      branch:'ops/anytour-hotel-source-bindings-diagnostic-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
     await max2HoldPairReadConsumer(f, a, a);
     await hotelFourTransferConsumer(f, a, a);
     await hotelPublisherKeyboardConsumer(f, a, a);
@@ -332,6 +340,14 @@ async function gitBridge(){
     await commonValueStateConsumer(f, r, a);
     await publicationOperationConsumer(f, r, a);
     await hotelRegistryReadConsumer(f, r, a);
+    await hotelRegistryReadConsumer(f, r, a, {
+      branch:'ops/anytour-hotel-source-bindings-read-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
+    await hotelRegistryReadConsumer(f, r, a, {
+      branch:'ops/anytour-hotel-source-bindings-diagnostic-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
     await max2HoldPairReadConsumer(f, r, a);
     await hotelFourTransferConsumer(f, r, a);
     await hotelPublisherKeyboardConsumer(f, r, a);
@@ -496,11 +512,25 @@ function hotelRegistryReadWorkflow(){
     .map(m=>m.slice(1)),[['17595','455','862'],['358','65','328'],['393','85','1083'],['1260','548','288']],
     'exactly the four unconfirmed source and target pairs can be observed');
   const admission=workflow.indexOf('node tools/deployment_release.js resolve-consumer'),
-    marker=workflow.indexOf('test "$READ_OPERATION" = hotel_four_registry'),secret=workflow.indexOf('$'+'{{ secrets.');
+    marker=workflow.indexOf('refs/heads/ops/anytour-hotel-source-bindings-read-20261128:telegram_hotel_source_binding_v1'),secret=workflow.indexOf('$'+'{{ secrets.');
   equal(admission>=0&&marker>admission&&secret>marker
     &&workflow.includes('test "$READY" = true')&&workflow.includes('test "$PERFORM_ACTIONS" = true')
     &&workflow.includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"')
     &&!workflow.includes('continue-on-error:'),true,'canonical admission and exact checkout precede every SSH credential');
+  equal(workflow.includes('ops/anytour-hotel-source-bindings-read-20261128')
+    &&workflow.includes('ops/anytour-hotel-source-bindings-diagnostic-20261128')
+    &&workflow.includes('--check-telegram-source-bindings')
+    &&workflow.includes('03a4db29b000b314f7af2dc32df99b96fce30590bfc09f674532267ba18be7c6')
+    &&workflow.includes("if: steps.release.outputs.read_operation == 'telegram_hotel_source_binding_v1'")
+    &&!workflow.includes('ops/anytour-hotel-source-bindings-read-20261128:hotel_four_registry')
+    &&!workflow.includes('ops/anytour-hotel-source-bindings-diagnostic-20261128:hotel_four_registry')
+    &&!workflow.includes('--apply-telegram-source-bindings'),true,
+    'the new exact branch can invoke only the installed read-only source-binding command');
+  const sourceRead=/      - name: Read four exact source bindings without editing\n([\s\S]*?)\n      - name: Save the bounded native observation/.exec(workflow);
+  equal(Boolean(sourceRead),true,'the source-binding operation remains an isolated workflow step');
+  const sourceBody=sourceRead[1],makePub=sourceBody.indexOf('mkdir -p pub'),redirect=sourceBody.indexOf('> pub/source-bindings.json');
+  equal(makePub>=0&&redirect>makePub,true,
+    'a clean checkout creates the artifact directory even when the legacy reader preparation is skipped');
   const sql=[...program.matchAll(/\$pdo->(?:prepare|query|exec)\(\s*(['"])([\s\S]*?)\1/g)].map(m=>m[2]);
   equal(sql.length>=4&&sql.every(q=>/^SELECT\b/.test(q)||q==='SET SESSION TRANSACTION READ ONLY')
     &&program.includes("$pdo->exec('SET SESSION TRANSACTION READ ONLY');")&&program.includes('$pdo->rollBack();')
@@ -565,8 +595,9 @@ echo json_encode(['checks'=>$checks],JSON_THROW_ON_ERROR);
   equal(parsed.status,0,'the exact pure parser handles synthetic widgets with native HTTP disabled: '+parsed.stderr);
   equal(JSON.parse(parsed.stdout).checks>=19,true,'photo fixtures cover source/target identity, CDN, avatar, media and unsafe URLs');
 }
-async function hotelRegistryReadConsumer(f,repositorySha,applicationSha){
-  const branch='ops/anytour-hotel-four-read-20261123',ref='refs/heads/'+branch;
+async function hotelRegistryReadConsumer(f,repositorySha,applicationSha,
+  spec={branch:'ops/anytour-hotel-four-read-20261123',operation:'hotel_four_registry'}){
+  const branch=spec.branch,ref='refs/heads/'+branch;
   const workflow=R.PREFIX+'read-1566-main-hotel-registry.yml',owner={id:226193297,login:'pyatkoff'};
   const run={...copy(f.wave.parent),id:6505,path:workflow,event:'push',head_branch:branch,
     status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
@@ -587,7 +618,7 @@ async function hotelRegistryReadConsumer(f,repositorySha,applicationSha){
   try{
     const before=f.calls.length,result=await resolve();
     equal([result.repository_sha,result.application_sha,result.ready,result.perform_actions,result.read_operation],
-      [repositorySha,applicationSha,true,true,'hotel_four_registry'],
+      [repositorySha,applicationSha,true,true,spec.operation],
       'the first fixed read resolves the actual canonical application, including an unchanged application');
     equal(result.write_operation,undefined,'the read-only branch never grants a hotel transfer');
     equal(f.calls.slice(before).every(c=>c.method==='GET'),true,'read admission uses native observation only before SSH');
@@ -2899,10 +2930,15 @@ async function unstartedForwardCases(){
 
 
 // Exact public PR1643 preimages; all API, jobs and writes below are synthetic.
-function publisherBodyFixture(){
-  const p=R.PUBLISHER_BODY_RECOVERY,pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-21T14:28:11Z","repository_release":{"application_sha":"cabc34b7166994c65816ec8c81e48895ea889683","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"cabc34b7166994c65816ec8c81e48895ea889683","classification":"unconfirmed","installed_sha":"b678bc2f211c5f141751137453b199036491222d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":2,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"44912653990"},"repository_sha":"cabc34b7166994c65816ec8c81e48895ea889683","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"44912653990","schema":2,"sha":"cabc34b7166994c65816ec8c81e48895ea889683","smoke":"success","smoke_attempt":1,"sync":"success"},body="### MAX2 #211 — ordinary app release of the two new goals\n\nPR1643: выпуск занят\n\nSame MAX2 owner and original [tour-max #211 coordination](https://github.com/pyatkoff/tour-max/pull/211#issuecomment-7054553165), continuing the scoped app integration in this existing record. This is the only publisher record for [PR1643](https://github.com/pyatkoff/max-search-bot/pull/1643).\n\nExact candidate HEAD de603d8c5b53a5dbf3e972e166da96c42c4e5500; BASE b678bc2f211c5f141751137453b199036491222d; tree5bb2649a3f5ff16622b8b9f0c4cef22163f6d1b2; release-manifest2e44744e98851dd68df2062f001009d764bde20adcb71748be0733a0cde8b0d6. All six original PR workflows succeeded on that exact HEAD, including required regression44911483984/job136870771490 and guard44911483993/job136868059497, attempt1. Final14-suite MAX2 wrapper passed in diagnostics job136868292160.\n\nFresh unchanged-BASE full canonical --admit succeeded in original audit sourcec4e5e2e0a088bd51316dd059b5263398ab2886b7, run44912485838/job136871049337/a1. It authenticated the prior original technical release and returned allowed=true, priority_owned for1643. Original artifact14710277291 ZIPsha2569fff1e641b91b46f139f6173ef707cbc9665c31fae564abf078dd34701f22bb3, resultsha2562ec42226dba5d6225b92662f8a87ffcf78e6f8703a2efcd3f280c1286319560f. Fresh main/PR/source-record readback remained exact immediately before this acquisition.\n\nScope remains exactly50 new +6 modified files: NEW Max2*V2 services, own112/113 migrations, resources/tests/docs/finite state CLI and manual workflow. Existing app hooks are only webhook.php, ChannelPostEntryService.php and cron_metrika.php; required_checks_manifest.php adds one wrapper. deployment_release.js adds one explicit finite MANUAL_OPERATIONS member, with its focused existing JS regression. No canonical resolver bypass, new schedule, workflow_run tail, secret, SSH principal or permission grant.\n\nUser-authorized goals are only687931224/max2ok and687941321/anytour_modeled_value_v2_max2 on98615635. Protected678187097/anytour_modeled_value_v1, its300RUB CPA campaign, model/config/full values/export/ledger/sender remain unchanged. Old URL563541588/max2, all campaign selections/budgets, Avito, other projects and SOURCE owners remain unchanged. Existing early JS installation and signed sidecar are accepted terminal operations and must never be replayed.\n\nThis ordinary app installation starts defaultOFF, prospective-only with an independent positive-delta ledger. Await the original exact-source deploy, migrations, smoke, diagnostics, telemetry and every mandatory technical tail. Bind this acquisition's actual author/id/updated_at in PR1643 before expected-head merge. Only the existing automatic terminal may release this publisher; no manual FREE, rerun or replacement record. The finite new-state activation follows the accepted installation separately; later natural business acceptance does not retain a technically completed shared slot.\n";
+function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
+  let pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-21T14:28:11Z","repository_release":{"application_sha":"cabc34b7166994c65816ec8c81e48895ea889683","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"cabc34b7166994c65816ec8c81e48895ea889683","classification":"unconfirmed","installed_sha":"b678bc2f211c5f141751137453b199036491222d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":2,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"44912653990"},"repository_sha":"cabc34b7166994c65816ec8c81e48895ea889683","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"44912653990","schema":2,"sha":"cabc34b7166994c65816ec8c81e48895ea889683","smoke":"success","smoke_attempt":1,"sync":"success"};let body="### MAX2 #211 — ordinary app release of the two new goals\n\nPR1643: выпуск занят\n\nSame MAX2 owner and original [tour-max #211 coordination](https://github.com/pyatkoff/tour-max/pull/211#issuecomment-7054553165), continuing the scoped app integration in this existing record. This is the only publisher record for [PR1643](https://github.com/pyatkoff/max-search-bot/pull/1643).\n\nExact candidate HEAD de603d8c5b53a5dbf3e972e166da96c42c4e5500; BASE b678bc2f211c5f141751137453b199036491222d; tree5bb2649a3f5ff16622b8b9f0c4cef22163f6d1b2; release-manifest2e44744e98851dd68df2062f001009d764bde20adcb71748be0733a0cde8b0d6. All six original PR workflows succeeded on that exact HEAD, including required regression44911483984/job136870771490 and guard44911483993/job136868059497, attempt1. Final14-suite MAX2 wrapper passed in diagnostics job136868292160.\n\nFresh unchanged-BASE full canonical --admit succeeded in original audit sourcec4e5e2e0a088bd51316dd059b5263398ab2886b7, run44912485838/job136871049337/a1. It authenticated the prior original technical release and returned allowed=true, priority_owned for1643. Original artifact14710277291 ZIPsha2569fff1e641b91b46f139f6173ef707cbc9665c31fae564abf078dd34701f22bb3, resultsha2562ec42226dba5d6225b92662f8a87ffcf78e6f8703a2efcd3f280c1286319560f. Fresh main/PR/source-record readback remained exact immediately before this acquisition.\n\nScope remains exactly50 new +6 modified files: NEW Max2*V2 services, own112/113 migrations, resources/tests/docs/finite state CLI and manual workflow. Existing app hooks are only webhook.php, ChannelPostEntryService.php and cron_metrika.php; required_checks_manifest.php adds one wrapper. deployment_release.js adds one explicit finite MANUAL_OPERATIONS member, with its focused existing JS regression. No canonical resolver bypass, new schedule, workflow_run tail, secret, SSH principal or permission grant.\n\nUser-authorized goals are only687931224/max2ok and687941321/anytour_modeled_value_v2_max2 on98615635. Protected678187097/anytour_modeled_value_v1, its300RUB CPA campaign, model/config/full values/export/ledger/sender remain unchanged. Old URL563541588/max2, all campaign selections/budgets, Avito, other projects and SOURCE owners remain unchanged. Existing early JS installation and signed sidecar are accepted terminal operations and must never be replayed.\n\nThis ordinary app installation starts defaultOFF, prospective-only with an independent positive-delta ledger. Await the original exact-source deploy, migrations, smoke, diagnostics, telemetry and every mandatory technical tail. Bind this acquisition's actual author/id/updated_at in PR1643 before expected-head merge. Only the existing automatic terminal may release this publisher; no manual FREE, rerun or replacement record. The finite new-state activation follows the accepted installation separately; later natural business acceptance does not retain a technically completed shared slot.\n";
+  if(p===R.PUBLISHER_TIMESTAMP_RECOVERY){
+    pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-28T18:49:11Z","repository_release":{"application_sha":"882655ae31774ab408d48269be4d92984d321a30","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"882655ae31774ab408d48269be4d92984d321a30","classification":"unconfirmed","installed_sha":"a1f9db7f95ca73f17dffa0176eea3b53e0bcf66d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":3,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"46177191335"},"repository_sha":"882655ae31774ab408d48269be4d92984d321a30","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"46177191335","schema":2,"sha":"882655ae31774ab408d48269be4d92984d321a30","smoke":"success","smoke_attempt":1,"sync":"success"};
+    body='PR1785: выпуск занят';
+  }
   equal(R.gitBlob(Buffer.from(R.wire(pending))),p.blob,'actual original pending bytes stay exact');
-  equal([Buffer.byteLength(body,'utf8'),D(body)],[p.body_bytes,p.body_sha256],'actual original long publisher is pinned');
+  if(p===R.PUBLISHER_BODY_RECOVERY)
+    equal([Buffer.byteLength(body,'utf8'),D(body)],[p.body_bytes,p.body_sha256],'actual original long publisher is pinned');
   const f=fixture(p.sha,pending),initial=f.head,old=f.commits.get(initial);
   f.records.set(p.commit,f.records.get(initial));f.commits.set(p.commit,{...copy(old),sha:p.commit});f.head=p.commit;
   // A later diagnostics commit preserves the same record and original ancestry.
@@ -2918,7 +2954,7 @@ function publisherBodyFixture(){
   f.jobs.set(failed.id,[job('configure',failed,[],'skipped'),failure,job('release-slot-recovery',failed,[],'skipped')]);
   const b={comment_id:p.comment_id,head_sha:p.head_sha,owner_id:p.owner_id,updated_at:p.updated_at};
   f.pr={...f.pr,number:p.pr,head:{sha:p.head_sha,repo:{full_name:R.REPOSITORY}},body:'<!-- release-slot-close:v1 '+JSON.stringify(b)+' -->'};
-  f.comment={...f.comment,id:p.comment_id,user:{id:p.owner_id},updated_at:p.updated_at,body};
+  f.comment={...f.comment,id:p.comment_id,user:{id:p.owner_id},updated_at:p.active_updated_at||p.updated_at,body};
   const source=H('source-checked exact PR1643 body recovery'),runId=900000;
   const native={...copy(failed),id:runId,head_sha:source,head_branch:p.branch,event:'push',status:'in_progress',conclusion:null,
     actor:{id:p.owner_id},triggering_actor:{id:p.owner_id},head_commit:{id:source,message:'Checked metadata recovery'}};
@@ -3120,6 +3156,75 @@ async function publisherBodyFixtureCases(){
     equal(x.writes().length,before,'reader refusal never repairs a publisher');
   }
   return assertions-startAssertions;
+}
+
+async function publisherTimestampRecoveryCases(){
+  const setup=()=>publisherBodyFixture(R.PUBLISHER_TIMESTAMP_RECOVERY);
+  {
+    const x=setup(),b=C.binding(x.f.pr,x.p.sha);
+    await refuses(async()=>C.recordState(x.f.comment,b),'record_changed');
+    const proof=await C.resumeTerminal({...x.options(),prepare:true});
+    const closure=x.f.record.repository_release.closure;
+    equal([closure.binding.updated_at,closure.recovery.publisher_updated_at],
+      [x.p.updated_at,x.p.active_updated_at],'preserve original binding and pin the independently read publisher version');
+    equal(x.terminalWrites().length,0,'publication preparation never frees the publisher');
+    x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+    x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+    equal(await C.resumeTerminal(x.options()),'released');
+    equal(x.terminalWrites().map(c=>[c.path,c.body.body]),
+      [[R.API_ROOT+'/issues/comments/'+x.p.comment_id,b.released]]);
+    x.complete();
+    const location=await R.readRecord(x.f.api);
+    equal((await R.resolveCurrent(x.f.api,{sha:x.p.sha},location)).application_sha,x.p.sha);
+    const priority=require('../tools/release_priority'),nextPr=1786,acquired='2026-11-28T19:30:00Z';
+    const publisher={comment_id:x.p.comment_id,owner_id:x.p.owner_id,updated_at:acquired};
+    const next={number:nextPr,state:'open',draft:false,author_association:'OWNER',
+      base:{ref:'main',sha:x.p.sha,repo:{full_name:R.REPOSITORY}},head:{sha:x.source,repo:{full_name:R.REPOSITORY}},
+      body:'<!-- anytour-release-priority:v1 '+JSON.stringify({head:x.source,base:x.p.sha,kind:'product',
+        started_at:acquired,expires_at:'2026-11-28T19:50:00Z'})+' -->\n<!-- release-slot-close:v1 '+
+        JSON.stringify({...publisher,head_sha:x.source})+' -->'};
+    x.f.comment={...x.f.comment,updated_at:acquired,body:'PR'+nextPr+': выпуск занят'};
+    const fetchImpl=async(url,options)=>{
+      equal(options.method||'GET','GET','the successor reopens the release only through read-only admission');
+      const u=new URL(url);equal(u.origin,'https://api.github.com');
+      const key=u.pathname+u.search;
+      if(key===R.API_ROOT+'/actions/jobs/'+x.p.job_id+'/logs'){
+        const bytes=await x.f.api.jobLog(x.p.job_id);return {ok:true,status:200,headers:{get:()=>null},arrayBuffer:async()=>bytes};
+      }
+      const value=key===R.API_ROOT+'/pulls?state=open&base=main&sort=created&direction=desc&per_page=100&page=1'?[next]:
+        key===R.API_ROOT+'/pulls/'+nextPr?next:await x.f.api('GET',key,undefined,
+          options.headers?.Accept==='application/vnd.github.raw+json');
+      return {ok:true,status:200,json:async()=>copy(value)};
+    };
+    const decision=await priority.runGuard({env:{GITHUB_REPOSITORY:R.REPOSITORY,GITHUB_TOKEN:'synthetic-only'},
+      admission:{repository:R.REPOSITORY,prNumber:nextPr,headSha:x.source,baseSha:x.p.sha,publisher},
+      now:Date.parse('2026-11-28T19:31:00Z'),fetchImpl});
+    equal([decision.allowed,decision.reason,decision.publisher_comment],[true,'active_publisher',x.p.comment_id],
+      'the checked successor authenticates the new lineage and the sole publisher');
+    equal(x.failure.conclusion,'failure','preserve the failed original closer');
+    await refuses(()=>C.resumeTerminal(x.options()),'publisher_continuation_not_active');
+    equal(x.terminalWrites().length,1,'completed continuation cannot write twice');
+  }
+  for(const mutate of [
+    x=>x.f.comment.updated_at=x.p.updated_at,
+    x=>x.f.comment.updated_at='2026-11-28T18:40:38Z',
+    x=>x.f.comment.body='PR1786: выпуск занят',
+    x=>x.f.comment.user.id++,
+    x=>x.f.pr.body=x.f.pr.body.replace(x.p.updated_at,x.p.active_updated_at),
+    x=>x.failure.steps[2].conclusion='success'
+  ]){
+    const x=setup();mutate(x);
+    await assert.rejects(()=>C.resumeTerminal({...x.options(),prepare:true}));
+    equal(x.writes().length,0,'other owner, version, binding or earlier write refuses before mutation');
+  }
+  {
+    const x=setup(),proof=await C.resumeTerminal({...x.options(),prepare:true});
+    x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+    x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+    x.f.comment.updated_at='2026-11-28T18:40:38Z';
+    await refuses(()=>C.resumeTerminal(x.options()),'record_changed');
+    equal(x.terminalWrites().length,0,'changed publisher after preparation cannot be freed');
+  }
 }
 
 async function closedPrewriteOriginCases(){
@@ -3351,7 +3456,42 @@ async function superseded1701Cases() {
   await refuses(()=>recovery.diagnosticRetry({...retry,id:1}),'diagnostic_retry_executed');
 }
 
-async function main(){await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await unstartedForwardCases();
+async function heartbeat1751JobVisibilityCases() {
+  const recovery=require('../tools/release_slot_1751_terminal');
+  const source='7'.repeat(40), parent='12c57a53410bd729db965bf4ef521d7707c2f37a', owner={id:226193297};
+  const run={id:100,run_attempt:1,path:C.CLOSER,event:'push',head_branch:recovery.branch,head_sha:source,
+    head_repository:{full_name:R.REPOSITORY},created_at:T,status:'in_progress',conclusion:null,actor:owner,triggering_actor:owner};
+  const prChecks=['regression-tests.yml','retired-domain-guard.yml'].map((file,i)=>({...run,id:101+i,
+    path:R.PREFIX+file,event:'pull_request',head_branch:'ops/prepare-pr1751-monitor-20261127',status:'completed',conclusion:'success'}));
+  const observe={...job('pr1751-heartbeat',run,[],null),status:'in_progress'};
+  const configure=job('configure',run,[],'skipped');
+  const slot=job('release-slot',run,[],'skipped');
+  const closer={...job('release-slot-recovery',run,[],null),status:'in_progress'};
+  let visible=[observe,configure,slot], listed=[];
+  const list=(key,values)=>({total_count:values.length,[key]:values});
+  const api=async(method,url)=>{
+    assert.equal(method,'GET');
+    switch(url.slice(R.API_ROOT.length)) {
+      case '/git/commits/'+source:return {sha:source,parents:[{sha:parent}]};
+      case '/git/ref/heads/'+recovery.branch:return {object:{sha:source}};
+      case '/actions/runs?head_sha='+source+'&per_page=100':return list('workflow_runs',[...listed,...prChecks]);
+      case '/actions/runs/100':return run;
+      case '/actions/runs/100/attempts/1/jobs?per_page=100':return list('jobs',visible);
+      default:throw new Error('Unexpected request');
+    }
+  };
+  equal(await recovery.native(api,'100',source,'reading'),observe,'GitHub can defer the downstream closer until heartbeat finishes');
+  await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_continuation_ambiguous');
+  listed=[run];
+  visible.push(closer);
+  await refuses(()=>recovery.native(api,'100',source,'reading'),'heartbeat_job_invalid');
+  visible[0]={...observe,status:'completed',conclusion:'success'};
+  equal(await recovery.native(api,'100',source,'closing'),visible[0],'terminal preparation requires both real jobs and their ordered results');
+  visible=visible.slice(0,3);
+  await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_job_invalid');
+}
+
+async function main(){await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

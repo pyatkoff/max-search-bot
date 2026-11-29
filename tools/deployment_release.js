@@ -48,6 +48,12 @@ const SCHEDULES = new Map([[PREFIX+'live-session-diagnostics.yml','25 * * * *'],
 const HOTEL_REGISTRY_READ = Object.freeze({branch:'ops/anytour-hotel-four-read-20261123',
   workflow:PREFIX+'read-1566-main-hotel-registry.yml',job:'registry',operation:'hotel_four_registry',
   owner:'pyatkoff',owner_id:226193297,repository_id:1342493152});
+const HOTEL_SOURCE_BINDINGS_READ = Object.freeze({...HOTEL_REGISTRY_READ,
+  branch:'ops/anytour-hotel-source-bindings-read-20261128',
+  operation:'telegram_hotel_source_binding_v1'});
+const HOTEL_SOURCE_BINDINGS_DIAGNOSTIC_READ = Object.freeze({...HOTEL_REGISTRY_READ,
+  branch:'ops/anytour-hotel-source-bindings-diagnostic-20261128',
+  operation:'telegram_hotel_source_binding_v1'});
 const MAX2_HOLD_PAIR_READ = Object.freeze({branch:'ops/max2-hold-pair-read-20261123',
   workflow:PREFIX+'max2-hold-pair-read.yml',job:'diagnose',operation:'max2_hold_pair_20261123',
   owner:'pyatkoff',owner_id:226193297,repository_id:1342493152});
@@ -430,10 +436,37 @@ const PUBLISHER_BODY_RECOVERY=Object.freeze({
     'tests/run_max2_common_value_state_operation_v2_regression.py','tests/max2_common_v2/fixtures.json',
     'resources/max2-common-v2/release-manifest.json','tests/check_ci_workflow_scopes.py'])
 });
+// One same-owner timestamp reconciliation. The PR binding stays as published.
+const PUBLISHER_TIMESTAMP_RECOVERY=Object.freeze({
+  branch:'ops/recover-pr1785-terminal-20261128',sha:'882655ae31774ab408d48269be4d92984d321a30',
+  deploy:'46177191335',run_id:'46177920135',job_id:141080721001,
+  commit:'9fa152f4ceab8f5a5b7d2e5224e48958af6acd92',blob:'55e92a8b09a5c7b6362eb5d96dd7c8154390f786',
+  record_digest:'904f46ade5ac0e7d34dce44a3bdd681f822d4923d8f12ddd2be78079486edf48',
+  pr:1785,head_sha:'6c84ee41bc77528f7a467d96d3d4f38fc4e3f284',comment_id:6818332618,
+  owner_id:226193297,updated_at:'2026-11-28T18:40:30Z',active_updated_at:'2026-11-28T18:40:37Z',
+  original_code:'3acb5a5db79aa3eff418b286d554d6b777ba0085',priority_code:'f0aadbf0a0d83462b84e95d7ddbd7833f8da910f',
+  source_files:Object.freeze([...PUBLISHER_BODY_RECOVERY.source_files,'tests/check_ci_workflow_scopes.py',
+    'resources/max2-common-v2/release-manifest.json']),
+  changed_files:Object.freeze(['tools/deployment_release.js','tools/release_slot_close.js',
+    'tests/run_deployment_release_regression.js',CLOSER,'tests/check_ci_workflow_scopes.py',
+    'resources/max2-common-v2/release-manifest.json'])
+});
+function publisherRecoveryProfile(kind){
+  if(kind==='publisher_body_format_v1')return PUBLISHER_BODY_RECOVERY;
+  if(kind==='publisher_timestamp_v1')return PUBLISHER_TIMESTAMP_RECOVERY;
+  return null;
+}
+function publisherRecoveryEvidence(p){
+  return p===PUBLISHER_TIMESTAMP_RECOVERY
+    ? {kind:'publisher_timestamp_v1',publisher_updated_at:p.active_updated_at}
+    : {kind:'publisher_body_format_v1',publisher_body_sha256:p.body_sha256,publisher_body_bytes:p.body_bytes};
+}
 function publisherBodyRecovery(r){
-  const x=r.closure?.recovery,p=PUBLISHER_BODY_RECOVERY;
+  const x=r.closure?.recovery,p=publisherRecoveryProfile(x?.kind);
+  requireValue(p,'invalid_publisher_body_recovery');
+  const {kind,...evidence}=publisherRecoveryEvidence(p);
   requireValue(keys(x,['kind','source_sha','source_files','original_commit','original_blob','original_record_digest',
-    'original_run_id','original_job_id','publisher_body_sha256','publisher_body_bytes'])&&x.kind==='publisher_body_format_v1'
+    'original_run_id','original_job_id',...Object.keys(evidence)])&&x.kind===kind
     &&sha(x.source_sha)&&x.source_sha!==p.sha&&keys(x.source_files,p.source_files)
     &&Object.values(x.source_files).every(sha)&&x.source_files['tools/release_priority.js']===p.priority_code
     &&r.repository_sha===p.sha&&r.application_sha===p.sha&&r.kind==='installed'
@@ -441,13 +474,13 @@ function publisherBodyRecovery(r){
     &&r.closure.job==='release-slot-recovery'&&r.closure.run_id!==p.run_id
     &&x.original_commit===p.commit&&x.original_blob===p.blob&&x.original_record_digest===p.record_digest
     &&x.original_run_id===p.run_id&&x.original_job_id===p.job_id
-    &&x.publisher_body_sha256===p.body_sha256&&x.publisher_body_bytes===p.body_bytes
+    &&Object.entries(evidence).every(([key,value])=>x[key]===value)
     &&r.observation===null&&r.observation_producer===null&&r.baseline_eligible===false
     &&same(r.closure.binding,{pr:p.pr,head_sha:p.head_sha,comment_id:p.comment_id,
       owner_id:p.owner_id,updated_at:p.updated_at}),'invalid_publisher_body_recovery');return x;
 }
-async function publisherBodySource(api,source,expected=null,{local=false}={}){
-  const p=PUBLISHER_BODY_RECOVERY,get=q=>api('GET',API_ROOT+q);
+async function publisherBodySource(api,source,expected=null,{local=false,profile:p=PUBLISHER_BODY_RECOVERY}={}){
+  const get=q=>api('GET',API_ROOT+q);
   requireValue(sha(source)&&source!==p.sha&&(local===true||keys(expected,p.source_files)),
     'publisher_recovery_source_unproved');
   const relation=await get('/compare/'+p.sha+'...'+source+'?per_page=1');
@@ -502,7 +535,9 @@ function unpublishedTerminalRecovery(r){
       owner_id:p.owner_id,updated_at:p.updated_at}),'invalid_unpublished_terminal_recovery');return x;
 }
 function recoveryBranch(r){
-  if(r.closure?.recovery?.kind==='publisher_body_format_v1')return PUBLISHER_BODY_RECOVERY.branch;
+  if(r.closure?.recovery?.kind==='pr1751_heartbeat_v1')return require('./release_slot_1751_terminal').branch;
+  const publisher=publisherRecoveryProfile(r.closure?.recovery?.kind);
+  if(publisher)return publisher.branch;
   if(r.closure?.recovery?.kind==='prior_failed_wave_v1')return PRIOR_WAVE_RECOVERY.branch;
   return r.closure?.recovery?.kind==='unpublished_terminal_v1'?unpublishedTerminalProfile(r).branch:TERMINAL_RECOVERY.branch;
 }
@@ -519,7 +554,8 @@ function gateRecovery(r){
       owner_id:p.owner_id,updated_at:p.updated_at}),'invalid_gate_recovery');return x;
 }
 function terminalRecovery(r){
-  if(r.closure?.recovery?.kind==='publisher_body_format_v1')return publisherBodyRecovery(r);
+  if(r.closure?.recovery?.kind==='pr1751_heartbeat_v1')return require('./release_slot_1751_terminal').validateLineage(r);
+  if(publisherRecoveryProfile(r.closure?.recovery?.kind))return publisherBodyRecovery(r);
   if(r.closure?.recovery?.kind==='prior_failed_wave_v1')return priorWaveRecovery(r);
   if(r.closure?.recovery?.kind==='unpublished_terminal_v1')return unpublishedTerminalRecovery(r);
   if(r.closure?.recovery?.kind==='unstarted_tls_v1')return gateRecovery(r);
@@ -589,7 +625,8 @@ function validateRelease(record, success = true) {
       &&(g.head_sha===r.repository_sha||(c.recovery?.kind==='unstarted_tls_v1'
         &&g.path===GATE_RECOVERY.tls_workflow&&g.run_id===c.recovery.tls_run_id
         &&g.head_sha===c.recovery.source_sha&&g.run_attempt===1&&g.conclusion==='success'))
-      &&['success','skipped'].includes(g.conclusion),'invalid_gate_reference');
+      &&(['success','skipped'].includes(g.conclusion)||(c.recovery?.kind==='pr1751_heartbeat_v1'
+        &&require('./release_slot_1751_terminal').isOriginalMonitor(g))),'invalid_gate_reference');
     if(recovered)terminalRecovery(r);
   }
   return {record,installation,release:r};
@@ -774,13 +811,17 @@ async function authenticatePublication(api,location,{closed=false,diagnosticsHea
     producer_run_id:producer.run_id,producer_run_attempt:producer.run_attempt};
 }
 async function authenticateFailedTerminal(api,record,{closed=false}={}){
-  if(record.repository_release?.closure?.recovery?.kind==='publisher_body_format_v1'){
-    const r=validateRelease(record).release,x=publisherBodyRecovery(r),p=PUBLISHER_BODY_RECOVERY;
-    const proof=await failedPublisherBodyTerminal(api),restored=clone(record),C=require('./release_slot_close');
+  if(record.repository_release?.closure?.recovery?.kind==='pr1751_heartbeat_v1')
+    return require('./release_slot_1751_terminal').authenticate(api,record,{closed});
+  const publisherProfile=publisherRecoveryProfile(record.repository_release?.closure?.recovery?.kind);
+  if(publisherProfile){
+    const p=publisherProfile;
+    const r=validateRelease(record).release,x=publisherBodyRecovery(r);
+    const proof=await failedPublisherBodyTerminal(api,p),restored=clone(record),C=require('./release_slot_close');
     restored.repository_release.phase='pending_closure';restored.repository_release.closure=null;
     requireValue(same(restored,proof.original.record),'original_publisher_body_record_changed');
     requireValue(same(C.gateReferences(proof.snapshot),r.closure.gates),'gates_changed');
-    await publisherBodySource(api,x.source_sha,x.source_files);
+    await publisherBodySource(api,x.source_sha,x.source_files,{profile:p});
     const native=await api('GET',API_ROOT+'/actions/runs/'+r.closure.run_id);
     runIdentity(native,{id:r.closure.run_id,attempt:1,head:x.source_sha,workflow:CLOSER,event:'push',
       branch:p.branch,completed:closed});
@@ -866,8 +907,8 @@ function failedGateJobs(tlsJobs,closeJobs){
     &&closer.steps.every(s=>s===prepare||['success','skipped'].includes(s.conclusion)),'failed_terminal_executed');
   return {tls,closer};
 }
-async function failedPublisherBodyTerminal(api){
-  const p=PUBLISHER_BODY_RECOVERY,get=q=>api('GET',API_ROOT+q),C=require('./release_slot_close');
+async function failedPublisherBodyTerminal(api,p=PUBLISHER_BODY_RECOVERY){
+  const get=q=>api('GET',API_ROOT+q),C=require('./release_slot_close');
   const original=await readRecord(api,p.commit);
   requireValue(original.blob===p.blob&&original.record_digest===p.record_digest,
     'original_publisher_body_record_changed');
@@ -910,7 +951,8 @@ async function failedPublisherBodyTerminal(api){
   requireValue(b&&same(C.bindingSnapshot(b),{pr:p.pr,head_sha:p.head_sha,comment_id:p.comment_id,
     owner_id:p.owner_id,updated_at:p.updated_at}),'binding_changed');
   const c={sha:p.sha,deploy:Number(p.deploy),run:Number(p.run_id),configure:'skipped',activation:false,
-    terminalRecovery:true,publisherBodyRecovery:true};
+    terminalRecovery:true,publisherBodyRecovery:p===PUBLISHER_BODY_RECOVERY,
+    publisherTimestampRecovery:p===PUBLISHER_TIMESTAMP_RECOVERY};
   const snapshot=await C.selectReleaseRuns(await get('/actions/runs?head_sha='+p.sha+'&per_page=100'),c,get);
   requireValue(!snapshot.waiting&&C.gateState(snapshot.runs,c)==='ready','gates_changed');
   C.verifyConfigure(raw,c);
@@ -1185,6 +1227,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
     requireValue([TERMINAL_RECOVERY.job_id,TERMINAL_RECOVERY.continuation_job_id,TERMINAL_RECOVERY.observation_job_id,
       TERMINAL_RECOVERY.read_failure_job_id,GATE_RECOVERY.tls_job_id,UNPUBLISHED_TERMINAL_RECOVERY.job_id,UNPUBLISHED_TERMINAL_RECOVERY_1720.job_id,
       PRIOR_WAVE_RECOVERY.job_id,PRIOR_WAVE_RECOVERY.previous.verify_job_id,PUBLISHER_BODY_RECOVERY.job_id,
+      PUBLISHER_TIMESTAMP_RECOVERY.job_id,
       137646126584,137658227484,137707302320,137760498372,139299134637,139313325305,RANKED_PREWRITE_REFUSAL.job].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
       || job === require('./unstarted_1704_forward').JOB
@@ -1963,8 +2006,8 @@ async function resolveMax2HoldPairRead({env,event,api}) {
   return {...await finalResolution(api,c,location,result),read_operation:p.operation};
 }
 /** One initial owner push admits only the four-hotel observation, before SSH. */
-async function resolveHotelRegistryRead({env,event,api}) {
-  const p=HOTEL_REGISTRY_READ,ref='refs/heads/'+p.branch;
+async function resolveHotelRegistryRead({env,event,api},p=HOTEL_REGISTRY_READ) {
+  const ref='refs/heads/'+p.branch;
   requireValue(env.GITHUB_REPOSITORY===REPOSITORY&&env.GITHUB_REF===ref
     &&env.GITHUB_WORKFLOW_REF===REPOSITORY+'/'+p.workflow+'@'+ref
     &&env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_JOB===p.job
@@ -2453,6 +2496,10 @@ async function resolveConsumer({env,event,api,sleep=ms=>new Promise(resolve=>set
     return resolution(x.source,GATE_RECOVERY.sha,'installed');
   }
   if(env.GITHUB_REF==='refs/heads/'+HOTEL_REGISTRY_READ.branch)return resolveHotelRegistryRead({env,event,api});
+  if(env.GITHUB_REF==='refs/heads/'+HOTEL_SOURCE_BINDINGS_READ.branch)
+    return resolveHotelRegistryRead({env,event,api},HOTEL_SOURCE_BINDINGS_READ);
+  if(env.GITHUB_REF==='refs/heads/'+HOTEL_SOURCE_BINDINGS_DIAGNOSTIC_READ.branch)
+    return resolveHotelRegistryRead({env,event,api},HOTEL_SOURCE_BINDINGS_DIAGNOSTIC_READ);
   if(env.GITHUB_REF==='refs/heads/'+MAX2_HOLD_PAIR_READ.branch)return resolveMax2HoldPairRead({env,event,api});
   if(env.GITHUB_REF==='refs/heads/'+HOTEL_FOUR_TRANSFER.branch)return resolveHotelTransfer({env,event,api});
   if(env.GITHUB_REF==='refs/heads/'+HOTEL_NEXT_TRANSFER.branch)return resolveHotelTransfer({env,event,api},HOTEL_NEXT_TRANSFER);
@@ -2607,7 +2654,7 @@ function argumentsOf(argv,commands) {
 }
 function outputs(value){for(const [key,v]of Object.entries(value)){
   requireValue(/^[a-z_]+$/.test(key)&&!/[\r\n]/.test(String(v)),'invalid_output');process.stdout.write(key+'='+String(v)+'\n');}}
-module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistory,proveRankedPrewriteHistory,approvedRankedInput,rankedParentEvidence,proveClosedPrewriteOriginal,proveRankedResumeOriginal,proveOriginalNextTransfer,PUBLISHER_BODY_RECOVERY,publisherBodyRecovery,publisherBodySource,failedPublisherBodyTerminal,
+module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistory,proveRankedPrewriteHistory,approvedRankedInput,rankedParentEvidence,proveClosedPrewriteOriginal,proveRankedResumeOriginal,proveOriginalNextTransfer,PUBLISHER_BODY_RECOVERY,PUBLISHER_TIMESTAMP_RECOVERY,publisherRecoveryEvidence,publisherBodyRecovery,publisherBodySource,failedPublisherBodyTerminal,
   UNSTARTED_FORWARD,UNSTARTED_FORWARD_1692,forwardMarker,proveUnstartedDeployment,proveUnstartedForward,admitForwardInstallation,REPOSITORY,API_ROOT,PREFIX,DEPLOY,CLOSER,HOST,RECORD_PATH,PUBLICATION_FILE,PUBLICATION_PROTOCOL,
   TERMINAL_RECOVERY,GATE_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720,unpublishedTerminalProfile,unpublishedTerminalProfileForRef,PRIOR_WAVE_RECOVERY,
   priorWaveRecovery,failedPriorWaveTerminal,terminalRecovery,gateRecovery,
