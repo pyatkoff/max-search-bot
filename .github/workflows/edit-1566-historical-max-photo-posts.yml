@@ -79,7 +79,7 @@ jobs:
           hash="$(sha256sum "$stage/native-source.json" | cut -d' ' -f1)"
           repo="$(jq -er .native_source.repository_sha "$scope")"
           app="$(jq -er .native_source.application_sha "$scope")"
-          php "$stage/editor.php" --batch-plan "$stage/native-targets.json" "$stage/native-source.json" "$hash" "$repo" "$app" > "$stage/plan.json"
+          php "$stage/editor.php" --batch-plan "$stage/native-targets.json" "$stage/native-source.json" "$hash" "$repo" "$app" > "$stage/plan.json" || { cat "$stage/plan.json"; exit 1; }
           python3 - "$stage" <<'PY'
           import json, pathlib, sys
           stage=pathlib.Path(sys.argv[1])

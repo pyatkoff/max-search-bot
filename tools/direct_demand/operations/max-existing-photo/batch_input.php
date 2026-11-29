@@ -49,11 +49,13 @@ function maxBatchInput(string $approvedBytes, string $approvedHash, string $arch
     }
     $targets = array_column($archive['rows'], null, 'mid');
     $native = array_column($source['rows'], null, 'hotel_id');
+    maxEditNeed(count($targets) === count($archive['rows']) && count($native) === count($source['rows']),
+        'conflicting_evidence');
     if ($nextVideo) {
         $native = array_intersect_key($native, array_flip(array_column($rows, 'hotel_id')));
+        maxEditNeed(count($native) === count($rows), 'missing_admitted_native_evidence');
     }
-    maxEditNeed(count($targets) === count($archive['rows']) && count($native) === count($source['rows'])
-        && array_diff(array_keys($native), array_column($rows, 'hotel_id')) === [], 'conflicting_evidence');
+    maxEditNeed(array_diff(array_keys($native), array_column($rows, 'hotel_id')) === [], 'conflicting_evidence');
     $out = ['ready'=>[], 'held'=>[], 'provider_writes'=>0];
     foreach ($rows as $row) {
         $id = $row['hotel_id'];
