@@ -33,7 +33,7 @@ class MaxTransport
         }
         $response = curl_exec($ch);$errno = curl_errno($ch);$error = curl_error($ch);$httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);curl_close($ch);
         if ($response === false || $errno) {
-            self::$lastError = ['category'=>'temporary','http_code'=>0,'message'=>mb_substr(trim('cURL '.$errno.': '.$error),0,500)];
+            self::$lastError = self::curlFailure($httpCode, $retryAfterStatus, $retryAfterAt, $errno, $error);
             self::log($logFile, 'API CURL ERROR ' . $errno . ': ' . $error);return false;
         }
         $data = json_decode($response, true);
@@ -55,29 +55,46 @@ class MaxTransport
         return self::$lastError['retry_after_at'] ?? null;
     }
 
+    private static function curlFailure(int $httpCode, ?int $completeHeaderStatus, ?int $retryAfterAt, int $errno, string $error): array
+    {
+        $observed = $completeHeaderStatus === $httpCode && ($httpCode === 429 || $httpCode === 503) ? $httpCode : 0;
+        $failure = ['category'=>'temporary','http_code'=>$observed,'message'=>mb_substr(trim('cURL '.$errno.': '.$error),0,500)];
+        if ($observed !== 0 && $retryAfterAt !== null) {
+            $failure['retry_after_at'] = $retryAfterAt;
+        }
+        return $failure;
+    }
+
     private static function retryAfterHeaderCollector(?int &$deadline, ?int &$status): Closure
     {
+        $currentStatus = null;
+        $candidateDeadline = null;
         $inHeaders = false;
         $seen = false;
         $previousWasRetryAfter = false;
-        return static function ($handle, string $line) use (&$deadline, &$status, &$inHeaders, &$seen, &$previousWasRetryAfter): int {
+        return static function ($handle, string $line) use (&$deadline, &$status, &$currentStatus, &$candidateDeadline, &$inHeaders, &$seen, &$previousWasRetryAfter): int {
             $length = strlen($line);
             if (preg_match('/\AHTTP\/[123](?:\.[01])?[ \t]+([1-5][0-9]{2})(?=[ \t\r\n])/', $line, $matches)) {
-                $status = (int)$matches[1];
-                $deadline = null;
+                $currentStatus = (int)$matches[1];
+                $status = $deadline = $candidateDeadline = null;
                 $inHeaders = true;
                 $seen = $previousWasRetryAfter = false;
             } elseif ($line === "\r\n" || $line === "\n") {
+                // cURL can fail after delivering headers. Only a completed block is evidence.
+                if ($inHeaders) {
+                    $status = $currentStatus;
+                    $deadline = $candidateDeadline;
+                }
                 $inHeaders = false;
-            } elseif ($inHeaders && ($status === 429 || $status === 503)) {
+            } elseif ($inHeaders && ($currentStatus === 429 || $currentStatus === 503)) {
                 if (strncasecmp($line, 'Retry-After:', 12) === 0) {
-                    $deadline = !$seen && $length <= 128
+                    $candidateDeadline = !$seen && $length <= 128
                         ? self::parseRetryAfter(trim(rtrim(substr($line, 12), "\r\n"), " \t"), time())
                         : null;
                     $seen = $previousWasRetryAfter = true;
                 } else {
                     if ($previousWasRetryAfter && in_array($line[0] ?? '', [' ', "\t"], true)) {
-                        $deadline = null;
+                        $candidateDeadline = null;
                     }
                     $previousWasRetryAfter = false;
                 }
