@@ -330,20 +330,24 @@ function maxEditMediaCaptionAttachments(array $read, array $plan): array
     return $attachments;
 }
 
-function maxEditMediaCaptionBody(array $attachments, array $plan, string $button): array
+function maxEditReviewedMediaBody(array $attachments, array $plan, string $button): array
 {
-    maxEditNeed($plan['kind'] === 'same_hotel_media_caption'
+    $captionEdit = $plan['kind'] === 'same_hotel_media_caption';
+    $singleVideoButton = $plan['kind'] === 'same_hotel_media_button'
+        && $plan['target_media'] === ['video'] && array_column($attachments, 'type') === ['video'];
+    maxEditNeed(($captionEdit || $singleVideoButton)
         && preg_match('~\Ahttps://max\.ru/' . preg_quote(MAX_BOT, '~') . '\?start=p_[A-Za-z0-9_-]{24}\z~D', $button) === 1,
         'reviewed_media_button_unconfirmed');
     $attachments[] = ['type'=>'inline_keyboard', 'payload'=>['buttons'=>[[[
         'type'=>'link', 'text'=>MAX_REVIEWED_MEDIA_CTA, 'url'=>$button,
     ]]]]];
+    if ($singleVideoButton) return ['attachments'=>$attachments];
     return ['text'=>htmlspecialchars($plan['caption'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
         'format'=>'html', 'attachments'=>$attachments];
 }
 
 /** Run one admitted edit using the existing fenced registry and MAX transport. */
-function maxEditApplyMediaCaption(
+function maxEditApplyReviewedMedia(
     ChannelPostRegistryService $registry, int $id, int $version, array $plan, array &$proof,
     $file, $lease, string $leasePath, string $routeObservedUtc, bool &$started
 ): void {
@@ -361,7 +365,7 @@ function maxEditApplyMediaCaption(
         'reviewed_media_claim_changed');
     $token = (string)$claim['claim_token'];
     $button = ChannelPostButtonTransport::buttonUrl($claim);
-    $body = maxEditMediaCaptionBody($attachments, $plan, $button);
+    $body = maxEditReviewedMediaBody($attachments, $plan, $button);
     maxEditReceipt($file, ['state'=>'reviewed_media_edit_started', 'publication_id'=>$id, 'version_id'=>$version]);
     maxEditNeed($registry->markExternalWriteStarted($id, $version, $token), 'write_claim_or_config_changed');
     $started = true;
@@ -382,7 +386,7 @@ function maxEditApplyMediaCaption(
         maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($readback['snapshot'], $button, MAX_REVIEWED_MEDIA_CTA),
             'single_native_context_button_unconfirmed');
         $readbackReceipt = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
-            $claim, $readback['snapshot'], 'media_caption'
+            $claim, $readback['snapshot'], $plan['kind'] === 'same_hotel_media_caption' ? 'media_caption' : 'scoped_media_button'
         );
     } catch (Throwable $error) {
         $registry->finishPublication($id, $version, $token, 'unknown',
@@ -459,6 +463,8 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
                 && preg_match('/\A[a-f0-9]{64}\z/D', $approved) === 1), 'exact_mode_plan_and_release_required');
         $plan = maxEditPlan($path, $planSha, $batchApproval);
         $updateMediaCaption = $plan['kind'] === 'same_hotel_media_caption';
+        $singleVideoButton = $plan['kind'] === 'same_hotel_media_button' && $plan['target_media'] === ['video'];
+        $reviewedMediaWrite = $updateMediaCaption || $singleVideoButton;
         $base = '/var/www/anytoour/data/channel-post-operations';
         $leasePath = $base . '/monitor-price-after-collection-v1.jsonl';
         if ($batchApproval !== null && !$preparing) {
@@ -480,9 +486,9 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $pdo = ConversationDb::connection();
         $registry = new ChannelPostRegistryService($pdo);
         $preserveMedia = maxEditPreservesMedia($plan['kind']);
-        maxEditNeed(!$updateMediaCaption || method_exists($registry, 'reviewedMaxMediaReadbackReceipt'),
+        maxEditNeed(!$reviewedMediaWrite || method_exists($registry, 'reviewedMaxMediaReadbackReceipt'),
             'reviewed_media_owner_readback_unavailable');
-        maxEditNeed(!$updateMediaCaption || $mode !== '--apply' || method_exists(MaxTransport::class, 'lastRetryAfterAt'),
+        maxEditNeed(!$reviewedMediaWrite || $mode !== '--apply' || method_exists(MaxTransport::class, 'lastRetryAfterAt'),
             'reviewed_media_retry_after_unavailable');
         maxEditNeed(!$preserveMedia || method_exists($registry, 'registerReviewedMaxMediaPublication'),
             'reviewed_max_media_fence_unavailable');
@@ -505,10 +511,14 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             maxEditNeed($held, 'same_target_edit_in_progress');
         }
         [$proof, $channel, $imageToken] = maxEditEvidence($pdo, $registry, $plan, $sha);
-        $scopedCta = $updateMediaCaption && defined(ChannelPostRegistryService::class . '::REVIEWED_MAX_HOTEL_DATES_CTA')
+        $scopedCta = $reviewedMediaWrite && defined(ChannelPostRegistryService::class . '::REVIEWED_MAX_HOTEL_DATES_CTA')
             && ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA === MAX_REVIEWED_MEDIA_CTA
             && method_exists(ChannelPostButtonTransport::class, 'buttonLabel');
-        if ($updateMediaCaption) {
+        if ($singleVideoButton) {
+            maxEditNeed($scopedCta && defined(ChannelPostRegistryService::class . '::REVIEWED_MAX_SINGLE_VIDEO_DATES_CTA'),
+                'reviewed_single_video_cta_unavailable');
+        }
+        if ($reviewedMediaWrite) {
             maxEditNeed($scopedCta || ($channel['button_text'] ?? '') === MAX_REVIEWED_MEDIA_CTA,
                 'reviewed_media_cta_not_canonical');
             $proof['scoped_cta'] = $scopedCta;
@@ -543,7 +553,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             maxEditRequireFreshRoute($batchApproval['route_observed_utc'], microtime(true));
         }
         $captionOriginal = null;
-        if ($updateMediaCaption) {
+        if ($reviewedMediaWrite) {
             maxEditNeed(is_resource($lease), 'editor_shared_lease_unconfirmed');
             maxEditRequireFreshRoute($batchApproval['route_observed_utc'] ?? null, microtime(true));
             $captionOriginal = maxEditRead($plan['target_mid'], MAIN_MAX);
@@ -552,9 +562,9 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         maxEditNeed(mkdir($directory, 0700), 'target_receipt_exists_no_replay');
         $file = fopen($directory . '/receipt.jsonl', 'x');
         maxEditNeed(is_resource($file), 'durable_edit_receipt_create_failed');
-        maxEditReceipt($file, ['state' => $updateMediaCaption ? 'reviewed_media_preflight_admitted' : 'first_edit_started',
+        maxEditReceipt($file, ['state' => $reviewedMediaWrite ? 'reviewed_media_preflight_admitted' : 'first_edit_started',
             'checkpoint_sha256' => $sealed, 'plan_sha256' => $planSha] + $proof);
-        $started = !$updateMediaCaption;
+        $started = !$reviewedMediaWrite;
         $preserveAlbum = $plan['kind'] === 'same_hotel_album_button';
         if ($preserveAlbum || $preserveMedia) {
             $changed = $captionOriginal ?? maxEditRead($plan['target_mid'], MAIN_MAX);
@@ -606,10 +616,10 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $id = (int)$registered['publication_id'];
         $version = (int)$registered['version_id'];
         maxEditReceipt($file, ['state' => 'existing_message_registered', 'publication_id' => $id, 'version_id' => $version]);
-        if ($updateMediaCaption) {
+        if ($reviewedMediaWrite) {
             maxEditNeed(($registered['state'] ?? '') === 'pending' && is_resource($lease),
                 'reviewed_media_registry_not_pending');
-            maxEditApplyMediaCaption($registry, $id, $version, $plan, $proof,
+            maxEditApplyReviewedMedia($registry, $id, $version, $plan, $proof,
                 $file, $lease, $leasePath, $batchApproval['route_observed_utc'], $started);
         } elseif (($registered['state'] ?? '') === 'pending') {
             maxEditInstalled($sha);
@@ -651,7 +661,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $last = maxEditRead($plan['target_mid'], MAIN_MAX);
         maxEditValidatePost($last, $proof, $plan);
         $button = ChannelPostButtonTransport::buttonUrl($final);
-        $buttonLabel = $updateMediaCaption ? MAX_REVIEWED_MEDIA_CTA : $channel['button_text'];
+        $buttonLabel = $reviewedMediaWrite ? MAX_REVIEWED_MEDIA_CTA : $channel['button_text'];
         maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($last['snapshot'], $button, $buttonLabel),
             'single_native_context_button_unconfirmed');
         $resolved = ChannelPostEntryService::resolve('max', $final['start_payload'], $registry);
