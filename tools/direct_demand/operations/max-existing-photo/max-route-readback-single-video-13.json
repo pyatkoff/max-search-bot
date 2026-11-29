@@ -1,14 +1,67 @@
 {
   "publisher_pr": 1803,
-  "prepare_only": true,
-  "native_source": {
-    "run_id": 46297994453,
-    "job_id": 141456239439,
-    "artifact_id": 15324658986,
-    "workflow_head": "6dd49b37e283a75d014359e4205fbbbcfe1cd700",
-    "repository_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
-    "application_sha": "9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83",
-    "zip_sha256": "25164e58440d093c8881aa2bc4fce00e3d01d150a61055720dec2c65279e7345",
-    "json_sha256": "e71d64dbfd44f15a7a0753478c2dd7fd38172201a6e03d5ed8e33fdc4c6f318a"
+  "targets": [
+    {
+      "offer_id": "max_1971",
+      "target_mid": "mid.ffffc1752b045fed019ba2b6a2c11fd9"
+    },
+    {
+      "offer_id": "max_150",
+      "target_mid": "mid.ffffc1752b045fed019f5094a9745409"
+    },
+    {
+      "offer_id": "max_247",
+      "target_mid": "mid.ffffc1752b045fed019d868060613f9a"
+    },
+    {
+      "offer_id": "max_996",
+      "target_mid": "mid.ffffc1752b045fed019d24a66aed09d5"
+    },
+    {
+      "offer_id": "max_1124",
+      "target_mid": "mid.ffffc1752b045fed019fd65dc0d62fc3"
+    },
+    {
+      "offer_id": "max_61159",
+      "target_mid": "mid.ffffc1752b045fed019ff0e23bf611f5"
+    },
+    {
+      "offer_id": "max_115918",
+      "target_mid": "mid.ffffc1752b045fed019cf0e2ae584483"
+    },
+    {
+      "offer_id": "max_128087",
+      "target_mid": "mid.ffffc1752b045fed019f93423d06001e"
+    },
+    {
+      "offer_id": "max_70030",
+      "target_mid": "mid.ffffc1752b045fed019a6ded555074aa"
+    },
+    {
+      "offer_id": "max_68907",
+      "target_mid": "mid.ffffc1752b045fed019d71932b30617b"
+    },
+    {
+      "offer_id": "max_112914",
+      "target_mid": "mid.ffffc1752b045fed019e9cf4b2645d32"
+    },
+    {
+      "offer_id": "max_178",
+      "target_mid": "mid.ffffc1752b045fed019dba83de551c3f"
+    },
+    {
+      "offer_id": "max_120209",
+      "target_mid": "mid.ffffc1752b045fed019a585c1aaa1f39"
+    }
+  ],
+  "run_id": 46298137764,
+  "job_id": 141456696794,
+  "observed_utc": "2026-11-29T18:57:46+00:00",
+  "preparation_source": {
+    "run_id": 46298841974,
+    "job_id": 141458869739,
+    "artifact_id": 15325062175,
+    "workflow_head": "0e7a21b05b42647fbbb275eaea16a149cbcd4008",
+    "zip_sha256": "d2122c3f0f33905a767e7c00a2db72a4f05488e738119a4843f0ecab7f66c6de"
   }
 }
