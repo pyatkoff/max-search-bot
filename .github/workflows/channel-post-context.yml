@@ -133,3 +133,76 @@ jobs:
           php "${opts[@]}" -d "open_basedir=$GITHUB_WORKSPACE" tests/mysql/price-publishing-capsule-peer.php app
           php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-publishing-capsule-peer.php" capsule
           echo PRICE_CAPSULE_NATIVE_BIDIRECTIONAL_OK
+
+  mixed-price-mysql:
+    name: PRICE mixed runtime (${{ matrix.pair }})
+    needs: change-scope
+    if: github.event_name == 'pull_request' && needs.change-scope.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pair: price-v1-max-v0
+            price: v1
+            app: fdbd09ba7da404369c31ebeea18667a7dca38830
+          - pair: price-v0-max-v1
+            price: v0
+            app: 9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: post-context-test-only
+          MYSQL_DATABASE: channel_post_registry_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ppost-context-test-only"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql
+          coverage: none
+      - name: Apply unchanged actual native registry fixture
+        env:
+          CHANNEL_POST_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=channel_post_registry_test;charset=utf8mb4
+          CHANNEL_POST_TEST_MYSQL_USER: root
+          CHANNEL_POST_TEST_MYSQL_PASSWORD: post-context-test-only
+        run: php tests/mysql/channel-post-registry.php
+      - name: Test mixed exact revisions on shared disposable registry
+        env:
+          PRICE_VERSION: ${{ matrix.price }}
+          APP_REVISION: ${{ matrix.app }}
+          PRICE_PAIR: ${{ matrix.pair }}
+          CHANNEL_POST_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=channel_post_registry_test;charset=utf8mb4
+          CHANNEL_POST_TEST_MYSQL_USER: root
+          CHANNEL_POST_TEST_MYSQL_PASSWORD: post-context-test-only
+        run: |
+          set -euo pipefail
+          old=fdbd09ba7da404369c31ebeea18667a7dca38830
+          new=9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83
+          case "$PRICE_VERSION:$APP_REVISION:$PRICE_PAIR" in
+            "v1:$old:price-v1-max-v0"|"v0:$new:price-v0-max-v1") ;;
+            *) exit 1 ;;
+          esac
+          git fetch --no-tags --depth=1 origin "$old" "$new"
+          for version in v0 v1; do
+            python3 tests/mysql/build-price-publishing-capsule.py --repo "$GITHUB_WORKSPACE" --dest "$RUNNER_TEMP/price-$version" --version "$version"
+          done
+          python3 -c 'import json,pathlib; a,b=[json.loads(pathlib.Path("tests/mysql/price-publishing-capsule-"+v+".json").read_text()) for v in ("v0","v1")]; x,y=[m["original_pins"]|m["extra_observed_php"] for m in (a,b)]; assert x.keys()==y.keys(); changed={p for p in x if x[p]!=y[p]}; assert changed=={"services/ChannelPostAutomationService.php","services/ChannelPostButtonTransport.php","services/ChannelPostReconciliationService.php","services/ChannelPostRegistryService.php","services/MaxTransport.php"}; print("PRICE_MIXED_CHANGED_PINS", sorted(changed))'
+          capsule="$RUNNER_TEMP/price-$PRICE_VERSION"
+          peer="$RUNNER_TEMP/max-peer"
+          git worktree add --detach "$peer" "$APP_REVISION"
+          test "$(git -C "$peer" rev-parse HEAD)" = "$APP_REVISION"
+          mkdir -p "$capsule/tests/mysql" "$peer/tests/mysql"
+          cp tests/mysql/price-publishing-dependency-trace.php tests/mysql/price-publishing-capsule-peer.php "$capsule/tests/mysql/"
+          cp tests/mysql/price-publishing-capsule-peer.php "$peer/tests/mysql/"
+          opts=(-d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client)
+          php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-publishing-dependency-trace.php"
+          php "${opts[@]}" -d "open_basedir=$peer" "$peer/tests/mysql/price-publishing-capsule-peer.php" app
+          php "${opts[@]}" -d "open_basedir=$capsule" "$capsule/tests/mysql/price-publishing-capsule-peer.php" capsule
+          echo "PRICE_MIXED_NATIVE_OK pair=$PRICE_PAIR provider_calls=0 production_writes=0"
