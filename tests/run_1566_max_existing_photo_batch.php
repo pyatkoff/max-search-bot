@@ -276,7 +276,7 @@ $captionPlan = array_replace($originalMixedPlan, ['kind'=>'same_hotel_media_capt
     'caption'=>"Same Hotel Resort · Beach & family — guest's choice"]);
 $captionInput = $rotated;
 $captionInput['snapshot']['attachments'][0]['token'] = 'original-photo-token';
-$payload = maxEditMediaCaptionBody(maxEditMediaCaptionAttachments($captionInput, $captionPlan),
+$payload = maxEditReviewedMediaBody(maxEditMediaCaptionAttachments($captionInput, $captionPlan),
     $captionPlan, 'https://max.ru/'.MAX_BOT.'?start=p_'.str_repeat('a',24));
 $noToken = $captionInput;
 unset($noToken['snapshot']['attachments'][0]['token']);
@@ -288,6 +288,14 @@ check($payload['text'] === 'Same Hotel Resort · Beach &amp; family — guest&#0
     && $payload['attachments'][1]['payload']['token'] === 'new-video-token'
     && $payload['attachments'][2]['payload']['buttons'][0][0]['text'] === 'Рассчитать на мои даты',
     'one caption-plus-button payload preserves the exact original photo and clip in order');
+$buttonOnlyPlan = $mixed['ready'][241]['plan'];
+$buttonOnly = maxEditReviewedMediaBody([['type'=>'video','payload'=>['token'=>'original-clip']]],
+    $buttonOnlyPlan, 'https://max.ru/'.MAX_BOT.'?start=p_'.str_repeat('a',24));
+check(array_keys($buttonOnly) === ['attachments']
+    && array_column($buttonOnly['attachments'], 'type') === ['video','inline_keyboard']
+    && $buttonOnly['attachments'][0]['payload']['token'] === 'original-clip'
+    && $buttonOnly['attachments'][1]['payload']['buttons'][0][0]['text'] === MAX_REVIEWED_MEDIA_CTA,
+    'scoped one-video button payload preserves the caption and reuses the clip');
 $afterCaption = $rotated;
 $afterCaption['snapshot']['text'] = $captionPlan['caption'];
 $afterCaption['snapshot']['markup'] = [];
