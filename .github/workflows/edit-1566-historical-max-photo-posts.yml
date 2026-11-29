@@ -26,7 +26,7 @@ env:
   MAX_PREPARED_ZIP_SHA: 331ad3064f2b524827c8ea89c4989a467b3cc39533c1c9a4dac1a8b03bc4c69b
   MAX_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback.json
   MAX_FUJAIRAH_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
-  MAX_PUBLISHER_REVIEW: 'PENDING_REVIEW_NUMBER'
+  MAX_PUBLISHER_REVIEW: '1791'
 jobs:
   validate_source:
     if: github.event_name == 'pull_request'
