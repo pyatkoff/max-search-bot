@@ -22,6 +22,7 @@ on:
       - 'tests/visual/manager-post-context.spec.js'
       - 'tests/visual/fixtures/post-channel-shell.php'
       - 'tests/mysql/channel-post-registry.php'
+      - 'tests/mysql/price-publishing-dependency-trace.php'
       - '.github/workflows/channel-post-context.yml'
       - '.github/workflows/ci-change-scope.yml'
       - 'tools/ci_change_scope.js'
@@ -112,3 +113,10 @@ jobs:
           CHANNEL_POST_TEST_MYSQL_USER: root
           CHANNEL_POST_TEST_MYSQL_PASSWORD: post-context-test-only
         run: php tests/mysql/channel-post-registry.php
+      - name: Trace common PRICE publication dependencies in isolated native MySQL
+        if: github.event_name == 'pull_request'
+        env:
+          CHANNEL_POST_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=channel_post_registry_test;charset=utf8mb4
+          CHANNEL_POST_TEST_MYSQL_USER: root
+          CHANNEL_POST_TEST_MYSQL_PASSWORD: post-context-test-only
+        run: php -d allow_url_fopen=0 -d disable_functions=curl_init,curl_exec,curl_multi_init,fsockopen,pfsockopen,stream_socket_client tests/mysql/price-publishing-dependency-trace.php
