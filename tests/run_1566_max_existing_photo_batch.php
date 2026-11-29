@@ -259,7 +259,7 @@ $rotated['snapshot']['attachments'][1]['token'] = 'new-video-token';
 check(maxEditRequireMediaPreimage($rotated, $originalMixedPlan) === $ordered, 'rotated tokens retain the original stable clip');
 maxEditValidatePost($rotated, $originalMixedProof, $originalMixedPlan);
 $captionPlan = array_replace($originalMixedPlan, ['kind'=>'same_hotel_media_caption',
-    'caption'=>'Same Hotel Resort · Рассчитайте тур на свои даты']);
+    'caption'=>"Same Hotel Resort · Beach & family — guest's choice"]);
 $captionInput = $rotated;
 $captionInput['snapshot']['attachments'][0]['token'] = 'original-photo-token';
 $payload = maxEditMediaCaptionBody(maxEditMediaCaptionAttachments($captionInput, $captionPlan),
@@ -268,7 +268,7 @@ $noToken = $captionInput;
 unset($noToken['snapshot']['attachments'][0]['token']);
 check(refuses(fn()=>maxEditMediaCaptionAttachments($noToken,$captionPlan),'reviewed_media_token_unavailable'),
     'missing reusable native photo token holds before creating a write intent');
-check($payload['text'] === $captionPlan['caption']
+check($payload['text'] === 'Same Hotel Resort · Beach &amp; family — guest&#039;s choice'
     && array_column($payload['attachments'], 'type') === ['image','video','inline_keyboard']
     && $payload['attachments'][0]['payload']['token'] === 'original-photo-token'
     && $payload['attachments'][1]['payload']['token'] === 'new-video-token'

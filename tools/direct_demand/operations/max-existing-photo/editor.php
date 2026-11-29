@@ -8,6 +8,7 @@ const HOTEL_REGISTRY = 9;
 const MAX_BOT = 'id9704048781_1_bot';
 const MAX_PROJECT = 'anytour';
 const MAX_MAIN_SOURCE = 'max_anytour_msk1';
+const MAX_REVIEWED_MEDIA_CTA = 'Рассчитать на мои даты';
 const MAX_FIRST_GROUP = [174,12107,132,469,12111,70048,82606,1344,260,415,2493,3452,4181,37668,43676,64895,73974,74503,99713];
 
 function maxEditNeed(bool $ok, string $reason): void
@@ -325,7 +326,7 @@ function maxEditMediaCaptionBody(array $attachments, array $plan, string $button
         && preg_match('~\Ahttps://max\.ru/' . preg_quote(MAX_BOT, '~') . '\?start=p_[A-Za-z0-9_-]{24}\z~D', $button) === 1,
         'reviewed_media_button_unconfirmed');
     $attachments[] = ['type'=>'inline_keyboard', 'payload'=>['buttons'=>[[[
-        'type'=>'link', 'text'=>'Рассчитать на мои даты', 'url'=>$button,
+        'type'=>'link', 'text'=>MAX_REVIEWED_MEDIA_CTA, 'url'=>$button,
     ]]]]];
     return ['text'=>htmlspecialchars($plan['caption'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
         'format'=>'html', 'attachments'=>$attachments];
@@ -342,7 +343,6 @@ function maxEditApplyMediaCaption(
     maxEditRequireFreshRoute($routeObservedUtc, microtime(true));
     $claim = $registry->claimPublication($id, $version);
     maxEditNeed(is_array($claim) && ($claim['external_message_id'] ?? '') === $plan['target_mid']
-        && ($claim['channel']['button_text'] ?? '') === 'Рассчитать на мои даты'
         && (int)($claim['channel']['config_version'] ?? 0) === $proof['target_config']
         && (int)($claim['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $plan['hotel'],
         'reviewed_media_claim_changed');
@@ -363,7 +363,7 @@ function maxEditApplyMediaCaption(
         maxEditNeed($status !== 429, 'provider_backoff');
         $readback = maxEditRead($plan['target_mid'], MAIN_MAX);
         maxEditValidatePost($readback, $proof, $plan);
-        maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($readback['snapshot'], $button, 'Рассчитать на мои даты'),
+        maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($readback['snapshot'], $button, MAX_REVIEWED_MEDIA_CTA),
             'single_native_context_button_unconfirmed');
     } catch (Throwable $error) {
         $registry->finishPublication($id, $version, $token, 'unknown',
@@ -512,8 +512,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         }
         $captionOriginal = null;
         if ($updateMediaCaption) {
-            maxEditNeed(is_resource($lease) && ($channel['button_text'] ?? '') === 'Рассчитать на мои даты',
-                'reviewed_media_button_unconfirmed');
+            maxEditNeed(is_resource($lease), 'editor_shared_lease_unconfirmed');
             maxEditRequireFreshRoute($batchApproval['route_observed_utc'] ?? null, microtime(true));
             $captionOriginal = maxEditRead($plan['target_mid'], MAIN_MAX);
             maxEditMediaCaptionAttachments($captionOriginal, $plan);
@@ -616,7 +615,8 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         $last = maxEditRead($plan['target_mid'], MAIN_MAX);
         maxEditValidatePost($last, $proof, $plan);
         $button = ChannelPostButtonTransport::buttonUrl($final);
-        maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($last['snapshot'], $button, $channel['button_text']),
+        $buttonLabel = $updateMediaCaption ? MAX_REVIEWED_MEDIA_CTA : $channel['button_text'];
+        maxEditNeed(ChannelPostIncomingAdapter::containsOnlyButton($last['snapshot'], $button, $buttonLabel),
             'single_native_context_button_unconfirmed');
         $resolved = ChannelPostEntryService::resolve('max', $final['start_payload'], $registry);
         maxEditNeed(is_array($resolved) && (int)$resolved['publication_id'] === $id && (int)$resolved['version_id'] === $version
@@ -624,7 +624,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             && ($resolved['snapshot']['post_url'] ?? '') === $proof['target_url'], 'canonical_hotel_context_unconfirmed');
         $receipt = ['state' => 'existing_max_message_updated_and_verified', 'publication_id' => $id, 'version_id' => $version,
             'body_photo_button_verified' => true, 'button_url_sha256'=>hash('sha256',$button),
-            'button_label_sha256'=>hash('sha256',$channel['button_text']), 'source_photo_sha256'=>hash('sha256',$proof['source_photo_id']), 'new_posts' => 0, 'ad_writes' => 0] + $proof;
+            'button_label_sha256'=>hash('sha256',$buttonLabel), 'source_photo_sha256'=>hash('sha256',$proof['source_photo_id']), 'new_posts' => 0, 'ad_writes' => 0] + $proof;
         if ($preserveAlbum) $receipt += ['album_preserved'=>true, 'media_writes'=>0,
             'photo_count'=>count($proof['target_photo_ids'])];
         if ($preserveMedia) $receipt += [
