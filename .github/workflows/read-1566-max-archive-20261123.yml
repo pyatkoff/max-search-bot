@@ -1,194 +1,175 @@
-name: "#1566 Check the documented MAX channel-ID permalink for the two held posts"
+name: "#1566 Inspect the exact Sunrise Arabian mixed-media post"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
-permissions: {}
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+concurrency:
+  group: anytour-issue-1566-registry-read
+  cancel-in-progress: false
 jobs:
-  public:
-    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == '93a8d449614ea97aa6bfd316457999c3e7892f64' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
+  registry:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.repository.id == 1342493152 &&
+      github.actor == 'pyatkoff' &&
+      github.event.sender.id == 226193297 &&
+      github.event.created == false &&
+      github.event.before == '2565feb85d25bd0d5b01c3726f9ac815daeca1b0' &&
+      github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
-      - name: Read only exact provider permalinks and one known public control
-        run: |
-          python3 - <<'PY'
-          from hashlib import sha256
-          from html.parser import HTMLParser
-          from urllib.error import HTTPError, URLError
-          from urllib.request import HTTPRedirectHandler, Request, build_opener
-          from datetime import datetime, timezone
-          import json
-          import re
-
-          sources = json.loads('[{"offer":"control_public","url":"https://max.ru/anytour/AaCF4YtORgI","slug":"AaCF4YtORgI","hotel":"Parrotel Aqua Park"},{"offer":"control_alias","url":"https://max.ru/c/-68765999669267/AaCF4YtORgI","slug":"AaCF4YtORgI","hotel":"Parrotel Aqua Park"},{"offer":"max_63674","url":"https://max.ru/c/-68765999669267/AaAuJeZbQAc","slug":"AaAuJeZbQAc","hotel":"Radisson Blu Resort Phu Quoc"},{"offer":"max_59114","url":"https://max.ru/c/-68765999669267/AaDYcRGJKpQ","slug":"AaDYcRGJKpQ","hotel":"Akdora Elite"}]')
-
-          class Page(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.meta = {}
-                  self.in_body = False
-                  self.skip = False
-                  self.pieces = []
-              def handle_starttag(self, tag, attrs):
-                  attrs = dict(attrs)
-                  if tag == "meta":
-                      self.meta[attrs.get("property", attrs.get("name"))] = attrs.get("content", "")
-                  if tag == "body":
-                      self.in_body = True
-                  if tag in {"script", "style", "svg"}:
-                      self.skip = True
-              def handle_endtag(self, tag):
-                  if tag in {"script", "style", "svg"}:
-                      self.skip = False
-              def handle_data(self, data):
-                  if self.in_body and not self.skip and data.strip():
-                      self.pieces.append(data.strip())
-
-          def compact(text, maximum):
-              text = re.sub(r'https?://\S+', '[ссылка]', text)
-              return ' '.join(text.split())[:maximum]
-
-          class PermitPermalinkRedirect(HTTPRedirectHandler):
-              def __init__(self, slug):
-                  self.allowed = {"https://max.ru/anytour/" + slug, "https://max.ru/c/-68765999669267/" + slug}
-
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  if newurl not in self.allowed:
-                      raise HTTPError(req.full_url, code, "unexpected redirect", headers, fp)
-                  return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-          for row in sources:
-              result = dict(row)
-              try:
-                  request = Request(row["url"], headers={"User-Agent":"Mozilla/5.0","Accept":"text/html"})
-                  with build_opener(PermitPermalinkRedirect(row["slug"])).open(request, timeout=10) as response:
-                      body = response.read(1_000_001)
-                      result["status"] = response.status
-                      result["final_url"] = response.url
-                      result["retry_after"] = response.headers.get("Retry-After")
-                      result["exact_url"] = response.url == row["url"]
-                  if len(body) <= 1_000_000:
-                      parser = Page()
-                      parser.feed(body.decode("utf-8", "replace"))
-                      result.update({
-                          "title":compact(parser.meta.get("og:title",""),240),
-                          "description":compact(parser.meta.get("og:description",""),400),
-                          "body_excerpt":compact(" ".join(parser.pieces),820),
-                          "public_photo":bool(parser.meta.get("og:image")),
-                          "html_sha256":sha256(body).hexdigest(),
-                      })
-              except HTTPError as error:
-                  result.update({"status":error.code,"retry_after":error.headers.get("Retry-After")})
-                  print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
-                  if result["retry_after"] or error.code == 429:
-                      break
-                  continue
-              except (URLError, TimeoutError):
-                  result["error"] = "read_unavailable"
-              print("MAX_OLD_PUBLIC_ROW=" + json.dumps(result, ensure_ascii=False))
-              if result.get("retry_after"):
-                  break
-          print("MAX_OLD_PUBLIC_RECEIPT=" + json.dumps({"requested":len(sources),"source_run":46190015027,
-                "observed_at":datetime.now(timezone.utc).isoformat(),"writes":0,"ad_clicks":0}))
-          PY
-
-  archive_photo_candidates:
-    if: ${{ !github.event.deleted && github.run_attempt == 1 && github.event.before == '59d063b5fa1dd62fb0663df31923addea9cd60a0' && github.event.sender.id == 226193297 && github.repository == 'pyatkoff/max-search-bot' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      actions: read
-      issues: read
-    steps:
-      - name: Identify unreviewed photo and mixed posts and match the Chanalai offer
+      - name: Check out the exact candidate packet
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out main for the existing release verifier
+        uses: actions/checkout@v4
+        with:
+          ref: 047f633b6892324f5bb67b83b708973d1dd6812e
+          path: accepted
+          persist-credentials: false
+      - name: Require a verified installed release while main may be deploying
+        working-directory: accepted
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/46195119335" > archive-run.json
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15283356330/zip" > archive.zip
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7167231926" > journal-index.json
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7230378470" > journal-current.json
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7254525261" > journal-continuation.json
+          export READ_REPOSITORY_SHA="$(git rev-parse HEAD)"
+          node - <<'NODE'
+          const fs = require('node:fs')
+          const R = require('./tools/deployment_release')
+          const expectedMain = '047f633b6892324f5bb67b83b708973d1dd6812e'
+          async function check() {
+            const expected = process.env.READ_REPOSITORY_SHA
+            const token = process.env.GITHUB_TOKEN
+            const api = R.makeReadApi(token)
+            if (expected !== expectedMain) throw Error('verifier_source_changed')
+            const observed = await R.readRecord(api)
+            const {release} = R.validateRelease(observed.record)
+            const installed = release.repository_sha
+            if (!['6ca5b9035c9017d28f525aadc27e42e7544ed733',expectedMain].includes(installed)) throw Error('installed_source_outside_verified_window')
+            const resolution = await R.resolveCurrent(api, {sha:installed}, observed)
+            if (!resolution.ready || resolution.repository_sha !== installed || !/^[a-f0-9]{40}$/.test(resolution.application_sha)) throw Object.assign(Error('release_pending'),{code:'release_pending'})
+            const latest = await R.readRecord(api)
+            if (latest.blob !== observed.blob || latest.record_digest !== observed.record_digest) throw Error('accepted_release_changed')
+            fs.appendFileSync(process.env.GITHUB_ENV, 'REPOSITORY_SHA='+installed+'\nAPPLICATION_SHA='+resolution.application_sha+'\n')
+          }
+          async function admit() {
+            const until = Date.now() + 145000
+            for (;;) {
+              try { return await check() }
+              catch (e) {
+                if (!['release_pending','record_changed'].includes(e.code || e.message) || Date.now() >= until) throw e
+                await new Promise(resolve=>setTimeout(resolve, 10000))
+              }
+            }
+          }
+          admit().catch(error => { console.error('read_release_refused', error.code || error.message || 'release_not_accepted'); process.exitCode=1 })
+          NODE
+      - name: Bind the reviewed MAX reader to this installation and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
           python3 - <<'PY'
-          from collections import Counter
-          from hashlib import sha256
-          from pathlib import Path
-          from zipfile import ZipFile
-          from urllib.request import urlopen, Request
-          import xml.etree.ElementTree as ET
-          import json
-          import re
-
-          run = json.loads(Path('archive-run.json').read_bytes())
-          assert run['id'] == 46195119335 and run['run_attempt'] == 1
-          assert run['status'] == 'completed' and run['conclusion'] == 'success'
-          assert run['head_branch'] == 'ops/1566-max-archive-inventory-20261123'
-          assert run['head_sha'] == '19a8a29a0fe8807d351f6472fbcf1fd1d86c7480'
-          archive_path = Path('archive.zip')
-          assert sha256(archive_path.read_bytes()).hexdigest() == 'b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d'
-          with ZipFile(archive_path) as archive:
-              assert archive.namelist() == ['registry.json'] and archive.testzip() is None
-              snapshot = json.loads(archive.read('registry.json'))
-          assert str(snapshot['native_run_id']) == '46195119335' and snapshot['history_complete'] is True
-          assert snapshot['production_writes'] == snapshot['provider_writes'] == 0
-          rows = snapshot['rows']
-          assert len(rows) == snapshot['messages'] == len({row['mid'] for row in rows})
-          journals = '\n'.join(json.loads(Path(path).read_bytes())['body'] for path in ('journal-index.json','journal-current.json','journal-continuation.json'))
-          known_urls = set(re.findall(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', journals))
-          known_mids = set(re.findall(r'mid\.ffffc1752b045fed[0-9a-f]{16}', journals))
-
-          seen = Counter()
-          uncertain_photo = []
-          mixed = []
-          for row in rows:
-              assert re.fullmatch(r'mid\.ffffc1752b045fed[0-9a-f]{16}', row['mid'])
-              assert re.fullmatch(r'https://max\.ru/anytour/[A-Za-z0-9_-]{11}', row['url'])
-              media = row['media']
-              if 'image' not in media or any(kind not in {'image','video'} for kind in media):
-                  continue
-              if row['registered'] is not False or row['keyboard_present'] or row['linked_message'] or row['status'] in {'already_known','attributed_link_present'}:
-                  seen['occupied_or_attributed'] += 1
-                  continue
-              flags = set(row['content_flags'])
-              preview = (row.get('caption_preview') or '')[:130]
-              if flags & {'manager_video','tourist_review','editorial'} or re.search(r'доминикан|пунта.?кана|dominican', preview, re.I):
-                  seen['protected_or_out_of_scope'] += 1
-                  continue
-              if row['url'] in known_urls or row['mid'] in known_mids:
-                  seen['already_in_journal'] += 1
-                  continue
-              heading = row['heading_hotel_ids']
-              caption = row['caption_hotel_ids']
-              item = {'mid':row['mid'], 'url':row['url'], 'status':row['status'],
-                      'photos':media.count('image'), 'videos':media.count('video'),
-                      'heading':heading, 'caption':caption, 'flags':sorted(flags), 'summary':preview}
-              if item['videos']:
-                  if ('commercial' in flags and (len(heading) == 1 or len(caption) == 1)):
-                      mixed.append(item)
-              elif 'commercial' not in flags and len(heading) != 1:
-                  uncertain_photo.append(item)
-          print('MAX_UNCHECKED_PHOTO_MEDIA='+json.dumps({'photos_without_markers':uncertain_photo,
-                    'unreviewed_commercial_mixed':mixed,'excluded':seen,'source':46195119335}, ensure_ascii=False))
-
-          try:
-              endpoint = 'https://app.anytoour.ru/feed/hotel-posts-max.xml'
-              with urlopen(Request(endpoint, headers={'User-Agent':'AnyTour-HOTEL-readonly/1.0'}),timeout=10) as response:
-                  assert response.geturl() == endpoint
-                  xml = response.read(12_000_001)
-              assert len(xml) <= 12_000_000
-              root = ET.fromstring(xml)
-              offers = root.findall('.//offer')
-              assert len(offers) > 500
-              rows = []
-              for offer in offers:
-                  name = offer.findtext('name', default='')
-                  identifier = offer.get('id','')
-                  if re.search(r'chanalai|tropical\s+karon',name,re.I) and re.fullmatch(r'max_[1-9][0-9]*',identifier):
-                      rows.append({'offer_id':identifier,'name':name,'has_picture':bool(offer.findtext('picture'))})
-              print('MAX_CHANALAI_OFFER_MATCHES='+json.dumps({'matches':rows,'total':len(offers),'writes':0},ensure_ascii=False))
-          except Exception as error:
-              print('MAX_CHANALAI_FEED_UNAVAILABLE='+type(error).__name__)
+          import os, pathlib, re
+          src = "<?php\ndeclare(strict_types=1);\n\nconst SCOPED_ROOT = '/var/www/anytoour/data/www/app.anytoour.ru';\nconst SCOPED_CHAT = '-68765999669267';\n\nfunction exactAssert(bool $ok, string $reason): void {\n    if (!$ok) throw new RuntimeException($reason);\n}\n\nfunction inspectVideoCandidate(PDO $db, ChannelPostRegistryService $registry, array $channel, array $row): array {\n    [$hotel,$mid,$url,$title,$expectedMedia] = $row;\n    $q = $db->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=? LIMIT 2');\n    $q->execute([(int)$channel['id'],$mid]);\n    $matches = $q->fetchAll(PDO::FETCH_COLUMN);\n    exactAssert(count($matches) < 2, 'TARGET_REGISTRY_NOT_UNIQUE');\n    $publication = $matches ? $registry->publication((int)$matches[0]) : null;\n    exactAssert(!$matches || (is_array($publication)&&$publication['external_message_id']===$mid\n        && $publication['channel_id']===SCOPED_CHAT),'REGISTRY_IDENTITY_CHANGED');\n    $native = ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);\n    $http = (int)($native['http'] ?? 0);\n    exactAssert(!in_array($http,[429,503],true),'RETRY_AFTER_STOP');\n    $message = $native['data'] ?? null;\n    exactAssert($http===200 && empty($native['transport_error']) && is_array($message)\n        && ($message['body']['mid']??null)===$mid\n        && (string)($message['recipient']['chat_id']??'')===SCOPED_CHAT\n        && ($message['recipient']['chat_type']??'')==='channel','PROVIDER_IDENTITY_UNCONFIRMED');\n    $snap=ChannelPostIncomingAdapter::maxSnapshot($message);\n    exactAssert(is_array($snap),'PROVIDER_SNAPSHOT_UNAVAILABLE');\n    $media=array_column($snap['attachments'],'type');\n    $types=array_count_values($media);\n    $expectedTypes=array_count_values($expectedMedia);\n    $text=(string)$snap['text'];\n    $review=preg_match('/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|туристов|гостей)|наши туристы.{0,75}(?:отдохнул|рассказал|поделил)|впечатления наших туристов)/iu',$text)===1;\n    $manager=preg_match('/(?:наш[аи] менеджер|менеджер.{0,35}(?:видео|рассказыва|показыва|инспекц)|отч[её]т менеджера|видеокружок)/iu',$text)===1;\n    $commercial=preg_match('/(?:тур[ыа]?|предложени|отдых|брониров|вылет)/iu',$text)===1;\n    $author=preg_match('/(?:что бы выбрал сам турагент|выбор турагента для своего отдыха)/iu',$text)===1;\n    $blocks = [\n        'tourist_review' => $review,'manager_video' => $manager,'author_review' => $author,\n        'dominican_republic' => preg_match('/доминикан|punta cana/iu',$text)===1\n    ];\n    $keyboard=(array)($snap['keyboard']??[]);\n    $buttonCount=array_sum(array_map(static fn($r):int=>is_array($r)?count($r):0,$keyboard));\n    return [\n        'hotel_id'=>$hotel,'target_mid'=>$mid,'target_url'=>$url,'provider_url_matches'=>($message['url']??'')===$url,\n        'published_ms'=>(int)($message['timestamp']??0),'publication_id'=>$publication['publication_id']??null,'version_id'=>$publication['version_id']??null,\n        'registered_hotel_id'=>(int)($publication['snapshot']['metadata']['hotel_catalog_id']??0),\n        'title_matches'=>mb_stripos($text,$title)!==false,'commercial_caption_signal'=>$commercial,\n        'protection_signals'=>$blocks,'media_counts'=>(object)$types,'media_composition_matches'=>$types==$expectedTypes,\n        'attachment_order_sha256'=>hash('sha256',json_encode(array_map(static fn(array $a):array=>[\n            $a['type']??null,$a['photo_id']??$a['video_id']??$a['id']??null],$snap['attachments']),JSON_THROW_ON_ERROR)),\n        'button_count'=>$buttonCount,'linked_message'=>!empty($message['link']),\n        'stable_media_count'=>count(array_filter($snap['attachments'],static fn(array $a):bool=>!empty($a['photo_id']??$a['video_id']??$a['id']??null))),\n        'manager_mentioned'=>preg_match('/(?:наш(?:а|и)? менеджер|турагент)/iu',$text)===1,\n        'caption_sha256'=>hash('sha256',$text),'native_edit_capability'=>$snap['metadata']['capability']??null,\n        'editor_path_accepted'=>false\n    ];\n}\n\nini_set('display_errors', '0');\nob_start();\n$out = ['ok'=>false,'native_run_id'=>'NATIVE_RUN_PIN','application_sha'=>'APPLICATION_PIN','repository_sha'=>'REPOSITORY_PIN',\n    'production_writes'=>0, 'bot_starts'=>0, 'ad_clicks'=>0, 'rows'=>[]];\ntry {\n    $assertRelease = static function (): void {\n        exactAssert(PHP_SAPI === 'cli' && getcwd() === SCOPED_ROOT\n            && trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD')) === 'VERIFIED_HEAD_PIN'\n            && trim((string)shell_exec('GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no')) === '', 'RELEASE_CHANGED');\n    };\n    $assertRelease();\n    require SCOPED_ROOT.'/config.php';\n    require_once SCOPED_ROOT.'/services/ChannelPostRuntime.php';\n    require_once SCOPED_ROOT.'/services/ChannelPostEntryService.php';\n    require_once SCOPED_ROOT.'/services/ChannelPostButtonTransport.php';\n    require_once SCOPED_ROOT.'/tools/anytour_existing_post_max_transfer.php';\n    $db = ConversationDb::connection();\n    exactAssert($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') !== false\n        && $db->beginTransaction(), 'SQL_READ_ONLY_UNAVAILABLE');\n    try {\n        $registry = new ChannelPostRegistryService($db);\n        $identity = ChannelPostRuntime::identity('max');\n        exactAssert(($identity['project_key'] ?? null) === 'anytour' && is_string($identity['bot_key'] ?? null), 'MAX_IDENTITY_CHANGED');\n        $channel = $registry->channel('anytour', 'max', $identity['bot_key'], SCOPED_CHAT);\n        exactAssert(is_array($channel) && (int)$channel['id'] === 4, 'MAX_CHANNEL_CHANGED');\n        \\AnyTour\\ExistingPostBatch\\maxTransferNativeEditor($channel, [\n            'channel_id'=>SCOPED_CHAT, 'config_version'=>(int)$channel['config_version']\n        ]);\n        $out['editor_rights_checked_read_only'] = true;\n        $targets = json_decode('[[9374,\"mid.ffffc1752b045fed019bc626978a37fd\",\"https://max.ru/anytour/AZvGJpeKN_0\",\"Sunrise Arabian Beach Resort\",[\"image\",\"image\",\"video\",\"video\",\"video\"]]]',true,16,JSON_THROW_ON_ERROR);\n        foreach ($targets as $row) {\n            try {\n                $out['rows'][] = inspectVideoCandidate($db, $registry, $channel, $row);\n            } catch (Throwable $error) {\n                $reason = $error->getMessage();\n                $out['rows'][] = ['hotel_id'=>$row[0], 'reason'=>preg_match('/\\A[A-Z_]{3,50}\\z/D',$reason)?$reason:'NATIVE_READ_UNCONFIRMED'];\n                if ($reason === 'RETRY_AFTER_STOP') break;\n            }\n        }\n    } finally {\n        $db->rollBack();\n    }\n    $assertRelease();\n    $out['ok'] = true;\n} catch (Throwable $error) {\n    $reason = $error->getMessage();\n    $out['error'] = preg_match('/\\A[A-Z_]{3,50}\\z/D',$reason)?$reason:'NATIVE_READ_FAILED';\n}\n$out['read_utc'] = gmdate(DATE_ATOM);\nob_end_clean();\necho json_encode($out, JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR), PHP_EOL;\nexit($out['ok'] ? 0 : 1);\n"
+          pins = {'NATIVE_RUN_PIN':('GITHUB_RUN_ID',r'[1-9][0-9]*'), 'APPLICATION_PIN':('APPLICATION_SHA',r'[a-f0-9]{40}'), 'VERIFIED_HEAD_PIN':('APPLICATION_SHA',r'[a-f0-9]{40}'), 'REPOSITORY_PIN':('REPOSITORY_SHA',r'[a-f0-9]{40}')}
+          for marker,(var,pattern) in pins.items():
+              value=os.environ[var]
+              assert re.fullmatch(pattern,value) and src.count(marker)==1
+              src=src.replace(marker,value)
+          pathlib.Path('pub/read-only.php').write_text(src)
           PY
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read fourteen precise MAX message IDs and their existing media and bindings
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          status=0
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > "$RUNNER_TEMP/max-archive-original.json" || status=$?
+          if test "$status" -ne 0; then
+            python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ['RUNNER_TEMP']) / 'max-archive-original.json'
+          try:
+              d = json.loads(p.read_bytes())
+              print("Archive read failed:", str(d.get('error', 'NO_RECEIPT'))[:80])
+          except (OSError, ValueError):
+              print("Archive read failed before a receipt was produced")
+          PY
+            exit "$status"
+          fi
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          raw = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'max-archive-original.json').read_bytes()
+          result = json.loads(raw)
+          assert result['ok'] and not any(result[k] for k in ('production_writes','bot_starts','ad_clicks'))
+          assert result['native_run_id'] == os.environ['GITHUB_RUN_ID']
+          assert result['application_sha'] == os.environ['APPLICATION_SHA'] and result['repository_sha'] == os.environ['REPOSITORY_SHA']
+          scope = [row['hotel_id'] for row in result['rows']]
+          assert scope == [9374]
+          result['original_receipt_sha256'] = hashlib.sha256(raw).hexdigest()
+          pathlib.Path('pub/registry.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
+          print('MAX_EXACT_SUNRISE_9374_TARGET='+json.dumps(result,ensure_ascii=False,separators=(',',':')))
+          PY
+      - name: Save the bounded native observation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-max-sunrise-9374-native-mixed-target
+          path: pub/registry.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/max-archive-original.json" pub/read-only.php
