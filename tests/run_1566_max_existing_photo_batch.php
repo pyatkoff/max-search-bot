@@ -82,6 +82,7 @@ $mixedScope['native_source']['operation'] = $mixedNative['operation'] = 'max_com
 foreach ([['video'], ['image', 'video']] as $index => $types) {
     $mixedScope['rows'][$index]['mode'] = 'same_hotel_media_button';
     $mixedScope['rows'][$index]['same_hotel_commercial_media_reviewed'] = true;
+    $mixedNative['rows'][$index]['target_original_commercial_checked'] = true;
     $mixedScope['rows'][$index]['target_media'] = $mixedNative['rows'][$index]['target_media'] = $mixedArchive['rows'][$index]['media'] = $types;
     foreach (['target_media_order_sha256', 'target_caption_sha256', 'target_markup_sha256'] as $field) {
         $mixedScope['rows'][$index][$field] = $mixedNative['rows'][$index][$field] = hash('sha256', 'reviewed-'.$index.'-'.$field);
@@ -230,17 +231,23 @@ check(refuses(fn()=>maxEditValidatePost($wrongMarkup,$albumProof,$albumPlan),'up
 
 require_once dirname(__DIR__).'/integrations/ChannelPostIncomingAdapter.php';
 $originalMixed = $albumRead;
+$originalMixed['snapshot']['text'] = 'Туры в Same Hotel Resort на удобные даты';
 $originalMixed['snapshot']['attachments'] = [
     ['provider'=>'max', 'type'=>'image', 'photo_id'=>'11'],
     ['provider'=>'max', 'type'=>'video', 'video_id'=>'876', 'token'=>'old-video-token'],
 ];
 $originalMixedPlan = [
-    'kind'=>'same_hotel_media_button', 'target_media'=>['image','video'], 'target_ms'=>1234, 'target_url'=>$albumUrl,
+    'kind'=>'same_hotel_media_button', 'hotel_name'=>'Same Hotel Resort', 'target_media'=>['image','video'],
+    'target_ms'=>1234, 'target_url'=>$albumUrl,
+    'target_caption_sha256'=>hash('sha256', $originalMixed['snapshot']['text']),
     'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($originalMixed['snapshot']),
     'target_media_order_sha256'=>hash('sha256', maxEditJson([['image','11'],['video','876']])),
 ] + array_diff_key($albumPlan, ['kind'=>true]);
 $ordered = maxEditRequireMediaPreimage($originalMixed, $originalMixedPlan);
 $originalMixedProof = ['target_ms'=>1234, 'target_url'=>$albumUrl, 'target_media_ids'=>$ordered];
+$differentHotel = array_replace($originalMixedPlan, ['hotel_name'=>'Different Resort']);
+check(refuses(fn()=>maxEditRequireMediaPreimage($originalMixed,$differentHotel), 'original_media_preimage_changed'),
+    'an authenticated post still has to name the correct hotel');
 $rotated = $originalMixed;
 $rotated['snapshot']['attachments'][1]['token'] = 'new-video-token';
 check(maxEditRequireMediaPreimage($rotated, $originalMixedPlan) === $ordered, 'rotated tokens retain the original stable clip');

@@ -22,6 +22,7 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
         $before = $read['snapshot'];
         $media = maxEditRequireMediaPreimage($read, $r);
         $mediaEvidence = [
+            'target_original_commercial_checked'=>true,
             'target_media'=>array_column($media, 0),
             'target_media_order_sha256'=>hash('sha256', maxEditJson($media)),
             'target_caption_sha256'=>hash('sha256', (string)$before['text']),

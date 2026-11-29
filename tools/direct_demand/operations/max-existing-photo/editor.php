@@ -173,9 +173,12 @@ function maxEditRequireMediaPreimage(array $read, array $plan): array
     $snapshot = $read['snapshot'];
     $media = maxEditOrderedVideoMedia($snapshot);
     $text = (string)($snapshot['text'] ?? '');
+    $hotelName = $plan['name'] ?? $plan['hotel_name'];
     maxEditNeed(empty($snapshot['keyboard']) && empty($read['message']['link'])
         && ($snapshot['post_url'] ?? '') === $plan['target_url']
         && (int)($read['message']['timestamp'] ?? 0) === $plan['target_ms']
+        && mb_stripos(mb_substr($text, 0, 300), $hotelName) !== false
+        && preg_match('/(?:тур[ыа]?|предложени|отдых|брониров|вылет)/iu', $text) === 1
         && !preg_match('/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|турист|гост|семь)|менеджер.{0,35}(?:видео|ролик|снял|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок|турагент.{0,15}для своего отдыха|доминикан|punta cana)/iu', $text)
         && array_column($media, 0) === $plan['target_media']
         && hash_equals($plan['target_media_order_sha256'], hash('sha256', maxEditJson($media)))

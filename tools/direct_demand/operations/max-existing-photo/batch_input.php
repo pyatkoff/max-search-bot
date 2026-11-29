@@ -149,7 +149,8 @@ function maxBatchValidateNativeRow(array $row, array $observed): void
         maxEditNeed(($observed[$field] ?? null) === true, 'missing_native_proof');
     }
     if (($row['mode'] ?? '') === 'same_hotel_media_button') {
-        maxEditNeed(($observed['target_media'] ?? null) === ($row['target_media'] ?? null),
+        maxEditNeed(($observed['target_original_commercial_checked'] ?? null) === true
+            && ($observed['target_media'] ?? null) === ($row['target_media'] ?? null),
             'invalid_original_media_fingerprint');
         foreach (['target_media_order_sha256', 'target_caption_sha256', 'target_markup_sha256'] as $field) {
             $digest = $row[$field] ?? null;
