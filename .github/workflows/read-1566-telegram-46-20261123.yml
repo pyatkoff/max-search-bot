@@ -19,7 +19,7 @@ jobs:
       github.event.created == false &&
       github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '37243fa87fed6062f7ac46d9815db8e660cff7d8' && github.run_attempt == 1
+      github.event.before == '77143d0dfc7696e30f098d5bd06d1b70f652eba4' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -45,7 +45,7 @@ jobs:
 
           workflow = '.github/workflows/read-1566-telegram-46-20261123.yml'
           reader = 'tools/direct_demand/operations/read-1566-telegram-46-20261123.php'
-          parent = '37243fa87fed6062f7ac46d9815db8e660cff7d8'
+          parent = '77143d0dfc7696e30f098d5bd06d1b70f652eba4'
           reader_blob = '6e7846b14d7818eaab1383eb45723f33286055ad'
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           head = os.environ['GITHUB_SHA']
