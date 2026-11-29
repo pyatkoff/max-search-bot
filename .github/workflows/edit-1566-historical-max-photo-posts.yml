@@ -4,7 +4,9 @@ on:
     branches: [audit/1566-main-hotel-registry-20261119]
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
-    paths: ['tools/direct_demand/operations/max-existing-photo/max-route-readback.json']
+    paths:
+      - tools/direct_demand/operations/max-existing-photo/max-route-readback.json
+      - tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
 permissions:
   contents: read
   actions: read
@@ -23,6 +25,8 @@ env:
   MAX_PREPARED_SOURCE: e67eeca9611ccae4a9153527a051495bdefed9b1
   MAX_PREPARED_ZIP_SHA: 331ad3064f2b524827c8ea89c4989a467b3cc39533c1c9a4dac1a8b03bc4c69b
   MAX_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback.json
+  MAX_FUJAIRAH_ACTIVATION_PATH: tools/direct_demand/operations/max-existing-photo/max-route-readback-fujairah-2559.json
+  MAX_PUBLISHER_REVIEW: 'PENDING_REVIEW_NUMBER'
 jobs:
   validate_source:
     if: github.event_name == 'pull_request'
@@ -83,6 +87,30 @@ jobs:
           print('MAX_OFFLINE_PACKET_READY=466; provider_writes=0')
           PYTHON
 
+      - name: Compile the sealed Fujairah packet without a production connection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          src=tools/direct_demand/operations/max-existing-photo
+          scope="$src/scope-fujairah-2559-20261129.json"
+          stage=pub/fujairah-check
+          mkdir -p "$stage"
+          install -m600 "$src"/{editor.php,batch_input.php,batch_entry.php,observe_pair.php} "$stage/"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$MAX_ARCHIVE_ID/zip" > "$stage/old.zip"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15291044675/zip" > "$stage/native.zip"
+          python3 "$src/stage_approved_scope.py" "$scope" 652f3dcada6bbaa58144f4a15f303bd6cf568a8e21ce6419a3c86220f5353a42 \
+            "$stage/old.zip" "$stage/native.zip" "$stage"
+          php -l "$stage/batch_entry.php"
+          native_sha="$(sha256sum "$stage/native-source.json" | cut -d' ' -f1)"
+          app="$(jq -r .native_source.application_sha "$scope")"
+          repo="$(jq -r .native_source.repository_sha "$scope")"
+          php "$stage/editor.php" --batch-plan "$stage/native-targets.json" "$stage/native-source.json" \
+            "$native_sha" "$repo" "$app" > "$stage/plan.json"
+          jq -e '.provider_writes == 0 and .ready == [2559] and (.held | length) == 0' "$stage/plan.json"
+
   prepare:
     if: >-
       github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
@@ -126,10 +154,24 @@ jobs:
           mkdir -p pub/stage
           tool=workflow-source/tools/direct_demand/operations/max-existing-photo
           gh api "/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" > pub/activation.json
-          reviewed="$(gh api "/repos/$GITHUB_REPOSITORY/pulls/1747" --jq 'select(.merged == true and .base.ref == "audit/1566-main-hotel-registry-20261119") | .merge_commit_sha')"
+          [[ "$MAX_PUBLISHER_REVIEW" =~ ^[1-9][0-9]*$ ]]
+          reviewed="$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$MAX_PUBLISHER_REVIEW" --jq 'select(.merged == true and .base.ref == "audit/1566-main-hotel-registry-20261119") | .merge_commit_sha')"
           [[ "$reviewed" =~ ^[a-f0-9]{40}$ ]]
           gh api "/repos/$GITHUB_REPOSITORY/compare/$reviewed...$GITHUB_SHA" > pub/approved-diff.json
           export MAX_REVIEWED_PUBLISHER="$reviewed"
+          activation_path="$(jq -er '.files[0].filename' pub/activation.json)"
+          case "$activation_path" in
+            "$MAX_ACTIVATION_PATH") ;;
+            "$MAX_FUJAIRAH_ACTIVATION_PATH")
+              export MAX_FUJAIRAH_SCOPE=1
+              export MAX_NATIVE_ID=15291044675
+              export MAX_PREPARED_ARTIFACT_ID=''
+              MAX_PACKET_PATH=tools/direct_demand/operations/max-existing-photo/scope-fujairah-2559-20261129.json
+              MAX_PACKET_SHA=652f3dcada6bbaa58144f4a15f303bd6cf568a8e21ce6419a3c86220f5353a42
+              ;;
+            *) exit 2 ;;
+          esac
+          export MAX_ACTIVATION_PATH="$activation_path"
           PYTHONPATH="$tool" python3 - <<'PYTHON'
           import json, os, pathlib
           from stage_approved_scope import verify_activation, verify_adopted_publisher
@@ -138,11 +180,15 @@ jobs:
           verify_activation(commit, os.environ["MAX_ACTIVATION_PARENT"], os.environ["GITHUB_SHA"], os.environ["MAX_ACTIVATION_PATH"])
           verify_adopted_publisher(comparison, os.environ["MAX_REVIEWED_PUBLISHER"], os.environ["MAX_ACTIVATION_PATH"])
           PYTHON
-          install -m600 "packet/$MAX_PACKET_PATH" pub/manifest.json
+          packet_root=packet
+          if [[ "${MAX_FUJAIRAH_SCOPE:-}" == 1 ]]; then
+            packet_root=workflow-source
+          fi
+          install -m600 "$packet_root/$MAX_PACKET_PATH" pub/manifest.json
           printf '%s  %s\n' "$MAX_PACKET_SHA" pub/manifest.json | sha256sum --check --strict
           PYTHONPATH="$tool" python3 - "workflow-source/$MAX_ACTIVATION_PATH" <<'PYTHON'
-          import json, pathlib, sys
-          from stage_approved_scope import apply_activation
+          import json, os, pathlib, sys
+          from stage_approved_scope import apply_activation, verify_fujairah_activation
           pub=pathlib.Path("pub")
           manifest=pub/"manifest.json"
           scope=json.loads(manifest.read_bytes())
@@ -151,6 +197,8 @@ jobs:
           if not 0 < len(evidence) <= 16_000:
               raise ValueError("invalid activation evidence length")
           activation=json.loads(evidence)
+          if os.environ.get("MAX_FUJAIRAH_SCOPE") == "1":
+              verify_fujairah_activation(scope, activation)
           changed=apply_activation(scope, activation)
           if activation.get("prepare_only"):
               (pub/"prepare-only").touch()
@@ -198,14 +246,14 @@ jobs:
             check(latest.blob===location.blob&&latest.record_digest===location.record_digest,'deployment_result_changed')
             console.log('MAX_ACCEPTED_APPLICATION='+current.application_sha)
           }
-          async function receipt(id,head,path,jobId,artifactId,digest,name,auditJob=null){
+          async function receipt(id,head,path,jobId,artifactId,digest,name,readRole=null){
             const base=root+'/actions/runs/'+id
             const [r,j,a]=await Promise.all([api('GET',base),api('GET',base+'/attempts/1/jobs?per_page=100'),api('GET',base+'/artifacts?per_page=100')])
             check(r.id===id&&r.repository.id===1342493152&&r.actor.id===226193297&&r.head_sha===head&&r.path===path
               &&r.event==='push'&&r.run_attempt===1&&r.status==='completed'&&r.conclusion==='success','original_read_changed')
             check(j.total_count===1&&j.jobs[0].id===jobId&&j.jobs[0].conclusion==='success','original_job_changed')
-            if(auditJob!==null) check(r.head_branch==='audit/1566-main-hotel-registry-20261119'
-              &&j.jobs[0].name===auditJob,'original_audit_role_changed')
+            if(readRole!==null) check(r.head_branch===readRole.branch
+              &&j.jobs[0].name===readRole.job,'original_audit_role_changed')
             const file=a.artifacts[0]
             check(a.total_count===1&&file.id===artifactId&&file.name===name&&file.expired===false
               &&file.digest==='sha256:'+digest&&file.workflow_run.id===id&&file.workflow_run.head_sha===head,'original_artifact_changed')
@@ -230,9 +278,13 @@ jobs:
             const mode=process.argv[2]
             if(mode==='verify-originals'){
               check(native.artifact_id===Number(process.env.MAX_NATIVE_ID),'scope_evidence_identity_changed')
+              const fujairah=scope.rows.length===1&&scope.rows[0].hotel_id===2559
+              const nativeReader=fujairah
+                ? {path:'.github/workflows/read-1566-max-archive-20261123.yml',name:'anytour-max-rotana-accepted-app',branch:'ops/1566-max-archive-inventory-20261123'}
+                : {path:'.github/workflows/read-1566-old-ordinary-max-posts.yml',name:'max-commercial-album-sources',branch:'audit/1566-main-hotel-registry-20261119'}
               const originalReads=[
                 receipt(Number(scope.archive_run_id),'3a9195debcfbeb703a220895871f5a40a61d3010','.github/workflows/read-1566-max-archive-20261123.yml',139261677044,Number(process.env.MAX_ARCHIVE_ID),scope.archive_sha256,'issue-1566-main-max-archive-inventory'),
-                receipt(native.run_id,native.workflow_head,'.github/workflows/read-1566-old-ordinary-max-posts.yml',native.job_id,Number(process.env.MAX_NATIVE_ID),native.zip_sha256,'max-commercial-album-sources','registry')
+                receipt(native.run_id,native.workflow_head,nativeReader.path,native.job_id,Number(process.env.MAX_NATIVE_ID),native.zip_sha256,nativeReader.name,{branch:nativeReader.branch,job:'registry'})
               ]
               const fs=require('node:fs')
               if(fs.existsSync('pub/preparation-source.json')) {
@@ -240,7 +292,7 @@ jobs:
               } else if(process.env.MAX_PREPARED_ARTIFACT_ID) originalReads.push(receipt(
                 Number(process.env.MAX_PREPARED_RUN_ID),process.env.MAX_PREPARED_SOURCE,
                 '.github/workflows/read-1566-old-ordinary-max-posts.yml',Number(process.env.MAX_PREPARED_JOB_ID),
-                Number(process.env.MAX_PREPARED_ARTIFACT_ID),process.env.MAX_PREPARED_ZIP_SHA,'issue-1566-max-native-prepare-proof','prepare_only'))
+                Number(process.env.MAX_PREPARED_ARTIFACT_ID),process.env.MAX_PREPARED_ZIP_SHA,'issue-1566-max-native-prepare-proof',{branch:'audit/1566-main-hotel-registry-20261119',job:'prepare_only'}))
               await Promise.all(originalReads)
               return
             }
