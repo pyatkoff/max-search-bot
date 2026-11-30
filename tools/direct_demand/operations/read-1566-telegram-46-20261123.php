@@ -410,7 +410,7 @@ function telegramNativeEditEvidenceRead(array $snapshot, string $chat, string $m
 
 function telegramTargetEditabilityRead(string $message, ?array $native, array $journal,
     array $public, ?string $editorBotId, ?bool $rightsReady, bool $directoryExists = false,
-    string $readPurpose = 'candidate_preparation'): array
+    string $readPurpose = 'candidate_preparation', bool $reviewedKeyboardShape = false): array
 {
     requireRead(in_array($readPurpose, ['candidate_preparation','accepted_readback'], true), 'read_purpose_invalid');
     $acceptedReadback = $readPurpose === 'accepted_readback';
@@ -498,7 +498,7 @@ function telegramTargetEditabilityRead(string $message, ?array $native, array $j
     if (($evidence['media_kind'] ?? null) === 'video'
         || (is_int($public['video_count'] ?? null) && $public['video_count'] > 0))
         return $finish('format_requires_review', 'content_review_required', true, false, ['video_content_not_approved']);
-    if (is_array($public['buttons'] ?? null) && $public['buttons'] !== [])
+    if (is_array($public['buttons'] ?? null) && $public['buttons'] !== [] && !$reviewedKeyboardShape)
         return $finish('existing_keyboard_review', 'existing_attribution', true, false, ['target_keyboard_requires_exact_review']);
     if (!$rightsReady)
         return $finish('channel_not_verified', 'channel_precondition', true, false, ['channel_edit_rights_not_confirmed']);
@@ -810,9 +810,19 @@ function telegramPreparedPairSourceRead(PDO $pdo,ChannelPostRegistryService $reg
 function telegramPreparedPairNativeRead(int $hotel,array $pair,array $public,array $prior,
     ?bool $rightsReady,array $feed,array $routes,callable $readTarget,callable $readSource,callable $readOperation): array
 {
+    $expected = $pair['prior_keyboard'] ?? null;
+    $target = $public['target'] ?? [];
+    $matched = false;
+    if ($expected !== null && count($expected) === 1 && count($expected[0]) === 1) {
+        $button = $expected[0][0];
+        $matched = ($target['target_keyboard_archive_verified'] ?? false) === true
+            && ($target['buttons'] ?? null) === [['text'=>$button['text'], 'hotel_url'=>null,
+                'url_sha256'=>hash('sha256', $button['url'])]];
+    }
+    $keyboardCheck = $expected === null ? 'target_no_keyboard' : 'target_keyboard_exact';
     $names=['source_native_identity','source_public_body','source_one_live_button','source_token_context',
         'source_photo','source_no_writer','target_no_registry_or_duplicate','target_no_prior_media_operation',
-        'target_preimage','target_no_keyboard','canonical_feed_and_route','native_channel_rights'];
+        'target_preimage',$keyboardCheck,'canonical_feed_and_route','native_channel_rights'];
     $row=['hotel_id'=>$hotel,'source_message_id'=>$pair['source'],'target_message_id'=>$pair['target'],
         'write_admission'=>false,'prepared_checks_pass'=>false,'candidate_preparation_allowed'=>false,
         'candidate_preparation_skipped'=>true,'checks'=>array_fill_keys($names,null),
@@ -827,7 +837,7 @@ function telegramPreparedPairNativeRead(int $hotel,array $pair,array $public,arr
         $journal=$operation['journal']??['state'=>'unavailable'];
         $row['prior_media_operation_before_public']=$prior;$row['prior_media_operation_current']=$fresh;
         $sp=$public['source']??[];$tp=$public['target']??[];
-        $assessment=telegramTargetEditabilityRead($pair['target'],null,$journal,$tp,null,$rightsReady,$directoryObserved);
+        $assessment=telegramTargetEditabilityRead($pair['target'],null,$journal,$tp,null,$rightsReady,$directoryObserved,'candidate_preparation',$matched);
         $row['candidate_assessment']=$assessment;
         if($assessment['preparation_blocked']) {
             if(telegramMediaOperationHeldRead($operation))$row['checks']['target_no_prior_media_operation']=false;
@@ -840,7 +850,7 @@ function telegramPreparedPairNativeRead(int $hotel,array $pair,array $public,arr
         $row['target_native_ids']=$targets;$row['hotel_duplicate_publication_ids']=$duplicates;
         $row['target_native']=$observed['target_native']??null;
         $row['target_native_projection_reason']=$observed['target_native_projection_reason']??null;
-        $assessment=telegramTargetEditabilityRead($pair['target'],$row['target_native'],$journal,$tp,null,$rightsReady,$directoryObserved);
+        $assessment=telegramTargetEditabilityRead($pair['target'],$row['target_native'],$journal,$tp,null,$rightsReady,$directoryObserved,'candidate_preparation',$matched);
         // Any existing target identity or hotel assignment remains an independent owner hold.
         if($targets!==[]||$duplicates!==[]) {
             if(!$assessment['preparation_blocked'])$assessment=array_replace($assessment,
@@ -861,7 +871,7 @@ function telegramPreparedPairNativeRead(int $hotel,array $pair,array $public,arr
         $directory=OPERATIONS.'/anytour-issue1566-historical-tg-media-'.$pair['target'].'-v1';
         $media=$snapshot['attachments']??[];
         $out=['native_channel_rights'=>['ok'=>$rightsReady===true]];
- $checks=['source_native_identity'=>$source['state']==='sent'&&(int)($snapshot['metadata']['hotel_catalog_id']??0)===$hotel,'source_public_body'=>(($sp['ok']??false)&&($sp['single_photo']??false)&&($sp['caption_sha256']??null)===hash('sha256',$snapshot['text'])),'source_one_live_button'=>(($sp['ok']??false)&&count($sp['buttons']??[])===1&&($sp['buttons'][0]['hotel_url']??null)===$button),'source_token_context'=>is_array($context)&&$context['publication_id']===$source['publication_id']&&$context['version_id']===$source['version_id'],'source_photo'=>count($media)===1&&($media[0]['type']??null)==='image'&&!empty($media[0]['telegram_file_id'])&&!empty($media[0]['file_unique_id']),'source_no_writer'=>$held===[],'target_no_registry_or_duplicate'=>$targets===[]&&$duplicates===[],'target_no_prior_media_operation'=>!file_exists($directory)&&!is_link($directory),'target_preimage'=>(($tp['ok']??false)&&($tp['single_photo']??false)&&($tp['caption_sha256']??null)===$pair['target_caption']&&($tp['published_unixtime']??null)===$pair['target_date']&&($tp['photo_marker_sha256']??null)===$pair['target_photo']),'target_no_keyboard'=>(($tp['ok']??false)&&($tp['buttons']??null)===[]),'canonical_feed_and_route'=>($feed['tg_'.$hotel]??null)==='https://t.me/any_toour/'.$pair['source']&&($routes['tg_'.$hotel]??null)==='https://t.me/any_toour/'.$pair['source']&&!in_array('https://t.me/anytour/'.$pair['target'],$routes,true),'native_channel_rights'=>($out['native_channel_rights']['ok']??false)];
+ $checks=['source_native_identity'=>$source['state']==='sent'&&(int)($snapshot['metadata']['hotel_catalog_id']??0)===$hotel,'source_public_body'=>(($sp['ok']??false)&&($sp['single_photo']??false)&&($sp['caption_sha256']??null)===hash('sha256',$snapshot['text'])),'source_one_live_button'=>(($sp['ok']??false)&&count($sp['buttons']??[])===1&&($sp['buttons'][0]['hotel_url']??null)===$button),'source_token_context'=>is_array($context)&&$context['publication_id']===$source['publication_id']&&$context['version_id']===$source['version_id'],'source_photo'=>count($media)===1&&($media[0]['type']??null)==='image'&&!empty($media[0]['telegram_file_id'])&&!empty($media[0]['file_unique_id']),'source_no_writer'=>$held===[],'target_no_registry_or_duplicate'=>$targets===[]&&$duplicates===[],'target_no_prior_media_operation'=>!file_exists($directory)&&!is_link($directory),'target_preimage'=>(($tp['ok']??false)&&($tp['single_photo']??false)&&($tp['caption_sha256']??null)===$pair['target_caption']&&($tp['published_unixtime']??null)===$pair['target_date']&&($tp['photo_marker_sha256']??null)===$pair['target_photo']),$keyboardCheck=>(($tp['ok']??false)&&($expected===null?($tp['buttons']??null)===[]:$matched)),'canonical_feed_and_route'=>($feed['tg_'.$hotel]??null)==='https://t.me/any_toour/'.$pair['source']&&($routes['tg_'.$hotel]??null)==='https://t.me/any_toour/'.$pair['source']&&!in_array('https://t.me/anytour/'.$pair['target'],$routes,true),'native_channel_rights'=>($out['native_channel_rights']['ok']??false)];
  $row=array_replace($row,['source_publication_id'=>$source['publication_id'],'source_version_id'=>$source['version_id'],'source_content_hash'=>$source['content_hash'],'source_caption'=>$snapshot['text'],'source_caption_sha256'=>hash('sha256',$snapshot['text']),'source_photo_file_id_sha256'=>count($media)===1?hash('sha256',$media[0]['telegram_file_id']??''):null,'source_photo_file_unique_id_sha256'=>count($media)===1?hash('sha256',$media[0]['file_unique_id']??''):null,'checks'=>$checks,'prepared_checks_pass'=>!in_array(false,$checks,true),'target_native_ids'=>$targets,'hotel_duplicate_publication_ids'=>$duplicates,'native_writer_ids'=>$held,'advertising_scope'=>'canonical existing feed and resolver; no advertiser campaign changes']);
         $row['candidate_preparation_skipped']=false;
         $row['candidate_preparation_allowed']=$row['prepared_checks_pass']

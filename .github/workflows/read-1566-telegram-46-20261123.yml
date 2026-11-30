@@ -1,42 +1,113 @@
-name: "#1566 Read Rixos Downtown Antalya source and its accepted text post"
+name: "#1566 Read the ranked Telegram packet on the accepted application"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
-    paths: ['.github/workflows/read-1566-telegram-46-20261123.yml']
+    paths: ['.github/workflows/read-1566-telegram-46-20261123.yml', 'config/anytour_ranked_reader_pairs.json']
 permissions:
   contents: read
   actions: read
   issues: read
   pull-requests: read
+# Bounded selection of existing Telegram pairs. Only the accepted application may be observed over SSH.
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.repository.id == 1342493152 &&
-      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
-      github.event.created == false && github.event.forced == false &&
+      github.actor == 'pyatkoff' &&
+      github.event.sender.id == 226193297 &&
+      github.event.created == false &&
+      github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == '1a2eb47a5e4f46011637df13a208f53aeb5aaca0' && github.run_attempt == 1
-    env:
-      RANKED_LEGACY_TARGET_ONLY: '1'
+      github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
-      - name: Check out the exact read-only observation
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check out the exact candidate packet
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify the exact forward change
+      - name: Validate the reviewed reader and its candidate packet
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
-          test "$(git rev-parse HEAD^)" = '1a2eb47a5e4f46011637df13a208f53aeb5aaca0'
-          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
-          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
+          umask 077
+          mkdir -p pub
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          workflow = '.github/workflows/read-1566-telegram-46-20261123.yml'
+          reader = 'tools/direct_demand/operations/read-1566-telegram-46-20261123.php'
+          bootstrap_parent = 'd0e11da2f77a4ba6678a17f58ac5af229d0ba879'
+          reader_blob = '4e27a221e59aa457880129ad53a7628013813487'
+          pairs_path = 'config/anytour_ranked_reader_pairs.json'
+          event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          head = os.environ['GITHUB_SHA']
+
+          def git(*args):
+              return subprocess.check_output(['git', '--no-replace-objects', *args]).decode().strip()
+
+          assert re.fullmatch(r'[a-f0-9]{40}', head)
+          parent = event['before']
+          assert re.fullmatch(r'[a-f0-9]{40}', parent) and event['after'] == head
+          assert git('rev-parse', 'HEAD') == head
+          assert git('rev-list', '--parents', '-n', '1', head).split() == [head, parent]
+          changed = set(git('diff-tree', '--no-commit-id', '--no-renames', '--name-status', '-r',
+                            parent, head).splitlines())
+          assert git('hash-object', reader) == git('rev-parse', f'{head}:{reader}') == reader_blob
+          path = Path(pairs_path)
+          assert path.resolve() == Path.cwd() / path and path.is_file() and path.stat().st_size <= 10000
+          raw = path.read_bytes()
+          assert git('ls-tree', head, pairs_path).startswith('100644 blob ')
+          assert git('hash-object', pairs_path) == git('rev-parse', f'{head}:{pairs_path}')
+          if parent == bootstrap_parent:
+              assert changed == {'M\t' + workflow, 'M\t' + reader, 'M\t' + pairs_path}
+              assert git('rev-parse', f'{parent}:{reader}') == '6e7846b14d7818eaab1383eb45723f33286055ad'
+              assert hashlib.sha256(raw).hexdigest() == '96a3902bd77625fed0d9bcd7a7add07b4a7fca02a13e81c5795848089f7ec402'
+          else:
+              assert changed == {'M\t' + pairs_path}
+              assert git('rev-parse', f'{parent}:{reader}') == reader_blob
+              assert git('rev-parse', f'{parent}:{workflow}') == git('rev-parse', f'{head}:{workflow}')
+
+          def reject_duplicate_keys(pairs):
+              result = dict(pairs)
+              assert len(pairs) == len(result)
+              return result
+
+          pairs = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+          assert set(pairs) == {'schema', 'pairs'} and type(pairs['schema']) is int and pairs['schema'] == 1
+          assert isinstance(pairs['pairs'], list) and 0 < len(pairs['pairs']) <= 5
+          for row in pairs['pairs']:
+              assert set(row) == {'hotel_id', 'source_mid', 'source_publication_id', 'target_mid',
+                                  'target_published_unixtime', 'target_caption_sha256', 'target_photo_marker_sha256'}
+              for key in ('source_mid', 'target_mid'):
+                  assert isinstance(row[key], str) and re.fullmatch(r'[1-9][0-9]{0,9}', row[key])
+              for key in ('hotel_id', 'source_publication_id', 'target_published_unixtime'):
+                  assert type(row[key]) is int and 0 < row[key] <= 2**53-1
+              for key in ('target_caption_sha256', 'target_photo_marker_sha256'):
+                  assert isinstance(row[key], str) and re.fullmatch(r'[0-9a-f]{64}', row[key])
+          packet = {row['hotel_id']: {
+              'source': row['source_mid'], 'source_publication': row['source_publication_id'],
+              'target': row['target_mid'], 'target_date': row['target_published_unixtime'],
+              'target_caption': row['target_caption_sha256'], 'target_photo': row['target_photo_marker_sha256']
+          } for row in pairs['pairs']}
+          for key in ('hotel_id', 'source_mid', 'target_mid'):
+              assert len({row[key] for row in pairs['pairs']}) == len(pairs['pairs'])
+          digest = hashlib.sha256(raw).hexdigest()
+          Path('pub/validated-pairs.json').write_text(json.dumps(packet, separators=(',', ':')))
+          with Path(os.environ['GITHUB_ENV']).open('a') as output:
+              output.write('RANKED_READER_PACKET_SHA=' + digest + '\n')
+              output.write('RANKED_LEGACY_TARGET_ONLY=0\n')
+              output.write('RANKED_TRIAD_SOURCE_IDENTITY_ONLY=0\n')
+          print(f'Authenticated {len(packet)} candidate pairs, SHA256 {digest}')
+          PY
       - name: Check out main for the existing release verifier
         uses: actions/checkout@v4
         with:
@@ -124,9 +195,7 @@ jobs:
 
             const baselineCurrent = !observationOnly && resolved.repository_sha === repositorySha &&
               resolved.application_sha === repositorySha;
-            if ((process.env.RANKED_LEGACY_TARGET_ONLY === '1' || process.env.RANKED_TRIAD_SOURCE_IDENTITY_ONLY === '1') &&
-                (!baselineCurrent || !readOnlySnapshot || accepted.phase !== 'pending_terminal' ||
-                 !release.positive(accepted.closure?.run_id))) {
+            if (!baselineCurrent || !readOnlySnapshot || accepted.phase !== 'pending_terminal' || !release.positive(accepted.closure?.run_id)) {
               throw Error('scoped_observation_requires_current_closed_app');
             }
             fs.mkdirSync('../pub', { recursive: true });
@@ -153,123 +222,388 @@ jobs:
             process.exitCode = 1;
           });
           NODE
-      - name: Bind exact destinations to the admitted release
+      - name: Bind immutable packet to the admitted release and native run
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '4e27a221e59aa457880129ad53a7628013813487'
           mkdir -p pub
           python3 - <<'PY'
-          import os,pathlib,re
-          source=pathlib.Path('tools/direct_demand/operations/read-1566-telegram-46-20261123.php').read_text()
-          assert source.count("$out=['schema'=>1") == 1
-          source=source[:source.index("$out=['schema'=>1")]
-          for key,expression in [('APPLICATION_SHA','[a-f0-9]{40}'),('REPOSITORY_SHA','[a-f0-9]{40}'),('NATIVE_RUN_ID','[1-9][0-9]{0,19}')]:
-              value=os.environ['GITHUB_RUN_ID' if key=='NATIVE_RUN_ID' else key]
-              marker='__'+key+'__'
-              assert re.fullmatch(expression,value) and source.count(marker)==1
-              source=source.replace(marker,value)
-          entry=r'''
-          $pairs = [
-              [1494, '361', '647', 1716984319, '2d431a35a8dcaaa267fce9237ebd71276b7a52d0349cc9902b2d45671752d1c8'],
-          ];
-          $out=['operation'=>'telegram_rixos_empty_text_target_observation_v1','read_only'=>true,'write_admission'=>false,'provider_writes'=>0,'production_writes'=>0,
-              'application_sha'=>APPLICATION_SHA,'repository_sha'=>REPOSITORY_SHA,'native_run_id'=>NATIVE_RUN_ID,'ok'=>false,'rows'=>[]];
-          $pdo=null;
-          $rates=[];
+          import base64,os,pathlib,re
+          p=pathlib.Path('tools/direct_demand/operations/read-1566-telegram-46-20261123.php')
+          program=p.read_text()
+          for name,pattern in [('APPLICATION_SHA',r'[a-f0-9]{40}'),('REPOSITORY_SHA',r'[a-f0-9]{40}'),('NATIVE_RUN_ID',r'[1-9][0-9]{0,19}')]:
+              value=os.environ['GITHUB_RUN_ID' if name=='NATIVE_RUN_ID' else name]
+              assert re.fullmatch(pattern,value) and program.count('__'+name+'__') == 1
+              program=program.replace('__'+name+'__',value)
+          baseline = os.environ['RANKED_BASELINE_CURRENT']
+          snapshot = os.environ['RANKED_READ_ONLY_SNAPSHOT']
+          observation = os.environ['RANKED_OBSERVATION_ONLY']
+          assert all(value in ('0', '1') for value in (baseline, snapshot, observation))
+          assert observation != '1' or (baseline, snapshot) == ('0', '1')
+          # Execute the reviewed reader helpers for the admitted candidate packet.
+          # Candidate holds and SQL read-only mode remain mandatory.
+          assert program.count("$out=['schema'=>1") == 1
+          program=program[:program.index("$out=['schema'=>1")]
+          entry=r'''function rankedPreparationAdmission(array $blockers,bool $snapshot,bool $shared,bool $baselineCurrent,bool $observationOnly=false):array {
+           $prepared=$blockers===[];
+           if(!$snapshot&&!$shared)$blockers[]='price_shared_lease_not_acquired';
+           if($observationOnly||(!$snapshot&&!$baselineCurrent))$blockers[]='accepted_application_not_current_for_writer';
+           return ['preparation_ready'=>$prepared,'preview_ready'=>$blockers===[],'preview_blockers'=>$blockers];
+          }
+          function assertTelegramPriceLeaseInode($file, string $path): void {
+           clearstatcache(true,$path);
+           $current=lstat($path);
+           $opened=fstat($file);
+           requireRead(!is_link($path)&&is_array($current)&&is_array($opened)
+             &&$current['dev']===$opened['dev']&&$current['ino']===$opened['ino'],'price_editor_lease_unknown');
+          }
+          function tryLegacyTelegramSharedPriceLease($file,string $path):bool {
+           assertTelegramPriceLeaseInode($file,$path);
+           if(flock($file,LOCK_SH|LOCK_NB,$wouldBlock)){
+            assertTelegramPriceLeaseInode($file,$path);
+            return true;
+           }
+           requireRead($wouldBlock===1,'price_editor_lease_unknown');
+           return false;
+          }
+          $snapshot=__RANKED_READ_ONLY_SNAPSHOT__;
+          $observationOnly=__RANKED_OBSERVATION_ONLY__;
+          $out=['schema'=>1,'issue'=>1566,'operation'=>'hotel_archive_telegram_ranked_registry','ok'=>false,
+           'repository_sha'=>$snapshot?APPLICATION_SHA:REPOSITORY_SHA,'application_sha'=>APPLICATION_SHA,
+           'observed_main_sha'=>REPOSITORY_SHA,'native_run_id'=>NATIVE_RUN_ID,'native_run_attempt'=>1,
+           'production_writes'=>0,'provider_writes'=>0,'bot_starts'=>0,'write_admission'=>false,
+           'baseline_current_for_writer'=>__RANKED_BASELINE_CURRENT__,
+           'observation_only'=>$observationOnly,
+           'reader_packet_sha256'=>'__RANKED_READER_PACKET_SHA__','rows'=>[]];
+          $pdo=null;$lock=null;$acquired=null;$rates=[];$start=hrtime(true);$stage='runtime';
+          $pairs=json_decode(base64_decode('__VALIDATED_RANKED_PAIRS__',true),true,16,JSON_THROW_ON_ERROR);
+          $identityOnly=count($pairs)===1&&($pairs[61591]['source_identity_only']??false)===true;
+          $legacyTargetOnly=$pairs!==[]&&count(array_filter($pairs,static fn(array $pair):bool=>isset($pair['legacy_target_observation'])))===count($pairs);
+          $triadSourceIdentityOnly=count($pairs)===3&&count(array_filter($pairs,static fn(array $pair):bool=>($pair['triad_source_identity_only']??false)===true))===3;
+          if($identityOnly){
+           $out['source_identity_only']=true;
+           $out['observation_only']=true;
+           $out['baseline_current_for_writer']=false;
+          }
+          if($legacyTargetOnly){
+           $out['legacy_target_observation_only']=true;
+           $out['legacy_evidence_complete']=false;
+           $out['observation_only']=true;
+           $out['baseline_current_for_writer']=false;
+          }
+          if($triadSourceIdentityOnly){
+           $out['triad_source_identity_only']=true;
+           $out['triad_source_evidence_complete']=false;
+           $out['observation_only']=true;
+           $out['baseline_current_for_writer']=false;
+          }
           try {
-              runtimeRead();
-              requireRead(serverReadBudgetRead(resourcesRead())['allowed'],'server_resource_hold');
-              $latest=captionPublicBytes('https://t.me/s/anytour',$rates);
-              $ids=[]; if($latest['ok'])preg_match_all('~data-post="anytour/([1-9][0-9]{0,9})"~',$latest['body'],$ids);
-              $out['latest_public_mid']=!empty($ids[1])?max(array_map('intval',$ids[1])):null;
-              $public=[];
-              foreach($pairs as [$hotel,$source,$target]){
-                  foreach(['anytour'=>$target,'any_toour'=>$source] as $channel=>$mid){
-                      foreach(['embed'=>'https://t.me/'.$channel.'/'.$mid.'?embed=1&mode=tme','archive'=>'https://t.me/s/'.$channel.'?before='.((int)$mid+1)] as $view=>$url){
-                          $page=captionPublicBytes($url,$rates);
-                          try{
-                              requireRead($page['ok'],'public_response_unavailable');
-                              $public[$hotel][$channel][$view]=parsePublicRead($page['body'],$channel,$mid);
-                              if($channel==='anytour'){
-                                  $doc=new DOMDocument();$prior=libxml_use_internal_errors(true);
-                                  try{$loaded=$doc->loadHTML($page['body'], LIBXML_NONET);}finally{libxml_clear_errors();libxml_use_internal_errors($prior);}
-                                  $nodes=$loaded?(new DOMXPath($doc))->query('//*[@data-post="anytour/647"]'):null;
-                                  if($nodes&&$nodes->length===1){$fragment=$doc->saveHTML($nodes->item(0));
-                                      if(is_string($fragment)&&strlen($fragment)<=32768)$out['target_html'][$view]=$fragment;}
-                              }
-                          }catch(Throwable $err){$public[$hotel][$channel][$view]=['reason'=>reasonRead($err)];}
-                      }
-                  }
+           runtimeRead();requireRead(realpath(OPERATIONS)===OPERATIONS,'operations_root_changed');
+           for($sample=0;$sample<3;++$sample){
+            if($sample>0)sleep(20);
+            $out['resources_before']=resourcesRead();
+            $out['resource_budget']=serverReadBudgetRead($out['resources_before']);
+            $pressure=[];
+            foreach(['cpu','io'] as $kind) {
+             $value=@file_get_contents('/proc/pressure/'.$kind,false,null,0,512);
+             $pressure[$kind]=is_string($value)&&preg_match('/^some avg10=([0-9]+(?:\.[0-9]+)?) /',$value,$m)
+                ? (float)$m[1] : null;
+            }
+            $out['resource_observations'][]=$out['resource_budget']+[
+             'memory_available_kb'=>$out['resources_before']['memory_kb']['MemAvailable'],
+             'pressure_some_avg10'=>$pressure];
+            if($out['resource_budget']['allowed'])break;
+           }
+           requireRead($out['resource_budget']['allowed'],'server_resource_hold');
+           runtimeRead();
+           if($triadSourceIdentityOnly){
+            $stage='three_source_native_identity';
+            requireRead(array_keys($pairs)===[2481,50261,54914]&&array_column($pairs,'source')===['711','713','879'],
+              'triad_source_observation_scope_changed');
+            ob_start();try{
+             require APP.'/config.php';
+             require_once APP.'/services/ProjectConfig.php';
+             require_once APP.'/services/ChannelPostRegistryService.php';
+            }finally{ob_end_clean();}
+            requireRead(ProjectConfig::projectId()==='anytour','project_changed');
+            $pdo=ConversationDb::connection();
+            requireRead($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'&&!$pdo->inTransaction(),'triad_mysql_required');
+            $serverVersion=$pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+            requireRead(is_string($serverVersion)&&$serverVersion!=='','triad_sql_limit_unavailable');
+            $limit=stripos($serverVersion,'mariadb')!==false?'SET SESSION max_statement_time=0.6':'SET SESSION MAX_EXECUTION_TIME=600';
+            requireRead($pdo->exec($limit)!==false&&$pdo->exec('SET SESSION TRANSACTION READ ONLY')!==false
+              &&$pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')!==false&&$pdo->beginTransaction(),'triad_sql_limit_unavailable');
+            $registry=new ChannelPostRegistryService($pdo);
+            $source=$registry->channel('anytour','telegram','anyru_bot','-1002262666616');
+            requireRead(is_array($source)&&(int)$source['id']===10,'channel_identity_changed');
+            $out['identity_sql_statement_limit_ms']=600;
+            $out['source_identities']=triadSourceIdentityRead($pdo,$pairs);
+            $pdo->rollBack();
+           }elseif($identityOnly){
+            $stage='source_identity_390';
+            requireRead($pairs[61591]['source']==='390'&&$pairs[61591]['source_publication']===null,'source_identity_scope_changed');
+            ob_start();try{
+             require APP.'/config.php';
+             require_once APP.'/services/ProjectConfig.php';
+             require_once APP.'/services/ChannelPostRegistryService.php';
+             require_once APP.'/services/ChannelPostButtonTransport.php';
+            }finally{ob_end_clean();}
+            requireRead(ProjectConfig::projectId()==='anytour','project_changed');
+            $pdo=ConversationDb::connection();
+            $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $pdo->beginTransaction();
+            $registry=new ChannelPostRegistryService($pdo);
+            $source=$registry->channel('anytour','telegram','anyru_bot','-1002262666616');
+            requireRead(is_array($source)&&(int)$source['id']===10,'channel_identity_changed');
+            $found=publicationRead($pdo,$registry,10,'390');
+            requireRead(is_array($found)&&$found['post_url']==='https://t.me/any_toour/390','source_native_publication_unavailable');
+            $catalog=$found['hotel_id'];
+            requireRead($catalog===null||(is_int($catalog)&&$catalog>0)||(is_string($catalog)&&preg_match('/\A[1-9][0-9]{0,11}\z/D',$catalog)===1),'invalid_native_hotel_identity');
+            $out['source_identity']=['hotel_id'=>61591,'source_message_id'=>'390',
+             'publication_id'=>$found['publication_id'],'version_id'=>$found['version_id'],'state'=>$found['state'],
+             'native_hotel_catalog_id'=>$catalog,'native_claim_held_or_unknown'=>$found['native_claim_held_or_unknown']];
+            $pdo->rollBack();
+           }else{
+           $prior=[];$public=[];$stage='bounded_public';
+           require_once APP.'/tools/anytour_existing_post_batch.php';
+           $latestView=captionPublicBytes('https://t.me/s/anytour',$rates);
+           requireRead($latestView['ok'],'latest_channel_view_unavailable');
+           $latest=\AnyTour\ExistingPostBatch\transferLatestVisibleMid($latestView['body']);
+           $out['latest_channel_mid']=$latest;
+           foreach($pairs as $hotel=>$pair){
+            $prior[$hotel]=telegramMediaOperationRead($pair['target']);
+            [$sp,$tp]=telegramPreparedPairPublicRead($pair,$prior[$hotel],static function(string $channel,string $message)use(&$rates,$pair,$legacyTargetOnly):array{
+             $legacyProof=$channel==='anytour'?($pair['legacy_target_observation']??null):null;
+             $views=[];foreach(['embed','archive'] as $kind){
+              $url=$kind==='embed'?'https://t.me/'.$channel.'/'.$message.'?embed=1&mode=tme':'https://t.me/s/'.$channel.'?before='.((int)$message+1);
+              $raw=captionPublicBytes($url,$rates);
+              try{
+               requireRead($raw['ok'],'pair_public_unavailable');$views[$kind]=parsePublicRead($raw['body'],$channel,$message);
+               if($legacyProof!==null)$views[$kind]['legacy_links']=legacyTargetPublicLinksRead($raw['body'],$message,$legacyProof);
               }
-              runtimeRead();
-              requireRead(serverReadBudgetRead(resourcesRead())['allowed'],'server_resource_hold');
-              ob_start();try{
-                  require APP.'/config.php'; require_once APP.'/services/ProjectConfig.php';
-                  require_once APP.'/services/ChannelPostRegistryService.php';require_once APP.'/services/ChannelPostButtonTransport.php';
-                  require_once APP.'/services/ChannelPostRuntime.php'; require_once APP.'/hotel-posts-telegram-main19.php';
-              }finally{ob_end_clean();}
-              requireRead(ProjectConfig::projectId()==='anytour','project_changed');
-              $feed=anytourTelegramFeedOfferUrls(anytourTelegramFeedRead());$routes=anytourTelegramFeedDestinationPosts($feed);
-              $pdo=ConversationDb::connection(); requireRead($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'&&!$pdo->inTransaction(),'mysql_required');
-              $version=$pdo->getAttribute(PDO::ATTR_SERVER_VERSION);requireRead(is_string($version)&&$version!=='','mysql_version_unavailable');
-              $limit=stripos($version,'mariadb')!==false?'SET SESSION max_statement_time=0.6':'SET SESSION MAX_EXECUTION_TIME=600';
-              requireRead($pdo->exec($limit)!==false&&$pdo->exec('SET SESSION TRANSACTION READ ONLY')!==false,'readonly_snapshot_unavailable');
-              $registry=new ChannelPostRegistryService($pdo);
-              $sourceChannel=$registry->channel('anytour','telegram','anyru_bot','-1002262666616');
-              $targetChannel=$registry->channel('anytour','telegram','anyru_bot','-1001845835645');
-              requireRead((int)($sourceChannel['id']??0)===10&&(int)($targetChannel['id']??0)===6,'channel_identity_changed');
-              $pin=['observed'=>false,'message_id'=>null];$bot=null;
-              $readTransport=static function(string $platform,string $method,string $path,array $query,?array $body)use(&$pin,&$bot):array{
-                  requireRead($platform==='telegram'&&$method==='POST'&&$query===[]&&in_array($path,['getMe','getChatMember','getChat'],true)
-                      &&($path==='getMe'||(string)($body['chat_id']??'')==='-1001845835645'),'provider_read_scope_changed');
-                  $r=ChannelPostApiTransport::buttonRequest($platform,$method,$path,$query,$body);
-                  if($path==='getChat')$pin=legacyTargetPinRead($r);
-                  if($path==='getMe'&&($r['data']['ok']??false)&&($r['data']['result']['is_bot']??false)
-                      &&($r['data']['result']['username']??'')==='anyru_bot')$bot=(string)$r['data']['result']['id'];
-                  return $r;
-              };
-              $rights=(new ChannelPostButtonTransport($readTransport))->verifyChannel($targetChannel);
-              requireRead(($rights['receipt']['write_attempts']??null)===0,'read_only_transport_contract_changed');
-              $out['channel_rights']=$rights; $out['pin']=$pin;$out['bot_id']=$bot;
-              requireRead($pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')!==false&&$pdo->beginTransaction(),'readonly_snapshot_unavailable');
-              foreach($pairs as [$hotel,$source,$target,$date,$captionHash]){
-                  $row=['hotel_id'=>$hotel,'source_mid'=>$source,'target_mid'=>$target,'write_admission'=>false];
-                  $targetPublic=null;
-                  try{
-                      $a=$public[$hotel]['anytour']['archive'];$b=$public[$hotel]['anytour']['embed'];$t=corroborateTargetKeyboard($b,$a);
-                      $row['target_public']=['date'=>$t['published_unixtime'],'caption_sha256'=>$t['caption_sha256'],'caption'=>$t['caption'],
-                          'two_preimages_match'=>$t['published_unixtime']===$date&&$t['caption_sha256']===$captionHash,
-                          'text_only_both'=>true,'keyboard_empty_both'=>$a['buttons']===[]&&$b['buttons']===[],
-                          'caption_link_counts'=>[count($a['caption_links']),count($b['caption_links'])],'newer_public_post_observed'=>($out['latest_public_mid']??0)>(int)$target,
-                          'checked_not_pinned'=>$pin['observed']&&$pin['message_id']!==$target];
-                      foreach([$a,$b] as $v){foreach(['photo_count','video_count','roundvideo_count','other_media_count'] as $field)
-                          if(($v[$field]??null)!==0)$row['target_public']['text_only_both']=false;
-                          if(($v['photo_marker_sha256']??null)!==null)$row['target_public']['text_only_both']=false;}
-                      $targetPublic=$t;
-                  }catch(Throwable $err){$row['public_hold']=reasonRead($err);}
-                  try{
-                      $s=publicationRead($pdo,$registry,10,$source);requireRead(is_array($s),'source_unavailable');
-                      $row['source_native']=array_intersect_key($s,array_flip(['publication_id','version_id','content_hash','state','hotel_id','post_url','caption_sha256','attachments','current_token_resolves','native_claim_held_or_unknown']));
-                      $a=$public[$hotel]['any_toour']['archive'];$b=$public[$hotel]['any_toour']['embed'];$p=corroborateTargetKeyboard($b,$a);
-                      $row['source_public']=['caption_sha256'=>$p['caption_sha256'],'photo_marker_sha256'=>$p['photo_marker_sha256'],'matches_native'=>$s['caption_sha256']===$p['caption_sha256']
-                          &&$p['single_photo']&&$a['single_photo']&&$a['photo_marker_sha256']===$b['photo_marker_sha256']&&count($p['buttons'])===1&&$p['buttons'][0]['hotel_url']===$s['button_url']];
-                  }catch(Throwable $err){$row['source_hold']=reasonRead($err);}
-                  foreach(['target_native'=>$target] as $k=>$mid){
-                      try{$row[$k]=legacyTargetOccupancyRead($pdo,$registry,$hotel,['target'=>$mid],$feed,$routes,$bot);}
-                      catch(Throwable $err){$row[$k.'_hold']=reasonRead($err);}
-                  }
-                  if($targetPublic!==null){$op=telegramMediaOperationRead($target);$row['target_owner_policy']=telegramTargetEditabilityRead($target,null,$op['journal'],$targetPublic,$bot,$rights['state']==='ready',$op['directory_exists']);}
-                  $out['rows'][]=$row;
-              }
-              $pdo->rollBack();runtimeRead();$out['ok']=true;
-          }catch(Throwable $error){$out['failure_reason']=reasonRead($error);}
-          finally{if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();}
-          echo jsonRead($out),PHP_EOL; exit($out['ok']?0:2);
+              catch(Throwable $e){return ['ok'=>false,'reason'=>reasonRead($e),'http'=>$raw['http']??null,
+                'retry_after'=>$legacyTargetOnly?legacyRetryAfterRead($raw['retry_after']??null):($raw['retry_after']??null)]
+                  +($legacyProof!==null?['partial_views'=>legacyTargetPartialViewsRead($views)]:[]);}
+             }
+             try{
+              if($legacyProof!==null)return legacyTargetPublicEvidenceRead($views['embed'],$views['archive'],$pair);
+              $v=corroborateTargetKeyboard($views['embed'],$views['archive']);
+              requireRead($views['embed']['photo_marker_sha256']===$views['archive']['photo_marker_sha256'],'public_photo_changed');
+              $v['ok']=true;return $v;
+             }catch(Throwable $e){return ['ok'=>false,'reason'=>reasonRead($e)]
+               +($legacyProof!==null?['partial_views'=>legacyTargetPartialViewsRead($views)]:[]);}
+            });$public[$hotel]=['source'=>$sp,'target'=>$tp];
+            if($legacyTargetOnly)$out['legacy_public_observations'][]=['hotel_id'=>$hotel,'target_message_id'=>$pair['target'],
+              'target'=>$tp,'source'=>array_intersect_key($sp,array_flip(['ok','reason','http','retry_after','caption_sha256','photo_marker_sha256']))];
+           }
+           ob_start();try{require APP.'/config.php';require_once APP.'/services/ProjectConfig.php';
+           require_once APP.'/services/ChannelPostRegistryService.php';require_once APP.'/services/ChannelPostButtonTransport.php';require_once APP.'/services/ChannelPostRuntime.php';}finally{ob_end_clean();}
+           requireRead(ProjectConfig::projectId()==='anytour','project_changed');
+           require_once APP.'/hotel-posts-telegram-main19.php';$xml=anytourTelegramFeedRead();$feed=anytourTelegramFeedOfferUrls($xml);$routes=anytourTelegramFeedDestinationPosts($feed);
+           $out['current_feed_sha256']=hash('sha256',$xml);$out['feed_count']=count($feed);
+           $pdo=ConversationDb::connection();$pdo->exec('SET SESSION TRANSACTION READ ONLY');$registry=new ChannelPostRegistryService($pdo);
+           $target=$registry->channel('anytour','telegram','anyru_bot','-1001845835645');
+           $source=$registry->channel('anytour','telegram','anyru_bot','-1002262666616');
+           requireRead(is_array($target)&&(int)$target['id']===6&&$target['source_key']==='tg_anytour_msk'&&is_array($source)&&(int)$source['id']===10,'channel_identity_changed');
+           $out['target_channel']=['registry_id'=>6,'chat_id'=>'-1001845835645','url'=>'https://t.me/anytour','config_version'=>(int)$target['config_version'],'button_text'=>$target['button_text'],'bot_url'=>$target['bot_url']];
+           $currentPin=null;$legacyPinObserved=false;$username=false;$observedBotId=null;$stage='native_read_rights';
+           $readTransport=static function(string $platform,string $method,string $path,array $query,?array $body)
+               use(&$currentPin,&$legacyPinObserved,&$username,&$observedBotId,&$out,$legacyTargetOnly):array{
+            requireRead($platform==='telegram'&&$method==='POST'&&$query===[]&&in_array($path,['getMe','getChatMember','getChat'],true)&&($path==='getMe'||(string)($body['chat_id']??'')==='-1001845835645'),'provider_read_scope_changed');
+            $r=ChannelPostApiTransport::buttonRequest($platform,$method,$path,$query,$body);
+            if($path==='getMe'&&($r['http']??null)===200&&($r['data']['ok']??null)===true){
+             $bot=$r['data']['result']??[];$id=$bot['id']??null;
+             if(($bot['is_bot']??null)===true&&strtolower((string)($bot['username']??''))==='anyru_bot'&&(is_string($id)||is_int($id))&&preg_match('/\A[1-9][0-9]{0,19}\z/D',(string)$id)===1)
+              $observedBotId=(string)$id;
+            }
+            if(($r['http']??0)===429){
+             $retry=$r['data']['parameters']['retry_after']??null;
+             $out['native_retry_after_seconds']=$legacyTargetOnly?legacyRetryAfterSecondsRead($retry):$retry;
+             throw new RuntimeException('provider_retry_after_hold');
+            }
+            if($path==='getChat'){
+             if($legacyTargetOnly){$pin=legacyTargetPinRead($r);$legacyPinObserved=$pin['observed'];$currentPin=$pin['message_id'];$username=$legacyPinObserved;}
+             else{$chat=$r['data']['result']??[];$username=strtolower((string)($chat['username']??''))==='anytour';$currentPin=isset($chat['pinned_message']['message_id'])?(string)$chat['pinned_message']['message_id']:null;}
+            }
+            return $r;
+           };
+           $out['native_channel_rights']=(new ChannelPostButtonTransport($readTransport))->verifyChannel($target);
+           if(!$legacyTargetOnly)requireRead(!array_key_exists('native_retry_after_seconds',$out),'provider_retry_after_hold');
+           requireRead(($out['native_channel_rights']['receipt']['write_attempts']??null)===0,'read_only_transport_contract_changed');
+           $canReadSourceChannel=!$legacyTargetOnly||!array_key_exists('native_retry_after_seconds',$out);
+           $r=$canReadSourceChannel?ChannelPostApiTransport::buttonRequest('telegram','POST','getChat',[],['chat_id'=>'-1002262666616']):[];
+           if(($r['http']??0)===429){
+            $retry=$r['data']['parameters']['retry_after']??null;
+            $out['native_retry_after_seconds']=$legacyTargetOnly?legacyRetryAfterSecondsRead($retry):$retry;
+            if(!$legacyTargetOnly)throw new RuntimeException('provider_retry_after_hold');
+           }
+           $chat=$r['data']['result']??[];
+           $sourceBinding=($r['http']??0)===200&&empty($r['transport_error'])&&($r['data']['ok']??null)===true&&($chat['type']??null)==='channel'&&(string)($chat['id']??'')==='-1002262666616'&&strtolower((string)($chat['username']??''))==='any_toour';
+           $out['native_public_channel_binding']=['anytour'=>$username,'any_toour'=>$sourceBinding];
+           $out['source_channel_binding_diagnostics']=[
+               'http_status'=>(int)($r['http']??0), 'transport_ok'=>empty($r['transport_error']),
+               'provider_ok'=>($r['data']['ok']??null)===true,
+               'channel_type_matches'=>($chat['type']??null)==='channel',
+               'channel_id_matches'=>(string)($chat['id']??'')==='-1002262666616',
+               'channel_username_matches'=>strtolower((string)($chat['username']??''))==='any_toour',
+           ];
+           $out['native_read_request_count']=(int)($out['native_channel_rights']['receipt']['request_count']??0)+(int)$canReadSourceChannel;
+           $shared=false;
+           if(!$snapshot&&!$legacyTargetOnly){
+            $stage='legacy_shared_price_probe';$path=OPERATIONS.'/monitor-price-after-collection-v1.jsonl';
+            requireRead(!is_link($path)&&is_file($path),'price_editor_lease_unknown');$lock=fopen($path,'rb');requireRead(is_resource($lock),'price_read_lease_unavailable');
+            $shared=tryLegacyTelegramSharedPriceLease($lock,$path);$acquired=$shared?hrtime(true):null;
+            $out['preparation_during_price_hold']=!$shared;
+           }
+           $out['price_lease_wait_budget_ms']=0;$out['price_lease_wait_ms']=0;
+           $out['price_editor_shared_read_lease']=$shared;
+           runtimeRead();$out['mysql_before']=mysqlResourcesRead($pdo);
+           $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+           $pdo->beginTransaction();
+           if($snapshot)$out['registry_read_contract']=$observationOnly?'read_only_observation_v1':'read_only_snapshot_v1';
+           foreach($pairs as $hotel=>$pair){
+            $stage='pair_'.$hotel;$sourceIdentity=null;
+            if($legacyTargetOnly){
+             $sp=$public[$hotel]['source'];$tp=$public[$hotel]['target'];
+             $sourceEvidence=['native_observed'=>false,'native_matches_expected'=>false,'public_matches_native'=>false];
+             try {
+              $observedSource=publicationRead($pdo,$registry,10,$pair['source']);
+              $sourceEvidence['native_observed']=true;
+              $sourceEvidence['native_matches_expected']=is_array($observedSource)
+                &&$observedSource['publication_id']===$pair['source_publication']&&$observedSource['state']==='sent'
+                &&(string)$observedSource['hotel_id']===(string)$hotel&&($observedSource['native_claim_held_or_unknown']??true)===false;
+              $sourceEvidence['public_matches_native']=$sourceEvidence['native_matches_expected']&&($sp['ok']??false)===true
+                &&($sp['single_photo']??false)===true&&$sp['caption_sha256']===$observedSource['caption_sha256']
+                &&count($sp['buttons']??[])===1&&is_string($sp['buttons'][0]['hotel_url']??null)
+                &&$sp['buttons'][0]['hotel_url']===$observedSource['button_url']&&$observedSource['current_token_resolves']===true;
+             }catch(Throwable $e){$sourceEvidence['native_reason']=reasonRead($e);}
+             $occupancy=['observed'=>false,'external_campaign_attribution_observed'=>false,'per_message_editability_confirmed'=>false];
+             $rights=$out['native_channel_rights']['state']??null;
+             try {
+              $occupancy=legacyTargetOccupancyRead($pdo,$registry,$hotel,$pair,$feed,$routes,$rights==='ready'?$observedBotId:null);
+             }catch(Throwable $e){$occupancy['reason']=reasonRead($e);}
+             $pin=$legacyPinObserved?$currentPin===$pair['target']:null;
+             $missing=legacyTargetMissingEvidenceRead($sourceEvidence,$tp,$pin,$sourceBinding,$rights,$occupancy);
+             $some=$sourceEvidence['native_observed']||($tp['ok']??false)===true||$occupancy['observed']||is_bool($pin);
+             $out['rows'][]=['hotel_id'=>$hotel,'source_message_id'=>$pair['source'],'target_message_id'=>$pair['target'],
+              'target_public'=>$tp,'source_evidence'=>$sourceEvidence,'target_current_pin_matches'=>$pin,
+              'native_occupancy'=>$occupancy,'evidence_state'=>$missing===[]?'complete':($some?'partial':'unknown'),
+              'evidence_missing'=>$missing,
+              'preparation_ready'=>false,'preview_ready'=>false,'write_admission'=>false];
+             continue;
+            }
+            $identity=['hotel_id'=>$hotel,'source_message_id'=>$pair['source'],'target_message_id'=>$pair['target']];
+            $pair['prior_keyboard']=\AnyTour\ExistingPostBatch\transferRankedPriorKeyboard($identity);
+            $review=$pair['prior_keyboard']===null?null:\AnyTour\ExistingPostBatch\transferRankedKeyboardReview($identity);
+            $assessment=telegramPreparedPairNativeRead($hotel,$pair,$public[$hotel],$prior[$hotel],($out['native_channel_rights']['state']??null)==='ready',$feed,$routes,
+             static fn(int $h,array $p):array=>telegramPreparedPairTargetRead($pdo,$registry,$h,$p),
+             static function(int $h,array $p)use($pdo,$registry,&$sourceIdentity):array{
+              if($p['source_publication']===null){$found=publicationRead($pdo,$registry,10,$p['source']);requireRead(is_array($found)&&is_int($found['publication_id']??null),'source_native_publication_unavailable');$p['source_publication']=$found['publication_id'];}
+              $read=telegramPreparedPairSourceRead($pdo,$registry,$h,$p);
+              $source=$read['source'];
+              $catalogId=$source['snapshot']['metadata']['hotel_catalog_id']??null;
+              $sourceIdentity=['publication_id'=>$source['publication_id'],'version_id'=>$source['version_id'],
+               'state'=>$source['state'],'hotel_catalog_id'=>is_int($catalogId)||(is_string($catalogId)&&preg_match('/\\A[0-9]{1,12}\\z/D',$catalogId)===1)?$catalogId:null];
+              return $read;
+             },'telegramMediaOperationRead');
+            $blockers=[];$sn=null;$free=null;
+            if(($assessment['prepared_checks_pass']??false)!==true)$blockers[]=$assessment['hold_reason']??'prepared_checks_not_confirmed';
+            if(($assessment['candidate_preparation_allowed']??false)===true)$sn=publicationRead($pdo,$registry,10,$pair['source']);
+            $operation='anytour-issue1566-historical-tg-media-'.$pair['target'].'-v1';$q=$pdo->prepare('SELECT IS_FREE_LOCK(?)');$q->execute([$operation]);$free=$q->fetchColumn();$q->closeCursor();
+            if($free===false||$free===null||(int)$free!==1)$blockers[]='target_editor_busy_or_unknown';
+            if($currentPin===$pair['target'])$blockers[]='target_is_current_channel_pin';
+            if(!$username||!$sourceBinding)$blockers[]='native_public_channel_binding_not_confirmed';
+            $sp=$public[$hotel]['source'];$tp=$public[$hotel]['target'];
+            $sm=is_array($sn)&&($assessment['prepared_checks_pass']??false)===true&&$sn['current_token_resolves']===true&&!$sn['native_claim_held_or_unknown'];
+            if(!$sm)$blockers[]='source_not_confirmed';
+            if ((int)$pair['target'] >= $latest) $blockers[]='target_is_latest_channel_post';
+            if ($pair['prior_keyboard']!==null) {
+             $scope=$identity+['source_version_id'=>$sn['version_id']??null,'source_content_hash'=>$sn['content_hash']??null,
+              'target_published_unixtime'=>$tp['published_unixtime']??null,'target_caption_sha256'=>$tp['caption_sha256']??null,
+              'target_photo_marker_sha256'=>$tp['photo_marker_sha256']??null,'inline_keyboard'=>$pair['prior_keyboard'],
+              'button_text'=>$out['target_channel']['button_text'],'bot_url'=>$out['target_channel']['bot_url'],
+              'editor_bot_id'=>$observedBotId];
+             if (!is_array($review) || array_diff_key($scope,$review)!==[]
+                 || array_filter(array_keys($scope),static fn(string $k):bool=>$review[$k]!==$scope[$k])!==[]) {
+              $blockers[]='target_method_and_attribution_review_unconfirmed';
+             }
+            }
+            $directory=OPERATIONS.'/'.$operation;
+            $admission=rankedPreparationAdmission($blockers,$snapshot,$shared,$out['baseline_current_for_writer'],$observationOnly);
+            $out['rows'][]=['hotel_id'=>$hotel,'source_message_id'=>$pair['source'],'target_message_id'=>$pair['target'],
+             'prior_keyboard_review'=>$review,'observed_editor_bot_id'=>$observedBotId,'source_identity_readback'=>$sourceIdentity,'source_native'=>$sn,'target_native'=>$assessment['target_native']??null,'source_public'=>$sp,'target_public'=>$tp,
+             'source_matches'=>$sm,'historical_target_matches'=>($assessment['checks']['target_preimage']??false)===true,
+             'target_media_lock_free'=>$free!==false&&$free!==null&&(int)$free===1,'target_current_pin_matches'=>$currentPin===$pair['target'],
+             'prior_media_operation_directory_exists'=>file_exists($directory)||is_link($directory),
+             'existing_large_channel_hotel_registry_matches'=>array_merge($assessment['target_native_ids']??['unobserved'],$assessment['hotel_duplicate_publication_ids']??['unobserved']),
+             'prepared_assessment'=>$assessment,'preparation_ready'=>$admission['preparation_ready'],'preview_blockers'=>$admission['preview_blockers'],'preview_ready'=>$admission['preview_ready']];
+           }
+           $pdo->rollBack();$out['mysql_after']=mysqlResourcesRead($pdo);
+           }
+           runtimeRead();
+           if($triadSourceIdentityOnly){
+            $out['triad_source_evidence_complete']=count($out['source_identities'])===3
+              &&array_filter($out['source_identities'],static fn(array $row):bool=>!$row['source_identity_confirmed'])===[];
+            $out['ok']=$out['triad_source_evidence_complete'];
+            if(!$out['ok']){$out['failure_stage']='three_source_native_identity';$out['failure_reason']='triad_source_evidence_incomplete';}
+           }elseif($legacyTargetOnly){
+            $out['legacy_evidence_complete']=count($out['rows'])===count($pairs)
+              &&array_filter($out['rows'],static fn(array $row):bool=>$row['evidence_state']!=='complete')===[];
+            $out['ok']=$out['legacy_evidence_complete'];
+            if(!$out['ok']){$out['failure_stage']='legacy_observation';$out['failure_reason']='legacy_evidence_incomplete';}
+           }else $out['ok']=true;
+          }catch(Throwable $e){$out['failure_stage']=$stage;$out['failure_reason']=reasonRead($e);}
+          finally{if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();if(is_resource($lock)){if($acquired!==null)$out['price_lease_held_ms']=(int)((hrtime(true)-$acquired)/1000000);if($acquired!==null)flock($lock,LOCK_UN);fclose($lock);}}
+          $out['public_retry_after_holds']=$legacyTargetOnly?array_map('legacyRetryAfterRead',$rates):$rates;
+          $out['resources_after']=resourcesRead();$out['read_at_utc']=gmdate(DATE_ATOM);$out['read_elapsed_ms']=(int)((hrtime(true)-$start)/1000000);
+          if($out['ok'])$out['checkpoint_sha256']=hash('sha256',jsonRead($out));echo jsonRead($out),PHP_EOL;exit($out['ok']?0:2);
           '''
-          pathlib.Path('pub/read-only.php').write_text(source+entry)
+          assert entry.count('__RANKED_BASELINE_CURRENT__') == 1
+          entry=entry.replace('__RANKED_BASELINE_CURRENT__', 'true' if baseline == '1' else 'false')
+          assert entry.count('__RANKED_READ_ONLY_SNAPSHOT__') == 1
+          entry=entry.replace('__RANKED_READ_ONLY_SNAPSHOT__', 'true' if snapshot == '1' else 'false')
+          assert entry.count('__RANKED_OBSERVATION_ONLY__') == 1
+          entry=entry.replace('__RANKED_OBSERVATION_ONLY__', 'true' if observation == '1' else 'false')
+          digest = os.environ['RANKED_READER_PACKET_SHA']
+          assert re.fullmatch(r'[a-f0-9]{64}', digest) and entry.count('__RANKED_READER_PACKET_SHA__') == 1
+          entry=entry.replace('__RANKED_READER_PACKET_SHA__',digest)
+          encoded = base64.b64encode(pathlib.Path('pub/validated-pairs.json').read_bytes()).decode('ascii')
+          assert len(encoded) <= 8192 and entry.count('__VALIDATED_RANKED_PAIRS__') == 1
+          entry=entry.replace('__VALIDATED_RANKED_PAIRS__',encoded)
+          pathlib.Path('pub/read-only.php').write_text(program+entry)
+          PY
+          python3 - <<'PY'
+          import pathlib
+          s=pathlib.Path('pub/read-only.php').read_text()
+          start=s.index('function rankedPreparationAdmission(')
+          end=s.index("$snapshot=",start)
+          function=s[start:end]
+          cases=r"""
+          $a=rankedPreparationAdmission([],false,true,true);
+          if($a!==['preparation_ready'=>true,'preview_ready'=>true,'preview_blockers'=>[]])exit(2);
+          $a=rankedPreparationAdmission([],false,false,true);
+          if($a!==['preparation_ready'=>true,'preview_ready'=>false,'preview_blockers'=>['price_shared_lease_not_acquired']])exit(3);
+          $a=rankedPreparationAdmission(['occupied'],false,true,true);
+          if($a!==['preparation_ready'=>false,'preview_ready'=>false,'preview_blockers'=>['occupied']])exit(4);
+          $a=rankedPreparationAdmission(['protected_review'],false,false,true);
+          if($a!==['preparation_ready'=>false,'preview_ready'=>false,'preview_blockers'=>['protected_review','price_shared_lease_not_acquired']])exit(5);
+          $a=rankedPreparationAdmission([],false,true,false);
+          if($a!==['preparation_ready'=>true,'preview_ready'=>false,'preview_blockers'=>['accepted_application_not_current_for_writer']])exit(6);
+          $a=rankedPreparationAdmission([],true,false,false);
+          if($a!==['preparation_ready'=>true,'preview_ready'=>true,'preview_blockers'=>[]])exit(7);
+          $a=rankedPreparationAdmission(['source_not_confirmed'],true,false,false);
+          if($a!==['preparation_ready'=>false,'preview_ready'=>false,'preview_blockers'=>['source_not_confirmed']])exit(8);
+          $a=rankedPreparationAdmission([],true,false,false,true);
+          if($a!==['preparation_ready'=>true,'preview_ready'=>false,'preview_blockers'=>['accepted_application_not_current_for_writer']])exit(9);
+          echo "EIGHT_PREPARATION_ADMISSION_CASES_PASS\\n";
+          """
+          pathlib.Path('pub/price-preparation-test.php').write_text('<?php\n'+function+cases)
           PY
           php -l pub/read-only.php
+          php pub/price-preparation-test.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -318,25 +652,70 @@ jobs:
           python3 - <<'PY'
           import json
           d=json.load(open('pub/registry.json'))
-          assert d['read_only'] is True and d['operation']=='telegram_rixos_empty_text_target_observation_v1'
-          if d['ok']:
-              assert {x['hotel_id'] for x in d['rows']}=={1494} and len(d['rows'])==1
-              assert d['write_admission'] is False and d['production_writes']==d['provider_writes']==0
-              assert all(x['write_admission'] is False for x in d['rows'])
-          import pathlib
-          for view,fragment in d.pop('target_html',{}).items():
-              assert view in ('embed','archive') and isinstance(fragment,str) and len(fragment.encode())<=32768
-              pathlib.Path('pub/target-647-'+view+'.html').write_text(fragment)
-          print(json.dumps(d))
+          assert d['operation']=='hotel_archive_telegram_ranked_registry' and d['issue']==1566
+          assert d['production_writes']==d['provider_writes']==d['bot_starts']==0 and d['write_admission'] is False
+          packet = json.load(open('pub/validated-pairs.json'))
+          identity_only = packet.get('61591', {}).get('source_identity_only') is True
+          legacy_target_only = bool(packet) and all('legacy_target_observation' in row for row in packet.values())
+          triad_source_identity_only = len(packet)==3 and all(row.get('triad_source_identity_only') is True for row in packet.values())
+          assert d.get('source_identity_only', False) is identity_only
+          assert d.get('legacy_target_observation_only', False) is legacy_target_only
+          assert d.get('triad_source_identity_only', False) is triad_source_identity_only
+          if identity_only:
+              assert d['rows'] == [] and d['observation_only'] is True
+              assert d['baseline_current_for_writer'] is False and 'native_read_request_count' not in d
+              if d['ok']:
+                  row = d['source_identity']
+                  assert set(row) == {'hotel_id', 'source_message_id', 'publication_id', 'version_id', 'state',
+                                      'native_hotel_catalog_id', 'native_claim_held_or_unknown'}
+                  assert row['hotel_id'] == 61591 and row['source_message_id'] == '390'
+                  assert all(type(row[k]) is int and row[k] > 0 for k in ('publication_id', 'version_id'))
+              print(json.dumps({'ok':d['ok'],'failure_stage':d.get('failure_stage'),'reason':d.get('failure_reason'),
+                                'source_identity':d.get('source_identity')}))
+          elif triad_source_identity_only:
+              assert d['rows']==[] and d['observation_only'] is True and d['baseline_current_for_writer'] is False
+              assert 'native_read_request_count' not in d and not d.get('price_editor_shared_read_lease', False)
+              assert d['public_retry_after_holds']==[] and d['ok'] is d['triad_source_evidence_complete']
+              rows=d.get('source_identities',[])
+              if rows:
+                  assert [str(row['hotel_id']) for row in rows]==list(packet) and d['identity_sql_statement_limit_ms']==600
+              for row in rows:
+                  pair=packet[str(row['hotel_id'])]
+                  assert row['source_message_id']==pair['source'] and row['target_message_id']==pair['target']
+                  assert row['prior_source_version_id']==pair['prior_source_version_id']
+                  if row['source_identity_confirmed']:
+                      assert row['native_hotel_catalog_id']==row['hotel_id'] and row['state']=='sent'
+                      assert row['native_claim_held_or_unknown'] is False and row['canonical_source_url_matches'] is True
+                      assert all(type(row[k]) is int and row[k]>0 for k in ('publication_id','version_id'))
+              assert not d['ok'] or (len(rows)==3 and all(row['source_identity_confirmed'] for row in rows))
+              print(json.dumps({'ok':d['ok'],'failure_stage':d.get('failure_stage'),'reason':d.get('failure_reason'),'source_identities':rows}))
+          elif legacy_target_only:
+              assert d['observation_only'] is True and d['baseline_current_for_writer'] is False
+              assert not d.get('price_editor_shared_read_lease', False)
+              assert d['ok'] is d['legacy_evidence_complete']
+              if d['ok']:
+                  assert {str(row['hotel_id']) for row in d['rows']} == set(packet) and len(d['rows']) == len(packet)
+                  assert d['native_channel_rights']['receipt']['write_attempts'] == 0
+              for row in d['rows']:
+                  assert row['source_message_id'] == packet[str(row['hotel_id'])]['source']
+                  assert row['target_message_id'] == packet[str(row['hotel_id'])]['target']
+                  assert row['preparation_ready'] is row['preview_ready'] is row['write_admission'] is False
+                  assert row['native_occupancy']['external_campaign_attribution_observed'] is False
+                  assert row['native_occupancy']['per_message_editability_confirmed'] is False
+                  assert row['evidence_state'] in ('complete', 'partial', 'unknown')
+                  assert (row['evidence_state']=='complete') is (row['evidence_missing']==[])
+              print(json.dumps({'ok':d['ok'],'failure_stage':d.get('failure_stage'),'reason':d.get('failure_reason'),
+                                'observed_mids':[r['target_message_id'] for r in d['rows']]}))
+          else:
+              print(json.dumps({'ok':d['ok'],'failure_stage':d.get('failure_stage'),'reason':d.get('failure_reason'),'rows':[{'hotel_id':r['hotel_id'],'ready':r['preview_ready'],'blockers':r['preview_blockers'],'checks':r['prepared_assessment']['checks'],'target_registry_or_duplicate':r['existing_large_channel_hotel_registry_matches']} for r in d['rows']]}))
           PY
           test "$status" -eq 0
       - name: Preserve the original bounded pair observation
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-rixos-text-preflight
+          name: issue-1566-telegram-ranked-preflight
           path: |
             pub/registry.json
-            pub/target-647-*.html
           retention-days: 7
           if-no-files-found: warn
