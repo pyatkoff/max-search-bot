@@ -148,7 +148,9 @@ def contract_delta(before, after):
     return changed
 
 
-def prepare(root, baseline, candidate, fixture):
+def prepare(root, baseline, candidate, fixture, publisher):
+    require(isinstance(publisher, str) and SHA1.fullmatch(publisher),
+            "exact PRICE publisher commit required")
     commit(root, baseline)
     commit(root, candidate)
     status(root, candidate)
@@ -187,6 +189,7 @@ def prepare(root, baseline, candidate, fixture):
         "files": files,
         "fixture_sha256": fixture_digest,
         "migration_delta": migration_delta(root, baseline, candidate),
+        "publisher_commit": publisher,
     }
 
 
@@ -202,14 +205,16 @@ def openssl(action, key, payload, signature=None):
         return run(args, timeout=10)
 
 
-def payload_from(raw, expected_fixture):
+def payload_from(raw, expected_fixture, expected_publisher):
     data = json.loads(raw)
     require(isinstance(data, dict) and canonical(data) == raw and set(data) == {
         "app_commit", "baseline_commit", "changed_contract_files", "contract", "files",
-        "fixture_sha256", "migration_delta",
+        "fixture_sha256", "migration_delta", "publisher_commit",
     }, "invalid PRICE evidence payload")
     require(data["contract"] == CONTRACT and data["fixture_sha256"] == expected_fixture
             and SHA256.fullmatch(expected_fixture), "PRICE contract or fixture mismatch")
+    require(data["publisher_commit"] == expected_publisher
+            and SHA1.fullmatch(expected_publisher), "PRICE publisher commit mismatch")
     files = data["files"]
     require(isinstance(files, dict) and set(files) == set(FILES)
             and all(isinstance(val, str) and SHA256.fullmatch(val) for val in files.values()),
@@ -217,8 +222,8 @@ def payload_from(raw, expected_fixture):
     return data
 
 
-def seal(raw, private_key, expected_fixture):
-    payload_from(raw, expected_fixture)
+def seal(raw, private_key, expected_fixture, expected_publisher):
+    payload_from(raw, expected_fixture, expected_publisher)
     signature = openssl("-sign", private_key, raw)
     return canonical({
         "payload": base64.b64encode(raw).decode("ascii"),
@@ -226,7 +231,8 @@ def seal(raw, private_key, expected_fixture):
     })
 
 
-def verify(root, candidate, raw, public_key, expected_fixture, installed=False, against=None):
+def verify(root, candidate, raw, public_key, expected_fixture, expected_publisher,
+           installed=False, against=None):
     require(len(raw) <= LIMIT, "PRICE evidence too large")
     envelope = json.loads(raw)
     require(isinstance(envelope, dict) and canonical(envelope) == raw
@@ -235,7 +241,7 @@ def verify(root, candidate, raw, public_key, expected_fixture, installed=False, 
     signature = base64.b64decode(envelope["signature"], validate=True)
     require(len(signature) == 64, "invalid PRICE evidence signature")
     openssl("-verify", public_key, payload, signature)
-    record = payload_from(payload, expected_fixture)
+    record = payload_from(payload, expected_fixture, expected_publisher)
     require(record["app_commit"] == commit(root, candidate), "PRICE evidence commit mismatch")
     baseline = commit(root, record["baseline_commit"])
     if against is not None:
@@ -262,29 +268,33 @@ def main():
     probe.add_argument("baseline")
     probe.add_argument("candidate")
     probe.add_argument("fixture", type=Path)
+    probe.add_argument("publisher_commit")
     sign = commands.add_parser("seal")
     check = commands.add_parser("verify")
     for command in (sign, check):
         command.add_argument("evidence", type=Path)
         command.add_argument("key", type=Path)
         command.add_argument("expected_fixture_sha256")
+        command.add_argument("publisher_commit")
     check.add_argument("root", type=Path)
     check.add_argument("candidate")
     check.add_argument("--installed", action="store_true")
     check.add_argument("--against", help="current installed checkout expected before reset")
     args = parser.parse_args()
     if args.command == "prepare":
-        output = canonical(prepare(args.root.resolve(strict=True), args.baseline, args.candidate, args.fixture))
+        output = canonical(prepare(args.root.resolve(strict=True), args.baseline, args.candidate,
+                                   args.fixture, args.publisher_commit))
     else:
         with args.evidence.open("rb") as stream:
             raw = stream.read(LIMIT + 1)
         require(len(raw) <= LIMIT, "PRICE evidence too large")
         if args.command == "seal":
-            output = seal(raw, args.key.resolve(strict=True), args.expected_fixture_sha256)
+            output = seal(raw, args.key.resolve(strict=True), args.expected_fixture_sha256,
+                          args.publisher_commit)
         else:
             result = verify(args.root.resolve(strict=True), args.candidate, raw,
                             args.key.resolve(strict=True), args.expected_fixture_sha256,
-                            args.installed, args.against)
+                            args.publisher_commit, args.installed, args.against)
             output = canonical({"status": "compatible", "app_commit": result["app_commit"], "evidence_sha256": sha256(raw)})
     # Without a trailing newline the file is already canonical for the next stage.
     sys.stdout.buffer.write(output)

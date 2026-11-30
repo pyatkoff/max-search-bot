@@ -13,6 +13,8 @@ import price_publisher_compatibility as compat
 
 
 class PublisherCompatibilityTest(unittest.TestCase):
+    publisher = "a" * 40
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -65,13 +67,13 @@ class PublisherCompatibilityTest(unittest.TestCase):
 
         with patch.object(compat.shutil, "which", return_value="/fixture/php"), \
              patch.object(compat.subprocess, "run", side_effect=execute):
-            return compat.prepare(self.root, baseline or self.base, candidate, self.fixture)
+            return compat.prepare(self.root, baseline or self.base, candidate, self.fixture, self.publisher)
 
     def sign(self, record):
-        return compat.seal(compat.canonical(record), self.private, self.fixture_sha)
+        return compat.seal(compat.canonical(record), self.private, self.fixture_sha, self.publisher)
 
     def verify(self, candidate, signed, **options):
-        return compat.verify(self.root, candidate, signed, self.public, self.fixture_sha, **options)
+        return compat.verify(self.root, candidate, signed, self.public, self.fixture_sha, self.publisher, **options)
 
     def test_consumer_package_stays_pinned_across_independent_components(self):
         baseline = self.prepare(self.base)
@@ -110,13 +112,19 @@ class PublisherCompatibilityTest(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.verify(self.base, compat.canonical(envelope))
         with self.assertRaisesRegex(ValueError, "fixture mismatch"):
-            compat.verify(self.root, self.base, signed, self.public, "f" * 64)
+            compat.verify(self.root, self.base, signed, self.public, "f" * 64, self.publisher)
         other = self.temp / "other.pem"
         other_public = self.temp / "other-pub.pem"
         compat.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(other)])
         compat.run(["openssl", "pkey", "-in", str(other), "-pubout", "-out", str(other_public)])
         with self.assertRaises(subprocess.CalledProcessError):
-            compat.verify(self.root, self.base, signed, other_public, self.fixture_sha)
+            compat.verify(self.root, self.base, signed, other_public, self.fixture_sha, self.publisher)
+
+    def test_signed_evidence_for_another_price_publisher_is_refused(self):
+        record = self.prepare(self.base)
+        signed = self.sign(record)
+        with self.assertRaisesRegex(ValueError, "PRICE publisher commit mismatch"):
+            compat.verify(self.root, self.base, signed, self.public, self.fixture_sha, "f" * 40)
 
     def test_rollback_needs_fresh_proof_for_the_actual_predecessor(self):
         old = self.sign(self.prepare(self.base))
