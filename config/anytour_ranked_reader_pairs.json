@@ -1,1 +1,15 @@
-{"schema":1,"pairs":[{"hotel_id":1494,"source_mid":"361","source_publication_id":819,"target_mid":"647","target_published_unixtime":1716984319,"target_caption_sha256":"2d431a35a8dcaaa267fce9237ebd71276b7a52d0349cc9902b2d45671752d1c8","target_photo_marker_sha256":"fc54a6a21bf538a3e9512b10c3545cc9346bfb27ed3475f414d81763cf368cca","target_preimage_kind":"plain_text"}]}
+{
+  "schema": 1,
+  "pairs": [
+    {
+      "hotel_id": 1494,
+      "source_mid": "361",
+      "source_publication_id": 819,
+      "target_mid": "647",
+      "target_published_unixtime": 1716984319,
+      "target_caption_sha256": "2d431a35a8dcaaa267fce9237ebd71276b7a52d0349cc9902b2d45671752d1c8",
+      "target_photo_marker_sha256": "fc54a6a21bf538a3e9512b10c3545cc9346bfb27ed3475f414d81763cf368cca",
+      "target_preimage_kind": "plain_text"
+    }
+  ]
+}
