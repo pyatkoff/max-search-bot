@@ -1,0 +1,115 @@
+name: Verify partial Telegram editor deployment 1818
+on:
+  push:
+    branches: [audit/pr1818-partial-install-preflight-20261201]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  preflight:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify exact source, original job history and active publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import urllib.request
+
+          source = '33ea8a0e2cb5df0313c5580753106250df57637b'
+          prior = '2f850f71df97a668baaabbb988c7fe9d821a892b'
+          original_head = 'f07c82ec0608a65f11e91861c7dd27a3409e2291'
+          audit_id = os.environ['GITHUB_SHA']
+          root = 'https://api.github.com/repos/pyatkoff/max-search-bot/'
+          headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'X-GitHub-Api-Version': '2022-11-28'}
+          def api(path):
+              with urllib.request.urlopen(urllib.request.Request(root+path, headers=headers), timeout=15) as response:
+                  return json.load(response)
+          def job_rows(run_id):
+              data = api(f'actions/runs/{run_id}/attempts/1/jobs?per_page=100')
+              rows = {row['name']: row for row in data['jobs']}
+              assert len(rows) == len(data['jobs']) == data['total_count']
+              return rows
+
+          assert api('git/ref/heads/main')['object']['sha'] == source
+          parents = lambda sha: [p['sha'] for p in api('git/commits/'+sha)['parents']]
+          assert parents(audit_id) == [source] and parents(source) == [prior, original_head]
+          relation = api(f'compare/{source}...{audit_id}?per_page=1')
+          changed = [(f['filename'], f['status']) for f in relation['files']]
+          assert (relation['status'], relation['ahead_by'], relation['behind_by']) == ('ahead', 1, 0)
+          assert changed == [('.github/workflows/pr1818-partial-install-preflight.yml', 'added')]
+          pr = api('pulls/1818')
+          assert pr['merged'] and pr['merge_commit_sha'] == source and pr['head']['sha'] == original_head
+          publisher = api('issues/comments/6818332618')
+          assert (publisher['user']['id'], publisher['body'], publisher['updated_at']) == (
+              226193297, 'PR1818: выпуск занят', '2026-11-30T10:11:37Z')
+          assert publisher['issue_url'].endswith('/issues/1122')
+
+          baseline = api('contents/deploy_status.json?ref=diagnostics')
+          assert baseline['sha'] == 'e2349fb56e4deb33bb6d5b37cc59978f6cb794de'
+          raw = base64.b64decode(baseline['content'])
+          assert hashlib.sha256(raw).hexdigest() == 'c735129d7de51f01ae67306726ab44729c2a269a5ff725597c196c4cff63db08'
+          previous = json.loads(raw)['repository_release']
+          assert previous['kind'] == 'installed' and previous['repository_sha'] == previous['application_sha'] == prior
+          assert previous['release']['run_id'] == '46393723960' and previous['closure']['run_id'] == '46395080177'
+          terminal = job_rows(46395080177)['release-slot']
+          assert terminal['head_sha'] == prior and terminal['conclusion'] == 'success'
+          assert any(s['name'] == previous['closure']['terminal_step'] and s['conclusion'] == 'success' for s in terminal['steps'])
+
+          run = api('actions/runs/46397919013')
+          assert (run['event'], run['head_branch'], run['head_sha'], run['run_attempt'], run['workflow_id'],
+                  run['path'], run['status'], run['conclusion']) == (
+              'push', 'main', source, 1, 340734782, '.github/workflows/deploy.yml', 'completed', 'failure')
+          original = job_rows(46397919013)
+          assert {j: v['conclusion'] for j,v in original.items()} == {
+              'verify-syntax':'success', 'verify-inventory':'success', 'verify / application':'success',
+              'verify / diagnostics':'success', 'deploy':'failure', 'verify':'skipped'}
+          assert (original['deploy']['id'], original['verify']['id'], original['verify']['steps']) == (
+              141778904478, 141779361684, [])
+          steps = {s['name']:s['conclusion'] for s in original['deploy']['steps']}
+          assert steps['Build exact deployment bundle'] == steps['Sync canonical production checkout'] == 'success'
+          assert steps['Fail failed installation'] == 'failure'
+          assert all(steps[step] == 'skipped' for step in [
+              'Apply database migrations and fence the old hotel contour', 'Reconcile canonical MAX webhook ownership',
+              'Ensure Metrika offline uploader cron', 'Apply profile and retain exact diagnostic snapshot'])
+          artifacts = api('actions/runs/46397919013/artifacts?per_page=100')
+          assert artifacts['total_count'] == 0 and not artifacts['artifacts']
+
+          observed = {46398749210,46398749280,46398749292,46398749429,46398749197,46398749130,46398749153,46398749247}
+          runs = api('actions/runs?head_sha='+source+'&event=workflow_run&per_page=100')
+          assert len(runs['workflow_runs']) == runs['total_count']
+          children = [row for row in runs['workflow_runs'] if row['display_title']=='deploy-proof:v1:46397919013:1']
+          assert {row['id'] for row in children} == observed
+          activation = [row for row in runs['workflow_runs'] if row['display_title']=='monitor-proof:v1:46398749280:1']
+          assert [row['id'] for row in activation] == [46398774508]
+          for row in children + activation:
+              assert (row['head_sha'],row['run_attempt'],row['status'],row['conclusion']) == (source,1,'completed','skipped')
+              jobs = job_rows(row['id'])
+              assert jobs and all(job['conclusion']=='skipped' and not job['steps'] for job in jobs.values())
+          print('SOURCE='+source+' ORIGINAL=46397919013/1 INSTALLER=141778904478 FINAL_VERIFY=141779361684/skipped PUBLISHER=6818332618/held')
+          PY
+      - name: Check the original public containment header without reading content
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=0
+          timings="$(curl --head --silent --show-error --proto '=https' --max-redirs 0 --max-time 15 --output /dev/null --write-out '%{http_code} %{time_connect} %{time_appconnect} %{time_starttransfer}' 'https://app.anytoour.ru/structured_events.log')" || result=$?
+          read -r status connect tls first_byte <<< "$timings"
+          printf 'original_guard_current_http=%s\n' "$status"
+          printf 'curl_exit=%s connect_s=%s tls_s=%s first_byte_s=%s\n' "$result" "$connect" "$tls" "$first_byte"
+          test "$result" -eq 0
+          case "$status" in 403|404) ;; *) exit 1;; esac
+      - name: Acknowledge preflight scope
+        shell: bash
+        run: |
+          echo 'Public read-only preflight completed. Installation and final verification require their own evidence.'
