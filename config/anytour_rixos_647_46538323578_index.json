@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "native_preflight": {
+    "run_id": "46538323578",
+    "run_attempt": 1,
+    "artifact_id": 15433944617,
+    "artifact_zip_sha256": "2abb76acf1f65a3040f117be5cb99c64c7781ea64773bc48333bcdb69af4de50",
+    "registry_sha256": "f80821d14d4ad11cc6374ade1da1631634ce05020faa6a9865225b91381fffff",
+    "checkpoint_sha256": "d8c6d40406b984fca20b8477ab1a3a3032df3408b7619e749c8cfe1e6362969a",
+    "repository_sha": "0d9bdcd322654f8d990b36bfb981d41a6605c131",
+    "application_sha": "0d9bdcd322654f8d990b36bfb981d41a6605c131"
+  },
+  "native_source": {
+    "head_sha": "04debb8d736da3f5421ad7ee8f7c415b92f49fc4",
+    "job_id": 142270077207,
+    "step": "Read admitted Telegram pairs without provider writes",
+    "artifact_name": "issue-1566-telegram-ranked-preflight"
+  },
+  "native_zip_bytes": 7432,
+  "plans": [
+    {
+      "path": "config/anytour_rixos_647_46538323578_plan.json",
+      "sha256": "eba0b8cbe5a0469dfbac0cf5dde7ff1817ad4f5c9f790b2e6a8da6129826883e",
+      "bytes": 2290,
+      "git_blob": "a616b28e2a54cbc0b38aee7da4b6694a86d29b3d"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "operation": "anytour_hotel_transfer_rixos_647_46538323578",
+  "execution": "explicit_owner_apply_only",
+  "native_preflight": {
+    "run_id": "46538323578",
+    "run_attempt": 1,
+    "artifact_id": 15433944617,
+    "artifact_zip_sha256": "2abb76acf1f65a3040f117be5cb99c64c7781ea64773bc48333bcdb69af4de50",
+    "registry_sha256": "f80821d14d4ad11cc6374ade1da1631634ce05020faa6a9865225b91381fffff",
+    "checkpoint_sha256": "d8c6d40406b984fca20b8477ab1a3a3032df3408b7619e749c8cfe1e6362969a",
+    "repository_sha": "0d9bdcd322654f8d990b36bfb981d41a6605c131",
+    "application_sha": "0d9bdcd322654f8d990b36bfb981d41a6605c131"
+  },
+  "monitor_source_url": null,
+  "price_policy": "omit_previous_price_keep_hotel_calculation_button",
+  "rows": [
+    {
+      "hotel_id": 1494,
+      "source_message_id": "361",
+      "source_publication_id": 819,
+      "source_version_id": 18680,
+      "source_content_hash": "be0ee2b355b1d25419a90d6e0667cb2659a8d18b18362919388d27314deae1e1",
+      "source_caption_sha256": "bb293d200df4ac94bce80bbcc8f7f83a3af4330660178d4d1b27f801b9ff319a",
+      "source_file_id_sha256": "409387792d43b24055d660e537d745281c9ab7d5938b3c006d0d49bd3edc0687",
+      "source_file_unique_id_sha256": "4af0512826a313bea4b18d731c7a6b799248100bb065bbb82e1abe4fdcccd0a1",
+      "target_message_id": "647",
+      "target_published_unixtime": 1716984319,
+      "target_caption_sha256": "2d431a35a8dcaaa267fce9237ebd71276b7a52d0349cc9902b2d45671752d1c8",
+      "target_photo_marker_sha256": "fc54a6a21bf538a3e9512b10c3545cc9346bfb27ed3475f414d81763cf368cca",
+      "target_config_version": 2,
+      "next_caption": "Rixos Downtown Antalya. Городской отдых в Анталье с пляжными днями. У отеля есть зона на общественном галечном пляже, а вечером в лобби звучит живая музыка.",
+      "next_caption_sha256": "136cc677c4d94add6a19d19c38683e3e58b41d695601856fb63fe2be1095e439",
+      "button_text": "✈️ Рассчитать на мои даты",
+      "bot_url": "https://t.me/anyru_bot",
+      "price_template": "",
+      "price_record_id": null,
+      "source_photo_marker_sha256": "b612887fba43f47332a35d5b2db90e9228f206d3e29ae2635f6a16cbef6dd654"
+    }
+  ]
+}
