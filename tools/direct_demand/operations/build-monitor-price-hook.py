@@ -38,12 +38,13 @@ values = {'HOOK_ACCEPTED_BASE': '8164359eba9a633f3f25d743e534386ecffe622f',
 compat_source = ''
 if args.app_compatibility_trust is not None:
     trust = json.loads(args.app_compatibility_trust.read_text())
-    names = ('VERIFIER_SHA256', 'KEY_SHA256', 'FIXTURE_SHA256')
-    if (not isinstance(trust, dict) or set(trust) != set(names)
-            or not all(isinstance(trust[name], str) and re.fullmatch('[a-f0-9]{64}', trust[name]) for name in names)):
+    digests = {'VERIFIER_SHA256': 64, 'KEY_SHA256': 64, 'FIXTURE_SHA256': 64, 'PUBLISHER_SHA': 40}
+    if (not isinstance(trust, dict) or set(trust) != set(digests)
+            or not all(isinstance(trust[name], str) and re.fullmatch(r'[a-f0-9]+', trust[name])
+                       and len(trust[name]) == size for name, size in digests.items())):
         raise ValueError('Invalid PRICE APP compatibility trust')
     compat_source = source('monitor-price-app-compatibility.php')
-    values.update({'PRICE_COMPAT_' + name: trust[name] for name in names})
+    values.update({'PRICE_COMPAT_' + name: value for name, value in trust.items()})
     values['PRICE_COMPAT_DIRECTORY'] = '/var/www/anytoour/data/price-publisher-compatibility-v1'
     values['HOOK_EDITOR_COMPAT_B64'] = base64.b64encode(compat_source.encode()).decode()
 # Reject HTTP before even defining embedded source constants.

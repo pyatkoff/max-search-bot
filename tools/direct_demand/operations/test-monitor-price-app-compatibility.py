@@ -30,6 +30,7 @@ def digest(path):
 def main(app, baseline, trusted):
     operations = Path(__file__).resolve().parent
     head = run("git", "-C", str(app), "rev-parse", "HEAD").strip().decode()
+    publisher = run("git", "-C", str(operations), "rev-parse", "HEAD").strip().decode()
     with tempfile.TemporaryDirectory(prefix="price-app-contract-test-") as tmp:
         root = Path(tmp)
         verifier = root / "verify.py"
@@ -40,7 +41,8 @@ def main(app, baseline, trusted):
         shutil.copyfile(trusted / "tests/price/verify_publisher_contract.php", fixture)
         run("openssl", "genpkey", "-algorithm", "ED25519", "-out", str(private))
         run("openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public))
-        trust = {"VERIFIER_SHA256": digest(verifier), "KEY_SHA256": digest(public), "FIXTURE_SHA256": digest(fixture)}
+        trust = {"VERIFIER_SHA256": digest(verifier), "KEY_SHA256": digest(public),
+                 "FIXTURE_SHA256": digest(fixture), "PUBLISHER_SHA": publisher}
         trust_file = root / "trust.json"
         trust_file.write_text(json.dumps(trust))
 
@@ -60,11 +62,11 @@ def main(app, baseline, trusted):
             raise RuntimeError("APP compatibility must be opt-in")
 
         unsigned = root / "unsigned.json"
-        unsigned.write_bytes(run(sys.executable, str(verifier), "prepare", str(app), baseline, head, str(fixture)))
+        unsigned.write_bytes(run(sys.executable, str(verifier), "prepare", str(app), baseline, head, str(fixture), publisher))
         record = json.loads(unsigned.read_bytes())
         if record["migration_delta"]:
             raise RuntimeError("Test requires a candidate with no migration delta")
-        envelope = run(sys.executable, str(verifier), "seal", str(unsigned), str(private), digest(fixture))
+        envelope = run(sys.executable, str(verifier), "seal", str(unsigned), str(private), digest(fixture), publisher)
         book = root / "evidence"
         book.mkdir()
         evidence = book / (head + ".json")

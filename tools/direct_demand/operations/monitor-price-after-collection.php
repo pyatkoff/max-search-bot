@@ -61,7 +61,7 @@ function hook_child(string $source,array $constants,?array &$failure=null):array
     $prefix="<?php\ndeclare(strict_types=1);\n";$header='';foreach($constants as $k=>$v)$header.='const '.$k.'='.var_export($v,true).";\n";
     $compat='';
     if(defined('HOOK_EDITOR_COMPAT_B64')&&isset($constants['APPROVED_UPDATE_TOURVISOR_ID'])){
-        foreach(['PRICE_COMPAT_VERIFIER_SHA256','PRICE_COMPAT_KEY_SHA256','PRICE_COMPAT_FIXTURE_SHA256','PRICE_COMPAT_DIRECTORY'] as $name)
+        foreach(['PRICE_COMPAT_VERIFIER_SHA256','PRICE_COMPAT_KEY_SHA256','PRICE_COMPAT_FIXTURE_SHA256','PRICE_COMPAT_PUBLISHER_SHA','PRICE_COMPAT_DIRECTORY'] as $name)
             $header.='const '.$name.'='.var_export(constant($name),true).";\n";
         $compat=base64_decode(HOOK_EDITOR_COMPAT_B64,true)."\n";
     }

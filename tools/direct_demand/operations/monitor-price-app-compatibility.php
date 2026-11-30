@@ -16,7 +16,8 @@ function monitor_price_verify_app_compatibility(string $root, string $head): voi
         $observed = hash_file('sha256', $path);
         monitor_price_require(is_string($observed) && hash_equals($digest, $observed), 'hook_compatibility_trust_changed');
     }
-    $arguments = [$verifier, 'verify', $evidence, $publicKey, PRICE_COMPAT_FIXTURE_SHA256, $root, $head, '--installed'];
+    $arguments = [$verifier, 'verify', $evidence, $publicKey, PRICE_COMPAT_FIXTURE_SHA256,
+        PRICE_COMPAT_PUBLISHER_SHA, $root, $head, '--installed'];
     $lines = [];
     $status = 1;
     exec('/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I '
