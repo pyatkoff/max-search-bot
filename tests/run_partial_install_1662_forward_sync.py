@@ -93,7 +93,11 @@ class ProductionSync(unittest.TestCase):
                 echo http >> "$CALLS"
                 read -r -a statuses <<< "$HTTP_STATUS_SEQUENCE"
                 code="${statuses[count]:-${statuses[-1]}}"
-                [[ "$code" != timeout ]] || exit 28
+                case "$code" in
+                    connect) exit 7 ;;
+                    timeout) exit 28 ;;
+                    tls) exit 60 ;;
+                esac
                 printf %s "$code"
             """,
             "scp": """
@@ -198,6 +202,29 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_connection_failure_after_checkout_retries_only_the_public_probe(self):
+        calls = self.check_run(True, before=self.original, planned="", responses=["connect", "403"])
+        self.assertEqual(calls[-2:], ["http", "http"])
+        self.assertEqual(calls.count("scp"), 1)
+        self.assertEqual(calls.count("ssh"), 1)
+        self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_public_probe_rejects_exhausted_connections_and_unsafe_responses(self):
+        for replies, exit_code, attempts in (
+                (["connect", "connect", "403"], 7, 2),
+                (["connect", "200", "403"], 1, 2),
+                (["302", "403"], 1, 1),
+                (["tls", "403"], 60, 1)):
+            with self.subTest(replies=replies):
+                self.calls.write_text("")
+                options = self.options(responses=replies)
+                options["args"] = ["bash", str(self.tools / "check_public_runtime_log_fence.sh"),
+                                   "structured_events.log"]
+                result = subprocess.run(**options, timeout=8)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                self.assertEqual(self.calls.read_text().splitlines(), ["http"] * attempts)
 
     def test_pr1702_requires_public_containment_then_exact_physical_checkout_under_lock(self):
         self.pin_checkout(PR1702_MAIN)

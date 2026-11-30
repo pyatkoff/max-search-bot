@@ -27,7 +27,7 @@ for attempt in 1 2; do
       *) echo 'Public runtime log containment failed' >&2; exit 1 ;;
     esac
   fi
-  if (( result != 28 || attempt == 2 )); then
+  if (( attempt == 2 || (result != 7 && result != 28) )); then
     exit "$result"
   fi
   sleep 1
