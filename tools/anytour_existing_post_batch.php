@@ -574,7 +574,7 @@ function parseTransferPublic(string $body, string $channel, string $message, boo
     return parseTransferPublicWidget($body, $channel, $message);
 }
 
-function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false): array
+function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false, bool $embedded = false): array
 {
     requirePost(strlen($body) <= 1_000_000, 'transfer_public_body_unbounded');
     $url = 'https://t.me/' . $channel . '/' . $message;
@@ -626,7 +626,7 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
         'published_unixtime' => (new DateTimeImmutable($dates->item(0)->getAttribute('datetime')))->getTimestamp(),
         'single_photo' => $single && $photoUrl !== '', 'photo_url' => $photoUrl,
         'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons]
-        + ($inspectPlainText ? ['plain_text_layout'=>transferPlainTextLayout($xp, $node, $text->item(0), $message)] : []);
+        + ($inspectPlainText ? ['plain_text_layout'=>transferPlainTextLayout($xp, $node, $text->item(0), $message, $embedded)] : []);
 }
 
 /** Installed application data, never taken from an incoming ranked packet. */
@@ -799,7 +799,7 @@ function transferPlainTextTarget(array $row): bool
 }
 
 /** Accept only the ordinary message layout. Unknown attachments and service blocks stay out. */
-function transferPlainTextLayout(DOMXPath $xp, \DOMElement $node, \DOMElement $caption, string $message): bool
+function transferPlainTextLayout(DOMXPath $xp, \DOMElement $node, \DOMElement $caption, string $message, bool $embedded): bool
 {
     $cls = static fn(string $name): string => 'contains(concat(" ",normalize-space(@class)," ")," '.$name.' ")';
     foreach ($xp->query('ancestor-or-self::*', $node) as $ancestor) {
@@ -813,6 +813,25 @@ function transferPlainTextLayout(DOMXPath $xp, \DOMElement $node, \DOMElement $c
     $url = 'https://t.me/anytour/'.$message;
     $date = $xp->query('.//a['.$cls('tgme_widget_message_date').' and @href="'.$url.'"]/time[@datetime]', $node);
     if ($date->length !== 1) return false;
+    if ($embedded) {
+        // Remove only Telegram’s exact presentation links from this local DOM before checking post content.
+        // Canonical XML ignores attribute order while binding every attribute, label and child node.
+        $widgetLinks = [
+            './a[@class="tgme_widget_message_bubble_logo"]'=>
+                '<a class="tgme_widget_message_bubble_logo" href="//core.telegram.org/widgets"></a>',
+            './div['.$cls('tgme_widget_message_footer').']/div[@class="tgme_widget_message_link accent_color"]'=>
+                '<div class="tgme_widget_message_link accent_color"><a class="link_anchor flex_ellipsis" href="'.$url.'">'
+                .'<span class="ellipsis">t.me/anytour</span>/'.$message.'</a></div>',
+        ];
+        foreach ($widgetLinks as $selector=>$markup) {
+            $links = $xp->query($selector, $bubble->item(0));
+            if ($links->length > 1) return false;
+            if (!$links->length) continue;
+            $link = $links->item(0);
+            if ($link->C14N() !== $markup) return false;
+            $link->parentNode->removeChild($link);
+        }
+    }
     $parts = ['user','bubble','bubble_tail','author','owner_name','text','reactions','footer','info','views','meta','date','user_photo'];
     $knownClasses = array_map(static fn(string $part): string=>'tgme_widget_message_'.$part, $parts);
     $knownClasses = array_flip(array_merge($knownClasses, ['tgme_widget_message','text_not_supported_wrap','js-widget_message',
@@ -823,6 +842,7 @@ function transferPlainTextLayout(DOMXPath $xp, \DOMElement $node, \DOMElement $c
         $tag = strtolower($element->tagName);
         if (!in_array($tag, $tags, true)) return false;
         foreach (preg_split('/\s+/', trim($element->getAttribute('class')), -1, PREG_SPLIT_NO_EMPTY) as $class) {
+            if ($embedded && $class === 'datetime' && $element->isSameNode($date->item(0))) continue;
             if (!isset($knownClasses[$class]) && !preg_match('/\Abgcolor[0-9]+\z/D', $class)) return false;
         }
         foreach ($element->attributes as $attr) {
@@ -868,7 +888,7 @@ function transferPlainTextPreimage(string $message, string $embedHtml, string $a
 {
     if (!isset(transferRankedKeyboardConfig()['plain_text_targets'][$message])) return null;
     try {
-        return transferPlainTextViews($message, parseTransferPublicWidget($embedHtml, 'anytour', $message, true),
+        return transferPlainTextViews($message, parseTransferPublicWidget($embedHtml, 'anytour', $message, true, true),
             parseTransferPublicWidget($archiveHtml, 'anytour', $message, true));
     } catch (\Exception | \ValueError $error) {
         return null;
@@ -877,7 +897,7 @@ function transferPlainTextPreimage(string $message, string $embedHtml, string $a
 
 function transferTargetPublicViews(string $message, string $embedBody, string $archiveBody, ?array $expected, bool $plainText = false): array
 {
-    $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message, $plainText);
+    $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message, $plainText, true);
     $archive = parseTransferPublicWidget($archiveBody, 'anytour', $message, $plainText);
     if ($plainText) {
         $digest = transferPlainTextViews($message, $embedded, $archive);
