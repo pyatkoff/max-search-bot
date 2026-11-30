@@ -18,7 +18,8 @@ $anonymousFence=str_contains($fence,'curl -I -sS --max-time 15 -o /dev/null')
     && str_contains($fence,'case "$status" in')
     && str_contains($fence,'403|404) exit 0 ;;')
     && str_contains($fence,"*) echo 'Public runtime log containment failed' >&2; exit 1 ;;")
-    && str_contains($fence,'result != 28 || attempt == 2');
+    && str_contains($fence,'for attempt in 1 2; do')
+    && str_contains($fence,'attempt == 2 || (result != 7 && result != 28)');
 $privateReaders=true;
 foreach (['export_debug_logs.php'=>2,'tools/production_snapshot.php'=>3,'tools/export_handoff_snapshot.php'=>1,'services/ProjectHealth.php'=>1] as $path=>$calls) {
     $reader=(string)file_get_contents(dirname(__DIR__).'/'.$path);

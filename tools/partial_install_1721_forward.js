@@ -179,17 +179,16 @@ function requireRecoveredHttps(lines) {
   return Number(status[0].split('=')[1]);
 }
 
-async function checkedHttpsPreflight(api) {
-  const a = AUDIT;
+async function checkedHttpsPreflight(api, a = AUDIT, base = MAIN) {
   const [run, commit, relation, all, records, artifacts, log] = await Promise.all([
     api.get('/actions/runs/' + a.run), api.get('/git/commits/' + a.source),
-    api.get('/compare/' + MAIN + '...' + a.source + '?per_page=1'), census(api,a.source),
+    api.get('/compare/' + base + '...' + a.source + '?per_page=1'), census(api,a.source),
     jobs(api,a.run,a.source), api.get('/actions/runs/' + a.run + '/artifacts?per_page=100'),
     api.jobLog(a.job)
   ]);
   verifyRun(run,a.run,a.path.split('/').at(-1),a.workflow,a.source,a.branch,'push','success');
-  must(commit.sha === a.source && equal(commit.parents.map(row => row.sha),[MAIN]) &&
-    relation.status === 'ahead' && relation.merge_base_commit?.sha === MAIN &&
+  must(commit.sha === a.source && equal(commit.parents.map(row => row.sha),[base]) &&
+    relation.status === 'ahead' && relation.merge_base_commit?.sha === base &&
     relation.files.length === 1 && relation.files[0].filename === a.path &&
     relation.files[0].status === 'added' && relation.files[0].sha === a.blob &&
     equal(all.filter(row => row.path === a.path).map(row => row.id),[a.run]) &&
@@ -217,4 +216,4 @@ function proveForward(options) {
   });
 }
 
-module.exports = {BRANCH, proveForward, requireCheckoutTimeout, requireRecoveredHttps};
+module.exports = {BRANCH, proveForward, checkedHttpsPreflight, requireCheckoutTimeout, requireRecoveredHttps};

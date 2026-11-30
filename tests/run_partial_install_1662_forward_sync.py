@@ -16,6 +16,7 @@ PR1702_MAIN = "32155b9eb2c8606b61554951bfdc988d70bbcb39"
 PR1692_MAIN = "cdde6f427f61bace3a5afbd943d2303f463d6531"
 PR1692_INSTALLED = "e3e1a9bdf29dd0d7530fe6b3b393f1286834d092"
 PR1721_MAIN = "3073195685c8d57808256af6836182262f25fead"
+PR1818_MAIN = "33ea8a0e2cb5df0313c5580753106250df57637b"
 PRODUCTION = "/var/www/anytoour/data/www/app.anytoour.ru"
 JOURNAL = "/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl"
 GIT = shutil.which("git")
@@ -93,7 +94,11 @@ class ProductionSync(unittest.TestCase):
                 echo http >> "$CALLS"
                 read -r -a statuses <<< "$HTTP_STATUS_SEQUENCE"
                 code="${statuses[count]:-${statuses[-1]}}"
-                [[ "$code" != timeout ]] || exit 28
+                case "$code" in
+                    connect) exit 7 ;;
+                    timeout) exit 28 ;;
+                    tls) exit 60 ;;
+                esac
                 printf %s "$code"
             """,
             "scp": """
@@ -199,6 +204,29 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
+    def test_connection_failure_after_checkout_retries_only_the_public_probe(self):
+        calls = self.check_run(True, before=self.original, planned="", responses=["connect", "403"])
+        self.assertEqual(calls[-2:], ["http", "http"])
+        self.assertEqual(calls.count("scp"), 1)
+        self.assertEqual(calls.count("ssh"), 1)
+        self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_public_probe_rejects_exhausted_connections_and_unsafe_responses(self):
+        for replies, exit_code, attempts in (
+                (["connect", "connect", "403"], 7, 2),
+                (["connect", "200", "403"], 1, 2),
+                (["302", "403"], 1, 1),
+                (["tls", "403"], 60, 1)):
+            with self.subTest(replies=replies):
+                self.calls.write_text("")
+                options = self.options(responses=replies)
+                options["args"] = ["bash", str(self.tools / "check_public_runtime_log_fence.sh"),
+                                   "structured_events.log"]
+                result = subprocess.run(**options, timeout=8)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                self.assertEqual(self.calls.read_text().splitlines(), ["http"] * attempts)
+
     def test_pr1702_requires_public_containment_then_exact_physical_checkout_under_lock(self):
         self.pin_checkout(PR1702_MAIN)
         for status in ("200", "500", "timeout"):
@@ -255,6 +283,25 @@ class ProductionSync(unittest.TestCase):
 
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1721_MAIN, planned=PR1721_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1818_checks_plan_public_response_and_locked_checkout(self):
+        self.pin_checkout(PR1818_MAIN)
+        for before, planned in ((PR1818_MAIN, ""), (PR1818_MAIN, PR1721_MAIN),
+                                (PR1721_MAIN, PR1818_MAIN)):
+            with self.subTest(before=before, planned=planned):
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+        self.assertEqual(self.check_run(False, before=PR1818_MAIN, planned=PR1818_MAIN,
+                                        responses=["200"]), ["http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1818_MAIN)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1818_MAIN, planned=PR1818_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(calls[-1], "http")
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1818_MAIN, planned=PR1818_MAIN),
                          ["http", "scp", "ssh", "locked git rev-parse HEAD"])
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
