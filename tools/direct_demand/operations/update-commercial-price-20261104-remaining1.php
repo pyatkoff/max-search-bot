@@ -87,6 +87,8 @@ try {
     need(defined('APPROVED_MANIFEST_SHA256')&&hash('sha256',base64_decode(MANIFEST_BASE64,true))===APPROVED_MANIFEST_SHA256,'approved_manifest_bytes_changed');
     $monitorMode=($payload['price_basis']??null)==='scheduled_monitor_result';
     // Legacy pins remain exact. Monitor mode uses the reviewed installed-source surface.
+    $usesCompatibility=$monitorMode&&function_exists('monitor_price_verify_app_compatibility');
+    if($usesCompatibility)monitor_price_verify_app_compatibility(getcwd(),EXPECTED_INSTALLED_SHA);
 
     $accepted=[
         "integrations/ChannelPostApiTransport.php"=>"704c1587e59a5cff6a33c656296af0cb29b4bfd5",
@@ -127,7 +129,7 @@ try {
         'services/ProjectConfig.php'=>'63c17c8103412f8cff8cdcc4bbb062e744106af9',
         'services/ProjectConfiguration.php'=>'07019d473c588e3386ace42977db93092e8112e3',
     ]);
-    foreach($accepted as $path=>$blob)if(trim((string)shell_exec('git hash-object -- '.escapeshellarg($path)))!==$blob)throw new RuntimeException('publishing_surface_changed');
+    foreach($accepted as $path=>$blob)if(!$usesCompatibility&&trim((string)shell_exec('git hash-object -- '.escapeshellarg($path)))!==$blob)throw new RuntimeException('publishing_surface_changed');
     ob_start();try {
         require getcwd().'/config.php';
         require_once getcwd().'/services/ChannelPostRuntime.php';

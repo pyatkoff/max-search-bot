@@ -1,5 +1,10 @@
 """Bundle the existing editor/writer verbatim for the existing collector's CLI hook."""
-import base64, gzip, hashlib, json, pathlib, re, sys
+import argparse, base64, gzip, hashlib, json, pathlib, re
+
+args = argparse.ArgumentParser()
+args.add_argument('destination', type=pathlib.Path)
+args.add_argument('--app-compatibility-trust', type=pathlib.Path)
+args = args.parse_args()
 
 root = pathlib.Path(__file__).parent
 prefix = '<?php\ndeclare(strict_types=1);\n'
@@ -30,10 +35,21 @@ values = {'HOOK_ACCEPTED_BASE': '8164359eba9a633f3f25d743e534386ecffe622f',
           'HOOK_CONTRACT_B64': base64.b64encode(contract.encode()).decode(),
           'HOOK_EDITOR_B64': base64.b64encode(editor.encode()).decode(),
           'HOOK_WRITER_B64': base64.b64encode(writer.encode()).decode()}
+compat_source = ''
+if args.app_compatibility_trust is not None:
+    trust = json.loads(args.app_compatibility_trust.read_text())
+    names = ('VERIFIER_SHA256', 'KEY_SHA256', 'FIXTURE_SHA256')
+    if (not isinstance(trust, dict) or set(trust) != set(names)
+            or not all(isinstance(trust[name], str) and re.fullmatch('[a-f0-9]{64}', trust[name]) for name in names)):
+        raise ValueError('Invalid PRICE APP compatibility trust')
+    compat_source = source('monitor-price-app-compatibility.php')
+    values.update({'PRICE_COMPAT_' + name: trust[name] for name in names})
+    values['PRICE_COMPAT_DIRECTORY'] = '/var/www/anytoour/data/price-publisher-compatibility-v1'
+    values['HOOK_EDITOR_COMPAT_B64'] = base64.b64encode(compat_source.encode()).decode()
 # Reject HTTP before even defining embedded source constants.
 result = prefix + "if(PHP_SAPI!=='cli'){http_response_code(404);exit;}\n"
 result += ''.join('const '+key+'='+json.dumps(value)+';\n' for key, value in values.items())
 redirect_contract = source('monitor-price-telegram-ads19.php')
-result += contract + '\n' + hook_contract + '\n' + redirect_contract + '\n' + driver
-dest = pathlib.Path(sys.argv[1]); dest.write_text(result)
+result += contract + '\n' + hook_contract + '\n' + redirect_contract + '\n' + compat_source + driver
+args.destination.write_text(result)
 print(json.dumps({'bytes': len(result.encode()), 'sha256': hashlib.sha256(result.encode()).hexdigest(), 'pairs': len(rows), 'supplier_calls': 0}))

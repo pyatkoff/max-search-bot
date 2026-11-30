@@ -172,7 +172,7 @@ foreach ($ads19Roster['rows'] as $ads19Row) {
     }
 }
 hook_test_check($ads19Count === 19, 'price_ad_redirect_scope_count_changed');
-unset($ads19Roster, $ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
+unset($ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
 function hook_test_reject(callable $run,string $name):void {
     global $cases;$failed=false;try{$run();}catch(Throwable $e){$failed=true;}
     monitor_price_require($failed,$name);$cases++;
@@ -916,6 +916,7 @@ foreach($ads19Roster['rows'] as $row){
     $telegramPath=parse_url($row['posts']['telegram'],PHP_URL_PATH);
     hook_test_check($telegramPath!=='/anytour/1047','publisher_keyboard_pilot_in_price_roster');
 }
+unset($ads19Roster);
 
 // The observed post-#1745 runtime accepts only the new reviewed transport and registry blobs.
 foreach([

@@ -15,6 +15,10 @@ function hook_git(array $args,string $error):string {
 }
 function hook_runtime():string {
     $head=hook_git(['rev-parse','HEAD'],'hook_runtime_git_failed');
+    if(function_exists('monitor_price_verify_app_compatibility')){
+        monitor_price_verify_app_compatibility(getcwd(),$head);
+        return $head;
+    }
     hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$head)===1
         &&hook_git(['status','--porcelain','--untracked-files=no'],'hook_runtime_git_failed')==='','hook_runtime_changed');
     hook_git(['merge-base','--is-ancestor',HOOK_ACCEPTED_BASE,'HEAD'],'hook_runtime_not_accepted_descendant');
@@ -55,7 +59,13 @@ function hook_get(string $url,int $max=4000000):string {
 function hook_child(string $source,array $constants,?array &$failure=null):array {
     $failure=null;
     $prefix="<?php\ndeclare(strict_types=1);\n";$header='';foreach($constants as $k=>$v)$header.='const '.$k.'='.var_export($v,true).";\n";
-    $script=$prefix.$header.base64_decode(HOOK_CONTRACT_B64,true)."\n".$source;
+    $compat='';
+    if(defined('HOOK_EDITOR_COMPAT_B64')&&isset($constants['APPROVED_UPDATE_TOURVISOR_ID'])){
+        foreach(['PRICE_COMPAT_VERIFIER_SHA256','PRICE_COMPAT_KEY_SHA256','PRICE_COMPAT_FIXTURE_SHA256','PRICE_COMPAT_DIRECTORY'] as $name)
+            $header.='const '.$name.'='.var_export(constant($name),true).";\n";
+        $compat=base64_decode(HOOK_EDITOR_COMPAT_B64,true)."\n";
+    }
+    $script=$prefix.$header.base64_decode(HOOK_CONTRACT_B64,true)."\n".$compat.$source;
     $pipes=[];$p=proc_open([PHP_BINARY], [['pipe','r'],['pipe','w'],['pipe','w']],$pipes,getcwd(),null,['bypass_shell'=>true]);
     hook_need(is_resource($p),'hook_child_start_failed');$written=0;while($written<strlen($script)){$n=fwrite($pipes[0],substr($script,$written));hook_need(is_int($n)&&$n>0,'hook_child_input_failed');$written+=$n;}fclose($pipes[0]);
     $raw=stream_get_contents($pipes[1]);fclose($pipes[1]);$errors=stream_get_contents($pipes[2]);fclose($pipes[2]);$exit=proc_close($p);
