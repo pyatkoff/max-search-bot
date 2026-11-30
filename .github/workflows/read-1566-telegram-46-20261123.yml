@@ -1,4 +1,4 @@
-name: "#1566 Read Milaidhoo source and Telegram destination separately"
+name: "#1566 Read the fifth queued Telegram source and both existing target buttons"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
@@ -16,7 +16,7 @@ jobs:
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
       github.event.deleted == false && github.event.after == github.sha &&
-      github.event.before == 'ac79524dd6fe8e156a402807b14c57103a59540c' && github.run_attempt == 1
+      github.event.before == '6c2bdae7d0a14520d5783681aeb58b4c3b57c18d' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
-          test "$(git rev-parse HEAD^)" = 'ac79524dd6fe8e156a402807b14c57103a59540c'
+          test "$(git rev-parse HEAD^)" = '6c2bdae7d0a14520d5783681aeb58b4c3b57c18d'
           test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
       - name: Check out main for the existing release verifier
@@ -169,7 +169,7 @@ jobs:
               source=source.replace(marker,value)
           entry=r'''
           $pairs = [
-              [50261, '713', '1725', 'https://t.me/anyru_bot?start=tg_anytour_msk'],
+              [703, '193', '1654'],
           ];
           $out = ['operation'=>'telegram_legacy_target_batch_observation_v1', 'read_only'=>true,
               'write_admission'=>false, 'production_writes'=>0, 'provider_writes'=>0,
@@ -181,7 +181,7 @@ jobs:
               runtimeRead();
               requireRead(serverReadBudgetRead(resourcesRead())['allowed'], 'server_resource_hold');
               $views = [];
-              foreach ($pairs as [$hotel, $source, $target, $oldButton]) {
+              foreach ($pairs as [$hotel, $source, $target]) {
                   $views[$hotel] = [];
                   foreach (['embed'=>'https://t.me/anytour/'.$target.'?embed=1&mode=tme',
                             'archive'=>'https://t.me/s/anytour?before='.((int)$target+1)] as $view=>$url) {
@@ -222,7 +222,7 @@ jobs:
               $sourceChannel=$registry->channel('anytour','telegram','anyru_bot','-1002262666616');
               $targetChannel=$registry->channel('anytour','telegram','anyru_bot','-1001845835645');
               requireRead((int)($sourceChannel['id']??0)===10&&(int)($targetChannel['id']??0)===6, 'channel_identity_changed');
-              foreach ($pairs as [$hotel, $source, $target, $oldButton]) {
+              foreach ($pairs as [$hotel, $source, $target]) {
                   $row=['hotel_id'=>$hotel,'source_mid'=>$source,'target_mid'=>$target,'write_admission'=>false];
                   $public=$views[$hotel];
                   $row['public_http']=array_map(static fn(array $v)=>$v['status']??null,$public);
@@ -235,7 +235,7 @@ jobs:
                           'caption_sha256'=>$d['caption_sha256'],
                           'published_unixtime'=>$d['published_unixtime'],
                           'old_button_count'=>count($d['buttons']),
-                          'old_button_matches'=>count($d['buttons'])===1&&hash_equals(hash('sha256',$oldButton),$d['buttons'][0]['url_sha256']),
+                          'old_button_url_sha256'=>array_column($d['buttons'],'url_sha256'),
                           'caption_link_count'=>count($d['caption_links']),
                       ];
                   } catch(Throwable $error) { $row['public_hold']=reasonRead($error); }
@@ -318,7 +318,7 @@ jobs:
           d=json.load(open('pub/registry.json'))
           assert d['read_only'] is True and d['operation']=='telegram_legacy_target_batch_observation_v1'
           if d['ok']:
-              assert {x['hotel_id'] for x in d['rows']}=={50261} and len(d['rows'])==1
+              assert {x['hotel_id'] for x in d['rows']}=={703} and len(d['rows'])==1
               assert d['write_admission'] is False and d['production_writes']==d['provider_writes']==0
               assert all(x['write_admission'] is False for x in d['rows'])
           print(json.dumps(d))
@@ -328,7 +328,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-telegram-milaidhoo-preflight
+          name: issue-1566-telegram-fifth-queue-preflight
           path: |
             pub/registry.json
           retention-days: 7
