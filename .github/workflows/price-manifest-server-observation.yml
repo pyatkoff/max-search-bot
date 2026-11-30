@@ -1,0 +1,115 @@
+name: Read the installed APP price compatibility surface
+on:
+  push:
+    branches: ['review/price-manifest-server-observation-20261130']
+    paths: ['.github/workflows/price-manifest-server-observation.yml']
+permissions:
+  contents: read
+jobs:
+  exact-installed:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor_id == '226193297' && github.event_name == 'push' && github.event.before == '6e0e1976c78ad9ede7e82458a6e3f5d6a2bed456' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Compare the exact installed APP and current publisher bytes
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'bash --noprofile --norc -s' <<'REMOTE'
+          set -euo pipefail
+          unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+          export GIT_OPTIONAL_LOCKS=0
+          app=/var/www/anytoour/data/www/app.anytoour.ru
+          installed_hook=/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php
+          expected='6e0e1976c78ad9ede7e82458a6e3f5d6a2bed456'
+          test "$(realpath -e -- "$app")" = "$app"
+          cd "$app"
+          check_app() {
+            test "$(git rev-parse HEAD)" = "$expected"
+            status="$(git -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=no)"
+            test -z "$status"
+          }
+          check_app
+          while read -r digest path; do
+            test -f "$path"
+            test "$(realpath -e -- "$path")" = "$app/$path"
+            observed="$(sha256sum -- "$path")"
+            test "${observed%% *}" = "$digest"
+          done <<'FILES'
+          b67b4298e5d0677f43dbbad04f6587bfcd221bb0fd6bd5dfda4ea88371f3ec5f  integrations/ChannelPostApiTransport.php
+          b931c682e359f2a9a4cfd5cc21110473d7bfd97b09c8e93c736de9be5d58a024  integrations/ChannelPostIncomingAdapter.php
+          0c1c855b73c68ada26dc038297c4ed867a2954a4ba43314c73f9d51f8afa38d3  migrations/003_projects_and_manager_access.sql
+          ee8986740ffa5d78b84d0a1cadece0821829e7415a36ca0f2efe473f477fcc9e  migrations/004_sources_and_routing.sql
+          eb24e2fb82fdf37f37a1d18c76ceef595040c13ef5ae77a52945fef58e75ba1f  migrations/022_source_handling_mode.sql
+          ffe39e54f71924626cb7df89275c5a4ef2e1dede24707fce46ce3076c4855087  migrations/033_channel_post_context.sql
+          0a18b8b7a85ad02e8ccd81e63f004da726686f30c67603f508158ac3d3952261  migrations/036_channel_post_member_delivery.sql
+          375bfb36f3947a582265e7b895a8b1f3a84721f2bede71c7fa4303d0ac5b344b  migrations/040_channel_post_reconciliation.sql
+          2e7dd4327620fbbbbe77f3190a1914bcbd5a4c4f4a9f310c6cc3e69e110bb37e  project.php
+          29838a5621fa62b5da1b069220a76028ee13dd4652a5f69b58ac09b52e13a83a  services/ChannelPostAdminService.php
+          3dcc9d78b2d277efbd678ea76aad62c7ef4cb360988003db53ca25a1f557bd49  services/ChannelPostAutomationService.php
+          52e24cb77ffddb1d48e1fb58640c64a86bff7c9ba113ac04da9a14192304c730  services/ChannelPostButtonTransport.php
+          b7b151beba012ee73ff17b587e29c9c25338c4d1a37d6022a01300738875d085  services/ChannelPostEntryService.php
+          fd924ff5ef6a1104b323bd8bcf09b5cc9faa9d85c10c7e26d1113fe4140490ca  services/ChannelPostMemberDeliveryService.php
+          2a3d3a55df4eb606ba08034e4fbc6516d27c6bebd4592d962f576796e0dcb190  services/ChannelPostReconciliationState.php
+          d3ab9652c43bd0fb121b7da83be047c21d57d7b7c831427a4655554caf17cabd  services/ChannelPostRegistryService.php
+          7d6bcb504de4f854cde6f9caf66a927628e1d0034a05484514357ac9ea22e81a  services/ChannelPostRuntime.php
+          be5bf6bcaa86908c375640df415da3267a200768434484cef8e267b3aeaf322a  services/ChannelPostTelegramAlbum.php
+          282899f8865a3cc89be5f18997b803f01460791a86674053c6f632ef7098a5df  services/ChildAgeValueContract.php
+          8a3c8ef5625aaa24294ba5b9799613920a51a0355c431d0d629662b887652fe1  services/ConversationDb.php
+          877cb2c608e1fd315b84adef894f22c41d3be8446c6fd17725495245e7a1df30  services/ConversationRecordClock.php
+          2173c00299ae79f6abfa97331e139336af4b9943b3fc9a7191ec4f0942dc70e2  services/DiagnosticLogger.php
+          637fa74a89cc6133a2d958616fe9b57306cdfcc8dc51368f69be73906a1dc1de  services/LegacyActionClassifier.php
+          2298589ba344b679824cb583d31b10d069eebd39d428968a33b7f576cd4dd1c9  services/MaxTlsConfig.php
+          db795f26189eb2e3a91a72da43876c1e0b03f85138f6b2c0887d9eaa1297f34f  services/MaxTransport.php
+          06321888bc597ac24bb04308b4b04fe4687a36d3b3143124c4e45c414e1adcf7  services/ProjectConfig.php
+          a8c8d1e76eb9367dbe10cfe47de7883958f6daaa40039c0d1f2f6666c0e6331f  services/ProjectConfiguration.php
+          3577818bc91f2127418e387f40b50bfc2f52f635a2b56052d8c3a518b60f2ba4  services/TourSearchHandoffService.php
+          FILES
+          test -f "$installed_hook"
+          test "$(realpath -e -- "$installed_hook")" = "$installed_hook"
+          observed="$(sha256sum -- "$installed_hook")"
+          test "${observed%% *}" = '2f9311b5206b37bb567dc7df5f258f730e01133bd40cf432d43301b721c947c8'
+          check_app
+          printf 'PRICE_COMPAT_SERVER_SHADOW_OK app_sha=%s files=28 hook_sha256=%s provider_calls=0 writes=0\n' "$expected" "${observed%% *}"
+          REMOTE
+      - name: Remove ephemeral SSH files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
