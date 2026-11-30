@@ -1896,6 +1896,66 @@ foreach (['1727','1728'] as $mid) {
     channelPostCheck('ranked Telegram transfer skips latest or newer '.$mid, $reason, 'transfer_target_latest_post');
 }
 
+$plainScope = AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['plain_text_targets']['647'];
+$plainMid = $plainScope['target_message_id'];
+$plainMarker = 'fc54a6a21bf538a3e9512b10c3545cc9346bfb27ed3475f414d81763cf368cca';
+$plainRow = $plainScope + ['target_photo_marker_sha256'=>$plainMarker,
+    'source_caption_sha256'=>hash('sha256','Rixos'), 'source_photo_marker_sha256'=>hash('sha256','Rixos photo')];
+// Original wording and timestamp were pinned in native archive 15069010253, archive-window-700.html.
+$plainCaption = 'Друзья, в июне горит множество спецпредложений на отдых в жарких странах 😍 <br><br>'
+    .'<b>Поделитесь мнением</b>, какие направления вам наиболее интересны?<br>Составим подборки для вас в наших новых постах!👇🏻';
+$plainHtml = '<html><head><meta charset="utf-8"></head><body><div class="tgme_widget_message" data-post="anytour/647">'
+    .'<div class="tgme_widget_message_bubble"><div class="tgme_widget_message_text">'.$plainCaption.'</div>'
+    .'<div class="tgme_widget_message_footer"><a class="tgme_widget_message_date" href="https://t.me/anytour/647">'
+    .'<time datetime="2024-05-29T12:05:19+00:00"></time></a></div></div></div></body></html>';
+$plainObserved = AnyTour\ExistingPostBatch\transferTargetPublicViews($plainMid, $plainHtml, $plainHtml, null, true);
+channelPostCheck('Rixos text target has an independent typed preimage and no fake photograph',
+    [$plainObserved['plain_text_preimage_sha256'],$plainObserved['single_photo'],$plainObserved['photo_marker_sha256']],
+    [$plainMarker,false,null]);
+channelPostCheck('two independent public views establish exact native reader text preimage',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid, $plainHtml, $plainHtml), $plainMarker);
+$plainSource = ['url'=>'https://t.me/any_toour/361','single_photo'=>true,'caption_sha256'=>$plainRow['source_caption_sha256'],
+    'photo_marker_sha256'=>$plainRow['source_photo_marker_sha256']];
+AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow, $plainSource, $plainObserved);
+foreach ([
+    'attachment'=>'<div class="tgme_widget_message_photo_wrap"></div>', 'poll'=>'<div class="tgme_widget_message_poll"></div>',
+    'link preview'=>'<div class="tgme_widget_message_link_preview"></div>', 'service'=>'<div class="tgme_widget_message_service"></div>',
+    'unknown block'=>'<div></div>', 'video'=>'<video></video>', 'forward'=>'<div class="tgme_widget_message_forwarded_from"></div>',
+    'keyboard'=>'<a class="tgme_widget_message_inline_button" href="https://t.me/AnyTour_MSK">Chat</a>',
+] as $name=>$addition) {
+    $changed = str_replace('<div class="tgme_widget_message_footer">',$addition.'<div class="tgme_widget_message_footer">',$plainHtml);
+    foreach ([[$plainHtml,$changed],[$changed,$plainHtml]] as [$embed,$archive]) {
+        channelPostCheck('Rixos text target rejects '.$name.' in either public view',
+            AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid,$embed,$archive),null);
+    }
+}
+foreach ([
+    'caption'=>str_replace('Друзья','Привет',$plainHtml),
+    'timestamp'=>str_replace('12:05:19','12:05:20',$plainHtml),
+    'permalink'=>str_replace('href="https://t.me/anytour/647"', 'href="https://t.me/anytour/693"',$plainHtml),
+    'caption link'=>str_replace('<b>Поделитесь мнением</b>','<a href="https://example.org">Поделитесь мнением</a>',$plainHtml),
+    'protected'=>str_replace('<body>','<body data-protected-content="true">',$plainHtml),
+    'image in caption'=>str_replace('<b>Поделитесь мнением</b>','<i style="background-image:url(https://example.org/a.jpg)">Поделитесь мнением</i>',$plainHtml),
+] as $name=>$changed) {
+    channelPostCheck('reader holds changed text preimage '.$name,
+        AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid,$plainHtml,$changed),null);
+}
+channelPostCheck('excluded target 693 cannot be admitted as text',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('693',str_replace('647','693',$plainHtml),str_replace('647','693',$plainHtml)),null);
+foreach (['hotel_id'=>1313,'source_message_id'=>'329','target_message_id'=>'693','target_published_unixtime'=>1,
+    'target_photo_marker_sha256'=>hash('sha256','other')] as $key=>$value) {
+    $changed = array_replace($plainRow,[$key=>$value]);
+    channelPostCheck('only reviewed Rixos text scope accepts '.$key, AnyTour\ExistingPostBatch\transferPlainTextTarget($changed), false);
+}
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,array_replace($plainSource,['single_photo'=>false]),$plainObserved); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('text target still requires a verified source photograph', $reason, 'transfer_source_public_changed');
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,$plainSource,array_diff_key($plainObserved,['plain_text_preimage_sha256'=>true])); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('writer refuses a text target absent two-view proof', $reason, 'transfer_target_public_changed');
+
 $rankedPublicPrewriteReasons = [
     'public_identity_changed'=>true,
     'transfer_source_public_changed'=>true,

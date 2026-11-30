@@ -112,6 +112,35 @@ class PacketInspection(unittest.TestCase):
     def inspect(self):
         return M.inspect_input(self.index_sha, self.archive, self.root, self.index_path)
 
+    def test_observed_plain_text_preimage_binds_pair_without_weakening_source_or_photo_checks(self):
+        target = self.row["target_public"]
+        source, destination = "361", "647"
+        target.update(caption_sha256="2d431a35a8dcaaa267fce9237ebd71276b7a52d0349cc9902b2d45671752d1c8",
+                      published_unixtime=1716984319, url="https://t.me/anytour/" + destination)
+        self.row.update(hotel_id=1494, source_message_id=source, target_message_id=destination)
+        source_url = "https://t.me/any_toour/" + source
+        self.row["source_public"]["url"] = source_url
+        self.row["source_native"].update(hotel_id=1494, post_url=source_url)
+        self.plan_row.update(hotel_id=1494, source_message_id=source, target_message_id=destination,
+                             target_caption_sha256=target["caption_sha256"], target_published_unixtime=target["published_unixtime"])
+        marker = digest(f'telegram-plain-text-preimage-v1\n{destination}\n{target["published_unixtime"]}\n{target["caption_sha256"]}'.encode())
+        target.update(single_photo=False, photo_marker_sha256=None, target_keyboard_archive_verified=True,
+                      plain_text_preimage_sha256=marker, photo_count=0, other_media_count=0, caption_links=[],
+                      html_sha256="8" * 64, plain_text_views_sha256={"embed": "8" * 64, "archive": "9" * 64})
+        self.plan_row["target_photo_marker_sha256"] = marker
+        M.compare(self.plan_row, self.row, self.channel)
+        for change in ({"hotel_id": 50261}, {"source_message_id": "713"}, {"target_message_id": "693"}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "outside the reviewed scope"):
+                M.target_preimage_marker(dict(self.row, **change))
+        for change in ({"single_photo": True}, {"target_keyboard_archive_verified": False}, {"photo_count": 1},
+                       {"other_media_count": 1}, {"caption_links": ["link"]}, {"published_unixtime": 2},
+                       {"plain_text_views_sha256": {"embed": "8" * 64}}, {"html_sha256": "3" * 64},
+                       {"buttons": [{}]}, {"plain_text_preimage_sha256": "0" * 64}, {"photo_marker_sha256": "5" * 64}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                M.compare(self.plan_row, dict(self.row, target_public=dict(target, **change)), self.channel)
+        with self.assertRaises(ValueError):
+            M.compare(self.plan_row, dict(self.row, source_public=dict(self.row["source_public"], single_photo=False)), self.channel)
+
     def test_exact_prior_keyboard_requires_corroboration_identity_and_digest(self):
         prior = {"text": "Old call to action", "url": "https://t.me/Fixture"}
         pin = {"hotel_id": 1, "source_message_id": "1", "target_message_id": "2", "inline_keyboard": [[prior]]}

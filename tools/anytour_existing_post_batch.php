@@ -574,7 +574,7 @@ function parseTransferPublic(string $body, string $channel, string $message, boo
     return parseTransferPublicWidget($body, $channel, $message);
 }
 
-function parseTransferPublicWidget(string $body, string $channel, string $message): array
+function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false): array
 {
     requirePost(strlen($body) <= 1_000_000, 'transfer_public_body_unbounded');
     $url = 'https://t.me/' . $channel . '/' . $message;
@@ -625,7 +625,8 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
         'html_sha256' => hash('sha256', $body), 'published_at' => $dates->item(0)->getAttribute('datetime'),
         'published_unixtime' => (new DateTimeImmutable($dates->item(0)->getAttribute('datetime')))->getTimestamp(),
         'single_photo' => $single && $photoUrl !== '', 'photo_url' => $photoUrl,
-        'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons];
+        'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons]
+        + ($inspectPlainText ? ['plain_text_layout'=>transferPlainTextLayout($xp, $node, $text->item(0), $message)] : []);
 }
 
 /** Installed application data, never taken from an incoming ranked packet. */
@@ -638,14 +639,25 @@ function transferRankedKeyboardConfig(): array
     $data = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
     requirePost(($data['schema'] ?? null) === 1, 'transfer_prior_keyboard_config_invalid');
     $result = [];
-    foreach (['rows','reviews'] as $key) {
+    foreach (['rows','reviews','plain_text_targets'] as $key) {
         requirePost(is_array($data[$key] ?? null) && array_is_list($data[$key]), 'transfer_prior_keyboard_config_invalid');
         $result[$key] = [];
         foreach ($data[$key] as $entry) {
             requirePost(is_array($entry) && is_int($entry['hotel_id'] ?? null)
                 && is_string($entry['source_message_id'] ?? null) && is_string($entry['target_message_id'] ?? null)
-                && is_array($entry['inline_keyboard'] ?? null) && $entry['inline_keyboard'] !== []
                 && !isset($result[$key][$entry['target_message_id']]), 'transfer_prior_keyboard_config_invalid');
+            if ($key === 'plain_text_targets') {
+                requirePost(count($entry) === 5 && $entry['hotel_id'] > 0
+                    && preg_match('/\A[1-9][0-9]{0,9}\z/D', $entry['source_message_id']) === 1
+                    && preg_match('/\A[1-9][0-9]{0,9}\z/D', $entry['target_message_id']) === 1
+                    && is_int($entry['target_published_unixtime'] ?? null) && $entry['target_published_unixtime'] > 0
+                    && is_string($entry['target_caption_sha256'] ?? null)
+                    && preg_match('/\A[a-f0-9]{64}\z/D', $entry['target_caption_sha256']) === 1
+                    && !isset($result['rows'][$entry['target_message_id']]), 'transfer_prior_keyboard_config_invalid');
+            } else {
+                requirePost(is_array($entry['inline_keyboard'] ?? null) && $entry['inline_keyboard'] !== [],
+                    'transfer_prior_keyboard_config_invalid');
+            }
             $result[$key][$entry['target_message_id']] = $entry;
         }
     }
@@ -769,10 +781,109 @@ function transferGuardTargetKeyboard(array $embedded, array $archive, ?array $ex
         && array_filter(array_column($archive['buttons'], 'hotel_url')) === [], 'transfer_target_keyboard_changed');
 }
 
-function transferTargetPublicViews(string $message, string $embedBody, string $archiveBody, ?array $expected): array
+/** Type the exact historical text preimage without giving it a fabricated photo identifier. */
+function transferPlainTextMarker(string $message, int $date, string $captionDigest): string
 {
-    $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message);
-    $archive = parseTransferPublicWidget($archiveBody, 'anytour', $message);
+    return hash('sha256', "telegram-plain-text-preimage-v1\n".$message."\n".$date."\n".$captionDigest);
+}
+
+function transferPlainTextTarget(array $row): bool
+{
+    $pin = transferRankedKeyboardConfig()['plain_text_targets'][$row['target_message_id']] ?? null;
+    if ($pin === null) return false;
+    foreach ($pin as $key=>$value) {
+        if (($row[$key] ?? null) !== $value) return false;
+    }
+    return ($row['target_photo_marker_sha256'] ?? null) === transferPlainTextMarker($row['target_message_id'],
+        $row['target_published_unixtime'], $row['target_caption_sha256']);
+}
+
+/** Accept only the ordinary message layout. Unknown attachments and service blocks stay out. */
+function transferPlainTextLayout(DOMXPath $xp, \DOMElement $node, \DOMElement $caption, string $message): bool
+{
+    $cls = static fn(string $name): string => 'contains(concat(" ",normalize-space(@class)," ")," '.$name.' ")';
+    foreach ($xp->query('ancestor-or-self::*', $node) as $ancestor) {
+        if (preg_match('/protected|no.?forward|service_message|paid_media|spoiler/i', $ancestor->getAttribute('class'))) return false;
+        foreach ($ancestor->attributes as $attr) {
+            if (preg_match('/protected|no.?forward|paid.media/i', $attr->name)) return false;
+        }
+    }
+    $bubble = $xp->query('./div['.$cls('tgme_widget_message_bubble').']', $node);
+    if ($bubble->length !== 1 || !$caption->parentNode->isSameNode($bubble->item(0))) return false;
+    $url = 'https://t.me/anytour/'.$message;
+    $date = $xp->query('.//a['.$cls('tgme_widget_message_date').' and @href="'.$url.'"]/time[@datetime]', $node);
+    if ($date->length !== 1) return false;
+    $parts = ['user','bubble','bubble_tail','author','owner_name','text','reactions','footer','info','views','meta','date','user_photo'];
+    $knownClasses = array_map(static fn(string $part): string=>'tgme_widget_message_'.$part, $parts);
+    $knownClasses = array_flip(array_merge($knownClasses, ['tgme_widget_message','text_not_supported_wrap','js-widget_message',
+        'bubble_icon','background','border_1x','border_2x','border_3x','accent_color','emoji','js-message_text',
+        'js-message_reactions','tgme_reaction','compact','js-message_footer','short','js-message_info','copyonly','time']));
+    $tags = ['div','a','i','img','svg','g','path','span','b','br','strong','em','u','s','time'];
+    foreach ($xp->query('descendant-or-self::*', $node) as $element) {
+        $tag = strtolower($element->tagName);
+        if (!in_array($tag, $tags, true)) return false;
+        foreach (preg_split('/\s+/', trim($element->getAttribute('class')), -1, PREG_SPLIT_NO_EMPTY) as $class) {
+            if (!isset($knownClasses[$class]) && !preg_match('/\Abgcolor[0-9]+\z/D', $class)) return false;
+        }
+        foreach ($element->attributes as $attr) {
+            if (preg_match('/^(?:on|hidden$|aria-hidden$)|protected|forward|paid|spoiler|media-group/i', $attr->name)) return false;
+        }
+        if ($element->hasAttribute('style') && !($tag === 'i' && $element->getAttribute('class') === 'emoji'
+            && preg_match("~\Abackground-image:\s*url\(['\"]?(?:https:)?//telegram\.org/img/emoji/[0-9]+/[0-9a-f]+\.png['\"]?\);?\z~iD",
+                $element->getAttribute('style')))) return false;
+        if ($tag === 'img' && !$xp->evaluate('boolean(ancestor::*['.$cls('tgme_widget_message_user_photo').'])', $element)) return false;
+        if ($tag === 'a') {
+            $href = $element->getAttribute('href');
+            $profile = $href === 'https://t.me/anytour'
+                && $xp->evaluate('boolean(ancestor::*['.$cls('tgme_widget_message_user').' or '.$cls('tgme_widget_message_author').'])', $element);
+            if (!$profile && !($href === $url && $element->isSameNode($date->item(0)->parentNode))) return false;
+        }
+    }
+    // An unfamiliar direct content block cannot masquerade as ordinary text alongside the caption.
+    $layout = static fn(array $names): string => implode(' or ', array_map($cls, $names));
+    $rootParts = $layout(['tgme_widget_message_user','tgme_widget_message_bubble']);
+    $bubbleParts = $layout(['tgme_widget_message_bubble_tail','tgme_widget_message_author','tgme_widget_message_text',
+        'tgme_widget_message_reactions','tgme_widget_message_footer']);
+    if ($xp->query('./*[not('.$rootParts.')] | ./text()[normalize-space()]', $node)->length
+        || $xp->query('./*[not('.$bubbleParts.')] | ./text()[normalize-space()]', $bubble->item(0))->length) return false;
+    return $xp->query('.//*[not(self::b or self::br or self::i or self::strong or self::em or self::u or self::s)]', $caption)->length === 0;
+}
+
+function transferPlainTextViews(string $message, array $embedded, array $archive): ?string
+{
+    $scope = transferRankedKeyboardConfig()['plain_text_targets'][$message] ?? null;
+    if ($scope === null) return null;
+    foreach ([$embedded,$archive] as $view) {
+        if (($view['plain_text_layout'] ?? null) !== true || $view['single_photo'] !== false
+            || $view['photo_marker_sha256'] !== null || $view['buttons'] !== []
+            || $view['url'] !== 'https://t.me/anytour/'.$message || $view['published_unixtime'] !== $scope['target_published_unixtime']
+            || $view['caption_sha256'] !== $scope['target_caption_sha256'] || trim($view['caption']) === ''
+            || preg_match('~https?://|www\.|tg:|(?<![\pL\pN])(?:[\pL\pN-]+\.)+[\pL]{2,}(?![\pL\pN])|(?<!\w)@[a-z0-9_]{4,}~iu', $view['caption']) !== 0) return null;
+    }
+    return transferPlainTextMarker($message, $scope['target_published_unixtime'], $scope['target_caption_sha256']);
+}
+
+/** Shared read-only proof for the registry reader and the ranked editor. */
+function transferPlainTextPreimage(string $message, string $embedHtml, string $archiveHtml): ?string
+{
+    if (!isset(transferRankedKeyboardConfig()['plain_text_targets'][$message])) return null;
+    try {
+        return transferPlainTextViews($message, parseTransferPublicWidget($embedHtml, 'anytour', $message, true),
+            parseTransferPublicWidget($archiveHtml, 'anytour', $message, true));
+    } catch (\Exception | \ValueError $error) {
+        return null;
+    }
+}
+
+function transferTargetPublicViews(string $message, string $embedBody, string $archiveBody, ?array $expected, bool $plainText = false): array
+{
+    $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message, $plainText);
+    $archive = parseTransferPublicWidget($archiveBody, 'anytour', $message, $plainText);
+    if ($plainText) {
+        $digest = transferPlainTextViews($message, $embedded, $archive);
+        requirePost($expected === null && $digest !== null, 'transfer_target_public_changed');
+        $embedded['plain_text_preimage_sha256'] = $digest;
+    }
     if ($expected !== null) {
         $embedded['inline_keyboard'] = transferPublicUrlKeyboard($embedBody, $message, true, 'transfer_target_keyboard_changed');
         $archive['inline_keyboard'] = transferPublicUrlKeyboard($archiveBody, $message, false, 'transfer_target_keyboard_changed');
@@ -818,7 +929,9 @@ function transferTargetPublic(array $row, bool|string $next, string $editorBotId
     if ($expected !== null) transferRequireKeyboardReview($row, $expected, transferRankedKeyboardReview($row), $editorBotId);
     $embed = transferReadBytes('https://t.me/anytour/'.$message.'?embed=1&mode=tme', $next);
     $archive = transferReadBytes('https://t.me/s/anytour?before='.((int)$message+1), $next);
-    $observed = transferTargetPublicViews($message, $embed, $archive, $expected);
+    $plainText = $ranked && isset(transferRankedKeyboardConfig()['plain_text_targets'][$message]);
+    if ($plainText) requirePost(transferPlainTextTarget($row), 'transfer_target_public_changed');
+    $observed = transferTargetPublicViews($message, $embed, $archive, $expected, $plainText);
     if ($ranked) $observed['newer_public_message_id'] = (string)$latest;
     return $observed;
 }
@@ -828,10 +941,13 @@ function transferPublicPreimage(array $row, array $source, array $target): void
     requirePost($source['url'] === 'https://t.me/any_toour/'.$row['source_message_id']
         && $source['single_photo'] === true && $source['caption_sha256'] === $row['source_caption_sha256']
         && $source['photo_marker_sha256'] === $row['source_photo_marker_sha256'], 'transfer_source_public_changed');
+    $mediaMatches = transferPlainTextTarget($row)
+        ? $target['single_photo'] === false && $target['photo_marker_sha256'] === null
+            && ($target['plain_text_preimage_sha256'] ?? null) === $row['target_photo_marker_sha256']
+        : $target['single_photo'] === true && $target['photo_marker_sha256'] === $row['target_photo_marker_sha256'];
     requirePost($target['url'] === 'https://t.me/anytour/'.$row['target_message_id']
-        && $target['single_photo'] === true && $target['published_unixtime'] === $row['target_published_unixtime']
-        && $target['caption_sha256'] === $row['target_caption_sha256']
-        && $target['photo_marker_sha256'] === $row['target_photo_marker_sha256'], 'transfer_target_public_changed');
+        && $target['published_unixtime'] === $row['target_published_unixtime']
+        && $target['caption_sha256'] === $row['target_caption_sha256'] && $mediaMatches, 'transfer_target_public_changed');
 }
 
 /**
