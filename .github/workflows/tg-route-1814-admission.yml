@@ -1,0 +1,24 @@
+name: Telegram TUI BLUE Seno release admission for PR1814
+on:
+  push:
+    branches: [ops/admit-tg-route-1814-20261130]
+    paths: ['.github/workflows/tg-route-1814-admission.yml']
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83
+          persist-credentials: false
+      - name: Fresh ordinary release admission for PR1814
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/release_priority.js --admit 1814 4e1a8bca4ca309a0fe69e759eb746e01a079edb3 9f6d77f6f75dbbeedddd0eda70ccadabe65a7f83
