@@ -2991,27 +2991,38 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const options=()=>({env,event,api:f.api});
   return {f,p,pending,body,env,event,source,native,own,failure,activation,relation,sourceFiles,branchRuns,originalHook,writes,terminalWrites,complete,options};
 }
-// The original PR1643 operation checked both the source API and its actual
-// checkout. Exercise exactly that checkout even when today's priority code differs.
-async function publisherBodyRecoveryCases(){
-  const project=path.resolve(__dirname,'..'),p=R.PUBLISHER_BODY_RECOVERY;
-  const priority='tools/release_priority.js',current=fs.readFileSync(path.join(project,priority));
-  if(R.gitBlob(current)===p.priority_code)return publisherBodyFixtureCases();
-  const pinned=fs.readFileSync(path.join(__dirname,'fixtures/pr1643/release_priority.js.txt'));
-  assert.equal(R.gitBlob(pinned),p.priority_code,'PR1643 priority fixture must be its authentic Git blob');
-  const replica=fs.mkdtempSync(path.join(os.tmpdir(),'pr1643-source-'));
-  try{
-    for(const name of p.source_files){
-      const dest=path.join(replica,name);
-      fs.mkdirSync(path.dirname(dest),{recursive:true});
-      if(name===priority)fs.writeFileSync(dest,pinned);
-      else fs.copyFileSync(path.join(project,name),dest);
+// Each historical recovery checked the priority file in its actual checkout.
+async function withHistoricalPriority(profile, fixture, run) {
+  const project = path.resolve(__dirname, '..');
+  const priority = 'tools/release_priority.js';
+  if (R.gitBlob(fs.readFileSync(path.join(project, priority))) === profile.priority_code) return run();
+  const pinned = fs.readFileSync(path.join(__dirname, 'fixtures', fixture, 'release_priority.js.txt'));
+  assert.equal(R.gitBlob(pinned), profile.priority_code, 'historical priority fixture must be its authentic Git blob');
+  const replica = fs.mkdtempSync(path.join(os.tmpdir(), fixture + '-source-'));
+  try {
+    for (const name of profile.source_files) {
+      const dest = path.join(replica, name);
+      fs.mkdirSync(path.dirname(dest), {recursive:true});
+      if (name === priority) fs.writeFileSync(dest, pinned);
+      else fs.copyFileSync(path.join(project, name), dest);
     }
-    const isolated=require(path.join(replica,'tests/run_deployment_release_regression.js'));
-    const completed=await isolated.publisherBodyRecoveryCases();
-    assertions+=completed;
+    // The later PR1785 priority module also imports forward-recovery helpers.
+    // Their files are ordinary dependencies and are outside this historical source manifest.
+    if (fixture === 'pr1785') {
+      for (const name of ['unstarted_1704_forward.js', 'partial_install_1702_forward.js',
+        'partial_install_1702_evidence.js', 'partial_install_1662_forward.js', 'release_slot_1701_recovery.js']) {
+        fs.copyFileSync(path.join(project,'tools',name), path.join(replica,'tools',name));
+      }
+    }
+    const isolated = require(path.join(replica, 'tests/run_deployment_release_regression.js'));
+    const completed = await isolated[run.name]();
+    assertions += completed;
     return completed;
-  }finally{fs.rmSync(replica,{recursive:true,force:true});}
+  } finally { fs.rmSync(replica,{recursive:true,force:true}); }
+}
+
+async function publisherBodyRecoveryCases() {
+  return withHistoricalPriority(R.PUBLISHER_BODY_RECOVERY,'pr1643',publisherBodyFixtureCases);
 }
 
 async function publisherBodyFixtureCases(){
@@ -3158,7 +3169,12 @@ async function publisherBodyFixtureCases(){
   return assertions-startAssertions;
 }
 
-async function publisherTimestampRecoveryCases(){
+async function publisherTimestampRecoveryCases() {
+  return withHistoricalPriority(R.PUBLISHER_TIMESTAMP_RECOVERY,'pr1785',publisherTimestampFixtureCases);
+}
+
+async function publisherTimestampFixtureCases(){
+  const startAssertions = assertions;
   const setup=()=>publisherBodyFixture(R.PUBLISHER_TIMESTAMP_RECOVERY);
   {
     const x=setup(),b=C.binding(x.f.pr,x.p.sha);
@@ -3225,6 +3241,7 @@ async function publisherTimestampRecoveryCases(){
     await refuses(()=>C.resumeTerminal(x.options()),'record_changed');
     equal(x.terminalWrites().length,0,'changed publisher after preparation cannot be freed');
   }
+  return assertions - startAssertions;
 }
 
 async function closedPrewriteOriginCases(){
@@ -3495,11 +3512,12 @@ async function main(){await heartbeat1751JobVisibilityCases();await superseded17
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
+  execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1818_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1662_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_exhausted_verify_1664_forward_regression.js')],{stdio:'inherit'});
   execFileSync('python3',[path.join(__dirname,'run_partial_install_1662_forward_sync.py')],{stdio:'inherit'});
   process.stdout.write('Deployment release regression: '+assertions+' assertions passed\n');}
-module.exports={unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
+module.exports={publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
 if(require.main===module)main().catch(e=>{process.stderr.write(String(e.stack||e)+'\n');process.exitCode=1;});
 
 
