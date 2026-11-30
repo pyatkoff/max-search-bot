@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 import tempfile
 import unittest
 import zipfile
@@ -111,6 +112,44 @@ class PacketInspection(unittest.TestCase):
     def inspect(self):
         return M.inspect_input(self.index_sha, self.archive, self.root, self.index_path)
 
+    def test_exact_prior_keyboard_requires_corroboration_identity_and_digest(self):
+        prior = {"text": "Old call to action", "url": "https://t.me/Fixture"}
+        pin = {"hotel_id": 1, "source_message_id": "1", "target_message_id": "2", "inline_keyboard": [[prior]]}
+        (self.root / "config/anytour_ranked_prior_keyboards.json").write_bytes(wire({"schema": 1, "rows": [pin], "reviews": []}))
+        public = self.row["target_public"]
+        button = {"text": prior["text"], "url_sha256": digest(prior["url"].encode()), "hotel_url": None}
+        public.update(buttons=[button], target_keyboard_archive_verified=True)
+        with patch.object(M, 'ROOT', self.root):
+            with self.assertRaisesRegex(ValueError, "method and attribution"):
+                M.compare(self.plan_row, self.row, self.channel)
+            evidence = self.root / "config/anytour_ranked_keyboard_evidence"
+            evidence.mkdir()
+            hashes = []
+            for kind in ("method", "attribution"):
+                raw = wire({"fixture_receipt": kind})
+                h = digest(raw)
+                (evidence / (h + ".json")).write_bytes(raw)
+                hashes.append(h)
+            review = {k: self.plan_row[k] for k in ("hotel_id", "source_message_id", "target_message_id", "source_version_id",
+                      "source_content_hash", "target_caption_sha256", "target_photo_marker_sha256", "target_published_unixtime")}
+            review.update(next_caption_sha256=digest(self.plan_row["next_caption"].encode()), button_text=self.channel["button_text"],
+                          bot_url=self.channel["bot_url"], inline_keyboard=pin["inline_keyboard"], editor_bot_id="42",
+                          method_receipt_sha256=hashes[0], attribution_receipt_sha256=hashes[1])
+            self.row.update(prior_keyboard_review=review, observed_editor_bot_id="42")
+            policy = self.root / "config/anytour_ranked_prior_keyboards.json"
+            policy.write_bytes(wire({"schema": 1, "rows": [pin], "reviews": [review]}))
+            M.compare(self.plan_row, self.row, self.channel)
+            self.assertFalse(M.prior_keyboard_review_matches(dict(self.plan_row, next_caption="Changed"), self.row, self.channel))
+            self.assertFalse(M.prior_keyboard_review_matches(self.plan_row, dict(self.row, observed_editor_bot_id="41"), self.channel))
+            (evidence / (hashes[1] + ".json")).write_bytes(b"changed")
+            self.assertFalse(M.prior_keyboard_review_matches(self.plan_row, self.row, self.channel))
+            for update in ({"buttons": []}, {"buttons": [button, button]}, {"target_keyboard_archive_verified": False},
+                           {"buttons": [dict(button, text="Changed")]}, {"buttons": [dict(button, url_sha256="0" * 64)]},
+                           {"buttons": [dict(button, hotel_url="https://t.me/anyru_bot?start=p_test")]}):
+                self.assertFalse(M.target_keyboard_matches(self.plan_row, dict(public, **update)))
+            for update in ({"hotel_id": 2}, {"source_message_id": "3"}, {"target_message_id": "4"}):
+                self.assertFalse(M.target_keyboard_matches(dict(self.plan_row, **update), public))
+
     def test_inspection_has_no_approval(self):
         result = self.inspect()
         self.assertTrue(result['evidence_only'])
@@ -121,6 +160,7 @@ class PacketInspection(unittest.TestCase):
 
     def test_existing_approval_path_still_requires_allowlist(self):
         old_root, old_approvals = M.ROOT, M.APPROVALS
+        (self.root / "config/anytour_ranked_prior_keyboards.json").write_bytes(wire({"schema": 1, "rows": []}))
         M.ROOT = self.root
         M.APPROVALS = self.root / 'config/anytour_ranked_approved_indexes.json'
         self.addCleanup(lambda: setattr(M, 'ROOT', old_root))

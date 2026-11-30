@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "rows": [
+    {
+      "hotel_id": 50261,
+      "source_message_id": "713",
+      "target_message_id": "1725",
+      "inline_keyboard": [
+        [
+          {
+            "text": "ПОДОБРАТЬ ТУР 🔎",
+            "url": "https://t.me/anyru_bot?start=tg_anytour_msk"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 54914,
+      "source_message_id": "879",
+      "target_message_id": "1706",
+      "inline_keyboard": [
+        [
+          {
+            "text": "ПОДОБРАТЬ ТУР 🔎",
+            "url": "https://t.me/anyru_bot?start=tg_anytour_msk"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 1313,
+      "source_message_id": "329",
+      "target_message_id": "1056",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 28509,
+      "source_message_id": "485",
+      "target_message_id": "1077",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    }
+  ],
+  "reviews": []
+}

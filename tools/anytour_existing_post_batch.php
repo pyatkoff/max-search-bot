@@ -527,6 +527,7 @@ function transferPublicAllowed(string $channel, string $message, bool|string $ne
 function transferReadBytes(string $url, bool|string $next = false): string
 {
     $allowed = $next ? [] : [TRANSFER_MONITOR_URL];
+    if ($url === 'https://t.me/s/anytour' && transferApprovedRankedIndex($next) !== null) $allowed[] = $url;
     foreach ((transferProfilePairs($next)) as $pair) {
         $allowed[] = 'https://t.me/anytour/'.$pair['target'].'?embed=1&mode=tme';
         $allowed[] = 'https://t.me/s/anytour?before='.((int)$pair['target']+1);
@@ -627,21 +628,199 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
         'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons];
 }
 
-function transferGuardTargetKeyboard(array $embedded, array $archive): void
+/** Installed application data, never taken from an incoming ranked packet. */
+function transferRankedKeyboardConfig(): array
+{
+    static $config = null;
+    if ($config !== null) return $config;
+    $raw = file_get_contents(dirname(__DIR__).'/config/anytour_ranked_prior_keyboards.json');
+    requirePost(is_string($raw), 'transfer_prior_keyboard_config_invalid');
+    $data = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+    requirePost(($data['schema'] ?? null) === 1, 'transfer_prior_keyboard_config_invalid');
+    $result = [];
+    foreach (['rows','reviews'] as $key) {
+        requirePost(is_array($data[$key] ?? null) && array_is_list($data[$key]), 'transfer_prior_keyboard_config_invalid');
+        $result[$key] = [];
+        foreach ($data[$key] as $entry) {
+            requirePost(is_array($entry) && is_int($entry['hotel_id'] ?? null)
+                && is_string($entry['source_message_id'] ?? null) && is_string($entry['target_message_id'] ?? null)
+                && is_array($entry['inline_keyboard'] ?? null) && $entry['inline_keyboard'] !== []
+                && !isset($result[$key][$entry['target_message_id']]), 'transfer_prior_keyboard_config_invalid');
+            $result[$key][$entry['target_message_id']] = $entry;
+        }
+    }
+    return $config = $result;
+}
+
+function transferRankedPriorKeyboard(array $row): ?array
+{
+    $pin = transferRankedKeyboardConfig()['rows'][$row['target_message_id']] ?? null;
+    if ($pin === null) return null;
+    requirePost($row['hotel_id'] === $pin['hotel_id'] && $row['source_message_id'] === $pin['source_message_id'],
+        'transfer_target_keyboard_changed');
+    return $pin['inline_keyboard'];
+}
+
+/** Original evidence is independently selected by the installed application review. */
+function transferKeyboardEvidence(string $digest): array
+{
+    $reason = 'transfer_target_keyboard_review_unconfirmed';
+    requirePost(preg_match('/\A[a-f0-9]{64}\z/D', $digest) === 1, $reason);
+    $path = dirname(__DIR__).'/config/anytour_ranked_keyboard_evidence/'.$digest.'.json';
+    requirePost(realpath($path) === $path && is_file($path), $reason);
+    $raw = file_get_contents($path, false, null, 0, 65537);
+    requirePost(is_string($raw) && strlen($raw) <= 65536 && hash_equals($digest, hash('sha256', $raw)), $reason);
+    $evidence = json_decode($raw, true, 32);
+    requirePost(is_array($evidence), $reason);
+    return $evidence;
+}
+
+function transferKeyboardReviewEvidence(array $review, array $method, array $attribution): void
+{
+    $reason = 'transfer_target_keyboard_review_unconfirmed';
+    $actor = $method['getMe']['result'] ?? [];
+    $update = $method['update'] ?? [];
+    $message = $update['channel_post'] ?? $update['edited_channel_post'] ?? null;
+    requirePost(($method['method'] ?? null) === 'editMessageMedia' && ($method['getMe']['ok'] ?? null) === true
+        && ($actor['is_bot'] ?? null) === true && strtolower((string)($actor['username'] ?? '')) === 'anyru_bot'
+        && preg_match('/\A[1-9][0-9]{0,19}\z/D', (string)($actor['id'] ?? '')) === 1
+        && (string)$actor['id'] === ($review['editor_bot_id'] ?? null)
+        && is_int($update['update_id'] ?? null) && is_array($message)
+        && !(isset($update['channel_post']) && isset($update['edited_channel_post']))
+        && ($message['chat']['type'] ?? null) === 'channel'
+        && strtolower((string)($message['chat']['username'] ?? '')) === 'anytour'
+        && (string)($message['chat']['id'] ?? '') === '-1001845835645'
+        && (string)($message['message_id'] ?? '') === $review['target_message_id']
+        && ($message['date'] ?? null) === $review['target_published_unixtime']
+        && is_string($message['caption'] ?? null) && hash('sha256', $message['caption']) === $review['target_caption_sha256']
+        && is_array($message['photo'] ?? null) && array_is_list($message['photo']) && $message['photo'] !== []
+        && ($message['has_protected_content'] ?? false) === false && ($message['is_paid_post'] ?? false) === false
+        && !array_intersect(['paid_media','media_group_id','business_connection_id','suggested_post_info',
+            'video','audio','document','video_note','animation','voice','sticker','live_photo'], array_keys($message)), $reason);
+    foreach ($message['photo'] as $size) {
+        requirePost(is_array($size) && is_string($size['file_id'] ?? null) && $size['file_id'] !== ''
+            && is_string($size['file_unique_id'] ?? null) && $size['file_unique_id'] !== '', $reason);
+    }
+    $markup = $message['reply_markup'] ?? null;
+    requirePost(is_array($markup) && array_keys($markup) === ['inline_keyboard']
+        && is_array($markup['inline_keyboard']), $reason);
+    $keyboard = [];
+    foreach ($markup['inline_keyboard'] as $row) {
+        requirePost(is_array($row) && array_is_list($row) && $row !== [], $reason);
+        $items = [];
+        foreach ($row as $button) {
+            requirePost(is_array($button) && count($button) === 2 && is_string($button['text'] ?? null)
+                && is_string($button['url'] ?? null), $reason);
+            $items[] = ['text'=>$button['text'], 'url'=>$button['url']];
+        }
+        $keyboard[] = $items;
+    }
+    requirePost($keyboard === $review['inline_keyboard'], $reason);
+    // This editorial receipt records the attribution decision for this exact replacement.
+    // Its immutable bytes are admitted separately from the method receipt and the data packet.
+    requirePost(($attribution['decision'] ?? null) === 'replace_preserving_outgoing_attribution'
+        && ($attribution['channel_id'] ?? null) === '-1001845835645'
+        && ($attribution['source_key'] ?? null) === 'tg_anytour_msk', $reason);
+    foreach (['hotel_id','source_message_id','target_message_id','source_version_id','source_content_hash',
+        'target_published_unixtime','target_caption_sha256','target_photo_marker_sha256','inline_keyboard',
+        'next_caption_sha256','button_text','bot_url'] as $key) {
+        requirePost(isset($review[$key]) && ($attribution[$key] ?? null) === $review[$key], $reason);
+    }
+}
+
+function transferRankedKeyboardReview(array $identity): ?array
+{
+    $review = transferRankedKeyboardConfig()['reviews'][$identity['target_message_id']] ?? null;
+    if ($review === null || $review['hotel_id'] !== $identity['hotel_id']
+        || $review['source_message_id'] !== $identity['source_message_id']) return null;
+    $method = $review['method_receipt_sha256'] ?? null;
+    $attribution = $review['attribution_receipt_sha256'] ?? null;
+    requirePost(is_string($method) && is_string($attribution) && $method !== $attribution,
+        'transfer_target_keyboard_review_unconfirmed');
+    transferKeyboardReviewEvidence($review, transferKeyboardEvidence($method), transferKeyboardEvidence($attribution));
+    return $review;
+}
+
+function transferRequireKeyboardReview(array $row, array $expected, ?array $review, string $editorBotId): void
+{
+    $reason = 'transfer_target_keyboard_review_unconfirmed';
+    requirePost($review !== null && $review['inline_keyboard'] === $expected
+        && $review['editor_bot_id'] === $editorBotId, $reason);
+    foreach (['hotel_id','source_message_id','target_message_id','source_version_id','source_content_hash',
+        'target_published_unixtime','target_caption_sha256','target_photo_marker_sha256',
+        'next_caption_sha256','button_text','bot_url'] as $key) {
+        requirePost(isset($row[$key]) && ($review[$key] ?? null) === $row[$key], $reason);
+    }
+}
+
+function transferGuardTargetKeyboard(array $embedded, array $archive, ?array $expected = null): void
 {
     requirePost($embedded['url'] === $archive['url']
         && $embedded['published_unixtime'] === $archive['published_unixtime']
         && $embedded['caption_sha256'] === $archive['caption_sha256'], 'transfer_target_public_changed');
-    requirePost($embedded['buttons'] === [] && $archive['buttons'] === [], 'transfer_target_keyboard_changed');
+    if ($expected === null) {
+        requirePost($embedded['buttons'] === [] && $archive['buttons'] === [], 'transfer_target_keyboard_changed');
+        return;
+    }
+    requirePost($archive['single_photo'] && $embedded['single_photo']
+        && $archive['photo_marker_sha256'] === $embedded['photo_marker_sha256'], 'transfer_target_public_changed');
+    requirePost($archive['inline_keyboard'] === $expected
+        && ($embedded['inline_keyboard'] === [] || $embedded['inline_keyboard'] === $expected)
+        && array_filter(array_column($archive['buttons'], 'hotel_url')) === [], 'transfer_target_keyboard_changed');
 }
 
-function transferTargetPublic(string $message, bool|string $next): array
+function transferTargetPublicViews(string $message, string $embedBody, string $archiveBody, ?array $expected): array
 {
-    $embedded = transferPublic('anytour', $message, $next);
-    $archiveUrl = 'https://t.me/s/anytour?before='.((int)$message+1);
-    $archive = parseTransferPublic(transferReadBytes($archiveUrl, $next), 'anytour', $message, $next);
-    transferGuardTargetKeyboard($embedded, $archive);
+    $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message);
+    $archive = parseTransferPublicWidget($archiveBody, 'anytour', $message);
+    if ($expected !== null) {
+        $embedded['inline_keyboard'] = transferPublicUrlKeyboard($embedBody, $message, true, 'transfer_target_keyboard_changed');
+        $archive['inline_keyboard'] = transferPublicUrlKeyboard($archiveBody, $message, false, 'transfer_target_keyboard_changed');
+    }
+    transferGuardTargetKeyboard($embedded, $archive, $expected);
+    if ($expected !== null) $embedded['prior_inline_keyboard'] = $archive['inline_keyboard'];
     return $embedded + ['archive_keyboard_verified'=>true, 'archive_html_sha256'=>$archive['html_sha256']];
+}
+
+/** A dated, canonical public post with a greater channel MID proves this target is historical. */
+function transferLatestVisibleMid(string $html): int
+{
+    $doc = new DOMDocument('1.0', 'UTF-8');
+    requirePost(strlen($html) <= 1000000 && $html !== ''
+        && @$doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING), 'transfer_read_unavailable');
+    $xp = new DOMXPath($doc);
+    $latest = 0;
+    foreach ($xp->query('//*[@data-post]') as $node) {
+        if (!preg_match('~\Aanytour/([1-9][0-9]{0,9})\z~D', $node->getAttribute('data-post'), $match)) continue;
+        $time = $xp->query('.//a[@href="https://t.me/anytour/'.$match[1].'" and '
+            .'contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_date ")]/time[@datetime]', $node);
+        if ($time && $time->length === 1) $latest = max($latest, (int)$match[1]);
+    }
+    requirePost($latest > 0, 'transfer_read_unavailable');
+    return $latest;
+}
+
+function transferRequireOlderTarget(string $mid, int $latest): void
+{
+    requirePost((int)$mid < $latest, 'transfer_target_latest_post');
+}
+
+function transferTargetPublic(array $row, bool|string $next, string $editorBotId, ?int $latest = null): array
+{
+    $message = $row['target_message_id'];
+    requirePost(transferPublicAllowed('anytour', $message, $next), 'transfer_public_scope_invalid');
+    $ranked = transferApprovedRankedIndex($next) !== null;
+    if ($ranked) {
+        $latest ??= transferLatestVisibleMid(transferReadBytes('https://t.me/s/anytour', $next));
+        transferRequireOlderTarget($message, $latest);
+    }
+    $expected = $ranked ? transferRankedPriorKeyboard($row) : null;
+    if ($expected !== null) transferRequireKeyboardReview($row, $expected, transferRankedKeyboardReview($row), $editorBotId);
+    $embed = transferReadBytes('https://t.me/anytour/'.$message.'?embed=1&mode=tme', $next);
+    $archive = transferReadBytes('https://t.me/s/anytour?before='.((int)$message+1), $next);
+    $observed = transferTargetPublicViews($message, $embed, $archive, $expected);
+    if ($ranked) $observed['newer_public_message_id'] = (string)$latest;
+    return $observed;
 }
 
 function transferPublicPreimage(array $row, array $source, array $target): void
@@ -1147,13 +1326,14 @@ function transferChannelRights(ChannelPostRegistryService $registry): array
         && $channel['bot_url'] === 'https://t.me/anyru_bot' && ($channel['post_mode'] ?? 'append_button') === 'append_button'
         && ($identity['project_key'] ?? '') === 'anytour' && ($identity['bot_key'] ?? '') === 'anyru_bot',
         'transfer_channel_identity_changed');
-    $username = false;
-    $read = static function (string $platform, string $method, string $path, array $query, ?array $body) use (&$username): array {
+    $username = false; $editorBotId = '';
+    $read = static function (string $platform, string $method, string $path, array $query, ?array $body) use (&$username, &$editorBotId): array {
         requirePost($platform === 'telegram' && $method === 'POST' && $query === []
             && in_array($path, ['getMe','getChatMember','getChat'], true)
             && ($path === 'getMe' || (string)($body['chat_id'] ?? '') === '-1001845835645'),
             'transfer_rights_scope_invalid');
         $response = ChannelPostApiTransport::buttonRequest($platform, $method, $path, $query, $body);
+        if ($path === 'getMe') $editorBotId = (string)($response['data']['result']['id'] ?? '');
         if ($path === 'getChat') $username = strtolower((string)($response['data']['result']['username'] ?? '')) === 'anytour';
         return $response;
     };
@@ -1167,7 +1347,7 @@ function transferChannelRights(ChannelPostRegistryService $registry): array
         && ($response['data']['ok'] ?? null) === true && ($source['type'] ?? '') === 'channel'
         && (string)($source['id'] ?? '') === '-1002262666616'
         && strtolower((string)($source['username'] ?? '')) === 'any_toour', 'transfer_source_channel_changed');
-    return $channel;
+    return $channel + ['verified_editor_bot_id'=>$editorBotId];
 }
 
 /** A durable local receipt is independent of ordinary button-version attempt counters. */
@@ -1198,7 +1378,7 @@ function transferLocalPublicHold(string $reason): bool
         'public_identity_changed',
         'transfer_source_public_changed',
         'transfer_target_public_changed',
-        'transfer_target_keyboard_changed',
+        'transfer_target_keyboard_changed', 'transfer_target_keyboard_review_unconfirmed', 'transfer_target_latest_post',
     ], true);
 }
 
@@ -1441,22 +1621,37 @@ function publisherKeyboardPublic(string $archive, string $embedded, array $plan)
             && $observed['caption_sha256'] === $plan['target_caption_sha256']
             && $observed['photo_marker_sha256'] === $plan['target_photo_marker_sha256'], 'publisher_pilot_preimage_changed');
     }
+    $post['reply_markup'] = ['inline_keyboard'=>transferPublicUrlKeyboard($archive, '1047', false,
+        'publisher_pilot_keyboard_unsupported')];
+    return $post;
+}
+
+function transferPublicUrlKeyboard(string $body, string $message, bool $allowEmpty, string $reason): array
+{
     $doc = new DOMDocument('1.0', 'UTF-8');
-    requirePost(@$doc->loadHTML('<?xml encoding="UTF-8">'.$archive, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING),
-        'publisher_pilot_keyboard_unavailable');
+    requirePost(@$doc->loadHTML('<?xml encoding="UTF-8">'.$body, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING),
+        $reason);
     $xp = new DOMXPath($doc);
     $cls = static fn(string $c): string => 'contains(concat(" ",normalize-space(@class)," ")," '.$c.' ")';
-    $nodes = $xp->query('//*[@data-post="anytour/1047"]');
-    requirePost($nodes && $nodes->length === 1, 'publisher_pilot_keyboard_unavailable');
+    $nodes = $xp->query('//*[@data-post="anytour/'.$message.'"]');
+    requirePost($nodes && $nodes->length === 1, $reason);
     $node = $nodes->item(0);
     $rows = $xp->query('.//*['.$cls('tgme_widget_message_inline_row').']', $node);
     $all = $xp->query('.//*['.$cls('tgme_widget_message_inline_button').']', $node);
-    requirePost($rows && $rows->length > 0 && $rows->length <= 3
-        && $all && $all->length > 0 && $all->length <= 3, 'publisher_pilot_keyboard_unsupported');
+    $wrappers = $xp->query('.//*['.$cls('tgme_widget_message_inline_keyboard').']', $node);
+    if ($allowEmpty && $rows && $rows->length === 0 && $all && $all->length === 0) {
+        requirePost($wrappers && $wrappers->length === 0, $reason);
+        return [];
+    }
+    requirePost($wrappers && $wrappers->length === 1 && $rows && $rows->length > 0 && $rows->length <= 3
+        && $xp->query('./*', $wrappers->item(0))->length === $rows->length
+        && $all && $all->length > 0 && $all->length <= 3, $reason);
     $keyboard = []; $count = 0;
     foreach ($rows as $row) {
         $buttons = $xp->query('./*['.$cls('tgme_widget_message_inline_button').']', $row);
-        requirePost($buttons && $buttons->length > 0 && $buttons->length <= 3, 'publisher_pilot_keyboard_unsupported');
+        requirePost($row->parentNode->isSameNode($wrappers->item(0))
+            && $buttons && $buttons->length > 0 && $buttons->length <= 3
+            && $xp->query('./*', $row)->length === $buttons->length, $reason);
         $items = [];
         foreach ($buttons as $button) {
             $url = $button->getAttribute('href');
@@ -1470,17 +1665,16 @@ function publisherKeyboardPublic(string $archive, string $embedded, array $plan)
                 && $text !== '' && mb_check_encoding($text, 'UTF-8')
                 && mb_strlen($text, 'UTF-8') <= 120 && preg_match('/[\x00-\x1f\x7f]/u', $text) === 0
                 && preg_match('~\Ahttps://[^\s<>"\x00-\x1f]{1,2000}\z~uD', $url) === 1,
-                'publisher_pilot_keyboard_unsupported');
+                $reason);
             $parsed = parse_url($url);
             requirePost(is_array($parsed) && isset($parsed['host']) && !isset($parsed['user']) && !isset($parsed['pass'])
-                && !isset($parsed['port']), 'publisher_pilot_keyboard_unsupported');
+                && !isset($parsed['port']), $reason);
             $items[] = ['text'=>$text, 'url'=>$url]; $count++;
         }
         $keyboard[] = $items;
     }
-    requirePost($count === $all->length, 'publisher_pilot_keyboard_unsupported');
-    $post['reply_markup'] = ['inline_keyboard'=>$keyboard];
-    return $post;
+    requirePost($count === $all->length, $reason);
+    return $keyboard;
 }
 
 function publisherKeyboardBody(array $before, array $plan): array
@@ -2314,7 +2508,7 @@ function applyTransferPlan(string $root, string $approvedDigest, string $applica
         $pdo = ConversationDb::connection();
         requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql', 'transfer_native_database_required');
         $registry = new ChannelPostRegistryService($pdo);
-        transferChannelRights($registry);
+        $editorBotId = transferChannelRights($registry)['verified_editor_bot_id'];
         foreach ($plan['rows'] as $row) {
             $operation = 'anytour-issue1566-historical-tg-media-'.$row['target_message_id'].'-v1';
             $q = $pdo->prepare('SELECT GET_LOCK(?,0)'); $q->execute([$operation]);
@@ -2367,13 +2561,16 @@ function applyTransferPlan(string $root, string $approvedDigest, string $applica
             $export = json_decode(transferReadBytes($plan['monitor_source_url']), true, 64, JSON_THROW_ON_ERROR);
             requirePost(is_array($export), 'transfer_price_export_invalid');
         }
+        // Share a fresh archive read across preflight, then reread for each actual edit.
+        $latest = null;
         // Validate every row before any identity reservation or publication change.
         foreach ($plan['rows'] as $row) {
             if (isset($preflightHolds[$row['target_message_id']])) continue;
             if (!$next) transferPrice($plan, $row, $export, time());
             try {
+                if ($approvedIndex !== null) $latest ??= transferLatestVisibleMid(transferReadBytes('https://t.me/s/anytour', $next));
                 transferPublicPreimage($row, transferPublic('any_toour', $row['source_message_id'], $next),
-                    transferTargetPublic($row['target_message_id'], $next));
+                    transferTargetPublic($row, $next, $editorBotId, $latest));
             } catch (RuntimeException $error) {
                 $reason = $error->getMessage();
                 if (!$independentRows || !transferLocalPublicHold($reason)) throw $error;
@@ -2401,10 +2598,10 @@ function applyTransferPlan(string $root, string $approvedDigest, string $applica
                     return $registry->reserveTelegramHotelTransfer($registryRow, $approvedDigest,
                         static fn(array $validated, string $digest): bool => $validated === $registryRow && $digest === $approvedDigest);
                 },
-                'prepare'=>static function (array $reservation) use ($pdo, $registry, $row, $plan, $next, $independentRows, &$preparedExport): array {
+                'prepare'=>static function (array $reservation) use ($pdo, $registry, $row, $plan, $next, $independentRows, $editorBotId, &$preparedExport): array {
                     $source = transferSource($pdo, $registry, $row, $independentRows);
                     $sourcePublic = transferPublic('any_toour', $row['source_message_id'], $next);
-                    $targetPublic = transferTargetPublic($row['target_message_id'], $next);
+                    $targetPublic = transferTargetPublic($row, $next, $editorBotId);
                     transferPublicPreimage($row, $sourcePublic, $targetPublic);
                     $evidence = ['source_public'=>$sourcePublic,'target_public'=>$targetPublic];
                     if (!$next) {

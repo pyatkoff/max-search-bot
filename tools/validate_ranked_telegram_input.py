@@ -61,6 +61,58 @@ def registry(zip_path, index, *, allow_read_only_snapshot=False):
     return by_hotel, d["target_channel"]
 
 
+def target_keyboard_matches(plan, public):
+    # Read the publisher's checked-out policy. The detached data packet cannot supply its own pins.
+    config = json.loads((ROOT / "config/anytour_ranked_prior_keyboards.json").read_bytes())
+    require(config["schema"] == 1 and isinstance(config["rows"], list), "invalid prior keyboard policy")
+    pins = [pin for pin in config["rows"] if pin["target_message_id"] == plan["target_message_id"]]
+    if not pins:
+        return public["buttons"] == []
+    if len(pins) != 1:
+        return False
+    pin = pins[0]
+    if (plan["hotel_id"], plan["source_message_id"]) != (pin["hotel_id"], pin["source_message_id"]):
+        return False
+    keyboard = pin["inline_keyboard"]
+    if len(keyboard) != 1 or len(keyboard[0]) != 1 or public.get("target_keyboard_archive_verified") is not True:
+        return False
+    button = keyboard[0][0]
+    return public["buttons"] == [{"text": button["text"], "hotel_url": None,
+                                  "url_sha256": sha(button["url"].encode())}]
+
+
+def prior_keyboard_review_matches(plan, row, channel):
+    review = row.get("prior_keyboard_review")
+    if not isinstance(review, dict):
+        return False
+    config = json.loads((ROOT / "config/anytour_ranked_prior_keyboards.json").read_bytes())
+    matches = [approved for approved in config["reviews"] if approved["target_message_id"] == plan["target_message_id"]]
+    if matches != [review]:
+        return False
+    expected = {k: plan[k] for k in ("hotel_id", "source_message_id", "target_message_id", "source_version_id",
+                                      "source_content_hash", "target_caption_sha256", "target_photo_marker_sha256",
+                                      "target_published_unixtime")}
+    pins = [pin for pin in config["rows"] if pin["target_message_id"] == plan["target_message_id"]]
+    if len(pins) != 1:
+        return False
+    expected.update(next_caption_sha256=sha(plan["next_caption"].encode()), button_text=channel["button_text"],
+                    bot_url=channel["bot_url"], inline_keyboard=pins[0]["inline_keyboard"],
+                    editor_bot_id=row.get("observed_editor_bot_id"))
+    if not isinstance(expected["editor_bot_id"], str) or not re.fullmatch(r"[1-9][0-9]{0,19}", expected["editor_bot_id"]):
+        return False
+    if any(type(review.get(k)) is not type(v) or review[k] != v for k, v in expected.items()):
+        return False
+    receipts = [review.get(name) for name in ("method_receipt_sha256", "attribution_receipt_sha256")]
+    if any(not isinstance(h, str) or not re.fullmatch(r"[0-9a-f]{64}", h) for h in receipts) or receipts[0] == receipts[1]:
+        return False
+    # The installed publisher authenticates the two original receipts before the reader emits this record.
+    for h in receipts:
+        path = ROOT / "config/anytour_ranked_keyboard_evidence" / (h + ".json")
+        if path.resolve() != path or not path.is_file() or path.stat().st_size > 65536 or sha(path.read_bytes()) != h:
+            return False
+    return True
+
+
 def compare(plan, row, channel):
     require(isinstance(plan["next_caption"], str) and not re.search(r"₽|💰\s*От\s+\d|Цена найдена мониторингом",
             plan["next_caption"], re.IGNORECASE), "historical monitor price in destination caption")
@@ -70,11 +122,14 @@ def compare(plan, row, channel):
             and row["existing_large_channel_hotel_registry_matches"] == [] and row["target_native"] is None, "native pair not eligible")
     s, t, n = row["source_public"], row["target_public"], row["source_native"]
     require(s["ok"] is True and t["ok"] is True and s["single_photo"] is True and t["single_photo"] is True
-            and t["buttons"] == [] and s["url"] == n["post_url"] == "https://t.me/any_toour/" + row["source_message_id"]
+            and target_keyboard_matches(plan, t) and s["url"] == n["post_url"] == "https://t.me/any_toour/" + row["source_message_id"]
             and t["url"] == "https://t.me/anytour/" + row["target_message_id"] and n["state"] == "sent"
             and n["current_token_resolves"] is True
             and n["native_claim_held_or_unknown"] is False and n["hotel_id"] == row["hotel_id"]
             and n["caption_sha256"] == s["caption_sha256"] and len(n["attachments"]) == 1, "source or target changed")
+    # A matching public button establishes the preimage only.
+    if t["buttons"]:
+        require(prior_keyboard_review_matches(plan, row, channel), "original method and attribution review unconfirmed")
     # The editor creates its own destination button. The original token must resolve to this source.
     photo = n["attachments"][0]
     require(photo["type"] == "image" and photo["provider"] == "telegram" and photo["reusable_telegram_photo"] is True,
