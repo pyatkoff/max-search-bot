@@ -1951,6 +1951,36 @@ $reason = null;
 try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,array_replace($plainSource,['single_photo'=>false]),$plainObserved); }
 catch (RuntimeException $error) { $reason = $error->getMessage(); }
 channelPostCheck('text target still requires a verified source photograph', $reason, 'transfer_source_public_changed');
+// Native reader 46395559195 / artifact 15366235434. Fixtures omit ephemeral view/peer handles and the avatar CDN token.
+$widget647 = file_get_contents(__DIR__.'/fixtures/telegram-647-embed.html');
+$archive647 = file_get_contents(__DIR__.'/fixtures/telegram-647-archive.html');
+channelPostCheck('native Rixos embed and archive agree on the historical text preimage',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('647', $widget647, $archive647), $plainMarker);
+$actualViews647 = AnyTour\ExistingPostBatch\transferTargetPublicViews('647', $widget647, $archive647, null, true);
+AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow, $plainSource, $actualViews647);
+channelPostCheck('ranked writer verifies the same native Rixos public views', $actualViews647['plain_text_preimage_sha256'], $plainMarker);
+$logo647 = '<a class="tgme_widget_message_bubble_logo" href="//core.telegram.org/widgets"></a>';
+$footer647 = '<div class="tgme_widget_message_link accent_color"><a href="https://t.me/anytour/647" class="link_anchor flex_ellipsis">'
+    .'<span class="ellipsis">t.me/anytour</span>/647</a></div>';
+foreach ([
+    'logo href'=>str_replace('//core.telegram.org/widgets','//example.org/widgets',$widget647),
+    'footer href'=>str_replace($footer647,str_replace('https://t.me/anytour/647','https://t.me/anytour/693',$footer647),$widget647),
+    'footer label'=>str_replace('class="ellipsis">t.me/anytour','class="ellipsis">Another channel',$widget647),
+    'footer sibling'=>str_replace($footer647,str_replace('</a></div>','</a><a href="https://example.org">Tour</a></div>',$footer647),$widget647),
+    'footer handler'=>str_replace('class="link_anchor flex_ellipsis"','class="link_anchor flex_ellipsis" onclick="other()"',$widget647),
+    'logo sibling'=>str_replace($logo647,$logo647.'<a href="https://example.org">Tour</a>',$widget647),
+    'duplicate logo'=>str_replace($logo647,$logo647.$logo647,$widget647),
+    'duplicate footer'=>str_replace($footer647,$footer647.$footer647,$widget647),
+    'logo inside caption'=>str_replace('Друзья',$logo647.'Друзья',str_replace($logo647,'',$widget647)),
+    'footer inside caption'=>str_replace('Друзья',$footer647.'Друзья',str_replace($footer647,'',$widget647)),
+    'foreign datetime class'=>str_replace('class="tgme_widget_message_author accent_color"','class="tgme_widget_message_author datetime"',$widget647),
+    'attachment'=>str_replace($logo647,$logo647.'<div class="tgme_widget_message_poll"></div>',$widget647),
+] as $name=>$changed) {
+    channelPostCheck('native Rixos embed rejects '.$name, AnyTour\ExistingPostBatch\transferPlainTextPreimage('647',$changed,$archive647), null);
+}
+channelPostCheck('Telegram embed presentation links are inadmissible in the archive',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('647',$widget647,$widget647),null);
+
 $reason = null;
 try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,$plainSource,array_diff_key($plainObserved,['plain_text_preimage_sha256'=>true])); }
 catch (RuntimeException $error) { $reason = $error->getMessage(); }
