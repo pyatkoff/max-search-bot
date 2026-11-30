@@ -113,6 +113,38 @@ def prior_keyboard_review_matches(plan, row, channel):
     return True
 
 
+def target_preimage_marker(row):
+    target = row["target_public"]
+    if target["single_photo"] is True:
+        marker = target["photo_marker_sha256"]
+        require(isinstance(marker, str) and re.fullmatch(r"[0-9a-f]{64}", marker)
+                and target.get("plain_text_preimage_sha256") is None, "conflicting target photo preimage")
+        return marker
+    views = target.get("plain_text_views_sha256")
+    require(isinstance(views, dict) and set(views) == {"embed", "archive"}
+            and all(isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h) for h in views.values())
+            and target.get("html_sha256") == views["embed"], "missing plain text archive or embed evidence")
+    marker = target.get("plain_text_preimage_sha256")
+    require(target.get("single_photo") is False and target.get("photo_marker_sha256") is None
+            and target.get("target_keyboard_archive_verified") is True and target.get("buttons") == []
+            and target.get("photo_count") == 0 and target.get("other_media_count") == 0 and target.get("caption_links") == []
+            and type(target.get("published_unixtime")) is int and target["published_unixtime"] > 0
+            and isinstance(target.get("caption_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", target["caption_sha256"])
+            and isinstance(row.get("target_message_id"), str) and re.fullmatch(r"[1-9][0-9]{0,9}", row["target_message_id"]),
+            "plain text target was not verified")
+    policy = json.loads((ROOT / "config/anytour_ranked_prior_keyboards.json").read_bytes())
+    approved = [pin for pin in policy.get("plain_text_targets", []) if pin["target_message_id"] == row["target_message_id"]]
+    scope = {k: row[k] for k in ("hotel_id", "source_message_id", "target_message_id")}
+    scope.update(target_published_unixtime=target["published_unixtime"], target_caption_sha256=target["caption_sha256"])
+    require(policy["schema"] == 1 and len(approved) == 1
+            and all(type(approved[0].get(k)) is type(v) and approved[0][k] == v for k, v in scope.items()),
+            "plain text pair outside the reviewed scope")
+    expected = sha(("\n".join(["telegram-plain-text-preimage-v1", row["target_message_id"],
+                              str(target["published_unixtime"]), target["caption_sha256"]])).encode())
+    require(marker == expected, "plain text target proof changed")
+    return expected
+
+
 def compare(plan, row, channel):
     require(isinstance(plan["next_caption"], str) and not re.search(r"₽|💰\s*От\s+\d|Цена найдена мониторингом",
             plan["next_caption"], re.IGNORECASE), "historical monitor price in destination caption")
@@ -121,7 +153,7 @@ def compare(plan, row, channel):
             and row["prior_media_operation_directory_exists"] is False and row["target_current_pin_matches"] is False
             and row["existing_large_channel_hotel_registry_matches"] == [] and row["target_native"] is None, "native pair not eligible")
     s, t, n = row["source_public"], row["target_public"], row["source_native"]
-    require(s["ok"] is True and t["ok"] is True and s["single_photo"] is True and t["single_photo"] is True
+    require(s["ok"] is True and t["ok"] is True and s["single_photo"] is True
             and target_keyboard_matches(plan, t) and s["url"] == n["post_url"] == "https://t.me/any_toour/" + row["source_message_id"]
             and t["url"] == "https://t.me/anytour/" + row["target_message_id"] and n["state"] == "sent"
             and n["current_token_resolves"] is True
@@ -140,7 +172,7 @@ def compare(plan, row, channel):
         "source_caption_sha256": s["caption_sha256"], "source_file_id_sha256": photo["file_id_sha256"],
         "source_file_unique_id_sha256": photo["file_unique_id_sha256"], "source_photo_marker_sha256": s["photo_marker_sha256"],
         "target_message_id": row["target_message_id"], "target_published_unixtime": t["published_unixtime"],
-        "target_caption_sha256": t["caption_sha256"], "target_photo_marker_sha256": t["photo_marker_sha256"],
+        "target_caption_sha256": t["caption_sha256"], "target_photo_marker_sha256": target_preimage_marker(row),
         "target_config_version": channel["config_version"], "button_text": channel["button_text"], "bot_url": channel["bot_url"],
     }
     for key, original in fields.items():

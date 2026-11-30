@@ -54,5 +54,14 @@
       ]
     }
   ],
-  "reviews": []
+  "reviews": [],
+  "plain_text_targets": [
+    {
+      "hotel_id": 1494,
+      "source_message_id": "361",
+      "target_message_id": "647",
+      "target_published_unixtime": 1716984319,
+      "target_caption_sha256": "2d431a35a8dcaaa267fce9237ebd71276b7a52d0349cc9902b2d45671752d1c8"
+    }
+  ]
 }
