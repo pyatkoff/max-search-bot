@@ -45,8 +45,8 @@ jobs:
 
           workflow = '.github/workflows/read-1566-telegram-46-20261123.yml'
           reader = 'tools/direct_demand/operations/read-1566-telegram-46-20261123.php'
-          bootstrap_parent = 'd0e11da2f77a4ba6678a17f58ac5af229d0ba879'
-          reader_blob = '4e27a221e59aa457880129ad53a7628013813487'
+          bootstrap_parent = '1c1a3f0824df265057aa3755599b71e3e3038f1a'
+          reader_blob = '11bedea9497a21cd9a8c77a1835e86930be675c7'
           pairs_path = 'config/anytour_ranked_reader_pairs.json'
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           head = os.environ['GITHUB_SHA']
@@ -69,8 +69,8 @@ jobs:
           assert git('hash-object', pairs_path) == git('rev-parse', f'{head}:{pairs_path}')
           if parent == bootstrap_parent:
               assert changed == {'M\t' + workflow, 'M\t' + reader, 'M\t' + pairs_path}
-              assert git('rev-parse', f'{parent}:{reader}') == '6e7846b14d7818eaab1383eb45723f33286055ad'
-              assert hashlib.sha256(raw).hexdigest() == '96a3902bd77625fed0d9bcd7a7add07b4a7fca02a13e81c5795848089f7ec402'
+              assert git('rev-parse', f'{parent}:{reader}') == '4e27a221e59aa457880129ad53a7628013813487'
+              assert hashlib.sha256(raw).hexdigest() == '350d228914bcaa5cf46ae32c874077d3911125b67a68813b438d3e2d3df9ae23'
           else:
               assert changed == {'M\t' + pairs_path}
               assert git('rev-parse', f'{parent}:{reader}') == reader_blob
@@ -85,8 +85,12 @@ jobs:
           assert set(pairs) == {'schema', 'pairs'} and type(pairs['schema']) is int and pairs['schema'] == 1
           assert isinstance(pairs['pairs'], list) and 0 < len(pairs['pairs']) <= 5
           for row in pairs['pairs']:
-              assert set(row) == {'hotel_id', 'source_mid', 'source_publication_id', 'target_mid',
+              assert set(row).difference({'target_preimage_kind'}) == {'hotel_id', 'source_mid', 'source_publication_id', 'target_mid',
                                   'target_published_unixtime', 'target_caption_sha256', 'target_photo_marker_sha256'}
+              if 'target_preimage_kind' in row:
+                  assert row['target_preimage_kind'] == 'plain_text'
+                  marker = '\n'.join(['telegram-plain-text-preimage-v1', row['target_mid'], str(row['target_published_unixtime']), row['target_caption_sha256']])
+                  assert hashlib.sha256(marker.encode()).hexdigest() == row['target_photo_marker_sha256']
               for key in ('source_mid', 'target_mid'):
                   assert isinstance(row[key], str) and re.fullmatch(r'[1-9][0-9]{0,9}', row[key])
               for key in ('hotel_id', 'source_publication_id', 'target_published_unixtime'):
@@ -96,7 +100,8 @@ jobs:
           packet = {row['hotel_id']: {
               'source': row['source_mid'], 'source_publication': row['source_publication_id'],
               'target': row['target_mid'], 'target_date': row['target_published_unixtime'],
-              'target_caption': row['target_caption_sha256'], 'target_photo': row['target_photo_marker_sha256']
+              'target_caption': row['target_caption_sha256'], 'target_photo': row['target_photo_marker_sha256'],
+              'target_kind': row.get('target_preimage_kind', 'single_photo')
           } for row in pairs['pairs']}
           for key in ('hotel_id', 'source_mid', 'target_mid'):
               assert len({row[key] for row in pairs['pairs']}) == len(pairs['pairs'])
@@ -227,7 +232,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '4e27a221e59aa457880129ad53a7628013813487'
+          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '11bedea9497a21cd9a8c77a1835e86930be675c7'
           mkdir -p pub
           python3 - <<'PY'
           import base64,os,pathlib,re
@@ -374,14 +379,38 @@ jobs:
            $latest=\AnyTour\ExistingPostBatch\transferLatestVisibleMid($latestView['body']);
            $out['latest_channel_mid']=$latest;
            foreach($pairs as $hotel=>$pair){
+            if(($pair['target_kind']??'')==='plain_text'){
+             $reviewed=['hotel_id'=>$hotel,'source_message_id'=>$pair['source'],'target_message_id'=>$pair['target'],
+              'target_published_unixtime'=>$pair['target_date'],'target_caption_sha256'=>$pair['target_caption'],
+              'target_photo_marker_sha256'=>$pair['target_photo']];
+             requireRead(\AnyTour\ExistingPostBatch\transferPlainTextTarget($reviewed),'plain_target_outside_reviewed_scope');
+            }
             $prior[$hotel]=telegramMediaOperationRead($pair['target']);
-            [$sp,$tp]=telegramPreparedPairPublicRead($pair,$prior[$hotel],static function(string $channel,string $message)use(&$rates,$pair,$legacyTargetOnly):array{
+            [$sp,$tp]=telegramPreparedPairPublicRead($pair,$prior[$hotel],static function(string $channel,string $message)use(&$rates,&$out,$pair,$legacyTargetOnly):array{
              $legacyProof=$channel==='anytour'?($pair['legacy_target_observation']??null):null;
-             $views=[];foreach(['embed','archive'] as $kind){
+             $plain=$channel==='anytour'&&($pair['target_kind']??'')==='plain_text';
+             $rawPlain=[];$views=[];foreach(['embed','archive'] as $kind){
               $url=$kind==='embed'?'https://t.me/'.$channel.'/'.$message.'?embed=1&mode=tme':'https://t.me/s/'.$channel.'?before='.((int)$message+1);
               $raw=captionPublicBytes($url,$rates);
+              if($plain){
+               $evidence=['http'=>$raw['http']??null,'raw_html_sha256'=>$raw['body_sha256']??null];
+               if($raw['ok']){
+                $doc=new DOMDocument('1.0','UTF-8');
+                if(@$doc->loadHTML($raw['body'],LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)){
+                 $nodes=(new DOMXPath($doc))->query('//*[@data-post="anytour/'.$message.'"]');
+                 if($nodes&&$nodes->length===1){
+                  $html=$doc->saveHTML($nodes->item(0));
+                  if(is_string($html)&&strlen($html)<=32768){
+                   $evidence['target_html_sha256']=hash('sha256',$html);$evidence['target_html']=$html;
+                  }
+                 }
+                }
+               }
+               $out['plain_text_observations'][$message][$kind]=$evidence;
+              }
               try{
                requireRead($raw['ok'],'pair_public_unavailable');$views[$kind]=parsePublicRead($raw['body'],$channel,$message);
+               if($plain)$rawPlain[$kind]=$raw['body'];
                if($legacyProof!==null)$views[$kind]['legacy_links']=legacyTargetPublicLinksRead($raw['body'],$message,$legacyProof);
               }
               catch(Throwable $e){return ['ok'=>false,'reason'=>reasonRead($e),'http'=>$raw['http']??null,
@@ -391,6 +420,12 @@ jobs:
              try{
               if($legacyProof!==null)return legacyTargetPublicEvidenceRead($views['embed'],$views['archive'],$pair);
               $v=corroborateTargetKeyboard($views['embed'],$views['archive']);
+              if($plain){
+               $marker=\AnyTour\ExistingPostBatch\transferPlainTextPreimage($message,$rawPlain['embed'],$rawPlain['archive']);
+               requireRead(is_string($marker)&&$marker===$pair['target_photo'],'plain_target_unconfirmed');
+               $v['plain_text_preimage_sha256']=$marker;
+               $v['plain_text_views_sha256']=['embed'=>$views['embed']['html_sha256'],'archive'=>$views['archive']['html_sha256']];
+              }
               requireRead($views['embed']['photo_marker_sha256']===$views['archive']['photo_marker_sha256'],'public_photo_changed');
               $v['ok']=true;return $v;
              }catch(Throwable $e){return ['ok'=>false,'reason'=>reasonRead($e)]
