@@ -1,4 +1,4 @@
-name: "#1566 Read the remaining gap below Telegram MID 800"
+name: "#1566 Read four ordered Telegram hotel pairs"
 on:
   push:
     branches: [ops/1566-telegram-46-native-read-20261123]
@@ -6,6 +6,8 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: read
+  pull-requests: read
 jobs:
   registry:
     if: >-
@@ -13,213 +15,329 @@ jobs:
       github.event.repository.id == 1342493152 &&
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
-      github.event.before == 'cd4de7e07041c699824865dec3e76b5046f5b58a' &&
-      github.run_attempt == 1
+      github.event.deleted == false && github.event.after == github.sha &&
+      github.event.before == '9729c7288dd9aabbfb16836a4e507aef8e42db8b' && github.run_attempt == 1
+    env:
+      RANKED_LEGACY_TARGET_ONLY: '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 4
     steps:
-      - uses: shivammathur/setup-php@v2
+      - name: Check out the exact read-only observation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          php-version: '8.2'
-          extensions: curl, dom, mbstring
-          coverage: none
-      - name: Read the missing interval between two existing archive windows
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact forward change
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 2
+          test "$(git rev-parse HEAD^)" = '9729c7288dd9aabbfb16836a4e507aef8e42db8b'
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = $'M\t.github/workflows/read-1566-telegram-46-20261123.yml'
+          test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '6e7846b14d7818eaab1383eb45723f33286055ad'
+      - name: Check out main for the existing release verifier
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          path: accepted
+          persist-credentials: false
+      - name: Authenticate the current accepted release before bounded host observation
+        working-directory: accepted
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          const release = require('./tools/deployment_release');
+
+          function currentMain(api) {
+            return api('GET', release.API_ROOT + '/git/ref/heads/main').then(ref => ref.object.sha);
+          }
+
+          async function check() {
+            const repositorySha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            const api = release.makeReadApi(process.env.GITHUB_TOKEN);
+            if (!release.sha(repositorySha) || await currentMain(api) !== repositorySha) {
+              throw Error('main_changed');
+            }
+
+            const before = await release.readRecord(api);
+            const { release: accepted, installation } = release.validateRelease(before.record);
+            if (accepted.release.run_attempt !== 1) throw Error('unsupported_installation_attempt');
+            let resolved;
+            let observationOnly = false;
+            const exactInstallation = accepted.kind === 'installed' &&
+              accepted.repository_sha === accepted.application_sha;
+            const pendingExactInstall = accepted.phase === 'pending_closure' && exactInstallation;
+            const pendingCurrentInstall = pendingExactInstall && accepted.repository_sha === repositorySha;
+            // The canonical resolver accepts a verified installation without a release-slot
+            // binding. A previously accepted installation can support observation only.
+            const unboundExactInstall = pendingExactInstall &&
+              await release.currentBinding(api, accepted.repository_sha) === null;
+            if ((accepted.phase === 'pending_terminal' && release.positive(accepted.closure?.run_id)) ||
+                unboundExactInstall) {
+              await release.requireAncestry(api, accepted.repository_sha, repositorySha);
+              resolved = await release.resolveCurrent(api, { sha: accepted.repository_sha }, before);
+              if (!resolved.ready || resolved.repository_sha !== accepted.repository_sha ||
+                  resolved.application_sha !== accepted.application_sha || resolved.kind !== accepted.kind) {
+                throw Error('installation_not_accepted');
+              }
+              if (unboundExactInstall && !pendingCurrentInstall) observationOnly = true;
+            } else if (pendingCurrentInstall) {
+              // The verified installation may be observed, with no write admission.
+              await release.authenticatePublication(api, before);
+              await release.requireOps(api, repositorySha);
+              observationOnly = true;
+              resolved = { repository_sha: repositorySha, application_sha: repositorySha,
+                kind: accepted.kind, ready: false, perform_actions: false };
+            } else {
+              throw Error('current_release_terminal_unavailable');
+            }
+
+            // Retain interoperability with installed publisher workflows from before
+            // snapshot support, so an independent reader rollout does not stop writes.
+            const writerPath = release.PREFIX + 'edit-1566-ranked-46-historical-telegram.yml';
+            const writer = await api('GET', release.API_ROOT + '/contents/' + writerPath
+              + '?ref=' + resolved.application_sha);
+            if (writer?.type !== 'file' || writer.path !== writerPath || writer.encoding !== 'base64'
+                || typeof writer.content !== 'string' || !Number.isSafeInteger(writer.size)
+                || writer.size < 1 || writer.size > 64000) {
+              throw Error('installed_writer_contract_unconfirmed');
+            }
+            const writerBytes = Buffer.from(writer.content.replace(/\n/g, ''), 'base64');
+            if (writerBytes.length !== writer.size || release.gitBlob(writerBytes) !== writer.sha) {
+              throw Error('installed_writer_contract_changed');
+            }
+            const readOnlySnapshot = writerBytes.includes('--allow-read-only-snapshot');
+            if (observationOnly && !readOnlySnapshot) throw Error('installed_snapshot_not_supported');
+
+            const after = await release.readRecord(api);
+            if (before.blob !== after.blob || before.record_digest !== after.record_digest) {
+              throw Error('accepted_record_changed');
+            }
+            if (await currentMain(api) !== repositorySha) throw Error('main_changed');
+
+            const baselineCurrent = !observationOnly && resolved.repository_sha === repositorySha &&
+              resolved.application_sha === repositorySha;
+            if ((process.env.RANKED_LEGACY_TARGET_ONLY === '1' || process.env.RANKED_TRIAD_SOURCE_IDENTITY_ONLY === '1') &&
+                (!baselineCurrent || !readOnlySnapshot || accepted.phase !== 'pending_terminal' ||
+                 !release.positive(accepted.closure?.run_id))) {
+              throw Error('scoped_observation_requires_current_closed_app');
+            }
+            fs.mkdirSync('../pub', { recursive: true });
+            fs.writeFileSync('../pub/accepted-read-admission.json', JSON.stringify({
+              read_only: true, current_main_sha: repositorySha, application_sha: resolved.application_sha,
+              read_only_snapshot: readOnlySnapshot,
+              observation_only: observationOnly,
+              write_admission: false, baseline_current_for_writer: baselineCurrent, canonical: resolved,
+              record_commit: before.commit, record_blob: before.blob,
+              original_installation_deploy: installation.run_id,
+              original_closer: accepted.closure?.run_id ?? null, checked_at_utc: new Date().toISOString()
+            }) + '\n');
+            console.log('Accepted Telegram read baseline', repositorySha, resolved.application_sha,
+              installation.run_id, accepted.closure?.run_id ?? null, 'current_for_writer=' + baselineCurrent,
+              'observation_only=' + observationOnly);
+            fs.appendFileSync(process.env.GITHUB_ENV,
+              'REPOSITORY_SHA=' + repositorySha + '\nAPPLICATION_SHA=' + resolved.application_sha +
+              '\nRANKED_BASELINE_CURRENT=' + (baselineCurrent ? '1' : '0') +
+              '\nRANKED_READ_ONLY_SNAPSHOT=' + (readOnlySnapshot ? '1' : '0') +
+              '\nRANKED_OBSERVATION_ONLY=' + (observationOnly ? '1' : '0') + '\n');
+          }
+          check().catch(error => {
+            console.error('readonly_accepted_installation_refused', error.code || error.message);
+            process.exitCode = 1;
+          });
+          NODE
+      - name: Bind exact destinations to the admitted release
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
           mkdir -p pub
-          test -d pub && test -w pub
-          cat > /tmp/pilot-public.php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          function requireRead(bool $ok, string $reason): void
-          {
-              if (!$ok) throw new RuntimeException($reason);
-          }
-          function jsonRead(array $value): string
-          {
-              return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-          }
-          function reasonRead(Throwable $e): string
-          {
-              return get_class($e) === RuntimeException::class
-                  && preg_match('/\A[a-z_]{1,100}\z/D', $e->getMessage()) === 1 ? $e->getMessage() : 'read_evidence_unavailable';
-          }
-          function publicRetryLimit(?string $raw, int $now): array
-          {
-              if ($raw !== null && (strlen($raw)>160 || preg_match('/\A[\x20-\x7E]*\z/D',$raw)!==1)) $raw=null;
-              $seconds = null;
-              if ($raw !== null && preg_match('/\A[0-9]{1,8}\z/D',$raw) === 1) $seconds=(int)$raw;
-              elseif ($raw !== null) {
-                  $when=DateTimeImmutable::createFromFormat(DateTimeInterface::RFC7231,$raw,new DateTimeZone('UTC'));
-                  if ($when!==false && $when->format(DateTimeInterface::RFC7231)===$raw) $seconds=max(0,$when->getTimestamp()-$now);
+          python3 - <<'PY'
+          import os,pathlib,re
+          source=pathlib.Path('tools/direct_demand/operations/read-1566-telegram-46-20261123.php').read_text()
+          assert source.count("$out=['schema'=>1") == 1
+          source=source[:source.index("$out=['schema'=>1")]
+          for key,expression in [('APPLICATION_SHA','[a-f0-9]{40}'),('REPOSITORY_SHA','[a-f0-9]{40}'),('NATIVE_RUN_ID','[1-9][0-9]{0,19}')]:
+              value=os.environ['GITHUB_RUN_ID' if key=='NATIVE_RUN_ID' else key]
+              marker='__'+key+'__'
+              assert re.fullmatch(expression,value) and source.count(marker)==1
+              source=source.replace(marker,value)
+          entry=r'''
+          $pairs = [
+              [50261, '713', '1725', 'https://t.me/anyru_bot?start=tg_anytour_msk'],
+              [54914, '879', '1706', 'https://t.me/anyru_bot?start=tg_anytour_msk'],
+              [1313, '329', '1056', 'https://t.me/AnyTour_MSK'],
+              [28509, '485', '1077', 'https://t.me/AnyTour_MSK'],
+          ];
+          $out = ['operation'=>'telegram_legacy_target_batch_observation_v1', 'read_only'=>true,
+              'write_admission'=>false, 'production_writes'=>0, 'provider_writes'=>0,
+              'repository_sha'=>REPOSITORY_SHA, 'application_sha'=>APPLICATION_SHA, 'native_run_id'=>NATIVE_RUN_ID,
+              'ok'=>false, 'rows'=>[]];
+          $pdo = null;
+          $rates = [];
+          try {
+              runtimeRead();
+              requireRead(serverReadBudgetRead(resourcesRead())['allowed'], 'server_resource_hold');
+              $views = [];
+              foreach ($pairs as [$hotel, $source, $target, $oldButton]) {
+                  $views[$hotel] = [];
+                  foreach (['embed'=>'https://t.me/anytour/'.$target.'?embed=1&mode=tme',
+                            'archive'=>'https://t.me/s/anytour?before='.((int)$target+1)] as $view=>$url) {
+                      $result=captionPublicBytes($url, $rates);
+                      if (!$result['ok']) {
+                          $views[$hotel][$view]=['status'=>$result['http']??null,'ok'=>false];
+                          continue;
+                      }
+                      try {
+                          $views[$hotel][$view]=parsePublicRead($result['body'], 'anytour', $target)+['ok'=>true,'status'=>200];
+                      } catch (Throwable $error) {
+                          $views[$hotel][$view]=['ok'=>false, 'status'=>200, 'reason'=>reasonRead($error)];
+                      }
+                  }
               }
-              return ['observed_at_utc'=>gmdate(DATE_ATOM,$now), 'retry_after_raw'=>$raw,
-                  'retry_after_seconds'=>$seconds, 'resume_not_before_unix'=>$seconds===null?null:$now+$seconds];
-          }
-          function albumStructureRead(DOMDocument $dom, DOMXPath $xp, DOMNode $node, string $url, string $message, string $body): array
-          {
-              $cls=static fn(string $c):string=>'contains(concat(" ",normalize-space(@class)," ")," '.$c.' ")';
-              $texts=$xp->query('.//*['.$cls('tgme_widget_message_text').']',$node);
-              $photos=$xp->query('.//*['.$cls('tgme_widget_message_photo_wrap').']',$node);
-              $other=$xp->query('.//video|.//audio|.//*['.$cls('tgme_widget_message_video_thumb').' or '.$cls('tgme_widget_message_roundvideo').']',$node);
-              $videos=$xp->query('.//video|.//*['.$cls('tgme_widget_message_video_thumb').']',$node);
-              $roundVideos=$xp->query('.//*['.$cls('tgme_widget_message_roundvideo').']',$node);
-              $times=$xp->query('.//time[@datetime]',$node);
-              $links=$xp->query('.//a[@href]',$node);
-              requireRead($texts&&$photos&&$other&&$times&&$links&&$texts->length<=6&&$photos->length<=6&&$other->length<=6&&$times->length<=6&&$links->length<=100,'album_structure_unbounded');
-              $captions=[];foreach($texts as $text){$html='';foreach($text->childNodes as $child)$html.=$dom->saveHTML($child);
-                  $plain=html_entity_decode(strip_tags(preg_replace('~<br\s*/?>~i',"\n",$html)),ENT_QUOTES|ENT_HTML5,'UTF-8');
-                  requireRead(mb_check_encoding($plain,'UTF-8')&&mb_strlen($plain,'UTF-8')<=12000,'album_text_unbounded');
-                  $captions[]=['text'=>$plain,'sha256'=>hash('sha256',$plain),'owner_data_post'=>$node->getAttribute('data-post')];}
-              $dates=[];foreach($times as $time)$dates[]=$time->getAttribute('datetime');
-              $members=[];$buttons=[];foreach($links as $link){$href=$link->getAttribute('href');
-                  if(preg_match('~\Ahttps://t\.me/anytour/(931|932|933|934|935|936)(?:\?[^\s<>]*)?\z~D',$href,$m))$members[]=$m[1];
-                  if(str_contains(' '.$link->getAttribute('class').' ',' tgme_widget_message_inline_button '))$buttons[]=['text'=>mb_substr(trim($link->textContent),0,180),'url_sha256'=>hash('sha256',$href)];}
-              $caption=count($captions)===1?$captions[0]['text']:null;
-              return ['url'=>$url,'caption'=>$caption,'caption_sha256'=>$caption===null?null:hash('sha256',$caption),'html_sha256'=>hash('sha256',$body),
-                  'published_at'=>count($dates)===1?$dates[0]:null,'published_unixtime'=>count($dates)===1?(new DateTimeImmutable($dates[0]))->getTimestamp():null,
-                  'single_photo'=>false,'photo_url'=>'','photo_marker_sha256'=>null,'photo_count'=>$photos->length,'other_media_count'=>$other->length,
-                  'video_count'=>$videos->length,'roundvideo_count'=>$roundVideos->length,'buttons'=>$buttons,
-                  'format_observation'=>['requested_mid'=>$message,'root_data_post'=>$node->getAttribute('data-post'),'caption_nodes'=>$captions,'dates'=>$dates,
-                      'linked_album_mids'=>array_values(array_unique($members)),'caption_mid_confirmed'=>false,'native_album_membership_confirmed'=>false,'keyboard_admission_confirmed'=>false]];
-          }
-          
-          function parsePublicRead(string $body, string $channel, string $message): array
-          {
-              $url = 'https://t.me/' . $channel . '/' . $message;
-              $doc = new DOMDocument('1.0', 'UTF-8');
-              $prior = libxml_use_internal_errors(true);
-              try { $loaded = $doc->loadHTML($body, LIBXML_NONET); }
-              finally { libxml_clear_errors(); libxml_use_internal_errors($prior); }
-              requireRead($loaded, 'public_post_invalid');
-              $xp = new DOMXPath($doc);
-              $nodes = $xp->query('//*[@data-post="' . $channel . '/' . $message . '"]');
-              requireRead($nodes && $nodes->length === 1, 'public_identity_changed');
-              $node = $nodes->item(0);
-              if($channel==='anytour' && in_array($message,['931','932','933','934','935','936'],true)) return albumStructureRead($doc,$xp,$node,$url,$message,$body);
-              $cls = static fn(string $c): string => 'contains(concat(" ",normalize-space(@class)," ")," ' . $c . ' ")';
-              $text = $xp->query('.//*[' . $cls('tgme_widget_message_text') . ']', $node);
-              $photos = $xp->query('.//*[' . $cls('tgme_widget_message_photo_wrap') . ']', $node);
-              $dates = $xp->query('.//time[@datetime]', $node);
-              $other = $xp->query('.//video|.//audio|.//*[' . $cls('tgme_widget_message_video_thumb')
-                  . ' or ' . $cls('tgme_widget_message_roundvideo') . ' or ' . $cls('tgme_widget_message_grouped') . ']', $node);
-              $videos = $xp->query('.//video|.//*['.$cls('tgme_widget_message_video_thumb').']', $node);
-              $roundVideos = $xp->query('.//*['.$cls('tgme_widget_message_roundvideo').']', $node);
-              requireRead($text && $photos && $dates && $other && $text->length === 1 && $dates->length === 1,
-                  'public_caption_or_date_unavailable');
-              $html = '';
-              foreach ($text->item(0)->childNodes as $child) $html .= $doc->saveHTML($child);
-              $caption = html_entity_decode(strip_tags(preg_replace('~<br\s*/?>~i', "\n", $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-              requireRead($caption !== '' && mb_check_encoding($caption, 'UTF-8') && mb_strlen($caption, 'UTF-8') <= 12000,
-                  'public_caption_invalid');
-              $single = $photos->length === 1 && $other->length === 0;
-              $photo = $single ? $photos->item(0) : null;
-              $marker = $photo ? trim($photo->getAttribute('class')) : '';
-              $photoUrl = '';
-              if ($photo && $photo->getAttribute('href') === $url
-                  && preg_match('/(?:^|\s)[0-9]{5,}(?:_[0-9]+)?(?:\s|$)/D', $marker) === 1
-                  && preg_match('~background-image:\s*url\([\'"]?(https://[^\'")]+)[\'"]?\)~', $photo->getAttribute('style'), $match) === 1) {
-                  $parsed = parse_url($match[1]);
-                  if (is_array($parsed) && ($parsed['scheme'] ?? '') === 'https'
-                      && preg_match('/\A(?:[a-z0-9-]+\.)*(?:cdn-telegram\.org|telegram-cdn\.org|telesco\.pe)\z/D', $parsed['host'] ?? '') === 1
-                      && !isset($parsed['user']) && !isset($parsed['pass']) && !isset($parsed['port'])) $photoUrl = $match[1];
+              runtimeRead();
+              requireRead(serverReadBudgetRead(resourcesRead())['allowed'], 'server_resource_hold');
+              ob_start();
+              try {
+                  require APP.'/config.php';
+                  require_once APP.'/services/ProjectConfig.php';
+                  require_once APP.'/services/ChannelPostRegistryService.php';
+                  require_once APP.'/services/ChannelPostButtonTransport.php';
+                  require_once APP.'/services/ChannelPostRuntime.php';
+                  require_once APP.'/hotel-posts-telegram-main19.php';
+              } finally { ob_end_clean(); }
+              requireRead(ProjectConfig::projectId()==='anytour', 'project_changed');
+              $feed=anytourTelegramFeedOfferUrls(anytourTelegramFeedRead());
+              $routes=anytourTelegramFeedDestinationPosts($feed);
+              $pdo=ConversationDb::connection();
+              requireRead($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'&&!$pdo->inTransaction(), 'mysql_required');
+              $version=$pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+              requireRead(is_string($version)&&$version!=='', 'mysql_version_unavailable');
+              $limit=stripos($version,'mariadb')!==false?'SET SESSION max_statement_time=0.6':'SET SESSION MAX_EXECUTION_TIME=600';
+              requireRead($pdo->exec($limit)!==false&&$pdo->exec('SET SESSION TRANSACTION READ ONLY')!==false
+                  &&$pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')!==false&&$pdo->beginTransaction(), 'readonly_snapshot_unavailable');
+              $registry=new ChannelPostRegistryService($pdo);
+              $sourceChannel=$registry->channel('anytour','telegram','anyru_bot','-1002262666616');
+              $targetChannel=$registry->channel('anytour','telegram','anyru_bot','-1001845835645');
+              requireRead((int)($sourceChannel['id']??0)===10&&(int)($targetChannel['id']??0)===6, 'channel_identity_changed');
+              foreach ($pairs as [$hotel, $source, $target, $oldButton]) {
+                  $row=['hotel_id'=>$hotel,'source_mid'=>$source,'target_mid'=>$target,'write_admission'=>false];
+                  $public=$views[$hotel];
+                  $row['public_http']=array_map(static fn(array $v)=>$v['status']??null,$public);
+                  try {
+                      requireRead(($public['embed']['ok']??false)&&($public['archive']['ok']??false),'target_both_public_views_unavailable');
+                      $d=corroborateTargetKeyboard($public['embed'],$public['archive']);
+                      $row['public_target']=[
+                          'single_photo'=>(bool)$d['single_photo'],
+                          'photo_marker_sha256'=>$d['photo_marker_sha256'],
+                          'caption_sha256'=>$d['caption_sha256'],
+                          'published_unixtime'=>$d['published_unixtime'],
+                          'old_button_count'=>count($d['buttons']),
+                          'old_button_matches'=>count($d['buttons'])===1&&hash_equals(hash('sha256',$oldButton),$d['buttons'][0]['url_sha256']),
+                          'caption_link_count'=>count($d['caption_links']),
+                          'caption_link_url_sha256'=>array_column($d['caption_links'],'url_sha256'),
+                          'old_buttons'=>array_map(static fn(array $b):array=>['text'=>$b['text'],'url_sha256'=>$b['url_sha256']],$d['buttons']),
+                          'embed_archive_photo_matches'=>is_string($d['photo_marker_sha256'])&&$d['photo_marker_sha256']===($public['archive']['photo_marker_sha256']??null),
+                      ];
+                  } catch(Throwable $error) { $row['public_hold']=reasonRead($error); }
+                  try {
+                      $s=publicationRead($pdo,$registry,10,$source);
+                      $row['source_native']=$s===null?null:[
+                          'hotel_matches'=>(string)($s['hotel_id']??'')===(string)$hotel,
+                          'state'=>$s['state'],'publication_id'=>$s['publication_id'],'version_id'=>$s['version_id'],
+                          'current_token_resolves'=>$s['current_token_resolves'],
+                          'reusable_photo'=>count($s['attachments'])===1&&($s['attachments'][0]['reusable_telegram_photo']??false),
+                          'current_claim'=>$s['native_claim_held_or_unknown'],
+                      ];
+                  } catch(Throwable $error) { $row['source_hold']=reasonRead($error); }
+                  try {
+                      $row['target_native']=legacyTargetOccupancyRead($pdo,$registry,$hotel,['target'=>$target],$feed,$routes,null);
+                  } catch(Throwable $error) { $row['registry_hold']=reasonRead($error); }
+                  $out['rows'][]=$row;
               }
-              $buttons = [];
-              $links = $xp->query('.//a[' . $cls('tgme_widget_message_inline_button') . ']', $node);
-              requireRead($links && $links->length <= 20, 'public_keyboard_unbounded');
-              foreach ($links as $link) {
-                  $href = $link->getAttribute('href');
-                  $buttons[] = ['text' => trim($link->textContent),
-                      'hotel_url' => preg_match('~\Ahttps://t\.me/anyru_bot\?start=p_[A-Za-z0-9_-]{8,60}\z~D', $href) === 1 ? $href : null,
-                      'url_sha256' => hash('sha256', $href)];
-              }
-              $captionLinks = [];
-              $anchors = $xp->query('.//a[@href]', $text->item(0));
-              if ($anchors) foreach ($anchors as $anchor) {
-                  if (count($captionLinks) >= 40) break;
-                  $href = $anchor->getAttribute('href');
-                  $captionLinks[] = ['text'=>mb_substr(trim($anchor->textContent),0,180),
-                      'url_sha256'=>hash('sha256',$href),
-                      'public_bot_url'=>preg_match('~\\Ahttps://t\\.me/anyru_bot\\?start=(?:tg_anytour_msk|p_[A-Za-z0-9_-]{8,60})\\z~D',$href) === 1 ? $href : null];
-              }
-              $documentAnchors = [];
-              $documentLinks = $xp->query('//a[@href]');
-              if ($documentLinks) foreach ($documentLinks as $anchor) {
-                  if (count($documentAnchors) >= 80) break;
-                  $href = $anchor->getAttribute('href');
-                  $documentAnchors[] = ['text'=>mb_substr(trim($anchor->textContent),0,180),
-                      'class'=>substr($anchor->getAttribute('class'),0,256), 'url_sha256'=>hash('sha256',$href),
-                      'public_start_url'=>preg_match('~\Ahttps://t\.me/[A-Za-z0-9_]{5,32}\?start=[A-Za-z0-9_-]{1,128}\z~D',$href)===1 ? $href : null];
-              }
-              return ['url' => $url, 'caption' => $caption, 'caption_sha256' => hash('sha256', $caption),
-                  'html_sha256' => hash('sha256', $body), 'published_at' => $dates->item(0)->getAttribute('datetime'),
-                  'published_unixtime' => (new DateTimeImmutable($dates->item(0)->getAttribute('datetime')))->getTimestamp(),
-                  'single_photo' => $single && $photoUrl !== '', 'photo_url' => $photoUrl,
-                  'photo_count' => $photos->length, 'other_media_count' => $other->length,
-                  'video_count'=>$videos->length, 'roundvideo_count'=>$roundVideos->length, 'caption_links'=>$captionLinks,
-                  'document_anchors'=>$documentAnchors, 'document_anchors_truncated'=>$documentLinks && $documentLinks->length>80,
-                  'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons];
+              $pdo->rollBack();
+              runtimeRead();
+              $out['ok']=true;
+          } catch(Throwable $error) {
+              $out['failure_reason']=reasonRead($error);
+          } finally {
+              if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
           }
-          
-          function corroborateTargetKeyboard(array $embedded, array $archive): array
-          {
-              requireRead($embedded['url'] === $archive['url']
-                  && $embedded['published_unixtime'] === $archive['published_unixtime']
-                  && $embedded['caption_sha256'] === $archive['caption_sha256'],
-                  'target_keyboard_archive_identity_changed');
-              requireRead($embedded['buttons'] === [] || $embedded['buttons'] === $archive['buttons'],
-                  'target_keyboard_archive_changed');
-              $embedded['buttons'] = $archive['buttons'];
-              $embedded['target_keyboard_archive_verified'] = true;
-              return $embedded;
-          }
-          
-          
-          function captionPublicBytes(string $url,array &$rates,int $limit=1000000):array{
-           $host=(string)parse_url($url,PHP_URL_HOST);if(isset($rates[$host]))return ['ok'=>false,'reason'=>'public_retry_after_held','retry_after'=>$rates[$host],'http_attempts'=>0];
-           $body='';$retry=null;$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>15,CURLOPT_USERAGENT=>'Mozilla/5.0',CURLOPT_HEADERFUNCTION=>static function($c,string $line)use(&$retry):int{if(stripos($line,'retry-after:')===0)$retry=trim(substr($line,12));return strlen($line);},CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$body,$limit):int{if(strlen($body)+strlen($chunk)>$limit)return 0;$body.=$chunk;return strlen($chunk);}]);$ok=curl_exec($c)!==false&&curl_errno($c)===0;$status=(int)curl_getinfo($c,CURLINFO_HTTP_CODE);curl_close($c);
-           if($status===429)$rates[$host]=publicRetryLimit($retry,time());return ['ok'=>$ok&&$status===200,'http'=>$status,'body'=>$body,'body_sha256'=>hash('sha256',$body),'http_attempts'=>1,'retry_after'=>$status===429?$rates[$host]:null];
-          }
-          
-          $rates=[];$out=['schema'=>1,'issue'=>1566,'operation'=>'hotel_known_archive_windows_public_observation',
-           'native_run_id'=>getenv('GITHUB_RUN_ID'),'reader_source_sha'=>getenv('GITHUB_SHA'),'write_admission'=>false,
-           'provider_writes'=>0,'production_writes'=>0,'server_calls'=>0,'sql_queries'=>0,'rows'=>[],'windows'=>[]];
-          $seen=[];
-          foreach([603=>[600,602]] as $before=>[$lower,$upper]){
-           $r=captionPublicBytes('https://t.me/s/anytour?before='.$before,$rates);
-           $window=['before'=>$before,'http'=>$r['http'],'body_sha256'=>$r['body_sha256'],'retry_after'=>$r['retry_after']??null];
-           if(!$r['ok']){$window['hold_reason']='archive_window_unavailable';$out['windows'][]=$window;continue;}
-           $doc=new DOMDocument();$prior=libxml_use_internal_errors(true);
-           try{$loaded=$doc->loadHTML($r['body'],LIBXML_NONET);}finally{libxml_clear_errors();libxml_use_internal_errors($prior);}
-           requireRead($loaded,'archive_html_invalid');$xp=new DOMXPath($doc);$nodes=$xp->query('//*[@data-post]');
-           requireRead($nodes&&$nodes->length<=100,'archive_unbounded');$mids=[];
-           foreach($nodes as $node){if(!preg_match('~\Aanytour/([1-9][0-9]{0,9})\z~D',$node->getAttribute('data-post'),$m))continue;
-            $mid=$m[1];if((int)$mid<$lower||(int)$mid>$upper||isset($seen[$mid]))continue;$seen[$mid]=true;$mids[]=$mid;
-            $row=['target_message_id'=>$mid,'url'=>'https://t.me/anytour/'.$mid,'write_admission'=>false,'native_occupancy_verified'=>false,
-             'semantic_protection_review_complete'=>false,'actual_photo_review_complete'=>false];
-            try{$v=parsePublicRead($r['body'],'anytour',$mid);$row['public']=$v;
-             $row['protected_text_hint']=preg_match('/отзыв|впечатлен|впечатлён|наши турист|наша турист|туристы вернулись|туристы поделились|видео.*менеджер|менеджер.*видео/iu',$v['caption'])===1;
-             $row['single_photo_no_keyboard_structure']=$v['single_photo']&&$v['buttons']===[]&&!$row['protected_text_hint'];
-            }catch(Throwable $e){$row['hold_reason']=reasonRead($e);$row['bounded_visible_text']=mb_substr(trim($node->textContent),0,12000);}
-            $out['rows'][]=$row;
-           }
-           $window['actual_mids']=$mids;$out['windows'][]=$window;
-           requireRead(file_put_contents('pub/archive-window-'.$before.'.html',$r['body'])!==false,'archive_snapshot_save_failed');
-           requireRead(file_put_contents('pub/archive-windows.json',jsonRead($out)."\n")!==false,'observation_save_failed');
-          }
-          $out['retry_after_holds']=$rates;$out['read_at_utc']=gmdate(DATE_ATOM);
-          requireRead(file_put_contents('pub/archive-windows.json',jsonRead($out)."\n")!==false,'observation_save_failed');
-          echo jsonRead(['observed'=>count($out['rows']),'windows'=>count($out['windows']),'write_admission'=>false,'retry_after_holds'=>$rates])."\n";
-          PHP
-          php -l /tmp/pilot-public.php
-          php /tmp/pilot-public.php
-      - name: Preserve gap windows and exact unobserved targets
+          echo jsonRead($out), PHP_EOL;
+          exit($out['ok']?0:2);
+          '''
+          pathlib.Path('pub/read-only.php').write_text(source+entry)
+          PY
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read admitted Telegram pairs without provider writes
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          status=0
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || status=$?
+          python3 - <<'PY'
+          import json
+          d=json.load(open('pub/registry.json'))
+          assert d['read_only'] is True and d['operation']=='telegram_legacy_target_batch_observation_v1'
+          if d['ok']:
+              assert {x['hotel_id'] for x in d['rows']}=={50261,54914,1313,28509} and len(d['rows'])==4
+              assert d['write_admission'] is False and d['production_writes']==d['provider_writes']==0
+              assert all(x['write_admission'] is False for x in d['rows'])
+          print(json.dumps(d))
+          PY
+          test "$status" -eq 0
+      - name: Preserve the original bounded pair observation
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-telegram-archive-gap-600-602
-          path: pub/*
+          name: issue-1566-telegram-four-legacy-preflight
+          path: |
+            pub/registry.json
           retention-days: 7
-          if-no-files-found: error
-
+          if-no-files-found: warn
