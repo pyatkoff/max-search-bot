@@ -227,5 +227,10 @@ class DeployMonitorLockRegression(unittest.TestCase):
                 self.assertEqual(self.journal.read_bytes(), self.original)
 
 
+def load_tests(loader, tests, pattern):
+    tests.addTests(loader.discover(str(ROOT / "tests/price"), pattern="test_*.py"))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
