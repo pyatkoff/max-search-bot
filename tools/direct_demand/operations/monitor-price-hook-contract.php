@@ -2,6 +2,179 @@
 declare(strict_types=1);
 require_once __DIR__.'/monitor-price-contract.php';
 
+/** Physical journal receipt from the independent server readback, run 46723587368. */
+const MONITOR_TV1582_GLOBAL_BYTES = 3261439161;
+const MONITOR_TV1582_GLOBAL_LINES = 18575;
+const MONITOR_TV1582_GLOBAL_SHA = 'a18793ad4f28d1107441182f44c5b6648b97a0ba0f104a850d86c8fd430d4ecc';
+const MONITOR_TV1582_GLOBAL_TAIL = '73085c72ad4ffba3588f9622086f976a5e25a616b11b4fa11d9a4ac608867585';
+const MONITOR_TV1582_OPERATION = 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943';
+const MONITOR_TV1582_RUN = '46557339098';
+
+function monitor_tv1582_original_cycle(array $cycle):bool {
+    return ($cycle['collector_run_id']??null)===MONITOR_TV1582_RUN && ($cycle['night_date']??null)==='2026-12-01'
+        && ($cycle['state']??null)==='started' && ($cycle['budget_seconds']??null)===1800
+        && ($cycle['finish_reserve_seconds']??null)===300
+        && monitor_hook_preflight_cycle_identity_valid(monitor_hook_preflight_cycle_identity($cycle));
+}
+
+function monitor_tv1582_start_history(array $state):array {
+    $pending=$state['pending']??null;
+    monitor_price_require(($state['schema']??null)===1 && is_array($state['nightly_cycle']??null)
+        && monitor_tv1582_original_cycle($state['nightly_cycle']) && is_array($pending)
+        && ($pending['operation']??null)===MONITOR_TV1582_OPERATION && ($pending['tourvisor_hotel_id']??null)===1582
+        && ($pending['phase']??null)==='post_started' && ($pending['child_failure']['exit_code']??null)===2
+        && ($pending['child_failure']['error']??null)==='max_read_failed','hook_tv1582_original_pending_changed');
+    return ['stage'=>'post_started','previous'=>$state,'files'=>[],'feed_operation'=>null,
+        'feed_failure_seen'=>false,'offset'=>MONITOR_TV1582_GLOBAL_BYTES];
+}
+
+function monitor_tv1582_feed_operation_valid($operation):bool {
+    if(!is_string($operation) || !preg_match('/\Acommercial-channel-hotel-feeds-([0-9]{8})-update[0-9]+\z/D',$operation,$m))return false;
+    $date=DateTimeImmutable::createFromFormat('!Ymd',$m[1],new DateTimeZone('UTC'));
+    return $date!==false && $date->format('Ymd')===$m[1] && $operation===monitor_hook_feed_operation(MONITOR_TV1582_OPERATION,$m[1]);
+}
+
+function monitor_tv1582_file_hashes(array $files):array {
+    $names=['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'];
+    monitor_price_require(array_keys($files)===[0,1,2],'hook_tv1582_feed_files_changed');
+    $hashes=[];
+    foreach($names as $i=>$name){
+        $file=$files[$i];
+        monitor_price_require(is_array($file) && array_keys($file)===['name','sha256','bytes','rows','expected_previous_sha256']
+            && $file['name']===$name && is_int($file['bytes']) && $file['bytes']>0 && $file['bytes']<=4000000
+            && is_int($file['rows']) && $file['rows']>0 && is_string($file['sha256'])
+            && preg_match('/\A[a-f0-9]{64}\z/D',$file['sha256'])===1 && is_string($file['expected_previous_sha256'])
+            && preg_match('/\A[a-f0-9]{64}\z/D',$file['expected_previous_sha256'])===1,'hook_tv1582_feed_files_changed');
+        $hashes[$name]=$file['sha256'];
+    }
+    return $hashes;
+}
+
+function monitor_tv1582_cycle_proof(array $cycle,string $feedOperation,array $hashes):array {
+    return ['operation'=>MONITOR_TV1582_OPERATION,'readback_run'=>'46723587368','readback_job'=>'142916260297',
+        'global_prefix_sha256'=>MONITOR_TV1582_GLOBAL_SHA,
+        'child_prefix_sha256'=>'faf19be49c5659c9c4aaa53f17ab47956b3e2c8033f39f29bc35153d51c3a059',
+        'manifest_sha256'=>'7ad09022bbf0f7a68e652036770f8a3d622b4c6e7aa1a2c548296bc9a63f9770',
+        'original_cycle_sha256'=>hash('sha256',json_encode($cycle,JSON_THROW_ON_ERROR)),
+        'feed_operation'=>$feedOperation,'feed_sha256'=>$hashes];
+}
+
+/** Shape validation for the gate. The history reader separately authenticates the complete transition. */
+function monitor_tv1582_cycle_valid(array $cycle):bool {
+    if(($cycle['state']??null)!=='interrupted_reconciled' || ($cycle['collector_run_id']??null)!==MONITOR_TV1582_RUN)return false;
+    $proof=$cycle['recovery']??null;
+    $at=monitor_hook_preflight_utc_time($cycle['reconciled_at']??null);
+    unset($cycle['recovery'],$cycle['reconciled_at']);
+    $cycle['state']='started';
+    if(!monitor_tv1582_original_cycle($cycle) || $at===null || $at<monitor_price_time($cycle['started_at'])
+        || !is_array($proof) || !monitor_tv1582_feed_operation_valid($proof['feed_operation']??null))return false;
+    $hashes=$proof['feed_sha256']??null;
+    if(!is_array($hashes) || array_keys($hashes)!==['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'])return false;
+    foreach($hashes as $sha)if(!is_string($sha)||preg_match('/\A[a-f0-9]{64}\z/D',$sha)!==1)return false;
+    return $proof===monitor_tv1582_cycle_proof($cycle,$proof['feed_operation'],$hashes);
+}
+
+/** The stock writer appends complete state snapshots. Every unrelated field must remain identical. */
+function monitor_tv1582_advance_history(array $track,array $next):array {
+    $previous=$track['previous'];
+    $pending=$next['pending']??null;
+    $expected=$previous;
+    if($track['stage']==='post_started'){
+        monitor_price_require(is_array($pending) && ($pending['phase']??null)==='feed_started'
+            && monitor_tv1582_feed_operation_valid($pending['feed_operation']??null)
+            && is_array($pending['files']??null),'hook_tv1582_feed_start_changed');
+        monitor_tv1582_file_hashes($pending['files']);
+        $expected['pending']['phase']='feed_started';
+        $expected['pending']['feed_operation']=$pending['feed_operation'];
+        $expected['pending']['files']=$pending['files'];
+        $track['feed_operation']=$pending['feed_operation'];
+        $track['files']=$pending['files'];
+        $track['stage']='feed_started';
+    }elseif($track['stage']==='feed_started' && $pending!==null){
+        $failure=$pending['child_failure']??null;
+        monitor_price_require(!$track['feed_failure_seen'] && is_array($failure)
+            && array_keys($failure)===['exit_code','error'] && is_int($failure['exit_code']) && $failure['exit_code']!==0
+            && ($failure['error']===null || monitor_hook_fixed_child_error($failure['error'])===$failure['error']),
+            'hook_tv1582_feed_failure_changed');
+        $expected['pending']['child_failure']=$failure;
+        $track['feed_failure_seen']=true;
+    }elseif($track['stage']==='feed_started'){
+        $done=$next['completed'][1582]??null;
+        monitor_price_require(is_array($done) && array_keys($done)===['operation','at','feed_operation']
+            && $done['operation']===MONITOR_TV1582_OPERATION && monitor_hook_preflight_utc_time($done['at'])!==null
+            && monitor_price_time($done['at'])>=monitor_price_time($previous['nightly_cycle']['started_at'])
+            && $done['feed_operation']===$track['feed_operation'],'hook_tv1582_completion_changed');
+        $expected['pending']=null;
+        $expected['completed'][1582]=$done;
+        $track['stage']='feed_completed';
+    }elseif($track['stage']==='feed_completed'){
+        $closed=$next['nightly_cycle']??null;
+        monitor_price_require(is_array($closed) && monitor_tv1582_cycle_valid($closed),'hook_tv1582_cycle_changed');
+        $expected['nightly_cycle']=monitor_tv1582_closed_cycle($track,monitor_price_time($closed['reconciled_at']));
+        $track['stage']='closed';
+    }else{
+        throw new RuntimeException('hook_tv1582_history_transition_changed');
+    }
+    monitor_price_require($next===$expected,'hook_tv1582_unrelated_state_changed');
+    $track['previous']=$next;
+    return $track;
+}
+
+function monitor_tv1582_closed_cycle(array $track,int $now):array {
+    $state=$track['previous'];
+    $cycle=$state['nightly_cycle'];
+    monitor_price_require($track['stage']==='feed_completed' && $now>=monitor_price_time($state['completed'][1582]['at']),
+        'hook_tv1582_completion_unverified');
+    $proof=monitor_tv1582_cycle_proof($cycle,$track['feed_operation'],monitor_tv1582_file_hashes($track['files']));
+    $cycle['state']='interrupted_reconciled';
+    $cycle['recovery']=$proof;
+    $cycle['reconciled_at']=gmdate('c',$now);
+    return $cycle;
+}
+
+function monitor_tv1582_history_stage(array $history):?string {
+    $track=$history['tv1582']??null;
+    if(!is_array($track) || $track['stage']==='closed')return null;
+    monitor_price_require(($history['trailing_blank_lines']??0)===0 && $track['previous']===($history['state']??null),
+        'hook_tv1582_history_state_changed');
+    return $track['stage'];
+}
+
+/** Preserve the original full read receipt. Read only strict appends produced under the same lock. */
+function monitor_tv1582_history_after($lock,array $history):array {
+    monitor_price_require(monitor_tv1582_history_stage($history)!==null,'hook_tv1582_history_unverified');
+    $track=$history['tv1582'];
+    monitor_price_require(fseek($lock,$track['offset'])===0,'hook_tv1582_journal_read_failed');
+    $count=0;
+    while(($line=fgets($lock,4000002))!==false){
+        monitor_price_require(++$count<=4 && $line!=="\n" && str_ends_with($line,"\n"),'hook_tv1582_journal_suffix_invalid');
+        $next=json_decode($line,true,64,JSON_THROW_ON_ERROR);
+        monitor_price_require(is_array($next),'hook_tv1582_journal_suffix_invalid');
+        $track=monitor_tv1582_advance_history($track,$next);
+        $track['offset']+=strlen($line);
+    }
+    monitor_price_require(feof($lock) && ftell($lock)===$track['offset'],'hook_tv1582_journal_read_failed');
+    $history['state']=$track['previous'];
+    $history['tv1582']=$track;
+    return $history;
+}
+
+function monitor_tv1582_history_files(array $history):array {
+    monitor_price_require(in_array(monitor_tv1582_history_stage($history),['feed_started','feed_completed'],true),
+        'hook_tv1582_feed_files_unavailable');
+    return $history['tv1582']['files'];
+}
+
+function monitor_tv1582_close_cycle(array $history,int $now,array $verifiedFiles):array {
+    monitor_price_require(monitor_tv1582_history_stage($history)==='feed_completed','hook_tv1582_completion_unverified');
+    $hashes=monitor_tv1582_file_hashes(monitor_tv1582_history_files($history));
+    ksort($hashes);ksort($verifiedFiles);
+    monitor_price_require($hashes===$verifiedFiles,'hook_tv1582_feed_readback_changed');
+    $state=$history['state'];
+    $state['nightly_cycle']=monitor_tv1582_closed_cycle($history['tv1582'],$now);
+    return $state;
+}
+
 /** Pure preparation for the existing editor; no search, transport or storage. */
 function monitor_hook_draft(string $template,array $price):string {
     $slot='💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]';
@@ -656,7 +829,7 @@ function monitor_hook_close_saved_read_failure(array $state,array $journalPin,in
 }
 
 /** Reuse the original append-only journal; a later collector never erases replay history. */
-function monitor_hook_attempted_collector_runs(array $journalLines):array {
+function monitor_hook_attempted_collector_runs(array $journalLines,?array $tv1582ClosedCycle=null):array {
     $runs=[];
     foreach($journalLines as $line){
         try{$entry=json_decode($line,true,64,JSON_THROW_ON_ERROR);}catch(Throwable $e){throw new RuntimeException('hook_nightly_history_invalid');}
@@ -667,7 +840,8 @@ function monitor_hook_attempted_collector_runs(array $journalLines):array {
             &&(in_array($cycle['state']??null,['started','completed','budget_exhausted'],true)
                 ||monitor_hook_reconciled_cycle_valid($cycle)||monitor_hook_expired_reconciled_cycle_valid($cycle)
                 ||monitor_hook_preflight_cycle_valid($cycle)||monitor_hook_price27316_cycle_valid($cycle)||monitor_hook_price81173_cycle_valid($cycle)
-                ||monitor_hook_saved_read_failure_cycle_valid($cycle)),'hook_nightly_history_invalid');
+                ||monitor_hook_saved_read_failure_cycle_valid($cycle)
+                ||($tv1582ClosedCycle!==null && $cycle===$tv1582ClosedCycle && monitor_tv1582_cycle_valid($cycle))),'hook_nightly_history_invalid');
         $runs['run:'.$cycle['collector_run_id']]=true;
     }
     return $runs;
@@ -676,6 +850,7 @@ function monitor_hook_attempted_collector_runs(array $journalLines):array {
 function monitor_hook_read_history($stream):array {
     monitor_price_require(is_resource($stream)&&get_resource_type($stream)==='stream'&&rewind($stream),'hook_journal_read_failed');
     $hash=hash_init('sha256');$bytes=0;$lines=0;$last=null;$trailingBlankLines=0;$attempted=[];
+    $tv1582=null;$tv1582ClosedCycle=null;
     while(($line=fgets($stream))!==false){
         monitor_price_require(str_ends_with($line,"\n"),'hook_journal_incomplete_stop');
         hash_update($hash,$line);$bytes+=strlen($line);$lines++;
@@ -683,11 +858,21 @@ function monitor_hook_read_history($stream):array {
             monitor_price_require($last!==null,'hook_nightly_history_invalid');$trailingBlankLines++;continue;
         }
         monitor_price_require($trailingBlankLines===0,'hook_nightly_history_invalid');
-        $attempted+=monitor_hook_attempted_collector_runs([$line]);$last=$line;
+        if($lines===MONITOR_TV1582_GLOBAL_LINES && $bytes===MONITOR_TV1582_GLOBAL_BYTES
+            && hash('sha256',$line)===MONITOR_TV1582_GLOBAL_TAIL && hash_final(hash_copy($hash))===MONITOR_TV1582_GLOBAL_SHA){
+            $tv1582=monitor_tv1582_start_history(json_decode($line,true,64,JSON_THROW_ON_ERROR));
+        }elseif($tv1582!==null && $tv1582ClosedCycle===null){
+            $tv1582=monitor_tv1582_advance_history($tv1582,json_decode($line,true,64,JSON_THROW_ON_ERROR));
+            $tv1582['offset']=$bytes;
+            if($tv1582['stage']==='closed')$tv1582ClosedCycle=$tv1582['previous']['nightly_cycle'];
+        }
+        $attempted+=monitor_hook_attempted_collector_runs([$line],$tv1582ClosedCycle);$last=$line;
     }
     monitor_price_require(feof($stream),'hook_journal_read_failed');
-    return ['state'=>$last===null?null:json_decode($last,true,64,JSON_THROW_ON_ERROR),'attempted_runs'=>$attempted,
+    $result=['state'=>$last===null?null:json_decode($last,true,64,JSON_THROW_ON_ERROR),'attempted_runs'=>$attempted,
         'pin'=>['sha256'=>hash_final($hash),'bytes'=>$bytes,'lines'=>$lines],'trailing_blank_lines'=>$trailingBlankLines];
+    if($tv1582!==null && $tv1582ClosedCycle===null)$result['tv1582']=$tv1582;
+    return $result;
 }
 /** Describe this pass without relabelling the legacy process/cycle outcome or public price freshness. */
 function monitor_hook_result_summary(array $out):array {
@@ -718,7 +903,7 @@ function monitor_hook_nightly_gate(array $state,int $now,?string $collectionStar
             &&preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/D',$prior['night_date'])===1
             &&(in_array($prior['state']??null,['started','completed','budget_exhausted'],true)||monitor_hook_reconciled_cycle_valid($prior)
                 ||monitor_hook_expired_reconciled_cycle_valid($prior)||monitor_hook_preflight_cycle_valid($prior)||monitor_hook_price27316_cycle_valid($prior)||monitor_hook_price81173_cycle_valid($prior)
-                ||monitor_hook_saved_read_failure_cycle_valid($prior))
+                ||monitor_hook_saved_read_failure_cycle_valid($prior)||monitor_tv1582_cycle_valid($prior))
             &&is_string($prior['collector_run_id']??null)&&preg_match('/\A[1-9][0-9]{0,19}\z/D',$prior['collector_run_id'])===1
             &&is_string($prior['collection_started_at']??null),'hook_nightly_cycle_invalid');
         monitor_price_require($prior['night_date']<=$night,'hook_nightly_clock_moved_back');
