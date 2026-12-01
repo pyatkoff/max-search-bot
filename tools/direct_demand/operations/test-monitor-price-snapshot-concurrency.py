@@ -133,10 +133,10 @@ with tempfile.TemporaryDirectory() as scratch:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
-    def run(mode, width="paired", count=50):
+    def run(mode, width="paired", count=50, ca=cert):
         server.reset(mode)
         start = time.monotonic()
-        result = subprocess.run([PHP, str(client), str(OPS), str(server.server_port), str(cert), width,
+        result = subprocess.run([PHP, str(client), str(OPS), str(server.server_port), str(ca), width,
                                  str(count)], capture_output=True, text=True, timeout=10, check=True)
         return json.loads(result.stdout), time.monotonic() - start
 
@@ -161,7 +161,14 @@ with tempfile.TemporaryDirectory() as scratch:
             assert result == {"error": error}, (mode, result)
             expected = batches[:2] + ([list(range(1, 6)), list(range(6, 11))] if mode == "second_failure" else [])
             assert sorted(server.started) == sorted(expected)
-        print(f"PRICE_SNAPSHOT_TLS_OK cases=13 max_active=2 identical_sha256={reference['hash']} "
+        # A valid but untrusted fixture certificate fails before the HTTP handler.
+        other_cert = tmp / "other.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=Other", "-keyout", str(tmp / "other.key"), "-out", str(other_cert)],
+                       capture_output=True, check=True)
+        assert run("untrusted", ca=other_cert)[0] == {"error": "hook_http_read_failed"}
+        assert server.started == []
+        print(f"PRICE_SNAPSHOT_TLS_OK cases=14 max_active=2 identical_sha256={reference['hash']} "
               f"fixture_serial_ms={serial*1000:.0f} fixture_paired_ms={parallel*1000:.0f}")
     finally:
         server.shutdown()
