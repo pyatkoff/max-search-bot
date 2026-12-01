@@ -5,6 +5,8 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-tv1582-manifest.php';
+require_once __DIR__.'/monitor-price-tv1582-recovery.php';
 
 function hook_need(bool $ok,string $why):void{monitor_price_require($ok,$why);}
 /** Git failures must never look like an empty, clean status. */
@@ -221,7 +223,9 @@ function hook_prepare_feed(array $journal,string $installed):array {
     $binding=$journal['feed_binding'];$binding['operation']=$journal['operation'];$binding['manifest_hash']=$journal['manifest_hash'];
     $update=monitor_price_confirmed_journal($journal,$binding,time());$at=time();$files=[];
     foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $name){
-        $before=hook_read(getcwd().'/feed/'.$name,4000000);$after=monitor_price_render_feed($before,[$update],$name,$at);
+        $before=hook_read(getcwd().'/feed/'.$name,4000000);
+        if($journal['operation']===MONITOR_TV1582_OPERATION)monitor_tv1582_feed_before($name,$before);
+        $after=monitor_price_render_feed($before,[$update],$name,$at);
         $files[]=['name'=>$name,'sha256'=>hash('sha256',$after),'bytes'=>strlen($after),'rows'=>substr_count($after,'<offer id="'),'expected_previous_sha256'=>hash('sha256',$before),'content_base64'=>base64_encode($after)];
     }
     return ['schema_version'=>3,'operation'=>monitor_hook_feed_operation($journal['operation'],gmdate('Ymd')),'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$at),'price_updates'=>[$binding]];
@@ -376,6 +380,8 @@ try{
     hook_need($inspect||$history['trailing_blank_lines']===0,'hook_journal_trailing_blank_stop');
     $out['journal_read']=$history['pin'];
     $state=$history['state']??['schema'=>1,'pending'=>null,'completed'=>[]];
+    if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
+        || ($state['nightly_cycle']['state']??null)!=='started','tv1582_regular_collector_required');
     if($history['state']===null&&!$inspect)hook_append($lock,$state);
     if(!$inspect)hook_reconcile_channel_preflight($state,$lock,$out);
     if(!$inspect){
@@ -409,6 +415,10 @@ try{
         }
         $attemptedRuns=$history['attempted_runs'];
         $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+        if($nightGate['blocked'] && ($state['nightly_cycle']['collector_run_id']??null)===MONITOR_TV1582_RUN
+            && monitor_tv1582_finish_pending($state,$lock,$history,$installed,$out)){
+            $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+        }
         if(!$nightGate['due']){
             $out['ok']=!$nightGate['blocked'];$out['skipped']=$nightGate['reason'];$out['nightly_cycle_completed']=false;
             $out['prior_nightly_cycle']=$nightGate['cycle']??null;$out['duration_seconds']=time()-$startedAt;
@@ -419,7 +429,7 @@ try{
     }
     if($state['pending']!==null){hook_need(!$inspect,'hook_pending_operation_inspect_journal');$reconciled=hook_finish_feed($state,$lock,$installed,$out);$out[$reconciled==='held_before_write'?'reconciled_prior_hold':'reconciled_prior_feed']=true;}
     hook_need(!isset($state['holds'])||is_array($state['holds']),'hook_hold_state_invalid');
-    ob_start();try{require $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
+    ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $registry=new ChannelPostRegistryService(ConversationDb::connection());$roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
     hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));

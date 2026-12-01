@@ -81,7 +81,7 @@ need($arguments === [
     '$mid',
     '$plan[\'message_id\'],$monitorMode',
     '$plan[\'message_id\']',
-    '$plan[\'message_id\'],$monitorMode&&$plan[\'update_text\']',
+    '$plan[\'message_id\'],$monitorMode&&!$adoptMax&&$plan[\'update_text\']',
 ], 'editor GET final/preflight scope changed');
 
 // Each fixture is one editor process, with a fresh static retry budget.
