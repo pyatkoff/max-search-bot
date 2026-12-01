@@ -69,6 +69,84 @@ function nineBindingKeyboardDiagnostic(?array $native, ?string $expectedUrlHash,
     return $result;
 }
 
+/** Redact a receipt for the exact current version. Saved native markup may predate the worker's edit. */
+function nineBindingOriginalReceipt(?array $native, ?array $exact): array
+{
+    $snapshot = $native['telegram_message'] ?? [];
+    $markup = $snapshot['reply_markup_kind'] ?? null;
+    $kind = ($snapshot['state'] ?? null) === 'native_snapshot'
+        ? ($markup === null ? 'none' : (in_array($markup, ['inline', 'reply_keyboard'], true) ? $markup : 'unknown'))
+        : 'unavailable';
+    $result = ['status'=>'unavailable', 'sha256'=>null, 'version_write_attempts'=>null, 'write_attempts'=>null,
+        'request_count'=>null, 'content_preserved'=>null, 'button_verified'=>null, 'append_button_http'=>null,
+        'append_button_transport_error'=>null, 'native_reply_markup_kind'=>$kind, 'worker_append_verified'=>false];
+    $publicationId = nineBindingPositiveId($native['publication_id'] ?? null);
+    $versionId = nineBindingPositiveId($native['version_id'] ?? null);
+    if ($exact === null || $publicationId === null || $versionId === null
+        || nineBindingPositiveId($exact['publication_id'] ?? null) !== $publicationId
+        || nineBindingPositiveId($exact['version_id'] ?? null) !== $versionId
+        || ($exact['state'] ?? null) !== ($native['state'] ?? null)) return $result;
+
+    $bounded = static fn(mixed $value, int $max): ?int => is_int($value) && $value >= 0 && $value <= $max ? $value : null;
+    $versionWrites = filter_var($exact['write_attempts'] ?? null, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE);
+    $result['version_write_attempts'] = $bounded($versionWrites, 1000);
+    $receipt = $exact['receipt_json'] ?? null;
+    if (!is_string($receipt)) return $result;
+    $receipt = json_decode($receipt, true, 16, JSON_THROW_ON_ERROR);
+    $expectedHash = nineBindingSafeHash($native['receipt']['sha256'] ?? null);
+    if (!is_array($receipt) || $expectedHash === null || !hash_equals($expectedHash, hash('sha256', jsonRead($receipt)))) {
+        $result['status'] = 'inconsistent';
+        return $result;
+    }
+    $result['status'] = $receipt === [] ? 'absent' : 'matched';
+    $result['sha256'] = $expectedHash;
+    $result['write_attempts'] = $bounded($receipt['write_attempts'] ?? null, 1000);
+    $result['request_count'] = $bounded($receipt['request_count'] ?? null, 1000);
+    foreach (['content_preserved', 'button_verified'] as $field) {
+        $result[$field] = is_bool($receipt[$field] ?? null) ? $receipt[$field] : null;
+    }
+    $httpResults = $receipt['http_results'] ?? null;
+    if (is_array($httpResults) && array_is_list($httpResults) && count($httpResults) <= 5) {
+        $append = array_values(array_filter($httpResults, static fn($step): bool => is_array($step)
+            && ($step['operation'] ?? null) === 'append_button'));
+        if (count($append) === 1) {
+            $result['append_button_http'] = $bounded($append[0]['http'] ?? null, 599);
+            $result['append_button_transport_error'] = $bounded($append[0]['transport_error'] ?? null, 1000);
+        }
+    }
+    $result['worker_append_verified'] = $exact['state'] === 'sent' && $result['version_write_attempts'] === 1
+        && $result['write_attempts'] === 1 && $result['request_count'] !== null && $result['request_count'] > 0
+        && $result['content_preserved'] === true && $result['button_verified'] === true
+        && $result['append_button_http'] !== null && $result['append_button_http'] >= 200
+        && $result['append_button_http'] < 300 && $result['append_button_transport_error'] === 0;
+    return $result;
+}
+
+function nineBindingReceiptReader(PDO $pdo): callable
+{
+    requireRead($pdo->inTransaction(), 'nine_binding_receipt_snapshot_required');
+    $statement = $pdo->prepare('SELECT p.id AS publication_id, v.id AS version_id, v.state, v.write_attempts,
+            CASE WHEN OCTET_LENGTH(v.receipt_json)<=16000 THEN v.receipt_json ELSE NULL END AS receipt_json
+        FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
+        WHERE p.post_channel_id=6 AND p.external_message_id=? AND p.id=? AND p.current_version_id=? LIMIT 1');
+    requireRead($statement !== false, 'nine_binding_receipt_query_unavailable');
+    return static function (string $mid, ?array $native) use ($statement): array {
+        $id = nineBindingPositiveId($native['publication_id'] ?? null);
+        $version = nineBindingPositiveId($native['version_id'] ?? null);
+        if ($id === null || $version === null) return nineBindingOriginalReceipt($native, null);
+        try {
+            requireRead($statement->execute([$mid, $id, $version]), 'nine_binding_receipt_query_unavailable');
+            $exact = $statement->fetch(PDO::FETCH_ASSOC);
+            return nineBindingOriginalReceipt($native, $exact === false ? null : $exact);
+        } catch (Throwable) {
+            // The optional projection must not replace the ordinary MID evidence on a partial failure.
+            return nineBindingOriginalReceipt($native, null);
+        } finally {
+            $statement->closeCursor();
+        }
+    };
+}
+
 /** Convert a native observation to a fixed, redacted record. */
 function nineBindingProject(string $mid, ?int $historicalHint, ?array $native, array $media,
     bool $includeKeyboardDiagnostics = false, ?string $expectedButtonLabel = null): array
@@ -251,21 +329,25 @@ function nineBindingHotelDuplicateRead(PDO $pdo, array $hotelIds): array
 
 /** Bounded exact-ID projection, also usable for independently approved follow-up reads. */
 function nineBindingReadRows(array $mids, array $hints, callable $readPublication, callable $readMedia,
-    bool $includeKeyboardDiagnostics = false, ?string $expectedButtonLabel = null): array
+    bool $includeKeyboardDiagnostics = false, ?string $expectedButtonLabel = null, ?callable $readReceipt = null): array
 {
     nineBindingValidateMids($mids, $hints);
     $rows = [];
     foreach ($mids as $mid) {
         $hint = $hints[$mid] ?? null;
+        $native = null;
         try {
-            $rows[] = nineBindingProject($mid, $hint, $readPublication($mid), $readMedia($mid),
+            $native = $readPublication($mid);
+            $row = nineBindingProject($mid, $hint, $native, $readMedia($mid),
                 $includeKeyboardDiagnostics, $expectedButtonLabel);
         } catch (Throwable $error) {
+            $native = null;
             $row = nineBindingProject($mid, $hint, null, [], $includeKeyboardDiagnostics, $expectedButtonLabel);
             $row['status'] = 'native_observation_unavailable';
             $row['reasons'] = ['native_projection_unavailable'];
-            $rows[] = $row;
         }
+        if ($readReceipt !== null) $row['original_receipt'] = $readReceipt($mid, $native);
+        $rows[] = $row;
     }
     return $rows;
 }
@@ -284,6 +366,11 @@ function nineBindingObserve(string $requestBytes, string $approvedRequestSha): a
     $hints = $request['historical_hotel_hints'] ?? null;
     $includeKeyboardDiagnostics = array_key_exists('include_keyboard_diagnostics', $request);
     requireRead(!$includeKeyboardDiagnostics || ($schema === 2 && $request['include_keyboard_diagnostics'] === true),
+        'nine_binding_scope_changed');
+    $includeOriginalReceipts = array_key_exists('include_original_receipts', $request);
+    requireRead(!$includeOriginalReceipts || ($schema === 2 && $request['include_original_receipts'] === true
+        && !array_key_exists('duplicate_hotel_ids', $request)
+        && $mids === ['1751', '1752', '1753', '1755', '1756', '1757', '1758', '1761', '1764', '1779', '1783', '1789', '1811']),
         'nine_binding_scope_changed');
     $duplicateHotelIds = null;
     if (array_key_exists('duplicate_hotel_ids', $request)) {
@@ -347,7 +434,8 @@ function nineBindingObserve(string $requestBytes, string $approvedRequestSha): a
         $out['rows'] = nineBindingReadRows($mids, $hints,
             static fn(string $mid): ?array => publicationRead($pdo, $registry, $channelScope['registry_id'], $mid),
             'telegramMediaOperationRead', $includeKeyboardDiagnostics,
-            is_string($expectedButtonLabel) ? $expectedButtonLabel : null);
+            is_string($expectedButtonLabel) ? $expectedButtonLabel : null,
+            $includeOriginalReceipts ? nineBindingReceiptReader($pdo) : null);
         if ($duplicateHotelIds !== null) {
             $out['hotel_duplicate_observations'] = nineBindingHotelDuplicateRead($pdo, $duplicateHotelIds);
         }

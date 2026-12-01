@@ -49,12 +49,13 @@ jobs:
           reader_blob = '11bedea9497a21cd9a8c77a1835e86930be675c7'
           pairs_path = 'config/anytour_ranked_reader_pairs.json'
           keyboard_bootstrap_parent = '068d578583cfd9d017cc358c4f4a7647abcb21a8'
+          receipt_bootstrap_parent = '63d32543a45abdcbed5dad64ab2cced21db18272'
           native_package = 'tools/direct_demand/operations/telegram-native-nine/'
           observation_file = 'telegram-native-nine-observation.php'
           native_blobs = {
               'README.md': '9042c804038f3ab1458c5c6b2c94ea282a5a609f',
               'assemble-telegram-native-nine.py': '4641df44126839dda0a4708b1a07d3dc8a6362b0',
-              observation_file: 'b26c8aafe61844c96ea85760f1efa2fb59619802',
+              observation_file: '7a80bee8fff49afa96b1af4139c669fdddaea9b9',
               'telegram-native-nine-request.json': 'f920928f7a3945307418848c23dec7147e1485cf',
               'test-telegram-native-nine.php': 'f2c05ab665b8bc6f9b9dbce4bd6936caf9dd102b',
           }
@@ -86,7 +87,14 @@ jobs:
           pairs = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
           native_lane = type(pairs.get('schema')) is int and pairs['schema'] == 2
           if native_lane:
-              if parent == keyboard_bootstrap_parent and 'M\t' + workflow in changed:
+              if parent == receipt_bootstrap_parent and 'M\t' + workflow in changed:
+                  observation_path = native_package + observation_file
+                  assert changed == {'M\t' + workflow, 'M\t' + pairs_path, 'M\t' + observation_path}
+                  assert git('rev-parse', f'{parent}:{workflow}') == '92b7a9abe3e3839bd3b588b783a130552add013a'
+                  assert git('rev-parse', f'{parent}:{reader}') == reader_blob
+                  assert git('rev-parse', f'{parent}:{observation_path}') == 'b26c8aafe61844c96ea85760f1efa2fb59619802'
+                  assert hashlib.sha256(raw).hexdigest() == '55eb45a9cff08f9451f3317f346fe099c6a0f32b57136d9b038b508f705fa86f'
+              elif parent == keyboard_bootstrap_parent and 'M\t' + workflow in changed:
                   observation_path = native_package + observation_file
                   assert changed == {'M\t' + workflow, 'M\t' + pairs_path, 'M\t' + observation_path}
                   assert git('rev-parse', f'{parent}:{workflow}') == '44e2297a6e6840a34054297b44650d3c84b690eb'
@@ -103,7 +111,7 @@ jobs:
                   assert git('ls-tree', head, package_path).startswith('100644 blob ')
                   assert git('hash-object', package_path) == git('rev-parse', f'{head}:{package_path}') == blob
 
-              assert set(pairs) - {'duplicate_hotel_ids', 'include_keyboard_diagnostics'} == {'schema', 'issue', 'operation', 'channel', 'mids',
+              assert set(pairs) - {'duplicate_hotel_ids', 'include_keyboard_diagnostics', 'include_original_receipts'} == {'schema', 'issue', 'operation', 'channel', 'mids',
                                                               'excluded_pr1790_mids', 'historical_hotel_hints'}
               assert type(pairs['issue']) is int and pairs['issue'] == 1566
               assert pairs['operation'] == 'telegram_main_hotel_missing_tvid_observation_v1'
@@ -120,6 +128,9 @@ jobs:
               assert all(type(hotel) is int and 0 < hotel <= 2**53-1 for hotel in hints.values())
               if 'include_keyboard_diagnostics' in pairs:
                   assert pairs['include_keyboard_diagnostics'] is True
+              if 'include_original_receipts' in pairs:
+                  assert pairs['include_original_receipts'] is True and 'duplicate_hotel_ids' not in pairs
+                  assert mids == ['1751', '1752', '1753', '1755', '1756', '1757', '1758', '1761', '1764', '1779', '1783', '1789', '1811']
               if 'duplicate_hotel_ids' in pairs:
                   ids = pairs['duplicate_hotel_ids']
                   assert type(ids) is list and 0 < len(ids) <= 25
@@ -775,16 +786,44 @@ jobs:
                   assert row['historical_hotel_hint'] == packet['historical_hotel_hints'].get(row['mid'])
                   assert all(row[key] is None or re.fullmatch(r'[a-f0-9]{64}', row[key]) for key in
                              ('content_sha256','caption_sha256','native_photo_sha256','button_sha256'))
-                  if packet.get('include_keyboard_diagnostics') is not True:
-                      assert 'keyboard_diagnostic' not in row
+                  keyboard_requested = packet.get('include_keyboard_diagnostics') is True
+                  receipt_requested = packet.get('include_original_receipts') is True
+                  assert ('keyboard_diagnostic' in row) is keyboard_requested
+                  assert ('original_receipt' in row) is receipt_requested
+                  if not keyboard_requested and not receipt_requested:
                       continue
-                  assert set(row) == {
+                  base_fields = {
                       'mid', 'publication_id', 'current_version_id', 'native_state', 'hotel_id', 'hotel_id_state',
                       'historical_hotel_hint', 'status', 'reasons', 'canonical_url_matches', 'one_expected_button',
                       'self_token_current', 'single_native_photo', 'native_claim_held_or_unknown', 'content_journal',
                       'media_journal', 'media_operation_directory_observed', 'content_sha256', 'caption_sha256',
                       'native_photo_sha256', 'button_sha256', 'fresh_public_and_hotel_identity_verified',
-                      'route_verified', 'write_admission', 'keyboard_diagnostic'}
+                      'route_verified', 'write_admission'}
+                  if keyboard_requested:
+                      base_fields.add('keyboard_diagnostic')
+                  if receipt_requested:
+                      base_fields.add('original_receipt')
+                  assert set(row) == base_fields
+                  if receipt_requested:
+                      receipt = row['original_receipt']
+                      assert set(receipt) == {'status', 'sha256', 'version_write_attempts', 'write_attempts', 'request_count',
+                                              'content_preserved', 'button_verified', 'append_button_http', 'append_button_transport_error',
+                                              'native_reply_markup_kind', 'worker_append_verified'}
+                      assert receipt['status'] in {'unavailable', 'inconsistent', 'absent', 'matched'}
+                      assert receipt['native_reply_markup_kind'] in {'unavailable', 'none', 'inline', 'reply_keyboard', 'unknown'}
+                      assert receipt['sha256'] is None or re.fullmatch(r'[a-f0-9]{64}', receipt['sha256'])
+                      assert all(receipt[key] is None or type(receipt[key]) is bool for key in ('content_preserved', 'button_verified'))
+                      assert all(receipt[key] is None or type(receipt[key]) is int and 0 <= receipt[key] <= bound for key, bound in
+                                 [('version_write_attempts', 1000), ('write_attempts', 1000), ('request_count', 1000),
+                                  ('append_button_http', 599), ('append_button_transport_error', 1000)])
+                      assert type(receipt['worker_append_verified']) is bool
+                      if receipt['worker_append_verified']:
+                          assert receipt['status'] == 'matched' and row['native_state'] == 'sent'
+                          assert receipt['version_write_attempts'] == receipt['write_attempts'] == 1 and receipt['request_count'] > 0
+                          assert receipt['content_preserved'] is receipt['button_verified'] is True
+                          assert 200 <= receipt['append_button_http'] <= 299 and receipt['append_button_transport_error'] == 0
+                  if not keyboard_requested:
+                      continue
                   keyboard = row['keyboard_diagnostic']
                   assert set(keyboard) == {'status', 'row_count', 'button_count', 'label_matches', 'url_matches', 'type_matches'}
                   assert keyboard['status'] in {'matches', 'no_buttons', 'extra_rows_or_buttons', 'label_mismatch',
