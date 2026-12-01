@@ -48,14 +48,13 @@ jobs:
           bootstrap_parent = '1c1a3f0824df265057aa3755599b71e3e3038f1a'
           reader_blob = '11bedea9497a21cd9a8c77a1835e86930be675c7'
           pairs_path = 'config/anytour_ranked_reader_pairs.json'
-          native_bootstrap_parent = '77d75e6823f515aeb85f77967a297c2acd53d2bd'
-          duplicate_bootstrap_parent = 'd82ed9cc23b2765768adfabdd750196c982324a9'
+          keyboard_bootstrap_parent = '068d578583cfd9d017cc358c4f4a7647abcb21a8'
           native_package = 'tools/direct_demand/operations/telegram-native-nine/'
           observation_file = 'telegram-native-nine-observation.php'
           native_blobs = {
               'README.md': '9042c804038f3ab1458c5c6b2c94ea282a5a609f',
               'assemble-telegram-native-nine.py': '4641df44126839dda0a4708b1a07d3dc8a6362b0',
-              observation_file: 'a1881d8a4131fdbeb1888ced2d008b5a0730657e',
+              observation_file: 'b26c8aafe61844c96ea85760f1efa2fb59619802',
               'telegram-native-nine-request.json': 'f920928f7a3945307418848c23dec7147e1485cf',
               'test-telegram-native-nine.php': 'f2c05ab665b8bc6f9b9dbce4bd6936caf9dd102b',
           }
@@ -87,19 +86,13 @@ jobs:
           pairs = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
           native_lane = type(pairs.get('schema')) is int and pairs['schema'] == 2
           if native_lane:
-              if parent == duplicate_bootstrap_parent and 'M\t' + workflow in changed:
+              if parent == keyboard_bootstrap_parent and 'M\t' + workflow in changed:
                   observation_path = native_package + observation_file
                   assert changed == {'M\t' + workflow, 'M\t' + pairs_path, 'M\t' + observation_path}
-                  assert git('rev-parse', f'{parent}:{workflow}') == 'fc7816d3146c5455353aaabd8fe02f79a08cbbc3'
+                  assert git('rev-parse', f'{parent}:{workflow}') == '44e2297a6e6840a34054297b44650d3c84b690eb'
                   assert git('rev-parse', f'{parent}:{reader}') == reader_blob
-                  assert git('rev-parse', f'{parent}:{observation_path}') == '5ee6bb2db8cce6c80125e71beb0ce4f909756f6a'
-                  assert hashlib.sha256(raw).hexdigest() == '5b7b23cb8ba7f7a761b481aa967dee14403c6cfa48ebed86e3f09db1711e73ff'
-              elif parent == native_bootstrap_parent and 'M\t' + workflow in changed:
-                  native_paths = {'A\t' + native_package + name for name in native_blobs}
-                  assert changed == {'M\t' + workflow, 'M\t' + pairs_path} | native_paths
-                  assert git('rev-parse', f'{parent}:{workflow}') == 'd755f4ea2c30c9313231356774b516043610a203'
-                  assert git('rev-parse', f'{parent}:{reader}') == reader_blob
-                  assert hashlib.sha256(raw).hexdigest() == '6c567d022a04918032df783d2f14bf41b90e674325d96d7d055de9e5e76ec104'
+                  assert git('rev-parse', f'{parent}:{observation_path}') == 'a1881d8a4131fdbeb1888ced2d008b5a0730657e'
+                  assert hashlib.sha256(raw).hexdigest() == 'db32506bb491b361325b82cdd8c4016fc7a9259c149b44399da524d26105c410'
               else:
                   assert changed == {'M\t' + pairs_path}
                   assert git('rev-parse', f'{parent}:{reader}') == reader_blob
@@ -110,7 +103,7 @@ jobs:
                   assert git('ls-tree', head, package_path).startswith('100644 blob ')
                   assert git('hash-object', package_path) == git('rev-parse', f'{head}:{package_path}') == blob
 
-              assert set(pairs) - {'duplicate_hotel_ids'} == {'schema', 'issue', 'operation', 'channel', 'mids',
+              assert set(pairs) - {'duplicate_hotel_ids', 'include_keyboard_diagnostics'} == {'schema', 'issue', 'operation', 'channel', 'mids',
                                                               'excluded_pr1790_mids', 'historical_hotel_hints'}
               assert type(pairs['issue']) is int and pairs['issue'] == 1566
               assert pairs['operation'] == 'telegram_main_hotel_missing_tvid_observation_v1'
@@ -125,6 +118,8 @@ jobs:
               hints = pairs['historical_hotel_hints']
               assert type(hints) is dict and set(hints) <= set(mids)
               assert all(type(hotel) is int and 0 < hotel <= 2**53-1 for hotel in hints.values())
+              if 'include_keyboard_diagnostics' in pairs:
+                  assert pairs['include_keyboard_diagnostics'] is True
               if 'duplicate_hotel_ids' in pairs:
                   ids = pairs['duplicate_hotel_ids']
                   assert type(ids) is list and 0 < len(ids) <= 25
@@ -780,6 +775,26 @@ jobs:
                   assert row['historical_hotel_hint'] == packet['historical_hotel_hints'].get(row['mid'])
                   assert all(row[key] is None or re.fullmatch(r'[a-f0-9]{64}', row[key]) for key in
                              ('content_sha256','caption_sha256','native_photo_sha256','button_sha256'))
+                  if packet.get('include_keyboard_diagnostics') is not True:
+                      assert 'keyboard_diagnostic' not in row
+                      continue
+                  assert set(row) == {
+                      'mid', 'publication_id', 'current_version_id', 'native_state', 'hotel_id', 'hotel_id_state',
+                      'historical_hotel_hint', 'status', 'reasons', 'canonical_url_matches', 'one_expected_button',
+                      'self_token_current', 'single_native_photo', 'native_claim_held_or_unknown', 'content_journal',
+                      'media_journal', 'media_operation_directory_observed', 'content_sha256', 'caption_sha256',
+                      'native_photo_sha256', 'button_sha256', 'fresh_public_and_hotel_identity_verified',
+                      'route_verified', 'write_admission', 'keyboard_diagnostic'}
+                  keyboard = row['keyboard_diagnostic']
+                  assert set(keyboard) == {'status', 'row_count', 'button_count', 'label_matches', 'url_matches', 'type_matches'}
+                  assert keyboard['status'] in {'matches', 'no_buttons', 'extra_rows_or_buttons', 'label_mismatch',
+                                                'url_mismatch', 'type_mismatch', 'multiple_mismatches', 'unsafe_or_unavailable'}
+                  assert all(keyboard[key] is None or type(keyboard[key]) is bool for key in ('label_matches', 'url_matches', 'type_matches'))
+                  assert all(keyboard[key] is None or type(keyboard[key]) is int and 0 <= keyboard[key] <= 20
+                             for key in ('row_count', 'button_count'))
+                  if keyboard['status'] == 'matches':
+                      assert row['one_expected_button'] is True and keyboard['row_count'] == keyboard['button_count'] == 1
+                      assert all(keyboard[key] is True for key in ('label_matches', 'url_matches', 'type_matches'))
               duplicate_ids = packet.get('duplicate_hotel_ids')
               if duplicate_ids is None:
                   assert 'hotel_duplicate_observations' not in d

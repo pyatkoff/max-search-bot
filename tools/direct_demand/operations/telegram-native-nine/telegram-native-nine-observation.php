@@ -21,8 +21,57 @@ function nineBindingJournalState(mixed $state): string
     return in_array($state, ['absent', 'present_do_not_replay'], true) ? $state : 'unavailable';
 }
 
+/** Use only the bounded projection from publicationRead inside the approved exact-MID scope. */
+function nineBindingKeyboardDiagnostic(?array $native, ?string $expectedUrlHash, ?string $expectedLabel): array
+{
+    $result = ['status'=>'unsafe_or_unavailable', 'row_count'=>null, 'button_count'=>null,
+        'label_matches'=>null, 'url_matches'=>null, 'type_matches'=>null];
+    $rowCount = $native['keyboard_rows_count'] ?? null;
+    $buttons = $native['keyboard_observation'] ?? null;
+    $rawMatch = $native['one_expected_button'] ?? null;
+    if (($native['keyboard_unbounded'] ?? null) !== false || !is_bool($rawMatch)
+        || !is_int($rowCount) || $rowCount < 0 || $rowCount > 20
+        || !is_array($buttons) || !array_is_list($buttons) || count($buttons) > 20
+        || ($rowCount === 0 && $buttons !== [])) {
+        return $result;
+    }
+    $result['row_count'] = $rowCount;
+    $result['button_count'] = count($buttons);
+    if (!$rawMatch && $buttons === []) {
+        $result['status'] = 'no_buttons';
+        return $result;
+    }
+    if ($rowCount !== 1 || count($buttons) !== 1) {
+        if (!$rawMatch) $result['status'] = 'extra_rows_or_buttons';
+        return $result;
+    }
+
+    $button = $buttons[0];
+    if (!is_array($button)) return $result;
+    $urlHash = nineBindingSafeHash($button['url_sha256'] ?? null);
+    if (!is_string($button['text'] ?? null) || !is_string($button['type'] ?? null) || $urlHash === null
+        || nineBindingSafeHash($expectedUrlHash) === null || $expectedLabel === null
+        || preg_match('/\A.{1,80}\z/usD', $expectedLabel) !== 1) {
+        return $result;
+    }
+    $result['label_matches'] = $button['text'] === $expectedLabel;
+    $result['url_matches'] = hash_equals($expectedUrlHash, $urlHash);
+    $result['type_matches'] = $button['type'] === 'link';
+    $mismatches = array_keys(array_filter([
+        'label_mismatch'=>$result['label_matches'], 'url_mismatch'=>$result['url_matches'],
+        'type_mismatch'=>$result['type_matches'],
+    ], static fn(bool $matches): bool => !$matches));
+    if ($rawMatch && $mismatches === []) {
+        $result['status'] = 'matches';
+    } elseif (!$rawMatch && $mismatches !== []) {
+        $result['status'] = count($mismatches) === 1 ? $mismatches[0] : 'multiple_mismatches';
+    }
+    return $result;
+}
+
 /** Convert a native observation to a fixed, redacted record. */
-function nineBindingProject(string $mid, ?int $historicalHint, ?array $native, array $media): array
+function nineBindingProject(string $mid, ?int $historicalHint, ?array $native, array $media,
+    bool $includeKeyboardDiagnostics = false, ?string $expectedButtonLabel = null): array
 {
     $publicationId = nineBindingPositiveId($native['publication_id'] ?? null);
     $versionId = nineBindingPositiveId($native['version_id'] ?? null);
@@ -87,7 +136,7 @@ function nineBindingProject(string $mid, ?int $historicalHint, ?array $native, a
         };
     }
 
-    return ['mid' => $mid, 'publication_id' => $publicationId, 'current_version_id' => $versionId,
+    $row = ['mid' => $mid, 'publication_id' => $publicationId, 'current_version_id' => $versionId,
         'native_state' => $state, 'hotel_id' => $hotelId, 'hotel_id_state' => $hotelState,
         'historical_hotel_hint' => $historicalHint, 'status' => $status, 'reasons' => $reasons,
         'canonical_url_matches' => $canonicalUrl, 'one_expected_button' => $oneButton,
@@ -98,6 +147,10 @@ function nineBindingProject(string $mid, ?int $historicalHint, ?array $native, a
         'native_photo_sha256' => $photoHash, 'button_sha256' => $buttonHash,
         'fresh_public_and_hotel_identity_verified' => false, 'route_verified' => false,
         'write_admission' => false];
+    if ($includeKeyboardDiagnostics) {
+        $row['keyboard_diagnostic'] = nineBindingKeyboardDiagnostic($native, $buttonHash, $expectedButtonLabel);
+    }
+    return $row;
 }
 
 function nineBindingValidateMids(array $mids, array $hints): void
@@ -197,16 +250,18 @@ function nineBindingHotelDuplicateRead(PDO $pdo, array $hotelIds): array
 }
 
 /** Bounded exact-ID projection, also usable for independently approved follow-up reads. */
-function nineBindingReadRows(array $mids, array $hints, callable $readPublication, callable $readMedia): array
+function nineBindingReadRows(array $mids, array $hints, callable $readPublication, callable $readMedia,
+    bool $includeKeyboardDiagnostics = false, ?string $expectedButtonLabel = null): array
 {
     nineBindingValidateMids($mids, $hints);
     $rows = [];
     foreach ($mids as $mid) {
         $hint = $hints[$mid] ?? null;
         try {
-            $rows[] = nineBindingProject($mid, $hint, $readPublication($mid), $readMedia($mid));
+            $rows[] = nineBindingProject($mid, $hint, $readPublication($mid), $readMedia($mid),
+                $includeKeyboardDiagnostics, $expectedButtonLabel);
         } catch (Throwable $error) {
-            $row = nineBindingProject($mid, $hint, null, []);
+            $row = nineBindingProject($mid, $hint, null, [], $includeKeyboardDiagnostics, $expectedButtonLabel);
             $row['status'] = 'native_observation_unavailable';
             $row['reasons'] = ['native_projection_unavailable'];
             $rows[] = $row;
@@ -227,6 +282,9 @@ function nineBindingObserve(string $requestBytes, string $approvedRequestSha): a
     $schema = $request['schema'] ?? null;
     $mids = $request['mids'] ?? null;
     $hints = $request['historical_hotel_hints'] ?? null;
+    $includeKeyboardDiagnostics = array_key_exists('include_keyboard_diagnostics', $request);
+    requireRead(!$includeKeyboardDiagnostics || ($schema === 2 && $request['include_keyboard_diagnostics'] === true),
+        'nine_binding_scope_changed');
     $duplicateHotelIds = null;
     if (array_key_exists('duplicate_hotel_ids', $request)) {
         requireRead($schema === 2 && is_array($request['duplicate_hotel_ids']), 'nine_binding_scope_changed');
@@ -285,9 +343,11 @@ function nineBindingObserve(string $requestBytes, string $approvedRequestSha): a
         $out['channel']['config_version'] = nineBindingPositiveId($channel['config_version'] ?? null);
         requireRead($out['channel']['config_version'] !== null, 'channel_config_unknown');
 
+        $expectedButtonLabel = $channel['button_text'] ?? null;
         $out['rows'] = nineBindingReadRows($mids, $hints,
             static fn(string $mid): ?array => publicationRead($pdo, $registry, $channelScope['registry_id'], $mid),
-            'telegramMediaOperationRead');
+            'telegramMediaOperationRead', $includeKeyboardDiagnostics,
+            is_string($expectedButtonLabel) ? $expectedButtonLabel : null);
         if ($duplicateHotelIds !== null) {
             $out['hotel_duplicate_observations'] = nineBindingHotelDuplicateRead($pdo, $duplicateHotelIds);
         }
