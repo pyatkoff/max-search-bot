@@ -43,6 +43,13 @@ if args.app_compatibility_trust is not None:
             or not all(isinstance(trust[name], str) and re.fullmatch(r'[a-f0-9]+', trust[name])
                        and len(trust[name]) == size for name, size in digests.items())):
         raise ValueError('Invalid PRICE APP compatibility trust')
+    # Only the opt-in editor needs its parent package's immutable path. Preserve
+    # the legacy bundle bytes when compatibility mode is omitted.
+    child_header = "        $compat=base64_decode(HOOK_EDITOR_COMPAT_B64,true)"
+    if driver.count(child_header) != 1:
+        raise ValueError("PRICE editor compatibility header changed")
+    driver = driver.replace(child_header,
+        '        $header.=\'const PRICE_COMPAT_PARENT_PACKAGE_FILE=\'.var_export(__FILE__,true).";\\n";\n' + child_header)
     compat_source = source('monitor-price-app-compatibility.php')
     values.update({'PRICE_COMPAT_' + name: value for name, value in trust.items()})
     values['PRICE_COMPAT_DIRECTORY'] = '/var/www/anytoour/data/price-publisher-compatibility-v1'

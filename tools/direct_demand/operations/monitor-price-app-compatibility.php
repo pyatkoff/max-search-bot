@@ -6,11 +6,15 @@ function monitor_price_verify_app_compatibility(string $root, string $head): voi
 {
     monitor_price_require(preg_match('/\A[a-f0-9]{40}\z/D', $head) === 1, 'hook_runtime_changed');
     $private = PRICE_COMPAT_DIRECTORY;
-    // The collector invokes this file. The editor is emitted by that same
-    // bundle and runs on stdin, so its __FILE__ is not a filesystem path.
-    $package = dirname($private) . '/www/anytoour.ru/data/monitor-price-hook.php';
-    $stdinEditor = __FILE__ === 'Standard input code' && defined('APPROVED_UPDATE_TOURVISOR_ID');
-    monitor_price_require(__FILE__ === $package || $stdinEditor, 'hook_compatibility_entry_changed');
+    // Parent executes a sealed generation. The generated child receives that
+    // same filename in its trusted PHP header, independently of current selection.
+    $package = __FILE__;
+    if ($package === 'Standard input code' && defined('APPROVED_UPDATE_TOURVISOR_ID')) {
+        $package = defined('PRICE_COMPAT_PARENT_PACKAGE_FILE') ? PRICE_COMPAT_PARENT_PACKAGE_FILE : '';
+    }
+    monitor_price_require(is_string($package)
+        && dirname($package) === '/var/lib/anytour-price-publisher/releases'
+        && preg_match('/\A[a-f0-9]{64}\.php\z/D', basename($package)) === 1, 'hook_compatibility_entry_changed');
     $verifier = $private . '/verify.py';
     $publicKey = $private . '/public.pem';
     $evidence = $private . '/evidence/' . $head . '.json';
