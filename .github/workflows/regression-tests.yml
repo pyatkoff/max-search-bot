@@ -15,6 +15,12 @@ jobs:
   change-scope:
     uses: ./.github/workflows/ci-change-scope.yml
 
+  price-preflight:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: pyatkoff/poisk-turov-test/.github/workflows/price-publishing-preflight.yml@184eb5a0a1d44e3deb5f0d6c2e04a5c4cffda867
+
   inventory:
     runs-on: ubuntu-latest
     steps:
@@ -234,7 +240,7 @@ jobs:
 
   regression:
     name: regression
-    needs: [change-scope, inventory, php-syntax, required, prepared-mysql, appleservice39-mysql, hotel-catalogue, oauth]
+    needs: [change-scope, inventory, php-syntax, required, prepared-mysql, appleservice39-mysql, hotel-catalogue, oauth, price-preflight]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -252,6 +258,8 @@ jobs:
           HOTEL_RESULT: ${{ needs.hotel-catalogue.result }}
           HOTEL_PROOF: ${{ needs.change-scope.outputs.hotel-proof }}
           INVENTORY_RESULT: ${{ needs.inventory.result }}
+          PRICE_PREFLIGHT_RESULT: ${{ needs.price-preflight.result }}
+          PRICE_PREFLIGHT_EVENT: ${{ github.event_name }}
           SYNTAX_RESULT: ${{ needs.php-syntax.result }}
           REQUIRED_RESULT: ${{ needs.required.result }}
           PREPARED_MYSQL_RESULT: ${{ needs.prepared-mysql.result }}
@@ -259,6 +267,11 @@ jobs:
         run: |
           test "$SCOPE_RESULT" = success
           test "$INVENTORY_RESULT" = success
+          case "$PRICE_PREFLIGHT_EVENT" in
+            pull_request) test "$PRICE_PREFLIGHT_RESULT" = success ;;
+            workflow_dispatch) test "$PRICE_PREFLIGHT_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
           test "$SYNTAX_RESULT" = success
           case "$CI_MODE:$BACKEND_PROFILE:$HOTEL_PROOF" in
             full:hotel-catalogue-data:false|full:full:true) test "$HOTEL_RESULT" = success ;;
