@@ -52,6 +52,97 @@
           }
         ]
       ]
+    },
+    {
+      "hotel_id": 2435,
+      "source_message_id": "710",
+      "target_message_id": "1256",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 2457,
+      "source_message_id": "719",
+      "target_message_id": "1265",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 2458,
+      "source_message_id": "686",
+      "target_message_id": "1272",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 12117,
+      "source_message_id": "51",
+      "target_message_id": "1280",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 264,
+      "source_message_id": "103",
+      "target_message_id": "1288",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 267,
+      "source_message_id": "109",
+      "target_message_id": "1317",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
+    },
+    {
+      "hotel_id": 1659,
+      "source_message_id": "165",
+      "target_message_id": "1350",
+      "inline_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ]
     }
   ],
   "reviews": [],
