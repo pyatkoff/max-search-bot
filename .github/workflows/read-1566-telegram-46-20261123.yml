@@ -48,6 +48,15 @@ jobs:
           bootstrap_parent = '1c1a3f0824df265057aa3755599b71e3e3038f1a'
           reader_blob = '11bedea9497a21cd9a8c77a1835e86930be675c7'
           pairs_path = 'config/anytour_ranked_reader_pairs.json'
+          native_bootstrap_parent = '77d75e6823f515aeb85f77967a297c2acd53d2bd'
+          native_package = 'tools/direct_demand/operations/telegram-native-nine/'
+          native_blobs = {
+              'README.md': '9042c804038f3ab1458c5c6b2c94ea282a5a609f',
+              'assemble-telegram-native-nine.py': '4641df44126839dda0a4708b1a07d3dc8a6362b0',
+              'telegram-native-nine-observation.php': '5ee6bb2db8cce6c80125e71beb0ce4f909756f6a',
+              'telegram-native-nine-request.json': 'f920928f7a3945307418848c23dec7147e1485cf',
+              'test-telegram-native-nine.php': 'f2c05ab665b8bc6f9b9dbce4bd6936caf9dd102b',
+          }
           event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           head = os.environ['GITHUB_SHA']
 
@@ -67,6 +76,53 @@ jobs:
           raw = path.read_bytes()
           assert git('ls-tree', head, pairs_path).startswith('100644 blob ')
           assert git('hash-object', pairs_path) == git('rev-parse', f'{head}:{pairs_path}')
+
+          def reject_duplicate_keys(pairs):
+              result = dict(pairs)
+              assert len(pairs) == len(result)
+              return result
+
+          pairs = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+          native_lane = type(pairs.get('schema')) is int and pairs['schema'] == 2
+          if native_lane:
+              if parent == native_bootstrap_parent and 'M\t' + workflow in changed:
+                  native_paths = {'A\t' + native_package + name for name in native_blobs}
+                  assert changed == {'M\t' + workflow, 'M\t' + pairs_path} | native_paths
+                  assert git('rev-parse', f'{parent}:{workflow}') == 'd755f4ea2c30c9313231356774b516043610a203'
+                  assert git('rev-parse', f'{parent}:{reader}') == reader_blob
+                  assert hashlib.sha256(raw).hexdigest() == '6c567d022a04918032df783d2f14bf41b90e674325d96d7d055de9e5e76ec104'
+              else:
+                  assert changed == {'M\t' + pairs_path}
+                  assert git('rev-parse', f'{parent}:{reader}') == reader_blob
+                  assert git('rev-parse', f'{parent}:{workflow}') == git('rev-parse', f'{head}:{workflow}')
+              for name, blob in native_blobs.items():
+                  package_path = native_package + name
+                  assert Path(package_path).resolve() == Path.cwd() / package_path
+                  assert git('ls-tree', head, package_path).startswith('100644 blob ')
+                  assert git('hash-object', package_path) == git('rev-parse', f'{head}:{package_path}') == blob
+
+              assert set(pairs) == {'schema', 'issue', 'operation', 'channel', 'mids',
+                                    'excluded_pr1790_mids', 'historical_hotel_hints'}
+              assert type(pairs['issue']) is int and pairs['issue'] == 1566
+              assert pairs['operation'] == 'telegram_main_hotel_missing_tvid_observation_v1'
+              assert pairs['channel'] == {'registry_id': 6, 'chat_id': '-1001845835645', 'source_key': 'tg_anytour_msk',
+                                          'bot_key': 'anyru_bot', 'handle': 'anytour'}
+              excluded = ['1763', '1784', '1787', '1788', '1790']
+              assert pairs['excluded_pr1790_mids'] == excluded
+              mids = pairs['mids']
+              assert type(mids) is list and 0 < len(mids) <= 25
+              assert all(type(mid) is str and re.fullmatch(r'[1-9][0-9]{0,9}', mid) for mid in mids)
+              assert len(mids) == len(set(mids)) and not set(mids).intersection(excluded)
+              hints = pairs['historical_hotel_hints']
+              assert type(hints) is dict and set(hints) <= set(mids)
+              assert all(type(hotel) is int and 0 < hotel <= 2**53-1 for hotel in hints.values())
+              Path('pub/validated-native-observation.json').write_bytes(raw)
+              with Path(os.environ['GITHUB_ENV']).open('a') as output:
+                  output.write('RANKED_NATIVE_OBSERVATION=1\n')
+                  output.write('RANKED_READER_PACKET_SHA=' + hashlib.sha256(raw).hexdigest() + '\n')
+              print(f'Accepted exact native observation packet with {len(mids)} MIDs')
+              raise SystemExit(0)
+
           if parent == bootstrap_parent:
               assert changed == {'M\t' + workflow, 'M\t' + reader, 'M\t' + pairs_path}
               assert git('rev-parse', f'{parent}:{reader}') == '4e27a221e59aa457880129ad53a7628013813487'
@@ -76,12 +132,6 @@ jobs:
               assert git('rev-parse', f'{parent}:{reader}') == reader_blob
               assert git('rev-parse', f'{parent}:{workflow}') == git('rev-parse', f'{head}:{workflow}')
 
-          def reject_duplicate_keys(pairs):
-              result = dict(pairs)
-              assert len(pairs) == len(result)
-              return result
-
-          pairs = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
           assert set(pairs) == {'schema', 'pairs'} and type(pairs['schema']) is int and pairs['schema'] == 1
           assert isinstance(pairs['pairs'], list) and 0 < len(pairs['pairs']) <= 5
           for row in pairs['pairs']:
@@ -108,6 +158,7 @@ jobs:
           digest = hashlib.sha256(raw).hexdigest()
           Path('pub/validated-pairs.json').write_text(json.dumps(packet, separators=(',', ':')))
           with Path(os.environ['GITHUB_ENV']).open('a') as output:
+              output.write('RANKED_NATIVE_OBSERVATION=0\n')
               output.write('RANKED_READER_PACKET_SHA=' + digest + '\n')
               output.write('RANKED_LEGACY_TARGET_ONLY=0\n')
               output.write('RANKED_TRIAD_SOURCE_IDENTITY_ONLY=0\n')
@@ -234,6 +285,15 @@ jobs:
           umask 077
           test "$(git hash-object tools/direct_demand/operations/read-1566-telegram-46-20261123.php)" = '11bedea9497a21cd9a8c77a1835e86930be675c7'
           mkdir -p pub
+          if [[ "$RANKED_NATIVE_OBSERVATION" == 1 ]]; then
+            native_package=tools/direct_demand/operations/telegram-native-nine
+            python3 "$native_package/assemble-telegram-native-nine.py" tools/direct_demand/operations/read-1566-telegram-46-20261123.php \
+              --application-sha "$APPLICATION_SHA" --repository-sha "$REPOSITORY_SHA" --run-id "$GITHUB_RUN_ID" \
+              --request pub/validated-native-observation.json --request-sha "$RANKED_READER_PACKET_SHA" --output pub/read-only.php
+            php -l pub/read-only.php
+            php "$native_package/test-telegram-native-nine.php"
+            exit 0
+          fi
           python3 - <<'PY'
           import base64,os,pathlib,re
           p=pathlib.Path('tools/direct_demand/operations/read-1566-telegram-46-20261123.php')
@@ -685,8 +745,34 @@ jobs:
           status=0
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || status=$?
           python3 - <<'PY'
-          import json
+          import hashlib,json,os,re
           d=json.load(open('pub/registry.json'))
+          if os.environ['RANKED_NATIVE_OBSERVATION'] == '1':
+              raw = open('pub/validated-native-observation.json', 'rb').read()
+              packet = json.loads(raw)
+              assert d['operation'] == packet['operation'] and d['schema'] == 1 and d['issue'] == 1566
+              assert d['request_sha256'] == hashlib.sha256(raw).hexdigest() == os.environ['RANKED_READER_PACKET_SHA']
+              assert d['application_sha'] == os.environ['APPLICATION_SHA'] and d['observed_main_sha'] == os.environ['REPOSITORY_SHA']
+              assert d['native_run_id'] == os.environ['GITHUB_RUN_ID'] and d['native_run_attempt'] == 1
+              assert d['production_writes'] == d['provider_writes'] == d['provider_requests'] == d['bot_starts'] == 0
+              assert d['read_only'] is True and d['write_admission'] is False and d['route_status'] == 'not_checked'
+              assert d['excluded_pr1790_mids'] == packet['excluded_pr1790_mids']
+              assert {key: d['channel'][key] for key in packet['channel']} == packet['channel']
+              if d['ok']:
+                  assert type(d['channel']['config_version']) is int and d['channel']['config_version'] > 0
+              assert [row['mid'] for row in d['rows']] in ([], packet['mids'])
+              for row in d['rows']:
+                  assert row['write_admission'] is row['route_verified'] is row['fresh_public_and_hotel_identity_verified'] is False
+                  assert row['historical_hotel_hint'] == packet['historical_hotel_hints'].get(row['mid'])
+                  assert all(row[key] is None or re.fullmatch(r'[a-f0-9]{64}', row[key]) for key in
+                             ('content_sha256','caption_sha256','native_photo_sha256','button_sha256'))
+              assert d['rows_observed'] == len(d['rows'])
+              complete = d['ok'] is True and len(d['rows']) == len(packet['mids']) and not any(
+                  row['status'] == 'native_observation_unavailable' for row in d['rows'])
+              assert d['scope_read_complete'] is complete
+              print(json.dumps({'ok':d['ok'],'scope_read_complete':complete,'counts':d['counts'],
+                                'rows_observed':d['rows_observed'],'failure_reason':d.get('failure_reason')}))
+              raise SystemExit(0)
           assert d['operation']=='hotel_archive_telegram_ranked_registry' and d['issue']==1566
           assert d['production_writes']==d['provider_writes']==d['bot_starts']==0 and d['write_admission'] is False
           packet = json.load(open('pub/validated-pairs.json'))
@@ -749,7 +835,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-telegram-ranked-preflight
+          name: ${{ env.RANKED_NATIVE_OBSERVATION == '1' && 'issue-1566-telegram-native-observation' || 'issue-1566-telegram-ranked-preflight' }}
           path: |
             pub/registry.json
           retention-days: 7

@@ -1,1 +1,15 @@
-{"schema":1,"pairs":[{"hotel_id":462,"source_mid":"195","source_publication_id":485,"target_mid":"1438","target_published_unixtime":1771955129,"target_caption_sha256":"1cdb8c13b3869545ed8f1beddfd5c52153c10b757c954b05e0b9bb3213aa3863","target_photo_marker_sha256":"37791382fd70540eb5f44dbc4e4e2b5e59d101e3654a00c540f2834c78c42cea"},{"hotel_id":57217,"source_mid":"246","source_publication_id":591,"target_mid":"1494","target_published_unixtime":1774004204,"target_caption_sha256":"7f144c8d217c88dca5e52d825c373a24c3b94369ad1c70f1cac58809256bf6bb","target_photo_marker_sha256":"5913b325c4c5779429ebfe8695f1555791e3c71f1b18a2f59219e43b50aa6e04"},{"hotel_id":4432,"source_mid":"247","source_publication_id":592,"target_mid":"1503","target_published_unixtime":1775136437,"target_caption_sha256":"7f144c8d217c88dca5e52d825c373a24c3b94369ad1c70f1cac58809256bf6bb","target_photo_marker_sha256":"2110bf78cdcac885f9b76be3a9c34f97659e7315829c8c6a36848fbc867ac976"},{"hotel_id":380,"source_mid":"250","source_publication_id":595,"target_mid":"1572","target_published_unixtime":1781076582,"target_caption_sha256":"8efede9afa9c7a3763f7236d360dc14fd87728dc3dfe19dfdfcad77023258d3b","target_photo_marker_sha256":"5988d7be5083b1a67e67d31eb917a8128cc0395c78aaa35c15fce7a7b2121d79"},{"hotel_id":57066,"source_mid":"260","source_publication_id":621,"target_mid":"1583","target_published_unixtime":1781508749,"target_caption_sha256":"4d09064b98141fb803bd580d2bcef6210ee71a993de363d84057a84a8af55e70","target_photo_marker_sha256":"ed9bcd297112e7c54b05e49c457d0adbf88dd8a6f61257a071fa6c260e163074"}]}
+{
+  "schema": 2,
+  "operation": "telegram_main_hotel_missing_tvid_observation_v1",
+  "issue": 1566,
+  "channel": {
+    "registry_id": 6,
+    "chat_id": "-1001845835645",
+    "source_key": "tg_anytour_msk",
+    "bot_key": "anyru_bot",
+    "handle": "anytour"
+  },
+  "mids": ["1751", "1752", "1755", "1756", "1757", "1764", "1779", "1783", "1789"],
+  "excluded_pr1790_mids": ["1763", "1784", "1787", "1788", "1790"],
+  "historical_hotel_hints": {"1779": 76213, "1789": 73347}
+}
