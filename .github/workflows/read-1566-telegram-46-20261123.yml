@@ -49,11 +49,13 @@ jobs:
           reader_blob = '11bedea9497a21cd9a8c77a1835e86930be675c7'
           pairs_path = 'config/anytour_ranked_reader_pairs.json'
           native_bootstrap_parent = '77d75e6823f515aeb85f77967a297c2acd53d2bd'
+          duplicate_bootstrap_parent = 'd82ed9cc23b2765768adfabdd750196c982324a9'
           native_package = 'tools/direct_demand/operations/telegram-native-nine/'
+          observation_file = 'telegram-native-nine-observation.php'
           native_blobs = {
               'README.md': '9042c804038f3ab1458c5c6b2c94ea282a5a609f',
               'assemble-telegram-native-nine.py': '4641df44126839dda0a4708b1a07d3dc8a6362b0',
-              'telegram-native-nine-observation.php': '5ee6bb2db8cce6c80125e71beb0ce4f909756f6a',
+              observation_file: 'a1881d8a4131fdbeb1888ced2d008b5a0730657e',
               'telegram-native-nine-request.json': 'f920928f7a3945307418848c23dec7147e1485cf',
               'test-telegram-native-nine.php': 'f2c05ab665b8bc6f9b9dbce4bd6936caf9dd102b',
           }
@@ -85,7 +87,14 @@ jobs:
           pairs = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
           native_lane = type(pairs.get('schema')) is int and pairs['schema'] == 2
           if native_lane:
-              if parent == native_bootstrap_parent and 'M\t' + workflow in changed:
+              if parent == duplicate_bootstrap_parent and 'M\t' + workflow in changed:
+                  observation_path = native_package + observation_file
+                  assert changed == {'M\t' + workflow, 'M\t' + pairs_path, 'M\t' + observation_path}
+                  assert git('rev-parse', f'{parent}:{workflow}') == 'fc7816d3146c5455353aaabd8fe02f79a08cbbc3'
+                  assert git('rev-parse', f'{parent}:{reader}') == reader_blob
+                  assert git('rev-parse', f'{parent}:{observation_path}') == '5ee6bb2db8cce6c80125e71beb0ce4f909756f6a'
+                  assert hashlib.sha256(raw).hexdigest() == '5b7b23cb8ba7f7a761b481aa967dee14403c6cfa48ebed86e3f09db1711e73ff'
+              elif parent == native_bootstrap_parent and 'M\t' + workflow in changed:
                   native_paths = {'A\t' + native_package + name for name in native_blobs}
                   assert changed == {'M\t' + workflow, 'M\t' + pairs_path} | native_paths
                   assert git('rev-parse', f'{parent}:{workflow}') == 'd755f4ea2c30c9313231356774b516043610a203'
@@ -101,8 +110,8 @@ jobs:
                   assert git('ls-tree', head, package_path).startswith('100644 blob ')
                   assert git('hash-object', package_path) == git('rev-parse', f'{head}:{package_path}') == blob
 
-              assert set(pairs) == {'schema', 'issue', 'operation', 'channel', 'mids',
-                                    'excluded_pr1790_mids', 'historical_hotel_hints'}
+              assert set(pairs) - {'duplicate_hotel_ids'} == {'schema', 'issue', 'operation', 'channel', 'mids',
+                                                              'excluded_pr1790_mids', 'historical_hotel_hints'}
               assert type(pairs['issue']) is int and pairs['issue'] == 1566
               assert pairs['operation'] == 'telegram_main_hotel_missing_tvid_observation_v1'
               assert pairs['channel'] == {'registry_id': 6, 'chat_id': '-1001845835645', 'source_key': 'tg_anytour_msk',
@@ -116,6 +125,11 @@ jobs:
               hints = pairs['historical_hotel_hints']
               assert type(hints) is dict and set(hints) <= set(mids)
               assert all(type(hotel) is int and 0 < hotel <= 2**53-1 for hotel in hints.values())
+              if 'duplicate_hotel_ids' in pairs:
+                  ids = pairs['duplicate_hotel_ids']
+                  assert type(ids) is list and 0 < len(ids) <= 25
+                  assert all(type(hotel) is int and 0 < hotel <= 2**53-1 for hotel in ids)
+                  assert len(ids) == len(set(ids))
               Path('pub/validated-native-observation.json').write_bytes(raw)
               with Path(os.environ['GITHUB_ENV']).open('a') as output:
                   output.write('RANKED_NATIVE_OBSERVATION=1\n')
@@ -766,6 +780,26 @@ jobs:
                   assert row['historical_hotel_hint'] == packet['historical_hotel_hints'].get(row['mid'])
                   assert all(row[key] is None or re.fullmatch(r'[a-f0-9]{64}', row[key]) for key in
                              ('content_sha256','caption_sha256','native_photo_sha256','button_sha256'))
+              duplicate_ids = packet.get('duplicate_hotel_ids')
+              if duplicate_ids is None:
+                  assert 'hotel_duplicate_observations' not in d
+              elif d['ok']:
+                  duplicates = d['hotel_duplicate_observations']
+                  assert [row['hotel_id'] for row in duplicates] == duplicate_ids
+                  for result in duplicates:
+                      assert set(result) == {'hotel_id', 'matches', 'match_count', 'ambiguous_count', 'matches_truncated', 'status'}
+                      assert type(result['hotel_id']) is int and type(result['matches']) is list
+                      assert result['status'] in ('clear', 'occupied', 'ambiguous')
+                      assert type(result['match_count']) is int and result['match_count'] >= 0
+                      assert len(result['matches']) == min(result['match_count'], 10)
+                      assert result['matches_truncated'] is (result['match_count'] > 10)
+                      assert type(result['ambiguous_count']) is int and result['ambiguous_count'] >= 0
+                      state = 'ambiguous' if result['ambiguous_count'] else ('occupied' if result['match_count'] else 'clear')
+                      assert result['status'] == state
+                      for match in result['matches']:
+                          assert set(match) == {'publication_id', 'current_version_id', 'mid'}
+                          assert all(type(match[key]) is int and match[key] > 0 for key in ('publication_id', 'current_version_id'))
+                          assert re.fullmatch(r'[1-9][0-9]{0,9}', match['mid'])
               assert d['rows_observed'] == len(d['rows'])
               complete = d['ok'] is True and len(d['rows']) == len(packet['mids']) and not any(
                   row['status'] == 'native_observation_unavailable' for row in d['rows'])

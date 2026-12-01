@@ -119,6 +119,83 @@ function nineBindingValidateMids(array $mids, array $hints): void
     }
 }
 
+function nineBindingValidateDuplicateHotelIds(array $hotelIds): void
+{
+    if (!array_is_list($hotelIds) || $hotelIds === [] || count($hotelIds) > 25) {
+        throw new InvalidArgumentException('native_binding_duplicate_hotel_ids_invalid');
+    }
+    $seen = [];
+    foreach ($hotelIds as $hotelId) {
+        if (!is_int($hotelId) || $hotelId < 1 || $hotelId > 9007199254740991 || isset($seen[$hotelId])) {
+            throw new InvalidArgumentException('native_binding_duplicate_hotel_ids_invalid');
+        }
+        $seen[$hotelId] = true;
+    }
+}
+
+/** Independent occupancy observation of current versions in channel 6. */
+function nineBindingHotelDuplicateRead(PDO $pdo, array $hotelIds): array
+{
+    nineBindingValidateDuplicateHotelIds($hotelIds);
+    if (!$pdo->inTransaction()) {
+        throw new RuntimeException('native_binding_duplicate_snapshot_required');
+    }
+    $results = $logicalPatterns = [];
+    foreach ($hotelIds as $hotelId) {
+        $results[$hotelId] = ['hotel_id' => $hotelId, 'matches' => [], 'match_count' => 0,
+            'ambiguous_count' => 0, 'matches_truncated' => false, 'status' => 'clear'];
+        $logicalPatterns[] = 'commercial-%-' . $hotelId . '-v%';
+    }
+    $hotelJson = "JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')";
+    $hotelText = "CASE WHEN JSON_TYPE($hotelJson) = 'NULL' THEN NULL ELSE JSON_UNQUOTE($hotelJson) END";
+    $logicalText = "JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.logical_id'))";
+    $bind = static fn(int $count): string => implode(',', array_fill(0, $count, '?'));
+    // The SQL pattern prefilters rows. The anchored check below decides identity.
+    $logicalPredicates = implode(' OR ', array_fill(0, count($logicalPatterns), "CAST(($logicalText) AS BINARY) LIKE ?"));
+    $query = $pdo->prepare("SELECT p.id AS publication_id, p.external_message_id AS mid,
+        v.id AS version_id, $hotelText AS native_hotel_id, $logicalText AS native_logical_id
+        FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
+        WHERE p.post_channel_id=6 AND (CAST(($hotelText) AS BINARY) IN (" . $bind(count($hotelIds)) . ")
+            OR $logicalPredicates) ORDER BY p.id");
+    if ($query === false || !$query->execute([...array_map('strval', $hotelIds), ...$logicalPatterns])) {
+        throw new RuntimeException('native_binding_duplicate_query_unavailable');
+    }
+    try {
+        while ($row = $query->fetch(PDO::FETCH_ASSOC)) {
+            $nativeHotel = nineBindingPositiveId($row['native_hotel_id']);
+            $logicalId = $row['native_logical_id'];
+            $logicalHotel = is_string($logicalId)
+                && preg_match('/\Acommercial-[a-z0-9]+(?:-[a-z0-9]+)*-([1-9][0-9]{0,15})-v[1-9][0-9]*\z/D', $logicalId, $match) === 1
+                ? (int)$match[1] : null;
+            $affected = array_unique(array_filter([$nativeHotel, $logicalHotel]));
+            $publicationId = nineBindingPositiveId($row['publication_id']);
+            $versionId = nineBindingPositiveId($row['version_id']);
+            $mid = (string)$row['mid'];
+            $contradicts = ($nativeHotel !== null && $logicalHotel !== null && $nativeHotel !== $logicalHotel)
+                || ($row['native_hotel_id'] !== null && $nativeHotel === null);
+            foreach ($affected as $hotelId) {
+                if (!isset($results[$hotelId])) continue;
+                if ($contradicts || $publicationId === null || $versionId === null || preg_match('/\A[1-9][0-9]{0,9}\z/D', $mid) !== 1) {
+                    ++$results[$hotelId]['ambiguous_count'];
+                    continue;
+                }
+                ++$results[$hotelId]['match_count'];
+                if (count($results[$hotelId]['matches']) < 10) {
+                    $results[$hotelId]['matches'][] = ['publication_id' => $publicationId, 'current_version_id' => $versionId, 'mid' => $mid];
+                } else {
+                    $results[$hotelId]['matches_truncated'] = true;
+                }
+            }
+        }
+    } finally {
+        $query->closeCursor();
+    }
+    foreach ($results as &$result) {
+        $result['status'] = $result['ambiguous_count'] > 0 ? 'ambiguous' : ($result['match_count'] > 0 ? 'occupied' : 'clear');
+    }
+    return array_values($results);
+}
+
 /** Bounded exact-ID projection, also usable for independently approved follow-up reads. */
 function nineBindingReadRows(array $mids, array $hints, callable $readPublication, callable $readMedia): array
 {
@@ -150,6 +227,12 @@ function nineBindingObserve(string $requestBytes, string $approvedRequestSha): a
     $schema = $request['schema'] ?? null;
     $mids = $request['mids'] ?? null;
     $hints = $request['historical_hotel_hints'] ?? null;
+    $duplicateHotelIds = null;
+    if (array_key_exists('duplicate_hotel_ids', $request)) {
+        requireRead($schema === 2 && is_array($request['duplicate_hotel_ids']), 'nine_binding_scope_changed');
+        $duplicateHotelIds = $request['duplicate_hotel_ids'];
+        nineBindingValidateDuplicateHotelIds($duplicateHotelIds);
+    }
     requireRead(in_array($schema, [1, 2], true) && ($request['issue'] ?? null) === 1566
         && ($request['operation'] ?? null) === 'telegram_main_hotel_missing_tvid_observation_v1'
         && ($request['channel'] ?? null) === $channelScope && is_array($mids) && is_array($hints)
@@ -168,6 +251,9 @@ function nineBindingObserve(string $requestBytes, string $approvedRequestSha): a
         'channel' => $channelScope, 'excluded_pr1790_mids' => $excluded, 'rows' => [],
         'production_writes' => 0, 'provider_writes' => 0, 'provider_requests' => 0, 'bot_starts' => 0,
         'write_admission' => false, 'route_status' => 'not_checked'];
+    if ($duplicateHotelIds !== null) {
+        $out['hotel_duplicate_observations'] = [];
+    }
     $pdo = null;
     try {
         runtimeRead();
@@ -202,6 +288,9 @@ function nineBindingObserve(string $requestBytes, string $approvedRequestSha): a
         $out['rows'] = nineBindingReadRows($mids, $hints,
             static fn(string $mid): ?array => publicationRead($pdo, $registry, $channelScope['registry_id'], $mid),
             'telegramMediaOperationRead');
+        if ($duplicateHotelIds !== null) {
+            $out['hotel_duplicate_observations'] = nineBindingHotelDuplicateRead($pdo, $duplicateHotelIds);
+        }
         $pdo->rollBack();
         runtimeRead();
         $out['ok'] = true;
