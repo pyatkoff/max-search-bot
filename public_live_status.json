@@ -1,56 +1,55 @@
 {
     "ok": true,
-    "generated_at": "2026-12-01T09:22:50+00:00",
+    "generated_at": "2026-12-01T19:00:04+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 25,
-        "raw_sessions": 25,
+        "sessions": 13,
+        "raw_sessions": 13,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 25,
+            "resolved": 13,
             "unresolved": 0
         },
-        "started": 25,
+        "started": 9,
         "needs_collected": 2,
-        "tours_opened": 2,
+        "tours_opened": 0,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 22,
-        "manager_replied": 19,
-        "customer_replied_after_manager": 10,
+        "manager_requested": 5,
+        "manager_replied": 2,
+        "customer_replied_after_manager": 1,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 18,
-            "still_unanswered": 3,
-            "measured_responses": 18,
-            "avg_seconds": 22226,
-            "max_seconds": 51173
+            "answered_after_90s": 2,
+            "still_unanswered": 1,
+            "measured_responses": 2,
+            "avg_seconds": 2061,
+            "max_seconds": 2349
         },
         "drop_points": {
-            "customer_replied_after_manager": 10,
-            "manager_replied": 9,
-            "collecting_needs": 3,
-            "manager_requested": 3
+            "collecting_needs": 4,
+            "started_only": 4,
+            "manager_requested": 3,
+            "manager_replied": 1,
+            "customer_replied_after_manager": 1
         },
         "flags": {
-            "manager_requested_no_reply": 3,
-            "left_waiting_queue_without_manager_reply": 1,
-            "manager_taken_no_reply": 1
+            "manager_requested_no_reply": 1
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-01T09:22:50Z",
+        "sampled_at": "2026-12-01T19:00:04Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 69,
-            "ready": 2,
+            "pending": 70,
+            "ready": 3,
             "uploading": 0,
             "accepted": 0,
             "processed": 15,
@@ -60,8 +59,8 @@
             "expired": 32,
             "retired": 0
         },
-        "queue_total": 118
+        "queue_total": 120
     },
-    "since_utc": "2026-12-01 08:22:50",
+    "since_utc": "2026-12-01 18:00:04",
     "public_redacted": true
 }
