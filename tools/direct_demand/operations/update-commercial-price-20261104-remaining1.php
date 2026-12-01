@@ -16,6 +16,54 @@ function photoSignature(array $snapshot):string{$media=$snapshot['attachments']?
 function snapshotMatches(array $p,array $snap,array $plan):bool{return ($snap['text']??'')===$plan['text']&&photoSignature($snap)===$plan['photo_signature']&&($snap['post_url']??'')===$plan['post_url']&&ChannelPostIncomingAdapter::containsOnlyButton($snap,ChannelPostButtonTransport::buttonUrl($p),'✈️ Узнать стоимость тура');}
 function safeResult(array $p,array $plan):array{$result=['logical_id'=>$plan['logical_id'],'platform'=>$p['platform'],'channel_id'=>$p['channel_id'],'post_url'=>$plan['post_url'],'message_id'=>$plan['message_id'],'publication_id'=>(int)$p['publication_id'],'version_id'=>(int)$p['version_id'],'previous_version_id'=>$plan['old_version_id'],'button_url'=>ChannelPostButtonTransport::buttonUrl($p),'button_text'=>'✈️ Узнать стоимость тура','text_sha256'=>hash('sha256',$plan['text']),'photo_signature'=>$plan['photo_signature'],'source_key'=>$p['source_key'],'content_updated'=>$plan['update_text'],'state'=>'sent','body_photo_button_verified'=>true,'existing_message_reused'=>true];if(isset($plan['monitor_price'])){$result['monitor_price']=$plan['monitor_price'];$result['text']=$plan['text'];}return $result;}
 
+const TV1582_MAX_RECORD = '090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943';
+const TV1582_ORIGINAL_MANIFEST = '7ad09022bbf0f7a68e652036770f8a3d622b4c6e7aa1a2c548296bc9a63f9770';
+const TV1582_ORIGINAL_CHILD = 'faf19be49c5659c9c4aaa53f17ab47956b3e2c8033f39f29bc35153d51c3a059';
+const TV1582_MAX_MID = 'mid.ffffb6caf0606fed01a1a3748c2128f9';
+
+function tv1582RecoveryPrice(array $original,array $fresh,int $now):array {
+    $generated=monitor_price_time($original['generatedAt']??null);
+    $price=monitor_price_observation($original,1582,$generated,false);
+    $latest=monitor_price_observation($fresh,1582,$now);
+    $observed=monitor_price_time($price['observed_at']);
+    need($generated<=$now+60 && $observed<=$now && $now-$observed<$original['observationWindowHours']*3600
+        && $price['record_id']===TV1582_MAX_RECORD,'tv1582_original_price_expired_or_changed');
+    $old=$price['offer'];$new=$latest['offer'];
+    unset($old['ageSecondsAtExport'],$old['expiresAt'],$new['ageSecondsAtExport'],$new['expiresAt']);
+    need($new===$old && $latest['record_id']===TV1582_MAX_RECORD,'tv1582_latest_minimum_changed');
+    return $price;
+}
+
+function tv1582RecoveryPlan(array $state,string $journal,array $row):array {
+    $lines=explode("\n",$journal);
+    need(array_pop($lines)==='' && in_array(count($lines),[4,5],true),'tv1582_original_child_changed');
+    $prefix=implode("\n",array_slice($lines,0,4))."\n";
+    need(hash('sha256',$prefix)===TV1582_ORIGINAL_CHILD,'tv1582_original_child_changed');
+    $original=json_decode($lines[3],true,64,JSON_THROW_ON_ERROR);
+    $key='max:'.$row['key'];
+    $entry=$original['posts'][$key]??[];
+    $plan=$entry['plan']??[];
+    need(($original['manifest_hash']??null)===TV1582_ORIGINAL_MANIFEST
+        && ($original['operation']??null)==='commercial-monitor-price-h1582-'.TV1582_MAX_RECORD
+        && empty($original['complete']) && array_keys($original['posts']??[])===[$key]
+        && ($entry['state']??null)==='text_edit_returned' && ($entry['provider_edit_returned']??null)===true
+        && !isset($entry['receipt']) && ($plan['platform']??null)==='max'
+        && ($plan['logical_id']??null)==='commercial-voyage-belek-1582-v1'
+        && ($plan['publication_id']??null)===380 && ($plan['message_id']??null)===TV1582_MAX_MID
+        && ($plan['post_url']??null)==='https://max.ru/channel_anytour/AaGjdIwhKPk'
+        && ($plan['photo_signature']??null)==='max:49103924232'
+        && ($plan['monitor_price']['record_id']??null)===TV1582_MAX_RECORD,'tv1582_original_child_changed');
+    if(count($lines)===5){
+        $last=$state['posts'][$key]??[];
+        need(($last['state']??null)==='confirmed' && ($last['reconciled_max_child_sha256']??null)===TV1582_ORIGINAL_CHILD
+            && is_array($last['receipt']??null),'tv1582_unexpected_child_progress');
+        unset($last['receipt'],$last['reconciled_max_child_sha256']);
+        $last['state']='text_edit_returned';$state['posts'][$key]=$last;
+    }
+    need($state===$original,'tv1582_unexpected_child_progress');
+    return $plan;
+}
+
 function priceObservationMetadata(array $metadata,array $payload,?array $price):array{
     if($price!==null){unset($metadata['price_quote_response_sha256'],$metadata['price_checked_epoch_utc']);$metadata['monitor_price_record_id']=$price['record_id'];$metadata['monitor_price_basis']=$price['price_basis'];$metadata['monitor_price_observed_at_relative']=$price['observed_at'];}
     else{$metadata['price_quote_response_sha256']=$payload['quote_response_sha256'];$metadata['price_checked_epoch_utc']=(string)$payload['quote_epoch_utc'];}
@@ -86,6 +134,14 @@ try {
     $payload=json_decode(base64_decode(MANIFEST_BASE64,true),true,64,JSON_THROW_ON_ERROR);
     need(defined('APPROVED_MANIFEST_SHA256')&&hash('sha256',base64_decode(MANIFEST_BASE64,true))===APPROVED_MANIFEST_SHA256,'approved_manifest_bytes_changed');
     $monitorMode=($payload['price_basis']??null)==='scheduled_monitor_result';
+    $tv1582Recovery=defined('APPROVED_TV1582_MAX_RECOVERY') && APPROVED_TV1582_MAX_RECOVERY===true;
+    if($tv1582Recovery){
+        need($monitorMode && APPROVED_MANIFEST_SHA256===TV1582_ORIGINAL_MANIFEST
+            && APPROVED_UPDATE_TOURVISOR_ID===1582 && APPROVED_UPDATE_OPERATION==='commercial-monitor-price-h1582-'.TV1582_MAX_RECORD
+            && defined('APPROVED_TV1582_FRESH_SNAPSHOT_B64'),'tv1582_recovery_scope_changed');
+        $fresh=json_decode(base64_decode(APPROVED_TV1582_FRESH_SNAPSHOT_B64,true),true,64,JSON_THROW_ON_ERROR);
+        need(is_array($fresh),'tv1582_latest_minimum_changed');
+    }
     // Legacy pins remain exact. Monitor mode uses the reviewed installed-source surface.
 
     $accepted=[
@@ -143,7 +199,8 @@ try {
     $monitorPrice=null;
     if($monitorMode){
         need(defined('APPROVED_UPDATE_TOURVISOR_ID')&&is_int(APPROVED_UPDATE_TOURVISOR_ID),'approved_monitor_identity_missing');
-        $monitorPrice=monitor_price_observation($payload['monitor_snapshot']??[],APPROVED_UPDATE_TOURVISOR_ID,time());
+        $monitorPrice=$tv1582Recovery?tv1582RecoveryPrice($payload['monitor_snapshot'],$fresh,time()):
+            monitor_price_observation($payload['monitor_snapshot']??[],APPROVED_UPDATE_TOURVISOR_ID,time());
         need($payload['operation']===monitor_price_operation($monitorPrice),'monitor_operation_changed');
         need(is_array($payload['feed_binding']??null)&&($payload['feed_binding']['tourvisor_hotel_id']??null)===APPROVED_UPDATE_TOURVISOR_ID,'monitor_feed_binding_missing');
         foreach($rows as $r){
@@ -164,10 +221,13 @@ try {
     need(time()>=VERIFIED_QUOTE_EPOCH&&time()-VERIFIED_QUOTE_EPOCH<=108000,'verified_quote_too_old_for_edit');}
     $pdo=ConversationDb::connection();
     foreach(['033_channel_post_context.sql','036_channel_post_member_delivery.sql','040_channel_post_reconciliation.sql'] as $m){$q=$pdo->prepare('SELECT checksum FROM schema_migrations WHERE version=?');$q->execute([$m]);need($q->fetchColumn()===hash_file('sha256',getcwd().'/migrations/'.$m),'publishing_schema_not_accepted');}
-    need($monitorMode?APPROVED_UPDATE_OPERATION===monitor_price_operation($monitorPrice):preg_match('/\Acommercial-price-update-20261104-remaining1-h[1-9][0-9]{0,6}-v1\z/D',APPROVED_UPDATE_OPERATION)===1,'invalid_exact_update_operation');$dir='/var/www/anytoour/data/channel-post-operations/'.APPROVED_UPDATE_OPERATION;need(!is_link(dirname($dir))&&!is_link($dir),'invalid_operation_directory');if(!is_dir($dir))need(mkdir($dir,0700,true),'invalid_operation_directory');need(realpath($dir)===$dir,'invalid_operation_directory');
-    $receiptPath=$dir.'/receipt.jsonl';need(!is_link($receiptPath),'invalid_receipt_path');$receiptExisted=is_file($receiptPath);$lock=fopen($receiptPath,'c+');need($lock!==false&&flock($lock,LOCK_EX|LOCK_NB),'operation_busy');$journal=stream_get_contents($lock);need(is_string($journal)&&(!$receiptExisted||$journal!==''),'empty_existing_receipt_unresolved');need($journal===''||str_ends_with($journal,"\n"),'partial_receipt_unresolved');$lines=$journal===''?[]:explode("\n",rtrim($journal,"\n"));$raw=$lines?end($lines):'';$manifestHash=hash('sha256',json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
-    $state=$raw===''?['operation'=>$payload['operation'],'manifest_hash'=>$manifestHash,'configs'=>[],'posts'=>[]]:json_decode($raw,true,64,JSON_THROW_ON_ERROR);need(($state['operation']??'')===$payload['operation']&&($state['manifest_hash']??'')===$manifestHash,'operation_scope_changed');if($monitorMode){need(!isset($state['monitor_snapshot'])||$state['monitor_snapshot']===$payload['monitor_snapshot'],'monitor_journal_source_changed');$state['monitor_snapshot']=$payload['monitor_snapshot'];$state['feed_binding']=$payload['feed_binding'];}durable($lock,$state);
-    foreach($state['configs'] as $r)need(($r['state']??'')==='confirmed','prior_configuration_outcome_unresolved');foreach($state['posts'] as $r)need(($r['state']??'')==='confirmed','prior_edit_outcome_unresolved');
+    need($monitorMode?APPROVED_UPDATE_OPERATION===monitor_price_operation($monitorPrice):preg_match('/\Acommercial-price-update-20261104-remaining1-h[1-9][0-9]{0,6}-v1\z/D',APPROVED_UPDATE_OPERATION)===1,'invalid_exact_update_operation');$dir='/var/www/anytoour/data/channel-post-operations/'.APPROVED_UPDATE_OPERATION;need(!is_link(dirname($dir))&&!is_link($dir),'invalid_operation_directory');if(!is_dir($dir))need(!$tv1582Recovery&&mkdir($dir,0700,true),'invalid_operation_directory');need(realpath($dir)===$dir,'invalid_operation_directory');
+    $receiptPath=$dir.'/receipt.jsonl';need(!is_link($receiptPath),'invalid_receipt_path');$receiptExisted=is_file($receiptPath);need(!$tv1582Recovery||$receiptExisted,'tv1582_original_child_changed');$lock=fopen($receiptPath,$tv1582Recovery?'r+':'c+');need($lock!==false&&flock($lock,LOCK_EX|LOCK_NB),'operation_busy');$journal=stream_get_contents($lock);need(is_string($journal)&&(!$receiptExisted||$journal!==''),'empty_existing_receipt_unresolved');need($journal===''||str_ends_with($journal,"\n"),'partial_receipt_unresolved');$lines=$journal===''?[]:explode("\n",rtrim($journal,"\n"));$raw=$lines?end($lines):'';$manifestHash=hash('sha256',json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+    $state=$raw===''?['operation'=>$payload['operation'],'manifest_hash'=>$manifestHash,'configs'=>[],'posts'=>[]]:json_decode($raw,true,64,JSON_THROW_ON_ERROR);need(($state['operation']??'')===$payload['operation']&&($state['manifest_hash']??'')===$manifestHash,'operation_scope_changed');if($monitorMode){need(!isset($state['monitor_snapshot'])||$state['monitor_snapshot']===$payload['monitor_snapshot'],'monitor_journal_source_changed');$state['monitor_snapshot']=$payload['monitor_snapshot'];$state['feed_binding']=$payload['feed_binding'];}
+    $recoveryPlan=$tv1582Recovery?tv1582RecoveryPlan($state,$journal,$rows[0]):null;
+    if(!$tv1582Recovery)durable($lock,$state);
+    foreach($state['configs'] as $r)need(($r['state']??'')==='confirmed','prior_configuration_outcome_unresolved');
+    if(!$tv1582Recovery)foreach($state['posts'] as $r)need(($r['state']??'')==='confirmed','prior_edit_outcome_unresolved');
     $registry=new ChannelPostRegistryService($pdo);$automation=new ChannelPostAutomationService($registry);
     $targets=['max'=>['bot'=>'id9704048781_1_bot','channel'=>'-80492244209683','source'=>'max_anytour_msk1','id'=>9],'telegram'=>['bot'=>'anyru_bot','channel'=>'-1002262666616','source'=>'tg_anytour_msk','id'=>10]];$channels=[];$plans=[];
     $legacyProofs=null;$captionProofs=null;
@@ -211,6 +271,15 @@ try {
             if($monitorMode){need(($p['snapshot']['post_url']??'')===$r['expected_post_url']&&($done||(int)$p['version_id']===$r['expected_version_id']),'monitor_publication_version_changed');}
             need(($p['snapshot']['text']??'')===($done?$r['new_text']:$r['old_text']),'existing_caption_changed');
             $snap=$p['snapshot'];
+            if($tv1582Recovery){
+                $max=$platform==='max';
+                need($id===($max?380:378) && $mid===($max?TV1582_MAX_MID:'147') && (int)$p['version_id']===($max?19357:18662)
+                    && $snap['post_url']===($max?'https://max.ru/channel_anytour/AaGjdIwhKPk':'https://t.me/any_toour/147')
+                    && (($snap['metadata']['monitor_price_record_id']??null)===TV1582_MAX_RECORD)===$max,'tv1582_publication_changed');
+                $resolved=ChannelPostEntryService::resolve($platform,$p['start_payload'],$registry);
+                need(is_array($resolved) && (int)$resolved['publication_id']===$id && (int)$resolved['version_id']===(int)$p['version_id']
+                    && $resolved['source_key']===$t['source'] && $resolved['snapshot']['text']===$snap['text'],'tv1582_token_resolution_changed');
+            }
             if($platform==='max'){$actual=ChannelPostIncomingAdapter::maxSnapshot(readMax($mid));need(is_array($actual)&&($actual['text']??'')===$snap['text']&&photoSignature($actual)===photoSignature($snap)&&($actual['post_url']??'')===($snap['post_url']??''),'existing_max_readback_changed');}
             $plans[$key]=['platform'=>$platform,'key'=>$r['key'],'logical_id'=>$r['logical_id'],'message_id'=>$mid,'publication_id'=>$id,'old_version_id'=>(int)$p['version_id'],'token'=>$p['start_payload'],'post_url'=>$snap['post_url'],'photo_signature'=>photoSignature($snap),'text'=>$r['new_text'],'update_text'=>$r['update_text']];
             if($monitorMode){
@@ -220,17 +289,29 @@ try {
                 // The parent continues to skip every already completed record/operation.
                 $plans[$key]['update_text']=true;
             }
+            if($tv1582Recovery && $platform==='max'){
+                // The original plan binds the pre-edit version. SQL now points to the independently observed edited version.
+                $plans[$key]['old_version_id']=$r['expected_version_id'];
+                need($plans[$key]===$recoveryPlan,'tv1582_retained_plan_changed');
+            }
         }
     }
     $out['preflight_existing_messages']=count($plans);$out['configuration_write_attempts']=0;$out['content_edit_attempts']=0;$out['button_only_edit_attempts']=0;$out['posts']=[];
     foreach($plans as $key=>$plan){
-        $out['current']=['platform'=>$plan['platform'],'logical_id'=>$plan['logical_id']];if(isset($state['posts'][$key])){$out['posts'][]=$state['posts'][$key]['receipt'];continue;}
-        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===$plan['old_version_id']&&$p['state']==='sent'&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
+        $adoptMax=$tv1582Recovery && $plan['platform']==='max';
+        $out['current']=['platform'=>$plan['platform'],'logical_id'=>$plan['logical_id']];
+        if(!$adoptMax){
+            if(isset($state['posts'][$key])){$out['posts'][]=$state['posts'][$key]['receipt'];continue;}
+        }
+        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===($adoptMax?19357:$plan['old_version_id'])&&$p['state']==='sent'&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
         if($monitorMode){
-            monitor_price_observation($payload['monitor_snapshot'],APPROVED_UPDATE_TOURVISOR_ID,time());
+            if($tv1582Recovery)tv1582RecoveryPrice($payload['monitor_snapshot'],$fresh,time());
+            else monitor_price_observation($payload['monitor_snapshot'],APPROVED_UPDATE_TOURVISOR_ID,time());
             need(($plan['price_link']['url']??null)===ChannelPostButtonTransport::buttonUrl($p),'monitor_price_link_target_changed');
         }
-        $state['posts'][$key]=['state'=>'edit_started','plan'=>$plan,'edit_request_start_ms'=>(int)floor(microtime(true)*1000)];durable($lock,$state);$requestStart=$state['posts'][$key]['edit_request_start_ms'];
+        if(!$adoptMax){
+            $state['posts'][$key]=['state'=>'edit_started','plan'=>$plan,'edit_request_start_ms'=>(int)floor(microtime(true)*1000)];durable($lock,$state);$requestStart=$state['posts'][$key]['edit_request_start_ms'];
+        }
         if($platform==='telegram'){
             $body=['chat_id'=>$t['channel'],'message_id'=>$plan['message_id'],'reply_markup'=>json_encode(['inline_keyboard'=>[[['text'=>$payload['button_text'],'url'=>ChannelPostButtonTransport::buttonUrl($p)]]]],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)];
             if($plan['update_text']){$method='editMessageCaption';$body['caption']=$plan['text'];if($monitorMode)$body['caption_entities']=json_encode($plan['price_link']['telegram_entities'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);$out['content_edit_attempts']++;$out['post_write_attempts']++;}else{$method='editMessageReplyMarkup';$out['button_only_edit_attempts']++;}
@@ -249,33 +330,56 @@ try {
             if($p['state']!=='sent'){$button=$automation->processPublication('anytour','telegram',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','telegram_button_outcome_not_confirmed');}
             $p=$registry->publication($plan['publication_id']);need(is_array($p)&&$p['state']==='sent','telegram_registry_not_confirmed');
         }else{
-            if($plan['update_text']){
-                $parts=explode("\n",$plan['text'],2);$html='<b>'.htmlspecialchars($parts[0],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'.(isset($parts[1])?"\n".htmlspecialchars($parts[1],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'');$out['content_edit_attempts']++;$out['post_write_attempts']++;
-                if($monitorMode)$html=$plan['price_link']['max_html'];
-                // No attachments field: exact provider photo and existing keyboard are retained.
-                $response=MaxTransport::request('https://platform-api2.max.ru',MAX_SEARCH_TOKEN,'PUT','/messages',['message_id'=>$plan['message_id']],['text'=>$html,'format'=>'html'],null);
-                $state['posts'][$key]['provider_edit_returned']=is_array($response)||$response===true;$state['posts'][$key]['state']='text_edit_returned';durable($lock,$state);
-                $message=readMax($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&($snap['text']??'')===$plan['text']&&photoSignature($snap)===$plan['photo_signature']&&($snap['post_url']??'')===$plan['post_url'],'max_content_edit_readback_mismatch');
-                if($monitorMode)need(monitorEditorPriceLinkVerified('max',$message,$plan['text'],$plan['price_link']),'max_price_link_not_verified_no_retry');
-                $snap['content_hash']=ChannelPostIncomingAdapter::contentFingerprint($snap,'',(string)$c['bot_url']);$snap['metadata']=array_replace($p['snapshot']['metadata']??[],$snap['metadata']??[]);$snap['metadata']=priceObservationMetadata($snap['metadata'],$payload,$monitorPrice);$snap['metadata']['source_event_id']=$payload['operation'].':'.$key;$snap['metadata']['observation_kind']='authorized_admin_content_edit';$snap['metadata']['operation_observed_at_ms']=(string)(int)floor(microtime(true)*1000);$snap['metadata']['source_revision_ms']=(string)$requestStart;$snap['metadata']['revision_clock_origin']='authorized_edit_request_start';
-                $p=$registry->registerPublication('anytour','max',$t['bot'],$t['channel'],$plan['message_id'],$snap);
-            }else{
-                $message=readMax($plan['message_id']);$p=$registry->registerProviderObservation('anytour',$t['bot'],$c,$message,1);$out['button_only_edit_attempts']++;
+            if(!$adoptMax){
+                if($plan['update_text']){
+                    $parts=explode("\n",$plan['text'],2);$html='<b>'.htmlspecialchars($parts[0],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'.(isset($parts[1])?"\n".htmlspecialchars($parts[1],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'');$out['content_edit_attempts']++;$out['post_write_attempts']++;
+                    if($monitorMode)$html=$plan['price_link']['max_html'];
+                    // No attachments field: exact provider photo and existing keyboard are retained.
+                    $response=MaxTransport::request('https://platform-api2.max.ru',MAX_SEARCH_TOKEN,'PUT','/messages',['message_id'=>$plan['message_id']],['text'=>$html,'format'=>'html'],null);
+                    $state['posts'][$key]['provider_edit_returned']=is_array($response)||$response===true;$state['posts'][$key]['state']='text_edit_returned';durable($lock,$state);
+                    $message=readMax($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&($snap['text']??'')===$plan['text']&&photoSignature($snap)===$plan['photo_signature']&&($snap['post_url']??'')===$plan['post_url'],'max_content_edit_readback_mismatch');
+                    if($monitorMode)need(monitorEditorPriceLinkVerified('max',$message,$plan['text'],$plan['price_link']),'max_price_link_not_verified_no_retry');
+                    $snap['content_hash']=ChannelPostIncomingAdapter::contentFingerprint($snap,'',(string)$c['bot_url']);$snap['metadata']=array_replace($p['snapshot']['metadata']??[],$snap['metadata']??[]);$snap['metadata']=priceObservationMetadata($snap['metadata'],$payload,$monitorPrice);$snap['metadata']['source_event_id']=$payload['operation'].':'.$key;$snap['metadata']['observation_kind']='authorized_admin_content_edit';$snap['metadata']['operation_observed_at_ms']=(string)(int)floor(microtime(true)*1000);$snap['metadata']['source_revision_ms']=(string)$requestStart;$snap['metadata']['revision_clock_origin']='authorized_edit_request_start';
+                    $p=$registry->registerPublication('anytour','max',$t['bot'],$t['channel'],$plan['message_id'],$snap);
+                }else{
+                    $message=readMax($plan['message_id']);$p=$registry->registerProviderObservation('anytour',$t['bot'],$c,$message,1);$out['button_only_edit_attempts']++;
+                }
+                need(is_array($p)&&(int)$p['publication_id']===$plan['publication_id']&&($p['snapshot']['text']??'')===$plan['text'],'max_registry_version_not_current');
+                if($p['state']!=='sent'){$button=$automation->processPublication('anytour','max',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','max_button_outcome_not_confirmed');}
             }
-            need(is_array($p)&&(int)$p['publication_id']===$plan['publication_id']&&($p['snapshot']['text']??'')===$plan['text'],'max_registry_version_not_current');
-            if($p['state']!=='sent'){$button=$automation->processPublication('anytour','max',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','max_button_outcome_not_confirmed');}
             $p=$registry->publication($plan['publication_id']);$message=readMax($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&snapshotMatches($p,$snap,$plan),'max_final_photo_body_button_mismatch');
             if($monitorMode)need(monitorEditorPriceLinkVerified('max',$message,$plan['text'],$plan['price_link']),'max_final_price_link_not_verified_no_retry');
+            if($adoptMax)need((int)$p['version_id']===19357 && ($p['snapshot']['metadata']['monitor_price_record_id']??null)===TV1582_MAX_RECORD
+                && ($message['body']['mid']??null)===TV1582_MAX_MID,'tv1582_max_confirmation_changed');
         }
         need($p['state']==='sent'&&$p['platform']===$platform&&hash_equals((string)$p['start_payload'],(string)$plan['token'])&&($p['snapshot']['text']??'')===$plan['text']&&photoSignature($p['snapshot'])===$plan['photo_signature']&&($p['snapshot']['post_url']??'')===$plan['post_url'],'final_registry_context_mismatch');
         $resolved=ChannelPostEntryService::resolve($platform,$plan['token'],$registry);need(is_array($resolved)&&(int)$resolved['version_id']===(int)$p['version_id']&&($resolved['snapshot']['text']??'')===$plan['text']&&$resolved['source_key']===$t['source'],'existing_token_new_version_resolution_failed');
-        $receipt=safeResult($p,$plan);if($monitorMode){$receipt['price_link_verified']=true;$receipt['price_link_url']=$plan['price_link']['url'];}$state['posts'][$key]['state']='confirmed';$state['posts'][$key]['receipt']=$receipt;durable($lock,$state);$out['posts'][]=$receipt;$out['price_block_updates']++;
+        if($adoptMax)tv1582RecoveryPrice($payload['monitor_snapshot'],$fresh,time());
+        $receipt=safeResult($p,$plan);if($monitorMode){$receipt['price_link_verified']=true;$receipt['price_link_url']=$plan['price_link']['url'];}
+        if($adoptMax && $state['posts'][$key]['state']==='confirmed'){
+            need($state['posts'][$key]['receipt']===$receipt,'tv1582_prior_confirmation_changed');
+        }else{
+            if($adoptMax)$state['posts'][$key]['reconciled_max_child_sha256']=TV1582_ORIGINAL_CHILD;
+            $state['posts'][$key]['state']='confirmed';$state['posts'][$key]['receipt']=$receipt;durable($lock,$state);
+        }
+        $out['posts'][]=$receipt;
+        if($adoptMax){
+            $out['reconciled_max_version_id']=$receipt['version_id'];
+            echo json_encode(['progress'=>'existing_post_reconciled','platform'=>$platform,'logical_id'=>$plan['logical_id'],
+                'post_url'=>$plan['post_url'],'version_id'=>$receipt['version_id']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),PHP_EOL;flush();
+            continue;
+        }
+        $out['price_block_updates']++;
         echo json_encode(['progress'=>'existing_post_updated','platform'=>$platform,'logical_id'=>$plan['logical_id'],'post_url'=>$plan['post_url'],'content_updated'=>$plan['update_text']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),PHP_EOL;flush();
         // Monitor mode edits one MAX then Telegram pair. A final cooldown keeps
         // at least 3.2 seconds between same-channel edits in successive pairs.
         if(!$monitorMode||$platform==='telegram')usleep(3200000);
     }
-    $out['ok']=true;$out['new_posts_created']=0;$out['commercial_text_updates']=count(array_filter($out['posts'],static fn($p)=>$p['content_updated']));$out['price_block_updates']=$out['commercial_text_updates'];$out['button_only_updates']=count($out['posts'])-$out['commercial_text_updates'];$out['installed_sha']=EXPECTED_INSTALLED_SHA;unset($out['current']);$state['complete']=true;durable($lock,$state);
+    $out['ok']=true;$out['new_posts_created']=0;
+    $editedPosts=$tv1582Recovery?array_filter($out['posts'],static fn($p)=>$p['platform']==='telegram'):$out['posts'];
+    $out['commercial_text_updates']=count(array_filter($editedPosts,static fn($p)=>$p['content_updated']));
+    $out['price_block_updates']=$out['commercial_text_updates'];$out['button_only_updates']=count($editedPosts)-$out['commercial_text_updates'];
+    $out['installed_sha']=EXPECTED_INSTALLED_SHA;unset($out['current']);$state['complete']=true;durable($lock,$state);
 } catch(Throwable $e){$out['error']=preg_match('/\A[a-z][a-z0-9_]{1,100}\z/',$e->getMessage())?$e->getMessage():'bounded_existing_post_update_failed';}
 if(isset($lock)&&is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
 echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;exit($out['ok']?0:2);
