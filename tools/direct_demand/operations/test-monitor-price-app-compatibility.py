@@ -4,6 +4,7 @@ Pass an exact, clean APP checkout and the reviewed predecessor commit.
 All keys, receipts, fixture files and generated bundles live in a temp directory.
 """
 
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -14,8 +15,8 @@ import sys
 import tempfile
 
 
-def run(*args, succeeds=True):
-    result = subprocess.run(args, capture_output=True, check=False)
+def run(*args, succeeds=True, stdin=None):
+    result = subprocess.run(args, input=stdin, capture_output=True, check=False)
     if succeeds and (result.returncode or result.stderr):
         raise RuntimeError(result.stderr.decode(errors="replace"))
     if not succeeds and result.returncode == 0:
@@ -32,7 +33,8 @@ def main(app, baseline, trusted):
     head = run("git", "-C", str(app), "rev-parse", "HEAD").strip().decode()
     publisher = run("git", "-C", str(operations), "rev-parse", "HEAD").strip().decode()
     with tempfile.TemporaryDirectory(prefix="price-app-contract-test-") as tmp:
-        root = Path(tmp)
+        root = Path(tmp) / 'trust'
+        root.mkdir()
         verifier = root / "verify.py"
         fixture = root / "verify_publisher_contract.php"
         public = root / "public.pem"
@@ -47,7 +49,8 @@ def main(app, baseline, trusted):
         trust_file.write_text(json.dumps(trust))
 
         legacy = root / "legacy.php"
-        bundle = root / "manifest.php"
+        bundle = root.parent / "www/anytoour.ru/data/monitor-price-hook.php"
+        bundle.parent.mkdir(parents=True)
         build = operations / "build-monitor-price-hook.py"
         run(sys.executable, str(build), str(legacy))
         run(sys.executable, str(build), str(bundle), "--app-compatibility-trust", str(trust_file))
@@ -66,37 +69,69 @@ def main(app, baseline, trusted):
         record = json.loads(unsigned.read_bytes())
         if record["migration_delta"]:
             raise RuntimeError("Test requires a candidate with no migration delta")
-        envelope = run(sys.executable, str(verifier), "seal", str(unsigned), str(private), digest(fixture), publisher)
+        # Synthetic CI metadata for the PHP boundary test. The production signer
+        # independently obtains the run identity and revisions from GitHub.
+        ci = {"repository": "pyatkoff/max-search-bot", "repository_id": 1342493152,
+              "candidate_sha": head, "pr_number": 1, "pr_base_sha": baseline, "pr_head_sha": head,
+              "tested_merge_sha": head, "tree_sha": run("git", "-C", str(app), "rev-parse", "HEAD^{tree}").strip().decode(),
+              "regression_run_id": 1, "regression_attempt": 1, "guard_run_id": 2, "guard_attempt": 1}
+
+        def sign_current_package():
+            record["admission"] = {"ci": ci, "publisher_package_sha256": digest(bundle)}
+            unsigned.write_text(json.dumps(record, separators=(",", ":"), sort_keys=True))
+            return run(sys.executable, str(verifier), "seal", str(unsigned), str(private), digest(fixture), publisher)
+
+        envelope = sign_current_package()
         book = root / "evidence"
         book.mkdir()
         evidence = book / (head + ".json")
-        test = (
-            "foreach(array_slice($argv, 6) as $pair) {[$k,$v]=explode('=', $pair, 2); define('PRICE_COMPAT_'.$k,$v);}"
-            "define('PRICE_COMPAT_DIRECTORY',$argv[5]);require $argv[1];require $argv[2];"
-            "try {monitor_price_verify_app_compatibility($argv[3],$argv[4]);echo \"PRICE_APP_RECEIPT_OK\\n\";}"
-            "catch(Throwable $e){echo $e->getMessage();exit(1);}"
+        # Exercise the embedded editor exactly as the collector launches it:
+        # trusted header, inlined compatibility function, PHP on stdin.
+        encoded = re.search(r'^const HOOK_EDITOR_COMPAT_B64="([A-Za-z0-9+/=]+)";$', new, re.M).group(1)
+        compat = base64.b64decode(encoded, validate=True).decode()
+        header = "<?php\ndeclare(strict_types=1);\n"
+        for name, val in {**trust, "DIRECTORY": str(root)}.items():
+            header += "const PRICE_COMPAT_" + name + "=" + json.dumps(val) + ";\n"
+        header += "require " + json.dumps(str(operations / "monitor-price-contract.php")) + ";\n"
+        invoke = (
+            "try {monitor_price_verify_app_compatibility(" + json.dumps(str(app)) + "," + json.dumps(head) + ");"
+            'echo "PRICE_APP_RECEIPT_OK\\n";} catch(Throwable $e){echo $e->getMessage();exit(1);}'
         )
-        verify = (
-            "php", "-r", test, "--", str(operations / "monitor-price-contract.php"),
-            str(operations / "monitor-price-app-compatibility.php"), str(app), head, str(root),
-            *(name + "=" + sha for name, sha in trust.items()),
-        )
-        if run(*verify, succeeds=False) != b"hook_compatibility_missing":
+        parent = (header + compat + invoke).encode()
+        editor = (header + "const APPROVED_UPDATE_TOURVISOR_ID=1;\n" + compat + invoke).encode()
+
+        def verify_editor(succeeds=True):
+            return run("php", stdin=editor, succeeds=succeeds)
+
+        if verify_editor(False) != b"hook_compatibility_missing":
             raise RuntimeError("Missing proof must refuse")
         evidence.write_bytes(envelope)
-        if run(*verify) != b"PRICE_APP_RECEIPT_OK\n":
+        if verify_editor() != b"PRICE_APP_RECEIPT_OK\n":
             raise RuntimeError("Approved proof was refused")
+        original = bundle.read_bytes()
+        bundle.write_bytes(original + b"// different package\n")
+        if verify_editor(False) != b"hook_publishing_surface_changed":
+            raise RuntimeError("Signed receipt for a different package must refuse")
+        bundle.write_bytes(parent)
+        evidence.write_bytes(sign_current_package())
+        if run("php", str(bundle)) != b"PRICE_APP_RECEIPT_OK\n" or verify_editor() != b"PRICE_APP_RECEIPT_OK\n":
+            raise RuntimeError("Parent and stdin editor must verify the same signed file")
+        moved = root / "moved.php"
+        moved.write_bytes(parent)
+        if run("php", str(moved), succeeds=False) != b"hook_compatibility_entry_changed":
+            raise RuntimeError("Copied parent must not validate a different running file")
+        bundle.write_bytes(original)
         value = json.loads(envelope)
         signature = value["signature"]
         value["signature"] = ("B" if signature[0] == "A" else "A") + signature[1:]
         evidence.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")))
-        if run(*verify, succeeds=False) != b"hook_publishing_surface_changed":
+        if verify_editor(False) != b"hook_publishing_surface_changed":
             raise RuntimeError("Tampered proof must refuse")
         evidence.write_bytes(envelope)
         verifier.write_bytes(verifier.read_bytes() + b"# tamper\n")
-        if run(*verify, succeeds=False) != b"hook_compatibility_trust_changed":
+        if verify_editor(False) != b"hook_compatibility_trust_changed":
             raise RuntimeError("Tampered verifier must refuse")
-        print("PRICE_APP_COMPATIBILITY_INTEGRATION_OK verified=1 refused=3 provider_calls=0 production_writes=0")
+        print("PRICE_APP_COMPATIBILITY_INTEGRATION_OK verified=3 refused=5 provider_calls=0 production_writes=0")
 
 
 if __name__ == "__main__":

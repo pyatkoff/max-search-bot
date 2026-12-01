@@ -6,10 +6,15 @@ function monitor_price_verify_app_compatibility(string $root, string $head): voi
 {
     monitor_price_require(preg_match('/\A[a-f0-9]{40}\z/D', $head) === 1, 'hook_runtime_changed');
     $private = PRICE_COMPAT_DIRECTORY;
+    // The collector invokes this file. The editor is emitted by that same
+    // bundle and runs on stdin, so its __FILE__ is not a filesystem path.
+    $package = dirname($private) . '/www/anytoour.ru/data/monitor-price-hook.php';
+    $stdinEditor = __FILE__ === 'Standard input code' && defined('APPROVED_UPDATE_TOURVISOR_ID');
+    monitor_price_require(__FILE__ === $package || $stdinEditor, 'hook_compatibility_entry_changed');
     $verifier = $private . '/verify.py';
     $publicKey = $private . '/public.pem';
     $evidence = $private . '/evidence/' . $head . '.json';
-    foreach ([$verifier, $publicKey, $evidence] as $path) {
+    foreach ([$verifier, $publicKey, $evidence, $package] as $path) {
         monitor_price_require(realpath($path) === $path && is_file($path), 'hook_compatibility_missing');
     }
     foreach ([$verifier => PRICE_COMPAT_VERIFIER_SHA256, $publicKey => PRICE_COMPAT_KEY_SHA256] as $path => $digest) {
@@ -17,7 +22,7 @@ function monitor_price_verify_app_compatibility(string $root, string $head): voi
         monitor_price_require(is_string($observed) && hash_equals($digest, $observed), 'hook_compatibility_trust_changed');
     }
     $arguments = [$verifier, 'verify', $evidence, $publicKey, PRICE_COMPAT_FIXTURE_SHA256,
-        PRICE_COMPAT_PUBLISHER_SHA, $root, $head, '--installed'];
+        PRICE_COMPAT_PUBLISHER_SHA, $root, $head, '--installed', '--package-file', $package];
     $lines = [];
     $status = 1;
     exec('/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -I '
