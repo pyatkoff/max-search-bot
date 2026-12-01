@@ -151,6 +151,10 @@ jobs:
             queues)
               php tests/mysql/hotel-work-queue.php
               php tests/mysql/hotel-work-events.php
+              ANYTOUR_BINDING_TEST_LOCAL=1 ANYTOUR_BINDING_TEST_PORT=3306 \
+                ANYTOUR_BINDING_TEST_USER="$PREPARED_REPLY_MYSQL_USER" \
+                ANYTOUR_BINDING_TEST_PASSWORD="$PREPARED_REPLY_MYSQL_PASS" \
+                php tests/mysql/run_telegram_main_hotel_binding_concurrency.php
               ;;
             regional-access)
               php tests/mysql/manager-regional-routing.php --required-native

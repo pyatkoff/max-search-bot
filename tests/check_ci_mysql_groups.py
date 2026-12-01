@@ -14,6 +14,7 @@ import tempfile
 
 import yaml
 
+BINDING_COMMAND = 'tests/mysql/run_telegram_main_hotel_binding_concurrency.php'
 GROUPS = {
     'replies': ['tests/run_manager_prepared_reply_regression.php'],
     'migrations': [
@@ -27,6 +28,7 @@ GROUPS = {
     'queues': [
         'tests/mysql/hotel-work-queue.php',
         'tests/mysql/hotel-work-events.php',
+        BINDING_COMMAND,
     ],
     'regional-access': [
         'tests/mysql/manager-regional-routing.php --required-native',
@@ -38,6 +40,12 @@ CONNECTION = {
     'PREPARED_REPLY_MYSQL_DSN': 'mysql:host=127.0.0.1;port=3306;dbname=maxbot_prepared_test;charset=utf8mb4',
     'PREPARED_REPLY_MYSQL_USER': 'root',
     'PREPARED_REPLY_MYSQL_PASS': 'prepared-fixture-only',
+}
+BINDING_CONNECTION = {
+    'ANYTOUR_BINDING_TEST_LOCAL': '1',
+    'ANYTOUR_BINDING_TEST_PORT': '3306',
+    'ANYTOUR_BINDING_TEST_USER': CONNECTION['PREPARED_REPLY_MYSQL_USER'],
+    'ANYTOUR_BINDING_TEST_PASSWORD': CONNECTION['PREPARED_REPLY_MYSQL_PASS'],
 }
 
 DEVELOPMENT_DSN = CONNECTION['PREPARED_REPLY_MYSQL_DSN'].replace(
@@ -97,6 +105,12 @@ def verify(document):
     expected = ['set -euo pipefail', 'case "$MYSQL_TEST_GROUP" in']
     for group, commands in GROUPS.items():
         statements = ['php ' + command for command in commands]
+        if group == 'queues':
+            statements[-1:-1] = [
+                'ANYTOUR_BINDING_TEST_LOCAL=1 ANYTOUR_BINDING_TEST_PORT=3306 \\',
+                'ANYTOUR_BINDING_TEST_USER="$PREPARED_REPLY_MYSQL_USER" \\',
+                'ANYTOUR_BINDING_TEST_PASSWORD="$PREPARED_REPLY_MYSQL_PASS" \\',
+            ]
         if group == 'regional-access':
             statements[1:1] = [
                 'php ' + DEVELOPMENT_SCHEMA,
@@ -106,8 +120,8 @@ def verify(document):
     expected.extend(['*) exit 2 ;;', 'esac'])
     script = step['run']
     check([line.strip() for line in script.splitlines() if line.strip()] == expected,
-          'all twelve commands must execute exactly once in their group order')
-    check(len({command for commands in GROUPS.values() for command in commands}) == 12,
+          'all thirteen commands must execute exactly once in their group order')
+    check(len({command for commands in GROUPS.values() for command in commands}) == 13,
           'partition must not duplicate any command')
     aggregate = jobs['regression']
     check('prepared-mysql' in aggregate['needs'] and aggregate['if'] == 'always()'
@@ -129,7 +143,9 @@ def verify(document):
         stub = folder / 'php'
         stub.write_text('#!' + sys.executable + '\n' + '''import json, os, shlex, sys
 with open(os.environ['CALL_LOG'], 'a') as log:
-    log.write(json.dumps({'args': sys.argv[1:], 'dsn': os.environ.get('PREPARED_REPLY_MYSQL_DSN')}) + '\\n')
+    binding = {key: value for key, value in os.environ.items() if key.startswith('ANYTOUR_BINDING_TEST_')}
+    log.write(json.dumps({'args': sys.argv[1:], 'dsn': os.environ.get('PREPARED_REPLY_MYSQL_DSN'),
+                          'binding': binding}) + '\\n')
 sys.exit(37 if sys.argv[1:] == shlex.split(os.environ.get('FAIL_ON', '')) else 0)
 ''')
         stub.chmod(0o700)
@@ -154,7 +170,8 @@ sys.exit(37 if sys.argv[1:] == shlex.split(os.environ.get('FAIL_ON', '')) else 0
                 expected_dsns = [native_dsn, native_dsn, DEVELOPMENT_DSN, DEVELOPMENT_DSN]
             code, calls = execute(group)
             check(code == 0 and calls == [
-                {'args': shlex.split(command), 'dsn': dsn}
+                {'args': shlex.split(command), 'dsn': dsn,
+                 'binding': BINDING_CONNECTION if command == BINDING_COMMAND else {}}
                 for command, dsn in zip(commands, expected_dsns, strict=True)],
                 'actual shell lost coverage or used the wrong fixture database in ' + group)
             for index, command in enumerate(commands):
