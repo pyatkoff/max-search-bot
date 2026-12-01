@@ -228,7 +228,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
 
 
 def load_tests(loader, tests, pattern):
-    tests.addTests(loader.discover(str(ROOT / "tests/price"), pattern="test_publisher_compatibility.py"))
+    tests.addTests(loader.discover(str(ROOT / "tests/price"), pattern="test_*.py"))
     return tests
 
 

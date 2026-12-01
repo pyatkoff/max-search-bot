@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import price_publisher_compatibility as compat
+import price_admission_release as release
 
 
 class PublisherCompatibilityTest(unittest.TestCase):
@@ -136,6 +137,34 @@ class PublisherCompatibilityTest(unittest.TestCase):
         rollback = self.sign(self.prepare(self.base, baseline=head))
         self.git("checkout", "--detach", head)
         self.assertEqual(self.verify(self.base, rollback, against=head)["app_commit"], self.base)
+
+    def test_signed_release_checks_observed_bundle_and_source_ci(self):
+        package = self.temp / "publisher.php"
+        package.write_bytes(b"approved bundle")
+        source_ci = dict(repository="pyatkoff/max-search-bot", repository_id=1342493152,
+                         candidate_sha=self.base, pr_base_sha=self.base, pr_head_sha=self.base,
+                         tested_merge_sha=self.base, tree_sha=self.git("rev-parse", "HEAD^{tree}"),
+                         pr_number=100, guard_run_id=101, regression_run_id=102,
+                         guard_attempt=1, regression_attempt=1)
+        record = self.prepare(self.base)
+        key_hash = compat.sha256(self.public.read_bytes())
+        with patch.object(release.closure, "PUBLISHER_COMMIT", self.publisher), \
+             patch.object(release.closure, "FIXTURE_SHA256", self.fixture_sha):
+            with self.assertRaisesRegex(ValueError, "independent CI evidence"):
+                release.sign_checked(compat.canonical(record), self.private, key_hash)
+            record["admission"] = {"ci": source_ci, "publisher_package_sha256": compat.sha256(package.read_bytes())}
+            with self.assertRaisesRegex(ValueError, "external public key"):
+                release.sign_checked(compat.canonical(record), self.private, "0" * 64)
+            signed = release.sign_checked(compat.canonical(record), self.private, key_hash)
+            self.verify(self.base, signed, installed=True, package_file=package)
+            with self.assertRaisesRegex(ValueError, "bound publisher package"):
+                self.verify(self.base, signed, installed=True)
+            package.write_bytes(b"different bundle")
+            with self.assertRaisesRegex(ValueError, "package digest mismatch"):
+                self.verify(self.base, signed, installed=True, package_file=package)
+            source_ci["candidate_sha"] = "0" * 40
+            with self.assertRaisesRegex(ValueError, "different release"):
+                release.sign_checked(compat.canonical(record), self.private, key_hash)
 
     def test_migration_mutation_is_refused_and_diff_is_bound(self):
         self.write("migrations/105_other_component.sql", "-- requires existing schema review")

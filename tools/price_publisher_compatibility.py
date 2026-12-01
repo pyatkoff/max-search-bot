@@ -205,9 +205,35 @@ def openssl(action, key, payload, signature=None):
         return run(args, timeout=10)
 
 
+def check_admission(data):
+    admission = data["admission"]
+    require(isinstance(admission, dict) and set(admission) == {
+        "ci", "publisher_package_sha256",
+    }, "invalid admission record")
+    digest = admission["publisher_package_sha256"]
+    require(isinstance(digest, str) and SHA256.fullmatch(digest), "invalid publisher package digest")
+    ci = admission["ci"]
+    require(isinstance(ci, dict) and set(ci) == {
+        "repository", "repository_id", "candidate_sha", "pr_number", "pr_base_sha",
+        "pr_head_sha", "tested_merge_sha", "tree_sha", "regression_run_id",
+        "regression_attempt", "guard_run_id", "guard_attempt",
+    }, "invalid source CI record")
+    require(ci["repository"] == "pyatkoff/max-search-bot" and ci["repository_id"] == 1342493152
+            and ci["candidate_sha"] == data["app_commit"], "CI checked a different release")
+    require(all(isinstance(ci[name], str) and SHA1.fullmatch(ci[name])
+                for name in ("candidate_sha", "pr_base_sha", "pr_head_sha", "tested_merge_sha", "tree_sha")),
+            "invalid CI revision")
+    require(all(type(ci[name]) is int and ci[name] > 0 for name in
+                ("pr_number", "regression_run_id", "guard_run_id", "regression_attempt", "guard_attempt"))
+            and ci["regression_run_id"] != ci["guard_run_id"]
+            and ci["regression_attempt"] == ci["guard_attempt"] == 1, "invalid CI run identity")
+    require(data["changed_contract_files"] == [] and data["migration_delta"] == [],
+            "automatic admission requires unchanged PRICE contracts")
+
+
 def payload_from(raw, expected_fixture, expected_publisher):
     data = json.loads(raw)
-    require(isinstance(data, dict) and canonical(data) == raw and set(data) == {
+    require(isinstance(data, dict) and canonical(data) == raw and (set(data) - {"admission"}) == {
         "app_commit", "baseline_commit", "changed_contract_files", "contract", "files",
         "fixture_sha256", "migration_delta", "publisher_commit",
     }, "invalid PRICE evidence payload")
@@ -219,6 +245,8 @@ def payload_from(raw, expected_fixture, expected_publisher):
     require(isinstance(files, dict) and set(files) == set(FILES)
             and all(isinstance(val, str) and SHA256.fullmatch(val) for val in files.values()),
             "invalid PRICE evidence file inventory")
+    if "admission" in data:
+        check_admission(data)
     return data
 
 
@@ -232,7 +260,7 @@ def seal(raw, private_key, expected_fixture, expected_publisher):
 
 
 def verify(root, candidate, raw, public_key, expected_fixture, expected_publisher,
-           installed=False, against=None):
+           installed=False, against=None, package_file=None):
     require(len(raw) <= LIMIT, "PRICE evidence too large")
     envelope = json.loads(raw)
     require(isinstance(envelope, dict) and canonical(envelope) == raw
@@ -242,6 +270,12 @@ def verify(root, candidate, raw, public_key, expected_fixture, expected_publishe
     require(len(signature) == 64, "invalid PRICE evidence signature")
     openssl("-verify", public_key, payload, signature)
     record = payload_from(payload, expected_fixture, expected_publisher)
+    if "admission" in record or package_file is not None:
+        require("admission" in record and package_file is not None, "bound publisher package required")
+        require(package_file.is_absolute() and package_file.resolve(strict=True) == package_file
+                and package_file.is_file(), "invalid publisher package path")
+        require(sha256(package_file.read_bytes()) == record["admission"]["publisher_package_sha256"],
+                "publisher package digest mismatch")
     require(record["app_commit"] == commit(root, candidate), "PRICE evidence commit mismatch")
     baseline = commit(root, record["baseline_commit"])
     if against is not None:
@@ -278,6 +312,7 @@ def main():
         command.add_argument("publisher_commit")
     check.add_argument("root", type=Path)
     check.add_argument("candidate")
+    check.add_argument("--package-file", type=Path, help="actual publisher bundle to compare with signed CI admission")
     check.add_argument("--installed", action="store_true")
     check.add_argument("--against", help="current installed checkout expected before reset")
     args = parser.parse_args()
@@ -294,7 +329,7 @@ def main():
         else:
             result = verify(args.root.resolve(strict=True), args.candidate, raw,
                             args.key.resolve(strict=True), args.expected_fixture_sha256,
-                            args.publisher_commit, args.installed, args.against)
+                            args.publisher_commit, args.installed, args.against, args.package_file)
             output = canonical({"status": "compatible", "app_commit": result["app_commit"], "evidence_sha256": sha256(raw)})
     # Without a trailing newline the file is already canonical for the next stage.
     sys.stdout.buffer.write(output)
