@@ -5,6 +5,8 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-tv1582-manifest.php';
+require_once __DIR__.'/monitor-price-tv1582-recovery.php';
 
 function hook_need(bool $ok,string $why):void{monitor_price_require($ok,$why);}
 /** Git failures must never look like an empty, clean status. */
@@ -47,10 +49,64 @@ function hook_append($lock,array $state):void {
     hook_need(fseek($lock,0,SEEK_END)===0&&fwrite($lock,$raw)===strlen($raw)&&fflush($lock),'hook_journal_write_failed');
     if(function_exists('fsync'))hook_need(fsync($lock),'hook_journal_sync_failed');
 }
-function hook_get(string $url,int $max=4000000):string {
-    $u=parse_url($url);hook_need(($u['scheme']??'')==='https'&&in_array($u['host']??'',['anytoour.ru','app.anytoour.ru'],true),'hook_read_host_invalid');
-    $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>40,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
-    $ok=curl_exec($c);$http=curl_getinfo($c,CURLINFO_HTTP_CODE);curl_close($c);hook_need($ok===true&&$http===200,'hook_http_read_failed');return $raw;
+/** One bounded TLS GET policy for ordinary reads and the two independent monitor batches. */
+function hook_get_handle(string $url, int $max, string &$raw): CurlHandle {
+    $parts = parse_url($url);
+    hook_need(($parts['scheme'] ?? '') === 'https' && in_array($parts['host'] ?? '', ['anytoour.ru', 'app.anytoour.ru'], true), 'hook_read_host_invalid');
+    $handle = curl_init($url);
+    hook_need($handle !== false && curl_setopt_array($handle, [
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT => 40,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER => ['Cache-Control: no-cache'],
+        CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$raw, $max): int {
+            if (strlen($raw) + strlen($chunk) > $max) return 0;
+            $raw .= $chunk;
+            return strlen($chunk);
+        },
+    ]), 'hook_http_read_failed');
+    return $handle;
+}
+function hook_get(string $url, int $max = 4000000): string {
+    $raw = '';
+    $handle = hook_get_handle($url, $max, $raw);
+    hook_need(curl_exec($handle) === true && curl_getinfo($handle, CURLINFO_HTTP_CODE) === 200, 'hook_http_read_failed');
+    return $raw;
+}
+/** Return a body or null (failed HTTP read) per input URL, in request order. */
+function hook_get_snapshot_pair(array $urls): array {
+    hook_need(count($urls) === 2 && array_is_list($urls), 'hook_monitor_batch_scope_invalid');
+    $multi = curl_multi_init();
+    $bodies = ['', ''];
+    $handles = [];
+    $results = [];
+    try {
+        foreach ($urls as $index => $url) {
+            $handle = hook_get_handle($url, 4000000, $bodies[$index]);
+            hook_need(curl_multi_add_handle($multi, $handle) === CURLM_OK, 'hook_monitor_multi_failed');
+            $handles[] = $handle;
+        }
+        do {
+            $status = curl_multi_exec($multi, $running);
+            hook_need($status === CURLM_OK || $status === CURLM_CALL_MULTI_PERFORM, 'hook_monitor_multi_failed');
+            if ($running && $status === CURLM_OK && curl_multi_select($multi, 0.5) === -1) usleep(1000);
+        } while ($running || $status === CURLM_CALL_MULTI_PERFORM);
+
+        while ($message = curl_multi_info_read($multi)) {
+            if ($message['msg'] === CURLMSG_DONE) $results[spl_object_id($message['handle'])] = $message['result'];
+        }
+        foreach ($handles as $index => $handle) {
+            $id = spl_object_id($handle);
+            hook_need(isset($results[$id]), 'hook_monitor_multi_failed');
+            if ($results[$id] !== CURLE_OK || curl_getinfo($handle, CURLINFO_HTTP_CODE) !== 200) $bodies[$index] = null;
+        }
+        return $bodies;
+    } finally {
+        foreach ($handles as $handle) curl_multi_remove_handle($multi, $handle);
+        curl_multi_close($multi);
+    }
 }
 function hook_child(string $source,array $constants,?array &$failure=null):array {
     $failure=null;
@@ -167,7 +223,9 @@ function hook_prepare_feed(array $journal,string $installed):array {
     $binding=$journal['feed_binding'];$binding['operation']=$journal['operation'];$binding['manifest_hash']=$journal['manifest_hash'];
     $update=monitor_price_confirmed_journal($journal,$binding,time());$at=time();$files=[];
     foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $name){
-        $before=hook_read(getcwd().'/feed/'.$name,4000000);$after=monitor_price_render_feed($before,[$update],$name,$at);
+        $before=hook_read(getcwd().'/feed/'.$name,4000000);
+        if($journal['operation']===MONITOR_TV1582_OPERATION)monitor_tv1582_feed_before($name,$before);
+        $after=monitor_price_render_feed($before,[$update],$name,$at);
         $files[]=['name'=>$name,'sha256'=>hash('sha256',$after),'bytes'=>strlen($after),'rows'=>substr_count($after,'<offer id="'),'expected_previous_sha256'=>hash('sha256',$before),'content_base64'=>base64_encode($after)];
     }
     return ['schema_version'=>3,'operation'=>monitor_hook_feed_operation($journal['operation'],gmdate('Ymd')),'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$at),'price_updates'=>[$binding]];
@@ -215,25 +273,40 @@ function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today
 }
 
 /** Same saved monitor reader and identity checks for ordinary and smaller requests. */
-function hook_snapshot_batch(array $ids,DateTimeImmutable $today,callable $read):array {
-    $query=['tourvisorHotelIds'=>$ids,'departureId'=>1,'dateFrom'=>$today->modify('+1 day')->format('Y-m-d'),'dateTo'=>$today->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d')];
-    $url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
-    $payload=json_decode($read($url),true,64,JSON_THROW_ON_ERROR);
-    $snapshots=[];
-    foreach($ids as $tv)$snapshots[$tv]=monitor_hook_source($payload,$tv,$url);
+function hook_snapshot_batch(array $ids, string $url, string $body): array {
+    $payload = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
+    $snapshots = [];
+    foreach ($ids as $tv) $snapshots[$tv] = monitor_hook_source($payload, $tv, $url);
+    hook_need(array_is_list($payload['items']) && count($payload['items']) === count($ids), 'hook_monitor_batch_identity_changed');
     return $snapshots;
 }
-function hook_snapshots(array $roster,DateTimeImmutable $today,?callable $read=null):array {
-    $read??='hook_get';
-    $snapshots=[];
-    foreach(array_chunk(array_column($roster,'tourvisor_hotel_id'),25) as $ids){
-        try{
-            $snapshots+=hook_snapshot_batch($ids,$today,$read);
-        }catch(RuntimeException $error){
-            // Retry only the failed read, once in smaller groups. A missing
-            // identity or a failed smaller read still prevents publication.
-            if($error->getMessage()!=='hook_http_read_failed'||count($ids)<=5)throw $error;
-            foreach(array_chunk($ids,5) as $smaller)$snapshots+=hook_snapshot_batch($smaller,$today,$read);
+function hook_snapshot_url(array $ids, DateTimeImmutable $today): string {
+    $query = ['tourvisorHotelIds' => $ids, 'departureId' => 1, 'dateFrom' => $today->modify('+1 day')->format('Y-m-d'),
+        'dateTo' => $today->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d')];
+    return 'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+}
+function hook_snapshots(array $roster, DateTimeImmutable $today, ?callable $read = null): array {
+    $groups = array_chunk(array_column($roster, 'tourvisor_hotel_id'), 25);
+    $snapshots = [];
+    // Injected single-reader callbacks retain their original serial contract.
+    $width = $read === null ? 2 : 1;
+    $read ??= static fn(string $url): string => hook_get($url);
+    foreach (array_chunk($groups, $width) as $pair) {
+        $urls = array_map(static fn(array $ids): string => hook_snapshot_url($ids, $today), $pair);
+        $bodies = count($urls) === 2 ? hook_get_snapshot_pair($urls) : [];
+        foreach ($pair as $index => $ids) {
+            $url = $urls[$index];
+            try {
+                $body = $bodies === [] ? $read($url) : $bodies[$index];
+                if ($body === null) throw new RuntimeException('hook_http_read_failed');
+                $snapshots += hook_snapshot_batch($ids, $url, $body);
+            } catch (RuntimeException $error) {
+                if ($error->getMessage() !== 'hook_http_read_failed' || count($ids) <= 5) throw $error;
+                foreach (array_chunk($ids, 5) as $smaller) {
+                    $smallUrl = hook_snapshot_url($smaller, $today);
+                    $snapshots += hook_snapshot_batch($smaller, $smallUrl, $read($smallUrl));
+                }
+            }
         }
     }
     return $snapshots;
@@ -307,6 +380,8 @@ try{
     hook_need($inspect||$history['trailing_blank_lines']===0,'hook_journal_trailing_blank_stop');
     $out['journal_read']=$history['pin'];
     $state=$history['state']??['schema'=>1,'pending'=>null,'completed'=>[]];
+    if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
+        || ($state['nightly_cycle']['state']??null)!=='started','tv1582_regular_collector_required');
     if($history['state']===null&&!$inspect)hook_append($lock,$state);
     if(!$inspect)hook_reconcile_channel_preflight($state,$lock,$out);
     if(!$inspect){
@@ -340,6 +415,10 @@ try{
         }
         $attemptedRuns=$history['attempted_runs'];
         $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+        if($nightGate['blocked'] && ($state['nightly_cycle']['collector_run_id']??null)===MONITOR_TV1582_RUN
+            && monitor_tv1582_finish_pending($state,$lock,$history,$installed,$out)){
+            $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+        }
         if(!$nightGate['due']){
             $out['ok']=!$nightGate['blocked'];$out['skipped']=$nightGate['reason'];$out['nightly_cycle_completed']=false;
             $out['prior_nightly_cycle']=$nightGate['cycle']??null;$out['duration_seconds']=time()-$startedAt;
@@ -350,7 +429,7 @@ try{
     }
     if($state['pending']!==null){hook_need(!$inspect,'hook_pending_operation_inspect_journal');$reconciled=hook_finish_feed($state,$lock,$installed,$out);$out[$reconciled==='held_before_write'?'reconciled_prior_hold':'reconciled_prior_feed']=true;}
     hook_need(!isset($state['holds'])||is_array($state['holds']),'hook_hold_state_invalid');
-    ob_start();try{require $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
+    ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $registry=new ChannelPostRegistryService(ConversationDb::connection());$roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
     hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));

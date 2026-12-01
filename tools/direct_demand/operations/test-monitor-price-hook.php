@@ -967,3 +967,7 @@ echo 'MONITOR_PRICE_HOOK_OK cases='.$cases." no_provider_calls=1 no_writes=1\n";
 
 
 require __DIR__.'/test-monitor-price-81173-cycle.php';
+
+$readbackTest = proc_open([PHP_BINARY, __DIR__.'/test-monitor-price-max-readback.php'],
+    [0=>STDIN, 1=>STDOUT, 2=>STDERR], $readbackPipes);
+monitor_price_require(is_resource($readbackTest) && proc_close($readbackTest) === 0, 'max_readback_regression_failed');

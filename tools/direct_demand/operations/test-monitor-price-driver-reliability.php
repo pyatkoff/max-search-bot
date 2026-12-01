@@ -7,6 +7,7 @@ use RuntimeException;
 use Throwable;
 
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+require_once __DIR__.'/monitor-price-hook-contract.php';
 // Exercise source-extracted driver functions/blocks. Never include its main,
 // application config, transport, child process, database or production paths.
 $driver=(string)file_get_contents(__DIR__.'/monitor-price-after-collection.php');
@@ -118,7 +119,7 @@ foreach(['empty_failure','dirty','ancestor','hash_failure','hash_missing','hash_
 // records. In particular, a post-lock source change must precede every append.
 $initial=source_between($driver,'    $installed=hook_measure(',"\n    \$private=");
 $history=source_between($driver,"    \$history=['state'=>null",'    if(!$inspect)hook_reconcile_channel_preflight');
-define_source('function run_history_fixture(bool $inspect=false,bool $existed=true):array { $out=[];$path="fixture://journal";$lock=null;try {'
+define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;try {'
     .$initial.$history.'return ["state"=>$state,"history"=>$history,"out"=>$out];}finally{if(is_resource($lock))\\fclose($lock);}}');
 reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));
 $saved=$fixture['history'];$result=run_history_fixture();
@@ -148,6 +149,19 @@ reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));$fixtu
 reject(fn()=>run_history_fixture(),'hook_journal_trailing_blank_stop');check($fixture['appends']===[],'trailing_blank_history_appended');
 reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));$fixture['history']['trailing_blank_lines']=1;
 run_history_fixture(true);check($fixture['appends']===[],'trailing_blank_inspection_wrote');
+
+// The same pending history permits collection mode to inspect its state under lock.
+foreach ([false,true] as $nightly) {
+    reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));
+    $fixture['history']['state']['nightly_cycle']=['collector_run_id'=>MONITOR_TV1582_RUN,'state'=>'started'];
+    if ($nightly) {
+        $result=run_history_fixture(false,true,true);
+        check($result['state']===$fixture['history']['state'],'scheduled_history_changed_before_reconciliation');
+    } else {
+        reject(fn()=>run_history_fixture(),'tv1582_regular_collector_required');
+    }
+    check($fixture['appends']===[],'tv1582_history_gate_appended');
+}
 
 // Inspector's actual runtime projection distinguishes failed Git from clean and
 // refuses a HEAD change within the observation, without config or app loading.
