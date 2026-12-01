@@ -1781,11 +1781,217 @@ foreach ([
     channelPostCheck('historical Telegram archive gate '.$expectedHold, $result, $expectedHold);
 }
 
+$priorKeyboardRow = ['hotel_id'=>50261, 'source_message_id'=>'713', 'target_message_id'=>'1725'];
+$priorButton = ['text'=>'ПОДОБРАТЬ ТУР 🔎', 'url'=>'https://t.me/anyru_bot?start=tg_anytour_msk'];
+$priorKeyboard = AnyTour\ExistingPostBatch\transferRankedPriorKeyboard($priorKeyboardRow);
+channelPostCheck('ranked prior keyboard binds both post identities and hotel', $priorKeyboard, [[$priorButton]]);
+channelPostCheck('unlisted ranked targets retain empty-keyboard policy',
+    AnyTour\ExistingPostBatch\transferRankedPriorKeyboard(array_replace($priorKeyboardRow, ['target_message_id'=>'862'])), null);
+foreach (['source_message_id'=>'879', 'hotel_id'=>54914] as $field=>$value) {
+    $reason = null;
+    try { AnyTour\ExistingPostBatch\transferRankedPriorKeyboard(array_replace($priorKeyboardRow, [$field=>$value])); }
+    catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked prior keyboard rejects different '.$field, $reason, 'transfer_target_keyboard_changed');
+}
+$priorPost = '<html><head><meta charset="UTF-8"></head><body><div data-post="anytour/1725">'
+    .'<div class="tgme_widget_message_text">Prior offer</div>'
+    .'<a class="tgme_widget_message_photo_wrap 123456789" href="https://t.me/anytour/1725"'
+    .' style="background-image:url(https://cdn4.telesco.pe/photo.jpg)"></a><time datetime="2026-09-10T12:00:00Z"></time>';
+$priorButtonHtml = '<a class="tgme_widget_message_inline_button url_button" href="'.$priorButton['url'].'">'
+    .$priorButton['text'].'</a>';
+$priorArchive = $priorPost.'<div class="tgme_widget_message_inline_keyboard"><div class="tgme_widget_message_inline_row">'
+    .$priorButtonHtml.'</div></div></div></body></html>';
+$priorHidden = $priorPost.'</div></body></html>';
+foreach ([$priorHidden, $priorArchive] as $priorEmbed) {
+    $observed = AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorEmbed, $priorArchive, $priorKeyboard);
+    channelPostCheck('ranked transfer records verified prior URL keyboard', $observed['prior_inline_keyboard'], $priorKeyboard);
+}
+foreach ([
+    'unapproved'=>[$priorHidden, $priorArchive, null], 'missing'=>[$priorHidden, $priorHidden, $priorKeyboard],
+    'label'=>[$priorHidden, str_replace($priorButton['text'], 'Changed', $priorArchive), $priorKeyboard],
+    'URL'=>[$priorHidden, str_replace($priorButton['url'], 'https://t.me/other', $priorArchive), $priorKeyboard],
+    'embed drift'=>[str_replace($priorButton['text'], 'Changed', $priorArchive), $priorArchive, $priorKeyboard],
+    'button type'=>[$priorHidden, str_replace('url_button', 'callback_button', $priorArchive), $priorKeyboard],
+    'extra button'=>[$priorHidden, str_replace($priorButtonHtml, $priorButtonHtml.$priorButtonHtml, $priorArchive), $priorKeyboard],
+    'unsupported child'=>[$priorHidden, str_replace($priorButtonHtml, $priorButtonHtml.'<button>unknown</button>', $priorArchive), $priorKeyboard],
+    'photo'=>[$priorHidden, str_replace('123456789', '987654321', $priorArchive), $priorKeyboard],
+] as $case=>[$priorEmbed, $changed, $expectedKeyboard]) {
+    $reason = null;
+    try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorEmbed, $changed, $expectedKeyboard); }
+    catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked transfer refuses changed prior keyboard or media '.$case, $reason,
+        $case === 'photo' ? 'transfer_target_public_changed' : 'transfer_target_keyboard_changed');
+}
+$usedUrl = 'https://t.me/anyru_bot?start=p_123456789';
+$usedArchive = str_replace($priorButton['url'], $usedUrl, $priorArchive);
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorHidden, $usedArchive,
+    [[array_replace($priorButton, ['url'=>$usedUrl])]]); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('ranked transfer refuses a prior hotel calculation link even when listed', $reason, 'transfer_target_keyboard_changed');
+
+$priorScope = $priorKeyboardRow + ['source_version_id'=>99,'source_content_hash'=>hash('sha256','source'),
+    'target_published_unixtime'=>1234567890,'target_caption_sha256'=>hash('sha256','old'),
+    'target_photo_marker_sha256'=>hash('sha256','old photo'),'next_caption_sha256'=>hash('sha256','new'),
+    'button_text'=>'✈️ Рассчитать на мои даты','bot_url'=>'https://t.me/anyru_bot'];
+$priorReview = $priorScope + ['inline_keyboard'=>$priorKeyboard, 'editor_bot_id'=>'123456'];
+$reviewMethod = ['method'=>'editMessageMedia','getMe'=>['ok'=>true,'result'=>['is_bot'=>true,'id'=>123456,'username'=>'anyru_bot']],
+    'update'=>['update_id'=>12,'channel_post'=>['chat'=>['id'=>-1001845835645,'type'=>'channel','username'=>'anytour'],
+        'message_id'=>1725,'date'=>1234567890,'caption'=>'old','photo'=>[['file_id'=>'file','file_unique_id'=>'unique']],
+        'reply_markup'=>['inline_keyboard'=>$priorKeyboard]]]];
+$reviewAttribution = $priorScope + ['inline_keyboard'=>$priorKeyboard, 'decision'=>'replace_preserving_outgoing_attribution',
+    'channel_id'=>'-1001845835645','source_key'=>'tg_anytour_msk'];
+AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($priorReview,$reviewMethod,$reviewAttribution);
+AnyTour\ExistingPostBatch\transferRequireKeyboardReview($priorScope,$priorKeyboard,$priorReview,'123456');
+channelPostCheck('a native single-photo channel post admits a first edit with independent attribution review',true);
+foreach (['missing review','wrong editor','different output','wrong native method','wrong native channel',
+    'wrong native MID','different native button','album','business','protected','paid','missing photo',
+    'different native caption','no native update','unreviewed attribution','wrong attribution target'] as $case) {
+    $method = $reviewMethod; $attribution = $reviewAttribution; $scope = $priorScope; $review = $priorReview; $botId = '123456';
+    $msg = &$method['update']['channel_post'];
+    switch ($case) {
+        case 'missing review': $review = null; break;
+        case 'wrong editor': $botId = '654321'; break;
+        case 'different output': $scope['next_caption_sha256'] = hash('sha256','other'); break;
+        case 'wrong native method': $method['method'] = 'editMessageReplyMarkup'; break;
+        case 'wrong native channel': $msg['chat']['id'] = -1001234567; break;
+        case 'wrong native MID': $msg['message_id'] = 1724; break;
+        case 'different native button': $msg['reply_markup']['inline_keyboard'][0][0]['url'] = 'https://t.me/other'; break;
+        case 'album': $msg['media_group_id'] = '1234'; break;
+        case 'business': $msg['business_connection_id'] = 'other'; break;
+        case 'protected': $msg['has_protected_content'] = true; break;
+        case 'paid': $msg['is_paid_post'] = true; break;
+        case 'missing photo': unset($msg['photo']); break;
+        case 'different native caption': $msg['caption'] = 'other'; break;
+        case 'no native update': unset($method['update']); break;
+        case 'unreviewed attribution': $attribution = []; break;
+        case 'wrong attribution target': $attribution['target_message_id'] = '1056'; break;
+    }
+    unset($msg);
+    $reason = null;
+    try {
+        AnyTour\ExistingPostBatch\transferRequireKeyboardReview($scope, $priorKeyboard, $review, $botId);
+        AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($review, $method, $attribution);
+    } catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked transfer holds prior keyboard on '.$case, $reason, 'transfer_target_keyboard_review_unconfirmed');
+}
+foreach (AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['rows'] as $pin) {
+    if (isset(AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['reviews'][$pin['target_message_id']])) continue;
+    $pin['claimed_review'] = ['per_message_editability_confirmed'=>true, 'attribution_confirmed'=>true];
+    channelPostCheck('prior-keyboard observations alone grant no write to '.$pin['target_message_id'],
+        AnyTour\ExistingPostBatch\transferRankedKeyboardReview($pin), null);
+}
+$archiveAnchor = static fn(string $channel, int $mid): string=>'<div data-post="'.$channel.'/'.$mid.'">'
+    .'<a class="tgme_widget_message_date" href="https://t.me/'.$channel.'/'.$mid.'">'
+    .'<time datetime="2026-10-01T11:00:00Z"></time></a></div>';
+$latestFixture = $archiveAnchor('anytour',1725).$archiveAnchor('anytour',1727).$archiveAnchor('any_toour',1900)
+    .str_replace('href="https://t.me/anytour/1901"', 'href="https://t.me/other/1901"', $archiveAnchor('anytour',1901));
+$latestWitness = AnyTour\ExistingPostBatch\transferLatestVisibleMid($latestFixture);
+channelPostCheck('latest witness counts exact dated posts of the large Telegram channel only', $latestWitness, 1727);
+AnyTour\ExistingPostBatch\transferRequireOlderTarget('1725',$latestWitness);
+foreach (['1727','1728'] as $mid) {
+    $reason = null;
+    try { AnyTour\ExistingPostBatch\transferRequireOlderTarget($mid, $latestWitness); }
+    catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked Telegram transfer skips latest or newer '.$mid, $reason, 'transfer_target_latest_post');
+}
+
+$plainScope = AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['plain_text_targets']['647'];
+$plainMid = $plainScope['target_message_id'];
+$plainMarker = 'fc54a6a21bf538a3e9512b10c3545cc9346bfb27ed3475f414d81763cf368cca';
+$plainRow = $plainScope + ['target_photo_marker_sha256'=>$plainMarker,
+    'source_caption_sha256'=>hash('sha256','Rixos'), 'source_photo_marker_sha256'=>hash('sha256','Rixos photo')];
+// Original wording and timestamp were pinned in native archive 15069010253, archive-window-700.html.
+$plainCaption = 'Друзья, в июне горит множество спецпредложений на отдых в жарких странах 😍 <br><br>'
+    .'<b>Поделитесь мнением</b>, какие направления вам наиболее интересны?<br>Составим подборки для вас в наших новых постах!👇🏻';
+$plainHtml = '<html><head><meta charset="utf-8"></head><body><div class="tgme_widget_message" data-post="anytour/647">'
+    .'<div class="tgme_widget_message_bubble"><div class="tgme_widget_message_text">'.$plainCaption.'</div>'
+    .'<div class="tgme_widget_message_footer"><a class="tgme_widget_message_date" href="https://t.me/anytour/647">'
+    .'<time datetime="2024-05-29T12:05:19+00:00"></time></a></div></div></div></body></html>';
+$plainObserved = AnyTour\ExistingPostBatch\transferTargetPublicViews($plainMid, $plainHtml, $plainHtml, null, true);
+channelPostCheck('Rixos text target has an independent typed preimage and no fake photograph',
+    [$plainObserved['plain_text_preimage_sha256'],$plainObserved['single_photo'],$plainObserved['photo_marker_sha256']],
+    [$plainMarker,false,null]);
+channelPostCheck('two independent public views establish exact native reader text preimage',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid, $plainHtml, $plainHtml), $plainMarker);
+$plainSource = ['url'=>'https://t.me/any_toour/361','single_photo'=>true,'caption_sha256'=>$plainRow['source_caption_sha256'],
+    'photo_marker_sha256'=>$plainRow['source_photo_marker_sha256']];
+AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow, $plainSource, $plainObserved);
+foreach ([
+    'attachment'=>'<div class="tgme_widget_message_photo_wrap"></div>', 'poll'=>'<div class="tgme_widget_message_poll"></div>',
+    'link preview'=>'<div class="tgme_widget_message_link_preview"></div>', 'service'=>'<div class="tgme_widget_message_service"></div>',
+    'unknown block'=>'<div></div>', 'video'=>'<video></video>', 'forward'=>'<div class="tgme_widget_message_forwarded_from"></div>',
+    'keyboard'=>'<a class="tgme_widget_message_inline_button" href="https://t.me/AnyTour_MSK">Chat</a>',
+] as $name=>$addition) {
+    $changed = str_replace('<div class="tgme_widget_message_footer">',$addition.'<div class="tgme_widget_message_footer">',$plainHtml);
+    foreach ([[$plainHtml,$changed],[$changed,$plainHtml]] as [$embed,$archive]) {
+        channelPostCheck('Rixos text target rejects '.$name.' in either public view',
+            AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid,$embed,$archive),null);
+    }
+}
+foreach ([
+    'caption'=>str_replace('Друзья','Привет',$plainHtml),
+    'timestamp'=>str_replace('12:05:19','12:05:20',$plainHtml),
+    'permalink'=>str_replace('href="https://t.me/anytour/647"', 'href="https://t.me/anytour/693"',$plainHtml),
+    'caption link'=>str_replace('<b>Поделитесь мнением</b>','<a href="https://example.org">Поделитесь мнением</a>',$plainHtml),
+    'protected'=>str_replace('<body>','<body data-protected-content="true">',$plainHtml),
+    'image in caption'=>str_replace('<b>Поделитесь мнением</b>','<i style="background-image:url(https://example.org/a.jpg)">Поделитесь мнением</i>',$plainHtml),
+] as $name=>$changed) {
+    channelPostCheck('reader holds changed text preimage '.$name,
+        AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid,$plainHtml,$changed),null);
+}
+channelPostCheck('excluded target 693 cannot be admitted as text',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('693',str_replace('647','693',$plainHtml),str_replace('647','693',$plainHtml)),null);
+foreach (['hotel_id'=>1313,'source_message_id'=>'329','target_message_id'=>'693','target_published_unixtime'=>1,
+    'target_photo_marker_sha256'=>hash('sha256','other')] as $key=>$value) {
+    $changed = array_replace($plainRow,[$key=>$value]);
+    channelPostCheck('only reviewed Rixos text scope accepts '.$key, AnyTour\ExistingPostBatch\transferPlainTextTarget($changed), false);
+}
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,array_replace($plainSource,['single_photo'=>false]),$plainObserved); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('text target still requires a verified source photograph', $reason, 'transfer_source_public_changed');
+// Native reader 46395559195 / artifact 15366235434. Fixtures omit ephemeral view/peer handles and the avatar CDN token.
+$widget647 = file_get_contents(__DIR__.'/fixtures/telegram-647-embed.html');
+$archive647 = file_get_contents(__DIR__.'/fixtures/telegram-647-archive.html');
+channelPostCheck('native Rixos embed and archive agree on the historical text preimage',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('647', $widget647, $archive647), $plainMarker);
+$actualViews647 = AnyTour\ExistingPostBatch\transferTargetPublicViews('647', $widget647, $archive647, null, true);
+AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow, $plainSource, $actualViews647);
+channelPostCheck('ranked writer verifies the same native Rixos public views', $actualViews647['plain_text_preimage_sha256'], $plainMarker);
+$logo647 = '<a class="tgme_widget_message_bubble_logo" href="//core.telegram.org/widgets"></a>';
+$footer647 = '<div class="tgme_widget_message_link accent_color"><a href="https://t.me/anytour/647" class="link_anchor flex_ellipsis">'
+    .'<span class="ellipsis">t.me/anytour</span>/647</a></div>';
+foreach ([
+    'logo href'=>str_replace('//core.telegram.org/widgets','//example.org/widgets',$widget647),
+    'footer href'=>str_replace($footer647,str_replace('https://t.me/anytour/647','https://t.me/anytour/693',$footer647),$widget647),
+    'footer label'=>str_replace('class="ellipsis">t.me/anytour','class="ellipsis">Another channel',$widget647),
+    'footer sibling'=>str_replace($footer647,str_replace('</a></div>','</a><a href="https://example.org">Tour</a></div>',$footer647),$widget647),
+    'footer handler'=>str_replace('class="link_anchor flex_ellipsis"','class="link_anchor flex_ellipsis" onclick="other()"',$widget647),
+    'logo sibling'=>str_replace($logo647,$logo647.'<a href="https://example.org">Tour</a>',$widget647),
+    'duplicate logo'=>str_replace($logo647,$logo647.$logo647,$widget647),
+    'duplicate footer'=>str_replace($footer647,$footer647.$footer647,$widget647),
+    'logo inside caption'=>str_replace('Друзья',$logo647.'Друзья',str_replace($logo647,'',$widget647)),
+    'footer inside caption'=>str_replace('Друзья',$footer647.'Друзья',str_replace($footer647,'',$widget647)),
+    'foreign datetime class'=>str_replace('class="tgme_widget_message_author accent_color"','class="tgme_widget_message_author datetime"',$widget647),
+    'attachment'=>str_replace($logo647,$logo647.'<div class="tgme_widget_message_poll"></div>',$widget647),
+] as $name=>$changed) {
+    channelPostCheck('native Rixos embed rejects '.$name, AnyTour\ExistingPostBatch\transferPlainTextPreimage('647',$changed,$archive647), null);
+}
+channelPostCheck('Telegram embed presentation links are inadmissible in the archive',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('647',$widget647,$widget647),null);
+
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,$plainSource,array_diff_key($plainObserved,['plain_text_preimage_sha256'=>true])); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('writer refuses a text target absent two-view proof', $reason, 'transfer_target_public_changed');
+
 $rankedPublicPrewriteReasons = [
     'public_identity_changed'=>true,
     'transfer_source_public_changed'=>true,
     'transfer_target_public_changed'=>true,
     'transfer_target_keyboard_changed'=>true,
+    'transfer_target_keyboard_review_unconfirmed'=>true, 'transfer_target_latest_post'=>true,
     'public_post_missing'=>true,
     'transfer_read_unavailable'=>false,
 ];

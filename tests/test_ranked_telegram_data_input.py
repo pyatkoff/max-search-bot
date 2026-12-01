@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 import tempfile
 import unittest
 import zipfile
@@ -111,6 +112,73 @@ class PacketInspection(unittest.TestCase):
     def inspect(self):
         return M.inspect_input(self.index_sha, self.archive, self.root, self.index_path)
 
+    def test_observed_plain_text_preimage_binds_pair_without_weakening_source_or_photo_checks(self):
+        target = self.row["target_public"]
+        source, destination = "361", "647"
+        target.update(caption_sha256="2d431a35a8dcaaa267fce9237ebd71276b7a52d0349cc9902b2d45671752d1c8",
+                      published_unixtime=1716984319, url="https://t.me/anytour/" + destination)
+        self.row.update(hotel_id=1494, source_message_id=source, target_message_id=destination)
+        source_url = "https://t.me/any_toour/" + source
+        self.row["source_public"]["url"] = source_url
+        self.row["source_native"].update(hotel_id=1494, post_url=source_url)
+        self.plan_row.update(hotel_id=1494, source_message_id=source, target_message_id=destination,
+                             target_caption_sha256=target["caption_sha256"], target_published_unixtime=target["published_unixtime"])
+        marker = digest(f'telegram-plain-text-preimage-v1\n{destination}\n{target["published_unixtime"]}\n{target["caption_sha256"]}'.encode())
+        target.update(single_photo=False, photo_marker_sha256=None, target_keyboard_archive_verified=True,
+                      plain_text_preimage_sha256=marker, photo_count=0, other_media_count=0, caption_links=[],
+                      html_sha256="8" * 64, plain_text_views_sha256={"embed": "8" * 64, "archive": "9" * 64})
+        self.plan_row["target_photo_marker_sha256"] = marker
+        M.compare(self.plan_row, self.row, self.channel)
+        for change in ({"hotel_id": 50261}, {"source_message_id": "713"}, {"target_message_id": "693"}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "outside the reviewed scope"):
+                M.target_preimage_marker(dict(self.row, **change))
+        for change in ({"single_photo": True}, {"target_keyboard_archive_verified": False}, {"photo_count": 1},
+                       {"other_media_count": 1}, {"caption_links": ["link"]}, {"published_unixtime": 2},
+                       {"plain_text_views_sha256": {"embed": "8" * 64}}, {"html_sha256": "3" * 64},
+                       {"buttons": [{}]}, {"plain_text_preimage_sha256": "0" * 64}, {"photo_marker_sha256": "5" * 64}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                M.compare(self.plan_row, dict(self.row, target_public=dict(target, **change)), self.channel)
+        with self.assertRaises(ValueError):
+            M.compare(self.plan_row, dict(self.row, source_public=dict(self.row["source_public"], single_photo=False)), self.channel)
+
+    def test_exact_prior_keyboard_requires_corroboration_identity_and_digest(self):
+        prior = {"text": "Old call to action", "url": "https://t.me/Fixture"}
+        pin = {"hotel_id": 1, "source_message_id": "1", "target_message_id": "2", "inline_keyboard": [[prior]]}
+        (self.root / "config/anytour_ranked_prior_keyboards.json").write_bytes(wire({"schema": 1, "rows": [pin], "reviews": []}))
+        public = self.row["target_public"]
+        button = {"text": prior["text"], "url_sha256": digest(prior["url"].encode()), "hotel_url": None}
+        public.update(buttons=[button], target_keyboard_archive_verified=True)
+        with patch.object(M, 'ROOT', self.root):
+            with self.assertRaisesRegex(ValueError, "method and attribution"):
+                M.compare(self.plan_row, self.row, self.channel)
+            evidence = self.root / "config/anytour_ranked_keyboard_evidence"
+            evidence.mkdir()
+            hashes = []
+            for kind in ("method", "attribution"):
+                raw = wire({"fixture_receipt": kind})
+                h = digest(raw)
+                (evidence / (h + ".json")).write_bytes(raw)
+                hashes.append(h)
+            review = {k: self.plan_row[k] for k in ("hotel_id", "source_message_id", "target_message_id", "source_version_id",
+                      "source_content_hash", "target_caption_sha256", "target_photo_marker_sha256", "target_published_unixtime")}
+            review.update(next_caption_sha256=digest(self.plan_row["next_caption"].encode()), button_text=self.channel["button_text"],
+                          bot_url=self.channel["bot_url"], inline_keyboard=pin["inline_keyboard"], editor_bot_id="42",
+                          method_receipt_sha256=hashes[0], attribution_receipt_sha256=hashes[1])
+            self.row.update(prior_keyboard_review=review, observed_editor_bot_id="42")
+            policy = self.root / "config/anytour_ranked_prior_keyboards.json"
+            policy.write_bytes(wire({"schema": 1, "rows": [pin], "reviews": [review]}))
+            M.compare(self.plan_row, self.row, self.channel)
+            self.assertFalse(M.prior_keyboard_review_matches(dict(self.plan_row, next_caption="Changed"), self.row, self.channel))
+            self.assertFalse(M.prior_keyboard_review_matches(self.plan_row, dict(self.row, observed_editor_bot_id="41"), self.channel))
+            (evidence / (hashes[1] + ".json")).write_bytes(b"changed")
+            self.assertFalse(M.prior_keyboard_review_matches(self.plan_row, self.row, self.channel))
+            for update in ({"buttons": []}, {"buttons": [button, button]}, {"target_keyboard_archive_verified": False},
+                           {"buttons": [dict(button, text="Changed")]}, {"buttons": [dict(button, url_sha256="0" * 64)]},
+                           {"buttons": [dict(button, hotel_url="https://t.me/anyru_bot?start=p_test")]}):
+                self.assertFalse(M.target_keyboard_matches(self.plan_row, dict(public, **update)))
+            for update in ({"hotel_id": 2}, {"source_message_id": "3"}, {"target_message_id": "4"}):
+                self.assertFalse(M.target_keyboard_matches(dict(self.plan_row, **update), public))
+
     def test_inspection_has_no_approval(self):
         result = self.inspect()
         self.assertTrue(result['evidence_only'])
@@ -121,6 +189,7 @@ class PacketInspection(unittest.TestCase):
 
     def test_existing_approval_path_still_requires_allowlist(self):
         old_root, old_approvals = M.ROOT, M.APPROVALS
+        (self.root / "config/anytour_ranked_prior_keyboards.json").write_bytes(wire({"schema": 1, "rows": []}))
         M.ROOT = self.root
         M.APPROVALS = self.root / 'config/anytour_ranked_approved_indexes.json'
         self.addCleanup(lambda: setattr(M, 'ROOT', old_root))
