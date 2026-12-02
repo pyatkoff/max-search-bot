@@ -377,6 +377,10 @@ try{
         }
         $out['scanned_pairs']++;
         $tv=$row['tourvisor_hotel_id'];
+        if($tv===1582 && isset($state['tv1582_hold'])){
+            $out['held_pairs']++;$out['held_ids'][]=$tv;
+            $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'tv1582_partial_operation_superseded'];continue;
+        }
         if(isset($state['holds'][$tv])){
             $hold=$state['holds'][$tv];hook_need(is_array($hold)&&is_string($hold['operation']??null),'hook_hold_state_invalid');
             $reason=monitor_hook_hold_reason($tv,$hold,hook_journal($hold['operation']));

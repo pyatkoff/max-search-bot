@@ -27,7 +27,7 @@ function section(string $source,string $start,string $stop):string {
 function load_fixture_code(string $source):void {
     eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use DateTimeZone; use RuntimeException; use Throwable; '.$source);
 }
-load_fixture_code(section($recovery,'function monitor_tv1582_saved_minimum','function monitor_tv1582_feed_before'));
+load_fixture_code(section($recovery,'function monitor_tv1582_saved_snapshot','function monitor_tv1582_feed_before'));
 load_fixture_code(section($recovery,'function monitor_tv1582_finish_pending',''));
 load_fixture_code(section($driver,'function hook_finish_feed', '$inspect=getenv('));
 load_fixture_code(section($driver,'function hook_append(', 'function hook_get('));
@@ -50,8 +50,16 @@ function monitor_tv1582_child_evidence(string $raw):array {
     // The production 4-line private preimage never lives in this repository.
     // The fixture accepts exactly these two synthetic snapshots, never approximated native receipts.
     foreach([CHILD_BEFORE=>false,CHILD_DONE=>true] as $fixture=>$complete)
-        if(hash_equals(hash('sha256',$fixture),hash('sha256',$raw)))return ['operation'=>MONITOR_TV1582_OPERATION,'complete'=>$complete];
+        if(hash_equals(hash('sha256',$fixture),hash('sha256',$raw)))return ['operation'=>MONITOR_TV1582_OPERATION,'complete'=>$complete,'posts'=>['max:voyage-belek'=>[]]];
     throw new RuntimeException('tv1582_tg_outcome_unresolved_stop');
+}
+function monitor_tv1582_retained_child_hash(string $raw):string {
+    hook_need($raw===CHILD_BEFORE,'fixture_wrong_child');
+    return 'faf19be49c5659c9c4aaa53f17ab47956b3e2c8033f39f29bc35153d51c3a059';
+}
+function monitor_tv1582_verify_partial(array $child,ChannelPostRegistryService $registry):void {
+    global $f;$f['native_reads']=($f['native_reads']??0)+1;
+    hook_need($f['scenario']!=='changed_native_unavailable','tv1582_superseded_max_read_failed_stop');
 }
 function hook_journal(string $operation):array {
     global $f;hook_need($operation===MONITOR_TV1582_OPERATION,'fixture_op');
@@ -84,7 +92,7 @@ function hook_snapshots(array $rows,DateTimeImmutable $today):array {
         'roomType'=>'fixture room','mealId'=>7,'currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,
         'availabilityVerified'=>false,'fuelIncluded'=>null,'source'=>'scheduled_monitor','priceKind'=>'listing_observation',
         'ageSecondsAtExport'=>60,'expiresAt'=>gmdate('c',CLOCK+300)];
-    if($f['scenario']==='changed')$offer['recordId']=str_repeat('1',64);
+    if(in_array($f['scenario'],['changed','changed_native_unavailable'],true))$offer['recordId']=str_repeat('1',64);
     if($f['scenario']==='stale')$offer['ageSecondsAtExport']=36*3600;
     if($f['scenario']==='changed_after_tg'&&$f['exports']===2)$offer['price']=132271;
     return [1582=>['format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor','source'=>'scheduled_monitor',
@@ -181,7 +189,17 @@ try{
     foreach(NAMES as $name)foreach(['local','public'] as $surface)hook_need($f['reads'][$surface][$name]===2,'fixture_resumed_readback_missing');
     fclose($lock);
 
-    foreach(['changed'=>'tv1582_latest_minimum_changed_stop','stale'=>'monitor_price_expired','changed_after_tg'=>'tv1582_latest_minimum_changed_stop',
+    [$state,$lock,$history,$out]=initial('changed');
+    $originalPending=$state['pending'];
+    $admission=ordinary_admission($state,$lock,$history,$out);
+    $states=appended_states($lock);
+    hook_need($admission['due']===true && count($states)===3 && $states[1]['nightly_cycle']['state']==='interrupted_superseded'
+        && $state['tv1582_hold']['pending']===$originalPending && $state['pending']===null
+        && $state['nightly_cycle']['collector_run_id']===CURRENT_RUN && !isset($state['completed'][1582]),'fixture_superseded_hold');
+    hook_need($f['native_reads']===1 && $f['editor']===0 && $f['writer']===0 && $out['updated_pairs']===0,'fixture_superseded_effects');
+    fclose($lock);
+
+    foreach(['changed_native_unavailable'=>'tv1582_superseded_max_read_failed_stop','stale'=>'monitor_price_expired','changed_after_tg'=>'tv1582_latest_minimum_changed_stop',
         'uncertain'=>'tv1582_tg_outcome_unresolved_stop'] as $scenario=>$reason){
         [$state,$lock,$history,$out]=initial($scenario);
         stopped(function()use(&$state,$lock,$history,&$out){ordinary_admission($state,$lock,$history,$out);},$reason);
@@ -196,4 +214,4 @@ try{
 }finally{
     unlink($root.'/config.php');unlink($root.'/services/ChannelPostRuntime.php');rmdir($root.'/services');rmdir($root);
 }
-echo "TV1582 continuation: 6 scenarios passed (isolated children, provider, saved export, application and XML)\n";
+echo "TV1582 continuation: 7 scenarios passed (isolated children, provider, saved export, application and XML)\n";

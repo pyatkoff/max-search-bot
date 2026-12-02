@@ -82,5 +82,24 @@ $bad=$closed;$bad['nightly_cycle']['recovery']['feed_sha256']['hotel-posts-max.x
 tv1582_history_reject(fn()=>monitor_tv1582_advance_history($completed,$bad),'hook_tv1582_unrelated_state_changed');
 $bad=$closed;$bad['nightly_cycle']['collector_run_id']='1234';
 tv1582_history_check(!monitor_tv1582_cycle_valid($bad['nightly_cycle']));
+$proof=['replacement_record'=>str_repeat('a',64),
+    'child_sha256'=>'faf19be49c5659c9c4aaa53f17ab47956b3e2c8033f39f29bc35153d51c3a059',
+    'max_version'=>19357,'telegram_version'=>18662];
+$held=monitor_tv1582_hold_superseded($track,$proof,$at+60060);
+tv1582_history_check($held['pending']===null && $held['tv1582_hold']['pending']===$state['pending']);
+tv1582_history_check($held['completed']===$state['completed'] && $held['holds']===$state['holds']);
+tv1582_history_check(monitor_tv1582_advance_history($track,$held)['stage']==='closed');
+tv1582_history_check(monitor_hook_nightly_gate($held,$at+60100,gmdate('c',$at+60080),'50000000000')['due']);
+tv1582_history_check(!monitor_hook_nightly_gate($held,$at+60100,gmdate('c',$at+60080),MONITOR_TV1582_RUN)['due']);
+tv1582_history_reject(fn()=>monitor_tv1582_hold_superseded($started,$proof,$at+60060),'hook_tv1582_superseded_proof_invalid');
+foreach(['child_sha256'=>str_repeat('c',64),'telegram_version'=>18663,'replacement_record'=>substr(MONITOR_TV1582_OPERATION,-64)] as $key=>$unexpected){
+    tv1582_history_reject(fn()=>monitor_tv1582_hold_superseded($track,array_replace($proof,[$key=>$unexpected]),$at+60060),'hook_tv1582_superseded_proof_invalid');
+}
+$bad=$held;
+$bad['completed'][1582]=['operation'=>MONITOR_TV1582_OPERATION];
+tv1582_history_reject(fn()=>monitor_tv1582_advance_history($track,$bad),'hook_tv1582_unrelated_state_changed');
+$unanchored=fopen('php://temp','w+');fwrite($unanchored,tv1582_test_line($held));
+tv1582_history_reject(fn()=>monitor_hook_read_history($unanchored),'hook_nightly_history_invalid');
+fclose($unanchored);
 fclose($small);
 echo "TV1582 history: $checks checks passed\n";
