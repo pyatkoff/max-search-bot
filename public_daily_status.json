@@ -1,65 +1,69 @@
 {
     "ok": true,
-    "generated_at": "2026-12-01T21:34:33+00:00",
+    "generated_at": "2026-12-02T17:37:20+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 75,
-        "raw_sessions": 75,
+        "sessions": 66,
+        "raw_sessions": 66,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 74,
-            "unresolved": 1
+            "resolved": 64,
+            "unresolved": 2
         },
-        "started": 61,
-        "needs_collected": 6,
-        "tours_opened": 4,
-        "site_opened": 0,
-        "post_tour_manager_cta_shown": 0,
-        "manager_requested": 48,
-        "manager_replied": 44,
-        "customer_replied_after_manager": 26,
+        "started": 47,
+        "needs_collected": 11,
+        "tours_opened": 11,
+        "site_opened": 1,
+        "post_tour_manager_cta_shown": 1,
+        "manager_requested": 36,
+        "manager_replied": 25,
+        "customer_replied_after_manager": 15,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 43,
-            "still_unanswered": 1,
-            "measured_responses": 43,
-            "avg_seconds": 16636,
-            "max_seconds": 70415
+            "answered_after_90s": 24,
+            "still_unanswered": 6,
+            "measured_responses": 24,
+            "avg_seconds": 12006,
+            "max_seconds": 55785
         },
         "drop_points": {
-            "customer_replied_after_manager": 26,
-            "manager_replied": 18,
-            "started_only": 14,
-            "collecting_needs": 13,
-            "manager_requested": 4
+            "started_only": 19,
+            "customer_replied_after_manager": 15,
+            "manager_requested": 11,
+            "collecting_needs": 10,
+            "manager_replied": 10,
+            "tours_opened": 1
         },
         "flags": {
-            "excessive_turns": 1,
-            "manager_requested_no_reply": 1
+            "manager_requested_no_reply": 6,
+            "repeated_callback_input": 2,
+            "left_waiting_queue_without_manager_reply": 1,
+            "manager_taken_no_reply": 1,
+            "repeated_same_input": 1
         },
         "calendar_day": {
-            "conversations_started": 49,
-            "needs_collected_from_started": 2,
-            "tours_opened_from_started": 2,
+            "conversations_started": 51,
+            "needs_collected_from_started": 5,
+            "tours_opened_from_started": 5,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 0,
-            "manager_requested": 26,
-            "manager_replied": 30,
-            "customer_replied_after_manager": 18
+            "manager_requested": 23,
+            "manager_replied": 15,
+            "customer_replied_after_manager": 9
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-01T21:34:33Z",
+        "sampled_at": "2026-12-02T17:37:20Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 70,
+            "pending": 69,
             "ready": 3,
             "uploading": 0,
             "accepted": 0,
@@ -67,15 +71,15 @@
             "unknown": 0,
             "unmatched": 0,
             "failed": 0,
-            "expired": 32,
+            "expired": 34,
             "retired": 0
         },
-        "queue_total": 120
+        "queue_total": 121
     },
-    "local_date": "2026-12-01",
-    "local_day_started_at": "2026-12-01T00:00:00+02:00",
-    "local_day_ended_at": "2026-12-02T00:00:00+02:00",
-    "since_utc": "2026-11-30 22:00:00",
-    "until_utc": "2026-12-01 22:00:00",
+    "local_date": "2026-12-02",
+    "local_day_started_at": "2026-12-02T00:00:00+02:00",
+    "local_day_ended_at": "2026-12-03T00:00:00+02:00",
+    "since_utc": "2026-12-01 22:00:00",
+    "until_utc": "2026-12-02 22:00:00",
     "public_redacted": true
 }
