@@ -1,14 +1,21 @@
 <?php
 declare(strict_types=1);
 
-function monitor_tv1582_saved_minimum(): array {
+function monitor_tv1582_saved_snapshot(): array {
     $today = new DateTimeImmutable('today', new DateTimeZone('Europe/Moscow'));
-    $snapshot = hook_snapshots([['tourvisor_hotel_id'=>1582]], $today)[1582];
+    return hook_snapshots([['tourvisor_hotel_id'=>1582]], $today)[1582];
+}
+
+function monitor_tv1582_require_original_minimum(array $snapshot): array {
     $price = monitor_price_observation($snapshot, 1582, time());
     hook_need($price['record_id'] === '090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943'
         && (float)$price['price'] === 132270.0 && $price['offer']['departureDate'] === '2026-12-06'
         && (string)$price['offer']['searchId'] === '14304471041', 'tv1582_latest_minimum_changed_stop');
     return $snapshot;
+}
+
+function monitor_tv1582_saved_minimum(): array {
+    return monitor_tv1582_require_original_minimum(monitor_tv1582_saved_snapshot());
 }
 
 function monitor_tv1582_feed_before(string $name, string $xml): void {
@@ -226,16 +233,53 @@ function monitor_tv1582_child_evidence(string $raw): array {
     return $last;
 }
 
+function monitor_tv1582_retained_child_hash(string $raw): string {
+    return hash('sha256',$raw);
+}
+
+/** Independently confirm the scope of the old partial write before releasing the global pending slot. */
+function monitor_tv1582_verify_partial(array $child,ChannelPostRegistryService $registry): void {
+    $max=$registry->publication(380);$telegram=$registry->publication(378);
+    hook_need(is_array($max)&&is_array($telegram)
+        && ($max['project_key']??null)==='anytour' && ($telegram['project_key']??null)==='anytour'
+        && ($max['platform']??null)==='max' && ($telegram['platform']??null)==='telegram'
+        && ($max['state']??null)==='sent' && ($telegram['state']??null)==='sent',
+        'tv1582_superseded_registry_changed_stop');
+    $plan=$child['posts']['max:voyage-belek']['plan'];
+    $record=substr(MONITOR_TV1582_OPERATION,-64);
+    hook_need((int)$max['publication_id']===380 && (int)$max['version_id']===19357
+        && $max['external_message_id']===$plan['message_id'] && $max['snapshot']['text']===$plan['text']
+        && ($max['snapshot']['post_url']??null)===$plan['post_url']
+        && ($max['snapshot']['metadata']['monitor_price_record_id']??null)===$record
+        && (int)$telegram['publication_id']===378 && (int)$telegram['version_id']===18662
+        && $telegram['external_message_id']==='147'
+        && ($telegram['snapshot']['post_url']??null)==='https://t.me/any_toour/147'
+        && ($telegram['snapshot']['metadata']['monitor_price_record_id']??null)!==$record,
+        'tv1582_superseded_registry_changed_stop');
+
+    $response=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$plan['message_id'],[],null);
+    hook_need(empty($response['transport_error']) && (int)($response['http']??0)===200
+        && is_array($response['data']??null),'tv1582_superseded_max_read_failed_stop');
+    $snapshot=ChannelPostIncomingAdapter::maxSnapshot($response['data']);
+    $image=$snapshot['attachments'][0]??[];
+    hook_need(($snapshot['post_url']??null)===$plan['post_url'] && ($snapshot['text']??null)===$plan['text']
+        && count($snapshot['attachments']??[])===1
+        && ($image['provider']??'').':'.($image['photo_id']??'')===$plan['photo_signature']
+        && ChannelPostIncomingAdapter::containsOnlyButton($snapshot,ChannelPostButtonTransport::buttonUrl($max),$max['channel']['button_text']),
+        'tv1582_superseded_max_changed_stop');
+}
+
 /** Called only by the regular admitted collector after the existing pending gate has stopped it. */
 function monitor_tv1582_finish_pending(array &$state, $lock, array $history, string $installed, array &$out): bool {
     $stage = monitor_tv1582_history_stage($history);
     if ($stage === null) return false;
     $run = getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID');
     hook_need(is_string($run) && !isset($history['attempted_runs']['run:'.$run])
-        && !in_array($run, ['46557339098','46723587368'], true), 'tv1582_original_run_replay_stop');
+        && !in_array($run, ['46557339098','46723587368','46922152326'], true), 'tv1582_original_run_replay_stop');
     $op = 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943';
     $path = '/var/www/anytoour/data/channel-post-operations/'.$op.'/receipt.jsonl';
-    $child = monitor_tv1582_child_evidence(hook_read($path));
+    $childRaw = hook_read($path);
+    $child = monitor_tv1582_child_evidence($childRaw);
     if ($stage === 'post_started') {
         foreach (['hotel-posts-max.xml','hotel-posts-telegram.xml','hotel-posts-all.xml'] as $name) {
             monitor_tv1582_feed_before($name, hook_read(getcwd().'/feed/'.$name, 4000000));
@@ -243,7 +287,7 @@ function monitor_tv1582_finish_pending(array &$state, $lock, array $history, str
         }
         if (($child['complete'] ?? false) !== true) {
             monitor_tv1582_telegram_before();
-            $fresh = hook_measure($out, 'recovery_monitor_read', static fn() => monitor_tv1582_saved_minimum());
+            $fresh = hook_measure($out, 'recovery_monitor_read', static fn() => monitor_tv1582_saved_snapshot());
             $rows = json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64, true)), true, 64, JSON_THROW_ON_ERROR)['rows'];
             $matches = array_values(array_filter($rows, static fn(array $row): bool => $row['tourvisor_hotel_id'] === 1582));
             hook_need(count($matches) === 1, 'tv1582_roster_changed_stop');
@@ -251,6 +295,20 @@ function monitor_tv1582_finish_pending(array &$state, $lock, array $history, str
             try { require_once getcwd().'/config.php'; require_once getcwd().'/services/ChannelPostRuntime.php'; }
             finally { ob_end_clean(); }
             $registry = new ChannelPostRegistryService(ConversationDb::connection());
+            $latest=monitor_price_observation($fresh,1582,time());
+            if($latest['record_id']!==substr(MONITOR_TV1582_OPERATION,-64)){
+                hook_need(count($child['posts'])===1 && empty($child['complete']), 'tv1582_tg_outcome_unresolved_stop');
+                hook_measure($out,'recovery_partial_readback',static fn()=>monitor_tv1582_verify_partial($child,$registry));
+                hook_need(hook_read($path)===$childRaw && hook_runtime()===$installed,'tv1582_superseded_state_changed_stop');
+                $proof=['replacement_record'=>$latest['record_id'],'child_sha256'=>monitor_tv1582_retained_child_hash($childRaw),
+                    'max_version'=>19357,'telegram_version'=>18662];
+                $held=monitor_tv1582_hold_superseded($history['tv1582'],$proof,time());
+                hook_append($lock,$held);$state=$held;
+                $out['reconciled_prior_collector']=['collector_run_id'=>MONITOR_TV1582_RUN,'operation'=>$op,
+                    'state'=>'interrupted_superseded','held_hotel_id'=>1582,'updated_pairs'=>0];
+                return true;
+            }
+            monitor_tv1582_require_original_minimum($fresh);
             $raw = monitor_tv1582_original_manifest($matches[0], $child, $registry, time());
             hook_need(hook_runtime() === $installed, 'hook_runtime_changed');
             $constants = ['EXPECTED_INSTALLED_SHA'=>$installed, 'APPROVED_UPDATE_OPERATION'=>$op, 'APPROVED_UPDATE_TOURVISOR_ID'=>1582,
