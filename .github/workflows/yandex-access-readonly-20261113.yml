@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '641fcdd92e214f3b6aa3386a1ad2810591053e1c'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'a129ab6e09dc65b65be1788e0dc86ce5e8694df5'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -26,7 +26,7 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 2c505f68aa912f0484a67b71fdf0f1874ec49a34059e9733c8125e93f7ac6fb7
+          READER_SHA256: 54220667bedcf54dd15b51fadc09e514968714893fc657e912ace31bdb16f3ab
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF2MFdOM2lTSmo1OHNVbWZuYzBZZApFN25uV1k2ZUdPUUlkS0QrNzY0Y0F1M09WWnUyUG5mMXZ6ejlqMEpCclFQSVpVRWt1Tm1pVVRwZUtFcEtsU2M1Clc4NjFwNUVBTGpML2FVN0Y0TXhWOVNqUGpyMzVXQy8vQU9EbCttakwzYThuRXowVlpJakFYREtpcjVMSHM3dGQKQmRZWkpmK1dIMWpqVVlaN1dha3RiUUxPSVpkeFAzWFR0SG1VSTJsVWFtZ1NhN2MyazhqdjM1bDRGcjFpelIrUwpZN0tzckZCWThMMExoUFZnQVdmQmFhL252dUxMa0tESVlWUDhsa3ExTGdUNnk1OHErSjYxcHgvWFp1WS85ZlQxCk9ScnMvNXdZay94dFJhOWFUZzhtUEpJem41ZkY1R0Y2S1NZNDJYMWlqdytadUR3WWJzMnVMck53RGNBaURFcEgKWmVxRG9zcFd1aFVVVmFpdXROYzZnV0RxVWM1bTYwWDBoRFBnckR3UHVmWlJ6aDhUT2FHRWlkWlZnSm9ZVmxqRApWaG05NExlQ1I0VHBQRkp5cW93K3dRdmQxS3p2NWg4UFozZDhpMlJLd3FRd1k5NldUbURpRXJqbXA1K01CeEhRClR5VEVsK09IWWIwM0lDa3lOUkd0Z2NWT25Gd2ZkZHcyeXZ3MUFCdVVMUXRyQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: python3 audit/yandex-access-runner-20261113.py
       - name: Retain ciphertext only
