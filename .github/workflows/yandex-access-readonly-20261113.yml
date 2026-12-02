@@ -1,4 +1,4 @@
-name: Read active Direct links to four old Telegram posts
+name: Read Direct landing chains for the 117 Telegram destinations
 on:
   push:
     branches: [audit/yandex-access-20261113]
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'ee3b33cd4ca000214fd4b43ab371dd4d976fa4c7'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '3c12c69e211f5ea9f9e1624bf235f5e1f498162c'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -26,13 +26,13 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: bf8be5d8325eb575d1aa2580ea5d3347e04e89a032e5e102b90199843108644a
-          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF4U01JZDk4U3UyK0FYVkh1enQyVApCZ243WWdaSlRhSlBVelFVenlHenBXd3FBQlNBRDc4MWNvOVAwZnM3R2dzWS9PaXlIVTJSUHkxTHRMR05LZjNRCnZ2WE0va1JzQ0czK1lsMHpkRHZXOGtMWWptREliYW1FcnJZUExwRStzMVVadkdtVUc1dEFzZkZpdmNpSWpyNFIKbGd0WllySHMzSFhPY0dEaS9JSnViZ0RLdDRJb3ZvSFFMWEtsNnRtV0xRZ3BiclMzT3dVWXQva1B0YjBQNTkybQpKdEJMZ1dUc0t6aXQzOS8vZE1DdVV2VTlKVU53UDFjNGdETmtROXIvMFZiUE9wc3R5Y0JVT2dPdnFXVWttYXB5CjQzNkViOHhhUnBqOU1kWEIrOGptOWVnQXN4N2dEdTVJTEF4VndBNnZ2VFNUK25JTDA4SmcxZ3ZwcEQvbW80VTAKMWc4dzFndFE2RFk3dEFHcXQrOWM4dFBSYjJDNi9SWmgrQzIvckM1K3BWV2RwUHMrWlJ4VXQ0amJEMVpZUmREYwpMYTkrYlB2d1g3NC9tMFkrNGV0TzB4VEJUSjd0OFN2Wi9qR2R6YW1nelRueVMyU0d2Sng0dVFzbUQ0UVVhdmduCkN3b2Y2MEFwM254blFIeFUxTHNCem0wVHIvVVdGVXNKS3luUzRISllzdDNkQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+          READER_SHA256: 289456a3225f5cb0bbbc587f9dba302590fa801da964db00201f5296da7a4596
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF2MFdOM2lTSmo1OHNVbWZuYzBZZApFN25uV1k2ZUdPUUlkS0QrNzY0Y0F1M09WWnUyUG5mMXZ6ejlqMEpCclFQSVpVRWt1Tm1pVVRwZUtFcEtsU2M1Clc4NjFwNUVBTGpML2FVN0Y0TXhWOVNqUGpyMzVXQy8vQU9EbCttakwzYThuRXowVlpJakFYREtpcjVMSHM3dGQKQmRZWkpmK1dIMWpqVVlaN1dha3RiUUxPSVpkeFAzWFR0SG1VSTJsVWFtZ1NhN2MyazhqdjM1bDRGcjFpelIrUwpZN0tzckZCWThMMExoUFZnQVdmQmFhL252dUxMa0tESVlWUDhsa3ExTGdUNnk1OHErSjYxcHgvWFp1WS85ZlQxCk9ScnMvNXdZay94dFJhOWFUZzhtUEpJem41ZkY1R0Y2S1NZNDJYMWlqdytadUR3WWJzMnVMck53RGNBaURFcEgKWmVxRG9zcFd1aFVVVmFpdXROYzZnV0RxVWM1bTYwWDBoRFBnckR3UHVmWlJ6aDhUT2FHRWlkWlZnSm9ZVmxqRApWaG05NExlQ1I0VHBQRkp5cW93K3dRdmQxS3p2NWg4UFozZDhpMlJLd3FRd1k5NldUbURpRXJqbXA1K01CeEhRClR5VEVsK09IWWIwM0lDa3lOUkd0Z2NWT25Gd2ZkZHcyeXZ3MUFCdVVMUXRyQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: python3 audit/yandex-access-runner-20261113.py
       - name: Retain ciphertext only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: yandex-access-20261113
+          name: anytour-telegram-117-redirect-audit
           path: encrypted-yandex-access/*.enc.json
           retention-days: 3
           if-no-files-found: error

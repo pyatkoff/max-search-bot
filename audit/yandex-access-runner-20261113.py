@@ -1,6 +1,7 @@
 """Reuse established SSH credentials and continuity pin; publish ciphertext only."""
 import base64
 import hashlib
+import zlib
 import json
 import os
 import re
@@ -78,7 +79,7 @@ def execute(work):
     if path.stat().st_size > 4_000_000:
         raise SafeStop('REPORT_SIZE_BOUND')
     report = json.loads(path.read_bytes())
-    if report.get('probe_id') != 'anytour-legacy-tg-direct-20261129':
+    if report.get('probe_id') != 'anytour-telegram-117-redirect-audit-20261203':
         raise SafeStop('REPORT_SCOPE_MISMATCH')
     if any(report.get(k) is not False for k in ('server_writes', 'advertising_writes', 'database_opened', 'token_exported')):
         raise SafeStop('REPORT_SAFETY_FLAGS_INVALID')
@@ -97,17 +98,21 @@ def main():
         public = serialization.load_pem_public_key(base64.b64decode(os.environ['REPORT_PUBLIC_KEY_B64']))
         data = json.dumps(report, ensure_ascii=False, allow_nan=False).encode()
         key, nonce = AESGCM.generate_key(bit_length=256), os.urandom(12)
-        aad = ('anytour-legacy-tg-direct-20261129-' + os.environ['GITHUB_SHA']).encode()
+        aad = ('anytour-telegram-117-redirect-audit-20261203-' + os.environ['GITHUB_SHA']).encode()
         wrapped = public.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
-        enc = AESGCM(key).encrypt(nonce, data, aad)
+        enc = AESGCM(key).encrypt(nonce, zlib.compress(data), aad)
         b64 = lambda value: base64.b64encode(value).decode()
         envelope = {'schema': 1, 'workflow_sha': os.environ['GITHUB_SHA'], 'aad': b64(aad),
-                    'nonce': b64(nonce), 'wrapped_key': b64(wrapped), 'ciphertext': b64(enc)}
+                    'encoding': 'zlib+json', 'nonce': b64(nonce), 'wrapped_key': b64(wrapped), 'ciphertext': b64(enc)}
         output = Path('encrypted-yandex-access')
         output.mkdir(exist_ok=True)
         (output / 'yandex-access.enc.json').write_text(json.dumps(envelope))
         state = report.get('status')
         print('READ_RESULT=' + (state if state in ('COLLECTED', 'PARTIAL', 'READ_FAILED', 'TRANSPORT_OR_REPORT_FAILED') else 'UNKNOWN'))
+        armored = b64(json.dumps(envelope, separators=(',', ':')).encode())
+        print('ENVELOPE_SHA256=' + hashlib.sha256(armored.encode()).hexdigest())
+        for at in range(0, len(armored), 500):
+            print('ENCRYPTED_REPORT_CHUNK=' + armored[at:at + 500])
         print('ENCRYPTED_REPORT_READY')
 
 
