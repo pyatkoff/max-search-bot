@@ -596,7 +596,7 @@ function transferPublishedTimestamp(string $value, string $reason, ?bool $hasReq
 }
 
 function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false,
-    bool $embedded = false, bool $strictDate = false): array
+    bool $embedded = false, bool $strictDate = false, bool $requireLinkFreeCaption = false): array
 {
     requirePost(strlen($body) <= 1_000_000, 'transfer_public_body_unbounded');
     $url = 'https://t.me/' . $channel . '/' . $message;
@@ -617,6 +617,9 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
         . ' or ' . $cls('tgme_widget_message_roundvideo') . ' or ' . $cls('tgme_widget_message_grouped') . ']', $node);
     requirePost($text && $photos && $dates && $other && $text->length === 1 && $dates->length === 1,
         'public_caption_or_date_unavailable');
+    if ($requireLinkFreeCaption) {
+        requirePost($xp->query('.//a | .//*[@href]', $text->item(0))->length === 0, 'public_caption_link_unverified');
+    }
     $publishedAt = $dates->item(0)->getAttribute('datetime');
     $publishedUnixTime = transferPublishedTimestamp($publishedAt, 'public_caption_or_date_unavailable', $strictDate ? true : null);
     $html = '';
@@ -2914,6 +2917,9 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         $parent = $rankedUnreached ? rankedUnreachedEvidence() : null;
         if ($sourceBindings && count($argv) === 4) {
             $result = checkTelegramSourceBindings($root, $argv[2], $argv[3]);
+        } elseif ($command === '--check-telegram-main-hotel-revision') {
+            require_once __DIR__.'/check_telegram_main_hotel_revision_live.php';
+            $result = \AnyTour\TelegramHotelRevision\checkInstalledRevisions($root, array_slice($argv, 2));
         } elseif ($mainBindingPacket && in_array(count($argv), [4, 5], true)) {
             $bytes = stream_get_contents(STDIN, TELEGRAM_MAIN_BINDING_BYTES + 1);
             requirePost(is_string($bytes), 'hotel_source_binding_plan_invalid');
@@ -2973,6 +2979,9 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
             'reason'=>transferReason($error)];
         if ($sourceBindings) $result = ['ok'=>false, 'operation'=>'telegram_hotel_source_binding_v1',
             'state'=>'requires_readback'] + sourceBindingDiagnosticFailure($error);
+        if ($command === '--check-telegram-main-hotel-revision') $result = ['ok'=>false,
+            'mode'=>'read_only', 'state'=>'historical_review_unavailable', 'reason'=>transferReason($error),
+            'write_admission'=>false, 'production_writes'=>0, 'provider_writes'=>0];
         if ($mainBindingPacket) $result = ['ok'=>false, 'operation'=>TELEGRAM_MAIN_BINDING_OPERATION,
             'mode'=>'read_only', 'reason'=>transferReason($error), 'provider_write_attempts'=>0];
         if ($publisherPilot) $result = ['ok'=>false, 'operation'=>'hotel_publisher_keyboard_pilot',

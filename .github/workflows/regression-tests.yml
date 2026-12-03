@@ -24,12 +24,17 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: mbstring
+          extensions: mbstring, dom, pdo_sqlite
           coverage: none
       - name: Verify required regression inventory
         run: php tests/run_required_checks_inventory_regression.php
       - name: Verify complete isolated MySQL groups
         run: python3 tests/check_ci_mysql_groups.py
+      - name: Check Telegram read planning and hotel revision evidence
+        run: |
+          python3 -B tests/test_plan_telegram_main_native_reads.py
+          php tests/test_telegram_hotel_revision.php
+          php tests/test_telegram_main_hotel_revision_live.php
       - name: Verify MAX photo batch data and receipt bindings
         run: |
           python3 -B tests/test_verify_max_photo_packet.py
