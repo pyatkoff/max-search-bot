@@ -270,16 +270,18 @@ function monitor_tv1582_verify_partial(array $child,ChannelPostRegistryService $
 }
 
 /** Called only by the regular admitted collector after the existing pending gate has stopped it. */
-function monitor_tv1582_finish_pending(array &$state, $lock, array $history, string $installed, array &$out): bool {
+function monitor_tv1582_finish_pending(array &$state, $lock, array $history, string $installed, array &$out,
+    ?callable $checkWindow=null,?string $nativeRun=null): bool {
     $stage = monitor_tv1582_history_stage($history);
     if ($stage === null) return false;
-    $run = getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID');
+    $run = $nativeRun??getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID');
     hook_need(is_string($run) && !isset($history['attempted_runs']['run:'.$run])
         && !in_array($run, ['46557339098','46723587368','46922152326'], true), 'tv1582_original_run_replay_stop');
     $op = 'commercial-monitor-price-h1582-090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943';
     $path = '/var/www/anytoour/data/channel-post-operations/'.$op.'/receipt.jsonl';
     $childRaw = hook_read($path);
     $child = monitor_tv1582_child_evidence($childRaw);
+    $startedHere=false;
     if ($stage === 'post_started') {
         foreach (['hotel-posts-max.xml','hotel-posts-telegram.xml','hotel-posts-all.xml'] as $name) {
             monitor_tv1582_feed_before($name, hook_read(getcwd().'/feed/'.$name, 4000000));
@@ -317,10 +319,12 @@ function monitor_tv1582_finish_pending(array &$state, $lock, array $history, str
                 'MANIFEST_BASE64'=>base64_encode($raw), 'APPROVED_TV1582_MAX_RECOVERY'=>true,
                 'APPROVED_TV1582_FRESH_SNAPSHOT_B64'=>base64_encode(json_encode($fresh, JSON_THROW_ON_ERROR))];
             $failure = null;
+            if($checkWindow!==null)$checkWindow();
             try {
                 hook_measure($out, 'post_edit', static function () use ($constants, &$failure) {
                     return hook_child(base64_decode(HOOK_EDITOR_B64, true), $constants, $failure);
                 });
+                $startedHere=true;
             } catch (Throwable $error) {
                 if ($failure !== null) $out['tv1582_recovery_child_failure'] = $failure;
                 throw $error;
@@ -333,6 +337,7 @@ function monitor_tv1582_finish_pending(array &$state, $lock, array $history, str
         hook_need(($child['complete'] ?? false) === true, 'tv1582_tg_outcome_unresolved_stop');
     }
     if ($stage !== 'feed_completed') {
+        if($checkWindow!==null&&!$startedHere)$checkWindow();
         hook_need(hook_finish_feed($state, $lock, $installed, $out) === 'feed_completed', 'tv1582_feed_unresolved_stop');
         $history = monitor_tv1582_history_after($lock, $history);
     }

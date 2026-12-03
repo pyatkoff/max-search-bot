@@ -119,7 +119,7 @@ foreach(['empty_failure','dirty','ancestor','hash_failure','hash_missing','hash_
 // records. In particular, a post-lock source change must precede every append.
 $initial=source_between($driver,'    $installed=hook_measure(',"\n    \$private=");
 $history=source_between($driver,"    \$history=['state'=>null",'    if(!$inspect)hook_reconcile_channel_preflight');
-define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;try {'
+define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;$native=false;try {'
     .$initial.$history.'return ["state"=>$state,"history"=>$history,"out"=>$out];}finally{if(is_resource($lock))\\fclose($lock);}}');
 reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));
 $saved=$fixture['history'];$result=run_history_fixture();

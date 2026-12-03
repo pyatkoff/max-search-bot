@@ -432,9 +432,70 @@ function monitor_hook_preflight_utc_time($value):?int {
     if(!is_string($value)||preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00\z/D',$value)!==1)return null;
     try{$time=monitor_price_time($value);return gmdate('c',$time)===$value?$time:null;}catch(Throwable $e){return null;}
 }
+/** The existing native timer identifies one pass by its immutable UTC start. */
+function monitor_hook_native_cycle_id(string $startedAt):string {
+    return 'native-top500:'.hash('sha256',$startedAt);
+}
+function monitor_hook_cycle_id_valid($id,$startedAt):bool {
+    return is_string($id)&&(preg_match('/\A[1-9][0-9]{0,19}\z/D',$id)===1
+        ||(monitor_hook_preflight_utc_time($startedAt)!==null&&$id===monitor_hook_native_cycle_id($startedAt)));
+}
+/** Admit only the original terminal receipt from the existing server timer. */
+function monitor_hook_native_receipt(string $raw,string $expectedSha,int $now):array {
+    monitor_price_require(preg_match('/\A[a-f0-9]{64}\z/D',$expectedSha)===1
+        && strlen($raw)<=262144&&str_ends_with($raw,"\n")&&hash_equals($expectedSha,hash('sha256',$raw)),
+        'hook_native_receipt_changed');
+    try{$r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}catch(JsonException){throw new RuntimeException('hook_native_receipt_invalid');}
+    monitor_price_require(is_array($r)&&array_keys($r)===['started_at','finished_at','state','result','price_gaps','exit']
+        &&is_array($r['result']),'hook_native_receipt_invalid');
+    $start=monitor_hook_preflight_utc_time($r['started_at']);$finish=monitor_hook_preflight_utc_time($r['finished_at']);
+    monitor_price_require($start!==null&&$finish!==null&&$start<=$finish&&$finish<=$now,'hook_native_time_invalid');
+    monitor_price_require($now+300<$start+1800,'hook_native_deadline_elapsed');
+    $counts=$r['result'];
+    foreach(['processed','logical_processed','failed','partial','observations_written'] as $key){
+        monitor_price_require(is_int($counts[$key]??null)&&$counts[$key]>=0,'hook_native_receipt_invalid');
+    }
+    monitor_price_require($counts['processed']>=1&&$counts['processed']<=100&&$counts['logical_processed']>0
+        &&$counts['observations_written']>0&&$counts['failed']<=$counts['processed']&&$counts['partial']<=$counts['processed']
+        &&(($r['state']==='collected'&&$r['exit']===0&&$counts['failed']===0)
+            ||($r['state']==='partial'&&$r['exit']===2&&$counts['failed']>0)),
+        'hook_native_not_collected');
+    return ['collection_started_at'=>$r['started_at'],'collector_run_id'=>monitor_hook_native_cycle_id($r['started_at']),
+        'finished_at'=>$r['finished_at'],'receipt_sha256'=>$expectedSha,'deadline'=>$start+1800];
+}
+/** Read the latest explicit lease for this receipt, workflow and installed publisher. */
+function monitor_hook_native_permit(array $handoff,array $content,array $feed,array $main,array $binding,int $now):int {
+    monitor_price_require(($handoff['user']['login']??null)==='pyatkoff'
+        &&($handoff['updated_at']??null)===$binding['handoff_updated_at']
+        &&($main['object']['sha']??null)===$binding['workflow_sha'],'hook_native_permit_changed_stop');
+    $prefix='PRICE_NATIVE_WINDOW ';
+    $line=null;
+    foreach(explode("\n",(string)($handoff['body']??'')) as $candidate){
+        if(str_starts_with($candidate,$prefix))$line=substr($candidate,strlen($prefix));
+    }
+    try {
+        $permit=json_decode($line??'',true,8,JSON_THROW_ON_ERROR);
+        $feedState=json_decode((string)($feed['body']??''),true,8,JSON_THROW_ON_ERROR);
+    }catch(JsonException){throw new RuntimeException('hook_native_permit_invalid_stop');}
+    monitor_price_require(is_array($permit)&&is_array($feedState),'hook_native_permit_invalid_stop');
+    monitor_price_require(($feedState['state']??null)==='FEED55_PERMIT_NONE'
+        &&is_string($content['updated_at']??null)
+        &&$content['updated_at']===($permit['content_issue_updated_at']??null)
+        &&($permit['purpose']??null)==='native-top500-price'
+        &&($permit['receipt_sha256']??null)===$binding['receipt_sha256']
+        &&($permit['workflow_sha']??null)===$binding['workflow_sha']
+        &&($permit['bundle_sha256']??null)===$binding['bundle_sha256']
+        &&($permit['app_sha']??null)===$binding['app_sha'],'hook_native_permit_changed_stop');
+    $expires=$permit['expires_at']??null;
+    $expiry=is_string($expires)&&str_ends_with($expires,'Z')
+        ? monitor_hook_preflight_utc_time(substr($expires,0,-1).'+00:00') : null;
+    monitor_price_require($expiry!==null&&$expiry<=$now+600,'hook_native_permit_invalid_stop');
+    monitor_price_require($now<$expiry,'hook_native_permit_expired_stop');
+    return $expiry;
+}
 function monitor_hook_preflight_cycle_identity_valid(array $identity):bool {
     if(array_keys($identity)!==['night_date','collector_run_id','collection_started_at','started_at']
-        ||!is_string($identity['collector_run_id'])||preg_match('/\A[1-9][0-9]{0,19}\z/D',$identity['collector_run_id'])!==1)return false;
+        ||!monitor_hook_cycle_id_valid($identity['collector_run_id'],$identity['collection_started_at']))return false;
     $collection=monitor_hook_preflight_utc_time($identity['collection_started_at']);$started=monitor_hook_preflight_utc_time($identity['started_at']);
     return $collection!==null&&$started!==null&&$collection<=$started+60&&$started-$collection<=3600
         &&$identity['night_date']===(new DateTimeImmutable('@'.$collection))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y-m-d');
@@ -861,8 +922,7 @@ function monitor_hook_attempted_collector_runs(array $journalLines,?array $tv158
         try{$entry=json_decode($line,true,64,JSON_THROW_ON_ERROR);}catch(Throwable $e){throw new RuntimeException('hook_nightly_history_invalid');}
         monitor_price_require(is_array($entry),'hook_nightly_history_invalid');
         $cycle=$entry['nightly_cycle']??null;if($cycle===null)continue;
-        monitor_price_require(is_array($cycle)&&is_string($cycle['collector_run_id']??null)
-            &&preg_match('/\A[1-9][0-9]{0,19}\z/D',$cycle['collector_run_id'])===1
+        monitor_price_require(is_array($cycle)&&monitor_hook_cycle_id_valid($cycle['collector_run_id']??null,$cycle['collection_started_at']??null)
             &&(in_array($cycle['state']??null,['started','completed','budget_exhausted'],true)
                 ||monitor_hook_reconciled_cycle_valid($cycle)||monitor_hook_expired_reconciled_cycle_valid($cycle)
                 ||monitor_hook_preflight_cycle_valid($cycle)||monitor_hook_price27316_cycle_valid($cycle)||monitor_hook_price81173_cycle_valid($cycle)
@@ -922,8 +982,15 @@ function monitor_hook_result_summary(array $out):array {
         'all_pairs_applied_or_unchanged'=>$inspect||$skipped?null:$allApplied,'no_fresh_observation_pairs'=>$noFresh];
 }
 /** Legacy name/state retained; maintenance follows each original successful collector at any hour. */
-function monitor_hook_nightly_gate(array $state,int $now,?string $collectionStartedAt,?string $collectorRunId,array $attemptedRuns=[]):array {
-    monitor_price_require(is_string($collectorRunId)&&preg_match('/\A[1-9][0-9]{0,19}\z/D',$collectorRunId)===1,'hook_nightly_collector_run_invalid');
+function monitor_hook_nightly_gate(array $state,int $now,?string $collectionStartedAt,?string $collectorRunId,array $attemptedRuns=[],?array $nativeReceipt=null):array {
+    if($nativeReceipt===null){
+        monitor_price_require(is_string($collectorRunId)&&preg_match('/\A[1-9][0-9]{0,19}\z/D',$collectorRunId)===1,'hook_nightly_collector_run_invalid');
+    }else{
+        monitor_price_require($collectionStartedAt===$nativeReceipt['collection_started_at']&&$collectorRunId===$nativeReceipt['collector_run_id']
+            &&monitor_hook_cycle_id_valid($collectorRunId,$collectionStartedAt)&&str_starts_with($collectorRunId,'native-top500:'),
+            'hook_native_receipt_invalid');
+        monitor_price_require($now+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
+    }
     $collectionAt=monitor_price_time($collectionStartedAt);
     monitor_price_require($collectionAt<=$now+60&&$now-$collectionAt<=3600,'hook_nightly_collection_time_invalid');
     $local=(new DateTimeImmutable('@'.$collectionAt))->setTimezone(new DateTimeZone('Europe/Moscow'));
@@ -938,7 +1005,7 @@ function monitor_hook_nightly_gate(array $state,int $now,?string $collectionStar
                 ||monitor_hook_saved_read_failure_cycle_valid($prior)||monitor_tv1582_cycle_valid($prior)
                 ||(($prior['state']??null)==='interrupted_superseded' && ($prior['collector_run_id']??null)===MONITOR_TV1582_RUN
                     && isset($state['tv1582_hold']) && $state['tv1582_hold']===($prior['tv1582_hold']??null)))
-            &&is_string($prior['collector_run_id']??null)&&preg_match('/\A[1-9][0-9]{0,19}\z/D',$prior['collector_run_id'])===1
+            &&monitor_hook_cycle_id_valid($prior['collector_run_id']??null,$prior['collection_started_at']??null)
             &&is_string($prior['collection_started_at']??null),'hook_nightly_cycle_invalid');
         monitor_price_require($prior['night_date']<=$night,'hook_nightly_clock_moved_back');
         if($prior['state']==='started')return ['due'=>false,'blocked'=>true,
@@ -952,7 +1019,7 @@ function monitor_hook_nightly_gate(array $state,int $now,?string $collectionStar
         'night_date'=>$night,'state'=>'started','collector_run_id'=>$collectorRunId,
         'collection_started_at'=>gmdate('c',$collectionAt),'started_at'=>gmdate('c',$now),
         'budget_seconds'=>1800,'finish_reserve_seconds'=>300,
-    ]];
+    ]+($nativeReceipt===null?[]:['native_receipt_sha256'=>$nativeReceipt['receipt_sha256']])];
 }
 /** Stop admitting new pairs early enough to finish the current original pair. No writer is killed. */
 function monitor_hook_pass_policy(bool $nightly,int $rosterCount,int $startedAt):array {

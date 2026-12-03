@@ -244,6 +244,8 @@ function hook_snapshots(array $roster,DateTimeImmutable $today,?callable $read=n
 }
 function hook_output_and_exit(array $out,$lock=null):void {
     $out=array_replace($out,monitor_hook_result_summary($out));
+    if (isset($out['promoted_posts']) && $out['promoted_posts']['status'] !== 'checked_eligible'
+        && $out['result_status'] === 'completed') $out['result_status'] = 'partial';
     if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
     echo 'MONITOR_POST_FEED_RESULT='.json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
     exit($out['ok']?0:2);
@@ -276,15 +278,99 @@ function hook_finish_feed(array &$state,$lock,string $installed,array &$out):str
     return 'feed_completed';
 }
 
+/** Claim the collector's existing advisory lock and read its private original receipt. */
+function hook_native_receipt(string $expectedSha,int $now):array {
+    $dir='/var/www/anytoour/data/hotel-price-monitor';
+    $path=$dir.'/last-collection.json';
+    hook_need(realpath($dir)===$dir&&(fileperms($dir)&077)===0,'hook_native_receipt_path_invalid');
+    require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
+    $pdo=v2_data_db();
+    hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
+    // Keep this PDO session alive through the publisher. Process exit releases the lock.
+    $raw=hook_read($path,262144);
+    return monitor_hook_native_receipt($raw,$expectedSha,$now);
+}
+
+/** Read authority over the existing SSH session. GitHub credentials stay on its runner. */
+function hook_native_authority(string $resource):array {
+    hook_need(in_array($resource,['main','content','feed','handoff'],true),'hook_native_permit_read_stop');
+    $request="PRICE_AUTHORITY_REQUEST {$resource}\n";
+    hook_need(fwrite(STDOUT,$request)===strlen($request)&&fflush(STDOUT),'hook_native_permit_read_stop');
+    $raw=fgets(STDIN,262145);
+    hook_need(is_string($raw)&&str_ends_with($raw,"\n"),'hook_native_permit_read_stop');
+    try{$value=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
+    catch(JsonException){throw new RuntimeException('hook_native_permit_read_stop');}
+    hook_need(is_array($value),'hook_native_permit_read_stop');
+    return $value;
+}
+function hook_native_require_window(array $binding,callable $read):int {
+    // Read the lease last so a handoff changed during the other reads also stops the writer.
+    $main=$read('main');$content=$read('content');$feed=$read('feed');$handoff=$read('handoff');
+    return monitor_hook_native_permit($handoff,$content,$feed,$main,$binding,time());
+}
+
+/** Use the installed large-channel writer under the same live receipt and journal lock. */
+function hook_native_promoted($lock, string $root, string $installed, Closure $checkWindow, array &$out): void {
+    $out['promoted_posts'] = ['status'=>'held_before_write'];
+    $checkWindow();
+    $pins = [
+        'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
+        'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
+        'tools/prepare_promoted_hotel_prices.py'=>'3a378680889ed1e64bff76272c797b23bdc39cc7',
+        'config/promoted_hotel_price_targets.json'=>'472c62f554297a7374d984a11ba3c98d87eef4e8',
+    ];
+    hook_need(hook_runtime() === $installed, 'hook_runtime_changed');
+    foreach ($pins as $file => $expected) {
+        $path = $root.'/'.$file;
+        hook_need(realpath($path) === $path && is_file($path)
+            && hook_git(['rev-parse', $installed.':'.$file], 'hook_promoted_app_not_installed') === $expected,
+            'hook_promoted_app_not_installed');
+    }
+    $actual = hook_git(array_merge(['hash-object','--'], array_keys($pins)), 'hook_promoted_app_changed');
+    hook_need(explode("\n", $actual) === array_values($pins), 'hook_promoted_app_changed');
+    require_once $root.'/services/PromotedHotelPriceMaintenance.php';
+    $requireWindow = static function () use ($checkWindow, $installed): void {
+        hook_need(hook_git(['rev-parse','HEAD'], 'hook_runtime_git_failed') === $installed, 'hook_runtime_changed');
+        $checkWindow();
+    };
+    $out['promoted_posts']['status'] = 'requires_original_receipt';
+    $result = anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow);
+    $counts = array_count_values(array_column($result['rows'], 'result'));
+    $hasDeferred = $result['source_held'] !== []
+        || array_diff(array_keys($counts), ['updated','already_current']) !== [];
+    $out['promoted_posts'] = ['status'=>$hasDeferred ? 'partial' : 'checked_eligible',
+        'source_held_hotels'=>count($result['source_held']), 'reported_posts'=>count($result['rows']),
+        'outcomes'=>$counts] + $result;
+    if (isset($counts['unknown_after_write']) || isset($counts['provider_verified_public_pending'])
+        || array_column($result['rows'], 'pending_result') !== []) {
+        $out['promoted_posts']['status'] = 'requires_original_receipt';
+        throw new RuntimeException('hook_promoted_original_readback_required');
+    }
+    if ($result['window_stop'] !== null) {
+        $out['promoted_posts']['status'] = 'window_closed';
+        throw new RuntimeException('hook_promoted_window_closed');
+    }
+}
+
 $inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')==='1'||($argv[1]??'')==='--inspect';
-$startedAt=time();$nightly=($argv[1]??'')==='--nightly';
+$startedAt=time();$native=($argv[1]??'')==='--native-receipt';$nightly=($argv[1]??'')==='--nightly'||$native;
+$nativeReceipt=null;$collectionStartedAt=getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null;
+$collectorRunId=getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null;
 $out=['ok'=>false,'mode'=>$inspect?'read_only_hook_inspection':'existing_monitor_post_feed_hook','new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0];
 try{
-    hook_need(count($argv)===1||(($inspect||$nightly)&&count($argv)===2),'hook_argument_invalid');
+    hook_need($native?count($argv)===5:(count($argv)===1||(($inspect||$nightly)&&count($argv)===2)),'hook_argument_invalid');
     hook_need(!($inspect&&$nightly),'hook_argument_invalid');
+    if($native){
+        hook_need($collectionStartedAt===null&&$collectorRunId===null,'hook_native_conflicting_identity');
+        hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1
+            &&preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1,'hook_native_permit_input_invalid');
+        $nativeReceipt=hook_native_receipt($argv[2],$startedAt);
+        $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
+        $out['native_receipt']=$nativeReceipt;
+    }
     if($nightly){
-        $nightGate=monitor_hook_nightly_gate([],$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null);
-        $out['run_policy']='collector_saved_monitor';$out['night_date']=$nightGate['night_date'];$out['budget_seconds']=1800;
+        $nightGate=monitor_hook_nightly_gate([],$startedAt,$collectionStartedAt,$collectorRunId,[],$nativeReceipt);
+        $out['run_policy']=$native?'native_timer_saved_monitor':'collector_saved_monitor';$out['night_date']=$nightGate['night_date'];$out['budget_seconds']=1800;
         if(!$nightGate['due']){
             $out['ok']=true;$out['skipped']=$nightGate['reason'];$out['nightly_cycle_completed']=false;$out['duration_seconds']=time()-$startedAt;
             hook_output_and_exit($out);
@@ -311,6 +397,17 @@ try{
     hook_need($inspect||$history['trailing_blank_lines']===0,'hook_journal_trailing_blank_stop');
     $out['journal_read']=$history['pin'];
     $state=$history['state']??['schema'=>1,'pending'=>null,'completed'=>[]];
+    if($native){
+        hook_need(is_resource($lock)&&time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
+        $binding=['receipt_sha256'=>$nativeReceipt['receipt_sha256'],'workflow_sha'=>$argv[3],
+            'bundle_sha256'=>hash_file('sha256',__FILE__),'app_sha'=>$installed,'handoff_updated_at'=>$argv[4]];
+        $checkWindow=static function()use($binding,$nativeReceipt):int{
+            $expiry=hook_native_require_window($binding,'hook_native_authority');
+            hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
+            return $expiry;
+        };
+        $permitExpiry=hook_measure($out,'writer_permit', $checkWindow);
+    }
     if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
         || ($state['nightly_cycle']['state']??null)!=='started','tv1582_regular_collector_required');
     if($history['state']===null&&!$inspect)hook_append($lock,$state);
@@ -345,10 +442,10 @@ try{
                 'state'=>'interrupted_reconciled','post_writes'=>0,'feed_writes'=>0];
         }
         $attemptedRuns=$history['attempted_runs'];
-        $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+        $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
         if($nightGate['blocked'] && ($state['nightly_cycle']['collector_run_id']??null)===MONITOR_TV1582_RUN
-            && monitor_tv1582_finish_pending($state,$lock,$history,$installed,$out)){
-            $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+            && monitor_tv1582_finish_pending($state,$lock,$history,$installed,$out,$checkWindow??null,$nativeReceipt['collector_run_id']??null)){
+            $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
         }
         if(!$nightGate['due']){
             $out['ok']=!$nightGate['blocked'];$out['skipped']=$nightGate['reason'];$out['nightly_cycle_completed']=false;
@@ -358,7 +455,12 @@ try{
         }
         $state['nightly_cycle']=$nightGate['cycle'];hook_append($lock,$state);
     }
-    if($state['pending']!==null){hook_need(!$inspect,'hook_pending_operation_inspect_journal');$reconciled=hook_finish_feed($state,$lock,$installed,$out);$out[$reconciled==='held_before_write'?'reconciled_prior_hold':'reconciled_prior_feed']=true;}
+    if($state['pending']!==null){
+        hook_need(!$inspect,'hook_pending_operation_inspect_journal');
+        if($native)hook_measure($out,'writer_permit',$checkWindow);
+        $reconciled=hook_finish_feed($state,$lock,$installed,$out);
+        $out[$reconciled==='held_before_write'?'reconciled_prior_hold':'reconciled_prior_feed']=true;
+    }
     hook_need(!isset($state['holds'])||is_array($state['holds']),'hook_hold_state_invalid');
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $registry=new ChannelPostRegistryService(ConversationDb::connection());$roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
@@ -366,6 +468,10 @@ try{
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
     $roster=hook_measure($out,'publication_order_read',fn()=>hook_publication_order($roster,hook_read(getcwd().'/feed/hotel-posts-all.xml',4000000),$today,time()));$policy=monitor_hook_pass_policy($nightly,count($roster),$nightly?$startedAt:time());
+    if($native){
+        $policy['admit_until']=min($policy['admit_until'],$nativeReceipt['deadline']-$policy['finish_reserve_seconds'],$permitExpiry);
+        $policy['budget_seconds']=$nativeReceipt['deadline']-$startedAt;
+    }
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
     $snapshotsFetchedAt=time();$snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));$out['snapshot_reads']=1;
@@ -426,6 +532,14 @@ try{
             $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'hook_candidate_invalid'];continue;
         }
         $out['eligible_pairs']++;$out['eligible_ids'][]=$tv;if($inspect)continue;
+        if($native){
+            try{
+                hook_measure($out,'writer_permit',$checkWindow);
+                hook_need(monitor_hook_can_start_pair($policy,time(),$out['updated_pairs']),'hook_native_deadline_elapsed');
+            }catch(RuntimeException $e){
+                $out['admission_stop_reason']=$e->getMessage();$out['bounded_pass_stopped']=true;break;
+            }
+        }
         $state['pending']=['tourvisor_hotel_id'=>$tv,'operation'=>$op,'phase'=>'post_started','at'=>gmdate('c'),
             'collector_cycle'=>$nightly?monitor_hook_preflight_cycle_identity($state['nightly_cycle']):null];hook_append($lock,$state);
         $failure=null;
@@ -457,6 +571,18 @@ try{
         foreach(['updated_pairs','unchanged_pairs','eligible_pairs','held_pairs','scanned_pairs'] as $key)$state['nightly_cycle'][$key]=$out[$key];
         $state['nightly_cycle']['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];hook_append($lock,$state);
         $out['nightly_cycle_completed']=$state['nightly_cycle']['state']==='completed';$out['nightly_cycle']=$state['nightly_cycle'];
+    }
+    if ($native) {
+        // The original primary cycle is already terminal and cannot be replayed if the tail stops.
+        $out['primary_cycle_completed'] = $out['nightly_cycle_completed'];
+        $out['installed_sha'] = $installed;
+        $out['promoted_posts'] = ['status'=>'deferred_at_primary_cutoff'];
+        if ($out['primary_cycle_completed']) {
+            hook_need($state['pending'] === null, 'hook_pending_operation_requires_reconciliation');
+            hook_measure($out, 'promoted_posts', static function () use ($lock, $root, $installed, $checkWindow, &$out) {
+                hook_native_promoted($lock, $root, $installed, $checkWindow, $out);
+            });
+        }
     }
     $out['ok']=true;$out['installed_sha']=$installed;$out['roster_pairs']=count($roster);$out['completed_at']=gmdate('c');
     $out['existing_monitor_home_matches']=realpath((string)getenv('HOME').'/www/anytoour.ru/data')==='/var/www/anytoour/data/www/anytoour.ru/data';
