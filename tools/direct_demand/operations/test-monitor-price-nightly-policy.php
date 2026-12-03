@@ -240,6 +240,35 @@ $busyNative=$nativeRow;$busyNative['state']='busy';
 rejects(fn()=>$parseNative($busyNative,$nativeNow),'hook_native_not_collected');
 $partialNative=$nativeRow;$partialNative['state']='partial';$partialNative['exit']=2;$partialNative['result']['failed']=3;
 check($parseNative($partialNative,$nativeNow)['collector_run_id']===$nativeRun,'same original retains its identity when its receipt digest differs');
+$slowNative=$nativeRow;$slowNative['finished_at']='2026-12-03T15:10:04+00:00';
+rejects(fn()=>$parseNative($slowNative,instant('2026-12-03T15:10:04Z')),'hook_native_deadline_elapsed');
+$binding=['receipt_sha256'=>$proof['receipt_sha256'],'workflow_sha'=>str_repeat('a',40),
+    'bundle_sha256'=>str_repeat('b',64),'app_sha'=>str_repeat('c',40),'handoff_updated_at'=>'2026-12-03T15:07:01Z'];
+$content=['updated_at'=>'2026-12-03T15:07:00Z'];$feed=['body'=>'{"state":"FEED55_PERMIT_NONE"}'];
+$main=['object'=>['sha'=>$binding['workflow_sha']]];
+$permit=array_intersect_key($binding,array_flip(['receipt_sha256','workflow_sha','bundle_sha256','app_sha']))
+    +['purpose'=>'native-top500-price','content_issue_updated_at'=>$content['updated_at'],'expires_at'=>'2026-12-03T15:10:00Z'];
+$makeHandoff=static fn(array $p):array=>['user'=>['login'=>'pyatkoff'],'updated_at'=>$binding['handoff_updated_at'],
+    'body'=>"Current handoff\nPRICE_NATIVE_WINDOW ".json_encode($p,JSON_THROW_ON_ERROR)."\n"];
+$handoff=$makeHandoff($permit);$writes=0;
+$dispatch=static function(array $h,array $c,array $f,array $m,int $now)use($binding,&$writes):int{
+    $expiry=monitor_hook_native_permit($h,$c,$f,$m,$binding,$now);
+    ++$writes;
+    return $expiry;
+};
+rejects(fn()=>$dispatch(array_replace($handoff,['updated_at'=>'2026-12-03T15:07:02Z']),$content,$feed,$main,$nativeNow),
+    'hook_native_permit_changed_stop');
+rejects(fn()=>$dispatch($handoff,['updated_at'=>'2026-12-03T15:07:03Z'],$feed,$main,$nativeNow),'hook_native_permit_changed_stop');
+rejects(fn()=>$dispatch($handoff,$content,['body'=>'{"state":"HELD"}'],$main,$nativeNow),'hook_native_permit_changed_stop');
+rejects(fn()=>$dispatch($handoff,$content,$feed,['object'=>['sha'=>str_repeat('0',40)]],$nativeNow),'hook_native_permit_changed_stop');
+foreach(['purpose','receipt_sha256','workflow_sha','bundle_sha256','app_sha'] as $field){
+    rejects(fn()=>$dispatch($makeHandoff(array_replace($permit,[$field=>'different'])),$content,$feed,$main,$nativeNow),
+        'hook_native_permit_changed_stop');
+}
+rejects(fn()=>$dispatch($handoff,$content,$feed,$main,instant('2026-12-03T15:10:00Z')),'hook_native_permit_expired_stop');
+check($writes===0,'changed, revoked, misbound and expired leases call no editor');
+check($dispatch($handoff,$content,$feed,$main,$nativeNow)===instant('2026-12-03T15:10:00Z')&&$writes===1,
+    'valid operation and versions reach the editor once in the fixture');
 echo json_encode(['ok'=>true,'nightly_policy_cases'=>$checks,'supplier_calls'=>0,'post_writes'=>0,'journal_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
 
 
