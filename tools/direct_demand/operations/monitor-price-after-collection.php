@@ -289,40 +289,17 @@ function hook_native_receipt(string $expectedSha,int $now):array {
     return monitor_hook_native_receipt($raw,$expectedSha,$now);
 }
 
-/** Revalidate the fixed coordination records. ETags avoid downloading unchanged journals. */
-function hook_native_authority(string $token):Closure {
-    $cache=[];
-    return static function(string $resource)use($token,&$cache):array{
-        $paths=[
-            'handoff'=>'max-search-bot/issues/comments/7336465222',
-            'content'=>'max-search-bot/issues/1566',
-            'feed'=>'max-search-bot/issues/comments/7029866773',
-            'main'=>'poisk-turov-test/git/ref/heads/main',
-        ];
-        hook_need(isset($paths[$resource]),'hook_native_permit_read_stop');
-        $headers=['Authorization: Bearer '.$token,'Accept: application/vnd.github+json','Cache-Control: no-cache'];
-        if(isset($cache[$resource]['etag']))$headers[]='If-None-Match: '.$cache[$resource]['etag'];
-        $raw='';$etag=null;$c=curl_init('https://api.github.com/repos/pyatkoff/'.$paths[$resource]);
-        curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>6,
-            CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_USERAGENT=>'AnyTour-PRICE',
-            CURLOPT_HTTPHEADER=>$headers,
-            CURLOPT_HEADERFUNCTION=>static function($c,string $line)use(&$etag):int{
-                if(preg_match('/\Aetag:\s*((?:W\/)?"[a-f0-9]+")\s*\z/Di',$line,$m)===1)$etag=$m[1];
-                return strlen($line);
-            },
-            CURLOPT_WRITEFUNCTION=>static function($c,string $part)use(&$raw):int{
-                if(strlen($raw)+strlen($part)>262144)return 0;
-                $raw.=$part;return strlen($part);
-            }]);
-        $ok=curl_exec($c);$status=curl_getinfo($c,CURLINFO_RESPONSE_CODE);curl_close($c);
-        hook_need($ok===true,'hook_native_permit_read_stop');
-        if($status===304&&isset($cache[$resource]))return $cache[$resource]['value'];
-        hook_need($status===200,'hook_native_permit_read_stop');
-        try{$value=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
-        catch(JsonException){throw new RuntimeException('hook_native_permit_read_stop');}
-        hook_need(is_array($value),'hook_native_permit_read_stop');
-        $cache[$resource]=['etag'=>$etag,'value'=>$value];return $value;
-    };
+/** Read authority over the existing SSH session. GitHub credentials stay on its runner. */
+function hook_native_authority(string $resource):array {
+    hook_need(in_array($resource,['main','content','feed','handoff'],true),'hook_native_permit_read_stop');
+    $request="PRICE_AUTHORITY_REQUEST {$resource}\n";
+    hook_need(fwrite(STDOUT,$request)===strlen($request)&&fflush(STDOUT),'hook_native_permit_read_stop');
+    $raw=fgets(STDIN,262145);
+    hook_need(is_string($raw)&&str_ends_with($raw,"\n"),'hook_native_permit_read_stop');
+    try{$value=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
+    catch(JsonException){throw new RuntimeException('hook_native_permit_read_stop');}
+    hook_need(is_array($value),'hook_native_permit_read_stop');
+    return $value;
 }
 function hook_native_require_window(array $binding,callable $read):int {
     // Read the lease last so a handoff changed during the other reads also stops the writer.
@@ -340,11 +317,8 @@ try{
     hook_need(!($inspect&&$nightly),'hook_argument_invalid');
     if($native){
         hook_need($collectionStartedAt===null&&$collectorRunId===null,'hook_native_conflicting_identity');
-        $token=rtrim((string)fgets(STDIN,257),"\r\n");
-        hook_need(preg_match('/\A[a-zA-Z0-9_]{20,255}\z/D',$token)===1
-            &&preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1
+        hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1
             &&preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1,'hook_native_permit_input_invalid');
-        $readAuthority=hook_native_authority($token);unset($token);
         $nativeReceipt=hook_native_receipt($argv[2],$startedAt);
         $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
         $out['native_receipt']=$nativeReceipt;
@@ -382,8 +356,8 @@ try{
         hook_need(is_resource($lock)&&time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
         $binding=['receipt_sha256'=>$nativeReceipt['receipt_sha256'],'workflow_sha'=>$argv[3],
             'bundle_sha256'=>hash_file('sha256',__FILE__),'app_sha'=>$installed,'handoff_updated_at'=>$argv[4]];
-        $checkWindow=static function()use($binding,$readAuthority,$nativeReceipt):int{
-            $expiry=hook_native_require_window($binding,$readAuthority);
+        $checkWindow=static function()use($binding,$nativeReceipt):int{
+            $expiry=hook_native_require_window($binding,'hook_native_authority');
             hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
             return $expiry;
         };
