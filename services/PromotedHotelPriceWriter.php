@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+final class PromotedHotelPriceWindowClosed extends RuntimeException {}
+
 /**
  * Captions for confirmed promoted @anytour hotel publications.
  * Server CLI only. Consumes the public combined feed under the original PRICE
@@ -20,6 +22,7 @@ final class PromotedHotelPriceWriter
         private readonly ChannelPostRegistryService $registry,
         private readonly string $journal,
         private readonly ?Closure $publicReader = null,
+        private readonly ?Closure $requireWindow = null,
     ) {}
 
     /** Protect original HTML formatting. New price suffix contains plain text. */
@@ -170,8 +173,12 @@ final class PromotedHotelPriceWriter
             unset($item['price_block']);
             $attempted = false;
             try {
+                if ($apply) $this->checkWindow();
                 $item += $this->update($item['publication'], $item['platform'], $item['url'], $item['hotel'],
                     $block, $apply, $attempted);
+            } catch (PromotedHotelPriceWindowClosed $error) {
+                $out[] = $item + ['result'=>'window_closed_before_write', 'reason'=>$error->getMessage()];
+                break;
             } catch (Throwable $error) {
                 $reason = $error->getMessage();
                 $item += ['result'=>$attempted ? 'unknown_after_write' : 'held_before_write',
@@ -181,6 +188,18 @@ final class PromotedHotelPriceWriter
             if ($attempted) usleep(1000000);
         }
         return $out;
+    }
+
+    private function checkWindow(): void
+    {
+        if ($this->requireWindow === null) return;
+        try {
+            ($this->requireWindow)();
+        } catch (Throwable $error) {
+            $reason = $error->getMessage();
+            throw new PromotedHotelPriceWindowClosed(
+                preg_match('/^[a-z0-9_]{1,100}$/D', $reason) ? $reason : 'promoted_window_unavailable', 0, $error);
+        }
     }
 
     private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply, bool &$attempted): array
@@ -230,6 +249,7 @@ final class PromotedHotelPriceWriter
                     $check->execute([$id]);
                     self::need($fresh === $post, 'publication_changed_before_reconcile');
                     self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_reconcile');
+                    $this->checkWindow();
                     $prior['state'] = 'verified';
                     $this->writeJournal($id, $prior);
                 }
@@ -279,6 +299,7 @@ final class PromotedHotelPriceWriter
         $check->execute([$id]);
         self::need($fresh === $post && time() - $observed < 129600, 'publication_changed_before_edit');
         self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_edit');
+        $this->checkWindow();
         $requestAt = (int)floor(microtime(true) * 1000);
         $record = ['state'=>'started','platform'=>$platform,'hotel'=>$hotel,'url'=>$url,'version'=>$post['version_id'],
             'at'=>$requestAt,'next_hash'=>hash('sha256',$new)];

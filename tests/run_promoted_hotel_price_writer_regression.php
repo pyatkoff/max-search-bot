@@ -213,7 +213,7 @@ function promotedPriceRegistryState(PDO $pdo): array
 }
 
 /** Execute the real private update path; the SQLite registry is read-only here. */
-function promotedPriceReconcile(array $fixture, bool $apply, ?Closure $duringRead = null): array
+function promotedPriceReconcile(array $fixture, bool $apply, ?Closure $duringRead = null, ?Closure $requireWindow = null): array
 {
     $pdo = $fixture['pdo'];
     $expected = promotedPriceRegistryState($pdo);
@@ -230,7 +230,7 @@ function promotedPriceReconcile(array $fixture, bool $apply, ?Closure $duringRea
         }
         return $fixture['public'];
     };
-    $writer = new PromotedHotelPriceWriter($pdo, $fixture['registry'], $fixture['directory'], $reader);
+    $writer = new PromotedHotelPriceWriter($pdo, $fixture['registry'], $fixture['directory'], $reader, $requireWindow);
     $attempted = false;
     $answer = null;
     $error = null;
@@ -328,6 +328,64 @@ foreach (['missing','wrong_url','extra'] as $case) {
         promotedPriceReconciliationHeld($fixture,'public_telegram_button_unverified');
     });
 }
+
+foreach (['telegram', 'max'] as $platform) {
+    promotedPriceReconciliationCase($platform, static function (array $fixture): void {
+        $open = true;
+        $rejected = false;
+        $revoke = static function () use (&$open): void { $open = false; };
+        $requireWindow = static function () use (&$open, &$rejected): void {
+            if (!$open) {
+                $rejected = true;
+                throw new RuntimeException('fixture_window_revoked');
+            }
+        };
+        $before = promotedPriceJournalIdentity($fixture['path']);
+        $result = promotedPriceReconcile($fixture, true, $revoke, $requireWindow);
+        promotedPriceCheck($rejected && $result['error'] !== null && $result['answer'] === null && $result['reads'] === 1,
+            'revocation_during_read_accepted:'.$fixture['platform']);
+        promotedPriceCheck(promotedPriceJournalIdentity($fixture['path']) === $before,
+            'revocation_reconciled_journal:'.$fixture['platform']);
+    });
+}
+
+promotedPriceReconciliationCase('telegram', static function (array $fixture): void {
+    $targetBytes = file_get_contents(__DIR__.'/../config/promoted_hotel_price_targets.json');
+    $feedHash = hash('sha256', 'offline-promoted-window');
+    $plans = [];
+    foreach (json_decode($targetBytes, true, 32, JSON_THROW_ON_ERROR) as $target) {
+        $hotel = $target['hotel_id'];
+        $platform = $target['platform'];
+        $plans[$hotel] ??= ['hotel_id'=>$hotel, 'price_block'=>$fixture['block']];
+        $plans[$hotel][$platform.'_url'] = $target['url'];
+        $plans[$hotel][$platform.'_publication_id'] = $target['publication_id'];
+    }
+    $plan = ['feed_sha256'=>$feedHash, 'targets_sha256'=>hash('sha256', $targetBytes),
+        'target_hotels'=>count($plans), 'eligible_hotels'=>count($plans), 'held'=>[], 'plans'=>array_values($plans)];
+    $jobs = PromotedHotelPriceWriter::jobsForPlan($plan, $feedHash, $targetBytes);
+    promotedPriceCheck(count($jobs) > 2, 'window_stop_needs_three_real_targets');
+
+    // Canonical production IDs are intentionally absent in this in-memory registry.
+    $calls = 0;
+    $guard = static function () use (&$calls): void {
+        if (++$calls > 1) throw new RuntimeException('fixture_window_revoked');
+    };
+    $reads = 0;
+    $reader = static function () use (&$reads): array {
+        $reads++;
+        throw new LogicException('unexpected_public_read');
+    };
+    $writer = new PromotedHotelPriceWriter($fixture['pdo'], $fixture['registry'], $fixture['directory'], $reader, $guard);
+    $before = promotedPriceJournalIdentity($fixture['path']);
+    $expected = promotedPriceRegistryState($fixture['pdo']);
+    $fixture['pdo']->exec('PRAGMA query_only=ON');
+    $result = $writer->run($plan, $feedHash, true);
+    promotedPriceCheck(array_column($result, 'publication') === [$jobs[0]['publication'], $jobs[1]['publication']]
+        && array_column($result, 'result') === ['held_before_write', 'window_closed_before_write']
+        && $calls === 2 && $reads === 0, 'revocation_did_not_stop_at_original_target');
+    promotedPriceCheck(promotedPriceJournalIdentity($fixture['path']) === $before
+        && promotedPriceRegistryState($fixture['pdo']) === $expected, 'revocation_changed_saved_state');
+});
 
 // A cached public match cannot authorize a different receipt, even when its types can be coerced.
 foreach (['platform','hotel','url','version','new_version','at','next_hash','missing_at',
