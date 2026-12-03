@@ -33,7 +33,7 @@ load_fixture_code(section($driver,'function hook_finish_feed', '$inspect=getenv(
 load_fixture_code(section($driver,'function hook_append(', 'function hook_get('));
 load_fixture_code(section($driver,'function hook_measure(', 'function hook_read('));
 $gate=section($driver,'$attemptedRuns=$history[',"}\n    if(\$state['pending']!==null)");
-load_fixture_code('function ordinary_admission(array &$state,$lock,array $history,array &$out):array { $startedAt=CLOCK;$installed=hook_runtime();'.$gate.'return $nightGate;}');
+load_fixture_code('function ordinary_admission(array &$state,$lock,array $history,array &$out):array { $startedAt=CLOCK;$installed=hook_runtime();$native=false;$nativeReceipt=null;$collectionStartedAt=getenv(\'ANYTOUR_MONITOR_COLLECTION_STARTED_AT\');$collectorRunId=getenv(\'ANYTOUR_MONITOR_COLLECTOR_RUN_ID\');'.$gate.'return $nightGate;}');
 
 function time():int {return CLOCK;}
 function gmdate(string $format,?int $timestamp=null):string {return \gmdate($format,$timestamp??CLOCK);}
