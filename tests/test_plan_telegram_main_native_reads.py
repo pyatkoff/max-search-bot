@@ -18,8 +18,8 @@ class NativeReadPlan(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def proof(self, run="21", fields=None, row_fields=None, keyboard=True):
-        request = reader.packet(["123"])
+    def proof(self, run="21", fields=None, row_fields=None, keyboard=True, request_fields=None):
+        request = dict(reader.packet(["123"]), **(request_fields or {}))
         if not keyboard:
             del request["include_keyboard_diagnostics"]
         payload = reader.packed(request)
@@ -124,6 +124,91 @@ class NativeReadPlan(unittest.TestCase):
             path.write_text(json.dumps([invalid]))
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 reader.worklist(path)
+
+    def public_row(self, value, **changes):
+        row = {"mid": value, "url": "https://t.me/anytour/" + value, "media": "photo", "photos": 1, "videos": 0,
+               "expected_single_cta": True, "buttons": [{"label": reader.BUTTON_LABEL, "expected": True, "url_sha256": "a"*64}],
+               "public_window": {"url": "https://t.me/s/anytour?before=3000", "sha256": "c"*64,
+                                 "started_at": "2026-12-03T19:35:00Z", "finished_at": "2026-12-03T19:59:00Z"}}
+        return dict(row, **changes)
+
+    def public_archive(self, rows, **changes):
+        doc = {"schema": "anytour_public_archive_comparison_v1", "target": "https://t.me/s/anytour",
+               "write_admission": False, "cross_window_conflicts": [], "rows": rows}
+        data = reader.packed(dict(doc, **changes))
+        path = self.root / "public.json"
+        path.write_bytes(data)
+        return [reader.sha(data), path]
+
+    def test_public_first_wave_keeps_ambiguous_and_never_changes_native_packet_format(self):
+        other = [{"label": "Manager", "expected": False, "url_sha256": "b"*64}]
+        rows = [self.public_row("2", buttons=[]), self.public_row("8", buttons=other),
+                self.public_row("9", media="video", photos=0, videos=1), self.public_row("11"),
+                self.public_row("12", media="album"), self.public_row("1784"), self.public_row("24", buttons="unread")]
+        scopes = ["2", "8", "9", "11", "12", "21", "24", "1784"]
+        summary, packets = reader.plan(scopes, APP, 2, AT, 60, [], self.public_archive(rows))
+        report = summary["public_prefilter"]
+        self.assertEqual(report["priority"], ["11"])
+        self.assertEqual(report["unknown_or_unobserved"], ["2", "21", "24"])
+        self.assertEqual(report["next_refresh_at"], "2026-12-03T20:05:00+00:00")
+        self.assertEqual(report["deferred_until_public_refresh"], {"8":"visible_conflicting_button",
+                         "9":"visible_video_or_album", "12":"visible_video_or_album"})
+        self.assertEqual(packets, [reader.packed(reader.packet(["2","11","21","24"]))])
+        self.assertEqual(summary["excluded_pr1790"], ["1784"])
+        self.assertEqual(reader.plan(scopes, APP, 2, AT, 60, [])[0]["pending"], 7)
+
+    def test_public_age_uses_each_original_window_start(self):
+        old = self.public_row("7", media="video", videos=1)
+        for changes in [{"started_at":"2026-12-03T19:30:00Z"}, {"started_at":"2026-12-03T20:01:00Z"},
+                        {"finished_at":"2026-12-03T20:01:00Z"}, {"started_at":"unavailable"}, {"sha256":None},
+                        {"url":"https://t.me/s/anytour?before=7"}]:
+            with self.subTest(changes=changes):
+                invalid = dict(old, public_window=dict(old["public_window"], **changes))
+                result = reader.public_read_order(["7"], self.public_archive([invalid], finished_at=AT.isoformat()), AT)
+                self.assertEqual(result[0], ["7"])
+                self.assertEqual(result[1]["unknown_or_unobserved"], ["7"])
+        legacy = dict(old)
+        del legacy["public_window"]
+        self.assertEqual(reader.public_read_order(["7"], self.public_archive([legacy], finished_at=AT.isoformat()), AT)[0], ["7"])
+
+    def test_public_conflicts_and_duplicate_observations_only_affect_their_mid(self):
+        rows = [self.public_row(v, media="video", photos=0, videos=1) for v in ["30", "40", "40", "50"]]
+        pin = self.public_archive(rows, cross_window_conflicts=[[30, 82, ["buttons"]]])
+        pending, report = reader.public_read_order(["30", "40", "50"], pin, AT)
+        self.assertEqual(pending, ["30", "40"])
+        self.assertEqual(report["deferred_until_public_refresh"], {"50":"visible_video_or_album"})
+        with self.assertRaises(ValueError):
+            reader.public_read_order(["30"], ["f"*64, pin[1]], AT)
+        with self.assertRaises(ValueError):
+            reader.public_read_order(["30"], self.public_archive(rows, target="https://t.me/s/any_toour"), AT)
+
+    def test_hints_check_duplicates_only_in_their_own_native_packet(self):
+        mids = [str(v) for v in range(1,29)]
+        hints = {"1":8, "23":3, "24":8, "28":5}
+        _, packets = reader.plan(mids, APP, None, AT, 30, [], hotel_hints=hints)
+        first, second = map(json.loads, packets)
+        self.assertEqual(first["historical_hotel_hints"], {"1":8, "23":3, "24":8})
+        self.assertEqual(first["duplicate_hotel_ids"], [3, 8])
+        self.assertEqual(second["historical_hotel_hints"], {"28":5})
+        self.assertEqual(second["duplicate_hotel_ids"], [5])
+        for bad in ({"3":True}, {"3":2**53}, {"100":1}, {"3":0}, {"1763":415}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                reader.plan(mids + ["1763"], APP, None, AT, 30, [], hotel_hints=bad)
+
+    def test_cache_covers_the_exact_requested_hotel_and_complete_duplicate_answer(self):
+        fields = {"historical_hotel_hint":42}
+        observation = {"hotel_id":42, "matches":[], "match_count":0, "ambiguous_count":0,
+                       "matches_truncated":False, "status":"clear"}
+        request = {"historical_hotel_hints":{"123":42}, "duplicate_hotel_ids":[42]}
+        def remaining(req, duplicates, hotel=42):
+            proof = self.proof(fields={"hotel_duplicate_observations":duplicates}, row_fields=fields, request_fields=req)
+            return reader.plan(["123"], APP, 2, AT, 30, [proof], hotel_hints={"123":hotel})[0]["pending"]
+        self.assertEqual(remaining(request, [observation]), 0)
+        self.assertEqual(remaining(request, [observation], 84), 1)
+        self.assertEqual(remaining(dict(request, duplicate_hotel_ids=[]), [observation]), 1)
+        self.assertEqual(remaining(request, []), 1)
+        self.assertEqual(remaining(request, [dict(observation, matches_truncated=True)]), 1)
+        self.assertEqual(remaining(request, [dict(observation, status="ambiguous", ambiguous_count=1)]), 1)
 
 
 if __name__ == "__main__":

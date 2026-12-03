@@ -10,7 +10,8 @@ use PromotedHotelPriceWriter;
 use RuntimeException;
 use function AnyTour\ExistingPostBatch\parseTransferPublicWidget;
 use function AnyTour\ExistingPostBatch\requirePost;
-use function AnyTour\ExistingPostBatch\telegramMainHotelCaptionHasTitle;
+use function AnyTour\ExistingPostBatch\telegramMainBindingHotelTitleValid;
+use function AnyTour\ExistingPostBatch\telegramMainBindingSha256;
 use const AnyTour\ExistingPostBatch\TELEGRAM_MAIN_BINDING_TTL;
 
 require_once __DIR__.'/anytour_existing_post_batch.php';
@@ -133,10 +134,22 @@ function unchangedPriceRevision(string $approvedBody, string $caption): bool
     return PromotedHotelPriceWriter::revision($approvedBody, $block, true) === $caption;
 }
 
+/** The original writer pinned the full caption. One complete hotel heading must identify the supplied name. */
+function originalHotelHeadingMatches(string $caption, string $title): bool
+{
+    $prefix = '^\h*(?:✈\x{FE0F}?\h+)?';
+    $count = preg_match_all('~'.$prefix.'([^\r\n]+?)\h+[1-5]\h*\*(?:\h+[—–-]\h+[^\r\n]+)?\h*\r?$~mu',
+        $caption, $headings);
+    if ($count === false || $count > 1) return false;
+    $heading = $count === 1 ? $headings[1][0] : trim($caption);
+    return preg_match('~\A'.preg_quote($title, '~').'\z~iuD', $heading) === 1;
+}
+
 function compare(array $case, array $manifest, array $original, array $native): array
 {
     $mid = $case['mid'];
     $hotel = $case['hotel_id'];
+    requirePost(telegramMainBindingHotelTitleValid($case['hotel_title']), 'invalid_hotel_title');
     $url = 'https://t.me/anytour/'.$mid;
     $m = oneRow($manifest['rows'], 'message_id', $mid, true);
     $o = oneRow($original['posts'], 'message_id', $mid, true);
@@ -147,7 +160,7 @@ function compare(array $case, array $manifest, array $original, array $native): 
     requirePost(is_int($id) && $id > 0 && is_int($version) && $version > 0
         && ($m['hotel_id'] ?? null) === $hotel && ($o['hotel_id'] ?? null) === $hotel
         && ($m['publication_id'] ?? null) === $id && ($n['publication_id'] ?? null) === $id
-        && is_int($n['current_version_id'] ?? null) && $version < $n['current_version_id']
+        && is_int($n['current_version_id'] ?? null) && $version <= $n['current_version_id']
         && is_int($m['version_id'] ?? null) && $m['version_id'] > 0 && $m['version_id'] < $version
         && $m['version_id'] === ($o['previous_version_id'] ?? null)
         && ($o['post_url'] ?? null) === $url && ($m['post_url'] ?? null) === $url
@@ -160,7 +173,7 @@ function compare(array $case, array $manifest, array $original, array $native): 
     requirePost(is_string($body) && is_string($m['old_text'] ?? null)
         && ($m['old_text_sha256'] ?? null) === hash('sha256', $m['old_text'])
         && ($o['previous_text_sha256'] ?? null) === $m['old_text_sha256']
-        && telegramMainHotelCaptionHasTitle($m['old_text'], $case['hotel_title'])
+        && originalHotelHeadingMatches($m['old_text'], $case['hotel_title'])
         && ($m['approved_copy_sha256'] ?? null) === hash('sha256', $body)
         && ($m['new_text_sha256'] ?? null) === $m['approved_copy_sha256']
         && ($o['text_sha256'] ?? null) === $m['approved_copy_sha256'], 'historical_caption_changed');
@@ -198,10 +211,20 @@ function compare(array $case, array $manifest, array $original, array $native): 
         && count($a['buttons']) === 1 && ($e['buttons'] === [] || $e['buttons'] === $a['buttons'])
         && $a['buttons'][0]['hotel_url'] !== null && $a['buttons'][0]['url_sha256'] === $o['button_url_sha256']
         && $a['buttons'][0]['text'] === $o['button_text'], 'public_post_changed');
-    requirePost(unchangedPriceRevision($body, $a['caption']), 'approved_body_or_price_changed');
+    $sameVersion = $version === $n['current_version_id'];
+    requirePost($sameVersion ? $a['caption'] === $body : unchangedPriceRevision($body, $a['caption']),
+        'approved_body_or_price_changed');
+    requirePost(telegramMainBindingSha256($n['content_sha256'] ?? null), 'native_content_hash_unavailable');
+    $binding = [
+        'source_message_id'=>$mid, 'source_publication_id'=>$id, 'source_version_id'=>$n['current_version_id'],
+        'hotel_id'=>$hotel, 'hotel_title'=>$case['hotel_title'], 'identity_kind'=>'revision',
+        'source_content_hash'=>$n['content_sha256'], 'source_photo_sha256'=>$n['native_photo_sha256'],
+        'source_button_sha256'=>$n['button_sha256'], 'source_public_caption_sha256'=>$a['caption_sha256'],
+        'source_public_photo_sha256'=>$a['photo_marker_sha256'], 'source_public_unixtime'=>$a['published_unixtime'],
+    ];
     return ['mid'=>$mid, 'hotel_id'=>$hotel, 'publication_id'=>$id, 'old_version_id'=>$version,
         'observed_version_id'=>$n['current_version_id'], 'public_unixtime'=>$a['published_unixtime'],
-        'state'=>'historical_identity_matches'];
+        'state'=>'historical_identity_matches', 'binding_row'=>$binding];
 }
 
 /** Authenticate envelopes once; mismatches in individual publications do not interrupt independent comparisons. */

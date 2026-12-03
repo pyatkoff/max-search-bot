@@ -36,17 +36,18 @@ function assertPromotedTarget(array $targets, int $hotel, int $id, string $url):
 }
 
 /** All three immutable pins must belong to the same native publication. */
-function historicalSnapshot(PDO $pdo, int $id, int $version, int $hotel, string $url, string $photo, string $captionHash): array
+function historicalSnapshot(PDO $pdo, int $id, int $version, int $hotel, string $url, string $photo, string $captionHash,
+    string $lock = ''): array
 {
-    $stored = telegramSourceBindingRow($pdo, 'SELECT state, snapshot_json FROM post_versions WHERE id=? AND publication_id=?', [$version, $id]);
+    $stored = telegramSourceBindingRow($pdo, 'SELECT state, snapshot_json FROM post_versions WHERE id=? AND publication_id=?'.$lock, [$version, $id]);
     requirePost($stored && $stored['state'] === 'sent', 'historical_native_version_missing_or_held');
-    $snapshot = json_decode($stored['snapshot_json'], true, 32, JSON_THROW_ON_ERROR);
+    $snapshot = json_decode($stored['snapshot_json'], true, 32);
     $media = $snapshot['attachments'] ?? [];
     $meta = $snapshot['metadata'] ?? [];
-    requirePost(is_array($meta) && ($meta['capability'] ?? '') === 'supported' && empty($meta['media_group_id'])
+    requirePost(is_array($snapshot) && is_array($meta) && ($meta['capability'] ?? '') === 'supported' && empty($meta['media_group_id'])
         && empty($snapshot['raw_body']['has_protected_content']) && ($snapshot['post_url'] ?? null) === $url
         && is_string($snapshot['text'] ?? null) && hash('sha256', $snapshot['text']) === $captionHash
-        && count($media) === 1 && ($media[0]['provider'] ?? null) === 'telegram' && ($media[0]['type'] ?? null) === 'image'
+        && is_array($media) && count($media) === 1 && ($media[0]['provider'] ?? null) === 'telegram' && ($media[0]['type'] ?? null) === 'image'
         && is_string($media[0]['file_unique_id'] ?? null) && 'telegram:'.$media[0]['file_unique_id'] === $photo,
         'historical_snapshot_changed');
     $bound = $meta['hotel_catalog_id'] ?? null;
@@ -58,7 +59,7 @@ function historicalSnapshot(PDO $pdo, int $id, int $version, int $hotel, string 
 }
 
 function assertNativeRevisionChain(PDO $pdo, array $case, array $m, array $o, array $n, array $channel,
-    array $resolved, string $operation, array $targets, int $publicTime): void
+    array $resolved, string $operation, array $targets, int $publicTime, string $lock = '', ?int $restoredVersion = null): void
 {
     $mid = $case['mid'];
     $hotel = $case['hotel_id'];
@@ -69,16 +70,22 @@ function assertNativeRevisionChain(PDO $pdo, array $case, array $m, array $o, ar
     requirePost($resolved['project_key'] === 'anytour' && $resolved['platform'] === 'telegram'
         && $resolved['bot_key'] === 'anyru_bot' && $resolved['channel_id'] === '-1001845835645'
         && (int)$resolved['channel']['id'] === 6 && $resolved['message_id'] === $mid
-        && $resolved['publication_id'] === $id && $resolved['version_id'] === $n['current_version_id']
+        && $resolved['publication_id'] === $id && $resolved['version_id'] === ($restoredVersion ?? $n['current_version_id'])
         && $resolved['state'] === 'sent' && is_string($resolved['start_payload'])
         && preg_match('/\Ap_[A-Za-z0-9_-]{24}\z/D', $resolved['start_payload']) === 1, $reason);
     $button = rtrim($channel['bot_url'], '/').'?start='.$resolved['start_payload'];
     requirePost(hash('sha256', $button) === $n['button_sha256'] && $channel['button_text'] === $o['button_text'], $reason);
-    $old = historicalSnapshot($pdo, $id, $m['version_id'], $hotel, $url, $o['photo_signature'], $o['previous_text_sha256']);
-    $saved = historicalSnapshot($pdo, $id, $o['version_id'], $hotel, $url, $o['photo_signature'], $o['text_sha256']);
-    $current = historicalSnapshot($pdo, $id, $n['current_version_id'], $hotel, $url, $o['photo_signature'], $n['caption_sha256']);
+    $old = historicalSnapshot($pdo, $id, $m['version_id'], $hotel, $url, $o['photo_signature'], $o['previous_text_sha256'], $lock);
+    $saved = historicalSnapshot($pdo, $id, $o['version_id'], $hotel, $url, $o['photo_signature'], $o['text_sha256'], $lock);
+    $current = historicalSnapshot($pdo, $id, $n['current_version_id'], $hotel, $url, $o['photo_signature'], $n['caption_sha256'], $lock);
+    $expected = $current;
+    if ($restoredVersion !== null) {
+        // The caller already matched the native completion event and its entire receipt.
+        $expected['title'] = $case['hotel_title'];
+        $expected['metadata']['hotel_catalog_id'] = $hotel;
+    }
     $date = static fn(array $s): int => transferPublishedTimestamp($s['published_at'] ?? '', 'historical_date_changed', false);
-    requirePost($date($old) === $publicTime && $date($old) === $date($saved) && $date($old) === $date($current) && $resolved['snapshot'] === $current
+    requirePost($date($old) === $publicTime && $date($old) === $date($saved) && $date($old) === $date($current) && $resolved['snapshot'] === $expected
         && ($current['metadata']['hotel_catalog_id'] ?? null) === null && in_array($current['title'] ?? '', ['', $case['hotel_title']], true)
         && $saved['text'] === $m['new_text'] && $old['text'] === $m['old_text']
         && ($saved['metadata']['caption_correction_operation'] ?? null) === $operation
@@ -93,13 +100,15 @@ function assertNativeRevisionChain(PDO $pdo, array $case, array $m, array $o, ar
         requirePost(empty($snapshot['keyboard'])
             || ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button, $channel['button_text']), $reason);
     }
-    foreach ($current['markup'] ?? [] as $span) {
+    $markup = $current['markup'] ?? [];
+    requirePost(is_array($markup) && array_is_list($markup), 'unexpected_caption_link');
+    foreach ($markup as $span) {
         requirePost(is_array($span) && !isset($span['url'])
             && !in_array($span['type'] ?? '', ['link', 'url', 'text_link', 'text_mention'], true), 'unexpected_caption_link');
     }
-    $eventVersion = static function (array $snapshot) use ($pdo, $id): int {
+    $eventVersion = static function (array $snapshot) use ($pdo, $id, $lock): int {
         $key = hash('sha256', $snapshot['metadata']['source_event_id']);
-        $event = telegramSourceBindingRow($pdo, 'SELECT version_id FROM post_observations WHERE publication_id=? AND source_event_key=?', [$id, $key]);
+        $event = telegramSourceBindingRow($pdo, 'SELECT version_id FROM post_observations WHERE publication_id=? AND source_event_key=?'.$lock, [$id, $key]);
         return (int)($event['version_id'] ?? 0);
     };
     requirePost($eventVersion($saved) === $o['version_id'], 'historical_edit_not_observed');
@@ -110,9 +119,25 @@ function assertNativeRevisionChain(PDO $pdo, array $case, array $m, array $o, ar
             && $eventVersion($current) === $n['current_version_id'], 'price_edit_origin_unconfirmed');
     }
     requirePost(!telegramSourceBindingRow($pdo, "SELECT id FROM post_versions WHERE publication_id=?
-        AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL) LIMIT 1", [$id]),
+        AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL) LIMIT 1".$lock, [$id]),
         'historical_publication_held');
-    assertTelegramMainHotelBindingNoDuplicate($pdo, 6, ['hotel_id'=>$hotel, 'source_publication_id'=>$id], '');
+    assertTelegramMainHotelBindingNoDuplicate($pdo, 6, ['hotel_id'=>$hotel, 'source_publication_id'=>$id], $lock);
+}
+
+/** Read the deployed configuration and verify it against the exact application commit. */
+function installedPromotedTargets(string $root, string $appSha): array
+{
+    requirePost(preg_match('/\A[a-f0-9]{40}\z/D', $appSha) === 1, 'promoted_target_file_changed');
+    $path = 'config/promoted_hotel_price_targets.json';
+    $bytes = file_get_contents(localFile($root.'/'.$path, 1_000_000));
+    requirePost(is_string($bytes), 'promoted_target_file_changed');
+    $blob = []; $status = 1;
+    exec('GIT_OPTIONAL_LOCKS=0 git --no-replace-objects -C '.escapeshellarg($root).' -c core.fsmonitor=false rev-parse --verify '
+        .escapeshellarg($appSha.':'.$path), $blob, $status);
+    requirePost($status === 0 && $blob === [sha1('blob '.strlen($bytes)."\0".$bytes)], 'promoted_target_file_changed');
+    $targets = document($bytes);
+    requirePost(array_is_list($targets), 'invalid_promoted_target');
+    return [$targets, hash('sha256', $bytes)];
 }
 
 /** Runs inside the installed editor. This profile has no publisher admission or write path. */
@@ -123,12 +148,7 @@ function checkInstalledRevisions(string $root, array $args): array
     transferRuntime($root, $appSha);
     [$cases, $manifest, $original, $native] = readReviewInputs($args);
     $review = review($cases, $manifest, $original, $native);
-    $targetBytes = file_get_contents(localFile($root.'/config/promoted_hotel_price_targets.json', 1_000_000));
-    $blob = []; $status = 1;
-    exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false rev-parse --verify '.escapeshellarg($appSha.':config/promoted_hotel_price_targets.json'), $blob, $status);
-    requirePost($status === 0 && $blob === [sha1('blob '.strlen($targetBytes)."\0".$targetBytes)], 'promoted_target_file_changed');
-    $targets = document($targetBytes);
-    requirePost(array_is_list($targets), 'invalid_promoted_target');
+    [$targets, $targetDigest] = installedPromotedTargets($root, $appSha);
     ob_start();
     try {
         require_once $root.'/config.php';
@@ -157,7 +177,7 @@ function checkInstalledRevisions(string $root, array $args): array
         return [$channel, $resolved];
     };
     return readInstalledRevisionRows($review, $cases, $manifest, $original, $native, $targets, $pdo, $lookup)
-        + ['targets_sha256'=>hash('sha256', $targetBytes)];
+        + ['targets_sha256'=>$targetDigest];
 }
 
 function readInstalledRevisionRows(array $review, array $cases, array $manifest, array $original, array $native,

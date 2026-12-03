@@ -60,6 +60,21 @@ function liveRevisionFixtureChecks(): int
     $check();
     if ($pdo->query('SELECT TOTAL_CHANGES()')->fetchColumn() !== $before) throw new RuntimeException('unexpected_write');
     $count = 1;
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec('UPDATE post_publications SET current_version_id=20 WHERE id=11; DELETE FROM post_observations WHERE version_id=30');
+        $acceptedHash = ChannelPostIncomingAdapter::contentFingerprint($saved);
+        $only = array_replace($n, ['current_version_id'=>20, 'caption_sha256'=>$o['text_sha256'], 'content_sha256'=>$acceptedHash]);
+        $onOriginal = array_replace($resolved, ['version_id'=>20, 'snapshot'=>$saved, 'content_hash'=>$acceptedHash]);
+        assertNativeRevisionChain($pdo,$case,$m,$o,$only,$channel,$onOriginal,'original-operation',$targets,1794358800);
+        ++$count;
+        $priceInSameId = array_replace($only, ['caption_sha256'=>$n['caption_sha256']]);
+        $expectHold(static fn()=>assertNativeRevisionChain($pdo,$case,$m,$o,$priceInSameId,$channel,$onOriginal,
+            'original-operation',$targets,1794358800), 'historical_snapshot_changed');
+        ++$count;
+    } finally {
+        $pdo->rollBack();
+    }
     foreach ([
         ["UPDATE post_versions SET publication_id=12 WHERE id=10",'historical_native_version_missing_or_held'],
         ["UPDATE post_versions SET state='unknown' WHERE id=20",'historical_native_version_missing_or_held'],

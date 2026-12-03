@@ -19,6 +19,8 @@ CHANNEL = {"registry_id": 6, "chat_id": "-1001845835645", "source_key": "tg_anyt
            "bot_key": "anyru_bot", "handle": "anytour"}
 EXCLUDED = ["1763", "1784", "1787", "1788", "1790"]
 BATCH_SIZE = 25
+PUBLIC_TTL = timedelta(minutes=30)
+BUTTON_LABEL = "✈️ Рассчитать на мои даты"
 
 
 def require(condition, message):
@@ -67,9 +69,13 @@ def worklist(path):
     return [mid(v) for v in data]
 
 
-def packet(mids):
-    return {"schema": 2, "operation": OPERATION, "issue": 1566, "channel": CHANNEL, "mids": mids,
-            "excluded_pr1790_mids": EXCLUDED, "historical_hotel_hints": {}, "include_keyboard_diagnostics": True}
+def packet(mids, hotel_hints=None):
+    hints = {m: hotel_hints[m] for m in mids if hotel_hints and m in hotel_hints}
+    request = {"schema": 2, "operation": OPERATION, "issue": 1566, "channel": CHANNEL, "mids": mids,
+               "excluded_pr1790_mids": EXCLUDED, "historical_hotel_hints": hints, "include_keyboard_diagnostics": True}
+    if hints:
+        request["duplicate_hotel_ids"] = sorted(set(hints.values()))
+    return request
 
 
 def original_receipt(pin):
@@ -111,7 +117,35 @@ def original_receipt(pin):
             and [r["mid"] for r in rows] == mids and dict(counts) == receipt["counts"], "incomplete read or mismatched rows")
     require(all(row[k] is False for row in rows for k in
                 ("route_verified", "fresh_public_and_hotel_identity_verified", "write_admission")), "admitting receipt")
-    return receipt, request.get("include_keyboard_diagnostics") is True
+    return receipt, request
+
+
+def completed_duplicate_check(hotel, row, receipt, request):
+    requested = request.get("historical_hotel_hints")
+    ids = request.get("duplicate_hotel_ids")
+    observed = receipt.get("hotel_duplicate_observations")
+    if (not isinstance(requested, dict) or type(requested.get(row["mid"])) is not int or requested[row["mid"]] != hotel
+            or type(row.get("historical_hotel_hint")) is not int or row["historical_hotel_hint"] != hotel
+            or not isinstance(ids, list) or not any(type(value) is int and value == hotel for value in ids)
+            or not isinstance(observed, list)):
+        return None
+    matches = [entry for entry in observed if isinstance(entry, dict) and type(entry.get("hotel_id")) is int
+               and entry["hotel_id"] == hotel]
+    if len(matches) != 1:
+        return None
+    entry = matches[0]
+    count = entry.get("match_count")
+    if (type(count) is not int or not 0 <= count <= 10 or entry.get("matches_truncated") is not False
+            or type(entry.get("ambiguous_count")) is not int or entry["ambiguous_count"] != 0
+            or not isinstance(entry.get("matches"), list) or len(entry["matches"]) != count
+            or entry.get("status") != ("occupied" if count else "clear")):
+        return None
+    for match in entry["matches"]:
+        if (not isinstance(match, dict) or not isinstance(match.get("mid"), str)
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", match["mid"])
+                or any(type(match.get(k)) is not int or match[k] <= 0 for k in ("publication_id", "current_version_id"))):
+            return None
+    return entry
 
 
 def sufficiently_checked(row):
@@ -131,19 +165,94 @@ def sufficiently_checked(row):
                     for k in ("content_sha256", "button_sha256")))
 
 
-def plan(mids, application, config_version, as_of, max_age, pins):
+def public_priority(row, as_of):
+    """A visible conflicting control or unsupported medium can defer a read for one short interval."""
+    stamp = row.get("public_window", {})
+    if not isinstance(stamp, dict):
+        return "unknown"
+    mid_value = mid(row["mid"])
+    url = stamp.get("url", "")
+    cursor = re.fullmatch(r"https://(?:t\.me|telegram\.me)/s/anytour\?before=([1-9][0-9]{0,9})", url) if isinstance(url, str) else None
+    if (row.get("url") != "https://t.me/anytour/" + mid_value or not cursor or int(cursor[1]) <= int(mid_value)
+            or not re.fullmatch(r"[a-f0-9]{64}", str(stamp.get("sha256", "")))):
+        return "unknown"
+    try:
+        start, end = utc(stamp["started_at"]), utc(stamp["finished_at"])
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        return "unknown"
+    if not start <= end <= as_of or as_of - start >= PUBLIC_TTL:
+        return "unknown"
+    media, photos, videos = row.get("media"), row.get("photos"), row.get("videos")
+    if type(photos) is not int or type(videos) is not int or min(photos, videos) < 0:
+        return "unknown"
+    if (media == "video" and videos > 0) or media == "album":
+        return "visible_video_or_album"
+    buttons = row.get("buttons")
+    if not isinstance(buttons, list) or not all(isinstance(b, dict) and isinstance(b.get("label"), str)
+            and b["label"].strip() and type(b.get("expected")) is bool
+            and re.fullmatch(r"[a-f0-9]{64}", str(b.get("url_sha256", ""))) for b in buttons):
+        return "unknown"
+    if len(buttons) > 1 or any(b["label"] != BUTTON_LABEL for b in buttons):
+        return "visible_conflicting_button"
+    if (len(buttons) == 1 and buttons[0]["expected"] is True and row.get("expected_single_cta") is True
+            and media == "photo" and (photos, videos) == (1, 0)):
+        return "single_hotel_button"
+    return "unknown"
+
+
+def public_read_order(pending, pin, as_of):
+    digest, path = pin
+    with Path(path).open("rb") as file:
+        raw = file.read(32_000_001)
+    require(len(raw) <= 32_000_000 and sha(raw) == digest, "public archive digest or size mismatch")
+    archive = load_json(raw)
+    require(archive.get("schema") == "anytour_public_archive_comparison_v1" and archive.get("write_admission") is False
+            and archive.get("target") == "https://t.me/s/anytour" and isinstance(archive.get("rows"), list),
+            "unexpected public archive scope")
+    states = {}
+    refresh_at = {}
+    conflicts = archive.get("cross_window_conflicts")
+    if isinstance(conflicts, list) and all(isinstance(entry, list) and entry and
+            type(entry[0]) in (str, int) and re.fullmatch(r"[1-9][0-9]{0,9}", str(entry[0])) for entry in conflicts):
+        uncertain_mids = {str(entry[0]) for entry in conflicts}
+        for row in archive["rows"]:
+            require(isinstance(row, dict), "invalid public archive row")
+            value = mid(row.get("mid"))
+            states[value] = public_priority(row, as_of) if value not in states and value not in uncertain_mids else "unknown"
+            if states[value] in ("visible_video_or_album", "visible_conflicting_button"):
+                refresh_at[value] = utc(row["public_window"]["started_at"]) + PUBLIC_TTL
+    priority, uncertain, deferred = [], [], {}
+    for value in pending:
+        state = states.get(value, "unknown")
+        if state == "single_hotel_button":
+            priority.append(value)
+        elif state == "unknown":
+            uncertain.append(value)
+        else:
+            deferred[value] = state
+    due = min((refresh_at[value] for value in deferred), default=None)
+    return priority + uncertain, {"sha256": digest, "max_age_minutes": 30, "next_refresh_at": due.isoformat() if due else None, "priority": priority,
+                                  "unknown_or_unobserved": uncertain, "deferred_until_public_refresh": deferred}
+
+
+def plan(mids, application, config_version, as_of, max_age, pins, public_archive=None, hotel_hints=None):
     require(re.fullmatch(r"[0-9a-f]{40}", application), "expected exact installed APP SHA")
     require(not pins or type(config_version) is int and config_version > 0,
             "cache reuse needs the current channel --config-version")
     require(max_age > 0, "max age must be positive")
     ordered = sorted(set(mids), key=int)
+    if hotel_hints is None:
+        hotel_hints = {}
+    require(isinstance(hotel_hints, dict) and set(hotel_hints) <= set(ordered) - set(EXCLUDED)
+            and all(type(hotel) is int and 0 < hotel < 2**53 for hotel in hotel_hints.values()),
+            "hotel hints must map worklist MIDs outside PR1790 to positive safe integers")
     observations = {}
     sources = []
     runs = {}
     for pin in sorted(pins):
         run_id, digest = pin[:2]
         digest = digest.removeprefix("sha256:")
-        receipt, keyboard = original_receipt(pin)
+        receipt, request = original_receipt(pin)
         require(run_id not in runs or runs[run_id] == digest, "different ZIPs claim the same original run")
         if run_id in runs:
             continue
@@ -159,10 +268,15 @@ def plan(mids, application, config_version, as_of, max_age, pins):
             if receipt["application_sha"] != application:
                 reason = "different_application"
             for row in receipt["rows"]:
-                eligible = reason == "in_window" and keyboard and sufficiently_checked(row)
+                hotel = hotel_hints.get(row["mid"])
+                duplicate = completed_duplicate_check(hotel, row, receipt, request) if hotel else None
+                eligible = (reason == "in_window" and request.get("include_keyboard_diagnostics") is True
+                            and sufficiently_checked(row) and (hotel is None or duplicate is not None))
                 # Conflicting readings in the same second cannot be ordered by run ID.
                 signature = tuple(row[k] for k in ("publication_id", "current_version_id", "hotel_id",
                                                     "content_sha256", "button_sha256"))
+                if hotel is not None:
+                    signature += (packed(duplicate),)
                 existing = observations.get(row["mid"])
                 if existing is None or finished > existing[0]:
                     observations[row["mid"]] = (finished, eligible, signature, run_id)
@@ -171,13 +285,17 @@ def plan(mids, application, config_version, as_of, max_age, pins):
         sources.append({"run_id": run_id, "artifact_sha256": digest, "status": reason})
     cached = {m: observations[m][3] for m in ordered if m in observations and observations[m][1]}
     pending = [m for m in ordered if m not in EXCLUDED and m not in cached]
-    packets = [packed(packet(pending[pos:pos+BATCH_SIZE])) for pos in range(0, len(pending), BATCH_SIZE)]
+    if public_archive:
+        pending, public_result = public_read_order(pending, public_archive, as_of)
+    packets = [packed(packet(sorted(pending[pos:pos+BATCH_SIZE], key=int), hotel_hints)) for pos in range(0, len(pending), BATCH_SIZE)]
     manifest = {"operation": "plan_existing_telegram_reader", "application_sha": application,
                 "channel_config_version": config_version, "as_of": as_of.isoformat(), "max_age_minutes": max_age, "input_rows": len(mids),
                 "unique_mids": len(ordered), "excluded_pr1790": [m for m in ordered if m in EXCLUDED],
                 "recent_complete_observations": cached, "evidence": sources, "pending": len(pending),
                 "packets": [{"file": f"packet-{i:04}.json", "sha256": sha(data), "rows": len(load_json(data)["mids"])}
                             for i, data in enumerate(packets, 1)]}
+    if public_archive:
+        manifest["public_prefilter"] = public_result
     return manifest, packets
 
 
@@ -202,12 +320,17 @@ def main():
     parser.add_argument("--config-version", type=int, help="current channel config version, required for receipt reuse")
     parser.add_argument("--as-of", required=True, help="observation cutoff (ISO timestamp with timezone)")
     parser.add_argument("--max-age-minutes", required=True, type=int)
+    parser.add_argument("--public-archive", nargs=2, metavar=("SHA256", "PUBLIC_ARCHIVE"),
+                        help="prioritize observed single buttons and defer visible incompatible posts for 30 minutes from each window request start")
+    parser.add_argument("--hotel-hints", type=Path, help="JSON mapping of requested MIDs to possible hotel IDs for duplicate checks")
     parser.add_argument("--receipt", nargs=4, action="append", default=[],
                         metavar=("RUN_ID", "GITHUB_ZIP_SHA256", "ORIGINAL_REQUEST", "ORIGINAL_ZIP"),
                         help="use only a successful original #1566 run and the independently obtained GitHub artifact digest")
     args = parser.parse_args()
     try:
-        manifest, packets = plan(worklist(args.worklist), args.app_sha, args.config_version, utc(args.as_of), args.max_age_minutes, args.receipt)
+        hints = load_json(args.hotel_hints.read_bytes()) if args.hotel_hints else {}
+        manifest, packets = plan(worklist(args.worklist), args.app_sha, args.config_version, utc(args.as_of),
+                                 args.max_age_minutes, args.receipt, args.public_archive, hints)
         write_plan(args.output, manifest, packets)
         print(f"{manifest['pending']} MIDs in {len(packets)} read-only packets")
     except (KeyError, TypeError, ValueError, OSError, zipfile.BadZipFile, OverflowError) as exc:

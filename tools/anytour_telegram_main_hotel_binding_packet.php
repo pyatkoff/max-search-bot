@@ -12,6 +12,9 @@ use PDO;
 use ProjectConfig;
 use RuntimeException;
 use Throwable;
+use function AnyTour\TelegramHotelRevision\assertNativeRevisionChain;
+
+require_once __DIR__.'/anytour_telegram_main_hotel_revision_evidence.php';
 
 const TELEGRAM_MAIN_BINDING_OPERATION = 'telegram_main_hotel_binding_v2';
 const TELEGRAM_MAIN_BINDING_CATALOGUE_OPERATION = 'telegram_main_hotel_catalogue_identity_v1';
@@ -42,14 +45,22 @@ function telegramMainBindingSha256(mixed $value): bool
     return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) === 1;
 }
 
+function telegramMainBindingHotelTitleValid(mixed $title): bool
+{
+    return is_string($title) && $title === trim($title)
+        && preg_match('~\A[\p{L}\p{N}][\p{L}\p{M}\p{N} &\'’+().,/\-]{1,179}\z~u', $title) === 1;
+}
+
 function parseTelegramMainHotelBindingPacket(string $bytes, string $approvedDigest, string $applicationSha, int $now): array
 {
     $packet = decodeTelegramMainHotelBindingEvidence($bytes, $approvedDigest);
     $positiveInt = static fn(mixed $value): bool => is_int($value) && $value > 0;
     $invalid = 'hotel_source_binding_plan_invalid';
     $hasCatalogue = array_key_exists('catalogue_evidence_sha256', $packet);
-    requirePost(count($packet) === ($hasCatalogue ? 9 : 8)
+    $hasRevision = array_key_exists('revision_evidence_sha256', $packet);
+    requirePost(count($packet) === 8 + (int)$hasCatalogue + (int)$hasRevision
         && (!$hasCatalogue || telegramMainBindingSha256($packet['catalogue_evidence_sha256']))
+        && (!$hasRevision || telegramMainBindingSha256($packet['revision_evidence_sha256']))
         && ($packet['schema'] ?? null) === 2 && ($packet['operation'] ?? null) === TELEGRAM_MAIN_BINDING_OPERATION
         && preg_match('/\A[a-f0-9]{40}\z/D', $applicationSha) === 1
         && ($packet['application_sha'] ?? null) === $applicationSha
@@ -66,34 +77,36 @@ function parseTelegramMainHotelBindingPacket(string $bytes, string $approvedDige
         && $positiveInt($evidence['job_id'] ?? null) && $positiveInt($evidence['artifact_id'] ?? null)
         && telegramMainBindingSha256($evidence['sha256'] ?? null), $invalid);
     $pubs = $hotels = $mids = [];
-    $catalogueRows = 0;
+    $catalogueRows = $revisionRows = 0;
     foreach ($packet['rows'] as $row) {
         requirePost(is_array($row), $invalid);
-        $catalogue = ($row['identity_kind'] ?? null) === 'catalogue';
-        requirePost(count($row) === ($catalogue ? 12 : 14), $invalid);
+        $profile = $row['identity_kind'] ?? null;
+        requirePost(!array_key_exists('identity_kind', $row) || in_array($profile, ['catalogue', 'revision'], true), $invalid);
+        $small = $profile === null;
+        requirePost(count($row) === ($small ? 14 : 12), $invalid);
         $integerFields = ['source_publication_id', 'source_version_id', 'hotel_id', 'source_public_unixtime'];
-        if (!$catalogue) $integerFields = [...$integerFields, 'identity_publication_id', 'identity_version_id'];
+        if ($small) $integerFields = [...$integerFields, 'identity_publication_id', 'identity_version_id'];
         foreach ($integerFields as $field) {
             requirePost($positiveInt($row[$field] ?? null), $invalid);
         }
         $hashFields = ['source_content_hash', 'source_photo_sha256', 'source_button_sha256',
             'source_public_caption_sha256', 'source_public_photo_sha256'];
-        if (!$catalogue) $hashFields[] = 'identity_content_hash';
+        if ($small) $hashFields[] = 'identity_content_hash';
         foreach ($hashFields as $field) {
             requirePost(telegramMainBindingSha256($row[$field] ?? null), $invalid);
         }
         $mid = $row['source_message_id'] ?? null;
         $title = $row['hotel_title'] ?? null;
         requirePost(is_string($mid) && preg_match('/\A[1-9][0-9]{0,9}\z/D', $mid) === 1
-            && is_string($title) && $title === trim($title)
-            && preg_match('~\A[\p{L}\p{N}][\p{L}\p{M}\p{N} &\'’+().,/\-]{1,179}\z~u', $title) === 1
-            && ($catalogue || $row['identity_publication_id'] !== $row['source_publication_id']), $invalid);
+            && telegramMainBindingHotelTitleValid($title)
+            && (!$small || $row['identity_publication_id'] !== $row['source_publication_id']), $invalid);
         requirePost(!isset($pubs[$row['source_publication_id']]) && !isset($hotels[$row['hotel_id']]) && !isset($mids[$mid]),
             'hotel_source_binding_duplicate_row');
         $pubs[$row['source_publication_id']] = $hotels[$row['hotel_id']] = $mids[$mid] = true;
-        if ($catalogue) ++$catalogueRows;
+        if ($profile === 'catalogue') ++$catalogueRows;
+        if ($profile === 'revision') ++$revisionRows;
     }
-    requirePost($hasCatalogue === ($catalogueRows > 0), $invalid);
+    requirePost($hasCatalogue === ($catalogueRows > 0) && $hasRevision === ($revisionRows > 0), $invalid);
     return $packet;
 }
 
@@ -183,13 +196,17 @@ function assertTelegramMainHotelBindingIdentity(PDO $pdo, ChannelPostRegistrySer
     $published = $snapshot['published_at'] ?? '';
     requirePost(is_string($published), $reason);
     $publishedUnixTime = transferPublishedTimestamp($published, $reason, false);
-    requirePost(telegramMainHotelCaptionHasTitle($caption, $row['hotel_title'])
+    $revision = ($row['identity_kind'] ?? null) === 'revision';
+    requirePost(($revision || telegramMainHotelCaptionHasTitle($caption, $row['hotel_title']))
         && hash_equals($row['source_public_caption_sha256'], hash('sha256', $caption))
         && empty($snapshot['raw_body']['has_protected_content'])
         && ($logicalId === '' || telegramMainHotelBindingLogicalId($logicalId) === $hotel)
         && $publishedUnixTime === $row['source_public_unixtime']
         && ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button, (string)$channel['button_text']), $reason);
 
+    // The revision profile proves the full hotel title in the authenticated original
+    // and locks the native history and duplicate scope immediately before completion.
+    if ($revision) return;
     if (($row['identity_kind'] ?? null) === 'catalogue') {
         requirePost($catalogueEvidence !== null, 'hotel_source_binding_catalogue_evidence_required');
         $catalogueEvidence->assertRow($row);
@@ -233,6 +250,26 @@ function assertTelegramMainHotelBindingSmallChannelIdentity(PDO $pdo, ChannelPos
     requirePost($held === null, 'hotel_source_binding_held');
 }
 
+/** One typed publisher admission supplies the original, native and installed PRICE evidence for this row. */
+function assertTelegramMainHotelRevisionBinding(PDO $pdo, array $channel, array $row, array $resolved,
+    TelegramMainHotelRevisionEvidence $evidence, string $lock, ?int $restoredVersion): void
+{
+    $proof = $evidence->forRow($row);
+    try {
+        assertNativeRevisionChain($pdo, $proof['case'], $proof['manifest_row'], $proof['original_row'],
+            $proof['native_row'], $channel, $resolved, $proof['operation'], $proof['targets'],
+            $proof['public_unixtime'], $lock, $restoredVersion);
+    } catch (RuntimeException $error) {
+        // SQL/connection failures are not a publication-specific disagreement.
+        if (!in_array($error->getMessage(), ['promoted_target_conflict', 'promoted_target_missing_or_ambiguous',
+            'historical_native_version_missing_or_held', 'historical_snapshot_changed', 'historical_hotel_identity_conflict',
+            'historical_date_changed', 'live_revision_changed', 'unexpected_caption_link', 'historical_edit_not_observed',
+            'price_edit_origin_unconfirmed', 'historical_publication_held'], true)) throw $error;
+        throw new RuntimeException('hotel_source_binding_revision_changed', 0, $error);
+    }
+    assertTelegramMainHotelBindingJournals($row);
+}
+
 function assertTelegramMainHotelBindingNoDuplicate(PDO $pdo, int $channelId, array $row, string $lock): void
 {
     $hotel = (string)$row['hotel_id'];
@@ -260,16 +297,26 @@ function assertTelegramMainHotelBindingNoDuplicate(PDO $pdo, int $channelId, arr
 
 final class TelegramMainHotelBindingCommitUnknown extends RuntimeException {}
 
+function assertTelegramMainHotelRevisionAdmission(array $packet, ?TelegramMainHotelRevisionEvidence $evidence): void
+{
+    requirePost(array_key_exists('revision_evidence_sha256', $packet) === ($evidence !== null),
+        'hotel_source_binding_revision_evidence_required');
+    if ($evidence !== null) $evidence->assertPacket($packet);
+}
+
 /** Apply is callable only from the admitted publisher, which must supply its existing row guard. */
 function restoreTelegramMainHotelBindingPacket(PDO $pdo, ChannelPostRegistryService $registry, array $packet,
     string $approvedDigest, callable $publicCheck, ?callable $withRowGuard = null,
-    ?TelegramMainHotelCatalogueEvidence $catalogueEvidence = null, ?string &$stopReason = null, ?callable $clock = null): array
+    ?TelegramMainHotelCatalogueEvidence $catalogueEvidence = null, ?string &$stopReason = null, ?callable $clock = null,
+    ?TelegramMainHotelRevisionEvidence $revisionEvidence = null): array
 {
     $stopReason = null;
     requirePost(!$pdo->inTransaction(), 'hotel_source_binding_requires_own_transaction');
     requirePost(array_key_exists('catalogue_evidence_sha256', $packet) === ($catalogueEvidence !== null),
         'hotel_source_binding_catalogue_evidence_required');
     if ($catalogueEvidence !== null) $catalogueEvidence->assertPacket($packet);
+    assertTelegramMainHotelRevisionAdmission($packet, $revisionEvidence);
+    if ($withRowGuard !== null) $revisionEvidence?->assertWriteAdmitted();
     $clock ??= time(...);
     $expired = 'hotel_source_binding_evidence_expired';
     $stillFresh = static fn(): bool => $clock() < $packet['expires_at'];
@@ -282,18 +329,28 @@ function restoreTelegramMainHotelBindingPacket(PDO $pdo, ChannelPostRegistryServ
         'hotel_source_binding_public_preimage_changed', 'public_post_missing', 'public_post_invalid',
         'public_identity_changed', 'public_caption_invalid', 'public_caption_or_date_unavailable',
         'public_keyboard_unbounded', 'transfer_read_unavailable', 'transfer_target_editor_busy', 'transfer_content_editor_busy',
-        'transfer_source_editor_requires_readback'];
+        'transfer_source_editor_requires_readback', 'hotel_source_binding_revision_changed',
+        'hotel_source_binding_revision_evidence_changed', 'hotel_source_binding_revision_evidence_expired',
+        'public_caption_link_unverified', 'public_html_encoding'];
 
     foreach ($packet['rows'] as $row) {
         $base = ['publication_id'=>$row['source_publication_id'], 'source_message_id'=>$row['source_message_id'],
             'hotel_id'=>$row['hotel_id'], 'request_count'=>0, 'write_attempts'=>0];
+        $revision = ($row['identity_kind'] ?? null) === 'revision';
+        $assertFresh = static function () use ($stillFresh, $expired, $revision, $clock, $revisionEvidence): void {
+            requirePost($stillFresh(), $expired);
+            if ($revision) {
+                requirePost($revisionEvidence !== null, 'hotel_source_binding_revision_evidence_required');
+                requirePost($clock() < $revisionEvidence->expiresAt(), 'hotel_source_binding_revision_evidence_expired');
+            }
+        };
         try {
-            requirePost($stillFresh(), $expired);
+            $assertFresh();
             $public = $publicCheck($row);
-            requirePost($stillFresh(), $expired);
+            $assertFresh();
             $work = static function () use ($pdo, $registry, $packet, $approvedDigest, $apply, $mysql, $row,
-                $catalogueEvidence, $stillFresh, $expired): array {
-                requirePost($stillFresh(), $expired);
+                $catalogueEvidence, $revisionEvidence, $assertFresh): array {
+                $assertFresh();
                 if (!$apply && $mysql) {
                     requirePost($pdo->exec('SET TRANSACTION READ ONLY') !== false, 'hotel_source_binding_transaction_unavailable');
                 }
@@ -305,8 +362,8 @@ function restoreTelegramMainHotelBindingPacket(PDO $pdo, ChannelPostRegistryServ
                         && (int)$channel['config_version'] === $packet['channel_config_version'],
                         'hotel_source_binding_channel_changed');
                     $result = restoreTelegramHotelSourceBinding($pdo, $registry, $channel, $row, $approvedDigest,
-                        $apply, true, $catalogueEvidence);
-                    requirePost($stillFresh(), $expired);
+                        $apply, true, $catalogueEvidence, $revisionEvidence, $assertFresh);
+                    $assertFresh();
                 } catch (Throwable $error) {
                     if ($pdo->inTransaction()) $pdo->rollBack();
                     throw $error;
@@ -350,23 +407,24 @@ function assertTelegramMainHotelBindingJournals(array $row): void
 {
     clearstatcache(true);
     assertTransferSourceJournalClear($row['source_publication_id']);
-    if (($row['identity_kind'] ?? null) !== 'catalogue') assertTransferSourceJournalClear($row['identity_publication_id']);
+    if (!isset($row['identity_kind'])) assertTransferSourceJournalClear($row['identity_publication_id']);
     $directory = POST_OPS.'/anytour-issue1566-historical-tg-media-'.$row['source_message_id'].'-v1';
     requirePost(!file_exists($directory) && !is_link($directory), 'hotel_source_binding_held');
 }
 
 /** Called by the existing publisher after authenticating its APPLY admission and the exact packet artifact. */
 function applyAdmittedTelegramMainHotelBindingPacket(string $root, string $applicationSha, string $approvedDigest,
-    string $bytes, ?string $catalogueBytes = null, ?string $approvedCatalogueDigest = null): array
+    string $bytes, ?string $catalogueBytes = null, ?string $approvedCatalogueDigest = null,
+    ?TelegramMainHotelRevisionEvidence $revisionEvidence = null): array
 {
     return runTelegramMainHotelBindingPacket($root, $applicationSha, $approvedDigest, $bytes, true,
-        $catalogueBytes, $approvedCatalogueDigest);
+        $catalogueBytes, $approvedCatalogueDigest, $revisionEvidence);
 }
 
 function checkTelegramMainHotelBindingPacket(string $root, string $applicationSha, string $digest, string $bytes,
-    ?string $catalogueBytes = null, ?string $catalogueDigest = null): array
+    ?string $catalogueBytes = null, ?string $catalogueDigest = null, ?TelegramMainHotelRevisionEvidence $revisionEvidence = null): array
 {
-    return runTelegramMainHotelBindingPacket($root, $applicationSha, $digest, $bytes, false, $catalogueBytes, $catalogueDigest);
+    return runTelegramMainHotelBindingPacket($root, $applicationSha, $digest, $bytes, false, $catalogueBytes, $catalogueDigest, $revisionEvidence);
 }
 
 /** One fresh archive window can corroborate multiple explicitly approved MIDs. */
@@ -402,13 +460,16 @@ function telegramMainBindingPublicReader(array $mids, callable $read): callable
 }
 
 function runTelegramMainHotelBindingPacket(string $root, string $applicationSha, string $digest, string $bytes,
-    bool $apply, ?string $catalogueBytes = null, ?string $catalogueDigest = null): array
+    bool $apply, ?string $catalogueBytes = null, ?string $catalogueDigest = null, ?TelegramMainHotelRevisionEvidence $revisionEvidence = null): array
 {
     $packet = parseTelegramMainHotelBindingPacket($bytes, $digest, $applicationSha, time());
     $hasCatalogue = array_key_exists('catalogue_evidence_sha256', $packet);
     requirePost($hasCatalogue === ($catalogueDigest !== null) && $hasCatalogue === ($catalogueBytes !== null),
         'hotel_source_binding_catalogue_evidence_required');
     $catalogueEvidence = $hasCatalogue ? parseTelegramMainHotelCatalogueEvidence($catalogueBytes, $catalogueDigest, $packet) : null;
+    assertTelegramMainHotelRevisionAdmission($packet, $revisionEvidence);
+    $revisionEvidence?->assertRoot($root);
+    if ($apply) $revisionEvidence?->assertWriteAdmitted();
     transferRuntime($root, $applicationSha);
     ob_start();
     try {
@@ -476,7 +537,7 @@ function runTelegramMainHotelBindingPacket(string $root, string $applicationSha,
     } : null;
     $stopReason = null;
     $results = restoreTelegramMainHotelBindingPacket($pdo, new ChannelPostRegistryService($pdo),
-        $packet, $digest, $publicCheck, $guard, $catalogueEvidence, $stopReason);
+        $packet, $digest, $publicCheck, $guard, $catalogueEvidence, $stopReason, revisionEvidence: $revisionEvidence);
     return telegramMainHotelBindingPacketReport($results, $mids, $stopReason) + [
         'operation'=>TELEGRAM_MAIN_BINDING_OPERATION, 'mode'=>$apply ? 'registry_only' : 'read_only',
         'application_sha'=>$applicationSha, 'evidence_sha256'=>$digest, 'provider_write_attempts'=>0];

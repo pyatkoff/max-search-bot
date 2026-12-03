@@ -39,7 +39,7 @@ function telegramMainBindingFixturePublication(
     return [$registry->publication($registered['publication_id']), $message, $button];
 }
 
-function telegramMainBindingFixture(?PDO $pdo = null): array
+function telegramMainBindingFixture(?PDO $pdo = null, bool $ratedTitles = false): array
 {
     $pdo ??= new PDO('sqlite::memory:', null, null,
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
@@ -72,7 +72,7 @@ function telegramMainBindingFixture(?PDO $pdo = null): array
     foreach ($titles as $index => $title) {
         $hotel = 88001 + $index;
         $targetMid = 550001 + $index;
-        $caption = $title . "\nSeven nights with breakfast";
+        $caption = $title . ($ratedTitles ? ' 5*' : '') . "\nSeven nights with breakfast";
         $photoId = 'stable_photo_' . $hotel;
         [$identity] = telegramMainBindingFixturePublication($pdo, $registry, $small, 'any_toour',
             450001 + $index, $caption, $photoId, ['hotel_catalog_id' => $hotel, 'monitor_price_record_id' => 'sibling-price-only']);
@@ -662,6 +662,8 @@ function runTelegramMainHotelBindingRegression(): void
         unlink($databaseFile);
     }
 
+    require_once __DIR__.'/telegram_main_hotel_revision_binding.php';
+    runTelegramMainHotelRevisionBindingRegression();
     runTelegramMainHotelCatalogueBindingRegression();
     runTelegramMainHotelBindingFailureRegression();
 }

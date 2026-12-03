@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use function AnyTour\TelegramHotelRevision\nativeReceipt;
+use function AnyTour\TelegramHotelRevision\originalHotelHeadingMatches;
 use function AnyTour\TelegramHotelRevision\pinnedMember;
 use function AnyTour\TelegramHotelRevision\review;
 use function AnyTour\TelegramHotelRevision\sourceReceipt;
@@ -47,6 +48,7 @@ try {
             'formatting_verified'=>true,'existing_message_reused'=>true,'existing_token_resolves_to_current_version'=>true,'button_text'=>$label];
         $nrows[]=['mid'=>$mid,'publication_id'=>$id,'current_version_id'=>$newVersion,'native_state'=>'sent','hotel_id'=>null,
             'native_photo_sha256'=>$h($sig),'button_sha256'=>$h($button),'caption_sha256'=>$h($caption),
+            'content_sha256'=>$h('registry content '.$mid),
             'status'=>'native_structure_matches_missing_hotel_id','reasons'=>[],'canonical_url_matches'=>true,'one_expected_button'=>true,
             'single_native_photo'=>true,'self_token_current'=>true,'native_claim_held_or_unknown'=>false,'content_journal'=>'absent',
             'media_journal'=>'absent','media_operation_directory_observed'=>false,'write_admission'=>false];
@@ -72,7 +74,20 @@ try {
     $native=nativeReceipt($nativeBytes,$app,'123',$at);
     $report=review($cases,$manifest,$orig,$native);
     check(array_column($report['rows'],'state')===['historical_identity_matches','historical_identity_matches'],'independent exact recoveries');
+    $row=$report['rows'][0]['binding_row'];
+    check(count($row)===12 && $row['identity_kind']==='revision' && $row['source_message_id']==='310'
+        && $row['source_public_photo_sha256']===$h('tgme_widget_message_photo_wrap 12345')
+        && $row['source_photo_sha256']===$h('single_photo_310') && $row['source_content_hash']===$nrows[0]['content_sha256']
+        && $row['source_public_unixtime']===1792412950 && $row['source_public_caption_sha256']===$nrows[0]['caption_sha256'],
+        'packet row derives native and public pins from their respective sources');
     check($report['write_admission']===false && $report['provider_requests']===0,'offline only');
+    $originalHeading="Хургада\n\nSeagull Beach Resort & Club 4* — комфортный отель с песчаным пляжем\n\nПлюсы отеля";
+    check(originalHotelHeadingMatches($originalHeading,'SEAGULL BEACH RESORT & CLUB'),'case-insensitive full original heading');
+    check(!originalHotelHeadingMatches($originalHeading,'Club'),'reject suffix of a different full hotel name');
+    check(!originalHotelHeadingMatches($originalHeading."\nOther Resort 5*",'SEAGULL BEACH RESORT & CLUB'),
+        'a second hotel heading leaves the original ambiguous');
+    check(originalHotelHeadingMatches('✈️ Harbor Resort 5*','Harbor Resort') && originalHotelHeadingMatches('Harbor Resort','Harbor Resort'),
+        'unambiguous decorated rated heading and complete title-only caption');
     rejects(fn()=>review([$cases[0],$cases[0]],$manifest,$orig,$native),'invalid_or_duplicate_candidate');
     rejects(fn()=>sourceReceipt($events,$raw." "),'original_receipt_unverified');
     rejects(fn()=>sourceReceipt($events.$events,$raw),'unexpected_original_event');
@@ -88,7 +103,8 @@ try {
         ['old','photo_signature','max:12345'],['native','button_sha256',str_repeat('d',64)],
         ['native','native_state','unknown'],['native','self_token_current',false],['native','media_journal','present'],
         ['native','hotel_id',410],['native','one_expected_button',false],['native','native_photo_sha256',str_repeat('e',64)],
-        ['dupes','ambiguous_count',1],['dupes','matches_truncated',true],['case','hotel_title','Other Resort']
+        ['dupes','ambiguous_count',1],['dupes','matches_truncated',true],['case','hotel_title','Other Resort'],
+        ['native','content_sha256',null],['case','hotel_title',"\nHarbor Resort and Spa"],['case','hotel_title','Spa']
     ];
     foreach ($mutations as [$target,$key,$bad]) {
         $candidate=$cases; $o=$orig; $n=$native;
@@ -97,13 +113,23 @@ try {
         elseif ($target==='dupes') $n['hotel_duplicate_observations'][0][$key]=$bad;
         else $candidate[0][$key]=$bad;
         $out=review($candidate,$manifest,$o,$n);
-        check(array_column($out['rows'],'state')===['held','historical_identity_matches'],'isolate mismatch in '.$target.'/'.$key);
+        check(array_column($out['rows'],'state')===['held','historical_identity_matches']
+            && !isset($out['rows'][0]['binding_row']) && isset($out['rows'][1]['binding_row']), 'isolate mismatch in '.$target.'/'.$key);
     }
     $mid=$cases[0]['mid']; $button='https://t.me/anyru_bot?start=p_'.str_repeat('D',21).$mid;
+    $same=$native; $same['rows'][0]['current_version_id']=$orows[0]['version_id'];
+    $r=review($cases,$manifest,$orig,$same)['rows'][0];
+    check($r['reason']==='approved_body_or_price_changed' && !isset($r['binding_row']), 'same version cannot gain a PRICE block');
+    $older=$native; $older['rows'][0]['current_version_id']=$orows[0]['version_id']-1;
+    check(review($cases,$manifest,$orig,$older)['rows'][0]['reason']==='historical_identity_changed','current version predates approved edit');
     $base=$mrows[0]['new_text']; $n=$native; $n['rows'][0]['caption_sha256']=$h($base);
     file_put_contents($cases[0]['archive_html'],widget($mid,$base,$button,$label));
     file_put_contents($cases[0]['embed_html'],widget($mid,$base,'',$label));
     check(review($cases,$manifest,$orig,$n)['rows'][0]['state']==='historical_identity_matches','exact original caption without price');
+    $same['rows'][0]['caption_sha256']=$h($base);
+    $r=review($cases,$manifest,$orig,$same)['rows'][0];
+    check($r['state']==='historical_identity_matches' && $r['binding_row']['source_version_id']===$orows[0]['version_id'],
+        'the original accepted revision can still be current');
     $caption=$base."\n\n".$block;
     file_put_contents($cases[0]['archive_html'],str_replace('standard room','<a href="https://example.test/other">standard room</a>',widget($mid,$caption,$button,$label)));
     file_put_contents($cases[0]['embed_html'],widget($mid,$caption,'',$label));
