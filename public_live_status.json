@@ -1,49 +1,48 @@
 {
     "ok": true,
-    "generated_at": "2026-12-03T19:42:14+00:00",
+    "generated_at": "2026-12-03T23:52:52+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 18,
-        "raw_sessions": 18,
+        "sessions": 8,
+        "raw_sessions": 8,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 18,
+            "resolved": 8,
             "unresolved": 0
         },
-        "started": 15,
-        "needs_collected": 1,
-        "tours_opened": 1,
+        "started": 6,
+        "needs_collected": 2,
+        "tours_opened": 2,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 9,
-        "manager_replied": 2,
-        "customer_replied_after_manager": 1,
+        "manager_requested": 4,
+        "manager_replied": 0,
+        "customer_replied_after_manager": 0,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 2,
-            "still_unanswered": 7,
-            "measured_responses": 2,
-            "avg_seconds": 7294,
-            "max_seconds": 7350
+            "answered_after_90s": 0,
+            "still_unanswered": 2,
+            "measured_responses": 0,
+            "avg_seconds": null,
+            "max_seconds": null
         },
         "drop_points": {
-            "manager_requested": 7,
-            "collecting_needs": 5,
-            "started_only": 3,
-            "manager_replied": 1,
-            "tours_opened": 1,
-            "customer_replied_after_manager": 1
+            "manager_requested": 4,
+            "started_only": 2,
+            "collecting_needs": 1,
+            "tours_opened": 1
         },
         "flags": {
-            "manager_requested_no_reply": 7
+            "manager_requested_no_reply": 2,
+            "excessive_turns": 1
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-03T19:42:14Z",
+        "sampled_at": "2026-12-03T23:52:52Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -62,6 +61,6 @@
         },
         "queue_total": 129
     },
-    "since_utc": "2026-12-03 18:42:14",
+    "since_utc": "2026-12-03 22:52:52",
     "public_redacted": true
 }
