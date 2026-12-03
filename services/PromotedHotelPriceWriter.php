@@ -172,16 +172,18 @@ final class PromotedHotelPriceWriter
             $block = $item['price_block'];
             unset($item['price_block']);
             $attempted = false;
+            $unresolved = null;
             try {
                 if ($apply) $this->checkWindow();
                 $item += $this->update($item['publication'], $item['platform'], $item['url'], $item['hotel'],
-                    $block, $apply, $attempted);
+                    $block, $apply, $attempted, $unresolved);
             } catch (PromotedHotelPriceWindowClosed $error) {
+                if ($unresolved !== null) $item['pending_result'] = $unresolved;
                 $out[] = $item + ['result'=>'window_closed_before_write', 'reason'=>$error->getMessage()];
                 break;
             } catch (Throwable $error) {
                 $reason = $error->getMessage();
-                $item += ['result'=>$attempted ? 'unknown_after_write' : 'held_before_write',
+                $item += ['result'=>$attempted ? 'unknown_after_write' : ($unresolved ?? 'held_before_write'),
                     'reason'=>preg_match('/^[a-z0-9_]{1,100}$/D', $reason) ? $reason : 'native_editor_error'];
             }
             $out[] = $item;
@@ -202,8 +204,15 @@ final class PromotedHotelPriceWriter
         }
     }
 
-    private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply, bool &$attempted): array
+    private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply,
+        bool &$attempted, ?string &$unresolved = null): array
     {
+        $prior = $this->readJournal($id);
+        if (($prior['state'] ?? null) === 'started') {
+            $unresolved = 'unknown_after_write';
+            throw new RuntimeException('previous_price_edit_unknown');
+        }
+        if (($prior['state'] ?? null) === 'provider_verified') $unresolved = 'provider_verified_public_pending';
         $post = $this->registry->publication($id);
         $channel = $platform === 'max' ? self::MAX_CHANNEL : self::TG_CHANNEL;
         self::need(is_array($post) && $post['project_key'] === 'anytour' && $post['platform'] === $platform
@@ -217,45 +226,44 @@ final class PromotedHotelPriceWriter
         $check->execute([$id]);
         self::need($post['state'] === 'sent' && (int)$check->fetchColumn() === 0, 'original_operation_held');
 
-        $prior = $this->readJournal($id);
-        if (($prior['state'] ?? null) === 'started') throw new RuntimeException('previous_price_edit_unknown');
         $observed = self::observed($block);
         self::need($observed <= time() && time() - $observed < 129600, 'offer_expired_before_write');
         $published = $this->readPublicPost($platform, $url);
         self::need($published['caption'] === $snapshot['text'], 'public_caption_differs_from_registry');
         $new = self::revision($snapshot['text'], $block, $platform === 'telegram');
-        if ($new === $snapshot['text']) {
-            // A delayed public read closes the original provider receipt, never a new edit.
-            if (($prior['state'] ?? null) === 'provider_verified') {
-                self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
-                    && ($prior['url'] ?? null) === $url
-                    && is_int($prior['version'] ?? null) && $prior['version'] > 0
-                    && ($prior['new_version'] ?? null) === $post['version_id']
-                    && ($prior['next_hash'] ?? null) === hash('sha256', $snapshot['text'])
-                    && is_int($prior['at'] ?? null) && $prior['at'] > 0
-                    && ($snapshot['metadata']['source_event_id'] ?? null) === 'promoted-price:'.$id.':'.$prior['at']
-                    && ($snapshot['metadata']['observation_kind'] ?? null) === 'authorized_admin_content_edit',
-                    'previous_price_receipt_mismatch');
-                if ($platform === 'telegram') {
-                    $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
-                    $buttonText = ChannelPostButtonTransport::buttonLabel($post);
-                    self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
-                    self::need($published['buttons'] === [['text'=>$buttonText, 'url'=>$buttonUrl]],
-                        'public_telegram_button_unverified');
-                }
-                if ($apply) {
-                    $fresh = $this->registry->publication($id);
-                    $check->closeCursor();
-                    $check->execute([$id]);
-                    self::need($fresh === $post, 'publication_changed_before_reconcile');
-                    self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_reconcile');
-                    $this->checkWindow();
-                    $prior['state'] = 'verified';
-                    $this->writeJournal($id, $prior);
-                }
+        // Close the original edit against its own public image before considering a new offer.
+        if (($prior['state'] ?? null) === 'provider_verified') {
+            self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
+                && ($prior['url'] ?? null) === $url
+                && is_int($prior['version'] ?? null) && $prior['version'] > 0
+                && ($prior['new_version'] ?? null) === $post['version_id']
+                && ($prior['next_hash'] ?? null) === hash('sha256', $snapshot['text'])
+                && is_int($prior['at'] ?? null) && $prior['at'] > 0
+                && ($snapshot['metadata']['source_event_id'] ?? null) === 'promoted-price:'.$id.':'.$prior['at']
+                && ($snapshot['metadata']['observation_kind'] ?? null) === 'authorized_admin_content_edit',
+                'previous_price_receipt_mismatch');
+            if ($platform === 'telegram') {
+                $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
+                $buttonText = ChannelPostButtonTransport::buttonLabel($post);
+                self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
+                self::need($published['buttons'] === [['text'=>$buttonText, 'url'=>$buttonUrl]],
+                    'public_telegram_button_unverified');
             }
-            return ['result'=>'already_current', 'public_verified'=>true];
+            if ($apply) {
+                $fresh = $this->registry->publication($id);
+                $check->closeCursor();
+                $check->execute([$id]);
+                self::need($fresh === $post, 'publication_changed_before_reconcile');
+                self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_reconcile');
+                $this->checkWindow();
+                $prior['state'] = 'verified';
+                $this->writeJournal($id, $prior);
+            }
+            if ($new !== $snapshot['text']) {
+                return ['result'=>$apply ? 'previous_edit_reconciled' : 'previous_edit_pending', 'public_verified'=>true];
+            }
         }
+        if ($new === $snapshot['text']) return ['result'=>'already_current', 'public_verified'=>true];
         $channelKey = $platform.':'.(int)$post['channel']['config_version'];
         if (!isset($this->channelsVerified[$channelKey])) {
             $config = $post['channel'];

@@ -169,6 +169,10 @@ function promotedPriceReconciliationFixture(string $platform): array
     $snapshot = $adapt($raw);
     $snapshot['metadata']['hotel_catalog_id'] = $hotel;
     $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
+    // The Telegram fixture is an original configured target so run() can exercise its real queue.
+    if ($platform === 'telegram') {
+        $pdo->exec("INSERT INTO sqlite_sequence (name,seq) VALUES ('post_publications',19)");
+    }
     $original = $registry->registerPublication('anytour', $platform, 'fixture_bot', $channelId, $mid, $snapshot);
     promotedPriceCheck(is_array($original) && $registry->confirmObservedButton($original['publication_id'], $original['version_id']),
         'reconciliation_original_fixture_failed');
@@ -349,23 +353,28 @@ foreach (['telegram', 'max'] as $platform) {
     });
 }
 
-promotedPriceReconciliationCase('telegram', static function (array $fixture): void {
+function promotedPriceOfflinePlan(string $block): array
+{
     $targetBytes = file_get_contents(__DIR__.'/../config/promoted_hotel_price_targets.json');
     $feedHash = hash('sha256', 'offline-promoted-window');
     $plans = [];
     foreach (json_decode($targetBytes, true, 32, JSON_THROW_ON_ERROR) as $target) {
         $hotel = $target['hotel_id'];
         $platform = $target['platform'];
-        $plans[$hotel] ??= ['hotel_id'=>$hotel, 'price_block'=>$fixture['block']];
+        $plans[$hotel] ??= ['hotel_id'=>$hotel, 'price_block'=>$block];
         $plans[$hotel][$platform.'_url'] = $target['url'];
         $plans[$hotel][$platform.'_publication_id'] = $target['publication_id'];
     }
     $plan = ['feed_sha256'=>$feedHash, 'targets_sha256'=>hash('sha256', $targetBytes),
         'target_hotels'=>count($plans), 'eligible_hotels'=>count($plans), 'held'=>[], 'plans'=>array_values($plans)];
-    $jobs = PromotedHotelPriceWriter::jobsForPlan($plan, $feedHash, $targetBytes);
+    return [$plan, $feedHash, PromotedHotelPriceWriter::jobsForPlan($plan, $feedHash, $targetBytes)];
+}
+
+promotedPriceReconciliationCase('telegram', static function (array $fixture): void {
+    [$plan, $feedHash, $jobs] = promotedPriceOfflinePlan($fixture['block']);
     promotedPriceCheck(count($jobs) > 2, 'window_stop_needs_three_real_targets');
 
-    // Canonical production IDs are intentionally absent in this in-memory registry.
+    // The first two targets are absent from this in-memory registry.
     $calls = 0;
     $guard = static function () use (&$calls): void {
         if (++$calls > 1) throw new RuntimeException('fixture_window_revoked');
@@ -386,6 +395,81 @@ promotedPriceReconciliationCase('telegram', static function (array $fixture): vo
     promotedPriceCheck(promotedPriceJournalIdentity($fixture['path']) === $before
         && promotedPriceRegistryState($fixture['pdo']) === $expected, 'revocation_changed_saved_state');
 });
+
+function promotedPriceNewerBlock(string $block): string
+{
+    $observed = new DateTimeImmutable('-10 minutes', new DateTimeZone('Europe/Moscow'));
+    return preg_replace('/(?<=мониторингом )\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}(?= МСК)/u',
+        $observed->format('d.m.Y, H:i'), str_replace('102 233', '102 222', $block));
+}
+
+foreach (['max','telegram'] as $platform) {
+    promotedPriceReconciliationCase($platform, static function (array $fixture): void {
+        $fixture['block'] = promotedPriceNewerBlock($fixture['block']);
+        $before = promotedPriceJournalIdentity($fixture['path']);
+        $inspect = promotedPriceReconcile($fixture, false);
+        promotedPriceCheck($inspect['error'] === null && ($inspect['answer']['result'] ?? null) === 'previous_edit_pending'
+            && $inspect['reads'] === 1 && promotedPriceJournalIdentity($fixture['path']) === $before,
+            'inspect_consumed_prior_or_newer_offer:'.$fixture['platform']);
+        $apply = promotedPriceReconcile($fixture, true);
+        promotedPriceCheck($apply['answer'] === ['result'=>'previous_edit_reconciled', 'public_verified'=>true]
+            && $apply['error'] === null && $apply['reads'] === 1, 'new_offer_overrode_original_pending_receipt');
+        $saved = json_decode(file_get_contents($fixture['path']), true, 16, JSON_THROW_ON_ERROR);
+        promotedPriceCheck($saved === array_replace($fixture['receipt'], ['state'=>'verified']),
+            'new_offer_changed_confirmed_edit_identity');
+    });
+}
+foreach (['changed_receipt','public_mismatch','changed_button'] as $case) {
+    promotedPriceReconciliationCase('telegram', static function (array $fixture) use ($case): void {
+        $fixture['block'] = promotedPriceNewerBlock($fixture['block']);
+        if ($case === 'changed_receipt') {
+            $receipt = array_replace($fixture['receipt'], ['next_hash'=>hash('sha256', 'other caption')]);
+            file_put_contents($fixture['path'], json_encode($receipt,JSON_THROW_ON_ERROR)."\n");
+            $reason = 'previous_price_receipt_mismatch';
+        } elseif ($case === 'public_mismatch') {
+            $fixture['public']['caption'] = 'Earlier caption';
+            $reason = 'public_caption_differs_from_registry';
+        } else {
+            $fixture['public']['buttons'][0]['url'] = 'https://t.me/fixture_bot?start=p_foreign';
+            $reason = 'public_telegram_button_unverified';
+        }
+        promotedPriceReconciliationHeld($fixture, $reason);
+    });
+}
+
+foreach (['started', 'provider_verified'] as $priorState) {
+    promotedPriceReconciliationCase('telegram', static function (array $fixture) use ($priorState): void {
+        if ($priorState === 'started') {
+            $prior = array_replace($fixture['receipt'], ['state'=>'started']);
+            unset($prior['new_version']);
+            file_put_contents($fixture['path'], json_encode($prior,JSON_THROW_ON_ERROR)."\n");
+        }
+        $postId = $fixture['post']['publication_id'];
+        [$plan, $feedHash, $jobs] = promotedPriceOfflinePlan(promotedPriceNewerBlock($fixture['block']));
+        $jobIds = array_column($jobs, 'publication');
+        $offset = array_search($postId, $jobIds, true);
+        promotedPriceCheck(is_int($offset) && $offset < count($jobs)-1, 'pending_fixture_has_no_independent_successor');
+        $before = promotedPriceJournalIdentity($fixture['path']);
+        $registry = promotedPriceRegistryState($fixture['pdo']);
+        $reads = 0;
+        $reader = static function (string $platform, string $url) use ($fixture, &$reads): array {
+            $reads++;
+            promotedPriceCheck($platform === 'telegram' && $url === $fixture['url'], 'unexpected_public_target');
+            return ['caption'=>'Earlier caption', 'buttons'=>$fixture['public']['buttons']];
+        };
+        $fixture['pdo']->exec('PRAGMA query_only=ON');
+        $writer = new PromotedHotelPriceWriter($fixture['pdo'], $fixture['registry'], $fixture['directory'], $reader);
+        $rows = $writer->run($plan, $feedHash, true);
+        promotedPriceCheck(array_column($rows, 'publication') === $jobIds
+            && $rows[$offset+1]['result'] === 'held_before_write', 'prior_receipt_blocked_independent_target');
+        $expected = $priorState === 'started' ? 'unknown_after_write' : 'provider_verified_public_pending';
+        $reason = $priorState === 'started' ? 'previous_price_edit_unknown' : 'public_caption_differs_from_registry';
+        promotedPriceCheck($rows[$offset]['result'] === $expected && $rows[$offset]['reason'] === $reason
+            && $reads === ($priorState === 'started' ? 0 : 1), 'original_outcome_lost_in_batch:'.$priorState);
+        promotedPriceCheck(promotedPriceJournalIdentity($fixture['path']) === $before
+            && promotedPriceRegistryState($fixture['pdo']) === $registry, 'unresolved_original_receipt_was_rewritten');
+    });
+}
 
 // A cached public match cannot authorize a different receipt, even when its types can be coerced.
 foreach (['platform','hotel','url','version','new_version','at','next_hash','missing_at',
