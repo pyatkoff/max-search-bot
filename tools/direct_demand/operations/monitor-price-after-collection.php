@@ -276,15 +276,36 @@ function hook_finish_feed(array &$state,$lock,string $installed,array &$out):str
     return 'feed_completed';
 }
 
+/** Claim the collector's existing advisory lock and read its private original receipt. */
+function hook_native_receipt(string $expectedSha,int $now):array {
+    $dir='/var/www/anytoour/data/hotel-price-monitor';
+    $path=$dir.'/last-collection.json';
+    hook_need(realpath($dir)===$dir&&(fileperms($dir)&077)===0,'hook_native_receipt_path_invalid');
+    require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
+    $pdo=v2_data_db();
+    hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
+    // Keep this PDO session alive through the publisher. Process exit releases the lock.
+    $raw=hook_read($path,262144);
+    return monitor_hook_native_receipt($raw,$expectedSha,$now);
+}
+
 $inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')==='1'||($argv[1]??'')==='--inspect';
-$startedAt=time();$nightly=($argv[1]??'')==='--nightly';
+$startedAt=time();$native=($argv[1]??'')==='--native-receipt';$nightly=($argv[1]??'')==='--nightly'||$native;
+$nativeReceipt=null;$collectionStartedAt=getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null;
+$collectorRunId=getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null;
 $out=['ok'=>false,'mode'=>$inspect?'read_only_hook_inspection':'existing_monitor_post_feed_hook','new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0];
 try{
-    hook_need(count($argv)===1||(($inspect||$nightly)&&count($argv)===2),'hook_argument_invalid');
+    hook_need($native?count($argv)===3:(count($argv)===1||(($inspect||$nightly)&&count($argv)===2)),'hook_argument_invalid');
     hook_need(!($inspect&&$nightly),'hook_argument_invalid');
+    if($native){
+        hook_need($collectionStartedAt===null&&$collectorRunId===null,'hook_native_conflicting_identity');
+        $nativeReceipt=hook_native_receipt($argv[2],$startedAt);
+        $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
+        $out['native_receipt']=$nativeReceipt;
+    }
     if($nightly){
-        $nightGate=monitor_hook_nightly_gate([],$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null);
-        $out['run_policy']='collector_saved_monitor';$out['night_date']=$nightGate['night_date'];$out['budget_seconds']=1800;
+        $nightGate=monitor_hook_nightly_gate([],$startedAt,$collectionStartedAt,$collectorRunId,[],$nativeReceipt);
+        $out['run_policy']=$native?'native_timer_saved_monitor':'collector_saved_monitor';$out['night_date']=$nightGate['night_date'];$out['budget_seconds']=1800;
         if(!$nightGate['due']){
             $out['ok']=true;$out['skipped']=$nightGate['reason'];$out['nightly_cycle_completed']=false;$out['duration_seconds']=time()-$startedAt;
             hook_output_and_exit($out);
@@ -311,6 +332,7 @@ try{
     hook_need($inspect||$history['trailing_blank_lines']===0,'hook_journal_trailing_blank_stop');
     $out['journal_read']=$history['pin'];
     $state=$history['state']??['schema'=>1,'pending'=>null,'completed'=>[]];
+    if($native)hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
     if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
         || ($state['nightly_cycle']['state']??null)!=='started','tv1582_regular_collector_required');
     if($history['state']===null&&!$inspect)hook_append($lock,$state);
@@ -345,10 +367,10 @@ try{
                 'state'=>'interrupted_reconciled','post_writes'=>0,'feed_writes'=>0];
         }
         $attemptedRuns=$history['attempted_runs'];
-        $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+        $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
         if($nightGate['blocked'] && ($state['nightly_cycle']['collector_run_id']??null)===MONITOR_TV1582_RUN
             && monitor_tv1582_finish_pending($state,$lock,$history,$installed,$out)){
-            $nightGate=monitor_hook_nightly_gate($state,$startedAt,getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null,getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null,$attemptedRuns);
+            $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
         }
         if(!$nightGate['due']){
             $out['ok']=!$nightGate['blocked'];$out['skipped']=$nightGate['reason'];$out['nightly_cycle_completed']=false;
@@ -366,6 +388,10 @@ try{
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
     $roster=hook_measure($out,'publication_order_read',fn()=>hook_publication_order($roster,hook_read(getcwd().'/feed/hotel-posts-all.xml',4000000),$today,time()));$policy=monitor_hook_pass_policy($nightly,count($roster),$nightly?$startedAt:time());
+    if($native){
+        $policy['admit_until']=min($policy['admit_until'],$nativeReceipt['deadline']-$policy['finish_reserve_seconds']);
+        $policy['budget_seconds']=$nativeReceipt['deadline']-$startedAt;
+    }
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
     $snapshotsFetchedAt=time();$snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));$out['snapshot_reads']=1;

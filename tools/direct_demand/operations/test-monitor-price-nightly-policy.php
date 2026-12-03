@@ -200,6 +200,46 @@ check(monitor_hook_can_start_pair($legacy,1479,29)&&!monitor_hook_can_start_pair
     &&!monitor_hook_can_start_pair($legacy,1480,1),'legacy manual limit and deadline retained');
 check(!monitor_hook_snapshot_refresh_due(1000,1599)&&monitor_hook_snapshot_refresh_due(1000,1600),'saved export refreshed before fifteen minute expiry');
 check(monitor_hook_can_start_pair($night,1300,31)&&!monitor_hook_can_start_pair($night,2501,31),'budget rechecked after saved export read');
+$nativeStart='2026-12-03T14:45:01+00:00';
+$nativeFinish='2026-12-03T15:06:50+00:00';
+$nativeNow=instant('2026-12-03T15:07:05Z');
+$nativeRow=['started_at'=>$nativeStart,'finished_at'=>$nativeFinish,'state'=>'collected',
+    'result'=>['processed'=>100,'logical_processed'=>164,'failed'=>0,'partial'=>2,'observations_written'=>62900],
+    'price_gaps'=>null,'exit'=>0];
+$encodeNative=static fn(array $row):string=>json_encode($row,JSON_THROW_ON_ERROR)."\n";
+$parseNative=static function(array $row,int $at)use($encodeNative):array{
+    $raw=$encodeNative($row);return monitor_hook_native_receipt($raw,hash('sha256',$raw),$at);
+};
+$proof=$parseNative($nativeRow,$nativeNow);
+$nativeRun=$proof['collector_run_id'];
+check($nativeRun===monitor_hook_native_cycle_id($nativeStart)
+    &&$proof['deadline']===instant('2026-12-03T15:15:01Z')
+    &&$proof['finished_at']===$nativeFinish,'native identity and deadline come from the actual original timer start');
+$nativeGate=monitor_hook_nightly_gate([],$nativeNow,$nativeStart,$nativeRun,[],$proof);
+check($nativeGate['due']&&$nativeGate['cycle']['native_receipt_sha256']===$proof['receipt_sha256'],
+    'native receipt digest is preserved in the same writer journal');
+check(monitor_hook_preflight_cycle_identity_valid(monitor_hook_preflight_cycle_identity($nativeGate['cycle'])),
+    'native cycle is compatible with confirmed no-write receipts');
+rejects(fn()=>monitor_hook_nightly_gate([],$nativeNow,$nativeStart,$nativeRun),'hook_nightly_collector_run_invalid');
+rejects(fn()=>monitor_hook_nightly_gate([],$nativeNow,$nativeStart,$run,[],$proof),'hook_native_receipt_invalid');
+$nativeDone=$nativeGate['cycle'];$nativeDone['state']='budget_exhausted';
+$used=monitor_hook_attempted_collector_runs([json_encode(['nightly_cycle'=>$nativeDone],JSON_THROW_ON_ERROR)."\n"]);
+check(isset($used['run:'.$nativeRun]),'original native pass is indexed in the existing journal');
+check(!monitor_hook_nightly_gate(['nightly_cycle'=>$nativeDone],$nativeNow,$nativeStart,$nativeRun,$used,$proof)['due'],
+    'native cycle replay denied even after a terminal pass');
+check(monitor_hook_nightly_gate(['nightly_cycle'=>$nativeDone],$nativeNow,$nativeFinish,$run)['due'],
+    'new scheduled execution can follow a terminal native pass');
+rejects(fn()=>$parseNative($nativeRow,instant('2026-12-03T15:10:01Z')),'hook_native_deadline_elapsed');
+rejects(fn()=>$parseNative($nativeRow,instant('2026-12-03T15:06:49Z')),'hook_native_time_invalid');
+rejects(fn()=>monitor_hook_native_receipt($encodeNative($nativeRow),str_repeat('0',64),$nativeNow),'hook_native_receipt_changed');
+$emptyNative=$nativeRow;$emptyNative['result']['observations_written']=0;
+rejects(fn()=>$parseNative($emptyNative,$nativeNow),'hook_native_not_collected');
+$highNative=$nativeRow;$highNative['result']['processed']=101;
+rejects(fn()=>$parseNative($highNative,$nativeNow),'hook_native_not_collected');
+$busyNative=$nativeRow;$busyNative['state']='busy';
+rejects(fn()=>$parseNative($busyNative,$nativeNow),'hook_native_not_collected');
+$partialNative=$nativeRow;$partialNative['state']='partial';$partialNative['exit']=2;$partialNative['result']['failed']=3;
+check($parseNative($partialNative,$nativeNow)['collector_run_id']===$nativeRun,'same original retains its identity when its receipt digest differs');
 echo json_encode(['ok'=>true,'nightly_policy_cases'=>$checks,'supplier_calls'=>0,'post_writes'=>0,'journal_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
 
 
