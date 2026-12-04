@@ -106,7 +106,7 @@ final class PromotedHotelPriceWriter
             && ($plan['feed_sha256'] ?? null) === $feedHash, 'price_plan_mismatch');
         $rows = json_decode($targetBytes, true, 32, JSON_THROW_ON_ERROR);
         self::need(is_array($rows) && array_is_list($rows) && $rows !== [], 'invalid_promoted_targets');
-        $targets = $usedIds = $usedUrls = [];
+        $targets = $usedIds = $usedUrls = $heldTargets = [];
         $patterns = ['max'=>'~\Ahttps://max\.ru/anytour/[A-Za-z0-9_-]{1,100}\z~D',
             'telegram'=>'~\Ahttps://t\.me/anytour/[1-9][0-9]*\z~D'];
         foreach ($rows as $row) {
@@ -114,13 +114,37 @@ final class PromotedHotelPriceWriter
             $platform = $row['platform'] ?? null;
             $id = $row['publication_id'] ?? null;
             $url = $row['url'] ?? null;
-            self::need(is_array($row) && count($row) === 4 && is_int($hotel) && $hotel > 0
+            self::need(is_array($row) && is_int($hotel) && $hotel > 0
                 && is_int($id) && $id > 0 && is_string($platform) && isset($patterns[$platform])
                 && is_string($url) && preg_match($patterns[$platform], $url) === 1, 'invalid_promoted_target');
+            $held = array_key_exists('hold', $row);
+            $pinnedButton = array_key_exists('button_url_sha256', $row);
+            self::need(count($row) === 4 + (int)$held + (int)$pinnedButton
+                && (!$held || in_array($row['hold'], ['protected_post', 'pending_content_verification'], true)),
+                'invalid_promoted_target');
+            if ($pinnedButton) {
+                self::need($platform === 'max' && is_string($row['button_url_sha256'])
+                    && preg_match('/\A[0-9a-f]{64}\z/D', $row['button_url_sha256']) === 1, 'invalid_promoted_target');
+            }
             self::need(!isset($targets[$hotel][$platform]) && !isset($usedIds[$id]) && !isset($usedUrls[$url]),
                 'duplicate_promoted_target');
             $targets[$hotel][$platform] = $row;
             $usedIds[$id] = $usedUrls[$url] = true;
+            if ($held) $heldTargets[$id] = $row;
+        }
+        // Derive the writable scope from the registry. Check every reported hold, including mixed-platform hotels.
+        foreach ($heldTargets as $target) unset($targets[$target['hotel_id']][$target['platform']]);
+        $reportedHolds = array_key_exists('held_targets', $plan) ? $plan['held_targets'] : [];
+        self::need(is_array($reportedHolds) && array_is_list($reportedHolds)
+            && count($reportedHolds) === count($heldTargets), 'price_plan_mismatch');
+        foreach ($reportedHolds as $reported) {
+            $id = $reported['publication_id'] ?? null;
+            self::need(is_array($reported) && is_int($id) && isset($heldTargets[$id])
+                && count($reported) === count($heldTargets[$id]), 'price_plan_mismatch');
+            foreach ($heldTargets[$id] as $key => $value) {
+                self::need(($reported[$key] ?? null) === $value, 'price_plan_mismatch');
+            }
+            unset($heldTargets[$id]);
         }
         self::need(($plan['target_hotels'] ?? null) === count($targets)
             && is_array($plan['plans'] ?? null) && array_is_list($plan['plans'])
@@ -129,13 +153,14 @@ final class PromotedHotelPriceWriter
         foreach ($plan['held'] as $held) {
             $hotel = $held['hotel_id'] ?? null;
             self::need(is_int($hotel) && isset($targets[$hotel]) && is_string($held['reason'] ?? null)
-                && $held['reason'] !== '', 'price_plan_mismatch');
+                && $held['reason'] !== '' && (($targets[$hotel] === []) === ($held['reason'] === 'all_targets_held')),
+                'price_plan_mismatch');
             unset($targets[$hotel]);
         }
         $jobs = [];
         foreach ($plan['plans'] as $row) {
             $hotel = $row['hotel_id'] ?? null;
-            self::need(is_int($hotel) && isset($targets[$hotel]) && is_string($row['price_block'] ?? null)
+            self::need(is_int($hotel) && !empty($targets[$hotel]) && is_string($row['price_block'] ?? null)
                 && self::completePrice($row['price_block']), 'price_plan_mismatch');
             $bindingFields = preg_grep('/_(?:url|publication_id)\z/D', array_keys($row));
             self::need(count($bindingFields) === 2 * count($targets[$hotel]), 'price_plan_mismatch');
@@ -149,8 +174,10 @@ final class PromotedHotelPriceWriter
                 }
                 self::need(($row[$urlKey] ?? null) === $target['url']
                     && ($row[$idKey] ?? null) === $target['publication_id'], 'price_plan_mismatch');
-                $jobs[] = ['hotel'=>$hotel, 'platform'=>$platform, 'publication'=>$target['publication_id'],
+                $job = ['hotel'=>$hotel, 'platform'=>$platform, 'publication'=>$target['publication_id'],
                     'url'=>$target['url'], 'price_block'=>$row['price_block']];
+                if (isset($target['button_url_sha256'])) $job['button_url_sha256'] = $target['button_url_sha256'];
+                $jobs[] = $job;
             }
             unset($targets[$hotel]);
         }
@@ -163,20 +190,34 @@ final class PromotedHotelPriceWriter
         return $jobs;
     }
 
-    public function run(array $plan, string $feedHash, bool $apply, ?int $maxPublicationId = null): array
+    public function run(array $plan, string $feedHash, bool $apply, ?int $maxPublicationId = null,
+        ?array $allowedPublicationIds = null): array
     {
         $targetBytes = file_get_contents(self::TARGET_FILE);
         self::need(is_string($targetBytes), 'promoted_targets_unavailable');
+        $jobs = self::jobsForPlan($plan, $feedHash, $targetBytes, $maxPublicationId);
+        if ($allowedPublicationIds !== null) {
+            self::need(array_is_list($allowedPublicationIds), 'invalid_publication_scope');
+            $allowed = [];
+            foreach ($allowedPublicationIds as $publicationId) {
+                self::need(is_int($publicationId) && $publicationId > 0 && !isset($allowed[$publicationId]),
+                    'invalid_publication_scope');
+                $allowed[$publicationId] = true;
+            }
+            self::need($maxPublicationId === null || isset($allowed[$maxPublicationId]), 'publication_outside_scope');
+            $jobs = array_filter($jobs, static fn(array $job): bool => isset($allowed[$job['publication']]));
+        }
         $out = [];
-        foreach (self::jobsForPlan($plan, $feedHash, $targetBytes, $maxPublicationId) as $item) {
+        foreach ($jobs as $item) {
             $block = $item['price_block'];
-            unset($item['price_block']);
+            $buttonHash = $item['button_url_sha256'] ?? null;
+            unset($item['price_block'], $item['button_url_sha256']);
             $attempted = false;
             $unresolved = null;
             try {
                 if ($apply) $this->checkWindow();
                 $item += $this->update($item['publication'], $item['platform'], $item['url'], $item['hotel'],
-                    $block, $apply, $attempted, $unresolved);
+                    $block, $apply, $attempted, $unresolved, $buttonHash);
             } catch (PromotedHotelPriceWindowClosed $error) {
                 if ($unresolved !== null) $item['pending_result'] = $unresolved;
                 $out[] = $item + ['result'=>'window_closed_before_write', 'reason'=>$error->getMessage()];
@@ -205,7 +246,7 @@ final class PromotedHotelPriceWriter
     }
 
     private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply,
-        bool &$attempted, ?string &$unresolved = null): array
+        bool &$attempted, ?string &$unresolved = null, ?string $buttonHash = null): array
     {
         $prior = $this->readJournal($id);
         if (($prior['state'] ?? null) === 'started') {
@@ -221,6 +262,10 @@ final class PromotedHotelPriceWriter
         $snapshot = $post['snapshot'];
         $canonicalId = $snapshot['metadata']['hotel_catalog_id'] ?? null;
         self::need($canonicalId === null || (int)$canonicalId === $hotel, 'original_hotel_mismatch');
+        if ($buttonHash !== null) {
+            $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
+            self::need($buttonUrl !== '' && hash('sha256', $buttonUrl) === $buttonHash, 'original_hotel_button_mismatch');
+        }
         $check = $this->pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (
             state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
         $check->execute([$id]);

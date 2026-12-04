@@ -133,6 +133,53 @@ $rejectPlan($plan, [$tg, array_replace($tg, ['hotel_id'=>174,'publication_id'=>3
 $rejectPlan($plan, [$tg, array_replace($tg, ['url'=>'https://t.me/anytour/1792','publication_id'=>3575])], 'duplicate_promoted_target');
 $rejectPlan($plan, [$tg, array_replace($max, ['url'=>'https://max.ru/channel_anytour/wrong'])], 'invalid_promoted_target');
 
+$protected = array_replace($max, ['hotel_id'=>415, 'hold'=>'protected_post']);
+$pending = array_replace($max, ['publication_id'=>3576, 'url'=>'https://max.ru/anytour/Other',
+    'hold'=>'pending_content_verification']);
+$mixedScope = [$tg, $protected, $pending];
+$mixedBytes = json_encode($mixedScope, JSON_THROW_ON_ERROR);
+$mixed = $plan;
+$mixed['targets_sha256'] = hash('sha256', $mixedBytes);
+$mixed['eligible_hotels'] = 1;
+$mixed['plans'] = [$plan['plans'][0]];
+$mixed['held_targets'] = [$pending, $protected];
+$mixed['held'] = [['hotel_id'=>174, 'reason'=>'all_targets_held']];
+promotedPriceCheck(PromotedHotelPriceWriter::jobsForPlan($mixed, $feedHash, $mixedBytes) === [$jobs[0]],
+    'held_max_interfered_with_telegram');
+$missingHolds = $mixed;
+unset($missingHolds['held_targets']);
+$rejectPlan($missingHolds, $mixedScope, 'price_plan_mismatch');
+foreach ([[$pending, $pending], [$pending, array_replace($protected, ['hold'=>'pending_content_verification'])],
+    [$protected], null] as $invalidHolds) {
+    $rejectPlan(array_replace($mixed, ['held_targets'=>$invalidHolds]), $mixedScope, 'price_plan_mismatch');
+}
+$forged = $mixed;
+$forged['plans'][0] += ['max_url'=>$protected['url'], 'max_publication_id'=>$protected['publication_id']];
+$rejectPlan($forged, $mixedScope, 'price_plan_mismatch');
+$forged = $mixed;
+$forged['held'][0]['reason'] = 'missing_or_duplicate_feed_offer';
+$rejectPlan($forged, $mixedScope, 'price_plan_mismatch');
+$forged['held'] = [];
+$forged['eligible_hotels'] = 2;
+$forged['plans'][] = ['hotel_id'=>174, 'price_block'=>$price];
+$rejectPlan($forged, $mixedScope, 'price_plan_mismatch');
+foreach ([null, true, '', 'approved'] as $invalidReason) {
+    $rejectPlan($mixed, [$tg, array_replace($protected, ['hold'=>$invalidReason]), $pending], 'invalid_promoted_target');
+}
+$digest = hash('sha256', 'exact archived MAX button URL');
+$pinnedScope = [$tg, $max + ['button_url_sha256'=>$digest]];
+$pinnedBytes = json_encode($pinnedScope, JSON_THROW_ON_ERROR);
+$pinnedPlan = $plan;
+$pinnedPlan['targets_sha256'] = hash('sha256', $pinnedBytes);
+$pinnedPlan['plans'][1]['button_url_sha256'] = str_repeat('0',64);
+$pinnedJobs = PromotedHotelPriceWriter::jobsForPlan($pinnedPlan, $feedHash, $pinnedBytes);
+promotedPriceCheck($pinnedJobs === [$jobs[0], $jobs[1] + ['button_url_sha256'=>$digest]], 'untrusted_button_digest');
+foreach ([strtoupper($digest), '', null] as $badHash) {
+    $rejectPlan($plan, [$tg, $max + ['button_url_sha256'=>$badHash]], 'invalid_promoted_target');
+}
+$rejectPlan($plan, [$tg + ['button_url_sha256'=>$digest], $max], 'invalid_promoted_target');
+$rejectPlan($plan, [$tg, $max + ['unknown_metadata'=>1]], 'invalid_promoted_target');
+
 /** A successful native edit whose public readback was delayed, entirely offline. */
 function promotedPriceReconciliationFixture(string $platform): array
 {
@@ -236,12 +283,14 @@ function promotedPriceReconcile(array $fixture, bool $apply, ?Closure $duringRea
     };
     $writer = new PromotedHotelPriceWriter($pdo, $fixture['registry'], $fixture['directory'], $reader, $requireWindow);
     $attempted = false;
+    $unresolved = null;
     $answer = null;
     $error = null;
     $pdo->exec('PRAGMA query_only=ON');
     try {
         $answer = (new ReflectionMethod($writer,'update'))->invokeArgs($writer,
-            [$fixture['post']['publication_id'], $fixture['platform'], $fixture['url'], $fixture['hotel'], $fixture['block'], $apply, &$attempted]);
+            [$fixture['post']['publication_id'], $fixture['platform'], $fixture['url'], $fixture['hotel'], $fixture['block'],
+                $apply, &$attempted, &$unresolved, $fixture['button_url_sha256'] ?? null]);
     } catch (Throwable $failure) {
         $error = $failure->getMessage();
     } finally {
@@ -267,6 +316,16 @@ function promotedPriceJournalIdentity(string $path): array
     clearstatcache(true,$path);
     return ['bytes'=>file_get_contents($path), 'inode'=>fileinode($path)];
 }
+
+promotedPriceReconciliationCase('max', static function (array $fixture): void {
+    $before = promotedPriceJournalIdentity($fixture['path']);
+    $fixture['button_url_sha256'] = hash('sha256','another hotel button');
+    promotedPriceReconciliationHeld($fixture, 'original_hotel_button_mismatch', null, 0);
+    $fixture['button_url_sha256'] = hash('sha256', ChannelPostButtonTransport::buttonUrl($fixture['post']));
+    $result = promotedPriceReconcile($fixture, false);
+    promotedPriceCheck($result['error'] === null && $result['answer']['result'] === 'already_current'
+        && promotedPriceJournalIdentity($fixture['path']) === $before, 'matching_button_pin_rejected');
+});
 
 function promotedPriceReconciliationHeld(array $fixture, string $reason, ?Closure $duringRead = null, int $reads = 1): void
 {
@@ -357,18 +416,51 @@ function promotedPriceOfflinePlan(string $block): array
 {
     $targetBytes = file_get_contents(__DIR__.'/../config/promoted_hotel_price_targets.json');
     $feedHash = hash('sha256', 'offline-promoted-window');
-    $plans = [];
+    $plans = $heldTargets = $allHotels = [];
     foreach (json_decode($targetBytes, true, 32, JSON_THROW_ON_ERROR) as $target) {
         $hotel = $target['hotel_id'];
+        $allHotels[$hotel] = true;
+        if (isset($target['hold'])) {
+            $heldTargets[] = $target;
+            continue;
+        }
         $platform = $target['platform'];
         $plans[$hotel] ??= ['hotel_id'=>$hotel, 'price_block'=>$block];
         $plans[$hotel][$platform.'_url'] = $target['url'];
         $plans[$hotel][$platform.'_publication_id'] = $target['publication_id'];
     }
+    $held = [];
+    foreach (array_diff_key($allHotels, $plans) as $hotel => $_) {
+        $held[] = ['hotel_id'=>$hotel, 'reason'=>'all_targets_held'];
+    }
     $plan = ['feed_sha256'=>$feedHash, 'targets_sha256'=>hash('sha256', $targetBytes),
-        'target_hotels'=>count($plans), 'eligible_hotels'=>count($plans), 'held'=>[], 'plans'=>array_values($plans)];
+        'target_hotels'=>count($allHotels), 'eligible_hotels'=>count($plans), 'held'=>$held,
+        'held_targets'=>$heldTargets, 'plans'=>array_values($plans)];
     return [$plan, $feedHash, PromotedHotelPriceWriter::jobsForPlan($plan, $feedHash, $targetBytes)];
 }
+
+promotedPriceReconciliationCase('telegram', static function (array $fixture): void {
+    [$plan, $feedHash, $jobs] = promotedPriceOfflinePlan($fixture['block']);
+    $calls = 0;
+    $guard = static function () use (&$calls): void { $calls++; };
+    $writer = new PromotedHotelPriceWriter($fixture['pdo'], $fixture['registry'], $fixture['directory'],
+        static function (): array { throw new LogicException('unexpected_public_read'); }, $guard);
+    $fixture['pdo']->exec('PRAGMA query_only=ON');
+    $expectedId = $jobs[0]['publication'];
+    promotedPriceCheck($writer->run($plan, $feedHash, true, null, []) === [], 'empty_scope_processed_job');
+    $scoped = $writer->run($plan, $feedHash, true, null, [$expectedId]);
+    promotedPriceCheck(array_column($scoped,'publication') === [$expectedId] && $calls === 1,
+        'window_processed_outside_scope');
+    foreach ([[$expectedId, [], 'publication_outside_scope'], [null, [strval($expectedId)], 'invalid_publication_scope'],
+        [null, [$expectedId, $expectedId], 'invalid_publication_scope']] as [$single, $allowed, $reason]) {
+        try {
+            $writer->run($plan, $feedHash, true, $single, $allowed);
+            throw new LogicException('invalid_scope_accepted');
+        } catch (RuntimeException $failure) {
+            promotedPriceCheck($failure->getMessage() === $reason && $calls === 1, 'invalid_scope_processed_job');
+        }
+    }
+});
 
 promotedPriceReconciliationCase('telegram', static function (array $fixture): void {
     [$plan, $feedHash, $jobs] = promotedPriceOfflinePlan($fixture['block']);
@@ -527,4 +619,5 @@ promotedPriceReconciliationCase('telegram', static function (array $fixture): vo
         ->execute([$fixture['original']['version_id']]);
     promotedPriceReconciliationHeld($fixture,'original_operation_held',null,0);
 });
+require_once __DIR__.'/promoted_hotel_price_scope_cases.php';
 echo "promoted hotel price editor regression passed\n";
