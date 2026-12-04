@@ -962,6 +962,54 @@ foreach(['pending','pin','cycle','early'] as $bad){
 $tampered=$readFailureClosed['nightly_cycle'];$tampered['recovery']['result_sha256']=str_repeat('0',64);
 monitor_price_require(!monitor_hook_saved_read_failure_cycle_valid($tampered),'saved_read_failure_tampered_proof_accepted');$cases++;
 
+
+require_once __DIR__.'/monitor-price-tv1582-manifest.php';
+require_once __DIR__.'/monitor-price-tv1582-recovery.php';
+require_once __DIR__.'/monitor-price-journal-preparation.php';
+if (PHP_OS_FAMILY === 'Linux') {
+    $dir = sys_get_temp_dir().'/price-journal-'.bin2hex(random_bytes(6));
+    $path = $dir.'/journal.jsonl';
+    $cache = $path.'.prepared-v1.json';
+    $bundle = str_repeat('a',64);
+    $original = "{\"schema\":1,\"pending\":null,\"completed\":[],\"example\":1.0}\n";
+    mkdir($dir,0700);
+    $stream = null;
+    try {
+        file_put_contents($path,$original);
+        $stream = fopen($path,'rb');
+        monitor_price_require(flock($stream, LOCK_SH|LOCK_NB),'prepare_test_lock');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='prepared','prepare_initial');
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===monitor_hook_read_history($stream),'prepare_result_changed');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='current','prepare_repeated_full_read');
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,str_repeat('b',64))===null,'prepare_wrong_bundle');
+        monitor_price_require((fileperms($cache)&0777)===0600,'prepare_cache_permissions');
+        file_put_contents($cache,"{");
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'prepare_invalid_cache');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='prepared','prepare_rebuild_after_bad_cache');
+
+        flock($stream,LOCK_UN);
+        file_put_contents($path,str_replace('1.0','2.0',$original));
+        monitor_price_require(flock($stream,LOCK_EX|LOCK_NB),'prepare_test_exclusive');
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'prepare_missed_same_size_rewrite');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='prepared','prepare_rebuild_after_rewrite');
+        flock($stream,LOCK_UN);
+        file_put_contents($path,$original,FILE_APPEND);
+        monitor_price_require(flock($stream,LOCK_EX|LOCK_NB),'prepare_test_append_lock');
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'prepare_missed_append');
+        flock($stream,LOCK_UN);
+        rename($path,$dir.'/old');
+        file_put_contents($path,$original);
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'prepare_missed_replacement');
+        $cases+=11;
+    } finally {
+        if (is_resource($stream)) fclose($stream);
+        foreach ([$path,$cache,$dir.'/old'] as $file) {
+            if (is_file($file)) unlink($file);
+        }
+        rmdir($dir);
+    }
+}
+
 echo 'MONITOR_PRICE_HOOK_OK cases='.$cases." no_provider_calls=1 no_writes=1\n";
 
 

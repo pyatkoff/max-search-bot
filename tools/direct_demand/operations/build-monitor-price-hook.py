@@ -12,6 +12,8 @@ hook_contract = source('monitor-price-hook-contract.php').replace("require_once 
 editor = source('update-commercial-price-20261104-remaining1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
 writer = source('publish-commercial-channel-hotel-feeds-20261103-1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
 driver = source('monitor-price-after-collection.php').replace("require_once __DIR__.'/monitor-price-hook-contract.php';", '')
+journal_preparation = source('monitor-price-journal-preparation.php')
+driver = driver.replace("require_once __DIR__.'/monitor-price-journal-preparation.php';", '')
 recovery_sources = []
 for file in ('monitor-price-tv1582-manifest.php', 'monitor-price-tv1582-recovery.php'):
     recovery_sources.append(source(file))
@@ -38,6 +40,6 @@ values = {'HOOK_ACCEPTED_BASE': '8164359eba9a633f3f25d743e534386ecffe622f',
 result = prefix + "if(PHP_SAPI!=='cli'){http_response_code(404);exit;}\n"
 result += ''.join('const '+key+'='+json.dumps(value)+';\n' for key, value in values.items())
 redirect_contract = source('monitor-price-telegram-ads19.php')
-result += '\n'.join([contract, hook_contract, redirect_contract, *recovery_sources, driver])
+result += '\n'.join([contract, hook_contract, redirect_contract, *recovery_sources, journal_preparation, driver])
 dest = pathlib.Path(sys.argv[1]); dest.write_text(result)
 print(json.dumps({'bytes': len(result.encode()), 'sha256': hashlib.sha256(result.encode()).hexdigest(), 'pairs': len(rows), 'supplier_calls': 0}))
