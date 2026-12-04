@@ -68,10 +68,19 @@ function time():int { global $fixture;return $fixture['clock']; }
 function hrtime(bool $number=false):int|array { global $fixture;return ++$fixture['ticks']*1000000; }
 function monitor_hook_read_history($handle):array { global $fixture;$fixture['events'][]='history';return $fixture['history']; }
 function hook_append($handle,array $state):void { global $fixture;$fixture['events'][]='append';$fixture['appends'][]=$state; }
-function hook_snapshots(array $rows,DateTimeImmutable $today):array {
+function hook_snapshots(array $rows,DateTimeImmutable $today,?callable $callback=null,bool $deferUnavailable=false):array {
     global $fixture;$ids=array_column($rows,'tourvisor_hotel_id');$fixture['reads'][]=$ids;$read=count($fixture['reads']);
+    $fixture['events'][]='source:'.$ids[0];
     $fixture['clock']+=$fixture['read_advance'][$read]??0;
-    return array_fill_keys($ids,['read'=>$read]);
+    if (isset($fixture['read_error'][$read])) throw new RuntimeException($fixture['read_error'][$read]);
+    $snapshots=array_fill_keys($ids,['read'=>$read]);
+    foreach ($fixture['unavailable']??[] as $id) {
+        if (array_key_exists($id,$snapshots)) {
+            check($deferUnavailable,'unavailable_source_outside_native');
+            $snapshots[$id]=null;
+        }
+    }
+    return $snapshots;
 }
 function hook_journal(string $operation):array { return ['operation'=>$operation,'complete'=>true]; }
 function monitor_hook_apply_abandonment(array $state,array $journal):?array { return null; }
@@ -184,7 +193,7 @@ $scanMarker="        \$out['scanned_pairs']++;";
 $loop=source_between($driver,'    foreach($roster as',$scanMarker).$scanMarker;
 define_source('function run_refresh_fixture(int $admitUntil):array {global $fixture;
     $roster=monitor_hook_order([9=>["tourvisor_hotel_id"=>30],7=>["tourvisor_hotel_id"=>10],42=>["tourvisor_hotel_id"=>20]],[]);
-    $inspect=false;$nightly=true;$policy=["admit_until"=>$admitUntil,"pair_limit"=>100];$today=new DateTimeImmutable("@0");
+    $native=false;$inspect=false;$nightly=true;$policy=["admit_until"=>$admitUntil,"pair_limit"=>100];$today=new DateTimeImmutable("@0");
     $out=["updated_pairs"=>0,"scanned_pairs"=>0];$processed=[];'.$initialRead.$loop.'
         $tv=$row["tourvisor_hotel_id"];check(isset($snapshots[$tv]),"current_snapshot_omitted");
         $processed[$tv]=$snapshots[$tv]["read"];$fixture["clock"]+=700;
@@ -195,6 +204,41 @@ check($result['processed']===[10=>1,20=>2,30=>3]&&$result['out']['snapshot_reads
 reset_fixture();$fixture['read_advance'][2]=400;$result=run_refresh_fixture(2000);
 check($fixture['reads']===[[10,20,30],[20,30]]&&$result['processed']===[10=>1]
     &&$result['out']['scanned_pairs']===1&&$result['out']['bounded_pass_stopped']===true,'refresh_overran_budget_or_counted_unscanned_current');
+
+// Drive the native read/hold prefix and its actual cycle terminal using independent
+// completed-pair journal fixtures. No post editor or external source is invoked.
+$nativeLoop=source_between($driver,'    foreach($roster as','            if (monitor_hook_telegram_redirect');
+$terminal=source_between($driver,"    if(\$nightly){\n        \$state['nightly_cycle']['state']=", "    if (\$native) {\n        // The original primary cycle");
+define_source('function run_native_batch_fixture(int $count,int $admitUntil):array {global $fixture;
+    $native=true;$nightly=true;$inspect=false;$startedAt=time();$lock=null;$today=new DateTimeImmutable("@0");
+    $roster=array_map(static fn(int $id):array=>["tourvisor_hotel_id"=>$id],range(1,$count));
+    $policy=["admit_until"=>$admitUntil,"pair_limit"=>100];$out=["updated_pairs"=>0,"unchanged_pairs"=>0,"eligible_pairs"=>0,"held_pairs"=>0,"scanned_pairs"=>0,"deferred"=>[]];
+    $state=["pending"=>null,"completed"=>[],"nightly_cycle"=>["state"=>"started"]];'.$initialRead.$nativeLoop.'
+            $fixture["events"][]="complete:".$tv;$state["completed"][$tv]=["operation"=>"original-".$tv];$out["updated_pairs"]++;
+            hook_append($lock,$state);$fixture["clock"]+=$fixture["after_pair"][$tv]??0;
+        }catch(Throwable $e){throw $e;}
+    }'.$terminal.'return ["state"=>$state,"out"=>$out];}');
+reset_fixture();$fixture['unavailable']=range(26,30);$result=run_native_batch_fixture(51,2000);
+check($fixture['reads']===[range(1,25),range(26,50),[51]],'native_batch_changed_order_or_size');
+check(array_search('complete:25',$fixture['events'],true)<array_search('source:26',$fixture['events'],true),'native_first_pairs_waited_for_second_source_batch');
+check($result['out']['updated_pairs']===46 && $result['out']['source_unread_ids']===range(26,30)
+    && array_column($result['out']['deferred'],'tourvisor_hotel_id')===range(26,30),'native_source_unread_ids_or_completed_count_wrong');
+$expected=array_values(array_diff(range(1,51),range(26,30)));
+check(array_keys($result['state']['completed'])===$expected && $result['state']['pending']===null
+    && $result['state']['nightly_cycle']['source_unread_ids']===range(26,30) && end($fixture['appends'])===$result['state'],
+    'later_source_failure_lost_confirmed_independent_operations');
+reset_fixture();$fixture['read_advance'][2]=1000;$result=run_native_batch_fixture(51,2000);
+check($fixture['reads']===[range(1,25),range(26,50)] && array_keys($result['state']['completed'])===range(1,25)
+    && $result['out']['scanned_pairs']===25 && $result['state']['nightly_cycle']['state']==='budget_exhausted',
+    'native_read_crossing_deadline_admitted_more_pairs');
+reset_fixture();$result=run_native_batch_fixture(51,1000);
+check($fixture['reads']===[] && $result['out']['updated_pairs']===0 && $result['out']['scanned_pairs']===0,'already_expired_window_read_source');
+reset_fixture();$fixture['read_error'][2]='hook_native_deadline_elapsed';$result=run_native_batch_fixture(51,2000);
+check(array_keys($result['state']['completed'])===range(1,25) && $result['state']['nightly_cycle']['state']==='budget_exhausted',
+    'deadline_during_transport_retry_lost_completed_pairs');
+reset_fixture();$fixture['after_pair'][1]=601;$result=run_native_batch_fixture(27,3000);
+check($fixture['reads']===[range(1,25),range(2,26),[27]] && $result['out']['updated_pairs']===27,
+    'native_expired_snapshot_reused_or_revisited_finished_pair');
 
 // A real hook_finish_feed failure path tests the new timing closure's reference
 // capture: the child failure must remain pending and recorded, never completed.

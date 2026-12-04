@@ -142,6 +142,28 @@ try {
     hook_test_check($error->getMessage()==='hook_http_read_failed'&&$transportCalls===2,'hook_export_unbounded_retry');
 }
 
+$nativeCalls=[];
+$nativeSnapshots=hook_snapshots($snapshotRoster,$priorityTime,static function(string $url)use(&$nativeCalls):string{
+    parse_str(parse_url($url,PHP_URL_QUERY),$query);
+    $ids=array_map('intval',$query['tourvisorHotelIds']);
+    $nativeCalls[]=$ids;
+    if (count($ids)>5 || $ids[0]===6) throw new RuntimeException('hook_http_read_failed');
+    return json_encode(['ok'=>true,'items'=>array_map(static fn(int $id):array=>['tourvisorHotelId'=>$id],$ids)],JSON_THROW_ON_ERROR);
+},true);
+hook_test_check($nativeCalls===[range(1,12),range(1,5),range(6,10),[11,12]],'native_export_retry_changed_identity_or_order');
+hook_test_check(array_keys($nativeSnapshots)===range(1,12) && array_keys(array_filter($nativeSnapshots,'is_null'))===range(6,10)
+    && is_array($nativeSnapshots[1]) && is_array($nativeSnapshots[12]),'native_transport_failure_discarded_readable_groups');
+$identityCalls=0;
+try {
+    hook_snapshots($snapshotRoster,$priorityTime,static function()use(&$identityCalls):string{
+        $identityCalls++;
+        return '{"ok":true,"items":[]}';
+    },true);
+    hook_test_check(false,'native_export_missing_identity_accepted');
+} catch(RuntimeException $error) {
+    hook_test_check($error->getMessage()==='hook_monitor_identity_missing' && $identityCalls===1,'native_integrity_failure_deferred');
+}
+
 $ads19Roster = json_decode(gzdecode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')), true, 64, JSON_THROW_ON_ERROR);
 $ads19Count = 0;
 foreach ($ads19Roster['rows'] as $ads19Row) {
@@ -172,7 +194,7 @@ foreach ($ads19Roster['rows'] as $ads19Row) {
     }
 }
 hook_test_check($ads19Count === 19, 'price_ad_redirect_scope_count_changed');
-unset($ads19Roster, $ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
+unset($ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
 function hook_test_reject(callable $run,string $name):void {
     global $cases;$failed=false;try{$run();}catch(Throwable $e){$failed=true;}
     monitor_price_require($failed,$name);$cases++;
@@ -371,9 +393,9 @@ hook_test_check($unresolvedStopped&&$testGlobal===$terminalGlobal&&$testDriverCa
 $testReadJournal=$terminalParsed;$state=$terminalNext;$out=['held_pairs'=>0,'held_ids'=>[],'deferred'=>[]];$visited=[];
 $rows=[['tourvisor_hotel_id'=>$terminalTv,'record_id'=>$terminalPrice['record_id']],
     ['tourvisor_hotel_id'=>$terminalTv,'record_id'=>str_repeat('f',64)],['tourvisor_hotel_id'=>999999]];
-$start=strpos($driver,"        ".'$tv=$row[\'tourvisor_hotel_id\'];');$end=strpos($driver,"        try{",$start);
+$start=strpos($driver,'        if($tv===1582 && isset($state[\'tv1582_hold\'])){');$end=strpos($driver,"        try{",$start);
 hook_test_check($start!==false&&$end!==false,'driver_hold_gate_fixture_missing');
-eval('foreach($rows as $row){'.substr($driver,$start,$end-$start).'$visited[]=$row[\'tourvisor_hotel_id\'];}');
+eval('foreach($rows as $row){$tv=$row[\'tourvisor_hotel_id\'];'.substr($driver,$start,$end-$start).'$visited[]=$tv;}');
 hook_test_check($visited===[999999]&&$out['held_pairs']===2&&$state['completed']===$terminalGlobal['completed'],'driver_new_record_bypassed_hold');
 
 // Global channel failures close this exact pass without a hotel hold or a second child.
