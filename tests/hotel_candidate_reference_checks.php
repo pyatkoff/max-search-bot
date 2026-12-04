@@ -246,7 +246,62 @@ function hotelCandidateReferenceChecks(): void
     preparationMcpCheck('candidate enrichment exports no discarded private source fields or fabricated inquiry IDs',
         !str_contains(json_encode($read),'PRIVATE')&&!str_contains(json_encode($read),'private.invalid')
         &&!str_contains(json_encode($read),'message_id')&&!str_contains(json_encode($read),'event_id'));
+    hotelCandidateCatalogueProfileChecks($now,$read);
     hotelCandidateBudgetChecks($now);
+}
+
+function hotelCandidateCatalogueProfileChecks(int $now,array $original): void
+{
+    $base=['catalog'=>'anytour','revision'=>4,'address'=>'Test address','subRegion'=>['name'=>'Test subregion'],
+        'coordinates'=>['latitude'=>36.5,'longitude'=>30.5],'description'=>'PRIVATE description',
+        'hotelInformation'=>['rooms'=>['PRIVATE room']]];
+    $requests=[];
+    $with=hotelCandidateReader($now,$requests,static function(array $source) use($base): array {
+        foreach ($source['data']['hotels'] as &$hotel) $hotel['hotel']=array_replace($hotel['hotel'],$base);
+        unset($hotel);
+        return $source;
+    })->read(hotelCandidateArgs());
+    $location=$with['candidates'][1]['hotel_catalogue_profile']??null;
+    preparationMcpCheck('saved property location is allowlisted and requires an exact versioned hotel and country',
+        $location===['schema_version'=>'hotel_catalogue_profile_v1','source'=>'search3_saved_anytour_catalogue',
+            'hotel_ref'=>['catalog'=>'anytour','id'=>741],'catalogue_revision'=>4,
+            'country'=>'Турция','travel_conditions_verified'=>false,'address'=>'Test address','subregion'=>'Test subregion',
+            'coordinates'=>['latitude'=>36.5,'longitude'=>30.5]]
+        &&!isset($with['candidates'][0]['hotel_catalogue_profile'])&&!isset($with['candidates'][2]['hotel_catalogue_profile'])
+        &&!str_contains(json_encode($with,JSON_THROW_ON_ERROR),'PRIVATE')&&count($requests)===1);
+    unset($with['candidates'][1]['hotel_catalogue_profile']);
+    preparationMcpCheck('optional location preserves every candidate and accepted reference byte for byte',$with===$original);
+
+    $requests=[];
+    $invalid=hotelCandidateReader($now,$requests,static function(array $source) use($base): array {
+        $source['data']['hotels'][1]['hotel']=array_replace($source['data']['hotels'][1]['hotel'],$base,
+            ['revision'=>'4']);
+        return $source;
+    })->read(hotelCandidateArgs());
+    preparationMcpCheck('invalid location provenance leaves the established response intact',$invalid===$original);
+
+    $requests=[];
+    $malformed=hotelCandidateReader($now,$requests,static function(array $source) use($base): array {
+        $source['data']['hotels'][1]['hotel']=array_replace($source['data']['hotels'][1]['hotel'],$base,
+            ['address'=>str_repeat('x',501),'subRegion'=>['name'=>"bad\nsubregion"],
+                'coordinates'=>['latitude'=>91,'longitude'=>30.5]]);
+        return $source;
+    })->read(hotelCandidateArgs());
+    preparationMcpCheck('malformed location fields do not add a profile or suppress a candidate',$malformed===$original);
+
+    $requests=[];
+    $duplicate=hotelCandidateReader($now,$requests,static function(array $source) use($base): array {
+        $first=$source['data']['hotels'][1];
+        $first['hotel']=array_replace($first['hotel'],$base);
+        $source['data']['hotels'][1]=$first;
+        $first['hotel']['address']='Different address from duplicate source group';
+        $source['data']['hotels'][]=$first;
+        ++$source['data']['hotelCount'];++$source['data']['offerCount'];++$source['data']['storedOfferCount'];
+        return $source;
+    })->read(hotelCandidateArgs());
+    preparationMcpCheck('a duplicate offer cannot substitute the first validated property profile',
+        ($duplicate['candidates'][1]['hotel_catalogue_profile']['address']??null)==='Test address'
+        &&count($duplicate['candidates'])===3&&$duplicate['rejected_offer_count']===1);
 }
 
 function hotelCandidateBudgetSource(array $source): array
@@ -301,13 +356,14 @@ function hotelCandidateBudgetChecks(int $now): void
         &&$read['omitted_candidate_count']===6&&$read['truncated']===true&&$present>0&&$omitted>0
         &&array_unique(array_column($read['candidates'],'room_raw'))===[str_repeat('"/\\',200)]);
 
-    $tightRequests=[];
-    $tight=hotelCandidateReader($now,$tightRequests,static function(array $source): array {
+    $tightSource=static function(array $source): array {
         $source=hotelCandidateBudgetSource($source);
         for ($i=0;$i<3;++$i) $source['data']['hotels'][$i]['offers'][0]['listing']['operator']['raw']=str_repeat('"',400);
         for ($i=0;$i<2;++$i) $source['data']['hotels'][$i]['hotel']['region']['name']=str_repeat('/',400);
         return $source;
-    })->read($args);
+    };
+    $tightRequests=[];
+    $tight=hotelCandidateReader($now,$tightRequests,$tightSource)->read($args);
     $absent=0;
     foreach ($tight['candidates'] as $i=>$candidate) {
         if (isset($candidate['hotel_reference'])||isset($candidate['hotel_reference_admission'])) continue;
@@ -322,6 +378,15 @@ function hotelCandidateBudgetChecks(int $now): void
         &&array_column(array_column($tight['candidates'],'hotel'),'anytour_hotel_id')===[417,741,990002,990003,990004,990005]
         &&array_column(array_column($tight['candidates'],'price'),'amount')===['100000','100001','100002','100003','100004','100005']
         &&$tight['omitted_candidate_count']===6&&$tight['truncated']===true);
+    $profileRequests=[];
+    $withProfile=hotelCandidateReader($now,$profileRequests,static function(array $source) use($tightSource): array {
+        $source=$tightSource($source);
+        $source['data']['hotels'][1]['hotel']=array_replace($source['data']['hotels'][1]['hotel'],
+            ['catalog'=>'anytour','revision'=>4,'address'=>str_repeat('"',500)]);
+        return $source;
+    })->read($args);
+    preparationMcpCheck('a valid saved profile does not displace a stay or reference at the output budget',
+        $withProfile===$tight&&count($profileRequests)===1);
 }
 
 /** Actual SQLite OAuth grant lookups and MCP disclosure checks, not a connection stub. */
@@ -340,6 +405,8 @@ CREATE TABLE manager_preparation_oauth_grants(grant_id TEXT PRIMARY KEY,client_i
         $requests=[];$storeCalls=0;$grantReads=0;
         $pdo->beforeRead=static function(PDO $unused,string $sql) use(&$grantReads): void {if (str_contains($sql,'SELECT g.*')) ++$grantReads;};
         $reader=hotelCandidateReader($now,$requests,static function(array $source) use($pdo,$connection,$now,$revoke): array {
+            $source['data']['hotels'][1]['hotel']=array_replace($source['data']['hotels'][1]['hotel'],
+                ['catalog'=>'anytour','revision'=>4,'address'=>'MCP test address']);
             if ($revoke==='admin') $pdo->exec('UPDATE managers SET is_active=0 WHERE id=1');
             elseif ($revoke==='project') $pdo->exec('DELETE FROM manager_projects WHERE manager_id=1');
             elseif ($revoke==='oauth') $pdo->prepare('UPDATE manager_preparation_oauth_grants SET revoked_at=? WHERE grant_id=?')->execute([$now,$connection]);
@@ -358,12 +425,14 @@ CREATE TABLE manager_preparation_oauth_grants(grant_id TEXT PRIMARY KEY,client_i
                 ($data['ok']??false)===true&&count($data['candidates'])===2&&$wireText===$data
                 &&array_column(array_column($data['candidates'],'hotel_reference'),'status')===['available','available']
                 &&array_column(array_column($data['candidates'],'hotel_reference'),'hotel_ref')===[['catalog'=>'anytour','id'=>417],['catalog'=>'anytour','id'=>741]]
+                &&($data['candidates'][1]['hotel_catalogue_profile']['address']??null)==='MCP test address'
                 &&count($requests)===1&&$grantReads>1&&$storeCalls===0
                 &&(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$before);
         } else {
             preparationMcpCheck('actual MCP suppresses accepted hotel facts after source-read revocation: '.$revoke,
                 ($response['error']['code']??null)===-32001&&!isset($response['result'])
                 &&count($requests)===1&&$storeCalls===0&&!str_contains(json_encode($response),'hotel_reference')
+                &&!str_contains(json_encode($response),'MCP test address')
                 &&!str_contains(json_encode($response),'ALI BEY')&&!str_contains(json_encode($response),'DOUBLETREE'));
         }
         ProjectConfig::resetForTests(['id'=>'anytour','brand'=>['name'=>'Synthetic project']]);
