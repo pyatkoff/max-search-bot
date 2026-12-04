@@ -328,7 +328,19 @@ function hook_native_authority(string $resource):array {
 function hook_native_require_window(array $binding,callable $read,?array &$permit=null):int {
     // Read the lease last so a handoff changed during the other reads also stops the writer.
     $main=$read('main');$content=$read('content');$feed=$read('feed');$handoff=$read('handoff');
-    return monitor_hook_native_permit($handoff,$content,$feed,$main,$binding,time(),$permit);
+    $expiry = monitor_hook_native_permit($handoff,$content,$feed,$main,$binding,time());
+    if (func_num_args() > 2) {
+        // Read the optional scope from the very same handoff bytes that passed the original
+        // verifier. That verifier authenticates the last PRICE_NATIVE_WINDOW line.
+        $prefix = 'PRICE_NATIVE_WINDOW ';
+        foreach (array_reverse(explode("\n", $handoff['body'])) as $line) {
+            if (str_starts_with($line, $prefix)) {
+                $permit = json_decode(substr($line, strlen($prefix)), true, 8, JSON_THROW_ON_ERROR);
+                break;
+            }
+        }
+    }
+    return $expiry;
 }
 
 /** Use the installed large-channel writer under the same live receipt and journal lock. */
