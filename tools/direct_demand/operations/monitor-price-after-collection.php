@@ -325,23 +325,53 @@ function hook_native_authority(string $resource):array {
     hook_need(is_array($value),'hook_native_permit_read_stop');
     return $value;
 }
-function hook_native_require_window(array $binding,callable $read):int {
+function hook_native_require_window(array $binding,callable $read,?array &$permit=null):int {
     // Read the lease last so a handoff changed during the other reads also stops the writer.
     $main=$read('main');$content=$read('content');$feed=$read('feed');$handoff=$read('handoff');
-    return monitor_hook_native_permit($handoff,$content,$feed,$main,$binding,time());
+    $expiry = monitor_hook_native_permit($handoff,$content,$feed,$main,$binding,time());
+    if (func_num_args() > 2) {
+        // Read the optional scope from the very same handoff bytes that passed the original
+        // verifier. That verifier authenticates the last PRICE_NATIVE_WINDOW line.
+        $prefix = 'PRICE_NATIVE_WINDOW ';
+        foreach (array_reverse(explode("\n", $handoff['body'])) as $line) {
+            if (str_starts_with($line, $prefix)) {
+                $permit = json_decode(substr($line, strlen($prefix)), true, 8, JSON_THROW_ON_ERROR);
+                break;
+            }
+        }
+    }
+    return $expiry;
 }
 
 /** Use the installed large-channel writer under the same live receipt and journal lock. */
 function hook_native_promoted($lock, string $root, string $installed, Closure $checkWindow, array &$out): void {
     $out['promoted_posts'] = ['status'=>'held_before_write'];
-    $checkWindow();
-    $pins = [
-        'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
-        'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
-        'tools/prepare_promoted_hotel_prices.py'=>'3a378680889ed1e64bff76272c797b23bdc39cc7',
-        'config/promoted_hotel_price_targets.json'=>'472c62f554297a7374d984a11ba3c98d87eef4e8',
-    ];
+    $permit = null;
+    $checkWindow($permit);
     hook_need(hook_runtime() === $installed, 'hook_runtime_changed');
+    $registry = 'config/promoted_hotel_price_targets.json';
+    $targetBlob = hook_git(['rev-parse', $installed.':'.$registry], 'hook_promoted_app_not_installed');
+    $legacy = $targetBlob === '472c62f554297a7374d984a11ba3c98d87eef4e8';
+    if ($legacy) {
+        $pins = [
+            'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
+            'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
+            'tools/prepare_promoted_hotel_prices.py'=>'3a378680889ed1e64bff76272c797b23bdc39cc7',
+        ];
+    } else {
+        hook_need($targetBlob === 'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093', 'hook_promoted_app_not_installed');
+        $pins = [
+            'services/PromotedHotelPriceMaintenance.php'=>'d317d34587c69c0d24b07d2d2478ca61a3c5e37e',
+            'services/PromotedHotelPriceWriter.php'=>'96e6d20e777a84b06e64b0e585d94a5e22bf395b',
+            'tools/prepare_promoted_hotel_prices.py'=>'15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea',
+        ];
+    }
+    $pins[$registry] = $targetBlob;
+    hook_need(is_array($permit), 'hook_native_permit_invalid_stop');
+    // An ordinary PRICE-1000 + 85 handoff keeps the original publication scope.
+    // A larger roster is permitted only by an exact grant for the installed registry.
+    $expanded = array_key_exists('promoted_targets_blob', $permit);
+    hook_need(!$expanded || $permit['promoted_targets_blob'] === $targetBlob, 'hook_promoted_scope_mismatch');
     foreach ($pins as $file => $expected) {
         $path = $root.'/'.$file;
         hook_need(realpath($path) === $path && is_file($path)
@@ -351,12 +381,18 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
     $actual = hook_git(array_merge(['hash-object','--'], array_keys($pins)), 'hook_promoted_app_changed');
     hook_need(explode("\n", $actual) === array_values($pins), 'hook_promoted_app_changed');
     require_once $root.'/services/PromotedHotelPriceMaintenance.php';
-    $requireWindow = static function () use ($checkWindow, $installed): void {
+    $requireWindow = static function () use ($checkWindow, $installed, $expanded, $targetBlob): void {
         hook_need(hook_git(['rev-parse','HEAD'], 'hook_runtime_git_failed') === $installed, 'hook_runtime_changed');
-        $checkWindow();
+        $currentPermit = null;
+        $checkWindow($currentPermit);
+        hook_need(is_array($currentPermit)
+            && array_key_exists('promoted_targets_blob', $currentPermit) === $expanded
+            && (!$expanded || $currentPermit['promoted_targets_blob'] === $targetBlob), 'hook_promoted_scope_changed');
     };
     $out['promoted_posts']['status'] = 'requires_original_receipt';
-    $result = anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow);
+    $result = $legacy
+        ? anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow)
+        : anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow, $expanded ? $targetBlob : null);
     $counts = array_count_values(array_column($result['rows'], 'result'));
     $hasDeferred = $result['source_held'] !== []
         || array_diff(array_keys($counts), ['updated','already_current']) !== [];
@@ -437,8 +473,8 @@ try{
         hook_need(is_resource($lock)&&time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
         $binding=['receipt_sha256'=>$nativeReceipt['receipt_sha256'],'workflow_sha'=>$argv[3],
             'bundle_sha256'=>hash_file('sha256',__FILE__),'app_sha'=>$installed,'handoff_updated_at'=>$argv[4]];
-        $checkWindow=static function()use($binding,$nativeReceipt):int{
-            $expiry=hook_native_require_window($binding,'hook_native_authority');
+        $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt):int{
+            $expiry=hook_native_require_window($binding,'hook_native_authority',$permit);
             hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
             return $expiry;
         };
