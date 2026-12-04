@@ -220,25 +220,31 @@ function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today
 }
 
 /** Same saved monitor reader and identity checks for ordinary and smaller requests. */
-function hook_snapshot_batch(array $ids,DateTimeImmutable $today,callable $read):array {
+function hook_snapshot_batch(array $ids,DateTimeImmutable $today,callable $read,bool $deferUnavailable=false):array {
     $query=['tourvisorHotelIds'=>$ids,'departureId'=>1,'dateFrom'=>$today->modify('+1 day')->format('Y-m-d'),'dateTo'=>$today->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d')];
     $url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
-    $payload=json_decode($read($url),true,64,JSON_THROW_ON_ERROR);
+    try {
+        $raw=$read($url);
+    } catch (RuntimeException $error) {
+        if (!$deferUnavailable || $error->getMessage()!=='hook_http_read_failed') throw $error;
+        return array_fill_keys($ids,null);
+    }
+    $payload=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
     $snapshots=[];
     foreach($ids as $tv)$snapshots[$tv]=monitor_hook_source($payload,$tv,$url);
     return $snapshots;
 }
-function hook_snapshots(array $roster,DateTimeImmutable $today,?callable $read=null):array {
+function hook_snapshots(array $roster,DateTimeImmutable $today,?callable $read=null,bool $deferUnavailable=false):array {
     $read??='hook_get';
     $snapshots=[];
     foreach(array_chunk(array_column($roster,'tourvisor_hotel_id'),25) as $ids){
         try{
-            $snapshots+=hook_snapshot_batch($ids,$today,$read);
+            $snapshots+=hook_snapshot_batch($ids,$today,$read,$deferUnavailable && count($ids)<=5);
         }catch(RuntimeException $error){
-            // Retry only the failed read, once in smaller groups. A missing
-            // identity or a failed smaller read still prevents publication.
+            // Retry only this transport failure, once per smaller group.
+            // Unavailable IDs never receive a snapshot or reach the writer.
             if($error->getMessage()!=='hook_http_read_failed'||count($ids)<=5)throw $error;
-            foreach(array_chunk($ids,5) as $smaller)$snapshots+=hook_snapshot_batch($smaller,$today,$read);
+            foreach(array_chunk($ids,5) as $smaller)$snapshots+=hook_snapshot_batch($smaller,$today,$read,$deferUnavailable);
         }
     }
     return $snapshots;
@@ -489,15 +495,33 @@ try{
     }
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
-    $snapshotsFetchedAt=time();$snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));$out['snapshot_reads']=1;
+    $snapshotsFetchedAt=time();
+    // Native admission is tied to the collector's deadline. Read each ordered
+    // group when we reach it, and check the cutoff before every HTTP retry.
+    $snapshots=$native ? [] : hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));
+    $out['snapshot_reads']=$native ? 0 : 1;
+    $nativeRead=static function(string $url)use($policy):string {
+        hook_need(time()<$policy['admit_until'],'hook_native_deadline_elapsed');
+        return hook_get($url);
+    };
     foreach($roster as $rosterIndex=>$row){
         if(!$inspect&&!monitor_hook_can_start_pair($policy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
-        if($nightly&&monitor_hook_snapshot_refresh_due($snapshotsFetchedAt,time())){
-            $snapshotsFetchedAt=time();$snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots(array_slice($roster,$rosterIndex),$today));$out['snapshot_reads']++;
+        $tv=$row['tourvisor_hotel_id'];
+        if(($native && !array_key_exists($tv,$snapshots)) || ($nightly && monitor_hook_snapshot_refresh_due($snapshotsFetchedAt,time()))){
+            $snapshotsFetchedAt=time();
+            $readRows=array_slice($roster,$rosterIndex,$native ? 25 : null);
+            $out['snapshot_reads']++;
+            try {
+                $snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots($readRows,$today,$native ? $nativeRead : null,$native));
+            } catch (RuntimeException $error) {
+                if (!$native || $error->getMessage()!=='hook_native_deadline_elapsed') throw $error;
+                $out['bounded_pass_stopped']=true;
+                break;
+            }
             if(!monitor_hook_can_start_pair($policy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
         }
         $out['scanned_pairs']++;
-        $tv=$row['tourvisor_hotel_id'];
+        if ($native && $snapshots[$tv]===null) $out['source_unread_ids'][]=$tv;
         if($tv===1582 && isset($state['tv1582_hold'])){
             $out['held_pairs']++;$out['held_ids'][]=$tv;
             $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'tv1582_partial_operation_superseded'];continue;
@@ -508,6 +532,10 @@ try{
             $out['held_pairs']++;$out['held_ids'][]=$tv;$out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>$reason];continue;
         }
         try{
+            if ($native && $snapshots[$tv]===null) {
+                $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'saved_source_transport_unavailable'];
+                continue;
+            }
             if (monitor_hook_telegram_redirect($tv) !== null) {
                 $offerId = $row['feed_binding']['offer_ids']['telegram'];
                 $telegramUrl = monitor_hook_telegram_offer_url(hook_read(getcwd().'/feed/hotel-posts-telegram.xml', 4000000), $offerId);
@@ -583,6 +611,7 @@ try{
     if($nightly){
         $state['nightly_cycle']['state']=!empty($out['bounded_pass_stopped'])?'budget_exhausted':'completed';
         $state['nightly_cycle']['finished_at']=gmdate('c');$state['nightly_cycle']['duration_seconds']=time()-$startedAt;
+        if (!empty($out['source_unread_ids'])) $state['nightly_cycle']['source_unread_ids']=$out['source_unread_ids'];
         foreach(['updated_pairs','unchanged_pairs','eligible_pairs','held_pairs','scanned_pairs'] as $key)$state['nightly_cycle'][$key]=$out[$key];
         $state['nightly_cycle']['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];hook_append($lock,$state);
         $out['nightly_cycle_completed']=$state['nightly_cycle']['state']==='completed';$out['nightly_cycle']=$state['nightly_cycle'];

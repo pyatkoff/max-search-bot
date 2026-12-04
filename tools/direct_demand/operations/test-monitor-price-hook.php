@@ -142,6 +142,28 @@ try {
     hook_test_check($error->getMessage()==='hook_http_read_failed'&&$transportCalls===2,'hook_export_unbounded_retry');
 }
 
+$nativeCalls=[];
+$nativeSnapshots=hook_snapshots($snapshotRoster,$priorityTime,static function(string $url)use(&$nativeCalls):string{
+    parse_str(parse_url($url,PHP_URL_QUERY),$query);
+    $ids=array_map('intval',$query['tourvisorHotelIds']);
+    $nativeCalls[]=$ids;
+    if (count($ids)>5 || $ids[0]===6) throw new RuntimeException('hook_http_read_failed');
+    return json_encode(['ok'=>true,'items'=>array_map(static fn(int $id):array=>['tourvisorHotelId'=>$id],$ids)],JSON_THROW_ON_ERROR);
+},true);
+hook_test_check($nativeCalls===[range(1,12),range(1,5),range(6,10),[11,12]],'native_export_retry_changed_identity_or_order');
+hook_test_check(array_keys($nativeSnapshots)===range(1,12) && array_keys(array_filter($nativeSnapshots,'is_null'))===range(6,10)
+    && is_array($nativeSnapshots[1]) && is_array($nativeSnapshots[12]),'native_transport_failure_discarded_readable_groups');
+$identityCalls=0;
+try {
+    hook_snapshots($snapshotRoster,$priorityTime,static function()use(&$identityCalls):string{
+        $identityCalls++;
+        return '{"ok":true,"items":[]}';
+    },true);
+    hook_test_check(false,'native_export_missing_identity_accepted');
+} catch(RuntimeException $error) {
+    hook_test_check($error->getMessage()==='hook_monitor_identity_missing' && $identityCalls===1,'native_integrity_failure_deferred');
+}
+
 $ads19Roster = json_decode(gzdecode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')), true, 64, JSON_THROW_ON_ERROR);
 $ads19Count = 0;
 foreach ($ads19Roster['rows'] as $ads19Row) {
