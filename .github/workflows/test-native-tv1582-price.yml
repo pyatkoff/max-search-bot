@@ -1,0 +1,36 @@
+name: Verify PRICE TV1582 candidate on isolated fixtures
+on:
+  push:
+    branches: ['audit/native-price-db-order-20261204']
+    paths: ['.github/workflows/test-native-tv1582-price.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '5f6b995290c4400571bc102614822d4a13c602ae' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 5f6b995290c4400571bc102614822d4a13c602ae
+          persist-credentials: false
+      - name: Exercise native PRICE source and accepted recovery on fixtures
+        working-directory: tools/direct_demand/operations
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '5f6b995290c4400571bc102614822d4a13c602ae'
+          trap 'rm -f "$RUNNER_TEMP/price-stderr" "$RUNNER_TEMP/price-candidate.php"' EXIT
+          for file in monitor-price-after-collection.php monitor-price-tv1582-recovery.php monitor-price-hook-contract.php monitor-price-contract.php ; do
+            php -l "$file"
+          done
+          for test in test-monitor-price-driver-reliability.php test-monitor-price-hook.php test-monitor-price-reliability.php test-monitor-price-nightly-policy.php test-monitor-price-tv1582-history.php test-monitor-price-tv1582-editor.php test-monitor-price-tv1582-manifest.php test-monitor-price-tv1582-recovery.php test-monitor-price-tv1582-continuation.php test-monitor-price-promoted-tail.php ; do
+            if ! php -d display_errors=stderr "$test" 2>"$RUNNER_TEMP/price-stderr" || [[ -s "$RUNNER_TEMP/price-stderr" ]]; then
+              cat "$RUNNER_TEMP/price-stderr" >&2
+              exit 1
+            fi
+          done
+          python3 build-monitor-price-hook.py "$RUNNER_TEMP/price-candidate.php"
+          php -l "$RUNNER_TEMP/price-candidate.php"
+          printf '%s  %s\n' '0046baa9b81d3dc46461c89ed38f9b91beb16306823a4bd0a82a52c376e48a4f' "$RUNNER_TEMP/price-candidate.php" | sha256sum --check
