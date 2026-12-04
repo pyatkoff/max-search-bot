@@ -3508,7 +3508,36 @@ async function heartbeat1751JobVisibilityCases() {
   await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_job_invalid');
 }
 
-async function main(){await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
+async function appleService39VerificationCases(){
+  const head=H('deployment with parallel AppleService39 checks');
+  const run={id:8300,path:R.PREFIX+'deploy.yml',name:'Deploy production',event:'push',run_attempt:1,
+    head_branch:'main',head_repository:{full_name:R.REPOSITORY},head_sha:head,head_commit:{id:head},
+    created_at:T,run_started_at:T,updated_at:T};
+  const env={GITHUB_REPOSITORY:R.REPOSITORY,GITHUB_EVENT_NAME:'push',GITHUB_REF:'refs/heads/main',
+    GITHUB_JOB:'verify',GITHUB_RUN_ID:String(run.id),GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:head};
+  const legacy=C.INSTALL_JOBS.map(name=>job(name,run,[step('Require the complete deployment verification')]));
+  const apple=job('verify / apple-service39',run,[step('Run the separated AppleService39 checks')]);
+  const gate='Require the complete deployment verification with AppleService39';
+  const current=legacy.map(j=>j.name==='deploy'?{...j,steps:[step(gate)]}:j);
+  const admit=jobs=>C.admitVerification({env,api:async (method,url)=>{
+    assert.equal(method,'GET');
+    switch(url.slice(R.API_ROOT.length)){
+      case '/git/ref/heads/main':return {object:{sha:head}};
+      case '/actions/runs/'+run.id:return run;
+      case '/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100':return {total_count:jobs.length,jobs};
+      default:throw new Error('Unexpected verification proof request');
+    }
+  }});
+  equal((await admit(legacy)).run_check,true,'legacy deployment proofs remain admissible');
+  equal((await admit([...current,apple])).run_check,true,'all current jobs including AppleService39 succeeded');
+  await refuses(()=>admit(current),'apple_service39_installation_gate_unconfirmed');
+  await refuses(()=>admit([...legacy,apple]),'apple_service39_installation_gate_unconfirmed');
+  for(const changed of [{...apple,conclusion:'skipped'},{...apple,conclusion:'failure'},
+    {...apple,head_sha:H('different source')}]) await refuses(()=>admit([...current,changed]),'installation_unconfirmed');
+  await refuses(()=>admit([...current,apple,{...apple,id:apple.id+1}]),'installation_unconfirmed');
+}
+
+async function main(){await appleService39VerificationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
