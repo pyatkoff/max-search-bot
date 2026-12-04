@@ -290,6 +290,21 @@ function hook_native_receipt(string $expectedSha,int $now):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
     $path=$dir.'/last-collection.json';
     hook_need(realpath($dir)===$dir&&(fileperms($dir)&077)===0,'hook_native_receipt_path_invalid');
+    // The data site's private config also defines CONVERSATION_DB_*.
+    // Open the registry using its own verified APP first. Both PDO services cache
+    // their connection for this process; the collector lock stays on the data PDO.
+    $app='/var/www/anytoour/data/www/app.anytoour.ru';
+    hook_need(realpath($app)===$app && chdir($app),'hook_bot_root_unavailable');
+    hook_need(defined('HOOK_ACCEPTED_BASE') && defined('HOOK_RUNTIME_PINS_B64'),'hook_bundle_required');
+    hook_runtime();
+    ob_start();
+    try {
+        require_once $app.'/config.php';
+        require_once $app.'/services/ChannelPostRuntime.php';
+        ConversationDb::connection();
+    } catch (PDOException $error) {
+        throw new RuntimeException('hook_native_app_database_unavailable',0,$error);
+    } finally { ob_end_clean(); }
     require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
     $pdo=v2_data_db();
     hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
