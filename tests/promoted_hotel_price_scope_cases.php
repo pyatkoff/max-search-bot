@@ -36,3 +36,34 @@ require_once __DIR__.'/../services/PromotedHotelPriceMaintenance.php';
     $reordered = json_encode(array_reverse($bindings), JSON_THROW_ON_ERROR);
     promotedPriceCheck(anytourPromotedPricePublicationScope($reordered, null) === $legacy, 'legacy_scope_reordered');
 })();
+
+(function (string $block): void {
+    $bytes = file_get_contents(__DIR__.'/../config/promoted_hotel_price_targets.json');
+    [$plan, $feedHash, $jobs] = promotedPriceOfflinePlan($block);
+    $legacy = anytourPromotedPricePublicationScope($bytes, null);
+    $legacyJobs = array_filter($jobs, static fn(array $job): bool => in_array($job['publication'], $legacy, true));
+    $legacyHotels = array_fill_keys(array_column($legacyJobs, 'hotel'), true);
+    $holds = $plan['held'];
+    // Simulate stale offers for every new hotel while all original jobs complete.
+    foreach ($plan['plans'] as $row) {
+        if (!isset($legacyHotels[$row['hotel_id']])) {
+            $holds[] = ['hotel_id'=>$row['hotel_id'], 'reason'=>'observation_outside_36h'];
+        }
+    }
+    $legacyReport = anytourPromotedPriceHolds($bytes, $holds, $legacy);
+    promotedPriceCheck(count($legacyJobs) === 85 && $legacyReport === ['source_held'=>[], 'held_targets'=>[]],
+        'complete_85_window_reported_partial');
+
+    $expanded = anytourPromotedPriceHolds($bytes, $holds, null);
+    promotedPriceCheck(count($expanded['held_targets']) === count($plan['held_targets'])
+        && !in_array('all_targets_held', array_column($expanded['source_held'], 'reason'), true)
+        && count($expanded['source_held']) === count($holds) - count($plan['held']),
+        'expanded_window_holds_misclassified');
+
+    $priceFailure = ['hotel_id'=>415, 'reason'=>'missing_or_duplicate_feed_offer'];
+    $holds[] = $priceFailure;
+    promotedPriceCheck(anytourPromotedPriceHolds($bytes, $holds, $legacy, 23)['source_held'] === [$priceFailure],
+        'matching_source_failure_missing');
+    promotedPriceCheck(anytourPromotedPriceHolds($bytes, $holds, $legacy, 3574)['source_held'] === [],
+        'another_hotel_source_failure_reported');
+})($price);

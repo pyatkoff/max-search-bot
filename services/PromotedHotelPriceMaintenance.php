@@ -47,6 +47,28 @@ function anytourPromotedPricePublicationScope(string $targetBytes, ?string $auth
     return PROMOTED_LEGACY_PUBLICATIONS;
 }
 
+/** Source failures affect a window only if it could otherwise update that hotel's publication. */
+function anytourPromotedPriceHolds(string $targetBytes, array $hotelHolds, ?array $allowedPublicationIds,
+    ?int $maxPublicationId = null): array
+{
+    $allowed = $allowedPublicationIds === null ? null : array_fill_keys($allowedPublicationIds, true);
+    $writableHotels = $heldTargets = [];
+    foreach (json_decode($targetBytes, true, 32, JSON_THROW_ON_ERROR) as $target) {
+        $id = $target['publication_id'];
+        if (($allowed !== null && !isset($allowed[$id])) || ($maxPublicationId !== null && $id !== $maxPublicationId)) {
+            continue;
+        }
+        if (isset($target['hold'])) {
+            $heldTargets[] = $target;
+        } else {
+            $writableHotels[$target['hotel_id']] = true;
+        }
+    }
+    $sourceHeld = array_values(array_filter($hotelHolds, static fn(array $row): bool =>
+        $row['reason'] !== 'all_targets_held' && isset($writableHotels[$row['hotel_id']])));
+    return ['source_held'=>$sourceHeld, 'held_targets'=>$heldTargets];
+}
+
 /**
  * Called by the native PRICE publisher while it owns the existing journal lock.
  * The callback checks the source receipt, current owner and time left for a write.
@@ -78,12 +100,10 @@ function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $max
         throw new RuntimeException('promoted_target_window_required');
     }
     $allowedPublicationIds = null;
-    $targetHash = null;
+    $targetBytes = file_get_contents(__DIR__.'/../config/promoted_hotel_price_targets.json');
+    if (!is_string($targetBytes)) throw new RuntimeException('promoted_targets_unavailable');
     if ($apply) {
-        $targetBytes = file_get_contents(__DIR__.'/../config/promoted_hotel_price_targets.json');
-        if (!is_string($targetBytes)) throw new RuntimeException('promoted_targets_unavailable');
         $allowedPublicationIds = anytourPromotedPricePublicationScope($targetBytes, $authorizedTargetBlob);
-        $targetHash = hash('sha256', $targetBytes);
         if ($maxPublicationId !== null && $allowedPublicationIds !== null
             && !in_array($maxPublicationId, $allowedPublicationIds, true)) {
             throw new RuntimeException('promoted_publication_outside_window');
@@ -111,7 +131,7 @@ function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $max
     $plan = json_decode($result,true,32,JSON_THROW_ON_ERROR);
     $feedHash = hash('sha256',$feed);
     if (!is_array($plan) || ($plan['feed_sha256'] ?? null) !== $feedHash || !is_array($plan['plans'] ?? null)
-        || ($apply && ($plan['targets_sha256'] ?? null) !== $targetHash)) {
+        || ($plan['targets_sha256'] ?? null) !== hash('sha256', $targetBytes) || !is_array($plan['held'] ?? null)) {
         throw new RuntimeException('price_plan_mismatch');
     }
 
@@ -126,8 +146,9 @@ function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $max
     $pdo = ConversationDb::connection();
     $registry = new ChannelPostRegistryService($pdo);
     $writer = new PromotedHotelPriceWriter($pdo,$registry,$journal, null, $requireWindow);
+    $holds = anytourPromotedPriceHolds($targetBytes, $plan['held'], $allowedPublicationIds, $maxPublicationId);
     $rows = $writer->run($plan,$feedHash,$apply,$maxPublicationId,$allowedPublicationIds);
     $last = $rows === [] ? [] : $rows[array_key_last($rows)];
-    return ['feed_sha256'=>$feedHash, 'source_held'=>$plan['held'], 'held_targets'=>$plan['held_targets'] ?? [], 'rows'=>$rows,
+    return $holds + ['feed_sha256'=>$feedHash, 'rows'=>$rows,
         'window_stop'=>($last['result'] ?? null) === 'window_closed_before_write' ? $last['reason'] : null];
 }
