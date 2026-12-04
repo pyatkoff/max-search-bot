@@ -5,6 +5,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-journal-preparation.php';
 require_once __DIR__.'/monitor-price-tv1582-manifest.php';
 require_once __DIR__.'/monitor-price-tv1582-recovery.php';
 
@@ -353,11 +354,23 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
 }
 
 $inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')==='1'||($argv[1]??'')==='--inspect';
+$prepareJournal=($argv[1]??'')==='--prepare-journal';
 $startedAt=time();$native=($argv[1]??'')==='--native-receipt';$nightly=($argv[1]??'')==='--nightly'||$native;
 $nativeReceipt=null;$collectionStartedAt=getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null;
 $collectorRunId=getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null;
 $out=['ok'=>false,'mode'=>$inspect?'read_only_hook_inspection':'existing_monitor_post_feed_hook','new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0];
 try{
+    if($prepareJournal){
+        hook_need(count($argv)===2&&!$inspect&&defined('HOOK_ROSTER_GZIP_B64'),'hook_argument_invalid');
+        $path='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+        hook_need(realpath($path)===$path&&!is_link($path),'hook_journal_identity_changed_stop');
+        $lock=fopen($path,'rb');
+        hook_need(is_resource($lock)&&flock($lock,LOCK_SH|LOCK_NB),'hook_already_running');
+        umask(0077);
+        $prepared=hook_measure($out,'journal_prepare',fn()=>monitor_hook_prepare_history($lock,$path,hash_file('sha256',__FILE__)));
+        $out['ok']=true;$out['journal_preparation']=$prepared;
+        hook_output_and_exit($out,$lock);
+    }
     hook_need($native?count($argv)===5:(count($argv)===1||(($inspect||$nightly)&&count($argv)===2)),'hook_argument_invalid');
     hook_need(!($inspect&&$nightly),'hook_argument_invalid');
     if($native){
@@ -388,7 +401,9 @@ try{
         hook_need(!is_link($path)&&is_array($opened)&&is_array($named)&&$opened['dev']===$named['dev']&&$opened['ino']===$named['ino'],'hook_journal_identity_changed_stop');
         // A deploy may have completed between the first check and our lock. No state is appended until this check passes.
         hook_need(hook_measure($out,'runtime_validation',fn()=>hook_runtime())===$installed,'hook_runtime_changed');
-        $history=hook_measure($out,'journal_read',fn()=>monitor_hook_read_history($lock));
+        $prepared=$native?hook_measure($out,'journal_prepared_read',fn()=>monitor_hook_prepared_history($lock,$path,hash_file('sha256',__FILE__))):null;
+        if($native)$out['journal_preparation']=$prepared===null?'miss':'hit';
+        $history=$prepared??hook_measure($out,'journal_read',fn()=>monitor_hook_read_history($lock));
         clearstatcache(true,$path);$after=fstat($lock);$named=lstat($path);
         foreach(['dev','ino','size','mtime','ctime'] as $key)hook_need(($after[$key]??null)===$opened[$key]&&($named[$key]??null)===$opened[$key],'hook_journal_changed_stop');
         if($inspect){flock($lock,LOCK_UN);fclose($lock);$lock=null;}
