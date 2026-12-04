@@ -444,6 +444,37 @@ function forecastValueDeliveryAssertions(PDO $p,callable $check):void
     $check('missing value storage preserves the independent forecast result',$r['available']&&$r['value_delivery']['available']===false&&$r['value_delivery']['reason']==='storage_unavailable');
 }
 
+/** Two valid scopes expose a larger latest policy that must not fall back to an older forecast. */
+function forecastOneProfileBudgetOmissionAssertions(PDO $p,callable $check):void
+{
+    forecastV1Schema($p);forecastV1Append($p,forecastV1Packet('9002','10002'));
+    $latest=forecastV1Packet('9003','10003',[['text'=>'Здравствуйте!']]);
+    $latest['deal_value_prediction']=ModeledConversionDealValue::freeze($latest,[]);forecastV1Append($p,$latest);
+    $snapshot=static fn():array=>[forecastV1Rows($p),$p->query('SELECT * FROM modeled_conversion_profiles_state ORDER BY project_key')->fetchAll(PDO::FETCH_ASSOC)];
+    $before=$snapshot();$reads=[];
+    // A pair of fresh OAuth reads costs 750 bytes in the composed native fixture.
+    foreach([19750,19000]as$remaining){
+        $budget=new ModeledConversionStatusBudget();$budget->consumeBytes(ModeledConversionStatusBudget::MAX_BYTES-$remaining);
+        $reader=new ModeledConversionForecastStatusReader($p,static function():void{},$budget);
+        $core=$reader->read(false);
+        $reads[]=(new ReflectionMethod(ModeledConversionForecastStatusReader::class,'operationalCorePresentation'))->invoke($reader,$core);
+    }
+    [$fits,$omitted]=$reads;$money=$fits['saved']['deal_value']['by_monetary_policy'][ModeledConversionDealValue::VERSION]??[];
+    $check('one-profile view retains the latest saved unknown-price policy when its packet fits',
+        $fits['available']&&$fits['saved']['valid_v1_versions']===1&&$fits['window']['profile_rows_read']===1
+        &&$fits['window']['byte_limit_omissions']===0&&($money['versions']??null)===1
+        &&($money['unknown_price_versions']??null)===1&&($money['estimated_value_versions']??null)===0
+        &&($money['full_value_base_range_rub']??null)===['minimum'=>10000,'maximum'=>10000]
+        &&$fits['saved']['deal_value']['value_range_rub']===['minimum'=>null,'maximum'=>null]);
+    $check('750 fewer shared bytes omit the latest core once without substituting an older valid forecast',
+        !$omitted['available']&&$omitted['reason']==='budget_headroom'&&$omitted['saved']===null
+        &&$omitted['confirmation']==='unknown'&&$omitted['window']['metadata_rows']===2
+        &&$omitted['window']['profile_rows_read']===0&&$omitted['window']['current_v1_candidates']===1
+        &&$omitted['window']['byte_limit_omissions']===1
+        &&$omitted['input_coverage']===['available'=>false,'reason'=>'budget_headroom']);
+    $check('one-profile budget admission preserves both saved profiles and processing state',$snapshot()===$before);
+}
+
 /** Reuse the existing one-profile fixture; all probes are SELECTs on its unchanged saved rows. */
 function forecastCoreProjectionBudgetAssertions(PDO $p,callable $check,array $expected):void
 {
@@ -538,6 +569,9 @@ function forecastOperationalCorePressureAssertions(PDO $p,callable $check):void
             'coverage'=>['scope'=>'current_exact_owner_admitted_native_bindings']],
         'value_delivery'=>['available'=>true,'goal_id'=>'678187097','mode'=>'send',
             'by_state'=>['accepted'=>['events'=>1,'value_rub'=>700],'processed'=>['events'=>1,'value_rub'=>1000]]],
+        'common_v2'=>['available'=>true,'goal_id'=>687941321,
+            'coverage'=>['complete_within_bound'=>false],
+            'late_reserved_kopeks'=>7364,'examples'=>[]],
         'backlog'=>['available'=>true,'window'=>['inspected_rows'=>450,'complete_within_bound'=>true],
             'by_state'=>['ready'=>['events'=>7,'value_rub'=>5100]]],
         'today_latency'=>['available'=>true,'live_value'=>['examples'=>[['platform'=>'max','increment_rub'=>700,
@@ -560,7 +594,7 @@ function forecastOperationalCorePressureAssertions(PDO $p,callable $check):void
     $packet['synthetic_budget_pressure']=str_repeat('x',$padding);
     $bounded=$format->invoke($reader,$packet);
     $sameFinancial=true;
-    foreach(['daily_reconciliation','value_delivery','backlog','today_latency','external_monitor']as$key)
+    foreach(['daily_reconciliation','common_v2','value_delivery','backlog','today_latency','external_monitor']as$key)
         $sameFinancial=$sameFinancial&&$bounded[$key]===$packet[$key];
     $check('optional profile context cannot hide exact daily totals full backlog or saved per-event visit proof at the response ceiling',
         $size($packet)>28000&&$size($bounded)===27000&&$sameFinancial
@@ -574,6 +608,17 @@ function forecastOperationalCorePressureAssertions(PDO $p,callable $check):void
     catch(ModeledConversionStatusLimit $e){$limited=$e->reason==='byte_limit';}
     $check('irreducible financial response overflow still fails closed without forgiving copy charges or authorizing reads',
         $limited&&$authorizations===0&&$budget->remainingBytes()===$remaining);
+    $v2Pressure=$packet;$v2Pressure['synthetic_budget_pressure']='';
+    $v2Pressure['common_v2']['examples']=array_fill(0,6,['synthetic'=>str_repeat('v',6000)]);
+    $v2Bounded=$format->invoke($reader,$v2Pressure);
+    $check('V2 example pressure preserves V1 daily amounts and the explicitly incomplete V2 sum',
+        $size($v2Bounded)<=28000
+        &&$v2Bounded['daily_reconciliation']===$packet['daily_reconciliation']
+        &&$v2Bounded['value_delivery']===$packet['value_delivery']
+        &&$v2Bounded['common_v2']['late_reserved_kopeks']===7364
+        &&$v2Bounded['common_v2']['coverage']['complete_within_bound']===false
+        &&$v2Bounded['common_v2']['examples_omitted_due_to_response_budget']===true
+        &&count($v2Bounded['common_v2']['examples'])<6);
 }
 
 function forecastV1Assertions(PDO $p,callable $check):void
@@ -4328,7 +4373,7 @@ function forecastRetainedTrackerTickAssertions(PDO $p,callable $check):void
     modeledValueSchema($p);
     foreach(['assessment_namespace CHAR(64)','assessment_kind VARCHAR(8)','journal_cursor BIGINT DEFAULT 0']as$column)
         $p->exec('ALTER TABLE modeled_conversion_profile_versions ADD COLUMN '.$column);
-    $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;$now=time()-1000;
+    $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;$now=ModeledConversionValueVisitEvidence::CHECKPOINT+86400;
     for($id=1;$id<=3;$id++){
         $bindingId=900+$id;modeledValueBinding($p,$bindingId);
         $p->prepare("INSERT INTO modeled_conversion_profile_versions(id,project_key,platform,customer_key,conversation_id,observed_at_unix,profile_json,assessment_namespace,assessment_kind) VALUES(?,'anytour','max',?,?,?,'{\"access_status\":\"allowed\"}',?,'repair')")
@@ -4401,7 +4446,7 @@ function forecastRetainedTrackerTickAssertions(PDO $p,callable $check):void
             $next['status']==='running'&&($lookup->perTick[$now+300][$uid]??[])===['ordinary']&&$lookup->candidateCalls===0);
         continue;
     }
-    $view=ModeledConversionRetainedTrackerIdentityEvidence::projection($firstSaved[$key]??null,$frame,$row,$ns,time());
+    $view=ModeledConversionRetainedTrackerIdentityEvidence::projection($firstSaved[$key]??null,$frame,$row,$ns,$lookup->tick);
     $check('the first eligible real tick substitutes one candidate for its ordinary lookup without changing the frozen row '.$case,
         $first['status']==='running'&&($firstSaved['errors']??null)===0&&($lookup->perTick[$now][$uid]??[])===['candidate']
         &&$lookup->candidateCalls===1&&$lookup->durable&&$view['status']==='candidate'&&!$view['financial_permission']
@@ -4426,7 +4471,9 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
     foreach(['pair_once','ready_refill']as$scenario){
         modeledValueSchema($p);
         foreach(['assessment_namespace CHAR(64)','assessment_kind VARCHAR(8)','journal_cursor BIGINT DEFAULT 0']as$c)$p->exec('ALTER TABLE modeled_conversion_profile_versions ADD COLUMN '.$c);
-        $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;$now=time()-2000;
+        $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;
+        // Exercise the retained cases one day after their checkpoint, inside the outbox recovery window.
+        $now=ModeledConversionValueVisitEvidence::CHECKPOINT+86400;
         $last=$scenario==='ready_refill'?29:26;
         for($id=1;$id<=$last;$id++){
             $binding=1900+$id;modeledValueBinding($p,$binding);$at=$id<=3?$born:$now-100;$kind=$id<=3?'repair':'live';
@@ -4541,7 +4588,7 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
         $before=$p->query('SELECT * FROM max_channel_conversion_outbox WHERE id=2')->fetch(PDO::FETCH_ASSOC);
         $lookup->tick=$now;$result=ModeledConversionValueExport::tick($p,$lookup,$api,$now,$gate);
         $saved=json_decode(ModeledConversionValueExport::settings($p)['last_receipt_json'],true,32,JSON_THROW_ON_ERROR);
-        $first=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$a['key']]??null,$frame,$rows[1],$ns,time());
+        $first=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$a['key']]??null,$frame,$rows[1],$ns,$lookup->tick);
         $once=true;foreach($lookup->calls[$now]??[]as$calls)if(count($calls)!==1)$once=false;
         $check('full25 logical users keep24 ordinary users and one separately committed known-CID source pass without promotion',
             $result['status']==='running'&&count($lookup->calls[$now]??[])===25&&$once&&$lookup->sourceCalls===1&&$lookup->durable
@@ -4560,7 +4607,7 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
         $secondBefore=$p->query('SELECT * FROM max_channel_conversion_outbox WHERE id=3')->fetch(PDO::FETCH_ASSOC);
         $lookup->tick=$now+300;$second=ModeledConversionValueExport::tick($p,$lookup,$api,$now+300,$gate);
         $saved=json_decode(ModeledConversionValueExport::settings($p)['last_receipt_json'],true,32,JSON_THROW_ON_ERROR);
-        $secondView=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$b['key']]??null,$frame,$rows[2],$ns,time());
+        $secondView=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$b['key']]??null,$frame,$rows[2],$ns,$lookup->tick);
         $check('the second known case has its own once and reports YCLID presence without replacing its CID or changing the ready row',
             $second['status']==='running'&&$lookup->sourceCalls===2&&$secondView['kind']==='yclid'&&$secondView['held_value_match']===false
             &&$p->query('SELECT * FROM max_channel_conversion_outbox WHERE id=3')->fetch(PDO::FETCH_ASSOC)===$secondBefore
@@ -4576,13 +4623,13 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
         $lookup->tick=$now+900;ModeledConversionValueExport::tick($p,$lookup,$api,$now+900,$gate);
         $afterUnknown=json_decode(ModeledConversionValueExport::settings($p)['last_receipt_json'],true,32,JSON_THROW_ON_ERROR);
         $check('a distinct consumed UNKNOWN known-case intent stays consumed without another source call or a reset of the old epochs',
-            $lookup->sourceCalls===2&&ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($afterUnknown[$a['key']],$frame,$rows[1],$ns,time())['status']==='consumed_unknown'
+            $lookup->sourceCalls===2&&ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($afterUnknown[$a['key']],$frame,$rows[1],$ns,$lookup->tick)['status']==='consumed_unknown'
             &&modeledValueFailureJsonEqual($afterUnknown['finite_visit_evidence'],$frame)&&modeledValueFailureJsonEqual($afterUnknown['finite_visit_recovery'],$recovery)
             &&modeledValueFailureJsonEqual($afterUnknown[ModeledConversionRetainedTrackerIdentityEvidence::RECEIPT_KEY],$oldCase));
         $projection=new ModeledConversionValueDeliveryReader($p,static function():void{},new ModeledConversionStatusBudget());
         $bound=[];foreach($rows as$r)$bound[ModeledConversionValueIdentityEvidence::reference($r,$ns)]=$r;
         (new ReflectionProperty($projection,'boundFiniteRows'))->setValue($projection,$bound);
-        $knownPacket=(new ReflectionMethod($projection,'knownTrackerObservation'))->invoke($projection,$saved,$frame,$ns,time());
+        $knownPacket=(new ReflectionMethod($projection,'knownTrackerObservation'))->invoke($projection,$saved,$frame,$ns,$lookup->tick);
         $check('private reader compactly reports only returned type and the single held-value hash comparison',
             $knownPacket['available']&&count($knownPacket['rows'])===2&&$knownPacket['rows'][0][3]===true&&$knownPacket['rows'][1][3]===false
             &&strlen(json_encode($knownPacket,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=400
@@ -4615,5 +4662,8 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){
     $check=static function(string $name,bool $ok)use(&$passed):void{if(!$ok)throw new RuntimeException('FAIL '.$name);$passed++;echo 'PASS '.$name.PHP_EOL;};
     forecastV1Assertions($p,$check);forecastLatencyAssertions($p,$check);forecastTelegramLinkageAssertions($p,$check);
     require_once __DIR__.'/modeled_conversion_backlog_fixture.php';modeledBacklogAssertions($p,$check);
+    forecastOneProfileBudgetOmissionAssertions(new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]),$check);
+    require_once __DIR__.'/max2_common_value_status_reader_v2_fixture.php';
+    max2CommonValueStatusAssertions(new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]),$check);
     echo 'V1 FORECAST STATUS PASSED '.$passed.PHP_EOL;
 }

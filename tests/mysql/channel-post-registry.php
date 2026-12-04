@@ -10,6 +10,7 @@ if (!preg_match('/\Amysql:host=(127\.0\.0\.1|localhost|mysql);(?:port=([0-9]{1,5
     fwrite(STDERR, "Refusing non-ephemeral channel post MySQL configuration\n"); exit(1);
 }
 require_once dirname(__DIR__, 2) . '/services/ChannelPostRegistryService.php';
+require_once dirname(__DIR__, 2) . '/services/ChannelPostAutomationService.php';
 require_once dirname(__DIR__, 2) . '/services/MigrationRunner.php';
 $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false];
 $user = (string)(getenv('CHANNEL_POST_TEST_MYSQL_USER') ?: 'root');
@@ -196,4 +197,355 @@ $write=$registry->claimPublication($discovered['publication_id'],$discovered['ve
 $stillUnknown=$otherRegistry->registerProviderObservation('anytour','id9704048781_1_bot',$currentChannel,$provider,(int)$seed['enabled_since_ms']);
 nativePostCheck('native provider discovery never resets an ambiguous provider write', $stillUnknown['state']==='unknown'&&$stillUnknown['version_id']===$discovered['version_id']&&$stillUnknown['write_attempts']===1);
 
+// The same existing-identity media contract on real InnoDB and two sessions.
+function nativeTransferReject(callable $operation, string $reason): bool
+{
+    try { $operation(); } catch (RuntimeException $error) { return $error->getMessage() === $reason; }
+    return false;
+}
+function nativeTransferFixture(PDO $db, ChannelPostRegistryService $service, int $hotel): array
+{
+    $config = ['project_key'=>'anytour','platform'=>'telegram','bot_key'=>'anyru_bot',
+        'channel_id'=>'-1001845835645','source_key'=>'tg_anytour_msk','display_name'=>'Large fixture',
+        'bot_url'=>'https://t.me/anyru_bot','button_text'=>'Рассчитать на мои даты','is_enabled'=>true];
+    if (!$service->channel('anytour','telegram','anyru_bot','-1001845835645')) {
+        $service->configureChannel($config);
+        $service->configureChannel($config+['expected_version'=>1]);
+    }
+    $sourceChannel = $service->channel('anytour','telegram','anyru_bot','-1002262666616')
+        ?? $service->configureChannel(array_replace($config,['channel_id'=>'-1002262666616','display_name'=>'Source fixture']));
+    $pairs = [17595=>['455',1003,'862',1726731731],358=>['65',211,'328',1705145228],
+        393=>['85',247,'1083',1745392994],1260=>['548',1220,'288',1703918786]];
+    [$sourceMid,$sourceId,$targetMid,$date] = $pairs[$hotel];
+    $token = 'p_'.str_pad('nativeSource'.$hotel,24,'x');
+    $db->prepare('INSERT INTO post_publications (id,post_channel_id,source_id,external_message_id,start_payload) VALUES (?,?,?,?,?)')
+        ->execute([$sourceId,(int)$sourceChannel['id'],12,$sourceMid,$token]);
+    $message = ['chat'=>['id'=>-1002262666616,'type'=>'channel','username'=>'any_toour'],'message_id'=>(int)$sourceMid,
+        'date'=>1700000000,'caption'=>'Original source '.$hotel,
+        'photo'=>[['file_id'=>'native-source-file-'.$hotel,'file_unique_id'=>'native-source-unique-'.$hotel,'width'=>1000,'height'=>1000]],
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>$config['button_text'],'url'=>$config['bot_url'].'?start='.$token]]]]];
+    $snapshot = ChannelPostIncomingAdapter::telegramSnapshot($message);
+    $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
+    $snapshot['metadata']['hotel_catalog_id'] = $hotel;
+    $snapshot['metadata']['source_event_id'] = 'native-transfer-source-'.$hotel;
+    $source = $service->registerPublication('anytour','telegram','anyru_bot','-1002262666616',$sourceMid,$snapshot);
+    $service->confirmObservedButton($sourceId,$source['version_id'],['verified'=>true,'button_verified'=>true]);
+    $caption = 'Approved fresh hotel '.$hotel."\n123 456 ₽";
+    $row = ['hotel_id'=>$hotel,'source_message_id'=>$sourceMid,'source_publication_id'=>$sourceId,
+        'source_version_id'=>$source['version_id'],'source_content_hash'=>$source['content_hash'],
+        'source_caption_sha256'=>hash('sha256',$message['caption']),
+        'source_file_id_sha256'=>hash('sha256',$message['photo'][0]['file_id']),
+        'source_file_unique_id_sha256'=>hash('sha256',$message['photo'][0]['file_unique_id']),
+        'target_message_id'=>$targetMid,'target_published_unixtime'=>$date,'target_caption_sha256'=>hash('sha256','original target'),
+        'target_photo_marker_sha256'=>hash('sha256','target-photo'),'target_config_version'=>2,
+        'next_caption'=>$caption,'next_caption_sha256'=>hash('sha256',$caption),'button_text'=>$config['button_text'],
+        'bot_url'=>$config['bot_url'],'price_record_id'=>hash('sha256','native-approved-quote-'.$hotel)];
+    return [$row,hash('sha256','native-transfer-plan-'.$hotel),$message];
+}
+function nativeTransferResponse(array $reservation, array $row, array $source): array
+{
+    return ['http'=>200,'transport_error'=>false,'data'=>['ok'=>true,'result'=>[
+        'chat'=>['id'=>-1001845835645,'type'=>'channel','username'=>'anytour'],'message_id'=>(int)$row['target_message_id'],
+        'date'=>$row['target_published_unixtime'],'edit_date'=>1795396000,'caption'=>$row['next_caption'],'photo'=>$source['photo'],
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>$row['button_text'],'url'=>$reservation['button_url']]]]]]]];
+}
+function nativeTransferObserve(ChannelPostRegistryService $service, array $response, bool $confirm): array
+{
+    $event = ChannelPostIncomingAdapter::fromUpdate('telegram',['update_id'=>990000+(int)$response['data']['result']['message_id'],'edited_channel_post'=>$response['data']['result']]);
+    $snapshot = $event['snapshot']; $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
+    $post = $service->registerPublication('anytour','telegram','anyru_bot','-1001845835645',$event['external_message_id'],$snapshot);
+    if ($confirm) $service->confirmObservedButton($post['publication_id'],$post['version_id'],['event_id'=>$event['source_event_id'],'verified'=>true]);
+    return $service->publication($post['publication_id']);
+}
+$approveTransfer = static fn(array $row,string $digest): bool => true;
+[$nativeTransferRow,$nativeTransferPlan,$nativeTransferSource] = nativeTransferFixture($pdo,$registry,17595);
+$secondPdo->exec('SET SESSION innodb_lock_wait_timeout=1');
+$competingReservationBlocked = false;
+$reserveWithCompetitor = static function (array $row,string $digest) use ($otherRegistry,&$competingReservationBlocked,$approveTransfer): bool {
+    try { $otherRegistry->reserveTelegramHotelTransfer($row,$digest,$approveTransfer); }
+    catch (PDOException $error) { $competingReservationBlocked = (int)($error->errorInfo[1]??0) === 1205; }
+    return $competingReservationBlocked;
+};
+$nativeReservation = $registry->reserveTelegramHotelTransfer($nativeTransferRow,$nativeTransferPlan,$reserveWithCompetitor);
+nativePostCheck('native overlapping reservation sessions serialize at the canonical lock and allocate one identity only',
+    $competingReservationBlocked && (int)$pdo->query("SELECT COUNT(*) FROM post_publications WHERE external_message_id='862' AND post_channel_id=".$nativeReservation['post_channel_id'])->fetchColumn()===1
+    && nativeTransferReject(fn()=>$otherRegistry->reserveTelegramHotelTransfer($nativeTransferRow,$nativeTransferPlan,$approveTransfer),'hotel_transfer_identity_exists'));
+nativePostCheck('native reserved identity creates no current version and cannot enter the ordinary queue or token route',
+    $otherRegistry->publication($nativeReservation['publication_id'])===null
+    && $otherRegistry->resolveToken('anytour','telegram','anyru_bot',$nativeReservation['start_payload'])===null
+    && !in_array($nativeReservation['publication_id'],array_column($otherRegistry->pendingPublications('anytour','telegram','anyru_bot'),'publication_id'),true)
+    && $otherRegistry->assertTelegramHotelTransferReservation($nativeReservation,$nativeTransferRow,$nativeTransferPlan)===$nativeReservation);
+$nativeMediaResponse = nativeTransferResponse($nativeReservation,$nativeTransferRow,$nativeTransferSource);
+$sourceSnapshotBefore = $pdo->query('SELECT snapshot_json FROM post_versions WHERE id='.$nativeTransferRow['source_version_id'])->fetchColumn();
+$nativeTransferDone = $otherRegistry->completeTelegramHotelTransfer($nativeReservation,$nativeTransferRow,$nativeTransferPlan,$nativeMediaResponse);
+$versionCountBeforeRepeat = (int)$pdo->query('SELECT COUNT(*) FROM post_versions')->fetchColumn();
+$nativeTransferAgain = $registry->completeTelegramHotelTransfer($nativeReservation,$nativeTransferRow,$nativeTransferPlan,$nativeMediaResponse);
+nativePostCheck('native independent completion is sent once, source immutable and a second connection completion read-only',
+    $nativeTransferDone['state']==='sent' && $nativeTransferDone['write_attempts']===0 && $nativeTransferDone['snapshot']['metadata']['hotel_catalog_id']===17595
+    && !isset($nativeTransferDone['receipt']['content_preserved']) && $nativeTransferAgain['already_completed']
+    && $nativeTransferDone['version_id']===$nativeTransferAgain['version_id']
+    && $versionCountBeforeRepeat===(int)$pdo->query('SELECT COUNT(*) FROM post_versions')->fetchColumn()
+    && $sourceSnapshotBefore===$pdo->query('SELECT snapshot_json FROM post_versions WHERE id='.$nativeTransferRow['source_version_id'])->fetchColumn());
+$lateNativeTransfer = nativeTransferObserve($otherRegistry,$nativeMediaResponse,true);
+nativePostCheck('native late own webhook cannot replace hotel binding or create another button operation',
+    $lateNativeTransfer['version_id']===$nativeTransferDone['version_id'] && $lateNativeTransfer['state']==='sent'
+    && $lateNativeTransfer['snapshot']['metadata']['hotel_catalog_id']===17595);
+
+[$nativeRaceRow,$nativeRacePlan,$nativeRaceSource] = nativeTransferFixture($pdo,$registry,358);
+$nativeRaceReservation = $registry->reserveTelegramHotelTransfer($nativeRaceRow,$nativeRacePlan,$approveTransfer);
+$nativeRaceResponse = nativeTransferResponse($nativeRaceReservation,$nativeRaceRow,$nativeRaceSource);
+$nativeRacePost = nativeTransferObserve($otherRegistry,$nativeRaceResponse,true);
+$pinnedBeforeAdoption = $otherRegistry->recordEntry(101,$nativeRacePost,'native-before-hotel-adoption');
+$oldSnapshotBeforeAdoption = $pdo->query('SELECT snapshot_json FROM post_versions WHERE id='.$nativeRacePost['version_id'])->fetchColumn();
+$clockBeforeAdoption = $pdo->query('SELECT observed_revision_ms,telegram_sequence FROM post_publications WHERE id='.$nativeRacePost['publication_id'])->fetch();
+$nativeRaceDone = $registry->completeTelegramHotelTransfer($nativeRaceReservation,$nativeRaceRow,$nativeRacePlan,$nativeRaceResponse);
+nativePostCheck('native competing webhook-first completion appends binding while retaining genuine clocks and pinned entry history',
+    $nativeRaceDone['version_number']===2 && $nativeRaceDone['snapshot']['metadata']['hotel_catalog_id']===358
+    && $clockBeforeAdoption===$pdo->query('SELECT observed_revision_ms,telegram_sequence FROM post_publications WHERE id='.$nativeRacePost['publication_id'])->fetch()
+    && $oldSnapshotBeforeAdoption===$pdo->query('SELECT snapshot_json FROM post_versions WHERE id='.$nativeRacePost['version_id'])->fetchColumn()
+    && $registry->managerContext(101,'anytour')['current']['version_id']===$nativeRacePost['version_id'] && $pinnedBeforeAdoption!==null);
+
+[$nativeBusyRow,$nativeBusyPlan,$nativeBusySource] = nativeTransferFixture($pdo,$registry,393);
+$nativeBusyReservation = $registry->reserveTelegramHotelTransfer($nativeBusyRow,$nativeBusyPlan,$approveTransfer);
+$nativeBusyResponse = nativeTransferResponse($nativeBusyReservation,$nativeBusyRow,$nativeBusySource);
+$nativeBusyPost = nativeTransferObserve($otherRegistry,$nativeBusyResponse,false);
+$nativeBusyClaim = $otherRegistry->claimPublication($nativeBusyPost['publication_id'],$nativeBusyPost['version_id']);
+nativePostCheck('native active zero-write claim is distinguished without stealing it or replacing the version',
+    nativeTransferReject(fn()=>$registry->completeTelegramHotelTransfer($nativeBusyReservation,$nativeBusyRow,$nativeBusyPlan,$nativeBusyResponse),'hotel_transfer_native_claim_busy')
+    && $registry->publication($nativeBusyPost['publication_id'])['claim_token']===$nativeBusyClaim['claim_token']);
+$otherRegistry->finishPublication($nativeBusyPost['publication_id'],$nativeBusyPost['version_id'],$nativeBusyClaim['claim_token'],'sent','observed_in_channel_update',['verified'=>true]);
+nativePostCheck('native completion-only reread succeeds after the observer commits its zero-write finish',
+    $registry->completeTelegramHotelTransfer($nativeBusyReservation,$nativeBusyRow,$nativeBusyPlan,$nativeBusyResponse)['state']==='sent');
+
+[$nativeUnknownRow,$nativeUnknownPlan,$nativeUnknownSource] = nativeTransferFixture($pdo,$registry,1260);
+$nativeUnknownReservation = $registry->reserveTelegramHotelTransfer($nativeUnknownRow,$nativeUnknownPlan,$approveTransfer);
+$nativeUnknownResponse = nativeTransferResponse($nativeUnknownReservation,$nativeUnknownRow,$nativeUnknownSource);
+$nativeUnknownPost = nativeTransferObserve($otherRegistry,$nativeUnknownResponse,false);
+$nativeUnknownClaim = $otherRegistry->claimPublication($nativeUnknownPost['publication_id'],$nativeUnknownPost['version_id']);
+$otherRegistry->markExternalWriteStarted($nativeUnknownPost['publication_id'],$nativeUnknownPost['version_id'],$nativeUnknownClaim['claim_token']);
+nativePostCheck('native completion cannot absorb an independently started write',
+    nativeTransferReject(fn()=>$registry->completeTelegramHotelTransfer($nativeUnknownReservation,$nativeUnknownRow,$nativeUnknownPlan,$nativeUnknownResponse),'hotel_transfer_target_held'));
+$otherRegistry->finishPublication($nativeUnknownPost['publication_id'],$nativeUnknownPost['version_id'],$nativeUnknownClaim['claim_token'],'unknown','native-unknown');
+$unknownBeforeAdoption = $pdo->query('SELECT * FROM post_versions WHERE publication_id='.$nativeUnknownPost['publication_id'])->fetchAll();
+nativePostCheck('native UNKNOWN is durable across completion attempts from another connection',
+    nativeTransferReject(fn()=>$registry->completeTelegramHotelTransfer($nativeUnknownReservation,$nativeUnknownRow,$nativeUnknownPlan,$nativeUnknownResponse),'hotel_transfer_target_held')
+    && $unknownBeforeAdoption===$pdo->query('SELECT * FROM post_versions WHERE publication_id='.$nativeUnknownPost['publication_id'])->fetchAll());
+
+$reviewedChannel = '-68765999669267';
+$reviewedChannelButton = '✈️ Рассчитать на мои даты';
+$hotelDatesButton = ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA;
+$registry->configureChannel(array_replace($configuration, [
+    'channel_id'=>$reviewedChannel, 'button_text'=>$reviewedChannelButton, 'is_enabled'=>true, 'expected_version'=>0,
+]));
+$reviewedMid = 'mid.ffffc1752b045fed01234567890abcde';
+$otherMid = 'mid.ffffc1752b045fed01234567890abcdf';
+$media = [
+    'text'=>'Туры в тестовый отель', 'post_url'=>'https://max.ru/anytour/AbcDeF12345',
+    'attachments'=>[['provider'=>'max','type'=>'video','video_id'=>'123','token'=>'fixture-token']],
+    'metadata'=>['hotel_catalog_id'=>2222],
+];
+$lockName = ChannelPostRegistryService::reviewedMaxMediaLockName($reviewedMid);
+$getLock = $pdo->prepare('SELECT GET_LOCK(?,0)');
+$releaseLock = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+nativePostCheck('reviewed MAX medium cannot be registered without its named lock',
+    $otherRegistry->registerReviewedMaxMediaPublication($reviewedMid, $media) === null);
+$getLock->execute([$lockName]);
+nativePostCheck('explicit MAX editor acquires the named lock on its PDO', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    nativePostCheck('a separate MySQL session and a wrong MID cannot borrow editor authority',
+        $otherRegistry->registerReviewedMaxMediaPublication($reviewedMid, $media) === null
+        && $registry->registerReviewedMaxMediaPublication($otherMid, $media) === null);
+    $reviewed = $registry->registerReviewedMaxMediaPublication($reviewedMid, $media);
+    $pub = $reviewed['publication_id'];
+    $version = $reviewed['version_id'];
+    $publicationIds = array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot',25), 'publication_id');
+    nativePostCheck('reviewed MAX media is outside both ordinary discovery and a direct claim from a separate session',
+        $reviewed['state']==='pending' && !in_array($pub,$publicationIds,true)
+        && $otherRegistry->claimPublication($pub,$version) === null);
+    nativePostCheck('reviewed registration never absorbs an existing publication',
+        $registry->registerReviewedMaxMediaPublication($reviewedMid,$media) === null);
+    $explicit = $registry->claimPublication($pub,$version);
+    nativePostCheck('only the current owner can atomically claim and start the exact reviewed write',
+        is_array($explicit) && !$otherRegistry->markExternalWriteStarted($pub,$version,$explicit['claim_token'])
+        && $registry->markExternalWriteStarted($pub,$version,$explicit['claim_token']));
+    $button = ChannelPostButtonTransport::buttonUrl($explicit);
+    $observedMessage = ['recipient'=>['chat_id'=>(int)$reviewedChannel,'chat_type'=>'channel'],
+        'timestamp'=>1796000000000,'url'=>$media['post_url'], 'body'=>[
+            'mid'=>$reviewedMid,'text'=>$media['text'],'markup'=>[], 'attachments'=>[
+                ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
+                ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+                    'type'=>'link','text'=>$reviewedChannelButton,'url'=>$button,
+                ]]]]],
+            ],
+        ],
+    ];
+    $webhook = (new ChannelPostAutomationService($otherRegistry))->receive('max',
+        ['update_type'=>'message_edited','timestamp'=>1796000000000,'message'=>$observedMessage],
+        'anytour','id9704048781_1_bot');
+    nativePostCheck('matching reviewed MAX webhook is evidence only and cannot release write_started',
+        ($webhook['state'] ?? '') === 'write_started' && ($webhook['reason'] ?? '') === 'button_confirmation_held'
+        && $registry->publication($pub)['state'] === 'write_started');
+    nativePostCheck('reviewed MAX sent completion rejects another session and missing exact readback proof',
+        !$otherRegistry->finishPublication($pub,$version,$explicit['claim_token'],'sent','verified',
+            ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true])
+        && !$registry->finishPublication($pub,$version,$explicit['claim_token'],'sent','verified',
+            ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true]));
+    $registry->finishPublication($pub,$version,$explicit['claim_token'],'unknown','fixture_lost_ack');
+    $later = $registry->registerPublication('anytour','max','id9704048781_1_bot',$reviewedChannel,$reviewedMid,
+        array_replace($media,['text'=>'Новая нативная подпись для исходного MID']));
+    $idsAfterObservation = array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot',25), 'publication_id');
+    nativePostCheck('late observations cannot move an ambiguous reviewed write onto the ordinary queue',
+        $later['version_id'] !== $version && !in_array($pub,$idsAfterObservation,true)
+        && $registry->claimPublication($pub,$later['version_id']) === null);
+} finally {
+    $releaseLock->execute([$lockName]);
+    $releaseLock->closeCursor();
+}
+
+
+$singleMid = 'mid.ffffc1752b045fed01234567890abcab';
+$singleLock = ChannelPostRegistryService::reviewedMaxMediaLockName($singleMid);
+nativePostCheck('scoped single-video registration requires the exact MID lock',
+    $registry->registerReviewedMaxMediaPublication($singleMid, $media, true) === null);
+$getLock->execute([$singleLock]);
+nativePostCheck('owner acquires the exact single-video lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $single = $registry->registerReviewedMaxMediaPublication($singleMid, $media, true);
+    nativePostCheck('one original video supports its own exact hotel CTA',
+        is_array($single) && ChannelPostButtonTransport::buttonLabel($single) === $hotelDatesButton
+        && $single['channel']['button_text'] === $reviewedChannelButton);
+    $claim = $registry->claimPublication($single['publication_id'], $single['version_id']);
+    nativePostCheck('single-video pilot marks one exact write',
+        $registry->markExternalWriteStarted($single['publication_id'], $single['version_id'], $claim['claim_token']));
+    $message = ['recipient'=>['chat_id'=>(int)$reviewedChannel,'chat_type'=>'channel'],
+        'timestamp'=>1796000000000,'url'=>$media['post_url'], 'body'=>[
+            'mid'=>$singleMid,'text'=>$media['text'],'markup'=>[], 'attachments'=>[
+                ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
+                ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+                    'type'=>'link','text'=>$hotelDatesButton,'url'=>ChannelPostButtonTransport::buttonUrl($claim),
+                ]]]]],
+            ],
+        ],
+    ];
+    $proof = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+        $claim, ChannelPostIncomingAdapter::maxSnapshot($message), 'scoped_media_button');
+    $proof += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true];
+    $wrongModeRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $claim, ChannelPostIncomingAdapter::maxSnapshot($message), 'media_caption');
+    } catch (InvalidArgumentException $error) {
+        $wrongModeRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('single-video proof cannot be issued or accepted in another mode',
+        $wrongModeRejected && !$registry->finishPublication($single['publication_id'], $single['version_id'],
+            $claim['claim_token'], 'sent', 'verified', array_replace($proof, ['reviewed_readback_mode'=>'media_caption'])));
+    nativePostCheck('single-video completion records the exact clip and scoped CTA',
+        $registry->finishPublication($single['publication_id'], $single['version_id'], $claim['claim_token'],
+            'sent', 'verified', $proof));
+} finally {
+    $releaseLock->execute([$singleLock]);
+    $releaseLock->closeCursor();
+}
+
+$sentMid = 'mid.ffffc1752b045fed01234567890abcaa';
+$sentMedia = array_replace($media, ['metadata'=>['hotel_catalog_id'=>2223]]);
+$sentMedia['attachments'][] = ['provider'=>'max','type'=>'image','photo_id'=>'456','token'=>'fixture-photo'];
+$sentLock = ChannelPostRegistryService::reviewedMaxMediaLockName($sentMid);
+$getLock->execute([$sentLock]);
+nativePostCheck('second reviewed MAX completion fixture owns its exact MID lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    nativePostCheck('generic snapshots cannot set the reviewed MAX hotel CTA',
+        !isset($registry->registerPublication('anytour','max','id9704048781_1_bot',$reviewedChannel,$otherMid,
+            array_replace($sentMedia, ['metadata'=>['reviewed_max_hotel_dates_button'=>true]]))['publication_button_text']));
+    $sentReviewed = $registry->registerReviewedMaxMediaPublication($sentMid, $sentMedia, true);
+    nativePostCheck('reviewed MAX CTA is scoped while the configured channel label remains intact',
+        ChannelPostButtonTransport::buttonLabel($sentReviewed) === $hotelDatesButton
+        && $sentReviewed['channel']['button_text'] === $reviewedChannelButton
+        && $registry->channel('anytour','max','id9704048781_1_bot',$reviewedChannel)['button_text'] === $reviewedChannelButton);
+    $sentClaim = $registry->claimPublication($sentReviewed['publication_id'],$sentReviewed['version_id']);
+    nativePostCheck('second reviewed MAX fixture starts one exact write', is_array($sentClaim)
+        && $registry->markExternalWriteStarted($sentReviewed['publication_id'],$sentReviewed['version_id'],$sentClaim['claim_token']));
+    $sentButton = ChannelPostButtonTransport::buttonUrl($sentClaim);
+    $sentMessage = ['recipient'=>['chat_id'=>(int)$reviewedChannel,'chat_type'=>'channel'],
+        'timestamp'=>1796000000000,'url'=>$sentMedia['post_url'], 'body'=>[
+            'mid'=>$sentMid,'text'=>$sentMedia['text'],'markup'=>[], 'attachments'=>[
+                ['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']],
+                ['type'=>'image','payload'=>['photo_id'=>'456','token'=>'fixture-photo']],
+                ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+                    'type'=>'link','text'=>$hotelDatesButton,'url'=>$sentButton,
+                ]]]]],
+            ],
+        ],
+    ];
+    $sentSnapshot = ChannelPostIncomingAdapter::maxSnapshot($sentMessage);
+    $wrongLabel = $sentMessage;
+    $wrongLabel['body']['attachments'][2]['payload']['buttons'][0][0]['text'] = $reviewedChannelButton;
+    $wrongLabelRefused = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $sentReviewed, ChannelPostIncomingAdapter::maxSnapshot($wrongLabel), 'media_caption');
+    } catch (InvalidArgumentException $error) {
+        $wrongLabelRefused = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('scoped GET proof rejects the original configured label for this publication', $wrongLabelRefused);
+    $readback = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+        $registry->publication($sentReviewed['publication_id']), $sentSnapshot, 'media_caption');
+    $scopedVideoModeRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($sentClaim, $sentSnapshot, 'scoped_media_button');
+    } catch (InvalidArgumentException $error) {
+        $scopedVideoModeRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('mixed media cannot use the single-video proof mode', $scopedVideoModeRejected);
+    $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,
+        'http_results'=>[
+            ['operation'=>'bot_identity','http'=>200,'transport_error'=>0],
+            ['operation'=>'channel_rights','http'=>200,'transport_error'=>0],
+            ['operation'=>'current_post','http'=>200,'transport_error'=>0],
+            ['operation'=>'append_button','http'=>200,'transport_error'=>0],
+            ['operation'=>'verify_post','http'=>200,'transport_error'=>0],
+        ]];
+    nativePostCheck('reviewed MAX final readback stays bound to the owner session and current one-attempt version',
+        !$otherRegistry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',$readback)
+        && !$registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',
+            array_replace($readback, ['reviewed_button_text_sha256'=>hash('sha256', $reviewedChannelButton)]))
+        && $registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',$readback));
+    $sentFinal = $registry->publication($sentReviewed['publication_id']);
+    nativePostCheck('reviewed MAX duplicate completion is read-only and does not record a second write',
+        $sentFinal['state']==='sent' && $sentFinal['write_attempts']===1
+        && !$registry->finishPublication($sentReviewed['publication_id'],$sentReviewed['version_id'],
+            $sentClaim['claim_token'],'sent','verified',$readback));
+    $goodEcho = (new ChannelPostAutomationService($otherRegistry))->receive('max',
+        ['update_type'=>'message_edited','timestamp'=>1796000000001,'message'=>$sentMessage],
+        'anytour','id9704048781_1_bot');
+    $providerEcho = $otherRegistry->registerProviderObservation('anytour','id9704048781_1_bot',
+        $sentFinal['channel'],$sentMessage,1796000000000);
+    nativePostCheck('webhook and provider read preserve a completed scoped CTA and exact version',
+        ($goodEcho['state'] ?? '') === 'sent' && $goodEcho['version_id'] === $sentFinal['version_id']
+        && $providerEcho['version_id'] === $sentFinal['version_id']);
+    $afterPrice = array_replace($sentSnapshot, ['text'=>'Новая цена у того же отеля']);
+    $afterPrice['metadata']['source_event_id'] = 'fixture-price-scoped-cta';
+    $afterPrice['metadata']['source_revision_ms'] = '1796000000002';
+    $afterPrice['metadata']['observation_kind'] = 'authorized_admin_content_edit';
+    $priceVersion = $otherRegistry->registerPublication('anytour','max','id9704048781_1_bot',
+        $reviewedChannel,$sentMid,$afterPrice);
+    nativePostCheck('PRICE successor and ordinary publication reads retain the original scoped CTA',
+        $priceVersion['version_id'] !== $sentFinal['version_id']
+        && $priceVersion['start_payload'] === $sentFinal['start_payload']
+        && ChannelPostButtonTransport::buttonLabel($priceVersion) === $hotelDatesButton
+        && $priceVersion['channel']['button_text'] === $reviewedChannelButton);
+} finally {
+    $releaseLock->execute([$sentLock]);
+    $releaseLock->closeCursor();
+}
+
+require_once dirname(__DIR__).'/fixtures/channel_post_zero_write_recovery.php';
+runChannelPostZeroWriteRecoveryChecks($pdo, 'nativePostCheck', $secondPdo);
 echo 'NATIVE CHANNEL POST MYSQL OK (' . $passed . " checks)\n";

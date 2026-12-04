@@ -53,6 +53,38 @@ project, bot, channel, source and verified original create receipt are checked.
 
 ## Launch, attribution and manager
 
+### Paid page address before counter initialization
+
+Owner correction, 17 November 2026: AppleService39 must keep the original
+`yclid` decoded from MAX `startapp`, plus its region/campaign values, in the
+actual miniapp page URL before ordinary Metrika initialization. The address
+remains the branded `/new/appleservice39/` page (or the existing application
+entrypoint when opened directly). A synthetic analytics-only URL is not a
+substitute for retaining the advertising parameters in that real address.
+
+The client captures launch data in memory, then replaces the paid page address
+with its analytics-safe URL: original YCLID/region/campaign retained, raw MAX
+initData/user/signature and launch hints excluded. Only then does it initialize
+the existing counter for its automatic pageview and obtain ClientID through
+that counter's callback. For paid Apple/MAX launches, follow the installed
+MAX2 reference: pass the sanitized `metricUrl` explicitly as `init.url`, with
+an empty referrer, and queue `notBounce` once at initialization and once
+before confirmed navigation. The real URL is still normalized before init;
+this avoids exposing signed launch data to the analytics script. Telegram and
+other project clients retain their existing behavior. No `defer:true`, manual pageview hit, extra goal,
+reload, second visit writer or counter change is introduced. The authenticated
+POST retains its existing endpoint and exact signed launch body; only its
+acknowledged durable receipt permits the existing exact-post redirect.
+
+AnyTour keeps its separate MAX2 receiver and is not migrated by this correction.
+Tests prove the real address and ordering at initialization, large YCLID strings,
+branded routing, raw-signature privacy, signed context precedence, conflict
+refusal, blocked analytics and exact native destinations. Those source fixtures
+do not prove actual Direct attribution. Metrika page-goal totals, Direct-linked
+goal totals, stored observations and conversation attribution remain distinct
+acceptance results. The observed URL-contract defect is not by itself proof of
+the sole cause of Direct's reported zero.
+
 MAX initData uses the official two-step WebAppData HMAC, a one-hour age bound
 and 60-second future tolerance. Duplicate signed keys, conflicting starts,
 another bot, unknown post/offer and arbitrary destinations are rejected. The
@@ -67,9 +99,11 @@ visit; a transaction rechecks it after locking the scope cursor. An empty CID
 can acquire one immutable enrichment; a conflicting CID cannot replace it.
 Only a persisted/reused receipt allows the client to redirect. An unknown network
 outcome exposes a manual retry. Neither launch nor retry sends a bot message.
-The confirmed link opens through [MAX Bridge openMaxLink](https://dev.max.ru/docs/webapps/bridge/)
-when available. A missing/throwing bridge retains ordinary navigation and the
-visible confirmed link; an unsuccessful save opens neither route.
+For paid Apple/MAX only, the confirmed link uses ordinary `location.assign`
+first, as in installed MAX2; a throwing ordinary navigation falls back to
+[MAX Bridge openMaxLink](https://dev.max.ru/docs/webapps/bridge/). Other flows
+retain their native-bridge-first order. The visible confirmed link is retained;
+an unsuccessful save opens neither route.
 
 When the customer starts the business bot, the existing ingress writes a
 `project_funnel_entry` event in the same conversation transaction. It matches the
@@ -233,8 +267,7 @@ customer text and is read without changing the source. A reviewed start without
 a funnel event warrants a scoped investigation of the entry writer; it does
 **not** prove a paid click or authorize a retroactive conversion. An absent
 saved start cannot be labelled organic without further evidence.
-`observations` counts scoped observation rows and recorded ClientID presence,
-not distinct visitors or send-eligible forecasts. None of these counts proves
+The observations section reports scoped rows and stored ClientID presence. On a complete read, its click-tag summary counts nonempty YCLID rows and distinct nonempty YCLIDs in SQL across the full scoped history and by visit day in Europe/Moscow. The daily series includes all represented visit dates plus today and yesterday. A late enrichment stays on the original visit day. Distinct daily totals can overlap. Missing or truncated history produces unknown counts. These are stored tags and observations, not unique visitors or send-eligible forecasts. None of these counts proves
 organic traffic or a sale.
 
 `first_saved_forecast` selects the earliest saved Apple predictive row by ID
@@ -281,6 +314,23 @@ available and complete. A nested read failure does not change the goal probe's
 top-level admission result or exit status. Successful synthetic regressions
 prove this contract; a first natural processed forecast remains unobserved until
 the corresponding saved evidence exists and is read after installation.
+
+## AppleService39 Telegram forecasts
+
+The existing project worker can collect a Telegram forecast for a newly
+recorded paid start. It verifies the active AppleService39 Telegram bot and
+source, the stored private start message, the native post receipt and the
+exact earlier visit with a click tag and ClientID. The confirmed post must
+identify one model and service with one approved price. A general entry or a
+historical attribution without the native message receipt stays ineligible.
+
+The same outbox retains one prediction per conversation. A new conversation
+cannot acquire a visit already recorded for that Telegram user. The project
+keeps its approved goal and computes listed repair price × 20%. The worker
+rechecks the evidence before sending and uses the original queue state for
+unknown uploads. The saved-status report shows Telegram click observations
+and outbox states separately from MAX. A processing receipt does not
+independently prove an advertising visit association in the provider.
 
 ## Verification
 

@@ -24,8 +24,87 @@ function repairEntryIntent(PDO $pdo, int $conversationId): array
     return repairEntryPayload($pdo,$conversationId)['repair_entry_reply'] ?? [];
 }
 
+function repairLatestStartEvidence(PDO $pdo, int $conversationId): array
+{
+    $q = $pdo->prepare("SELECT payload_json FROM conversation_events WHERE conversation_id=? AND event_type='bot_started' ORDER BY id DESC LIMIT 1");
+    $q->execute([$conversationId]);
+    return json_decode((string)$q->fetchColumn(),true) ?: [];
+}
+
 $catalog = AppleService39PilotCatalog::entries();
 repairCheck('catalog contains exactly the fifteen reviewed repair entries', count($catalog) === 15);
+$packageBytes = file_get_contents(dirname(__DIR__).'/resources/appleservice39-pilot-entries.json');
+$packageProvenance = json_decode(file_get_contents(dirname(__DIR__).'/resources/appleservice39/pilot/provenance.json'),
+    true, 16, JSON_THROW_ON_ERROR);
+$packageDigest = $packageProvenance['pilot_catalog_sha256'];
+$packageEqual = AppleService39PilotCatalog::comparePackage($packageBytes, $packageDigest);
+repairCheck('staged exact pilot package matches the preserved source hash and all fifteen active entries',
+    $packageEqual === [
+        'contract'=>'appleservice39-pilot-entries-v1', 'catalogue_sha256'=>$packageDigest,
+        'candidate_sha256'=>$packageDigest, 'entry_count'=>15, 'different_entries'=>0, 'same_bytes'=>true,
+    ]);
+$packageData = json_decode($packageBytes, true, 16, JSON_THROW_ON_ERROR);
+$changedPackage = $packageData;
+$changedPackage['entries'][0]['question'] .= ' Тестовый черновик.';
+$encodePackage = static fn(array $data): string => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+$changedPackageBytes = $encodePackage($changedPackage);
+$changedComparison = AppleService39PilotCatalog::comparePackage($changedPackageBytes, hash('sha256',$changedPackageBytes));
+repairCheck('valid changed copy is reported as different without modifying the usual reader',
+    $changedComparison['same_bytes'] === false && $changedComparison['different_entries'] === 1
+    && $changedComparison['catalogue_sha256'] === $packageDigest
+    && AppleService39PilotCatalog::entries() === $catalog);
+try {
+    AppleService39PilotCatalog::comparePackage($changedPackageBytes, $packageDigest);
+    $pinRejected = false;
+} catch (RuntimeException $error) { $pinRejected = $error->getMessage() === 'appleservice39_pilot_package_digest_mismatch'; }
+repairCheck('bytes with a foreign digest cannot be inspected under the approved digest', $pinRejected);
+
+$invalidProject = $packageData; $invalidProject['project_key'] = 'anytour';
+$invalidBot = $packageData; $invalidBot['bot_key'] = 'foreign';
+$duplicateEntry = $packageData; $duplicateEntry['entries'][1] = $duplicateEntry['entries'][0];
+$incomplete = $packageData; array_pop($incomplete['entries']);
+foreach ([
+    'wrong project'=>$encodePackage($invalidProject), 'wrong bot'=>$encodePackage($invalidBot), 'duplicate ID'=>$encodePackage($duplicateEntry),
+    'missing entry'=>$encodePackage($incomplete), 'invalid JSON'=>'{',
+    'oversized bytes'=>str_repeat(' ', AppleService39PilotCatalog::MAX_PACKAGE_BYTES + 1),
+] as $reason => $badPackage) {
+    try {
+        AppleService39PilotCatalog::comparePackage($badPackage, hash('sha256',$badPackage));
+        $invalidRejected = false;
+    } catch (RuntimeException|JsonException $error) { $invalidRejected = true; }
+    repairCheck('staging rejects '.$reason.' using the normal catalogue contract', $invalidRejected);
+}
+
+$packagePath = tempnam(sys_get_temp_dir(), 'as39-package-check-');
+if ($packagePath === false) throw new RuntimeException('cannot_stage_test_catalogue');
+try {
+    $inspectPackage = static function (string $bytes, string $digest) use ($packagePath): array {
+        if (file_put_contents($packagePath, $bytes) !== strlen($bytes)) throw new RuntimeException('cannot_write_test_catalogue');
+        $command = [PHP_BINARY, dirname(__DIR__).'/tools/check_appleservice39_catalogue_package.php', $packagePath, $digest];
+        $process = proc_open($command, [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes);
+        if (!is_resource($process)) throw new RuntimeException('cannot_run_test_catalogue');
+        fclose($pipes[0]);
+        $output = stream_get_contents($pipes[1]); fclose($pipes[1]);
+        $error = stream_get_contents($pipes[2]); fclose($pipes[2]);
+        return [proc_close($process), json_decode($output,true), trim($error)];
+    };
+    repairCheck('standalone tool reads a separate staged copy and emits the exact comparison',
+        $inspectPackage($packageBytes,$packageDigest) === [0,$packageEqual,'']);
+    repairCheck('standalone tool refuses a different staged file under the original digest',
+        $inspectPackage($changedPackageBytes,$packageDigest) === [1,null,'appleservice39_pilot_package_digest_mismatch']);
+    $equivalentBytes = $packageBytes."\n";
+    $equivalent = $inspectPackage($equivalentBytes,hash('sha256',$equivalentBytes));
+    repairCheck('standalone tool distinguishes identical entries from different package bytes',
+        $equivalent[0] === 2 && $equivalent[1]['different_entries'] === 0 && $equivalent[1]['same_bytes'] === false
+        && $equivalent[2] === '');
+    repairCheck('a later comparison of original bytes confirms a staged change never took effect',
+        AppleService39PilotCatalog::entries() === $catalog
+        && $inspectPackage($packageBytes,$packageDigest) === [0,$packageEqual,'']);
+} finally { unlink($packagePath); }
+
+require_once __DIR__.'/support/appleservice39_catalogue_switch.php';
+repairCatalogueSwitchChecks($packageBytes, $packageDigest, $changedPackageBytes, $catalog);
+
 foreach ($catalog as $entry) {
     $payload = AppleService39PilotCatalog::payloadForPost($entry['post_id']);
     repairCheck('canonical payload maps to reviewed model and service '.$entry['post_id'],
@@ -90,6 +169,10 @@ $first = $handle('appleservice39',repairStart(7001));
 $apple = repairConversation($pdo,'appleservice39',7001);
 $context = json_decode((string)$apple['metadata_json'],true);
 repairCheck('pilot start persists into the shared queue', $first['status'] === 200 && $apple['status'] === 'waiting_manager');
+$initialEvidence = repairLatestStartEvidence($pdo,(int)$apple['id']);
+repairCheck('recognized Apple start stores only finite source class and funnel outcome', ($initialEvidence['repair_start_class']??null)==='recognized'
+    && in_array($initialEvidence['repair_funnel_attempt']??null,['recorded','not_recorded','publication_pending','writer_error'],true)
+    && !array_key_exists('start_payload',$initialEvidence) && !array_key_exists('payload',$initialEvidence));
 repairCheck('reviewed model and service survive without invented post URL', $context['repair_context'] === ['model'=>'iPhone X','service'=>'Замена аккумулятора','entry_code'=>'as39_x_battery'] && !isset($context['repair_context']['post_url']));
 repairCheck('platform start is an event and never a fake customer message', (int)$pdo->query('SELECT COUNT(*) FROM messages WHERE conversation_id='.(int)$apple['id']." AND direction='inbound'")->fetchColumn() === 0);
 repairCheck('bot reply uses Apple brand reviewed price and a service-specific question', count($sent) === 1
@@ -118,6 +201,9 @@ $owned = repairConversation($pdo,'appleservice39',7001);
 repairCheck('explicit fresh repair entry replies without changing assigned manager or routing', $owned['status'] === 'manager' && (int)$owned['manager_id'] === 88 && $owned['source_id'] === $apple['source_id'] && count($sent) === $count+1);
 $count = count($sent);
 $handle('appleservice39',repairStart(7001,'unknown_payload',1800000000002));
+$otherEvidence = repairLatestStartEvidence($pdo,(int)$apple['id']);
+repairCheck('unknown native entry records other class without raw payload', ($otherEvidence['repair_start_class']??null)==='other'
+    && !str_contains(json_encode($otherEvidence),'unknown_payload'));
 repairCheck('unknown start preserves known model and service', (json_decode((string)repairConversation($pdo,'appleservice39',7001)['metadata_json'],true)['repair_context'] ?? null) === $context['repair_context']);
 $handle('appleservice39',repairMessage(7001,'photo_mid',[['type'=>'image','payload'=>['token'=>'synthetic-photo-token']]]));
 repairCheck('media archive receives exact project and conversation', end($archives) === ['photo_mid','appleservice39',(int)$apple['id']] && count($sent) === $count);
@@ -134,7 +220,14 @@ repairCheck('upgraded conversation projects the requested repair context', (json
 repairCheck('entry retry does not repeat its reply or handoff', $handle('appleservice39',$entry)['result'] === 'duplicate' && count($sent) === $count+1 && count($notifications) === $pushCount);
 $count = count($sent);
 $handle('appleservice39',repairStart(7004,'',1800000000101));
+$emptyEvidence = repairLatestStartEvidence($pdo,(int)$generic['id']);
+repairCheck('empty Apple start records only an empty class', ($emptyEvidence['repair_start_class']??null)==='empty'
+    && !isset($emptyEvidence['repair_funnel_attempt']));
 $handle('appleservice39',repairStart(7004,'as39_repair-iphone-17-ultra-display',1800000000102));
+$invalidEvidence = repairLatestStartEvidence($pdo,(int)$generic['id']);
+repairCheck('unrecognized Apple start is distinct from empty and never persists its raw code',
+    ($invalidEvidence['repair_start_class']??null)==='unrecognized_apple'
+    && !str_contains(json_encode($invalidEvidence),'as39_repair-iphone-17-ultra-display'));
 repairCheck('empty or unknown reentry remains quiet in an existing conversation', count($sent) === $count && count($notifications) === $pushCount);
 $newEntry = repairStart(7004,'as39_repair-iphone-15-pro-max-display',1800000000103);
 $handle('appleservice39',$newEntry);
@@ -1008,6 +1101,46 @@ foreach (['Ремонт микрофона','Ремонт микрофона ','
             && !str_contains(end($coverageContextSent),'Непроверенная услуга'));
     }
 }
+
+require_once dirname(__DIR__).'/services/ManagerConversationService.php';
+$deviceCategories = [
+    'device-iphone-18'=>['iPhone 18',''], 'device-ipad'=>['iPad',''],
+    'device-macbook'=>['MacBook',''], 'device-apple-watch'=>['Apple Watch','Замена стекла Apple Watch'],
+];
+$categoryUser = 9800;
+foreach ($deviceCategories as $postId=>[$deviceName,$serviceName]) {
+    $user = ++$categoryUser;
+    $payload = AppleService39PilotCatalog::landingPayloadForPost($postId);
+    repairCheck('category has its own MAX start '.$postId, $payload === 'as39_'.$postId);
+    $coverageContextHandle(repairStart($user,'as39_x_battery',1800000400000));
+    $start = repairStart($user,$payload,1800000400001);
+    $result = $coverageContextHandle($start);
+    $conversation = repairConversation($coverageContextPdo,'appleservice39',$user);
+    $intent = repairEntryIntent($coverageContextPdo,(int)$conversation['id']);
+    $manager = ManagerConversationService::repairEntryContext($conversation);
+    repairCheck('category reaches the existing manager with the selected device '.$postId,
+        $result['status'] === 200 && $conversation['status'] === 'waiting_manager'
+        && $intent['post_id'] === $postId && $intent['entry_code'] === $payload && $intent['state'] === 'delivered'
+        && ($manager['model'] ?? null) === $deviceName && $manager['service'] === $serviceName && $manager['post_url'] === ''
+        && $manager['reply']['text'] === end($coverageContextSent) && str_contains($manager['reply']['text'],$deviceName)
+        && !str_contains($manager['reply']['text'],'аккумулятор') && !str_contains($manager['reply']['text'],'₽'));
+    if ($postId === 'device-apple-watch') {
+        repairCheck('Apple Watch glass enquiry keeps the selected repair without an iPhone price',
+            str_contains($manager['reply']['text'],'стекла') && str_contains($manager['reply']['text'],'касания')
+            && !str_contains($manager['reply']['text'],'iPhone'));
+    }
+    $sentBefore = count($coverageContextSent);
+    repairCheck('category replay is quiet '.$postId,
+        $coverageContextHandle($start)['result'] === 'duplicate' && count($coverageContextSent) === $sentBefore);
+    $coverageContextHandle(repairStart($user,'as39_menu',1800000400002));
+    repairCheck('menu retains device category without asking about an iPhone repair '.$postId,
+        repairEntryPayload($coverageContextPdo,(int)$conversation['id'])['repair_context']
+            === ['model'=>$deviceName,'service'=>$serviceName,'entry_code'=>'as39_menu']
+        && str_contains(end($coverageContextSent),$deviceName) && !str_contains(end($coverageContextSent),'телефоном'));
+}
+repairCheck('other device keys and other companies remain outside the Apple category routes',
+    AppleService39PilotCatalog::landingPayloadForPost('device-unknown') === null
+    && AppleService39PilotCatalog::resolve('repair_two',AppleService39PilotCatalog::BOT,'as39_device-ipad') === null);
 
 echo 'TOTAL '.$passed.' passed'.PHP_EOL;
 

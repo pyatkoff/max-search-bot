@@ -227,6 +227,8 @@ for(const width of [390,430,768,1440])test('Manager2 business request card keeps
   await expect(repair.locator('.leadPanelTitle')).toHaveText('Контекст ремонта');
   await expect(repair.locator('.leadDetailRow .label')).toHaveText(['Модель','Услуга']);
   await expect(repair.locator('.leadDetailRow .value')).toHaveText(['iPhone 16','Замена дисплея']);
+  const repairPrecedesTasks=await repair.evaluate(block=>Boolean(block.compareDocumentPosition(document.getElementById('leadTasksSection'))&Node.DOCUMENT_POSITION_FOLLOWING));
+  expect(repairPrecedesTasks).toBe(true);
   await noTravelRequestFields(page);await businessCardFits(page,width);await capture(page,browserName,width,'business-card-repair');
   await showChat(page);await openLead(page,12);await editorReady(page);await noTravelTools(page);
   await expect(page.locator('#replyText')).toHaveValue('');expect(await page.evaluate(()=>WorkspaceV2Media.hasFile())).toBe(false);
@@ -698,10 +700,21 @@ for(const width of [390,1440])test('Manager2 saved tour choice stays in the clie
 });
 
 for(const viewport of [{width:390,height:900},{width:430,height:900},{width:768,height:900},{width:1440,height:900},{width:390,height:420}]){
-  for(const action of ['catalog','filter_options'])test(`Manager2 startup metadata ${action} does not hold reply readiness at ${viewport.width}x${viewport.height}`,async({page})=>{
+  for(const action of ['catalog','filter_options'])test(`Manager2 startup metadata ${action} does not hold reply readiness at ${viewport.width}x${viewport.height}`,async({page,browserName})=>{
     await page.setViewportSize(viewport);
     const s=await setup(page,{holdMetadata:action,waitForInbox:false});await readyBeforeMetadata(page,s,action);
     if(action==='catalog')await expect(page.locator('#leadStage')).toHaveCount(0);
+    const note='Ручная заметка до загрузки фильтров';
+    if(action==='filter_options'){
+      await expect(page.locator('#leadStage option')).toHaveCount(stages.length);
+      await expect(page.locator('#leadStage')).toHaveValue('working');
+      await showCard(page);
+      const saleDetails=page.locator('#leadCard .m2SaleDetails');
+      if(await saleDetails.getAttribute('open')===null)await saleDetails.locator(':scope > summary').click();
+      await expect(saleDetails).toHaveAttribute('open','');await page.locator('#leadOutcomeNote').fill(note);
+      expect(s.metadataPending()).toBe(1);await noOverflow(page);
+      await capture(page,browserName,viewport.width,'card-before-filters-'+viewport.height);await showChat(page);
+    }
     const draft='Черновик до загрузки справочника';await page.locator('#replyText').fill(draft);
     await page.locator('#replyFile').setInputFiles({name:'held-metadata.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment, never uploaded or sent')});
     await expect(page.locator('#mediaSelection')).toContainText('held-metadata.txt');
@@ -717,6 +730,7 @@ for(const viewport of [{width:390,height:900},{width:430,height:900},{width:768,
       await expect(page.locator('#leadOutcome option')).toHaveCount(3);await expect(page.locator('#leadOutcome')).toHaveValue('open');
     }
     await expect(page.locator('#replyText')).toHaveValue(draft);await expect(page.locator('#mediaSelection')).toHaveText(attachment);
+    if(action==='filter_options')await expect(page.locator('#leadOutcomeNote')).toHaveValue(note);
     await expect(page.locator('#replyText')).toBeFocused();await expect(page.locator('#replyText')).toBeEnabled();
     expect(await page.evaluate(()=>WorkspaceV2.S.current)).toBe(11);
     expect(s.calls.filter(call=>call.action==='list')).toHaveLength(before.lists);
@@ -1533,7 +1547,7 @@ for(const viewport of [{width:390,height:420},{width:1440,height:900}])test('Man
   const d=route.request().postDataJSON();if(!['send','send_receipt','detail'].includes(d.action))return route.fallback();expect(d.csrf).toBe('synthetic-csrf');expect(d.conversation_id).toBe(11);
   if(d.action==='send'){sends.push(d);return route.abort('failed')}
   if(d.action==='detail')return detailFails?route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({ok:false})}):route.fallback();
-  receipts.push(d);return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:false,attempt:{state:'rejected'},failure:{category:'attempt_context_changed'}})});
+  receipts.push(d);return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,attempt:{state:'rejected'},failure:{category:'attempt_context_changed'}})});
  });
  await page.locator('#replyText').fill('Исходный ответ');await page.locator('#sendReply').click();await expect(page.locator('#sendReply')).toHaveText('Проверить отправку');
  await page.locator('#replyText').fill('Сохранённый новый текст');await page.locator('#replyFile').setInputFiles({name:'retained-context.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64')});await expect(page.locator('.mediaSelectedItem')).toHaveCount(1);const url=await page.locator('.mediaPreview img').getAttribute('src');

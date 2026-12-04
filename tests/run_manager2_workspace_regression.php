@@ -27,6 +27,7 @@ checkManager2('alternate admin keeps canonical behavior modules and order',$lega
 checkManager2('alternate admin adds only its cache-busted presentation stylesheet',substr_count($modernAdmin,'/manager2/assets/admin.css?v=')===1&&is_file($root.'/manager2/assets/admin.css'));
 preg_match_all('/<script src="([^"]+)"/',$legacy,$oldAssets);preg_match_all('/<script src="([^"]+)"/',$modern,$newAssets);
 checkManager2('all canonical behavior modules are retained in their original order',array_values(array_filter($newAssets[1],static fn($s)=>!str_starts_with($s,'assets/workspace-v2-tour-selection.js?')&&!str_starts_with($s,'assets/workspace-v2-tour-selection-host.js?')&&!str_starts_with($s,'assets/workspace-v2-assistant.js?')&&!str_starts_with($s,'assets/workspace-v2-promise-calculation.js?')&&!str_starts_with($s,'/manager2/')&&!str_starts_with($s,'/manager/assets/workspace-v2-post-context.js?')))===$oldAssets[1]);
+checkManager2('only Manager2 opts the canonical core into an early identity read',preg_match('~<script src="assets/workspace-v2\.js\?[^"]+" defer data-early-identity>~',$modern)===1&&substr_count($modern,'data-early-identity')===1&&!str_contains($legacy,'data-early-identity'));
 preg_match_all('~<meta name="m2-selection-(script|host|style)" content="([^"]+)">~',$modern,$selectionRefs);
 checkManager2('Manager2 keeps one deferred URL for each canonical editor asset',$selectionRefs[1]===['script','host','style']&&count(array_unique($selectionRefs[2]))===3&&substr_count($modern,'assets/workspace-v2-tour-selection.js?')===1&&substr_count($modern,'assets/workspace-v2-tour-selection-host.js?')===1&&substr_count($modern,'assets/workspace-v2-tour-selection.css?')===1);
 checkManager2('the conversation shell does not eagerly download the selection editor',preg_match('~<(?:script|link)\b[^>]*(?:src|href)="[^"]*workspace-v2-tour-selection(?:-host)?\.(?:js|css)~',$modern)===0);
@@ -39,5 +40,10 @@ foreach(['workspaceRoot','managerName','managerShiftBtn','adminLink','notificati
     checkManager2('exactly one working control '.$id,substr_count($modern,'id="'.$id.'"')===1&&substr_count($legacy,'id="'.$id.'"')===1);
 }
 checkManager2('modern assets exist and are cache-busted',is_file($root.'/manager2/assets/manager2.css')&&is_file($root.'/manager2/assets/manager2.js')&&preg_match('~/manager2/assets/manager2\.(?:css|js)\?v=\d+~',$modern)===1);
+checkManager2('the live and bundled Manager2 style share the same precedence anchor',
+    substr_count($modern,'data-manager2-style')===1&&!str_contains($legacy,'data-manager2-style')
+    &&str_contains((string)file_get_contents($root.'/manager2/assets/manager2.js'),'link[data-manager2-style]'));
 checkManager2('new entrypoint contains no parallel endpoint or business rules',count(glob($root.'/manager2/*api*.php'))===0&&str_contains((string)file_get_contents($root.'/manager2/index.php'),"require dirname(__DIR__).'/manager/index.php'"));
+require_once __DIR__.'/support/manager2-style-release.php';
+manager2StyleReleaseChecks($root);
 echo 'MANAGER2 ENTRYPOINT CHECKS: '.$checks." PASSED\n";

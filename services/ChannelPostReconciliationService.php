@@ -83,7 +83,7 @@ final class ChannelPostReconciliationService
             if(!$apply)return $safe;
             if(!$recoverUnsupportedVideo)$p=$this->registry->registerProviderObservation($identity['project_key'],$identity['bot_key'],$channel,$message,$publishedMs);
             if(!$p||!hash_equals(ChannelPostIncomingAdapter::contentFingerprint((array)($p['snapshot']??[])),$hash))throw new RuntimeException('target_registration_changed');
-            if($p['state']==='sent'&&ChannelPostIncomingAdapter::containsOnlyButton($snapshot,ChannelPostButtonTransport::buttonUrl($p),(string)$channel['button_text']))return array_replace($safe,['state'=>'sent','already_present'=>true]);
+            if($p['state']==='sent'&&ChannelPostIncomingAdapter::containsOnlyButton($snapshot,ChannelPostButtonTransport::buttonUrl($p),ChannelPostButtonTransport::buttonLabel($p)))return array_replace($safe,['state'=>'sent','already_present'=>true]);
             $result=(new ChannelPostAutomationService($this->registry,$this->transport))->processPublication($identity['project_key'],'max',$identity['bot_key'],(int)$p['publication_id'],(int)$p['version_id']);
             $safe=['ok'=>($result['state']??'')==='sent','state'=>$result['state']??'unknown','reason'=>$result['reason']??'','content_hash'=>$hash,'version_id'=>(int)$p['version_id'],'version_number'=>(int)$p['version_number'],'receipt'=>$result['receipt']??[]]+$counts;
             if($recoverUnsupportedVideo)$safe['recovered_from_version_id']=$expectedVersionId;
@@ -134,6 +134,31 @@ final class ChannelPostReconciliationService
         }
     }
 
+
+    /** Authorized original-receipt confirmation; zero provider calls in both modes. */
+    public function confirmTelegramOriginalEdit(array $identity, int $publicationId, int $versionId, int $configVersion, array $evidence, string $expectedDigest = '', bool $apply = false): array
+    {
+        $started=false;
+        try {
+            if(($identity['platform']??'')!=='telegram'||!is_string($identity['project_key']??null)||!is_string($identity['bot_key']??null)
+                ||$publicationId<=0||$versionId<=0||$configVersion<=0)throw new RuntimeException('exact_original_edit_target_required');
+            $p=$this->registry->publication($publicationId);
+            if(!$p||$p['platform']!=='telegram'||$p['project_key']!==$identity['project_key']||$p['bot_key']!==$identity['bot_key']
+                ||$p['version_id']!==$versionId)throw new RuntimeException('target_publication_changed');
+            if((int)$p['channel']['config_version']!==$configVersion)throw new RuntimeException('channel_configuration_changed');
+            $digest=hash('sha256',json_encode(['publication'=>$p,'evidence'=>$evidence],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+            if(($apply||$expectedDigest!=='')&&(!preg_match('/\A[a-f0-9]{64}\z/D',$expectedDigest)||!hash_equals($digest,$expectedDigest)))throw new RuntimeException('original_edit_binding_changed');
+            $started=$apply;
+            $current=$this->registry->confirmTelegramEditReadFailure($p,$evidence,$apply);
+            return ['ok'=>true,'state'=>$apply?'sent':'preview','publication_id'=>$publicationId,'version_id'=>$versionId,
+                'config_version'=>$configVersion,'confirmation_digest'=>$digest,'content_hash'=>$current['content_hash'],
+                'database_writes'=>$apply?1:0,'provider_calls'=>0,'provider_writes'=>0];
+        } catch(Throwable $e) {
+            $known=['exact_original_edit_target_required','target_publication_changed','channel_configuration_changed','original_edit_binding_changed','original_edit_confirmation_not_eligible','original_edit_observation_changed'];
+            $reason=in_array($e->getMessage(),$known,true)?$e->getMessage():'reconciliation_unavailable';
+            return ['ok'=>false,'state'=>$started&&$reason==='reconciliation_unavailable'?'unknown':'requires_attention','reason'=>$reason,'provider_calls'=>0,'provider_writes'=>0];
+        }
+    }
 
     private function verify(array $channel): void
     {

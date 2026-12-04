@@ -7,6 +7,7 @@ final class AppleService39PilotCatalog
     public const PROJECT = 'appleservice39';
     public const BOT = 'id390521129062_bot';
     public const WARRANTY_MONTHS = 3;
+    public const MAX_PACKAGE_BYTES = 65536;
     public const WARRANTY_TEXT = 'Гарантия — 3 месяца.';
     private const MODELS = [
         'iphone-x'=>'iPhone X',
@@ -28,6 +29,13 @@ final class AppleService39PilotCatalog
         'symptom-not-charging'=>['model'=>'','service'=>'iPhone не заряжается','scope'=>'symptom','symptom'=>'not_charging'],
         'service-rear-camera-replacement'=>['model'=>'','service'=>'Замена основной камеры','scope'=>'service'],
         'service-earpiece-replacement'=>['model'=>'','service'=>'Ремонт разговорного динамика','scope'=>'service'],
+    ];
+    private const DEVICE_CATEGORIES = [
+        'device-iphone-18'=>['model'=>'iPhone 18','question'=>'Что хотите уточнить по iPhone 18? Если речь о ремонте, напишите точную версию устройства и что с ним произошло.'],
+        'device-ipad'=>['model'=>'iPad','question'=>'Что случилось с iPad? Напишите, какая у вас модель, если знаете.'],
+        'device-macbook'=>['model'=>'MacBook','question'=>'Какая у вас модель MacBook и в чём проблема? Если знаете год выпуска, укажите и его.'],
+        'device-apple-watch'=>['model'=>'Apple Watch','service'=>'Замена стекла Apple Watch',
+            'question'=>'Какая у вас серия Apple Watch и какой размер корпуса? После повреждения стекла экран показывает изображение и реагирует на касания?'],
     ];
     // The original search card predates coverage-v1. Its existing generic and
     // service launches both describe the exact base model, without a new alias.
@@ -59,9 +67,83 @@ final class AppleService39PilotCatalog
     /** No provider request, runtime configuration or publication state is consulted. */
     public static function entries(): array
     {
-        if (self::$catalog !== null) return array_values(self::$catalog);
-        $raw = @file_get_contents(__DIR__.'/../resources/appleservice39-pilot-entries.json', false, null, 0, 65537);
-        self::check(is_string($raw) && strlen($raw) <= 65536);
+        return array_values(self::$catalog ??= self::decodeEntries(self::catalogueBytes()));
+    }
+
+    /** Compare a pinned staged file using the same reader, without changing the active cache. */
+    public static function comparePackage(string $candidate, string $expectedSha256): array
+    {
+        self::check(strlen($candidate) <= self::MAX_PACKAGE_BYTES
+            && preg_match('/\A[a-f0-9]{64}\z/D', $expectedSha256) === 1);
+        $candidateSha256 = hash('sha256', $candidate);
+        if (!hash_equals($expectedSha256, $candidateSha256)) {
+            throw new RuntimeException('appleservice39_pilot_package_digest_mismatch');
+        }
+
+        $current = self::catalogueBytes();
+        $currentSha256 = hash('sha256', $current);
+        $currentEntries = array_values(self::decodeEntries($current));
+        $candidateEntries = array_values(self::decodeEntries($candidate));
+        $differentEntries = 0;
+        foreach ($currentEntries as $index => $entry) {
+            if ($entry !== $candidateEntries[$index]) $differentEntries++;
+        }
+
+        return [
+            'contract' => 'appleservice39-pilot-entries-v1',
+            'catalogue_sha256' => $currentSha256,
+            'candidate_sha256' => $candidateSha256,
+            'entry_count' => count($candidateEntries),
+            'different_entries' => $differentEntries,
+            'same_bytes' => hash_equals($currentSha256, $candidateSha256),
+        ];
+    }
+
+    private static function catalogueBytes(): string
+    {
+        $root = dirname(__DIR__);
+        $releases = dirname($root).'/max-search-bot-private-logs/appleservice39-catalogue-releases';
+        $pointer = $releases.'/current';
+        clearstatcache(true, $pointer);
+        if (@lstat($pointer) === false) return self::readPackage($root.'/resources/appleservice39-pilot-entries.json');
+        $target = is_link($pointer) ? readlink($pointer) : false;
+        self::check(is_string($target) && realpath($releases) === $releases && realpath($target) === $target
+            && preg_match('~\A'.preg_quote($releases, '~').'/([a-f0-9]{64})-([a-f0-9]{64})\z~D', $target, $pin) === 1
+            && hash_file('sha256', __FILE__) === $pin[2]);
+        $bytes = self::readPackage($target.'/catalogue.json');
+        self::check(hash_equals($pin[1], hash('sha256', $bytes)));
+        return $bytes;
+    }
+
+    private static function readPackage(string $path): string
+    {
+        $raw = is_file($path) && !is_link($path)
+            ? @file_get_contents($path, false, null, 0, self::MAX_PACKAGE_BYTES + 1) : false;
+        self::check(is_string($raw) && strlen($raw) <= self::MAX_PACKAGE_BYTES);
+        return $raw;
+    }
+
+    /** Independent releases may change the reply question, with all other fields pinned. */
+    public static function validateQuestionRelease(string $candidate): void
+    {
+        self::check(PHP_SAPI === 'cli');
+        self::decodeEntries($candidate);
+        $bundled = self::readPackage(dirname(__DIR__).'/resources/appleservice39-pilot-entries.json');
+        $withoutQuestions = static function (string $bytes): array {
+            $data = json_decode($bytes, true, 16, JSON_THROW_ON_ERROR);
+            foreach ($data['entries'] as &$entry) unset($entry['question']);
+            unset($entry);
+            return $data;
+        };
+        if ($withoutQuestions($candidate) !== $withoutQuestions($bundled)) {
+            throw new RuntimeException('appleservice39_immutable_catalogue_fields');
+        }
+    }
+
+    /** Shared validation and projection for the current reader and the staging check. */
+    private static function decodeEntries(string $raw): array
+    {
+        self::check(strlen($raw) <= self::MAX_PACKAGE_BYTES);
         $data = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
         self::check(is_array($data) && ($data['schema'] ?? null) === 1
             && ($data['project_key'] ?? null) === self::PROJECT && ($data['bot_key'] ?? null) === self::BOT
@@ -93,8 +175,7 @@ final class AppleService39PilotCatalog
             $catalog[$id] = $entry;
         }
         self::check(count($catalog) === count($expected));
-        self::$catalog = $catalog;
-        return array_values($catalog);
+        return $catalog;
     }
 
     public static function forPost(string $postId): ?array
@@ -117,6 +198,11 @@ final class AppleService39PilotCatalog
     {
         $repair = self::forPost($postId);
         if ($repair !== null) return $repair;
+        if (isset(self::DEVICE_CATEGORIES[$postId])) {
+            $category = self::DEVICE_CATEGORIES[$postId];
+            return ['post_id'=>$postId, 'model'=>$category['model'], 'service'=>$category['service'] ?? '',
+                'scope'=>'device', 'start_payload'=>'as39_'.$postId];
+        }
         if (isset(self::SEARCH_ENTRIES[$postId])) {
             return ['post_id'=>$postId] + self::SEARCH_ENTRIES[$postId] + ['start_payload'=>'as39_'.$postId];
         }
@@ -185,8 +271,18 @@ final class AppleService39PilotCatalog
         self::check(self::resolve(self::PROJECT, self::BOT, $payload) === $entry);
         $context = ['model'=>$entry['model'],'service'=>$entry['service'],'entry_code'=>$payload];
         $scope = $entry['scope'] ?? 'repair';
-        if (in_array($scope, ['repair','search_repair','model_service'], true)) return $context;
+        if (in_array($scope, ['repair','search_repair','model_service','device'], true)) return $context;
         $model = $known['model'] ?? '';
+        if ($scope === 'menu') {
+            foreach (self::DEVICE_CATEGORIES as $category) {
+                if ($model !== $category['model']) continue;
+                $context['model'] = $model;
+                if (isset($category['service']) && ($known['service'] ?? '') === $category['service']) {
+                    $context['service'] = $category['service'];
+                }
+                return $context;
+            }
+        }
         $model = is_string($model) && self::text($model, 160)
             && preg_match('/[\x00-\x1f\x7f]/u', $model) === 0
             && (str_starts_with($model, 'iPhone ') || $model === 'Серия iPhone 17') ? $model : '';
@@ -255,6 +351,9 @@ final class AppleService39PilotCatalog
         $intro = 'Здравствуйте! Это '.$brand.".\n";
         $end = "\n".self::WARRANTY_TEXT."\nСтоимость, наличие детали и возможность записи уточнит менеджер.";
         if ($scope === 'menu') {
+            if (in_array($model, array_column(self::DEVICE_CATEGORIES, 'model'), true)) {
+                return $intro.($service === '' ? 'Что хотите уточнить по поводу '.$model.'?' : $service.'. Что хотите уточнить по ремонту?');
+            }
             if ($model !== '' && $service !== '') {
                 return $intro.'Сохранено ваше обращение: '.$model.' — '.$service.'. Что нужно уточнить по ремонту?'.$end;
             }
@@ -294,6 +393,9 @@ final class AppleService39PilotCatalog
     /** Capture this text once in the entry event before attempting delivery. */
     public static function responseText(array $entry, string $brand): string
     {
+        if (isset(self::DEVICE_CATEGORIES[$entry['post_id'] ?? ''])) {
+            return 'Здравствуйте! Это '.$brand.".\n".self::DEVICE_CATEGORIES[$entry['post_id']]['question'];
+        }
         if (($entry['scope'] ?? '') === 'model_service' || isset(self::SEARCH_ENTRIES[$entry['post_id'] ?? ''])) {
             return self::contextResponseText($entry, $brand,
                 self::entryContext($entry, [], $entry['start_payload']));
@@ -309,4 +411,3 @@ final class AppleService39PilotCatalog
             .$entry['price_text']."\n".self::WARRANTY_TEXT."\n".$entry['question'];
     }
 }
-
