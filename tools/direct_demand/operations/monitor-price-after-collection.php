@@ -349,7 +349,7 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
     } else {
         hook_need($targetBlob === 'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093', 'hook_promoted_app_not_installed');
         $pins = [
-            'services/PromotedHotelPriceMaintenance.php'=>'af31b21955db44a90f39a472c7f8ac9132582a69',
+            'services/PromotedHotelPriceMaintenance.php'=>'d317d34587c69c0d24b07d2d2478ca61a3c5e37e',
             'services/PromotedHotelPriceWriter.php'=>'96e6d20e777a84b06e64b0e585d94a5e22bf395b',
             'tools/prepare_promoted_hotel_prices.py'=>'15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea',
         ];

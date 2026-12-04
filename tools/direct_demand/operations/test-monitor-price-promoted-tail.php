@@ -36,7 +36,7 @@ $legacyPins = [
     'config/promoted_hotel_price_targets.json'=>'472c62f554297a7374d984a11ba3c98d87eef4e8',
 ];
 $expandedPins = [
-    'services/PromotedHotelPriceMaintenance.php'=>'af31b21955db44a90f39a472c7f8ac9132582a69',
+    'services/PromotedHotelPriceMaintenance.php'=>'d317d34587c69c0d24b07d2d2478ca61a3c5e37e',
     'services/PromotedHotelPriceWriter.php'=>'96e6d20e777a84b06e64b0e585d94a5e22bf395b',
     'tools/prepare_promoted_hotel_prices.py'=>'15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea',
     'config/promoted_hotel_price_targets.json'=>'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093',
@@ -53,7 +53,7 @@ try {
     }
     $scenarios = ['updated', 'pin_drift', 'initial_window_closed', 'window_closed_before_write',
         'unknown_after_write', 'provider_verified_public_pending', 'revoked_with_prior_pending',
-        'previous_edit_reconciled', 'no_eligible_offers'];
+        'previous_edit_reconciled', 'no_eligible_offers', 'registered_holds_only'];
     foreach ($scenarios as $scenario) {
         $out = ['updated_pairs'=>2, 'primary_cycle_completed'=>true];
         $drift = $scenario === 'pin_drift';
@@ -66,6 +66,10 @@ try {
         } elseif ($scenario === 'no_eligible_offers') {
             $receipt['rows'] = [];
             $receipt['source_held'] = [['hotel_id'=>174,'reason'=>'no_eligible_offer']];
+        }
+        if ($scenario === 'registered_holds_only') {
+            $receipt['rows'] = [['result'=>'already_current']];
+            $receipt['held_targets'] = [['publication_id'=>4142,'reason'=>'protected_post']];
         }
         $window = static function (?array &$permit = null) use (&$windowChecks, $scenario): void {
             $permit = [];
@@ -88,12 +92,15 @@ try {
         if ($called) hook_need($out['promoted_posts']['rows'] === $receipt['rows'], 'lost_promoted_receipt');
         $expectedStatus = match ($scenario) {
             'pin_drift', 'initial_window_closed'=>'held_before_write',
-            'updated'=>'checked_eligible', 'window_closed_before_write'=>'window_closed',
+            'updated', 'registered_holds_only'=>'checked_eligible', 'window_closed_before_write'=>'window_closed',
             'previous_edit_reconciled', 'no_eligible_offers'=>'partial',
             default=>'requires_original_receipt',
         };
         hook_need($out['promoted_posts']['status'] === $expectedStatus, 'incorrect_promoted_status_'.$scenario);
         if ($called) {
+            if (isset($receipt['held_targets'])) {
+                hook_need($out['promoted_posts']['held_targets'] === $receipt['held_targets'], 'registered_holds_lost');
+            }
             hook_need($out['promoted_posts']['reported_posts'] === count($receipt['rows'])
                 && $out['promoted_posts']['source_held_hotels'] === count($receipt['source_held']), 'mixed_post_and_hotel_counts');
         }
