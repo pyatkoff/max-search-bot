@@ -246,7 +246,7 @@ $gateInputs = [
     'INVENTORY_RESULT' => 'verify-inventory',
     'SYNTAX_RESULT' => 'verify-syntax',
     'CHECK_GROUPS_RESULT' => 'verify-groups',
-    'APPLE_SERVICE39_RESULT' => 'verify-apple-service39',
+    'APPLE_CHECKS_RESULT' => 'verify-apple-service39',
 ];
 $environmentRows = [];
 preg_match_all('/^          ([A-Z_]+): ([^\n]+)$/m', $sourceGate, $environmentRows, PREG_SET_ORDER);
@@ -268,7 +268,7 @@ $gate = count($gateBlocks) === 1 ? (string)preg_replace('/^ {10}/m', '', $gateBl
 $gateLines = array_values(array_filter(explode("\n", trim($gate)), static fn($line) => trim($line) !== ''));
 $safeGate = count($gateLines) === 5 && array_shift($gateLines) === 'test "$GITHUB_RUN_ATTEMPT" = 1';
 foreach ($gateLines as $line) {
-    $safeGate = $safeGate && preg_match('/^test "\$(?:INVENTORY_RESULT|SYNTAX_RESULT|CHECK_GROUPS_RESULT|APPLE_SERVICE39_RESULT)" = success$/D', $line) === 1;
+    $safeGate = $safeGate && preg_match('/^test "\$(?:INVENTORY_RESULT|SYNTAX_RESULT|CHECK_GROUPS_RESULT|APPLE_CHECKS_RESULT)" = success$/D', $line) === 1;
 }
 manifestCheck('deployment aggregate exposes one bounded executable status gate', $safeGate);
 

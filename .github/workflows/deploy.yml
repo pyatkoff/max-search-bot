@@ -166,13 +166,13 @@ jobs:
           INVENTORY_RESULT: ${{ needs.verify-inventory.result }}
           SYNTAX_RESULT: ${{ needs.verify-syntax.result }}
           CHECK_GROUPS_RESULT: ${{ needs.verify-groups.result }}
-          APPLE_SERVICE39_RESULT: ${{ needs.verify-apple-service39.result }}
+          APPLE_CHECKS_RESULT: ${{ needs.verify-apple-service39.result }}
         run: |
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$INVENTORY_RESULT" = success
           test "$SYNTAX_RESULT" = success
           test "$CHECK_GROUPS_RESULT" = success
-          test "$APPLE_SERVICE39_RESULT" = success
+          test "$APPLE_CHECKS_RESULT" = success
 
       - name: Checkout exact deployment SHA
         uses: actions/checkout@v4
