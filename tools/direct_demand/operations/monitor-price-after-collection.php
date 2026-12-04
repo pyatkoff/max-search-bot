@@ -353,8 +353,8 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
     }
 }
 
-$prepareJournal=($argv[1]??'')==='--prepare-journal';
 $inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')==='1'||($argv[1]??'')==='--inspect';
+$prepareJournal=($argv[1]??'')==='--prepare-journal';
 $startedAt=time();$native=($argv[1]??'')==='--native-receipt';$nightly=($argv[1]??'')==='--nightly'||$native;
 $nativeReceipt=null;$collectionStartedAt=getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null;
 $collectorRunId=getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null;
