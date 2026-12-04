@@ -194,7 +194,7 @@ foreach ($ads19Roster['rows'] as $ads19Row) {
     }
 }
 hook_test_check($ads19Count === 19, 'price_ad_redirect_scope_count_changed');
-unset($ads19Roster, $ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
+unset($ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
 function hook_test_reject(callable $run,string $name):void {
     global $cases;$failed=false;try{$run();}catch(Throwable $e){$failed=true;}
     monitor_price_require($failed,$name);$cases++;
@@ -393,9 +393,9 @@ hook_test_check($unresolvedStopped&&$testGlobal===$terminalGlobal&&$testDriverCa
 $testReadJournal=$terminalParsed;$state=$terminalNext;$out=['held_pairs'=>0,'held_ids'=>[],'deferred'=>[]];$visited=[];
 $rows=[['tourvisor_hotel_id'=>$terminalTv,'record_id'=>$terminalPrice['record_id']],
     ['tourvisor_hotel_id'=>$terminalTv,'record_id'=>str_repeat('f',64)],['tourvisor_hotel_id'=>999999]];
-$start=strpos($driver,"        ".'$tv=$row[\'tourvisor_hotel_id\'];');$end=strpos($driver,"        try{",$start);
+$start=strpos($driver,'        if($tv===1582 && isset($state[\'tv1582_hold\'])){');$end=strpos($driver,"        try{",$start);
 hook_test_check($start!==false&&$end!==false,'driver_hold_gate_fixture_missing');
-eval('foreach($rows as $row){'.substr($driver,$start,$end-$start).'$visited[]=$row[\'tourvisor_hotel_id\'];}');
+eval('foreach($rows as $row){$tv=$row[\'tourvisor_hotel_id\'];'.substr($driver,$start,$end-$start).'$visited[]=$tv;}');
 hook_test_check($visited===[999999]&&$out['held_pairs']===2&&$state['completed']===$terminalGlobal['completed'],'driver_new_record_bypassed_hold');
 
 // Global channel failures close this exact pass without a hotel hold or a second child.
