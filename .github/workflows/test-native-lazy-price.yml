@@ -1,0 +1,36 @@
+name: Test native PRICE snapshot delivery
+on:
+  push:
+    branches: ['audit/native-lazy-source-verification-20261204']
+    paths: ['.github/workflows/test-native-lazy-price.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'f02df94c09aede3c501db2a67b3c4c3b1e522077' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: f02df94c09aede3c501db2a67b3c4c3b1e522077
+          persist-credentials: false
+      - name: Exercise native PRICE source and accepted recovery on fixtures
+        working-directory: tools/direct_demand/operations
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f02df94c09aede3c501db2a67b3c4c3b1e522077'
+          php -l monitor-price-after-collection.php
+          php -l test-monitor-price-driver-reliability.php
+          php -l test-monitor-price-hook.php
+          php test-monitor-price-driver-reliability.php
+          php test-monitor-price-hook.php
+          php test-monitor-price-reliability.php
+          php test-monitor-price-nightly-policy.php
+          php test-monitor-price-tv1582-history.php
+          php test-monitor-price-tv1582-continuation.php
+          php test-monitor-price-promoted-tail.php
+          python3 build-monitor-price-hook.py "$RUNNER_TEMP/price-candidate.php"
+          php -l "$RUNNER_TEMP/price-candidate.php"
+          sha256sum "$RUNNER_TEMP/price-candidate.php"
