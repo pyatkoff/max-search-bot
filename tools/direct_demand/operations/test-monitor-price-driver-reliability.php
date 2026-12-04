@@ -248,4 +248,69 @@ check(($state['pending']['child_failure']??null)===['exit_code'=>2,'error'=>'fix
 check(count($fixture['appends'])===2&&end($fixture['appends'])===$state,'feed_failure_not_journaled');
 check(($out['timings_ms']['feed_prepare']??null)===1&&($out['timings_ms']['feed_write']??null)===1
     &&!isset($out['timings_ms']['feed_readback']),'failed_stage_timing_lost_or_readback_started');
+// The two production sites define overlapping constants. Exercise the exact
+// native entry function with inert site roots and an in-memory lock owner.
+$native=source_function($driver,'hook_native_receipt');
+$dbRoot=sys_get_temp_dir().'/price-db-order-'.bin2hex(random_bytes(8));
+mkdir($dbRoot,0700);mkdir($dbRoot.'/app',0700);mkdir($dbRoot.'/app/services',0700);mkdir($dbRoot.'/private',0700);
+$cwd=getcwd();$ns='PriceNativeDatabaseOrderFixture';
+$prefix='namespace '.$ns.'; ';
+$put=static fn(string $name,string $code)=>file_put_contents($dbRoot.'/'.$name,'<?php '.$prefix.$code);
+$put('app/config.php', <<<'CODE'
+$GLOBALS['orderEvents'][]='app_config';
+if(!defined('FIXTURE_PRICE_REGISTRY_OWNER'))define('FIXTURE_PRICE_REGISTRY_OWNER','app');
+CODE);
+$put('app/services/ChannelPostRuntime.php', <<<'CODE'
+class ConversationDb {
+    public static function connection():void {
+        $GLOBALS['orderEvents'][]='registry';
+        if(FIXTURE_PRICE_REGISTRY_OWNER!=='app')throw new \PDOException('fixture wrong account');
+    }
+}
+CODE);
+$put('data.php', <<<'CODE'
+$GLOBALS['orderEvents'][]='data_config';
+if(!defined('FIXTURE_PRICE_REGISTRY_OWNER'))define('FIXTURE_PRICE_REGISTRY_OWNER','data');
+function v2_data_db():object {
+    static $owner;
+    return $owner??=new class {
+        public bool $held=false;
+        public function query(string $sql):object {
+            if($sql!=="SELECT GET_LOCK('anytour_top500_monthly_v1',0)")throw new \RuntimeException('unexpected_sql');
+            $GLOBALS['orderEvents'][]='collector_lock';$this->held=true;
+            return new class { public function fetchColumn():int{return 1;} };
+        }
+    };
+}
+CODE);
+$native=str_replace(["'/var/www/anytoour/data/hotel-price-monitor'","'/var/www/anytoour/data/www/app.anytoour.ru'",
+    "'/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php'"],array_map(static fn($s)=>var_export($dbRoot.'/'.$s,true),
+    ['private','app','data.php']),$native);
+define('HOOK_ACCEPTED_BASE','fixture');define('HOOK_RUNTIME_PINS_B64','fixture');
+eval($prefix.'use RuntimeException; use PDOException; '.<<<'CODE'
+function hook_need(bool $ok,string $reason):void{if(!$ok)throw new RuntimeException($reason);}
+function hook_runtime():string{
+    $GLOBALS['orderEvents'][]='runtime';
+    hook_need($GLOBALS['runtimeAccepted'],'hook_runtime_changed');return 'fixture';
+}
+function hook_read(string $path,int $limit):string{
+    hook_need(v2_data_db()->held&&basename($path)==='last-collection.json','fixture_unlocked_receipt');
+    $GLOBALS['orderEvents'][]='read_original';return 'fixture';
+}
+function monitor_hook_native_receipt(string $raw,string $sha,int $now):array{return [$raw,$sha,$now];}
+CODE
+.$native);
+try {
+    $GLOBALS['orderEvents']=[];$GLOBALS['runtimeAccepted']=false;
+    reject(fn()=>\PriceNativeDatabaseOrderFixture\hook_native_receipt('pin',3),'hook_runtime_changed');
+    check($GLOBALS['orderEvents']===['runtime']&&!defined('FIXTURE_PRICE_REGISTRY_OWNER'),'runtime_rejection_loaded_site_configuration');
+    $GLOBALS['orderEvents']=[];$GLOBALS['runtimeAccepted']=true;
+    $result=\PriceNativeDatabaseOrderFixture\hook_native_receipt('pin',3);
+    check($result===['fixture','pin',3]&&$GLOBALS['orderEvents']===['runtime','app_config','registry','data_config','collector_lock','read_original'],
+        'native_registry_bound_after_site_configuration');
+    check(\PriceNativeDatabaseOrderFixture\v2_data_db()->held,'collector_lock_lost_before_publication');
+} finally {
+    chdir($cwd);unlink($dbRoot.'/data.php');unlink($dbRoot.'/app/config.php');unlink($dbRoot.'/app/services/ChannelPostRuntime.php');
+    rmdir($dbRoot.'/app/services');rmdir($dbRoot.'/app');rmdir($dbRoot.'/private');rmdir($dbRoot);
+}
 echo 'MONITOR_PRICE_DRIVER_RELIABILITY_OK cases='.$cases."\n";
