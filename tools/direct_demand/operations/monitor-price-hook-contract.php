@@ -464,7 +464,7 @@ function monitor_hook_native_receipt(string $raw,string $expectedSha,int $now):a
         'finished_at'=>$r['finished_at'],'receipt_sha256'=>$expectedSha,'deadline'=>$start+1800];
 }
 /** Read the latest explicit lease for this receipt, workflow and installed publisher. */
-function monitor_hook_native_permit(array $handoff,array $content,array $feed,array $main,array $binding,int $now):int {
+function monitor_hook_native_permit(array $handoff,array $content,array $feed,array $main,array $binding,int $now,?array &$validatedPermit=null):int {
     monitor_price_require(($handoff['user']['login']??null)==='pyatkoff'
         &&($handoff['updated_at']??null)===$binding['handoff_updated_at']
         &&($main['object']['sha']??null)===$binding['workflow_sha'],'hook_native_permit_changed_stop');
@@ -491,6 +491,7 @@ function monitor_hook_native_permit(array $handoff,array $content,array $feed,ar
         ? monitor_hook_preflight_utc_time(substr($expires,0,-1).'+00:00') : null;
     monitor_price_require($expiry!==null&&$expiry<=$now+600,'hook_native_permit_invalid_stop');
     monitor_price_require($now<$expiry,'hook_native_permit_expired_stop');
+    $validatedPermit=$permit;
     return $expiry;
 }
 function monitor_hook_preflight_cycle_identity_valid(array $identity):bool {
