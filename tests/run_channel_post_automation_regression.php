@@ -199,6 +199,7 @@ channelPostCheck('receive durably queues with no network calls', $first['queued'
 channelPostCheck('duplicate update retains one publication/version', count($store->posts) === 1 && $first['version_id'] === $duplicate['version_id']);
 $result = channelPostRun($service);
 channelPostCheck('human MAX image post verified', $result[0]['state'], 'sent');
+channelPostCheck('MAX post saved receipt carries positive provider readback evidence', $result[0]['receipt']['verified'] ?? false);
 channelPostCheck('one external write only', $provider->writes(), 1);
 channelPostCheck('MAX worker bounded to five calls', count($provider->calls), 5);
 $write = array_values(array_filter($provider->calls, static fn($c) => $c['method'] === 'PUT'))[0];

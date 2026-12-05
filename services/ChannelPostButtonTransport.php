@@ -138,6 +138,7 @@ final class ChannelPostButtonTransport
                     $this->receipt['content_preserved'] = $contentEqual;
                     $this->receipt['button_verified'] = is_array($afterSnapshot) && ChannelPostIncomingAdapter::containsOnlyButton($afterSnapshot, $url, $label);
                     if ($contentEqual && $this->receipt['button_verified']) {
+                        $this->receipt['verified'] = true;
                         if (($snapshot['metadata']['observation_kind'] ?? '') === 'authorized_admin_media_button'
                             && class_exists(ChannelPostRegistryService::class))
                             $this->receipt = array_replace($this->receipt,
