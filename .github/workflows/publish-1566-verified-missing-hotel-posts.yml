@@ -14,6 +14,36 @@ concurrency:
   group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
+  verify_original_new_max_preparation:
+    if: >-
+      github.event_name == 'pull_request' && github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.repo.full_name == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.ref == 'prep/1566-new-max-photos-wave2-20261206'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Independently read the original MAX preparation receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="/repos/$GITHUB_REPOSITORY"
+          run=47574961865
+          artifact=15956121638
+          digest=c4ee074823247e5916b3b9d088f8930711835e60798376f2dfb2bf93bf355daf
+          gh api "$repo/actions/runs/$run" | jq -e 'select(.head_sha == "654275cff06dc9815fc4b172b93225888baa1a71" and .run_attempt == 1 and .event == "push" and .conclusion == "success")' >/dev/null
+          gh api "$repo/actions/artifacts/$artifact" | jq -e --arg digest "sha256:$digest" --argjson run "$run" \
+            '.workflow_run.id == $run and .digest == $digest and .name == "issue-1566-max-first-ten-preparation" and .expired == false'
+          gh api "$repo/actions/artifacts/$artifact/zip" > first-max-preparation.zip
+          printf '%s  first-max-preparation.zip\n' "$digest" | sha256sum --check
+          unzip -p first-max-preparation.zip native.json > native.json
+          unzip -p first-max-preparation.zip input.json > input.json
+          sha="$(sha256sum input.json | cut -d' ' -f1)"
+          jq -ce --arg run "$run" --arg sha "$sha" \
+            'select(.ok == true and .production_writes == 0 and .run_id == $run and .input_sha256 == $sha and (.rows|length) == 10) |
+              {application_sha, input_sha256, observed_at, archive_delta_count, production_writes,
+               rows: [.rows[] | {hotel_id, offer_id, state, reason}]}' native.json
   validate_new_max_photos:
     if: github.event_name == 'pull_request' && github.event.pull_request.number == 1842
     runs-on: ubuntu-latest
@@ -46,6 +76,7 @@ jobs:
           rm pub/prepare/negative.json pub/prepare/negative-result.json
   prepare_new_max_photos:
     if: >-
+      github.sha == '654275cff06dc9815fc4b172b93225888baa1a71' &&
       github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
       github.event.repository.id == 1342493152 && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
@@ -174,6 +205,7 @@ jobs:
             < 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php' > pub/prepare/native.json
           jq -e --arg sha "$sha" --arg app "$APPLICATION_SHA" --arg run "$GITHUB_RUN_ID" \
             '.ok and .production_writes == 0 and .input_sha256 == $sha and .application_sha == $app and .run_id == $run' pub/prepare/native.json
+          jq -c '{observed_at, production_writes, rows: [.rows[] | {hotel_id, state, reason}]}' pub/prepare/native.json
       - name: Keep the original read-only preparation receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
