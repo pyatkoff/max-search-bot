@@ -477,14 +477,14 @@ check('release-slot-close:v1' in (root/'docs/RELEASE_PRIORITY.md').read_text(),
       'single existing publisher opt-in is documented')
 
 
-# Installation and verification retain the existing job count and serialization.
+# Installation and verification retain the existing serialization.
 deployment = load('deploy.yml')
 dj = deployment['jobs']
-check(set(dj) == {'verify-inventory','verify-syntax','verify-groups','deploy','verify'},
-      'no new release queue or job identifiers')
-check(dj['deploy']['needs'] == ['verify-inventory','verify-syntax','verify-groups']
+check(set(dj) == {'verify-inventory','verify-syntax','verify-groups','verify-apple-service39','deploy','verify'},
+      'one additional pre-install check and the existing release jobs')
+check(dj['deploy']['needs'] == ['verify-inventory','verify-syntax','verify-groups','verify-apple-service39']
       and dj['deploy']['if'] == 'always()', 'source aggregate cannot skip a missing group')
-check(dj['deploy']['steps'][0]['name'] == 'Require the complete deployment verification'
+check(dj['deploy']['steps'][0]['name'] == 'Require the complete deployment verification with AppleService39'
       and 'test "$GITHUB_RUN_ATTEMPT" = 1' in dj['deploy']['steps'][0]['run'],
       'installer replay stopped before checkout or protected access')
 production_scope = next(s for s in dj['verify-syntax']['steps'] if s.get('id') == 'hotel_scope')
@@ -498,12 +498,19 @@ check(production_scope['run'] == 'node tools/deploy_hotel_catalogue_scope.js'
 production_inventory = next(s for s in dj['verify-inventory']['steps']
                             if s.get('name') == 'Run assigned architecture checks')
 production_group = next(s for s in dj['verify-groups']['steps'] if s.get('name') == 'Run every required group in this lane')
-check(all(dj[job]['needs'] == 'verify-syntax' for job in ['verify-inventory','verify-groups'])
+production_apple = next(s for s in dj['verify-apple-service39']['steps']
+                        if s.get('name') == 'Run the separated AppleService39 checks')
+check(dj['verify-apple-service39']['permissions'] == {'contents':'read'},
+      'Apple verification checkout has read-only permissions')
+check(all(dj[job]['needs'] == 'verify-syntax'
+          for job in ['verify-inventory','verify-groups','verify-apple-service39'])
       and production_inventory['env']['DEPLOY_CHECK_PROFILE'] == profile_output
       and production_group['env']['DEPLOY_CHECK_PROFILE'] == profile_output
+      and production_apple['env']['DEPLOY_CHECK_PROFILE'] == profile_output
       and 'bash tools/check_hotel_catalogue_scope.sh' in production_group['run']
       and all(not s.get('if') and not s.get('continue-on-error') for job in
-              [dj['verify-inventory'],dj['verify-syntax'],dj['verify-groups']] for s in job['steps']),
+              [dj['verify-inventory'],dj['verify-syntax'],dj['verify-groups'],dj['verify-apple-service39']]
+              for s in job['steps']),
       'architecture and groups run on separate runners with the same proven profile')
 with tempfile.TemporaryDirectory() as stub_dir:
     php_stub = Path(stub_dir)/'php'
@@ -562,10 +569,23 @@ with tempfile.TemporaryDirectory() as stub_dir:
         check((probe.returncode == 1 and not probe.stdout) if expected is None else
               (probe.returncode == 0 and probe.stdout.splitlines() == expected),
               'actual deployment command routing for '+profile+'/'+lane)
+    for profile, expected in [
+        ('full', ['architecture ci-deploy-apple-application']),
+        ('hotel-catalogue-data', []),
+        ('telegram-public-observer', []),
+        ('unknown', None),
+        ('', None),
+    ]:
+        probe = subprocess.run(['bash','-e','-c',production_apple['run']], capture_output=True, text=True,
+            env={**probe_env, 'DEPLOY_CHECK_PROFILE':profile})
+        check((probe.returncode == 1 and not probe.stdout) if expected is None else
+              (probe.returncode == 0 and probe.stdout.splitlines() == expected),
+              'production Apple job command for '+profile)
     for step, lane, groups, commands in [
         (production_inventory, '', '', ['architecture ci-apple-coverage','architecture ci-apple-device']),
         (production_group, 'application', 'dialogue website manager', ['architecture ci-deploy-architecture-core']),
         (production_group, 'diagnostics', 'diagnostics', ['architecture ci-deploy-apple-publisher']),
+        (production_apple, '', '', ['architecture ci-deploy-apple-application']),
     ]:
         for index, failed in enumerate(commands):
             probe = subprocess.run(['bash','-e','-c',step['run']], capture_output=True, text=True,
