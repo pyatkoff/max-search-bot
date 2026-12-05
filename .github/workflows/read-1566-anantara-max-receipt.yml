@@ -14,7 +14,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == 'cf845a69381b86ed1d2ff208044ad8b9df4ffaac' &&
+      github.event.before == '1c08efffb26dae2a54f1fdd85b6d0b2eba7d874e' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
-            jq -e '.user.id == 226193297 and .body == "PR1846: установлено, выпуск свободен"'
+            jq -e '.user.id == 226193297 and .body == "PR1848: установлено, выпуск свободен"'
       - name: Prepare one registry-only reconciliation
         shell: bash
         run: |
@@ -43,7 +43,7 @@ jobs:
           $lease = null;
           $lockName = null;
           try {
-              if (PHP_SAPI !== 'cli' || trim((string) shell_exec('git rev-parse HEAD')) !== 'a35927fac56ca482d5d1bddcdf04555845f7a89e') {
+              if (PHP_SAPI !== 'cli' || trim((string) shell_exec('git rev-parse HEAD')) !== '55357aafe118cf7153441873580768f1312c9533') {
                   throw new RuntimeException();
               }
               ob_start();
@@ -117,25 +117,20 @@ jobs:
                   && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === 2015;
               $result['photo_count'] = count(array_filter($snapshot['attachments'], static fn ($item) => $item['type'] === 'image'));
               $stage = 'original_write_completion';
-              $claim = $post['claim_token'] ?? '';
               $file = fstat($lease);
               $currentFile = stat($leasePath);
               if (!$result['original_version_matches'] || !$result['button_verified'] || !$result['button_label_match']
                   || !$result['entry_verified'] || $result['photo_count'] !== 1 || $result['button_count'] !== 1
-                  || $post['state'] !== 'write_started' || (int)$post['write_attempts'] !== 1
-                  || !preg_match('/\A[a-f0-9]{32}\z/D', $claim)
+                  || !in_array($post['state'], ['write_started','unknown'], true) || (int)$post['write_attempts'] !== 1
                   || ($receipt['post_write_attempts'] ?? null) !== 1
                   || ($receipt['reason'] ?? '') !== 'button_outcome_unconfirmed_no_retry'
                   || $registry->publication($publicationId) !== $post
                   || is_link($leasePath) || !$file || !$currentFile
                   || $file['dev'] !== $currentFile['dev'] || $file['ino'] !== $currentFile['ino']
-                  || trim((string)shell_exec('git rev-parse HEAD')) !== 'a35927fac56ca482d5d1bddcdf04555845f7a89e') {
+                  || trim((string)shell_exec('git rev-parse HEAD')) !== '55357aafe118cf7153441873580768f1312c9533') {
                   throw new RuntimeException();
               }
-              $evidence = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($post, $snapshot, 'existing_media_button')
-                  + ['verified'=>true, 'button_verified'=>true, 'content_preserved'=>true, 'reconciled'=>true,
-                     'write_attempts'=>1, 'request_count'=>1, 'http_results'=>[['operation'=>'verify_post','http'=>200]]];
-              if (!$registry->finishPublication($publicationId, 19439, $claim, 'sent', 'verified_after_unknown_response', $evidence)) {
+              if (!$registry->confirmReviewedMaxPhotoButton($post, $snapshot)) {
                   throw new RuntimeException();
               }
               $result['db_writes'] = 1;
