@@ -8,14 +8,45 @@ on:
       - .github/workflows/publish-1566-verified-missing-hotel-posts.yml
       - tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json
       - tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
+      - tools/direct_demand/operations/max-existing-photo/apply-new-max-photos.json
 permissions:
   contents: read
 concurrency:
   group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
+  verify_original_new_max_preparation:
+    if: >-
+      github.event_name == 'pull_request' && github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.repo.full_name == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.ref == 'prep/1566-new-max-photos-wave2-20261206'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Independently read the original MAX preparation receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="/repos/$GITHUB_REPOSITORY"
+          run=47574961865
+          artifact=15956121638
+          digest=c4ee074823247e5916b3b9d088f8930711835e60798376f2dfb2bf93bf355daf
+          gh api "$repo/actions/runs/$run" | jq -e 'select(.head_sha == "654275cff06dc9815fc4b172b93225888baa1a71" and .run_attempt == 1 and .event == "push" and .conclusion == "success")' >/dev/null
+          gh api "$repo/actions/artifacts/$artifact" | jq -e --arg digest "sha256:$digest" --argjson run "$run" \
+            '.workflow_run.id == $run and .digest == $digest and .name == "issue-1566-max-first-ten-preparation" and .expired == false'
+          gh api "$repo/actions/artifacts/$artifact/zip" > first-max-preparation.zip
+          printf '%s  first-max-preparation.zip\n' "$digest" | sha256sum --check
+          unzip -p first-max-preparation.zip native.json > native.json
+          unzip -p first-max-preparation.zip input.json > input.json
+          sha="$(sha256sum input.json | cut -d' ' -f1)"
+          jq -ce --arg run "$run" --arg sha "$sha" \
+            'select(.ok == true and .production_writes == 0 and .run_id == $run and .input_sha256 == $sha and (.rows|length) == 10) |
+              {application_sha, input_sha256, observed_at, archive_delta_count, production_writes,
+               rows: [.rows[] | {hotel_id, offer_id, state, reason}]}' native.json
   validate_new_max_photos:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1842
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1843
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -43,6 +74,24 @@ jobs:
             exit 1
           fi
           jq -e '.reason == "invalid_packet_row" and .production_writes == 0' pub/prepare/negative-result.json
+          # A correct card packet cannot reach the server with a changed or stale receipt.
+          bad_receipt="$(printf '{}' | base64 -w0)"
+          if MAX_APPLY_RECEIPT="$bad_receipt" MAX_NATIVE_SHA="$sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "A different preparation digest unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_digest_changed"' pub/prepare/negative-write.json
+          stale_receipt="$(jq -cn --arg sha "$sha" --argjson rows "$(jq -c .rows pub/prepare/input.json)" \
+             '{ok:true, production_writes:0, application_sha:"", input_sha256:$sha, observed_at:"2000-01-01T00:00:00Z",rows:$rows}')"
+          stale_sha="$(printf '%s' "$stale_receipt" | sha256sum | cut -d' ' -f1)"
+          if MAX_APPLY_RECEIPT="$(printf '%s' "$stale_receipt" | base64 -w0)" MAX_NATIVE_SHA="$stale_sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "An expired preparation receipt unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_stale_or_outside_scope"' pub/prepare/negative-write.json
+          rm pub/prepare/negative-write.json
           rm pub/prepare/negative.json pub/prepare/negative-result.json
   prepare_new_max_photos:
     if: >-
@@ -52,6 +101,8 @@ jobs:
       github.actor == 'pyatkoff' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    outputs:
+      write_requested: ${{ steps.admission.outputs.write_requested }}
     permissions:
       contents: read
       actions: read
@@ -85,6 +136,24 @@ jobs:
             exit 1
           fi
           jq -e '.reason == "invalid_packet_row" and .production_writes == 0' pub/prepare/negative-result.json
+          # A correct card packet cannot reach the server with a changed or stale receipt.
+          bad_receipt="$(printf '{}' | base64 -w0)"
+          if MAX_APPLY_RECEIPT="$bad_receipt" MAX_NATIVE_SHA="$sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "A different preparation digest unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_digest_changed"' pub/prepare/negative-write.json
+          stale_receipt="$(jq -cn --arg sha "$sha" --argjson rows "$(jq -c .rows pub/prepare/input.json)" \
+             '{ok:true, production_writes:0, application_sha:"", input_sha256:$sha, observed_at:"2000-01-01T00:00:00Z",rows:$rows}')"
+          stale_sha="$(printf '%s' "$stale_receipt" | sha256sum | cut -d' ' -f1)"
+          if MAX_APPLY_RECEIPT="$(printf '%s' "$stale_receipt" | base64 -w0)" MAX_NATIVE_SHA="$stale_sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "An expired preparation receipt unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_stale_or_outside_scope"' pub/prepare/negative-write.json
+          rm pub/prepare/negative-write.json
           rm pub/prepare/negative.json pub/prepare/negative-result.json
           main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [[ "$main" =~ ^[a-f0-9]{40}$ ]]
@@ -97,12 +166,22 @@ jobs:
           const api=R.makeReadApi(process.env.GITHUB_TOKEN)
           const check=(ok,message)=>{if(!ok)throw Error(message)}
           async function admit(){
-            const pr=await api('GET',R.API_ROOT+'/pulls/1842')
+            const pr=await api('GET',R.API_ROOT+'/pulls/1843')
+            const permitPath='tools/direct_demand/operations/max-existing-photo/apply-new-max-photos.json'
+            const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))
             check(pr.merged===true&&pr.base.ref==='audit/1566-main-hotel-registry-20261119'
-              &&pr.merge_commit_sha===process.env.GITHUB_SHA,'reviewed_publisher_input_not_admitted')
+              &&event.after===process.env.GITHUB_SHA,'reviewed_publisher_input_not_admitted')
             const commit=await api('GET',R.API_ROOT+'/commits/'+process.env.GITHUB_SHA)
-            check(commit.sha===pr.merge_commit_sha&&commit.parents.length===2&&commit.parents[1].sha===pr.head.sha,
-              'reviewed_publisher_head_changed')
+            const preparing=commit.sha===pr.merge_commit_sha
+            if (preparing) {
+              check(commit.parents.length===2&&commit.parents[1].sha===pr.head.sha
+                &&!fs.existsSync(permitPath),'reviewed_publisher_head_changed')
+            } else {
+              check(commit.parents.length===1&&commit.parents[0].sha===pr.merge_commit_sha
+                &&event.before===pr.merge_commit_sha&&commit.files.length===1
+                &&commit.files[0].filename===permitPath&&commit.files[0].status==='added',
+                'only_exact_publisher_activation_is_allowed')
+            }
             const inventory=await api('GET',R.API_ROOT+'/actions/runs?head_sha='+pr.head.sha+'&per_page=100')
             const runs=inventory.workflow_runs??[]
             const validation=runs.find(run=>run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
@@ -114,14 +193,65 @@ jobs:
             const location=await R.readRecord(api)
             const {release}=R.validateRelease(location.record)
             const current=await R.resolveCurrent(api,{sha:release.repository_sha},location)
+            const scoped=await api('GET',R.API_ROOT+'/pulls/1844')
+            check(scoped.merged===true&&/^[a-f0-9]{40}$/.test(scoped.merge_commit_sha),'photo_cta_release_pending')
+            const ancestry=await api('GET',R.API_ROOT+'/compare/'+scoped.merge_commit_sha+'...'+current.application_sha+'?per_page=1')
+            check((ancestry.status==='identical'||ancestry.status==='ahead')&&ancestry.merge_base_commit.sha===scoped.merge_commit_sha,
+              'photo_cta_application_not_installed')
             const latest=await R.readRecord(api)
             check(current.ready===true&&current.perform_actions===true&&current.repository_sha===release.repository_sha
               &&/^[a-f0-9]{40}$/.test(current.application_sha)
               &&latest.blob===location.blob&&latest.record_digest===location.record_digest,'installed_release_changed')
             fs.appendFileSync(process.env.GITHUB_OUTPUT,'app='+current.application_sha+'\n')
+            if (!preparing) {
+              const permit=JSON.parse(fs.readFileSync(permitPath,'utf8'))
+              check(Object.keys(permit).sort().join(',')==='application_sha,artifact_id,artifact_sha256,input_sha256,run_id'
+                &&permit.application_sha===current.application_sha&&Number.isSafeInteger(permit.run_id)&&permit.run_id>0
+                &&Number.isSafeInteger(permit.artifact_id)&&permit.artifact_id>0
+                &&/^[a-f0-9]{64}$/.test(permit.artifact_sha256)&&/^[a-f0-9]{64}$/.test(permit.input_sha256),
+                'invalid_publisher_activation')
+              const owner=release.closure?.binding
+              check(owner&&Number.isSafeInteger(owner.comment_id),'current_release_slot_unconfirmed')
+              const slot=await api('GET',R.API_ROOT+'/issues/comments/'+owner.comment_id)
+              check(slot.user.id===owner.owner_id&&slot.body===release.closure.expected_terminal,'release_slot_is_not_free')
+              const run=await api('GET',R.API_ROOT+'/actions/runs/'+permit.run_id)
+              check(run.id===permit.run_id&&run.repository.id===1342493152&&run.actor.id===226193297
+                &&run.head_sha===pr.merge_commit_sha&&run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
+                &&run.event==='push'&&run.run_attempt===1&&run.conclusion==='success','original_prepare_run_unconfirmed')
+              const jobs=await api('GET',R.API_ROOT+'/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100')
+              check(jobs.jobs?.some(job=>job.name==='prepare_new_max_photos'&&job.conclusion==='success'
+                &&job.steps.some(s=>s.name==='Run existing MAX publication preparation without writes'&&s.conclusion==='success')),
+                'original_prepare_job_unconfirmed')
+              const artifact=await api('GET',R.API_ROOT+'/actions/artifacts/'+permit.artifact_id)
+              check(artifact.id===permit.artifact_id&&artifact.workflow_run.id===run.id
+                &&artifact.name==='issue-1566-max-first-ten-preparation'&&!artifact.expired
+                &&artifact.digest==='sha256:'+permit.artifact_sha256,'original_prepare_artifact_unconfirmed')
+              fs.writeFileSync('pub/prepare/approved-activation.json',JSON.stringify(permit))
+              fs.appendFileSync(process.env.GITHUB_OUTPUT,'write_requested=true\n')
+            }
           }
           admit().catch(error=>{console.error(error.message);process.exitCode=1})
           NODE
+      - name: Verify the original preparation artifact and the 30-minute admission
+        if: steps.admission.outputs.write_requested == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          activation=pub/prepare/approved-activation.json
+          id="$(jq -er .artifact_id "$activation")"
+          digest="$(jq -er .artifact_sha256 "$activation")"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > pub/prepare/approved.zip
+          printf '%s  pub/prepare/approved.zip\n' "$digest" | sha256sum --check
+          unzip -p pub/prepare/approved.zip input.json | cmp pub/prepare/input.json
+          unzip -p pub/prepare/approved.zip native.json > pub/prepare/approved-native.json
+          sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
+          test "$sha" = "$(jq -er .input_sha256 "$activation")"
+          jq -e --arg sha "$sha" --arg app "$(jq -er .application_sha "$activation")" --arg run "$(jq -er .run_id "$activation")" \
+            '.ok and .production_writes == 0 and .input_sha256 == $sha and .application_sha == $app and .run_id == $run
+             and any(.rows[]; .state == "ready_for_admission")' pub/prepare/approved-native.json
+          rm pub/prepare/approved.zip
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -155,6 +285,7 @@ jobs:
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
       - name: Run existing MAX publication preparation without writes
+        if: steps.admission.outputs.write_requested != 'true'
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -174,17 +305,131 @@ jobs:
             < 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php' > pub/prepare/native.json
           jq -e --arg sha "$sha" --arg app "$APPLICATION_SHA" --arg run "$GITHUB_RUN_ID" \
             '.ok and .production_writes == 0 and .input_sha256 == $sha and .application_sha == $app and .run_id == $run' pub/prepare/native.json
-      - name: Keep the original read-only preparation receipt
+          jq -c '{application_sha, input_sha256, run_id, observed_at, production_writes, rows: [.rows[] | {hotel_id, state, reason}]}' pub/prepare/native.json
+      - name: Apply the exact reviewed MAX photo receipt once under CONTENT and PRICE
+        if: steps.admission.outputs.write_requested == 'true'
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          APPLICATION_SHA: ${{ steps.admission.outputs.app }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$APPLICATION_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          packet="$(base64 -w0 pub/prepare/input.json)"
+          native="$(base64 -w0 pub/prepare/approved-native.json)"
+          sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
+          native_sha="$(sha256sum pub/prepare/approved-native.json | cut -d' ' -f1)"
+          [[ "$packet" =~ ^[a-zA-Z0-9+/=]+$ && "$native" =~ ^[a-zA-Z0-9+/=]+$
+             && "$sha" =~ ^[a-f0-9]{64}$ && "$native_sha" =~ ^[a-f0-9]{64}$ ]]
+          ssh -i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" "$USER_VALUE@$HOST_VALUE" \
+            "cd /var/www/anytoour/data/www/app.anytoour.ru && MAX_PREPARE_PACKET='$packet' MAX_PREPARE_SHA='$sha' MAX_APPLY_RECEIPT='$native' MAX_NATIVE_SHA='$native_sha' MAX_APPLICATION_SHA='$APPLICATION_SHA' NATIVE_RUN_ID='$GITHUB_RUN_ID' php" \
+            < 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php' > pub/prepare/applied.json
+          jq -ce --arg run "$GITHUB_RUN_ID" --arg app "$APPLICATION_SHA" \
+            'select(.ok and .mode == "apply_prepared" and .run_id == $run and .application_sha == $app) | .rows' pub/prepare/applied.json
+      - name: Keep the original preparation or publication receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-max-first-ten-preparation
+          name: ${{ steps.admission.outputs.write_requested == 'true' && 'issue-1566-max-photo-apply' || 'issue-1566-max-first-ten-preparation' }}
           path: pub/prepare/
           retention-days: 7
           if-no-files-found: warn
       - name: Remove runner-only connection material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+  verify_new_max_public:
+    needs: prepare_new_max_photos
+    if: needs.prepare_new_max_photos.outputs.write_requested == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download the original native publication receipt
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: issue-1566-max-photo-apply
+          path: pub
+      - name: Independently read the exact MAX pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,re,urllib.request
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime,timezone
+          from html.parser import HTMLParser
+          from os import environ
+
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.parts=[]
+                  self.meta={}
+                  self.hidden=0
+              def handle_starttag(self,tag,attributes):
+                  if tag in ('script','style'): self.hidden+=1
+                  attrs=dict(attributes)
+                  if tag=='meta' and attrs.get('property'):
+                      self.meta[attrs['property']]=attrs.get('content','')
+              def handle_endtag(self,tag):
+                  if tag in ('script','style') and self.hidden: self.hidden-=1
+              def handle_data(self,value):
+                  if not self.hidden and value.strip(): self.parts.append(value.strip())
+
+          def normalized(value):
+              return re.sub(r'\s+',' ',value).strip()
+
+          root=pathlib.Path('pub')
+          input_bytes=(root/'input.json').read_bytes()
+          receipt=json.loads((root/'applied.json').read_bytes())
+          assert receipt['run_id']==environ['GITHUB_RUN_ID'] and receipt['mode']=='apply_prepared'
+          assert receipt['input_sha256']==hashlib.sha256(input_bytes).hexdigest()
+          packet={r['hotel_id']:r for r in json.loads(input_bytes)['rows']}
+          applied=[r for r in receipt['rows'] if r['state']=='published_native_verified']
+
+          def verify(row):
+              url=row['post_url']
+              result={'hotel_id':row['hotel_id'],'mid':row['mid'],'post_url':url,
+                      'state':'public_held'}
+              try:
+                  plan=packet[row['hotel_id']]
+                  expected=plan['caption_without_price']
+                  assert row['caption_sha256']==hashlib.sha256(expected.encode()).hexdigest()
+                  assert row['button_label']=='Рассчитать на мои даты'
+                  assert re.fullmatch(r'https://max[.]ru/anytour/[A-Za-z0-9_-]{11}',url)
+                  request=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Cache-Control':'no-cache'})
+                  with urllib.request.urlopen(request,timeout=12) as response:
+                      raw=response.read(3000001)
+                      assert response.status==200 and response.geturl()==url and len(raw)<=3000000
+                  page=Page()
+                  page.feed(raw.decode('utf-8'))
+                  page.close()
+                  visible=normalized(' '.join(page.parts).split('Другие публикации канала',1)[0])
+                  caption_matches=normalized(expected) in visible or normalized(expected) in normalized(page.meta.get('og:description',''))
+                  preview=bool(page.meta.get('og:image'))
+                  if caption_matches and preview:
+                      result['state']='public_verified'
+                  result.update(caption_matches=caption_matches,photo_preview=preview,page_sha256=hashlib.sha256(raw).hexdigest())
+              except (AssertionError,KeyError,OSError,UnicodeError,ValueError):
+                  result['reason']='public_readback_incomplete'
+              return result
+
+          with ThreadPoolExecutor(max_workers=3) as executor:
+              result={'run_id':receipt['run_id'],'application_sha':receipt['application_sha'],
+                      'observed_at':datetime.now(timezone.utc).isoformat(),'rows':list(executor.map(verify,applied))}
+          (root/'public.json').write_text(json.dumps(result,ensure_ascii=False)+'\n',encoding='utf-8')
+          print(json.dumps(result,ensure_ascii=False))
+          PY
+      - name: Keep separate public verification results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-max-photo-public
+          path: pub/public.json
+          retention-days: 7
+          if-no-files-found: warn
   max:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
