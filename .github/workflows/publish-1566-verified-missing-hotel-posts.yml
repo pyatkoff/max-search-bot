@@ -8,7 +8,9 @@ on:
       - .github/workflows/publish-1566-verified-missing-hotel-posts.yml
       - tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json
       - tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
-      - tools/direct_demand/operations/max-existing-photo/apply-new-max-photos.json
+      - tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-next-50-20261206.json
+      - tools/direct_demand/operations/max-existing-photo/new-max-photo-portion.json
+      - 'tools/direct_demand/operations/max-existing-photo/apply-new-max-photos-*.json'
 permissions:
   contents: read
 concurrency:
@@ -46,25 +48,34 @@ jobs:
               {application_sha, input_sha256, observed_at, archive_delta_count, production_writes,
                rows: [.rows[] | {hotel_id, offer_id, state, reason}]}' native.json
   validate_new_max_photos:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1843
+    if: >-
+      github.event_name == 'pull_request' && github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.base.ref == 'audit/1566-main-hotel-registry-20261119' &&
+      github.event.pull_request.head.repo.full_name == 'pyatkoff/max-search-bot' &&
+      startsWith(github.event.pull_request.head.ref, 'prep/1566-max-photo-portion-')
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Validate the first ten rows without server access
+      - name: Validate the selected rows without server access
         shell: bash
         run: |
           set -euo pipefail
-          packet='tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json'
-          helper='tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php'
+          directory='tools/direct_demand/operations/max-existing-photo'
+          portion="$directory/new-max-photo-portion.json"
+          helper="$directory/prepare-new-photos.php"
           php -l "$helper"
           mkdir -p pub/prepare
-          jq -ce 'if (.rows|length) != 50 or (.first_portion|length) != 10 then error("packet size changed") else
-            . as $p | [$p.first_portion[] as $id | $p.rows[] | select(.hotel_id == $id)] as $rows |
-            if ($rows|map(.hotel_id)) != $p.first_portion or ($rows|map(.hotel_id)|unique|length) != 10 then error("portion changed")
-            else {issue, destination, rows:$rows} end end' "$packet" > pub/prepare/input.json
+          packet="$(jq -er '.packet | select(. == "new-max-photo-materials-50-20261206.json" or . == "new-max-photo-materials-next-50-20261206.json")' "$portion")"
+          jq -ce --slurpfile portion "$portion" '
+            $portion[0] as $input | $input.hotel_ids as $ids |
+            if ($input|keys) != ["hotel_ids","packet"] or ($ids|type) != "array" or ($ids|length) < 1
+              or ($ids|length) > 10 or ($ids|unique|length) != ($ids|length) or (.rows|length) != 50 then error("invalid portion")
+            else . as $packet | [$ids[] as $id | $packet.rows[] | select(.hotel_id == $id)] as $rows |
+              if ($rows|map(.hotel_id)) != $ids then error("portion not in the exact packet")
+              else {issue, destination, rows:$rows} end end' "$directory/$packet" > pub/prepare/input.json
           sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
           MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$sha" MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper"
           jq -ce '.rows[0].offer_id = "max_0"' pub/prepare/input.json > pub/prepare/negative.json
@@ -119,14 +130,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          packet='tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json'
-          helper='tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php'
+          directory='tools/direct_demand/operations/max-existing-photo'
+          portion="$directory/new-max-photo-portion.json"
+          helper="$directory/prepare-new-photos.php"
           php -l "$helper"
           mkdir -p pub/prepare
-          jq -ce 'if (.rows|length) != 50 or (.first_portion|length) != 10 then error("packet size changed") else
-            . as $p | [$p.first_portion[] as $id | $p.rows[] | select(.hotel_id == $id)] as $rows |
-            if ($rows|map(.hotel_id)) != $p.first_portion or ($rows|map(.hotel_id)|unique|length) != 10 then error("portion changed")
-            else {issue, destination, rows:$rows} end end' "$packet" > pub/prepare/input.json
+          packet="$(jq -er '.packet | select(. == "new-max-photo-materials-50-20261206.json" or . == "new-max-photo-materials-next-50-20261206.json")' "$portion")"
+          jq -ce --slurpfile portion "$portion" '
+            $portion[0] as $input | $input.hotel_ids as $ids |
+            if ($input|keys) != ["hotel_ids","packet"] or ($ids|type) != "array" or ($ids|length) < 1
+              or ($ids|length) > 10 or ($ids|unique|length) != ($ids|length) or (.rows|length) != 50 then error("invalid portion")
+            else . as $packet | [$ids[] as $id | $packet.rows[] | select(.hotel_id == $id)] as $rows |
+              if ($rows|map(.hotel_id)) != $ids then error("portion not in the exact packet")
+              else {issue, destination, rows:$rows} end end' "$directory/$packet" > pub/prepare/input.json
           sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
           MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$sha" MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper"
           jq -ce '.rows[0].offer_id = "max_0"' pub/prepare/input.json > pub/prepare/negative.json
@@ -166,25 +182,37 @@ jobs:
           const api=R.makeReadApi(process.env.GITHUB_TOKEN)
           const check=(ok,message)=>{if(!ok)throw Error(message)}
           async function admit(){
-            const pr=await api('GET',R.API_ROOT+'/pulls/1843')
-            const permitPath='tools/direct_demand/operations/max-existing-photo/apply-new-max-photos.json'
+            const base='audit/1566-main-hotel-registry-20261119'
+            const scope='tools/direct_demand/operations/max-existing-photo/'
+            const workflow='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
+            const selector=scope+'new-max-photo-portion.json'
             const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))
-            check(pr.merged===true&&pr.base.ref==='audit/1566-main-hotel-registry-20261119'
-              &&event.after===process.env.GITHUB_SHA,'reviewed_publisher_input_not_admitted')
             const commit=await api('GET',R.API_ROOT+'/commits/'+process.env.GITHUB_SHA)
-            const preparing=commit.sha===pr.merge_commit_sha
-            if (preparing) {
-              check(commit.parents.length===2&&commit.parents[1].sha===pr.head.sha
-                &&!fs.existsSync(permitPath),'reviewed_publisher_head_changed')
-            } else {
-              check(commit.parents.length===1&&commit.parents[0].sha===pr.merge_commit_sha
-                &&event.before===pr.merge_commit_sha&&commit.files.length===1
-                &&commit.files[0].filename===permitPath&&commit.files[0].status==='added',
-                'only_exact_publisher_activation_is_allowed')
+            check(event.ref==='refs/heads/'+base&&event.after===commit.sha,'reviewed_publisher_input_not_admitted')
+            const preparing=commit.parents.length===2
+            const sourceSha=preparing?commit.sha:commit.parents[0]?.sha
+            check(/^[a-f0-9]{40}$/.test(sourceSha??''),'reviewed_publisher_source_missing')
+            const source=preparing?commit:await api('GET',R.API_ROOT+'/commits/'+sourceSha)
+            check(source.parents.length===2&&source.files.some(file=>file.filename===selector),
+              'reviewed_publisher_portion_missing')
+            const pulls=await api('GET',R.API_ROOT+'/commits/'+sourceSha+'/pulls?per_page=100')
+            const candidates=pulls.filter(pull=>pull.merge_commit_sha===sourceSha&&pull.merged_at
+              &&pull.base.ref===base&&pull.head.repo?.full_name===process.env.GITHUB_REPOSITORY
+              &&pull.head.ref.startsWith('prep/1566-max-photo-portion-')&&pull.head.sha===source.parents[1].sha)
+            check(candidates.length===1,'reviewed_publisher_source_unconfirmed')
+            const pr=await api('GET',R.API_ROOT+'/pulls/'+candidates[0].number)
+            check(pr.merged===true&&pr.merge_commit_sha===sourceSha&&pr.head.sha===source.parents[1].sha,
+              'reviewed_publisher_head_changed')
+            let permitPath
+            if (!preparing) {
+              permitPath=commit.files[0]?.filename
+              check(commit.parents.length===1&&event.before===sourceSha&&commit.files.length===1
+                &&new RegExp('^'+scope+'apply-new-max-photos-[1-9][0-9]*[.]json$').test(permitPath??'')
+                &&commit.files[0].status==='added','only_exact_publisher_activation_is_allowed')
             }
             const inventory=await api('GET',R.API_ROOT+'/actions/runs?head_sha='+pr.head.sha+'&per_page=100')
             const runs=inventory.workflow_runs??[]
-            const validation=runs.find(run=>run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
+            const validation=runs.find(run=>run.path===workflow
               &&run.head_sha===pr.head.sha&&run.event==='pull_request'&&run.run_attempt===1&&run.conclusion==='success')
             check(validation,'reviewed_publisher_validation_missing')
             const jobs=await api('GET',R.API_ROOT+'/actions/runs/'+validation.id+'/attempts/1/jobs?per_page=100')
@@ -207,6 +235,7 @@ jobs:
               const permit=JSON.parse(fs.readFileSync(permitPath,'utf8'))
               check(Object.keys(permit).sort().join(',')==='application_sha,artifact_id,artifact_sha256,input_sha256,run_id'
                 &&permit.application_sha===current.application_sha&&Number.isSafeInteger(permit.run_id)&&permit.run_id>0
+                &&permitPath===scope+'apply-new-max-photos-'+permit.run_id+'.json'
                 &&Number.isSafeInteger(permit.artifact_id)&&permit.artifact_id>0
                 &&/^[a-f0-9]{64}$/.test(permit.artifact_sha256)&&/^[a-f0-9]{64}$/.test(permit.input_sha256),
                 'invalid_publisher_activation')
@@ -216,7 +245,7 @@ jobs:
               check(slot.user.id===owner.owner_id&&slot.body===release.closure.expected_terminal,'release_slot_is_not_free')
               const run=await api('GET',R.API_ROOT+'/actions/runs/'+permit.run_id)
               check(run.id===permit.run_id&&run.repository.id===1342493152&&run.actor.id===226193297
-                &&run.head_sha===pr.merge_commit_sha&&run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
+                &&run.head_sha===sourceSha&&run.path===workflow
                 &&run.event==='push'&&run.run_attempt===1&&run.conclusion==='success','original_prepare_run_unconfirmed')
               const jobs=await api('GET',R.API_ROOT+'/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100')
               check(jobs.jobs?.some(job=>job.name==='prepare_new_max_photos'&&job.conclusion==='success'
@@ -224,7 +253,7 @@ jobs:
                 'original_prepare_job_unconfirmed')
               const artifact=await api('GET',R.API_ROOT+'/actions/artifacts/'+permit.artifact_id)
               check(artifact.id===permit.artifact_id&&artifact.workflow_run.id===run.id
-                &&artifact.name==='issue-1566-max-first-ten-preparation'&&!artifact.expired
+                &&artifact.name==='issue-1566-max-photo-preparation'&&!artifact.expired
                 &&artifact.digest==='sha256:'+permit.artifact_sha256,'original_prepare_artifact_unconfirmed')
               fs.writeFileSync('pub/prepare/approved-activation.json',JSON.stringify(permit))
               fs.appendFileSync(process.env.GITHUB_OUTPUT,'write_requested=true\n')
@@ -333,7 +362,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ steps.admission.outputs.write_requested == 'true' && 'issue-1566-max-photo-apply' || 'issue-1566-max-first-ten-preparation' }}
+          name: ${{ steps.admission.outputs.write_requested == 'true' && 'issue-1566-max-photo-apply' || 'issue-1566-max-photo-preparation' }}
           path: pub/prepare/
           retention-days: 7
           if-no-files-found: warn
