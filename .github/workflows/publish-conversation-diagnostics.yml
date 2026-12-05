@@ -12,7 +12,6 @@ on:
         type: boolean
         required: false
         default: false
-
       qwen_ssh_smoke:
         description: 'Check the pinned Qwen SSH route with a synthetic request'
         type: boolean
@@ -29,10 +28,11 @@ concurrency:
 
 jobs:
   publish:
-    if: (github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke != true) || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     env:
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      QWEN_SSH_SMOKE: ${{ github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'true' || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,8 +55,20 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
 
+      - name: Verify the manual Qwen test is scoped to the accepted APP
+        if: env.QWEN_SSH_SMOKE == 'true'
+        env:
+          APP_READY: ${{ steps.release.outputs.ready }}
+          APP_OPERATIONS: ${{ steps.release.outputs.perform_actions }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$APP_READY" = 'true'
+          test "$APP_OPERATIONS" = 'true'
+
       - name: Prepare evidence encryption
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -103,6 +115,12 @@ jobs:
             sleep 5
           done
           test "$deployed" = "$TARGET_SHA"
+
+          if [ "$QWEN_SSH_SMOKE" = 'true' ]; then
+            test "$PROFILE_MANAGER_LISTS" = 'false'
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/php tools/manager_qwen_shadow.php smoke-ssh"
+            exit
+          fi
 
           profile_arg=''
           if [ "$PROFILE_MANAGER_LISTS" = 'true' ]; then profile_arg=' --profile-manager-lists'; fi
@@ -163,7 +181,7 @@ jobs:
           rm -f "$RUNNER_TEMP/deploy_key"
 
       - name: Publish production snapshot
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         env:
           TARGET_SHA: ${{ steps.release.outputs.application_sha }}
         shell: bash
@@ -194,7 +212,7 @@ jobs:
           exit 1
 
       - name: Upload encrypted dialogue evidence
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: encrypted-dialogue-evidence-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -204,7 +222,7 @@ jobs:
           compression-level: 0
 
       - name: Upload Metrika delivery diagnostic
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: metrika-delivery-diagnostic-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -220,58 +238,3 @@ jobs:
           rm -f production_snapshot.json live_session_report.json daily_session_report.json yesterday_session_report.json handoff.json autopilot_snapshot.private.json
           rm -f "$RUNNER_TEMP/deploy_key" "$RUNNER_TEMP/dialogue-evidence.age"
           rm -rf "$RUNNER_TEMP/evidence-python"
-
-  qwen-ssh-smoke:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.qwen_ssh_smoke == true && inputs.profile_manager_lists != true
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    env:
-      TARGET_SHA: ${{ github.sha }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Resolve current, accepted APP
-        id: release
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = 'pyatkoff/max-search-bot'
-          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
-          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-          test "$(git rev-parse refs/remotes/origin/main)" = "$TARGET_SHA"
-          receipt="$(node tools/deployment_release.js resolve-consumer)"
-          grep -qx 'ready=true' <<< "$receipt"
-          grep -qx 'perform_actions=true' <<< "$receipt"
-          printf '%s\n' "$receipt" >> "$GITHUB_OUTPUT"
-
-      - name: Verify the installed APP and test the private Qwen connection
-        env:
-          APP_SHA: ${{ steps.release.outputs.application_sha }}
-          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          DEPLOY_SSH_KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          [[ "$APP_SHA" =~ ^[0-9a-f]{40}$ ]]
-          key_file="$(mktemp)"
-          trap 'rm -f -- "$key_file"' EXIT
-          raw="$DEPLOY_SSH_KEY_VALUE"
-          if [[ "$raw" == *"PRIVATE KEY"* ]]; then
-            if [[ "$raw" == *'\n'* ]]; then printf '%b\n' "$raw"; else printf '%s\n' "$raw"; fi | tr -d '\r' > "$key_file"
-          else
-            printf '%s' "$raw" | base64 --decode > "$key_file"
-          fi
-          ssh-keygen -y -f "$key_file" >/dev/null
-          root='/var/www/anytoour/data/www/app.anytoour.ru'
-          ssh -T -i "$key_file" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$APP_SHA' && /usr/bin/php tools/manager_qwen_shadow.php smoke-ssh"

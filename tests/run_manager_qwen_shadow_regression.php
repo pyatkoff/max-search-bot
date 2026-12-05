@@ -296,3 +296,5 @@ try {
     qwenShadowRemove($private);
     umask($oldUmask);
 }
+
+require __DIR__ . '/run_manager_qwen_ssh_transport_regression.php';
