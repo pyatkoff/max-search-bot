@@ -467,7 +467,10 @@ jobs:
           rm -rf "$PRIVATE_DIR"
 
   recover_encrypted_result:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/analysis/manager-ai-draft-eval-20261017' && github.event.head_commit.message == 'Manager2: retrieve encrypted case evidence and clear the unused preparation'
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/analysis/manager-ai-draft-eval-20261017' &&
+      github.event.head_commit.message == 'Manager2: retrieve encrypted case evidence and clear the unused preparation'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
