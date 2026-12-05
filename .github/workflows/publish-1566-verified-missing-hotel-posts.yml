@@ -388,6 +388,7 @@ jobs:
           import hashlib,json,pathlib,re,urllib.request
           from concurrent.futures import ThreadPoolExecutor
           from datetime import datetime,timezone
+          from html import unescape
           from html.parser import HTMLParser
           from os import environ
 
@@ -435,8 +436,9 @@ jobs:
                   page=Page()
                   page.feed(raw.decode('utf-8'))
                   page.close()
-                  visible=normalized(' '.join(page.parts).split('Другие публикации канала',1)[0])
-                  caption_matches=normalized(expected) in visible or normalized(expected) in normalized(page.meta.get('og:description',''))
+                  visible=normalized(unescape(' '.join(page.parts).split('Другие публикации канала',1)[0]))
+                  description=normalized(unescape(page.meta.get('og:description','')))
+                  caption_matches=normalized(expected) in visible or normalized(expected) in description
                   preview=bool(page.meta.get('og:image'))
                   if caption_matches and preview:
                       result['state']='public_verified'
