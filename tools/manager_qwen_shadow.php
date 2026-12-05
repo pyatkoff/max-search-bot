@@ -7,12 +7,19 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $command = $argv[1] ?? '';
-if (count($argv) !== 2 || !in_array($command, ['tick', 'probe', 'probe-ssh', 'smoke-ssh'], true)) {
-    fwrite(STDERR, "Usage: php tools/manager_qwen_shadow.php tick|probe|probe-ssh|smoke-ssh\n");
+if (count($argv) !== 2 || !in_array($command, ['tick', 'probe', 'probe-ssh', 'smoke-ssh', 'pilot-status'], true)) {
+    fwrite(STDERR, "Usage: php tools/manager_qwen_shadow.php tick|probe|probe-ssh|smoke-ssh|pilot-status\n");
     exit(2);
 }
 
 require_once dirname(__DIR__) . '/services/ManagerQwenShadowService.php';
+
+if ($command === 'pilot-status') {
+    require_once dirname(__DIR__) . '/services/ManagerQwenShadowPilotStatus.php';
+    $status = ManagerQwenShadowPilotStatus::read(dirname(__DIR__));
+    echo json_encode($status, JSON_THROW_ON_ERROR) . "\n";
+    exit($status['mode'] === 'invalid' || ($status['coverage'] ?? null) === 'unavailable' ? 1 : 0);
+}
 
 if ($command === 'probe') {
     echo ManagerQwenShadowService::probe() . "\n";

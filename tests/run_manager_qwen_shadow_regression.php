@@ -7,12 +7,14 @@ require_once dirname(__DIR__) . '/services/ManagerQwenShadowService.php';
 final class QwenShadowFixtureReader
 {
     public array $candidates = [];
+    public array $receivedAfter = [];
     public int $admissionChecks = 0;
     public bool $crashAfterRequest = false;
     public ?int $revokedAt = null;
 
     public function next(callable $seen, int $now, array $after, ?array &$scanned): ?array
     {
+        $this->receivedAfter = $after;
         $scanned = $after;
         foreach ($this->candidates as $candidate) {
             if ($seen($candidate)) continue;
@@ -151,6 +153,13 @@ try {
     qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'arbitrary transport accepted');
     file_put_contents($config, ManagerQwenShadowLedger::json(array_replace($settings, ['manager_ids'=>range(1, 21)])));
     qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'oversized cohort exceeds reader bounds');
+    $allSettings = array_replace($settings, ['manager_ids'=>'all']);
+    file_put_contents($config, ManagerQwenShadowLedger::json($allSettings));
+    qwenShadowAssert(ManagerQwenShadowService::settings($config, $app) === $allSettings, 'explicit all-manager scope accepted');
+    foreach (['ALL', '*', true, [], [7, 7]] as $invalidScope) {
+        file_put_contents($config, ManagerQwenShadowLedger::json(array_replace($settings, ['manager_ids'=>$invalidScope])));
+        qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'invalid scope must never widen the pilot');
+    }
     file_put_contents($config, ManagerQwenShadowLedger::json($settings));
     chmod($config, 0644);
     qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'public config accepted');
@@ -287,6 +296,30 @@ try {
     qwenShadowAssert($actualCheck['state'] === 'ready' && $offerReceipt['action_matches_baseline'] === true
         && $offerReceipt['qwen_next_action'] === 'check_offer', 'permitted verification can include a client draft');
 
+    $newManual = array_replace(qwenShadowCandidate('manual', 24), ['manager_id'=>101]);
+    $newPrepared = array_replace(qwenShadowCandidate('prepared', 25), ['manager_id'=>102]);
+    array_push($reader->candidates, $newManual, $newPrepared);
+    $callsBeforeScopeChange = count($calls);
+    $sameMinute = ManagerQwenShadowService::tick($allSettings, $failIfCalled, $failIfCalled, $clock);
+    qwenShadowAssert($sameMinute['state'] === 'minute_consumed', 'widening cannot run another comparison in the same minute');
+    $now += 60;
+    $reader->admissionChecks = 0;
+    $allManual = ManagerQwenShadowService::tick($allSettings, $maker, $responder, $clock);
+    [, $allManualReceipt] = qwenShadowReceipt($ledger, $newManual);
+    qwenShadowAssert($allManual['state'] === 'ready' && $allManualReceipt['state'] === 'ready'
+        && $reader->receivedAfter === [] && $reader->admissionChecks === 2
+        && count($calls) === $callsBeforeScopeChange + 1, 'widened scope scans from the start without replay or permission bypass');
+    $now += 60;
+    $allPrepared = ManagerQwenShadowService::tick($allSettings, $maker, $responder, $clock);
+    [, $allPreparedReceipt] = qwenShadowReceipt($ledger, $newPrepared);
+    qwenShadowAssert($allPrepared['state'] === 'ready' && $allPreparedReceipt['state'] === 'ready'
+        && $reader->admissionChecks === 4 && count($calls) === $callsBeforeScopeChange + 2,
+        'widened scope includes the prepared lane with current admission checks');
+    $now += 60;
+    $narrowed = ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
+    qwenShadowAssert($narrowed['state'] === 'no_candidate' && $reader->receivedAfter === [],
+        'restoring allowlist resets the cursor without replay');
+
     $now += 7 * 86400;
     ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
     qwenShadowAssert(!file_exists($bodyPath) && is_file($claimPath), 'review text expires and deduplication remains intact');
@@ -298,3 +331,5 @@ try {
 }
 
 require __DIR__ . '/qwen_ssh_transport_checks.php';
+require __DIR__ . '/fixtures/manager_qwen_shadow_pilot.php';
+require __DIR__ . '/fixtures/manager_qwen_pilot_status.php';

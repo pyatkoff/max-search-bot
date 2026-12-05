@@ -506,21 +506,24 @@ capture time must be considered separately from the tick's own timestamps.
 
 The existing cron can run a second, bounded process after the ordinary PHP tick.
 It runs only when the APP account can read `data/private/manager-qwen-shadow/config.json`.
-Installation never creates this file. The primary tick retains its normal queue,
+The approved initial rollout creates this file after the APP SSH probe passes.
+The primary tick retains its normal queue,
 webhook, manager visibility, and `provider_calls:0` contract. The comparison
 reads saved suggestions and their captured inputs from the two existing lanes.
 The manager's button makes no Qwen4 request.
 
 Provision the private config and ledger for the APP cron account with modes
-`0600` and `0700` respectively. Use this JSON shape and set the approved
-manager IDs (at most 20) for the evaluation cohort before setting `enabled` to true.
+`0600` and `0700` respectively. The private config uses this shape.
+Set `manager_ids` to `"all"` for all managers who remain eligible for AnyTour
+reply preparation, or supply an explicit list of up to 20 approved IDs.
 
 ```json
 {
-  "enabled": false,
+  "enabled": true,
   "model_id": "qwen4-anytour",
-  "ledger_dir": "/absolute/private/qwen-shadow",
-  "manager_ids": []
+  "transport": "epyc_ssh",
+  "ledger_dir": "/var/www/anytoour/data/private/manager-qwen-shadow/ledger",
+  "manager_ids": "all"
 }
 ```
 
@@ -538,9 +541,13 @@ EPYC loopback.
 After enrollment, use the existing production diagnostics workflow with
 `qwen_ssh_smoke` enabled on current main. It verifies the accepted APP SHA and
 runs the model identity probe and one synthetic chat through the same APP
-account and transport. Only the test outcomes appear in the logs. Enable the
-private comparison config after both outcomes are `ready`. Revoke access by
-removing the single tagged public key on EPYC.
+account and transport. Its final readback prints the pilot configuration status
+and bounded aggregate receipt counts for each lane. The private comparison
+configuration is eligible for activation after both test outcomes are `ready`.
+The original deployment installs the approved configuration only when the
+target file is absent. To pause future ticks, set `enabled` to `false` in the
+private config and retain the ledger. Revoke EPYC access by removing the single
+tagged APP public key.
 
 Review each lane separately. Compare the chosen action, grounded facts,
 unnecessary questions, and how much the manager would edit. Track coverage,
