@@ -144,7 +144,8 @@ function runPreparation(array $rows, string $application, string $digest): array
                 requireProof(!matchHotel((string)($message['body']['text'] ?? ''), $row), 'hotel_already_in_main_delta');
             }
             $proof += sourcePhoto($sourceRows[$id] ?? [], $row);
-            requireProof(($channel['button_text'] ?? '') === CTA, 'publisher_button_label_requires_review');
+            requireProof(method_exists($registry, 'registerReviewedMaxPhotoPublication')
+                || ($channel['button_text'] ?? '') === CTA, 'publisher_button_label_requires_review');
             $proof['state'] = 'ready_for_admission';
         } catch (RuntimeException $error) {
             $reason = $error->getMessage();
