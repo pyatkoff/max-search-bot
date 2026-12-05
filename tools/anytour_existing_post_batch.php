@@ -19,6 +19,7 @@ use PromotedHotelPriceWriter;
 use RuntimeException;
 use Throwable;
 require_once __DIR__ . '/../config/anytour_ranked_transfer_scope_20261123.php';
+require_once __DIR__ . '/anytour_telegram_main_hotel_binding_packet.php';
 
 const POST_OPS = '/var/www/anytoour/data/channel-post-operations';
 
@@ -574,7 +575,28 @@ function parseTransferPublic(string $body, string $channel, string $message, boo
     return parseTransferPublicWidget($body, $channel, $message);
 }
 
-function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false, bool $embedded = false): array
+/** Null retains the shared reader's date formats and configured timezone. */
+function transferPublishedTimestamp(string $value, string $reason, ?bool $hasRequiredOffset = null): int
+{
+    requirePost(trim($value) !== '', $reason);
+    if ($hasRequiredOffset !== null) {
+        $offset = '(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])';
+        $format = '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?'
+            . $offset . ($hasRequiredOffset ? '' : '?') . '\z/D';
+        requirePost(preg_match($format, $value) === 1, $reason);
+    }
+    try {
+        $published = new DateTimeImmutable($value, $hasRequiredOffset === null ? null : new \DateTimeZone('UTC'));
+    } catch (\Exception) {
+        throw new RuntimeException($reason);
+    }
+    $errors = DateTimeImmutable::getLastErrors();
+    requirePost($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0), $reason);
+    return $published->getTimestamp();
+}
+
+function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false,
+    bool $embedded = false, bool $strictDate = false, bool $requireLinkFreeCaption = false): array
 {
     requirePost(strlen($body) <= 1_000_000, 'transfer_public_body_unbounded');
     $url = 'https://t.me/' . $channel . '/' . $message;
@@ -595,6 +617,11 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
         . ' or ' . $cls('tgme_widget_message_roundvideo') . ' or ' . $cls('tgme_widget_message_grouped') . ']', $node);
     requirePost($text && $photos && $dates && $other && $text->length === 1 && $dates->length === 1,
         'public_caption_or_date_unavailable');
+    if ($requireLinkFreeCaption) {
+        requirePost($xp->query('.//a | .//*[@href]', $text->item(0))->length === 0, 'public_caption_link_unverified');
+    }
+    $publishedAt = $dates->item(0)->getAttribute('datetime');
+    $publishedUnixTime = transferPublishedTimestamp($publishedAt, 'public_caption_or_date_unavailable', $strictDate ? true : null);
     $html = '';
     foreach ($text->item(0)->childNodes as $child) $html .= $doc->saveHTML($child);
     $caption = html_entity_decode(strip_tags(preg_replace('~<br\s*/?>~i', "\n", $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -622,8 +649,7 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
             'url_sha256' => hash('sha256', $href)];
     }
     return ['url' => $url, 'caption' => $caption, 'caption_sha256' => hash('sha256', $caption),
-        'html_sha256' => hash('sha256', $body), 'published_at' => $dates->item(0)->getAttribute('datetime'),
-        'published_unixtime' => (new DateTimeImmutable($dates->item(0)->getAttribute('datetime')))->getTimestamp(),
+        'html_sha256' => hash('sha256', $body), 'published_at' => $publishedAt, 'published_unixtime' => $publishedUnixTime,
         'single_photo' => $single && $photoUrl !== '', 'photo_url' => $photoUrl,
         'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons]
         + ($inspectPlainText ? ['plain_text_layout'=>transferPlainTextLayout($xp, $node, $text->item(0), $message, $embedded)] : []);
@@ -1020,8 +1046,16 @@ function restoreTelegramHotelSourceBindings(PDO $pdo, ChannelPostRegistryService
 }
 
 function restoreTelegramHotelSourceBinding(PDO $pdo, ChannelPostRegistryService $registry, array $channel,
-    array $row, string $evidenceDigest, bool $apply): array
+    array $row, string $evidenceDigest, bool $apply, bool $bindingPacket = false,
+    ?TelegramMainHotelCatalogueEvidence $catalogueEvidence = null, ?TelegramMainHotelRevisionEvidence $revisionEvidence = null,
+    ?callable $assertFresh = null): array
 {
+    $revision = $bindingPacket && ($row['identity_kind'] ?? null) === 'revision';
+    if ($revision) {
+        requirePost($revisionEvidence !== null && $assertFresh !== null && $pdo->inTransaction(),
+            'hotel_source_binding_revision_evidence_required');
+        if ($apply) $revisionEvidence->assertWriteAdmitted();
+    }
     $id = $row['source_publication_id'];
     $expectedVersion = $row['source_version_id'];
     $mid = $row['source_message_id'];
@@ -1042,7 +1076,7 @@ function restoreTelegramHotelSourceBinding(PDO $pdo, ChannelPostRegistryService 
     if (!preg_match('/\Ap_[A-Za-z0-9_-]{24}\z/D', $token) || !is_array($snapshot['metadata'] ?? null)
         || ($snapshot['metadata']['hotel_catalog_id'] ?? null) !== null
         || ($snapshot['metadata']['capability'] ?? '') !== 'supported' || !empty($snapshot['metadata']['media_group_id'])
-        || ($snapshot['post_url'] ?? '') !== 'https://t.me/any_toour/' . $mid
+        || ($snapshot['post_url'] ?? '') !== 'https://t.me/' . ($bindingPacket ? 'anytour' : 'any_toour') . '/' . $mid
         || !hash_equals($row['source_content_hash'], (string)$previous['content_hash'])
         || !hash_equals($row['source_content_hash'], ChannelPostIncomingAdapter::contentFingerprint($snapshot))
         || ($photo['type'] ?? '') !== 'image' || ($photo['provider'] ?? '') !== 'telegram'
@@ -1057,20 +1091,53 @@ function restoreTelegramHotelSourceBinding(PDO $pdo, ChannelPostRegistryService 
         LIMIT 1" . $lock, [$id]);
     if ($held) throw new RuntimeException('hotel_source_binding_held');
 
+    if ($bindingPacket) {
+        assertTelegramMainHotelBindingIdentity($pdo, $registry, $channel, $row, $snapshot, $button, $lock, $catalogueEvidence);
+        $title = $snapshot['title'] ?? '';
+        requirePost($title === '' || $title === $row['hotel_title'], 'hotel_source_binding_changed');
+        $snapshot['title'] = $row['hotel_title'];
+    }
     $snapshot['metadata']['hotel_catalog_id'] = $hotel;
-    $receipt = ['completion_kind'=>'telegram_hotel_source_binding_v1', 'evidence_sha256'=>$evidenceDigest,
+    $completion = $bindingPacket ? TELEGRAM_MAIN_BINDING_OPERATION : 'telegram_hotel_source_binding_v1';
+    $receipt = ['completion_kind'=>$completion, 'evidence_sha256'=>$evidenceDigest,
         'source_version_id'=>$expectedVersion, 'hotel_id'=>$hotel, 'write_attempts'=>0, 'request_count'=>0];
-    $eventKey = hash('sha256', $receipt['completion_kind'].':'.$evidenceDigest.':'.$id.':'.$expectedVersion.':'.$hotel);
+    $catalogue = $bindingPacket && ($row['identity_kind'] ?? null) === 'catalogue';
+    if ($catalogue) {
+        $receipt['identity_kind'] = 'catalogue';
+        $receipt['catalogue_evidence_sha256'] = $catalogueEvidence->digest();
+    }
+    if ($revision) {
+        $receipt['identity_kind'] = 'revision';
+        $receipt['revision_evidence_sha256'] = $revisionEvidence->digest();
+    }
+    $scope = $bindingPacket ? (string)$channel['channel_id'] : $evidenceDigest;
+    $eventKey = hash('sha256', $completion.':'.$scope.':'.$id.':'.$expectedVersion.':'.$hotel);
     $event = telegramSourceBindingRow($pdo, 'SELECT version_id FROM post_observations WHERE publication_id=? AND source_event_key=?' . $lock,
         [$id, $eventKey]);
     $currentVersion = (int)$identity['current_version_id'];
     $result = ['publication_id'=>$id, 'version_id'=>$currentVersion, 'hotel_id'=>$hotel];
     if ($event) {
-        $current = $registry->publication($id);
+        $current = $bindingPacket ? $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $token) : $registry->publication($id);
+        if ($bindingPacket && $current) {
+            $originalDigest = $current['receipt']['evidence_sha256'] ?? '';
+            requirePost($current['publication_id'] === $id && $current['version_id'] === $currentVersion
+                && is_string($originalDigest) && preg_match('/\A[a-f0-9]{64}\z/D', $originalDigest) === 1,
+                'hotel_source_binding_changed');
+            $receipt['evidence_sha256'] = $originalDigest;
+            if ($catalogue) {
+                $catalogueDigest = $current['receipt']['catalogue_evidence_sha256'] ?? null;
+                requirePost(telegramMainBindingSha256($catalogueDigest), 'hotel_source_binding_changed');
+                $receipt['catalogue_evidence_sha256'] = $catalogueDigest;
+            }
+        }
         if ((int)$event['version_id'] !== $currentVersion || !$current || $current['state'] !== 'sent'
             || $current['snapshot'] !== $snapshot || $current['receipt'] !== $receipt
             || !hash_equals($row['source_content_hash'], $current['content_hash'])) {
             throw new RuntimeException('hotel_source_binding_changed');
+        }
+        if ($revision) {
+            assertTelegramMainHotelRevisionBinding($pdo, $channel, $row, $current, $revisionEvidence, $lock, $currentVersion);
+            $assertFresh();
         }
         return $result + ['state'=>'already_restored'];
     }
@@ -1078,6 +1145,10 @@ function restoreTelegramHotelSourceBinding(PDO $pdo, ChannelPostRegistryService 
     if ($currentVersion !== $expectedVersion || !$current
         || $current['publication_id'] !== $id || $current['version_id'] !== $expectedVersion) {
         throw new RuntimeException('hotel_source_binding_changed');
+    }
+    if ($revision) {
+        assertTelegramMainHotelRevisionBinding($pdo, $channel, $row, $current, $revisionEvidence, $lock, null);
+        $assertFresh();
     }
     if (!$apply) return $result + ['state'=>'ready'];
 
@@ -1112,14 +1183,29 @@ function telegramSourceBindingRow(PDO $pdo, string $sql, array $params): ?array
     return $row ?: null;
 }
 
-/** Observe only the four source MIDs in the original read packet. */
-function observeTelegramSourceBindingPublic(array $row, callable $read): array
+/** Read an exact MID from the approved main packet or the legacy small-channel scope. */
+function observeTelegramSourceBindingPublic(array $row, callable $read, bool $mainChannel = false, ?array $packetMids = null): array
 {
     $mid = $row['source_message_id'];
-    requirePost(in_array($mid, ['11', '13', '21', '23'], true), 'hotel_source_binding_public_scope_invalid');
-    $url = 'https://t.me/any_toour/'.$mid;
-    $embedded = parseTransferPublicWidget($read($url.'?embed=1&mode=tme'), 'any_toour', $mid);
-    $archive = parseTransferPublicWidget($read('https://t.me/s/any_toour?before='.((int)$mid+1)), 'any_toour', $mid);
+    $approved = $mainChannel ? $packetMids !== null && is_string($mid) && preg_match('/\A[1-9][0-9]{0,9}\z/D', $mid) === 1
+        && in_array($mid, $packetMids, true) : $packetMids === null && in_array($mid, ['11', '13', '21', '23'], true);
+    requirePost($approved, 'hotel_source_binding_public_scope_invalid');
+    $handle = $mainChannel ? 'anytour' : 'any_toour';
+    $url = 'https://t.me/'.$handle.'/'.$mid;
+    $revision = $mainChannel && ($row['identity_kind'] ?? null) === 'revision';
+    $widget = static function (string $address, bool $embed) use ($read, $handle, $mid, $revision, $mainChannel): array {
+        $html = $read($address);
+        if ($revision) {
+            requirePost(mb_check_encoding($html, 'UTF-8'), 'public_html_encoding');
+            $html = '<?xml encoding="UTF-8"?>'.$html;
+        }
+        return parseTransferPublicWidget($html, $handle, $mid, embedded: $revision && $embed,
+            strictDate: $mainChannel, requireLinkFreeCaption: $revision);
+    };
+    $embedded = $widget($url.'?embed=1&mode=tme', true);
+    $archive = $widget('https://t.me/s/'.$handle.'?before='.((int)$mid+1), false);
+    requirePost(!$revision || $archive['html_sha256'] !== $embedded['html_sha256'],
+        'hotel_source_binding_public_preimage_changed');
     foreach ([$embedded, $archive] as $public) {
         requirePost($public['single_photo'] && $public['published_unixtime'] === $row['source_public_unixtime']
             && $public['caption_sha256'] === $row['source_public_caption_sha256']
@@ -1128,7 +1214,8 @@ function observeTelegramSourceBindingPublic(array $row, callable $read): array
     $buttons = $archive['buttons'];
     $button = $buttons[0] ?? [];
     requirePost(count($buttons) === 1 && is_string($button['hotel_url'] ?? null)
-        && $button['text'] === '✈️ Узнать стоимость тура' && $button['url_sha256'] === $row['source_button_sha256']
+        && $button['text'] === ($mainChannel ? '✈️ Рассчитать на мои даты' : '✈️ Узнать стоимость тура')
+        && $button['url_sha256'] === $row['source_button_sha256']
         && ($embedded['buttons'] === [] || $embedded['buttons'] === $buttons), 'hotel_source_binding_public_button_changed');
     return ['source_message_id'=>$mid, 'embed_sha256'=>$embedded['html_sha256'], 'archive_sha256'=>$archive['html_sha256'],
         'caption_sha256'=>$embedded['caption_sha256'], 'photo_marker_sha256'=>$embedded['photo_marker_sha256'],
@@ -2835,6 +2922,7 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     $packetCheck = $command === '--check-ranked-transfer-data' && count($argv) === 4;
     $packetApply = $command === '--apply-ranked-transfer-data' && count($argv) === 6;
     $sourceBindings = $command === '--check-telegram-source-bindings';
+    $mainBindingPacket = $command === '--check-telegram-main-hotel-binding-packet';
     $packetPlan = null;
     $publisherPilot = in_array($command, ['--check-publisher-keyboard-pilot','--apply-publisher-keyboard-pilot'], true);
     $publisherMediaPilot = in_array($command, ['--check-publisher-media-pilot','--apply-publisher-media-pilot'], true);
@@ -2860,6 +2948,33 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         $parent = $rankedUnreached ? rankedUnreachedEvidence() : null;
         if ($sourceBindings && count($argv) === 4) {
             $result = checkTelegramSourceBindings($root, $argv[2], $argv[3]);
+        } elseif ($command === '--check-telegram-main-hotel-revision') {
+            require_once __DIR__.'/check_telegram_main_hotel_revision_live.php';
+            $result = \AnyTour\TelegramHotelRevision\checkInstalledRevisions($root, array_slice($argv, 2));
+        } elseif ($mainBindingPacket) {
+            require_once __DIR__.'/check_telegram_main_hotel_binding_inputs.php';
+            [$application, $planDigest, $catalogueDigest, $revisionDir, $revisionDigest] =
+                telegramMainBindingCheckArguments(array_slice($argv, 2));
+            $bytes = stream_get_contents(STDIN, TELEGRAM_MAIN_BINDING_BYTES + 1);
+            requirePost(is_string($bytes), 'hotel_source_binding_plan_invalid');
+            $catalogueBytes = null;
+            if ($catalogueDigest !== null) {
+                $proofStream = @fopen('php://fd/3', 'rb');
+                requirePost(is_resource($proofStream), 'hotel_source_binding_catalogue_evidence_required');
+                try {
+                    $catalogueBytes = stream_get_contents($proofStream, TELEGRAM_MAIN_BINDING_BYTES + 1);
+                    requirePost(is_string($catalogueBytes) && $catalogueBytes !== '', 'hotel_source_binding_catalogue_evidence_required');
+                } finally {
+                    fclose($proofStream);
+                }
+            }
+            $revision = null;
+            if ($revisionDir !== null) {
+                $packet = parseTelegramMainHotelBindingPacket($bytes, $planDigest, $application, time());
+                $revision = telegramMainRevisionLocalCheck($root, $packet, $revisionDir, $revisionDigest);
+            }
+            $result = checkTelegramMainHotelBindingPacket($root, $application, $planDigest, $bytes,
+                $catalogueBytes, $catalogueDigest, $revision);
         } elseif ($publisherMediaPilot && count($argv) === 3 && $command === '--check-publisher-media-pilot') {
             $plan = publisherMediaPlan($root, $argv[2]);
             $result = ['ok'=>true, 'operation'=>$plan['operation'], 'mode'=>'offline_plan_check',
@@ -2902,6 +3017,11 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
             'reason'=>transferReason($error)];
         if ($sourceBindings) $result = ['ok'=>false, 'operation'=>'telegram_hotel_source_binding_v1',
             'state'=>'requires_readback'] + sourceBindingDiagnosticFailure($error);
+        if ($command === '--check-telegram-main-hotel-revision') $result = ['ok'=>false,
+            'mode'=>'read_only', 'state'=>'historical_review_unavailable', 'reason'=>transferReason($error),
+            'write_admission'=>false, 'production_writes'=>0, 'provider_writes'=>0];
+        if ($mainBindingPacket) $result = ['ok'=>false, 'operation'=>TELEGRAM_MAIN_BINDING_OPERATION,
+            'mode'=>'read_only', 'reason'=>transferReason($error), 'provider_write_attempts'=>0];
         if ($publisherPilot) $result = ['ok'=>false, 'operation'=>'hotel_publisher_keyboard_pilot',
             'state'=>'requires_readback', 'full_transfer'=>false, 'message_id'=>'1047', 'reason'=>transferReason($error)];
         if ($publisherMediaPilot) $result = ['ok'=>false, 'operation'=>'hotel_publisher_media_pilot',

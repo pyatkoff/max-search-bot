@@ -1194,5 +1194,9 @@ postCheck('publisher media accepted receipt stays idempotent without clearing a 
     && $claimedSourceBefore === $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=952 ORDER BY id')->fetchAll()
     && $allAfter === $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=3848 ORDER BY id')->fetchAll());
 
+require_once dirname(__DIR__) . '/services/SourceQualificationPrompt.php';
+require_once __DIR__ . '/fixtures/telegram_main_hotel_binding_regression.php';
+runTelegramMainHotelBindingRegression();
+
 echo 'OK ' . $passed . " channel post registry checks\n";
 
