@@ -305,7 +305,7 @@ jobs:
             < 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php' > pub/prepare/native.json
           jq -e --arg sha "$sha" --arg app "$APPLICATION_SHA" --arg run "$GITHUB_RUN_ID" \
             '.ok and .production_writes == 0 and .input_sha256 == $sha and .application_sha == $app and .run_id == $run' pub/prepare/native.json
-          jq -c '{observed_at, production_writes, rows: [.rows[] | {hotel_id, state, reason}]}' pub/prepare/native.json
+          jq -c '{application_sha, input_sha256, run_id, observed_at, production_writes, rows: [.rows[] | {hotel_id, state, reason}]}' pub/prepare/native.json
       - name: Apply the exact reviewed MAX photo receipt once under CONTENT and PRICE
         if: steps.admission.outputs.write_requested == 'true'
         env:
