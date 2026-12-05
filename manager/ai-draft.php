@@ -40,8 +40,12 @@ function aiDraftPreparationEvents(): ManagerPreparationMcpService
 
 function aiDraftHasActivePreparation(int $cid,int $actor,array $before): bool
 {
-    return ManagerPreparedReplyService::hasPendingForViewer($cid,$actor,$before)
-        &&aiDraftPreparationEvents()->hasActiveSubscriptions();
+    if (!ManagerPreparedReplyService::hasPendingForViewer($cid,$actor,$before)) return false;
+    try {
+        return aiDraftPreparationEvents()->hasActiveSubscriptions();
+    } catch (Throwable $ignored) {
+        return false;
+    }
 }
 
 function aiDraftRespondPreparation(string $state,int $cid,int $actor,string $csrf,array $before,array $projection): never
@@ -191,8 +195,9 @@ try {
     }
     // A worker can complete after the preview miss and before this request.
     // Only the click's fallback prefers that result; Another variant is explicit.
-    if (($data['prefer_prepared']??false)===true) {
-        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before);
+    $preferredRead=$data['prefer_prepared']??null;
+    if (in_array($preferredRead,['preview','explicit'],true)) {
+        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$preferredRead==='preview');
         $existing=$prepared['proposal']??[];
         if (!empty($prepared['prepared'])&&(!empty($existing['should_draft'])||($existing['next_action']??null)==='no_contact')) {
             aiDraftRespondPreparation('ready',$cid,$actor,(string)$data['csrf'],$before,$projection);

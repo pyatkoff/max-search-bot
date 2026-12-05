@@ -134,7 +134,7 @@ try {
     $cached=$proposal+['prepared'=>true,'revision'=>$baseState['revision'],'latest_message_id'=>10,'source'=>'chatgpt','prepared_at'=>'2026-10-19 10:00:00','job_id'=>str_repeat('a',64),'draft_id'=>str_repeat('d',32)];
     $stored=array_diff_key($cached,$proposal)+['ok'=>true,'proposal'=>$proposal];
 
-    $fallback=$body+['prefer_prepared'=>true];
+    $fallback=$body+['prefer_prepared'=>'explicit'];
     $waiting=['ok'=>true,'prepared'=>false,'preparation_state'=>'pending','revision'=>$baseState['revision'],'latest_message_id'=>10];
     $writeState(['preparation_pending'=>true]);$clearEvents();
     $joined=$request($fallback,$cookie);
@@ -148,6 +148,9 @@ try {
     $writeState(['preparation_pending'=>true,'preparation_connected'=>false]);$clearEvents();
     managerAiEndpointCheck('a disconnected worker cannot hold an explicit manual request',
         $request($fallback,$cookie)['status']===200&&count(array_keys(array_column($events(),'event'),'provider'))===1);
+    $writeState(['preparation_pending'=>true,'preparation_connection_throws'=>true]);$clearEvents();
+    managerAiEndpointCheck('a subscription read outage preserves authorized manual generation',
+        $request($fallback,$cookie)['status']===200&&count(array_keys(array_column($events(),'event'),'provider'))===1);
     $writeState(['prepared_result'=>$stored]);$clearEvents();
     managerAiEndpointCheck('a completion racing the preview miss is reused without a manual model call',
         $request($fallback,$cookie)['json']===array_replace($waiting,['preparation_state'=>'ready'])
@@ -155,6 +158,10 @@ try {
     $clearEvents();
     managerAiEndpointCheck('explicit another variant remains available after completion',
         $request($body,$cookie)['status']===200&&count(array_keys(array_column($events(),'event'),'provider'))===1);
+    $writeState(['prepared_result'=>$stored,'preparation_policy'=>['allowed'=>false]]);$clearEvents();
+    managerAiEndpointCheck('a cache available only to explicit reads does not delay a passive-preview fallback',
+        $request($body+['prefer_prepared'=>'preview'],$cookie)['status']===200
+        &&count(array_keys(array_column($events(),'event'),'provider'))===1);
 
     $writeState(['prepared_result'=>$stored]);$clearEvents();
     $ready=$request($prepared,$cookie);

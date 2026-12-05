@@ -156,6 +156,7 @@ final class ManagerPreparationMcpService
     {
         managerAiHttpFixtureEvent('preparation_connection',['session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
         $state=managerAiHttpFixtureState();
+        if(($state['preparation_connection_throws']??false)===true)throw new RuntimeException('synthetic_subscription_read_outage');
         if(array_key_exists('preparation_profile',$state)) {
             if($this->connectionActive===null)return $state['preparation_profile']==='legacy'&&($state['preparation_connected']??true);
             return ($this->connectionActive)(str_repeat('a',32),7)===true;
