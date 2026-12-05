@@ -111,6 +111,11 @@ final class ManagerPreparedReplyService
 {
     public static function admission(int $cid,int $viewer,array $before,array $prepared,array $proposal): array { return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable()]; }
 
+    public static function hasPendingForViewer(int $cid,int $viewer,array $snapshot): bool
+    {
+        return (managerAiHttpFixtureState()['preparation_pending']??false)===true;
+    }
+
     public static function requestOnOpen(int $cid,int $viewer,array $snapshot):array
     {
         managerAiHttpFixtureEvent('preparation_requested',['conversation_id'=>$cid,'viewer_id'=>$viewer,
