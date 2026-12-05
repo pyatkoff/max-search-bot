@@ -41,6 +41,7 @@ jobs:
           fetch-depth: 0
 
       - name: Verify current main before private capture
+        id: qwen_mode
         shell: bash
         run: |
           set -euo pipefail
@@ -48,6 +49,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse refs/remotes/origin/main)" = "$TARGET_SHA"
+          printf 'manual=%s\n' "$QWEN_SSH_SMOKE" >> "$GITHUB_OUTPUT"
 
       - name: Resolve accepted repository and application
         id: release
@@ -55,20 +57,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
 
-      - name: Verify the manual Qwen test is scoped to the accepted APP
-        if: env.QWEN_SSH_SMOKE == 'true'
-        env:
-          APP_READY: ${{ steps.release.outputs.ready }}
-          APP_OPERATIONS: ${{ steps.release.outputs.perform_actions }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = 'refs/heads/main'
-          test "$APP_READY" = 'true'
-          test "$APP_OPERATIONS" = 'true'
-
       - name: Prepare evidence encryption
-        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -117,6 +107,7 @@ jobs:
           test "$deployed" = "$TARGET_SHA"
 
           if [ "$QWEN_SSH_SMOKE" = 'true' ]; then
+            test "$GITHUB_REF" = 'refs/heads/main'
             test "$PROFILE_MANAGER_LISTS" = 'false'
             ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/php tools/manager_qwen_shadow.php smoke-ssh"
             exit
@@ -181,7 +172,7 @@ jobs:
           rm -f "$RUNNER_TEMP/deploy_key"
 
       - name: Publish production snapshot
-        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
         env:
           TARGET_SHA: ${{ steps.release.outputs.application_sha }}
         shell: bash
@@ -212,7 +203,7 @@ jobs:
           exit 1
 
       - name: Upload encrypted dialogue evidence
-        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
         uses: actions/upload-artifact@v4
         with:
           name: encrypted-dialogue-evidence-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -222,7 +213,7 @@ jobs:
           compression-level: 0
 
       - name: Upload Metrika delivery diagnostic
-        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
         uses: actions/upload-artifact@v4
         with:
           name: metrika-delivery-diagnostic-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
