@@ -465,7 +465,13 @@ function preparedReplyOpenRequests(): void
     $pdo=preparedReplyFixture();$before=preparedReplySourceState($pdo);$snap=ManagerAiDraftContextService::viewerSnapshot(101,1);
     $requested=ManagerPreparedReplyService::requestOnOpen(101,1,$snap);$row=$latest($pdo);$job=$row['job_id'];
     $check('ordinary reply owner queues one private request without source writes',!empty($requested['ok'])&&$requested['preparation_state']==='pending'&&$row['purpose']==='open_chat'&&(int)$row['requested_by_manager_id']===1&&$row['viewer_access_revision']===null&&preparedReplySourceState($pdo)===$before&&$pdo->sourceWriteAttempts===0);
-    $writes=$pdo->cacheWrites;$again=ManagerPreparedReplyService::requestOnOpen(101,1,$snap);
+    $writes=$pdo->cacheWrites;
+    $check('manual AI recognizes current private work without writing or exposing it to a different viewer',
+        ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap)
+        &&!ManagerPreparedReplyService::hasPendingForViewer(101,2,$snap)
+        &&!ManagerPreparedReplyService::hasPendingForViewer(101,1,array_replace($snap,['revision'=>str_repeat('f',64)]))
+        &&$pdo->cacheWrites===$writes);
+    $again=ManagerPreparedReplyService::requestOnOpen(101,1,$snap);
     $check('reopening an unchanged pending context does not duplicate or rewrite work',$again['preparation_state']==='pending'&&(int)$pdo->query('SELECT COUNT(*) FROM manager_prepared_replies')->fetchColumn()===1&&$pdo->cacheWrites===$writes);
     $pdo->executed=[];$pending=ManagerPreparedReplyService::pending(20);
     $history=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
@@ -473,6 +479,7 @@ function preparedReplyOpenRequests(): void
     $context=ManagerPreparedReplyService::context($job);
     $check('worker receives opened-chat scope and canonical instructions',!empty($context['ok'])&&$context['preparation_scope']==='opened_chat'&&$context['instructions']===ManagerAiDraftService::instructions($context['context'])&&$context['revision']===$snap['revision']);
     $check('worker completion validates the exact source revision',!empty(ManagerPreparedReplyService::complete($job,$snap['revision'],preparedReplyProposal())['ok']));
+    $check('completed open work no longer reports pending',!ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap));
     $prepared=ManagerPreparedReplyService::prepared(101,1,$snap);$writes=$pdo->cacheWrites;
     $check('fresh completed request is displayed and never automatically regenerated',!empty($prepared['prepared'])&&$prepared['job_id']===$job&&$prepared['proposal']===preparedReplyProposal()&&ManagerPreparedReplyService::requestOnOpen(101,1,$snap)['preparation_state']==='ready'&&$pdo->cacheWrites===$writes&&preparedReplySourceState($pdo)===$before);
     // A malformed newer candidate may not conceal an older exact, useful result.
@@ -488,6 +495,11 @@ function preparedReplyOpenRequests(): void
     $pdo=preparedReplyFixture();$snap=ManagerAiDraftContextService::viewerSnapshot(101,1);$background=preparedReplyQueue($snap);
     $result=ManagerPreparedReplyService::requestOnOpen(101,1,$snap);
     $check('current automatic pending work is reused instead of duplicate analysis',$result['preparation_state']==='pending'&&(int)$pdo->query('SELECT COUNT(*) FROM manager_prepared_replies')->fetchColumn()===1&&$pdo->query('SELECT purpose FROM manager_prepared_replies')->fetchColumn()==='background');
+    $writes=$pdo->cacheWrites;
+    $check('manual AI recognizes exact pending background work without changing the queue',
+        ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap)&&$pdo->cacheWrites===$writes);
+    $pdo->mutate("UPDATE manager_prepared_replies SET expires_at='2000-01-01 00:00:00' WHERE job_id='$background'");
+    $check('expired background work cannot hold a manual request',!ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap));
     $pdo=preparedReplyFixture();$snap=ManagerAiDraftContextService::viewerSnapshot(101,1);ManagerPreparedReplyService::requestOnOpen(101,1,$snap);$row=$latest($pdo);$job=$row['job_id'];
     $pdo->beforeOpenBindingRead=static function()use($job,$snap):void {if(empty(ManagerPreparedReplyService::complete($job,$snap['revision'],preparedReplyProposal())['ok']))throw new RuntimeException('FAIL concurrent opened completion');};
     $result=ManagerPreparedReplyService::requestOnOpen(101,1,$snap);

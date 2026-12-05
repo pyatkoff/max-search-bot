@@ -1546,7 +1546,91 @@ const UNSTARTED_FORWARD_1692 = Object.freeze({
   ].map(([id, file, title]) => ({id, path: PREFIX + file, title}))
 });
 
+// Exact continuation of PR1839's failed source verification before production access.
+const UNSTARTED_FORWARD_1839 = Object.freeze({
+  sha: 'fda156b46a78994f54a1063dae81210a01ad85e1',
+  head_sha: 'fb3474fafeffd465b60e32244c77501f8f08827a',
+  pr: 1839,
+  deploy: '47564297706',
+  comment_id: 6930365076,
+  owner_id: 226193297,
+  updated_at: '2026-12-05T20:14:16Z',
+  workflow_blob: 'e8aa7e939ccfb23b83ece02b7890c3325b13ad57',
+  application_sha: '5c227717c6906f874e11eb9d50f4a7c374798f7c',
+  commit: 'b59c01c714731fe29aa6266d3c693d7d76fb3b94',
+  blob: '07437c5599d018a7c1b2aa2014af54da0ce681f8',
+  record_digest: '693296e5161a1d730daa07cd35533bab99657ac84785f91962a87a4859113c06',
+  branch: 'ops/pr1839-unstarted-forward-20261205',
+  fixture_blob: '5420dd315c7da542176537c35687a88103a96865',
+  jobs: [
+    {id:145812439968,name:"verify-syntax",conclusion:"success",steps:[
+      ["Set up job","success"],
+      ["Checkout exact verification SHA","success"],
+      ["Setup PHP","success"],
+      ["PHP syntax check","success"],
+      ["Select bounded production verification profile","success"],
+      ["Post Checkout exact verification SHA","success"],
+      ["Complete job","success"],
+    ]},
+    {id:145812773111,name:"verify / diagnostics",conclusion:"success",steps:[
+      ["Set up job","success"],
+      ["Checkout exact verification SHA","success"],
+      ["Setup PHP","success"],
+      ["Run every required group in this lane","success"],
+      ["Post Checkout exact verification SHA","success"],
+      ["Complete job","success"],
+    ]},
+    {id:145812773138,name:"verify-inventory",conclusion:"success",steps:[
+      ["Set up job","success"],
+      ["Checkout exact verification SHA","success"],
+      ["Setup PHP","success"],
+      ["Run assigned architecture checks","success"],
+      ["Post Checkout exact verification SHA","success"],
+      ["Complete job","success"],
+    ]},
+    {id:145812773178,name:"verify / application",conclusion:"failure",steps:[
+      ["Set up job","success"],
+      ["Checkout exact verification SHA","success"],
+      ["Setup PHP","success"],
+      ["Run every required group in this lane","failure"],
+      ["Post Checkout exact verification SHA","success"],
+      ["Complete job","success"],
+    ]},
+    {id:145813800753,name:"deploy",conclusion:"failure",steps:[
+      ["Set up job","success"],
+      ["Require the complete deployment verification","failure"],
+      ["Checkout exact deployment SHA","skipped"],
+      ["Verify deployment SHA is current main","skipped"],
+      ["Resolve original accepted installation and complete release intent","skipped"],
+      ["Prepare canonical SSH private key","skipped"],
+      ["Select installation or prove the unchanged application without mutation","skipped"],
+      ["Build exact deployment bundle","skipped"],
+      ["Sync canonical production checkout","skipped"],
+      ["Apply database migrations and fence the old hotel contour","skipped"],
+      ["Reconcile canonical MAX webhook ownership","skipped"],
+      ["Ensure Metrika offline uploader cron","skipped"],
+      ["Apply profile and retain exact diagnostic snapshot","skipped"],
+      ["Fail failed installation","failure"],
+      ["Complete job","success"],
+    ]},
+    {id:145813832940,name:"verify",conclusion:"skipped",steps:[
+    ]},
+  ],
+  children: [
+    [47564750156,"modeled-pipeline-monitor-activation.yml","monitor-proof:v1:47564744092:1"],
+    [47564744045,"live-session-diagnostics.yml","deploy-proof:v1:47564297706:1"],
+    [47564744065,"telegram-production-health.yml","deploy-proof:v1:47564297706:1"],
+    [47564744007,"publish-conversation-diagnostics.yml","deploy-proof:v1:47564297706:1"],
+    [47564744092,"modeled-conversion-monitor.yml","deploy-proof:v1:47564297706:1"],
+    [47564744099,"modeled-conversion-value-export.yml","deploy-proof:v1:47564297706:1"],
+    [47564744025,"tour-selection-host.yml","deploy-proof:v1:47564297706:1"],
+    [47564743991,"max-tls-preflight.yml","deploy-proof:v1:47564297706:1"],
+    [47564744085,"max-production-health.yml","deploy-proof:v1:47564297706:1"],
+  ].map(([id, file, title]) => ({id, path: PREFIX + file, title}))
+});
+
 function unstartedPin(previousPr) {
+  if (previousPr === 1839) return UNSTARTED_FORWARD_1839;
   if (previousPr === 1692) return UNSTARTED_FORWARD_1692;
   requireValue(previousPr === 1600, 'unknown_unstarted_predecessor');
   return UNSTARTED_FORWARD;
@@ -1566,20 +1650,39 @@ async function requireRouteForwardSource(get, target, installation) {
     && changes.every(f => f.status === 'modified' && sha(f.sha))
     && changes.find(f => f.filename === route).sha === p.route_blob
     && changes.find(f => f.filename === fixture).sha === p.fixture_blob, 'forward_source_scope_changed');
+  await requireForwardSourceChecks(get, target, p.branch, installation);
+}
+
+async function requireRetirementForwardSource(get, target, p, installation) {
+  requireValue(target.head.ref === p.branch && target.user?.id === p.owner_id &&
+    target.author_association === 'OWNER', 'forward_successor_changed');
+  const fixture = 'tests/hotel_work_retirement_checks.php';
+  const paths = ['.github/workflows/deploy.yml', 'resources/max2-common-v2/release-manifest.json',
+    fixture, 'tests/run_deployment_release_regression.js', 'tests/run_partial_install_1662_forward_sync.py',
+    'tools/deployment_release.js', 'tools/release_priority.js'];
+  const changes = await get('/pulls/' + target.number + '/files?per_page=100');
+  requireValue(Array.isArray(changes) && changes.length === paths.length &&
+    same(changes.map(f => f.filename).sort(), paths) &&
+    changes.every(f => f.status === 'modified' && sha(f.sha)) &&
+    changes.find(f => f.filename === fixture).sha === p.fixture_blob, 'forward_source_scope_changed');
+  await requireForwardSourceChecks(get, target, p.branch, installation);
+}
+
+async function requireForwardSourceChecks(get, target, branch, installation) {
   const runs = boundedList(await get('/actions/runs?head_sha=' + target.head.sha + '&per_page=100'),
     'workflow_runs', 'forward_source_checks_incomplete');
   for (const [workflow, id] of [['regression-tests.yml', 340550044], ['retired-domain-guard.yml', 348353174]]) {
     const path = PREFIX + workflow;
-    const matches = runs.filter(r => r.event === 'pull_request' && r.head_branch === p.branch
+    const matches = runs.filter(r => r.event === 'pull_request' && r.head_branch === branch
       && (r.path === path || r.workflow_id === id));
     requireValue(matches.length === 1 && positive(matches[0].id), 'forward_source_checks_missing');
     for (const r of [matches[0], await get('/actions/runs/' + matches[0].id)]) {
       runIdentity(r, {id: matches[0].id, attempt: 1, head: target.head.sha,
-        branch: p.branch, workflow: path, event: 'pull_request'});
+        branch, workflow: path, event: 'pull_request'});
       requireValue(r.workflow_id === id && r.repository?.id === 1342493152 && r.head_repository?.id === 1342493152
         && Array.isArray(r.pull_requests) && ((installation && r.pull_requests.length === 0) ||
         (r.pull_requests.length === 1 && r.pull_requests[0].number === target.number &&
-        r.pull_requests[0].head?.sha === target.head.sha && r.pull_requests[0].head?.ref === p.branch &&
+        r.pull_requests[0].head?.sha === target.head.sha && r.pull_requests[0].head?.ref === branch &&
         r.pull_requests[0].base?.ref === 'main' && r.pull_requests[0].head?.repo?.id === 1342493152 &&
         r.pull_requests[0].base?.repo?.id === 1342493152)), 'forward_source_check_changed');
     }
@@ -1654,6 +1757,7 @@ async function proveUnstartedForward({api,pr,head,phase,source,previousPr=1600})
       target.state==='open'&&target.draft===false&&target.base.sha===p.sha),'forward_pull_changed');
   forwardMarker(target,head,p.pr);
   if (p.pr === 1692) await requireRouteForwardSource(get, target, installation);
+  if (p.pr === 1839) await requireRetirementForwardSource(get, target, p, installation);
   const original=C.binding(await get('/pulls/'+p.pr),p.sha);
   requireValue(original&&same(C.bindingSnapshot(original),{pr:p.pr,head_sha:p.head_sha,comment_id:p.comment_id,
     owner_id:p.owner_id,updated_at:p.updated_at}),'forward_original_binding_changed');
@@ -1683,7 +1787,7 @@ async function proveUnstartedForward({api,pr,head,phase,source,previousPr=1600})
   requireValue(C.recordState(await get('/issues/comments/'+p.comment_id),binding)==='active','forward_publisher_changed');
   const freshTarget=await get('/pulls/'+pr);
   const snapshot=pr=>({number:pr.number,state:pr.state,merged:pr.merged,draft:pr.draft??null,merge_commit_sha:pr.merge_commit_sha??null,
-    head:{sha:pr.head?.sha??null,repository:pr.head?.repo?.full_name??null},
+    head:{sha:pr.head?.sha??null,ref:pr.head?.ref??null,repository:pr.head?.repo?.full_name??null},
     base:{ref:pr.base?.ref??null,sha:pr.base?.sha??null,repository:pr.base?.repo?.full_name??null}});
   requireValue(same(snapshot(freshTarget),snapshot(target))&&same(forwardMarker(freshTarget,head,p.pr),forwardMarker(target,head,p.pr)),
     'forward_pull_changed');
@@ -1785,8 +1889,8 @@ async function admitForwardInstallation(api,c,event) {
     return proveExhaustedVerify1664Forward({api,pr:merged[0].number,head:commit.parents[1].sha,
       phase:'installation',source:c.sha,runId:c.id,event});
   }
-  const p = event.before === UNSTARTED_FORWARD_1692.sha || commit.parents.some(x => x.sha === UNSTARTED_FORWARD_1692.sha)
-    ? UNSTARTED_FORWARD_1692 : UNSTARTED_FORWARD;
+  const p = [UNSTARTED_FORWARD_1839, UNSTARTED_FORWARD_1692].find(pin =>
+    event.before === pin.sha || commit.parents.some(parent => parent.sha === pin.sha)) || UNSTARTED_FORWARD;
   // Only the immediate successor of the fixed failed source is in scope.
   if(!commit.parents.some(parent=>parent.sha===p.sha)){
     requireValue(event.before!==p.sha,'forward_not_direct_successor');return;
@@ -1803,7 +1907,7 @@ async function admitForwardInstallation(api,c,event) {
     'forward_deploy_replayed');
   const proof = await proveUnstartedForward({api,pr:selected[0].number,head:selected[0].head.sha,
     phase:'installation',source:c.sha,previousPr:p.pr});
-  return p.pr === 1692 ? {...proof,expectedCheckout:p.application_sha} : proof;
+  return p.pr === 1692 || p.pr === 1839 ? {...proof,expectedCheckout:p.application_sha} : proof;
 }
 
 async function planDeployment({env,event,api,repository=process.cwd(),compare=v2}) {
@@ -2671,7 +2775,7 @@ function argumentsOf(argv,commands) {
 function outputs(value){for(const [key,v]of Object.entries(value)){
   requireValue(/^[a-z_]+$/.test(key)&&!/[\r\n]/.test(String(v)),'invalid_output');process.stdout.write(key+'='+String(v)+'\n');}}
 module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistory,proveRankedPrewriteHistory,approvedRankedInput,rankedParentEvidence,proveClosedPrewriteOriginal,proveRankedResumeOriginal,proveOriginalNextTransfer,PUBLISHER_BODY_RECOVERY,PUBLISHER_TIMESTAMP_RECOVERY,publisherRecoveryEvidence,publisherBodyRecovery,publisherBodySource,failedPublisherBodyTerminal,
-  UNSTARTED_FORWARD,UNSTARTED_FORWARD_1692,forwardMarker,proveUnstartedDeployment,proveUnstartedForward,admitForwardInstallation,REPOSITORY,API_ROOT,PREFIX,DEPLOY,CLOSER,HOST,RECORD_PATH,PUBLICATION_FILE,PUBLICATION_PROTOCOL,
+  UNSTARTED_FORWARD,UNSTARTED_FORWARD_1692,UNSTARTED_FORWARD_1839,forwardMarker,proveUnstartedDeployment,proveUnstartedForward,admitForwardInstallation,REPOSITORY,API_ROOT,PREFIX,DEPLOY,CLOSER,HOST,RECORD_PATH,PUBLICATION_FILE,PUBLICATION_PROTOCOL,
   TERMINAL_RECOVERY,GATE_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720,unpublishedTerminalProfile,unpublishedTerminalProfileForRef,PRIOR_WAVE_RECOVERY,
   priorWaveRecovery,failedPriorWaveTerminal,terminalRecovery,gateRecovery,
   unpublishedTerminalRecovery,recoveryBranch,failedUnpublishedTerminal,authenticateFailedTerminal,

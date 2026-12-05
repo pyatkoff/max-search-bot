@@ -35,10 +35,8 @@ final class ManagerPreparedReplyService
             $available=self::prepared($cid,$owner,$fresh,true);
             if(!empty($available['prepared']))return ['ok'=>true,'requested'=>true,'preparation_state'=>'ready'];
             $instruction=self::instructionRevision();
-            $q=$pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=? AND context_revision=? AND instruction_revision=? AND (viewer_access_revision=? OR (viewer_access_revision IS NULL AND ? IS NULL)) ORDER BY created_at DESC,job_id DESC LIMIT 8");
-            $access=$fresh['viewer_access_revision']??null;
-            $q->execute([$cid,$viewer,$project,$owner,$fresh['revision'],$instruction,$access,$access]);$previous=null;$pending=false;
-            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+            $previous=null;$pending=false;
+            foreach(self::matchingOpenRows($pdo,$cid,$viewer,$fresh,$instruction) as $row){
                 if(!self::validRow($row)||!self::openBindingMatches($row,$fresh)||!ManagerPreparationPolicy::matchesJob($pdo,$row))continue;
                 if(self::currentRow($row)&&$row['status']==='pending')$pending=true;
                 if($previous===null)$previous=$row;
@@ -544,6 +542,35 @@ final class ManagerPreparedReplyService
         $snapshot = ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'], (int)$row['manager_id']);
         return self::matches($snapshot, $row['context_revision'], (int)$row['latest_message_id'])
             && self::projectFor($pdo, (int)$row['conversation_id'], (int)$row['manager_id']) === $row['project_key'] ? $snapshot : null;
+    }
+
+    /** Read current work for an explicit AI request without claiming or extending it. */
+    public static function hasPendingForViewer(int $cid,int $viewer,array $snapshot): bool
+    {
+        try {
+            $pdo=ConversationDb::connection();
+            if($pdo->inTransaction()||$cid<=0||$viewer<=0||!self::openViewer($snapshot,$viewer))return false;
+            $owner=(int)$snapshot['owner_id'];$project=$snapshot['project_key']??null;
+            if(!self::project($project)||$project!==ProjectConfig::projectId())return false;
+            if(!ManagerPreparationPolicy::effective($pdo,$owner,$cid,$project)['allowed'])return false;
+            $instruction=self::instructionRevision();
+            foreach(self::matchingOpenRows($pdo,$cid,$viewer,$snapshot,$instruction) as $row){
+                if($row['status']==='pending'&&self::validRow($row)&&self::currentRow($row)
+                    &&self::openBindingMatches($row,$snapshot)&&ManagerPreparationPolicy::matchesJob($pdo,$row))return true;
+            }
+            $background=self::latestBinding($pdo,$cid,$owner,$project,$snapshot['revision'],$instruction);
+            return $background!==null&&$background['status']==='pending'&&self::currentRow($background)
+                &&(int)$background['latest_message_id']===$snapshot['latest_message_id']
+                &&self::snapshotFor($pdo,$background)!==null;
+        }catch(Throwable $ignored){return false;}
+    }
+
+    private static function matchingOpenRows(PDO $pdo,int $cid,int $viewer,array $snapshot,string $instruction): array
+    {
+        $q=$pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=? AND context_revision=? AND instruction_revision=? AND (viewer_access_revision=? OR (viewer_access_revision IS NULL AND ? IS NULL)) ORDER BY created_at DESC,job_id DESC LIMIT 8");
+        $access=$snapshot['viewer_access_revision']??null;
+        $q->execute([$cid,$viewer,$snapshot['project_key'],(int)$snapshot['owner_id'],$snapshot['revision'],$instruction,$access,$access]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
     /** Requested work is private to its current viewer, including internal demos. */

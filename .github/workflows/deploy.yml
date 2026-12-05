@@ -258,6 +258,10 @@ jobs:
             # PR1692 advanced main before installation began; production still runs PR1685.
             test "$PREVIOUS_MAIN_SHA" = cdde6f427f61bace3a5afbd943d2303f463d6531
             test "$EXPECTED_CHECKOUT_SHA" = e3e1a9bdf29dd0d7530fe6b3b393f1286834d092
+          elif [[ "$PREVIOUS_MAIN_SHA" == fda156b46a78994f54a1063dae81210a01ad85e1 || "$EXPECTED_CHECKOUT_SHA" == 5c227717c6906f874e11eb9d50f4a7c374798f7c ]]; then
+            # PR1839 stopped before SSH; the accepted PR1838 checkout is still required.
+            test "$PREVIOUS_MAIN_SHA" = fda156b46a78994f54a1063dae81210a01ad85e1
+            test "$EXPECTED_CHECKOUT_SHA" = 5c227717c6906f874e11eb9d50f4a7c374798f7c
           elif [[ "$PREVIOUS_MAIN_SHA" == c3307bb811aefaa964c78f855b4d5e405fd606fb ]]; then
             # PR1704 failed before sync. The earlier PR1702 checkout still needs verification.
             test "$EXPECTED_CHECKOUT_SHA" = 32155b9eb2c8606b61554951bfdc988d70bbcb39
@@ -289,6 +293,14 @@ jobs:
             exit 1
           fi
           PR1692_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 5c227717c6906f874e11eb9d50f4a7c374798f7c ]]; then
+              cat <<'PR1839_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 5c227717c6906f874e11eb9d50f4a7c374798f7c ]]; then
+            echo 'PR1839 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1839_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 ]]; then
               cat <<'PR1702_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -424,7 +436,8 @@ jobs:
             mv "$after.filtered" "$after"
             {
               echo "# max-search-bot manager preparation"
-              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1"
+              shadow_config="$(dirname "$(dirname "$root")")/private/manager-qwen-shadow/config.json"
+              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1 && { [ ! -r $shadow_config ] || ANYTOUR_QWEN_SHADOW_CONFIG=$shadow_config /usr/bin/php $root/tools/manager_qwen_shadow.php tick >/dev/null 2>&1; }"
             } >>"$after"
             trap rollback ERR
             crontab "$after"
@@ -433,6 +446,9 @@ jobs:
             trap - ERR
             rm -f "$before" "$after"
             echo "MANAGER_PREPARATION_CRON_COUNT=1"
+            qwen_probe="$(/usr/bin/php "$root/tools/manager_qwen_shadow.php" probe 2>/dev/null)" || qwen_probe=unavailable
+            case "$qwen_probe" in ready|model_mismatch) ;; *) qwen_probe=unavailable ;; esac
+            echo "MANAGER_QWEN_LOOPBACK=$qwen_probe"
             before="$(mktemp)"
             after="$(mktemp)"
             crontab -l >"$before"
