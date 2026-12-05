@@ -2,7 +2,7 @@ name: "#1566 Read the original Diamond Cottage MAX receipt and exact post"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
-    paths: ['.github/workflows/read-1566-diamond-cottage-max-receipt.yml']
+    paths: ['.github/workflows/read-1566-anantara-max-receipt.yml']
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '3c2b517f287c6b2a9a8432e48370fb6504ff8485' &&
+      github.event.before == '86d6e311830b438f6e18a08bb7d8205952572d4b' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
