@@ -5,7 +5,7 @@ require_once __DIR__.'/Max2CommonValueStateV2.php';
 /** Optional integration of the two explicitly authorized new goals only. */
 final class Max2CommonValueRuntimeV2
 {
-    public const ENTRY_PRODUCER_SHA256 = '71b3fb62240348cd374180a22b422ed24bc1bea3b7243a1536424aa68e6e8a0a';
+    public const ENTRY_PRODUCER_SHA256 = '8b8c70f2774c4e357068d8181fe14d2967e17423fe4749682b27c53c5a2c0714';
     private static function scope(): bool
     {
         return class_exists('ProjectConfig') && ProjectConfig::projectId()==='anytour'
