@@ -1,8 +1,8 @@
-name: "#1566 Read the original Anantara MAX receipt and exact post"
+name: "#1566 Read the original Diamond Cottage MAX receipt and exact post"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
-    paths: ['.github/workflows/read-1566-anantara-max-receipt.yml']
+    paths: ['.github/workflows/read-1566-diamond-cottage-max-receipt.yml']
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '87e3683f04141bd43fe4e9bd9e517eaf8a85b716' &&
+      github.event.before == '3c2b517f287c6b2a9a8432e48370fb6504ff8485' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -29,10 +29,10 @@ jobs:
           declare(strict_types=1);
           ini_set('display_errors', '0');
           ini_set('log_errors', '0');
-          $result = ['ok'=>false, 'hotel_id'=>99713, 'provider_writes'=>0, 'db_writes'=>0];
+          $result = ['ok'=>false, 'hotel_id'=>2015, 'provider_writes'=>0, 'db_writes'=>0];
           $stage = 'release';
           try {
-              if (PHP_SAPI !== 'cli' || trim((string) shell_exec('git rev-parse HEAD')) !== 'fe623086b716b3077e4ec0d4551095fc63db37e3') {
+              if (PHP_SAPI !== 'cli' || trim((string) shell_exec('git rev-parse HEAD')) !== 'a35927fac56ca482d5d1bddcdf04555845f7a89e') {
                   throw new RuntimeException();
               }
               ob_start();
@@ -44,14 +44,14 @@ jobs:
                   ob_end_clean();
               }
               $stage = 'read_original_receipt';
-              $path = '/var/www/anytoour/data/channel-post-operations/issue1566-main-max-hotel-99713-v1/publication.json';
+              $path = '/var/www/anytoour/data/channel-post-operations/issue1566-main-max-hotel-2015-v1/publication.json';
               if (realpath($path) !== $path || filesize($path) > 65536) {
                   throw new RuntimeException();
               }
               $receipt = json_decode(file_get_contents($path), true, 16, JSON_THROW_ON_ERROR);
-              $mid = $receipt['message_id'] ?? '';
+              $mid = $receipt['mid'] ?? '';
               $publicationId = (int) ($receipt['publication_id'] ?? 0);
-              if ($receipt['hotel_id'] !== 99713 || !preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid) || $publicationId <= 0) {
+              if ($receipt['hotel_id'] !== 2015 || $mid !== 'mid.ffffc1752b045fed01a248698fdd0458' || $publicationId !== 4187 || ($receipt['version_id'] ?? 0) !== 19439 || ($receipt['state'] ?? '') !== 'unknown_no_retry') {
                   throw new RuntimeException();
               }
               $result['message_id'] = $mid;
@@ -64,7 +64,7 @@ jobs:
               $registry = new ChannelPostRegistryService($pdo);
               $post = $registry->publication($publicationId);
               if (!$post || $post['external_message_id'] !== $mid || $post['channel_id'] !== '-68765999669267'
-                  || !str_contains($post['snapshot']['text'] ?? '', 'Anantara Mina Al Arab Ras Al Khaimah')) {
+                  || (int)($post['snapshot']['metadata']['hotel_catalog_id'] ?? 0) !== 2015) {
                   throw new RuntimeException();
               }
               $native = ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
@@ -79,6 +79,7 @@ jobs:
               $resolved = ChannelPostEntryService::resolve('max', $post['start_payload'], $registry);
               $result['post_url'] = $snapshot['post_url'];
               $result['version_id'] = (int) $post['version_id'];
+              $result['original_version_matches'] = (int) $post['version_id'] === 19439;
               $result['config_version'] = (int) $post['channel']['config_version'];
               $result['registry_content_hash'] = $post['content_hash'];
               $result['provider_content_fingerprint'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
@@ -86,10 +87,14 @@ jobs:
               $result['reason'] = $post['error_reason'];
               $result['button_writes'] = (int) $post['write_attempts'];
               $result['button_verified'] = ChannelPostIncomingAdapter::containsOnlyButton(
-                  $snapshot, ChannelPostButtonTransport::buttonUrl($post), $post['channel']['button_text']
+                  $snapshot, ChannelPostButtonTransport::buttonUrl($post), ChannelPostButtonTransport::buttonLabel($post)
               );
+              $result['button_count'] = count($snapshot['keyboard'] ?? []);
+              $result['button_label_match'] = ChannelPostButtonTransport::buttonLabel($post) === 'Рассчитать на мои даты';
+              $result['registry_receipt'] = array_intersect_key($post['receipt'] ?? [], array_flip(['request_count', 'write_attempts', 'button_verified', 'content_preserved', 'verified', 'http_results']));
               $result['entry_verified'] = (int) ($resolved['publication_id'] ?? 0) === $publicationId
-                  && (int) ($resolved['version_id'] ?? 0) === (int) $post['version_id'];
+                  && (int) ($resolved['version_id'] ?? 0) === (int) $post['version_id']
+                  && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === 2015;
               $result['photo_count'] = count(array_filter($snapshot['attachments'], static fn ($item) => $item['type'] === 'image'));
               $pdo->rollBack();
               $result['ok'] = true;
@@ -135,7 +140,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Check only existing Anantara message and contextual button
+      - name: Check only existing Diamond Cottage message and contextual button
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -152,7 +157,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-anantara-max-readback
+          name: issue-1566-diamond-cottage-max-readback
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
