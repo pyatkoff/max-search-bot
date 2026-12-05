@@ -595,16 +595,18 @@ try {
     $http = array_map(static fn(string $operation): array => ['operation'=>$operation, 'http'=>200, 'transport_error'=>0],
         ['bot_identity', 'channel_rights', 'current_post', 'append_button', 'verify_post']);
     $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,'http_results'=>$http];
-    $recovery = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($claim, $observed, 'photo_button_reconciled')
-        + ['verified'=>true, 'write_attempts'=>1, 'content_preserved'=>true, 'button_verified'=>true,
-           'reconciled'=>true, 'request_count'=>1, 'http_results'=>[end($http)]];
-    nativePostCheck('one-photo reconciliation rejects an unproved or unmarked old write',
+    nativePostCheck('ordinary one-photo completion still demands the original provider trace',
         !$registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified',
-            array_replace($readback, ['http_results'=>$recovery['http_results']]))
-        && !$registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified',
-            array_replace($recovery, ['reconciled'=>false])));
-    nativePostCheck('one-photo readback closes the existing registry version without repeating the provider write',
-        $registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified_after_unknown_response', $recovery)
+            array_replace($readback, ['http_results'=>[end($http)]])));
+    $pdo->prepare("UPDATE post_versions SET claimed_at='2000-01-01 00:00:00' WHERE id=?")->execute([$photoVersion]);
+    $registry->pendingPublications('anytour', 'max', 'id9704048781_1_bot');
+    $expired = $registry->publication($photoPublicationId);
+    nativePostCheck('expired original photo claim remains fenced from any provider retry',
+        $expired['state'] === 'unknown' && $expired['error_reason'] === 'claim_expired' && $expired['write_attempts'] === 1
+        && !$otherRegistry->confirmReviewedMaxPhotoButton($expired, $observed));
+    nativePostCheck('one authenticated GET closes only the original expired photo version',
+        $registry->confirmReviewedMaxPhotoButton($expired, $observed)
+        && !$registry->confirmReviewedMaxPhotoButton($expired, $observed)
         && $registry->publication($photoPublicationId)['state'] === 'sent'
         && $registry->publication($photoPublicationId)['write_attempts'] === 1);
 } finally {

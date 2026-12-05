@@ -311,12 +311,41 @@ final class ChannelPostRegistryService
         ];
     }
 
+    /**
+     * Close only the original one-write version from an authenticated GET.
+     * The caller holds the shared editor lease and this exact MID's DB lock.
+     */
+    public function confirmReviewedMaxPhotoButton(array $expected, array $observed): bool
+    {
+        $id = (int)($expected['publication_id'] ?? 0);
+        $version = (int)($expected['version_id'] ?? 0);
+        return $this->transaction(function () use ($id, $version, $expected, $observed): bool {
+            $this->fetch('SELECT id FROM post_publications WHERE id=?' . $this->lock(), [$id]);
+            $current = $this->publication($id);
+            if (!$current || $current !== $expected) return false;
+            $written = $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?' . $this->lock(), [$version, $id]);
+            if (!$written) return false;
+            $receipt = self::reviewedMaxMediaReadbackReceipt($current, $observed, 'photo_button_reconciled')
+                + ['verified'=>true, 'button_verified'=>true, 'content_preserved'=>true,
+                   'reconciled'=>true, 'write_attempts'=>1, 'request_count'=>1,
+                   'http_results'=>[['operation'=>'verify_post','http'=>200,'transport_error'=>0]]];
+            if (!$this->reviewedMaxMediaSentAllowed($current, $written, $receipt)) return false;
+            return $this->execute("UPDATE post_versions SET state='sent',claim_token=NULL,claimed_at=NULL,error_reason='',receipt_json=?,updated_at=? WHERE id=? AND publication_id=? AND state=? AND write_attempts=1",
+                [self::json($receipt), self::now(), $version, $id, $written['state']]) === 1;
+        });
+    }
+
     private function reviewedMaxMediaSentAllowed(?array $current, array $written, array $receipt): bool
     {
+        $reconciled = ($receipt['reviewed_readback_mode'] ?? '') === 'photo_button_reconciled';
+        $afterExpiry = $reconciled && ($written['state'] ?? '') === 'unknown'
+            && ($written['error_reason'] ?? '') === 'claim_expired'
+            && ($written['claim_token'] ?? null) === null && ($written['claimed_at'] ?? null) === null;
         if (!$current || !self::reviewedMaxMediaPublication($current)
             || (int)$current['version_id'] !== (int)$written['id']
             || !$this->ownsReviewedMaxMediaLock((string)$current['external_message_id'])
-            || ($written['state'] ?? '') !== 'write_started' || (int)($written['write_attempts'] ?? 0) !== 1
+            || (($written['state'] ?? '') !== 'write_started' && !$afterExpiry)
+            || (int)($written['write_attempts'] ?? 0) !== 1
             || ($receipt['verified'] ?? null) !== true || ($receipt['content_preserved'] ?? null) !== true
             || ($receipt['button_verified'] ?? null) !== true || (int)($receipt['write_attempts'] ?? 0) !== 1
             || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button', 'photo_button_reconciled'], true)
@@ -1689,6 +1718,7 @@ final class ChannelPostRegistryService
         if (!in_array($state, ['sent', 'unknown', 'requires_attention', 'pending'], true)) throw new InvalidArgumentException('invalid_operation_state');
         $reason = preg_match('/\A[a-zA-Z0-9_-]{0,96}\z/D', $reason) ? $reason : 'operation_failed';
         $receipt = self::receipt($receipt);
+        if (($receipt['reviewed_readback_mode'] ?? '') === 'photo_button_reconciled') return false;
         return $this->transaction(function () use ($publicationId, $versionId, $claimToken, $state, $reason, $receipt): bool {
             $this->fetch('SELECT id FROM post_publications WHERE id=?' . $this->lock(), [$publicationId]);
             $publication = $this->publication($publicationId);
