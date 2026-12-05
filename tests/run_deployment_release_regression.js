@@ -2793,8 +2793,57 @@ async function routeForwardCases() {
   }
 }
 
+function retirementForwardFixture() {
+  const p = R.UNSTARTED_FORWARD_1839, x = unstartedFixture(p);
+  x.target.head.ref = p.branch;
+  x.target.user = {id:p.owner_id};
+  x.target.author_association = 'OWNER';
+  x.comment.body = 'PR1839: выпуск занят';
+  const repo = {id:1342493152,full_name:R.REPOSITORY};
+  const pull = {number:x.target.number,head:{sha:x.head,ref:p.branch,repo},base:{sha:p.sha,ref:'main',repo}};
+  const fixture = 'tests/hotel_work_retirement_checks.php';
+  x.files = ['.github/workflows/deploy.yml', 'resources/max2-common-v2/release-manifest.json',
+    fixture, 'tests/run_deployment_release_regression.js', 'tests/run_partial_install_1662_forward_sync.py',
+    'tools/deployment_release.js', 'tools/release_priority.js'].map(filename =>
+    ({filename,status:'modified',sha:filename===fixture?p.fixture_blob:H(filename)}));
+  x.checks = [['regression-tests.yml',340550044],['retired-domain-guard.yml',348353174]].map(([name,id],i) =>
+    ({...copy(x.native),id:971+i,workflow_id:id,path:R.PREFIX+name,conclusion:'success',event:'pull_request',
+      head_sha:x.head,head_branch:p.branch,repository:repo,head_repository:repo,pull_requests:[copy(pull)]}));
+  x.hook = async path => {
+    if (path === R.API_ROOT+'/pulls/'+x.target.number+'/files?per_page=100') return copy(x.files);
+    if (path === R.API_ROOT+'/actions/runs?head_sha='+x.head+'&per_page=100')
+      return {total_count:x.checks.length,workflow_runs:copy(x.checks)};
+    const run = x.checks.find(r=>path===R.API_ROOT+'/actions/runs/'+r.id);
+    if (run) return copy(run);
+  };
+  x.admit = () => R.proveUnstartedForward({...x.options('before_handoff'),previousPr:p.pr});
+  return x;
+}
+
+async function retirementForwardCases() {
+  const exact = retirementForwardFixture();
+  const p = exact.p;
+  equal(await R.proveUnstartedDeployment(exact.api,1839),
+    {previous_pr:1839,previous_sha:p.sha,previous_run_id:p.deploy,installation:'not_started'});
+  await refuses(exact.admit,'fixture_reached_accepted_record');
+  for (const [mutate,code] of [
+    [x=>x.target.head.ref='ops/unrelated','forward_successor_changed'],
+    [x=>x.target.user.id++,'forward_successor_changed'],
+    [x=>x.files.find(f=>f.filename==='tests/hotel_work_retirement_checks.php').sha='9a66d753f6dcd27b5ad2024a60efd085face564a','forward_source_scope_changed'],
+    [x=>x.files=x.files.filter(f=>f.filename!=='tests/hotel_work_retirement_checks.php'),'forward_source_scope_changed'],
+    [x=>x.files.push({filename:'services/HotelWorkRetirement.php',status:'modified',sha:H('unexpected production change')}),'forward_source_scope_changed'],
+    [x=>x.checks.find(r=>r.path.endsWith('regression-tests.yml')).conclusion='failure','producer_not_successful'],
+    [x=>x.jobs.find(j=>j.name==='deploy').steps.find(s=>s.name==='Prepare canonical SSH private key').conclusion='success',
+      'forward_installation_not_unstarted'],
+  ]) {
+    const x=retirementForwardFixture();mutate(x);await refuses(x.admit,code);
+    equal(x.calls.every(c=>c.method==='GET'),true);
+  }
+}
+
 async function unstartedForwardCases(){
   await routeForwardCases();
+  await retirementForwardCases();
   {
     const x=acceptedForwardFixture();
     const before=await R.proveUnstartedForward(x.options('before_handoff'));

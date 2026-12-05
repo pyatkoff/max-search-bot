@@ -301,6 +301,18 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       return;
     }
   }
+  const retirementForward = R.UNSTARTED_FORWARD_1839;
+  if (context.baseSha === retirementForward.sha) {
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    if (target?.head?.ref === retirementForward.branch) {
+      const proof = await R.proveUnstartedForward({api, pr: context.prNumber, head: context.headSha,
+        previousPr: retirementForward.pr, phase: context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
   const unstarted = R.UNSTARTED_FORWARD_1692;
   if (context.prNumber === unstarted.successor && context.baseSha === unstarted.sha) {
     const proof = await R.proveUnstartedForward({api, pr: context.prNumber, head: context.headSha,

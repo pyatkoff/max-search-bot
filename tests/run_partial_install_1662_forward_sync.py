@@ -17,6 +17,8 @@ PR1692_MAIN = "cdde6f427f61bace3a5afbd943d2303f463d6531"
 PR1692_INSTALLED = "e3e1a9bdf29dd0d7530fe6b3b393f1286834d092"
 PR1721_MAIN = "3073195685c8d57808256af6836182262f25fead"
 PR1818_MAIN = "33ea8a0e2cb5df0313c5580753106250df57637b"
+PR1839_MAIN = "fda156b46a78994f54a1063dae81210a01ad85e1"
+PR1839_INSTALLED = "5c227717c6906f874e11eb9d50f4a7c374798f7c"
 PRODUCTION = "/var/www/anytoour/data/www/app.anytoour.ru"
 JOURNAL = "/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl"
 GIT = shutil.which("git")
@@ -330,6 +332,26 @@ class ProductionSync(unittest.TestCase):
                 self.calls.write_text("")
                 self.assertEqual(self.check_run(False, before=before, planned=planned), [])
                 self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), BASE)
+
+    def test_pr1839_exact_main_and_installed_checkout(self):
+        for before, planned in ((PR1839_MAIN, ""), (PR1839_MAIN, PR1839_MAIN),
+                                (BASE, PR1839_INSTALLED)):
+            with self.subTest(before=before, planned=planned):
+                self.calls.write_text("")
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+                self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), BASE)
+
+        self.pin_checkout(PR1839_MAIN)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1839_MAIN, planned=PR1839_INSTALLED),
+                         ["scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1839_MAIN)
+
+        self.pin_checkout(PR1839_INSTALLED)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1839_MAIN, planned=PR1839_INSTALLED)
+        self.assertEqual(calls[:3], ["scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
     def test_live_lock_blocks_work_until_prior_writer_releases_it(self):
         with self.journal.open("r") as prior_owner:
