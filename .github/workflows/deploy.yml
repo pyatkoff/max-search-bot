@@ -449,6 +449,8 @@ jobs:
             qwen_probe="$(/usr/bin/php "$root/tools/manager_qwen_shadow.php" probe 2>/dev/null)" || qwen_probe=unavailable
             case "$qwen_probe" in ready|model_mismatch) ;; *) qwen_probe=unavailable ;; esac
             echo "MANAGER_QWEN_LOOPBACK=$qwen_probe"
+            # Prepare only the dedicated local key. EPYC enrollment is a separate operation.
+            /bin/bash "$root/tools/prepare_manager_qwen_ssh.sh" || echo "MANAGER_QWEN_SSH_KEY=unavailable"
             before="$(mktemp)"
             after="$(mktemp)"
             crontab -l >"$before"

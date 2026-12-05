@@ -7,8 +7,8 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $command = $argv[1] ?? '';
-if (count($argv) !== 2 || !in_array($command, ['tick', 'probe'], true)) {
-    fwrite(STDERR, "Usage: php tools/manager_qwen_shadow.php tick|probe\n");
+if (count($argv) !== 2 || !in_array($command, ['tick', 'probe', 'probe-ssh', 'smoke-ssh'], true)) {
+    fwrite(STDERR, "Usage: php tools/manager_qwen_shadow.php tick|probe|probe-ssh|smoke-ssh\n");
     exit(2);
 }
 
@@ -21,14 +21,36 @@ if ($command === 'probe') {
 
 try {
     $root = dirname(__DIR__);
-    $settings = ManagerQwenShadowService::settings(getenv('ANYTOUR_QWEN_SHADOW_CONFIG'), $root);
+    $isSshProbe = $command === 'probe-ssh' || $command === 'smoke-ssh';
+    $settings = $isSshProbe ? null : ManagerQwenShadowService::settings(getenv('ANYTOUR_QWEN_SHADOW_CONFIG'), $root);
+    $request = null;
+    if ($isSshProbe || ($settings['transport'] ?? null) === 'epyc_ssh') {
+        require_once $root . '/services/ManagerQwenSshTransport.php';
+        $directory = dirname($root, 2) . '/private/manager-qwen-shadow';
+        $ssh = ManagerQwenSshTransport::fromFiles($directory . '/bridge_ed25519', $directory . '/bridge_known_hosts');
+        if ($isSshProbe) {
+            $status = $ssh === null ? 'unavailable' : ManagerQwenShadowService::probe(
+                static fn(string $path): ?string => $ssh($path, null, 1200)
+            );
+            echo 'MANAGER_QWEN_SSH=' . $status . "\n";
+            if ($status !== 'ready') exit(1);
+            if ($command === 'smoke-ssh') {
+                $status = ManagerQwenShadowService::syntheticSmoke($ssh);
+                echo 'MANAGER_QWEN_SYNTHETIC=' . $status . "\n";
+                if ($status !== 'ready') exit(1);
+            }
+            exit;
+        }
+        if ($ssh === null) throw new RuntimeException('shadow_transport_unavailable');
+        $request = static fn(string $payload): ?string => $ssh('/v1/chat/completions', $payload, 80000);
+    }
     $result = ManagerQwenShadowService::tick($settings, static function () use ($root, $settings): ManagerQwenShadowBaselineReader {
         require_once $root . '/config.php';
         require_once $root . '/services/ManagerQwenShadowBaselineReader.php';
         if (ProjectConfig::projectId() !== 'anytour') throw new RuntimeException('shadow_project_invalid');
         ProjectAccessService::initializeReadOnly();
         return new ManagerQwenShadowBaselineReader(ConversationDb::connection(), $settings['manager_ids']);
-    });
+    }, $request);
     echo json_encode($result, JSON_THROW_ON_ERROR) . "\n";
 } catch (Throwable $ignored) {
     // The underlying errors can contain private paths, SQL parameters, or provider text.
