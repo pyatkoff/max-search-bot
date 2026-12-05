@@ -261,9 +261,28 @@ function publishPreparedPhoto(array $row, array $proof, ChannelPostRegistryServi
         savePhotoReceipt($path, $record);
         $button = (new ChannelPostAutomationService($registry))->processPublication(
             'anytour', 'max', 'id9704048781_1_bot', $record['publication_id'], $record['version_id']);
-        requireProof(($button['state'] ?? '') === 'sent' && !empty($button['receipt']['button_verified']),
-            'button_outcome_unconfirmed_no_retry');
+        $workerReason = (string)($button['reason'] ?? '');
+        if (preg_match('/\A[a-z_]{3,75}\z/D', $workerReason)) {
+            $record['button_worker_reason'] = $workerReason;
+        }
         $final = $registry->publication($record['publication_id']);
+        if (($button['state'] ?? '') !== 'sent' || empty($button['receipt']['button_verified'])) {
+            // Complete the original claim only from a new, exact provider read.
+            // A missing or mismatched button is still UNKNOWN and never retried.
+            savePhotoReceipt($path, $record);
+            requirePhotoLease($lease, $leasePath);
+            requireProof(is_array($final) && (int)$final['version_id'] === $record['version_id']
+                && ($final['external_message_id'] ?? '') === $mid && (int)($final['write_attempts'] ?? 0) === 1
+                && trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) === $application
+                && json_decode(file_get_contents($path), true, 16, JSON_THROW_ON_ERROR) === $record
+                && method_exists($registry, 'confirmReviewedMaxPhotoButton'), 'button_outcome_unconfirmed_no_retry');
+            $readback = ChannelPostIncomingAdapter::maxSnapshot(readMax('/messages/' . $mid));
+            requirePhotoLease($lease, $leasePath);
+            requireProof(is_array($readback) && $registry->confirmReviewedMaxPhotoButton($final, $readback),
+                'button_outcome_unconfirmed_no_retry');
+            $record['button_reconciled'] = true;
+            $final = $registry->publication($record['publication_id']);
+        }
         requireProof(is_array($final) && ($final['state'] ?? '') === 'sent' && (int)$final['version_id'] === $record['version_id']
             && ($final['snapshot']['post_url'] ?? '') === $url && ChannelPostButtonTransport::buttonLabel($final) === CTA,
             'published_registry_readback_unconfirmed');
