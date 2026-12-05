@@ -1,0 +1,977 @@
+{
+  "schema_version": 1,
+  "issue": 1566,
+  "state": "materials_prepared_native_admission_required",
+  "destination": "https://max.ru/anytour",
+  "accepted_application_sha": "4befb99797d9decc3d731471f0f1262b6b5e4129",
+  "exclusions": {
+    "existing_max_targets": "config/promoted_hotel_price_targets.json",
+    "previously_written_targets": "https://github.com/pyatkoff/tour-max/blob/e563f360720743ca83a013cfa52efb5d0ec73c77/tools/anytour-hotel-route-batch/accepted-max-routes-46314443371.json",
+    "journal": "https://github.com/pyatkoff/max-search-bot/issues/1566#issuecomment-7279046413",
+    "currency": "no_price"
+  },
+  "acceptance": {
+    "mode": "max_only",
+    "change_existing_posts": false,
+    "miniapp": "paused",
+    "feed": "paused",
+    "check_live_dedup_and_editor_rights": true,
+    "independent_public_acceptance": true
+  },
+  "first_portion": [
+    2015,
+    1501,
+    109786,
+    1486,
+    1292,
+    37396,
+    1474,
+    9419,
+    7985,
+    77625
+  ],
+  "rows": [
+    {
+      "hotel_id": 2015,
+      "hotel_name": "Diamond Cottage Resort & Spa",
+      "aliases": [
+        "Diamond Cottage Resort & Spa"
+      ],
+      "offer_id": "max_2015",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2d_94R6M",
+      "source_max_publication_id": 631,
+      "source_tg_url": "https://t.me/any_toour/261",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/e7e41dfc528f9000aa589760675d18b7cbe816fb/.github/traffic-publish/commercial-batch-20261107-15/2015.png",
+      "photo_sha256": "8dbc5de14ccb4c4c8193cfc30e980f60bdc0f36d9926c5c16295b3f6fce6e234",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-15-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42382925355/job/128434168379",
+      "source_logical_id": "commercial-diamond-cottage-2015-v1",
+      "caption_without_price": "✈️ Diamond Cottage Resort & Spa\n📍 Пхукет\n\nНа Пхукете между Кароном и Катой. Хороший вариант, если хочется чередовать два пляжа и отдыхать у бассейна.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1501,
+      "hotel_name": "Selectum Family Resort Side",
+      "aliases": [
+        "Selectum Family Resort Side",
+        "SELECTUM FAMILY RESORT SIDE (EX. SILENCE BEACH RESORT)",
+        "SILENCE BEACH RESORT"
+      ],
+      "offer_id": "max_1501",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3GF5AX9A",
+      "source_max_publication_id": 787,
+      "source_tg_url": "https://t.me/any_toour/339",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/f9982557533b6c1dbe983f85d2aa28ffaa671fbf/.github/traffic-publish/commercial-batch-20261107-24/1501.png",
+      "photo_sha256": "35a3d3624f2350aaba04f00b80f3005d0b807e66e27eb888d011f071f28816c5",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-24-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42397319617/job/128477381023",
+      "source_logical_id": "commercial-selectum-side-1501-v1",
+      "caption_without_price": "✈️ Selectum Family Resort Side\n📍 Сиде, Турция\n\nСемейный отдых в Сиде. Можно выбрать основной или семейный бассейн, для детей есть свои бассейны.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 109786,
+      "hotel_name": "Ethno Belek",
+      "aliases": [
+        "Ethno Hotels Belek",
+        "ETHNO HOTEL BELEK"
+      ],
+      "offer_id": "max_109786",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3fpOcDPo",
+      "source_max_publication_id": 920,
+      "source_tg_url": "https://t.me/any_toour/406",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-31/109786.png",
+      "photo_sha256": "40076f55174d6db6c4a1c5f75843face349e03a43e55fdd31548b8e56f18646f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-31-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42406474852/job/128505169220",
+      "source_logical_id": "commercial-ethno-belek-109786-v1",
+      "caption_without_price": "✈️ Ethno Belek\n📍 Белек, Турция\n\nОтдых вдвоём в Белеке. Собственный пляж на первой линии, вечером в отеле проходят шоу.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1486,
+      "hotel_name": "Selcukhan Hotel",
+      "aliases": [
+        "Selcukhan Hotel"
+      ],
+      "offer_id": "max_1486",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2zh6MRlQ",
+      "source_max_publication_id": 713,
+      "source_tg_url": "https://t.me/any_toour/303",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/20e906e26214e7a17c7b089c307eecc8c3b928c9/.github/traffic-publish/commercial-batch-20261107-20/1486.png",
+      "photo_sha256": "d394d7a80eb7cdd192538cb0807ae19a4d67f001d384383194166008bd560fba",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-20-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42390530227/job/128456964121",
+      "source_logical_id": "commercial-selcukhan-1486-v1",
+      "caption_without_price": "✈️ Selcukhan Hotel\n📍 Бельдиби\n\nСемейный отдых в Бельдиби. Есть взрослый и детский бассейны, две водные горки и номера с двумя комнатами.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1292,
+      "hotel_name": "Kempinski Hotel The Dome",
+      "aliases": [
+        "Kempinski Hotel The Dome"
+      ],
+      "offer_id": "max_1292",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3NarZXZY",
+      "source_max_publication_id": 834,
+      "source_tg_url": "https://t.me/any_toour/366",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02af187c96b175d5712771e3a69858f30f9eab99/.github/traffic-publish/commercial-batch-20261107-26/1292.png",
+      "photo_sha256": "7c33f14985a129a155a8427c6b950c892fcc2a1e76ab21124c9c5c7ea21c9694",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-26-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42399895593/job/128485201767",
+      "source_logical_id": "commercial-kempinski-dome-1292-v1",
+      "caption_without_price": "✈️ Kempinski Hotel The Dome\n📍 Белек, Турция\n\nСпокойный пляжный отдых в Белеке. Собственный пляж примерно в 150 м от основного здания.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 37396,
+      "hotel_name": "Orka Lotus Beach",
+      "aliases": [
+        "Orka Lotus Beach"
+      ],
+      "offer_id": "max_37396",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3NWCoRe8",
+      "source_max_publication_id": 826,
+      "source_tg_url": "https://t.me/any_toour/358",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02af187c96b175d5712771e3a69858f30f9eab99/.github/traffic-publish/commercial-batch-20261107-26/37396.png",
+      "photo_sha256": "53520a0f55dbea76d4505555b604f3cd6cb39dd97792652b1c9333a969bada94",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-26-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42399895593/job/128485201767",
+      "source_logical_id": "commercial-orka-lotus-37396-v1",
+      "caption_without_price": "✈️ Orka Lotus Beach\n📍 Ичмелер, Турция\n\nКурорт в Ичмелере для отдыха вдвоём. Собственный песчаный пляж длиной около 650 м расположен через дорогу, вечером проходят шоу.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1474,
+      "hotel_name": "Saturn Palace Resort",
+      "aliases": [
+        "Saturn Palace Resort"
+      ],
+      "offer_id": "max_1474",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3NaGLK_k",
+      "source_max_publication_id": 833,
+      "source_tg_url": "https://t.me/any_toour/365",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02af187c96b175d5712771e3a69858f30f9eab99/.github/traffic-publish/commercial-batch-20261107-26/1474.png",
+      "photo_sha256": "58c18e8c678fc39ae5387eab29aab13a24853c1e6aeb6d20835fce1ef89bddd2",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-26-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42399895593/job/128485201767",
+      "source_logical_id": "commercial-saturn-palace-1474-v1",
+      "caption_without_price": "✈️ Saturn Palace Resort\n📍 Лара, Турция\n\nКурорт в Ларе для пляжного отпуска вдвоём. У отеля собственный песчаный пляж.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 9419,
+      "hotel_name": "Aqua Fantasy Aquapark Hotel & Spa",
+      "aliases": [
+        "Aqua Fantasy Aquapark Hotel & Spa"
+      ],
+      "offer_id": "max_9419",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3NWnfEfI",
+      "source_max_publication_id": 827,
+      "source_tg_url": "https://t.me/any_toour/359",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02af187c96b175d5712771e3a69858f30f9eab99/.github/traffic-publish/commercial-batch-20261107-26/9419.png",
+      "photo_sha256": "37369a6eea292b3624e93d59ad396b0e421e88042bd3433885ffcc777d8baf99",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-26-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42399895593/job/128485201767",
+      "source_logical_id": "commercial-aqua-fantasy-9419-v1",
+      "caption_without_price": "✈️ Aqua Fantasy Aquapark Hotel & Spa\n📍 Кушадасы, Турция\n\nСемейный отпуск в Кушадасы. Море рядом, а на территории есть аквапарк.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 7985,
+      "hotel_name": "Kata Silver Sand",
+      "aliases": [
+        "Kata Silver Sand"
+      ],
+      "offer_id": "max_7985",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3RQE8cRk",
+      "source_max_publication_id": 850,
+      "source_tg_url": "https://t.me/any_toour/372",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/be1a3842b0e8585e8fed424473c20f678fcfbc17/.github/traffic-publish/commercial-batch-20261107-27/7985.png",
+      "photo_sha256": "2548ee561a8bb665c5290604e580dab2fcc76db145f79a72c7e916c5caec706f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-27-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42401340486/job/128489549258",
+      "source_logical_id": "commercial-kata-silver-sand-7985-v1",
+      "caption_without_price": "✈️ Kata Silver Sand\n📍 Ката, Пхукет, Таиланд\n\nОтель на Пхукете для прогулок по Кате. Общественный песчаный пляж примерно в 200 м, через дорогу.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 77625,
+      "hotel_name": "Araliya Beach Resort & Spa",
+      "aliases": [
+        "Araliya Beach Resort & Spa"
+      ],
+      "offer_id": "max_77625",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3R_oiBOE",
+      "source_max_publication_id": 868,
+      "source_tg_url": "https://t.me/any_toour/382",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/be1a3842b0e8585e8fed424473c20f678fcfbc17/.github/traffic-publish/commercial-batch-20261107-28/77625.png",
+      "photo_sha256": "1cc269d16c22927aa13aec0af567a572e4d7e1bd141523a5a1dc6e983a6bdb7f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-28-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42401607910/job/128490412098",
+      "source_logical_id": "commercial-araliya-beach-77625-v1",
+      "caption_without_price": "✈️ Araliya Beach Resort & Spa\n📍 Унаватуна, Шри-Ланка\n\nОтпуск в Унаватуне с пляжными днями и вечерними прогулками. До пляжа около 50 м.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 2810,
+      "hotel_name": "Hikka Tranz by Cinnamon",
+      "aliases": [
+        "Hikka Tranz By Cinnamon"
+      ],
+      "offer_id": "max_2810",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3SAL0GWc",
+      "source_max_publication_id": 869,
+      "source_tg_url": "https://t.me/any_toour/383",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/be1a3842b0e8585e8fed424473c20f678fcfbc17/.github/traffic-publish/commercial-batch-20261107-28/2810.png",
+      "photo_sha256": "a498f1ab0208869f691fb12f663bca53bef2c3a4223bf7135d55f8355a6ef32d",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-28-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42401607910/job/128490412098",
+      "source_logical_id": "commercial-hikka-tranz-2810-v1",
+      "caption_without_price": "✈️ Hikka Tranz by Cinnamon\n📍 Хиккадува, Шри-Ланка\n\nМуниципальный песчаный пляж примерно в 10 м. Лежаков и зонтов на пляже нет.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 118475,
+      "hotel_name": "Flow Spectrum Resort Sahl Hasheesh",
+      "aliases": [
+        "Flow Spectrum Resort Sahl Hasheesh",
+        "FLOW SPECTRUM RESORT SAHL HASHEESH"
+      ],
+      "offer_id": "max_118475",
+      "source_max_url": "https://max.ru/channel_anytour/AaG1yQSfbMc",
+      "source_max_publication_id": 493,
+      "source_tg_url": "https://t.me/any_toour/194",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2e2d7c5b79e7e4a028662be70d507723fbbac86b/.github/traffic-publish/commercial-batch-20261107-4/118475.png",
+      "photo_sha256": "a35d335d1768b70ec34dfcd42beb8c1a4c41b36c18af51a0874bf5e95a585b6a",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-4-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42368588925/job/128391812460",
+      "source_logical_id": "commercial-flow-spectrum-resort-sahl-hasheesh-118475-v1",
+      "caption_without_price": "✈️ Flow Spectrum Resort Sahl Hasheesh\n📍 Сахл-Хашиш, Египет\n\nВодная зона с бассейнами для взрослых и детей.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 462,
+      "hotel_name": "Sphinx Aqua Park Beach Resort",
+      "aliases": [
+        "Sphinx Aqua Park Beach Resort",
+        "SPHINX AQUA PARK BEACH RESORT"
+      ],
+      "offer_id": "max_462",
+      "source_max_url": "https://max.ru/channel_anytour/AaG1yQ2XJb8",
+      "source_max_publication_id": 494,
+      "source_tg_url": "https://t.me/any_toour/195",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2e2d7c5b79e7e4a028662be70d507723fbbac86b/.github/traffic-publish/commercial-batch-20261107-4/462.png",
+      "photo_sha256": "0405f6421847ea67993211df27c7d0b84007a7dcea6a18d1290a96bba527e64a",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-4-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42368588925/job/128391812460",
+      "source_logical_id": "commercial-sphinx-aqua-park-beach-resort-462-v1",
+      "caption_without_price": "✈️ Sphinx Aqua Park Beach Resort\n📍 Хургада\n\nПляж у отеля: песчаные и коралловые участки, есть понтон.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 380,
+      "hotel_name": "Rehana Sharm Resort",
+      "aliases": [
+        "Rehana Sharm Resort Aqua Park & Spa",
+        "Rehana Sharm Resort"
+      ],
+      "offer_id": "max_380",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2Uj4pQ0w",
+      "source_max_publication_id": 604,
+      "source_tg_url": "https://t.me/any_toour/250",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02a76c623390941795cb51362ad1476f003b0384/.github/traffic-publish/commercial-batch-20261107-13/380.png",
+      "photo_sha256": "66cfc7ea14e306fe5345aa01ab68d3628cfc93bf337e6da4c17a8ecd16ccb3ef",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-13-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42379665102/job/128424415259",
+      "source_logical_id": "commercial-rehana-sharm-380-v1",
+      "caption_without_price": "✈️ Rehana Sharm Resort\n📍 Набк Бей\n\nК выделенной пляжной зоне ведёт подземный проход. вход коралловый, для плавания есть понтон.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 57066,
+      "hotel_name": "Duyen Ha Resort Cam Ranh",
+      "aliases": [
+        "Duyen Ha Resort Cam Ranh"
+      ],
+      "offer_id": "max_57066",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2d_XzI9M",
+      "source_max_publication_id": 630,
+      "source_tg_url": "https://t.me/any_toour/260",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/e7e41dfc528f9000aa589760675d18b7cbe816fb/.github/traffic-publish/commercial-batch-20261107-15/57066.png",
+      "photo_sha256": "5e79a1cffc8e779f2dd262e816fba7205e05b92c05bf2b12625c45a1bc8c8eae",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-15-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42382925355/job/128434168379",
+      "source_logical_id": "commercial-duyen-ha-57066-v1",
+      "caption_without_price": "✈️ Duyen Ha Resort Cam Ranh\n📍 Камрань\n\nПляжный отдых в Камрани с теннисными кортами и возможностью поселиться на вилле с личным бассейном.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 57217,
+      "hotel_name": "Wyndham Grand Phu Quoc",
+      "aliases": [
+        "Wyndham Grand Phu Quoc ( Ex.Vinoasis Phu Quoc Resort)",
+        "WYNDHAM GRAND PHU QUOC (EX. VINOASIS PHU QUOC RESORT)",
+        "Wyndham Grand Phu Quoc",
+        "VINOASIS PHU QUOC RESORT"
+      ],
+      "offer_id": "max_57217",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2UhmGEHA",
+      "source_max_publication_id": 600,
+      "source_tg_url": "https://t.me/any_toour/246",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02a76c623390941795cb51362ad1476f003b0384/.github/traffic-publish/commercial-batch-20261107-13/57217.png",
+      "photo_sha256": "d3c8f36d38201e7abe968e2b84167c2a69a73e9db63a54effae205a5b4f4b751",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-13-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42379665102/job/128424415259",
+      "source_logical_id": "commercial-wyndham-grand-57217-v1",
+      "caption_without_price": "✈️ Wyndham Grand Phu Quoc\n📍 Фукуок\n\nСобственный пляж рядом с отелем.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 82567,
+      "hotel_name": "Phuket Emerald Beach Resort",
+      "aliases": [
+        "Phuket Emerald Beach Resort"
+      ],
+      "offer_id": "max_82567",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2UlCIP10",
+      "source_max_publication_id": 606,
+      "source_tg_url": "https://t.me/any_toour/252",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02a76c623390941795cb51362ad1476f003b0384/.github/traffic-publish/commercial-batch-20261107-13/82567.png",
+      "photo_sha256": "2011f2cda68796c37c53a56fe5c40b585ba0d4f096e48abd4fc0b6b402fba3e4",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-13-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42379665102/job/128424415259",
+      "source_logical_id": "commercial-phuket-emerald-82567-v1",
+      "caption_without_price": "✈️ Phuket Emerald Beach Resort\n📍 Карон\n\nДетская водная зона Emerald Adventure.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 2050,
+      "hotel_name": "Pullman Pattaya Hotel G",
+      "aliases": [
+        "Pullman Pattaya Hotel G",
+        "PULLMAN PATTAYA HOTEL G (EX. PULLMAN PATTAYA AISAWAN)"
+      ],
+      "offer_id": "max_2050",
+      "source_max_url": "https://max.ru/channel_anytour/AaG1yRaEb7g",
+      "source_max_publication_id": 495,
+      "source_tg_url": "https://t.me/any_toour/196",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2e2d7c5b79e7e4a028662be70d507723fbbac86b/.github/traffic-publish/commercial-batch-20261107-4/2050.png",
+      "photo_sha256": "fec4c08592feca0b13745958abf4a4a71c7d7b09dbb796ea71ed295e3ea2e01e",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-4-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42368588925/job/128391812460",
+      "source_logical_id": "commercial-pullman-pattaya-hotel-g-2050-v1",
+      "caption_without_price": "✈️ Pullman Pattaya Hotel G\n📍 Паттайя, Таиланд\n\nПервая линия у песчаного пляжа.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 4432,
+      "hotel_name": "Barcelo Coconut Island",
+      "aliases": [
+        "Barcelo Coconut Island",
+        "BARCELO COCONUT ISLAND (EX. THE VILLAGE COCONUT ISLAND)",
+        "THE VILLAGE COCONUT ISLAND"
+      ],
+      "offer_id": "max_4432",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2UiL7KvI",
+      "source_max_publication_id": 601,
+      "source_tg_url": "https://t.me/any_toour/247",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02a76c623390941795cb51362ad1476f003b0384/.github/traffic-publish/commercial-batch-20261107-13/4432.png",
+      "photo_sha256": "7e352b919c9c728ca8f02ffe002592efbb51bfae5907da90ac67ac052d0478b1",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-13-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42379665102/job/128424415259",
+      "source_logical_id": "commercial-barcelo-coconut-4432-v1",
+      "caption_without_price": "✈️ Barcelo Coconut Island\n📍 Пхукет\n\nЧастный пляж на Coconut Island.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 68984,
+      "hotel_name": "Le Meridien Khao Lak Resort & Spa",
+      "aliases": [
+        "Le Meridien Khao Lak Resort & Spa",
+        "LE MERIDIEN KHAO LAK RESORT & SPA (EX. BANGSAK MERLIN RESORT)"
+      ],
+      "offer_id": "max_68984",
+      "source_max_url": "https://max.ru/channel_anytour/AaG1yPKiXNI",
+      "source_max_publication_id": 491,
+      "source_tg_url": "https://t.me/any_toour/192",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2e2d7c5b79e7e4a028662be70d507723fbbac86b/.github/traffic-publish/commercial-batch-20261107-4/68984.png",
+      "photo_sha256": "2094de528d7e2a2a01739bcfa91ba3626c48dde75cfb480e742c236b0e94096f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-4-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42368588925/job/128391812460",
+      "source_logical_id": "commercial-le-meridien-khao-lak-resort-spa-68984-v1",
+      "caption_without_price": "✈️ Le Meridien Khao Lak Resort & Spa\n📍 Као-Лак, Таиланд\n\nПервая линия и песчаный пляж.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 703,
+      "hotel_name": "Phuket Marriott Resort & Spa Merlin Beach",
+      "aliases": [
+        "Phuket Marriott Resort & Spa Merlin Beach",
+        "PHUKET MARRIOTT RESORT & SPA MERLIN BEACH (EX. MERLIN BEACH RESORT)"
+      ],
+      "offer_id": "max_703",
+      "source_max_url": "https://max.ru/channel_anytour/AaG1yPuGEJA",
+      "source_max_publication_id": 492,
+      "source_tg_url": "https://t.me/any_toour/193",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2e2d7c5b79e7e4a028662be70d507723fbbac86b/.github/traffic-publish/commercial-batch-20261107-4/703.png",
+      "photo_sha256": "a92f44bec1b6e556a805e06e9523da4ac8d2d0bcb8ca18cdf0acb4797884cb6b",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-4-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42368588925/job/128391812460",
+      "source_logical_id": "commercial-phuket-marriott-resort-spa-merlin-beach-703-v1",
+      "caption_without_price": "✈️ Phuket Marriott Resort & Spa Merlin Beach\n📍 Пхукет, Таиланд\n\nПервая линия. Для купания и снорклинга здесь важно учитывать приливы: при отливе у берега обнажаются камни.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 2514,
+      "hotel_name": "Amwaj Rotana Jumeirah Beach",
+      "aliases": [
+        "Amwaj Rotana Jumeirah Beach"
+      ],
+      "offer_id": "max_2514",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3k-8IWNo",
+      "source_max_publication_id": 962,
+      "source_tg_url": "https://t.me/any_toour/429",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2958c6647471019fa419719f03b43821a459acff/.github/traffic-publish/commercial-batch-20261107-33/2514.png",
+      "photo_sha256": "b4c5d0c4655653c86e880367ce6c3a08b0a00e2e96917517c50563cf41f08874",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-33-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42408339277/job/128510817558",
+      "source_logical_id": "commercial-amwaj-rotana-2514-v1",
+      "caption_without_price": "✈️ Amwaj Rotana Jumeirah Beach\n📍 Дубай, ОАЭ\n\nОтель на прогулочной улице The Walk в районе JBR: пляж рядом, вокруг кафе и магазины, а для детей есть свой бассейн и клуб.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1350,
+      "hotel_name": "Asteria Family Resort Belek",
+      "aliases": [
+        "Asteria Family Resort Belek (Ex.Aquaworld Belek)",
+        "ASTERIA FAMILY RESORT BELEK (EX. AQUAWORLD BELEK)",
+        "Asteria Family Resort Belek",
+        "Aquaworld Belek"
+      ],
+      "offer_id": "max_1350",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2eCRtcfE",
+      "source_max_publication_id": 635,
+      "source_tg_url": "https://t.me/any_toour/265",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/e7e41dfc528f9000aa589760675d18b7cbe816fb/.github/traffic-publish/commercial-batch-20261107-15/1350.png",
+      "photo_sha256": "2ca8ae54cd142803b75b605d5fe29c7253f538f3b2bd493a355df81f859fe1c7",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-15-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42382925355/job/128434168379",
+      "source_logical_id": "commercial-asteria-family-belek-1350-v1",
+      "caption_without_price": "✈️ Asteria Family Resort Belek\n📍 Белек\n\nСобственный пляж.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1346,
+      "hotel_name": "Selectum Family Comfort Side",
+      "aliases": [
+        "Selectum Family Comfort Side",
+        "SELECTUM FAMILY COMFORT SIDE (EX. LYRA RESORT HOTEL)",
+        "LYRA RESORT HOTEL"
+      ],
+      "offer_id": "max_1346",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2_DP7JLw",
+      "source_max_publication_id": 733,
+      "source_tg_url": "https://t.me/any_toour/313",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-21/1346.png",
+      "photo_sha256": "fc50fc6326bab50db9b29d17524f3f4750a090b96af7eaf7ba2703b301e033b2",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-21-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42394732750/job/128469555652",
+      "source_logical_id": "commercial-selectum-comfort-1346-v1",
+      "caption_without_price": "✈️ Selectum Family Comfort Side\n📍 Сиде\n\nПрограммы для детей от 4 до 8 и от 9 до 13 лет.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1228,
+      "hotel_name": "Senza Garden Holiday Club",
+      "aliases": [
+        "Senza Garden Holiday Club",
+        "SENZA GARDEN HOLIDAY CLUB (EX. LARISSA HILL BEACH)",
+        "LARISSA HILL BEACH"
+      ],
+      "offer_id": "max_1228",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3ABHjXZU",
+      "source_max_publication_id": 750,
+      "source_tg_url": "https://t.me/any_toour/320",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-22/1228.png",
+      "photo_sha256": "5263629e137292a3943d2ba8a2254043a2f0782440cb294bb7fe51fdde017454",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-22-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42395108259/job/128470676749",
+      "source_logical_id": "commercial-senza-garden-1228-v1",
+      "caption_without_price": "✈️ Senza Garden Holiday Club\n📍 Аланья\n\nДля семейного отпуска с детскими развлечениями у моря.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 16794,
+      "hotel_name": "Senza The Inn Resort & Spa",
+      "aliases": [
+        "Senza The Inn Resort & Spa",
+        "SENZA THE INN RESORT & SPA (EX. ZEN THE INN)",
+        "ZEN THE INN"
+      ],
+      "offer_id": "max_16794",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3AFp9Qkw",
+      "source_max_publication_id": 758,
+      "source_tg_url": "https://t.me/any_toour/328",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-22/16794.png",
+      "photo_sha256": "fde6fc13510e4940a015961bcc3c559e15eced0450401ef9298dfb47980c7a8e",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-22-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42395108259/job/128470676749",
+      "source_logical_id": "commercial-senza-inn-16794-v1",
+      "caption_without_price": "✈️ Senza The Inn Resort & Spa\n📍 Тюрклер\n\nДетская водная зона с пиратским кораблём.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1469,
+      "hotel_name": "Senza Grand Santana",
+      "aliases": [
+        "Senza Grand Santana",
+        "SENZA HOTELS GRAND SANTANA"
+      ],
+      "offer_id": "max_1469",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3Wdu6PaA",
+      "source_max_publication_id": 890,
+      "source_tg_url": "https://t.me/any_toour/394",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/c9169e876056b9cc10d2c7cd5bc1bfbf08ba9c32/.github/traffic-publish/commercial-batch-20261107-29/1469.png",
+      "photo_sha256": "259033e9545bf71b95acc4c9735d5f8f9e7fc5365878486a0ec5202ebaef7901",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-29-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42403182895/job/128495184913",
+      "source_logical_id": "commercial-senza-santana-1469-v1",
+      "caption_without_price": "✈️ Senza Grand Santana\n📍 Махмутлар, Турция\n\nДо муниципального галечного пляжа около 20 м, с территории ведёт подземный тоннель.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1353,
+      "hotel_name": "Asteria Family Resort Side",
+      "aliases": [
+        "Asteria Family Resort Side (Ex. Euphoria Palm)",
+        "ASTERIA FAMILY RESORT SIDE (EX. EUPHORIA PALM BEACH RESORT)",
+        "Asteria Family Resort Side",
+        "Euphoria Palm",
+        "EUPHORIA PALM BEACH RESORT"
+      ],
+      "offer_id": "max_1353",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2kaKJTuI",
+      "source_max_publication_id": 654,
+      "source_tg_url": "https://t.me/any_toour/272",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2cbfe83d94e56fd545da012e0121244032e023d6/.github/traffic-publish/commercial-batch-20261107-17/1353.png",
+      "photo_sha256": "0c79905b4c8f8d32f6d34e1972aaab011f7b2a721acafba574ad9b4ce3941e72",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-17-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42385170595/job/128440898767",
+      "source_logical_id": "commercial-asteria-family-side-1353-v1",
+      "caption_without_price": "✈️ Asteria Family Resort Side\n📍 Кызылагач\n\nСобственный пляж на первой линии.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 54592,
+      "hotel_name": "Granada Luxury Belek",
+      "aliases": [
+        "Granada Luxury Belek"
+      ],
+      "offer_id": "max_54592",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2UhCtBYs",
+      "source_max_publication_id": 599,
+      "source_tg_url": "https://t.me/any_toour/245",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/02a76c623390941795cb51362ad1476f003b0384/.github/traffic-publish/commercial-batch-20261107-13/54592.png",
+      "photo_sha256": "fa0b40e33601a1dfd3a9b4da8748221cf87d3a9cba39f395a2b88be253d24706",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-13-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42379665102/job/128424415259",
+      "source_logical_id": "commercial-granada-belek-54592-v1",
+      "caption_without_price": "✈️ Granada Luxury Belek\n📍 Белек\n\nКрытые бассейны с пресной и солёной водой.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 9354,
+      "hotel_name": "Vikingen Infinity Resort & Spa",
+      "aliases": [
+        "Vikingen Infinity Resort&spa",
+        "VIKINGEN INFINITY RESORT"
+      ],
+      "offer_id": "max_9354",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3XxI1TGQ",
+      "source_max_publication_id": 900,
+      "source_tg_url": "https://t.me/any_toour/396",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/c9169e876056b9cc10d2c7cd5bc1bfbf08ba9c32/.github/traffic-publish/commercial-batch-20261107-30/9354.png",
+      "photo_sha256": "009e21d4647ecf8e396ca060fb8864bd35c8e9016cfceb5b9a8b45dffb50d95f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-30-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42403691684/job/128496725019",
+      "source_logical_id": "commercial-vikingen-infinity-9354-v1",
+      "caption_without_price": "✈️ Vikingen Infinity Resort & Spa\n📍 Тюрклер, Турция\n\nВодные горки на территории.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1203,
+      "hotel_name": "Goldcity Hotel",
+      "aliases": [
+        "Goldcity Hotel"
+      ],
+      "offer_id": "max_1203",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2eDarJWo",
+      "source_max_publication_id": 637,
+      "source_tg_url": "https://t.me/any_toour/267",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/e7e41dfc528f9000aa589760675d18b7cbe816fb/.github/traffic-publish/commercial-batch-20261107-15/1203.png",
+      "photo_sha256": "634edb11a808dba4c72be4a0b12b520ae0f85fdb4cdf1ec9ffb1bc349eb3a61b",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-15-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42382925355/job/128434168379",
+      "source_logical_id": "commercial-goldcity-1203-v1",
+      "caption_without_price": "✈️ Goldcity Hotel\n📍 Аланья\n\nКурортный комплекс у подножия Таврских гор для семей, которым нужны водные развлечения и просторное размещение.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1134,
+      "hotel_name": "Concordia Celes Hotel",
+      "aliases": [
+        "Concordia Celes Hotel"
+      ],
+      "offer_id": "max_1134",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3ABsBOxg",
+      "source_max_publication_id": 751,
+      "source_tg_url": "https://t.me/any_toour/321",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-22/1134.png",
+      "photo_sha256": "9822ccab1a65d9e203bf60af555d51d61f4eb25f890b50b071c57a685ebb0001",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-22-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42395108259/job/128470676749",
+      "source_logical_id": "commercial-concordia-celes-1134-v1",
+      "caption_without_price": "✈️ Concordia Celes Hotel\n📍 Окурджалар\n\nНомера Standard 24 м² с двуспальной и односпальной кроватями.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 15889,
+      "hotel_name": "Grand Park Lara",
+      "aliases": [
+        "Grand Park Lara"
+      ],
+      "offer_id": "max_15889",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2zjrAGmk",
+      "source_max_publication_id": 716,
+      "source_tg_url": "https://t.me/any_toour/306",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/20e906e26214e7a17c7b089c307eecc8c3b928c9/.github/traffic-publish/commercial-batch-20261107-20/15889.png",
+      "photo_sha256": "f98bcbfe4984dc9190bbc7a875b948284d8c9046f8bfec4583ff654e7ebe075f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-20-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42390530227/job/128456964121",
+      "source_logical_id": "commercial-grand-park-lara-15889-v1",
+      "caption_without_price": "✈️ Grand Park Lara\n📍 Лара\n\nКлуб от 4 до 12 лет. младше четырёх только с родителями.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1440,
+      "hotel_name": "Queens Park Goynuk",
+      "aliases": [
+        "Queens Park Goynuk",
+        "QUEENS PARK RESORT GOYNUK"
+      ],
+      "offer_id": "max_1440",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3XxufPwc",
+      "source_max_publication_id": 901,
+      "source_tg_url": "https://t.me/any_toour/397",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/c9169e876056b9cc10d2c7cd5bc1bfbf08ba9c32/.github/traffic-publish/commercial-batch-20261107-30/1440.png",
+      "photo_sha256": "5f52469a88117424a20c3fbc28f04986043e34559faa72b20f1e0891e31e60fe",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-30-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42403691684/job/128496725019",
+      "source_logical_id": "commercial-queens-goynuk-1440-v1",
+      "caption_without_price": "✈️ Queens Park Goynuk\n📍 Гойнюк, Турция\n\nДля пляжного отпуска в Гойнюке с вечерними развлечениями.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1459,
+      "hotel_name": "Royal Dragon Hotel",
+      "aliases": [
+        "Royal Dragon Hotel",
+        "ROYAL DRAGON"
+      ],
+      "offer_id": "max_1459",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3XyTlF80",
+      "source_max_publication_id": 902,
+      "source_tg_url": "https://t.me/any_toour/398",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/c9169e876056b9cc10d2c7cd5bc1bfbf08ba9c32/.github/traffic-publish/commercial-batch-20261107-30/1459.png",
+      "photo_sha256": "d5488ec0086d3ecd9d96988f3dd43774587fc175488060973c3cd511f025ea1f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-30-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42403691684/job/128496725019",
+      "source_logical_id": "commercial-royal-dragon-1459-v1",
+      "caption_without_price": "✈️ Royal Dragon Hotel\n📍 Эвренсеки, Турция\n\nСемейный отпуск у песчаного пляжа с возможностью выбрать номер с двумя спальнями.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 981,
+      "hotel_name": "Ananas Hotel",
+      "aliases": [
+        "Ananas Hotel"
+      ],
+      "offer_id": "max_981",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2uQWeQJk",
+      "source_max_publication_id": 673,
+      "source_tg_url": "https://t.me/any_toour/282",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/bcba5fb359ce144ccc27773a7d50f1fb251a1c30/.github/traffic-publish/commercial-batch-20261107-18/981.png",
+      "photo_sha256": "279568ee0d7fea77ccfb00d1c312696f309c33388c2229a9159445835d4fc4a4",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-18-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42388373910/job/128451291197",
+      "source_logical_id": "commercial-ananas-981-v1",
+      "caption_without_price": "✈️ Ananas Hotel\n📍 Аланья\n\nПляж примерно в 70 м, через дорогу.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 27642,
+      "hotel_name": "Aska Lara Resort & Spa",
+      "aliases": [
+        "Aska Lara Resort&spa",
+        "ASKA LARA RESORT & SPA"
+      ],
+      "offer_id": "max_27642",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2zkPUfYA",
+      "source_max_publication_id": 717,
+      "source_tg_url": "https://t.me/any_toour/307",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/20e906e26214e7a17c7b089c307eecc8c3b928c9/.github/traffic-publish/commercial-batch-20261107-20/27642.png",
+      "photo_sha256": "0df2a765076cbc71cb991872a08a964a62d3a525117d5fdab980eca22e0b19b7",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-20-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42390530227/job/128456964121",
+      "source_logical_id": "commercial-aska-lara-27642-v1",
+      "caption_without_price": "✈️ Aska Lara Resort & Spa\n📍 Лара\n\nЖивые музыкальные выступления.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1173,
+      "hotel_name": "The Sense De Luxe",
+      "aliases": [
+        "The Sense De Luxe Hotel",
+        "THE SENSE DELUXE"
+      ],
+      "offer_id": "max_1173",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3Xy3JP5c",
+      "source_max_publication_id": 903,
+      "source_tg_url": "https://t.me/any_toour/399",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/c9169e876056b9cc10d2c7cd5bc1bfbf08ba9c32/.github/traffic-publish/commercial-batch-20261107-30/1173.png",
+      "photo_sha256": "bd0722fe0e127c0c2ee05c0cd6277cfbe7739f7c33353610408bea0a019852fb",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-30-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42403691684/job/128496725019",
+      "source_logical_id": "commercial-sense-deluxe-1173-v1",
+      "caption_without_price": "✈️ The Sense De Luxe\n📍 Кумкой, Турция\n\nСобственный песчаный пляж примерно в 200 м, есть бесплатный трансфер.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 27647,
+      "hotel_name": "Asteria Bloom Side",
+      "aliases": [
+        "Asteria Bloom Side (ex. Selectum For two)",
+        "ASTERIA BLOOM SIDE (EX. SELECTUM FOR TWO SIDE)",
+        "Asteria Bloom Side",
+        "Selectum For two",
+        "SELECTUM FOR TWO SIDE"
+      ],
+      "offer_id": "max_27647",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2kdBJaSY",
+      "source_max_publication_id": 659,
+      "source_tg_url": "https://t.me/any_toour/277",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2cbfe83d94e56fd545da012e0121244032e023d6/.github/traffic-publish/commercial-batch-20261107-17/27647.png",
+      "photo_sha256": "91045973f5f82ccc0216098a255549b7bdd9dd2eaceea97b623a97977f5afadc",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-17-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42385170595/job/128440898767",
+      "source_logical_id": "commercial-asteria-bloom-27647-v1",
+      "caption_without_price": "✈️ Asteria Bloom Side\n📍 Кызылагач\n\nДля пляжного отпуска вдвоём с музыкой и активными занятиями.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1521,
+      "hotel_name": "Sultan Of Side",
+      "aliases": [
+        "Sultan Of Side"
+      ],
+      "offer_id": "max_1521",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3EMECH2s",
+      "source_max_publication_id": 776,
+      "source_tg_url": "https://t.me/any_toour/336",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/f9982557533b6c1dbe983f85d2aa28ffaa671fbf/.github/traffic-publish/commercial-batch-20261107-23/1521.png",
+      "photo_sha256": "be34ff2bd89ec49d22c190af5ba6c2bdc3720ef3db447441268329c6ee415958",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-23-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42396580643/job/128475171852",
+      "source_logical_id": "commercial-sultan-side-1521-v1",
+      "caption_without_price": "✈️ Sultan Of Side\n📍 Сиде\n\nБассейны на территории.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 123374,
+      "hotel_name": "Regnum The Crown",
+      "aliases": [
+        "Regnum The Crown"
+      ],
+      "offer_id": "max_123374",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3EMofPe0",
+      "source_max_publication_id": 777,
+      "source_tg_url": "https://t.me/any_toour/337",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/f9982557533b6c1dbe983f85d2aa28ffaa671fbf/.github/traffic-publish/commercial-batch-20261107-23/123374.png",
+      "photo_sha256": "ea981f3142572ac0e65d1c4d0557f36290cd70071321a503cf5976a943fa4b39",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-23-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42396580643/job/128475171852",
+      "source_logical_id": "commercial-regnum-crown-123374-v1",
+      "caption_without_price": "✈️ Regnum The Crown\n📍 Белек\n\nСобственная пляжная зона на первой линии.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 27349,
+      "hotel_name": "Maxx Royal Kemer Resort",
+      "aliases": [
+        "Maxx Royal Kemer",
+        "MAXX ROYAL KEMER RESORT"
+      ],
+      "offer_id": "max_27349",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3Xz91efA",
+      "source_max_publication_id": 905,
+      "source_tg_url": "https://t.me/any_toour/401",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/c9169e876056b9cc10d2c7cd5bc1bfbf08ba9c32/.github/traffic-publish/commercial-batch-20261107-30/27349.png",
+      "photo_sha256": "f3de8951051b2c3a1b907b95da6a1a198c88ab9b9e318ffd155f5fed48312e2f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-30-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42403691684/job/128496725019",
+      "source_logical_id": "commercial-maxx-kemer-27349-v1",
+      "caption_without_price": "✈️ Maxx Royal Kemer Resort\n📍 Кириш, Турция\n\nПляжные зоны с песком и галькой.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 15904,
+      "hotel_name": "Kaya Palazzo Golf Resort",
+      "aliases": [
+        "Kaya Palazzo Belek",
+        "KAYA PALAZZO GOLF RESORT (EX. RIU)"
+      ],
+      "offer_id": "max_15904",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3X0hTDhw",
+      "source_max_publication_id": 906,
+      "source_tg_url": "https://t.me/any_toour/402",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/c9169e876056b9cc10d2c7cd5bc1bfbf08ba9c32/.github/traffic-publish/commercial-batch-20261107-30/15904.png",
+      "photo_sha256": "723e7dd5561216e786a5f8c33ad585bf7ac20a26cb07692882d4b1ab98f59b9f",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-30-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42403691684/job/128496725019",
+      "source_logical_id": "commercial-kaya-palazzo-15904-v1",
+      "caption_without_price": "✈️ Kaya Palazzo Golf Resort\n📍 Белек, Турция\n\nСобственный песчаный пляж.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1294,
+      "hotel_name": "Nirvana Cosmopolitan",
+      "aliases": [
+        "Nirvana Cosmopolitan"
+      ],
+      "offer_id": "max_1294",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2Y20DabI",
+      "source_max_publication_id": 614,
+      "source_tg_url": "https://t.me/any_toour/253",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/7ec3c38577ccd05347812a4e857fcc0ca8eb6c5d/.github/traffic-publish/commercial-batch-20261107-14/1294.png",
+      "photo_sha256": "47c3b77a6dc2b54ec5458da9b6cb4abf5c1d9fd4db406488e2c1cc3826a18fd0",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-14-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42381194688/job/128428968799",
+      "source_logical_id": "commercial-nirvana-cosmopolitan-1294-v1",
+      "caption_without_price": "✈️ Nirvana Cosmopolitan\n📍 Анталья\n\nСобственный пляж на первой линии.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 47027,
+      "hotel_name": "Sidemarin Kirman Premium",
+      "aliases": [
+        "Sidemarin Kirman Premium"
+      ],
+      "offer_id": "max_47027",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3ACQcCZE",
+      "source_max_publication_id": 752,
+      "source_tg_url": "https://t.me/any_toour/322",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-22/47027.png",
+      "photo_sha256": "6dbb996cfa6cd9faea3aa06c6d288442a90470522d21c91b0c64c351b6ddd016",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-22-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42395108259/job/128470676749",
+      "source_logical_id": "commercial-sidemarin-47027-v1",
+      "caption_without_price": "✈️ Sidemarin Kirman Premium\n📍 Сиде\n\nСемейный отпуск с занятиями для детей и подростков и вечерними развлечениями.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1101,
+      "hotel_name": "Sidera Kirman Premium",
+      "aliases": [
+        "Sidera Kirman Premium"
+      ],
+      "offer_id": "max_1101",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3ACzqDHE",
+      "source_max_publication_id": 753,
+      "source_tg_url": "https://t.me/any_toour/323",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-22/1101.png",
+      "photo_sha256": "af0249d7998a414b05723c302f386c37311ccf217e28a7466f65c416dcec6000",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-22-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42395108259/job/128470676749",
+      "source_logical_id": "commercial-sidera-1101-v1",
+      "caption_without_price": "✈️ Sidera Kirman Premium\n📍 Окурджалар\n\nМини клуб для детей от 4 до 12 лет.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1065,
+      "hotel_name": "Calista Luxury Resort",
+      "aliases": [
+        "Calista Luxury Resort",
+        "CALISTA LUXURY RESORT"
+      ],
+      "offer_id": "max_1065",
+      "source_max_url": "https://max.ru/channel_anytour/AaG15pBCV-0",
+      "source_max_publication_id": 512,
+      "source_tg_url": "https://t.me/any_toour/202",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/d6210a2dda62ebb3e2d2954839815f7c6fb07fd9/.github/traffic-publish/commercial-batch-20261107-6/1065.png",
+      "photo_sha256": "a2e7a7ac3bef8158f0b5152407a6fd7e2260b77e07fd874abf147740b9bf10e1",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-6-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42370876958/job/128398556078",
+      "source_logical_id": "commercial-calista-luxury-resort-1065-v1",
+      "caption_without_price": "✈️ Calista Luxury Resort\n📍 Белек\n\nСобственный пляж длиной 250 м.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1165,
+      "hotel_name": "Ela Excellence Resort Belek",
+      "aliases": [
+        "Ela Excellence",
+        "ELA EXCELLENCE RESORT BELEK (EX. ELA QUALITY RESORT)"
+      ],
+      "offer_id": "max_1165",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3foqWBqE",
+      "source_max_publication_id": 919,
+      "source_tg_url": "https://t.me/any_toour/405",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-31/1165.png",
+      "photo_sha256": "9da286ac8d27fb357fc34e8f0d32880906ad8d6b482d1888c871932c2d4c1f75",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-31-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42406474852/job/128505169220",
+      "source_logical_id": "commercial-ela-excellence-1165-v1",
+      "caption_without_price": "✈️ Ela Excellence Resort Belek\n📍 Белек, Турция\n\nСобственный пляж с пологим песчаным входом.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1512,
+      "hotel_name": "Spice Hotel & Spa",
+      "aliases": [
+        "Spice Hotel & Spa"
+      ],
+      "offer_id": "max_1512",
+      "source_max_url": "https://max.ru/channel_anytour/AaG2kdlITSg",
+      "source_max_publication_id": 660,
+      "source_tg_url": "https://t.me/any_toour/278",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/2cbfe83d94e56fd545da012e0121244032e023d6/.github/traffic-publish/commercial-batch-20261107-17/1512.png",
+      "photo_sha256": "528e9efa4460d4e6e18f214c55d4e4dd8bb59bf1c50dd0f2778d0db2b873314c",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-17-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42385170595/job/128440898767",
+      "source_logical_id": "commercial-spice-1512-v1",
+      "caption_without_price": "✈️ Spice Hotel & Spa\n📍 Белек\n\nПляж на первой линии с песчаным входом.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    },
+    {
+      "hotel_id": 1236,
+      "hotel_name": "Prestige Alanya",
+      "aliases": [
+        "Prestige Alanya",
+        "PRESTIGE ALANYA (EX.EUPHORIA COMFORT BEACH ALANYA)"
+      ],
+      "offer_id": "max_1236",
+      "source_max_url": "https://max.ru/channel_anytour/AaG3RSTSc94",
+      "source_max_publication_id": 854,
+      "source_tg_url": "https://t.me/any_toour/376",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/be1a3842b0e8585e8fed424473c20f678fcfbc17/.github/traffic-publish/commercial-batch-20261107-27/1236.png",
+      "photo_sha256": "2147c8f176920989c70a89ab6804d071f0a0edb0b55b17c65ff2a532c9f8b4f9",
+      "photo_provenance": "https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-27-manifest.json",
+      "original_source_receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/42401340486/job/128489549258",
+      "source_logical_id": "commercial-prestige-alanya-1236-v1",
+      "caption_without_price": "✈️ Prestige Alanya\n📍 Махмутлар, Аланья, Турция\n\nСобственный пляж через дорогу, есть подземный переход.\n\nПодберём тур на ваши даты.",
+      "button_label": "Рассчитать на мои даты"
+    }
+  ]
+}
