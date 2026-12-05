@@ -50,17 +50,20 @@ PROMPT;
             || !is_string($value['model_id']) || preg_match('~\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\z~D', $value['model_id']) !== 1
             || !is_string($value['ledger_dir']) || !ManagerQwenShadowLedger::privateDirectory($value['ledger_dir'])
             || $value['ledger_dir'] === $root || str_starts_with($value['ledger_dir'], $root . '/')
-            || !is_array($value['manager_ids']) || !array_is_list($value['manager_ids'])
-            || !$value['manager_ids'] || count($value['manager_ids']) > 20) {
-            throw new RuntimeException('shadow_config_invalid');
-        }
-        foreach ($value['manager_ids'] as $managerId) {
-            if (!is_int($managerId) || $managerId < 1) throw new RuntimeException('shadow_config_invalid');
-        }
-        if (count(array_unique($value['manager_ids'])) !== count($value['manager_ids'])) {
+            || !self::validManagerScope($value['manager_ids'])) {
             throw new RuntimeException('shadow_config_invalid');
         }
         return $value;
+    }
+
+    private static function validManagerScope(mixed $value): bool
+    {
+        if ($value === 'all') return true;
+        if (!is_array($value) || !array_is_list($value) || !$value || count($value) > 20) return false;
+        foreach ($value as $managerId) {
+            if (!is_int($managerId) || $managerId < 1) return false;
+        }
+        return count(array_unique($value)) === count($value);
     }
 
     /**
@@ -70,6 +73,8 @@ PROMPT;
     public static function tick(?array $settings, callable $newReader, ?callable $request = null, ?callable $clock = null): array
     {
         if ($settings === null) return self::status('disabled');
+        $managers = $settings['manager_ids'] ?? null;
+        if (!self::validManagerScope($managers)) throw new RuntimeException('shadow_config_invalid');
         $request ??= self::send(...);
         $clock ??= time(...);
         $modelId = $settings['model_id'];
@@ -82,7 +87,7 @@ PROMPT;
             $lock = $ledger->lock();
             if ($lock === false) return self::status('busy');
             try {
-                return self::run($ledger, $contract, $modelId, $settings['manager_ids'], $newReader, $request, $clock);
+                return self::run($ledger, $contract, $modelId, $managers, $newReader, $request, $clock);
             } finally {
                 fclose($lock);
             }
@@ -92,7 +97,7 @@ PROMPT;
     }
 
     private static function run(ManagerQwenShadowLedger $ledger, string $contract, string $modelId,
-        array $managers, callable $newReader, callable $request, callable $clock): array
+        array|string $managers, callable $newReader, callable $request, callable $clock): array
     {
         $now = $clock();
         $minute = intdiv($now, 60);
@@ -101,19 +106,24 @@ PROMPT;
         if ($progress['minute'] >= $minute) return self::status('minute_consumed');
         $ledger->prune($now);
 
-        $after = $progress['contract'] === $contract ? $progress['after'] : [];
+        $allManagers = $managers === 'all';
+        // The scan widens or narrows without changing case identities or the shared minute marker.
+        $after = $progress['contract'] === $contract && ($progress['all_managers'] ?? false) === $allManagers
+            ? $progress['after'] : [];
         $seen = static fn(array $candidate): bool => $ledger->seen(self::key($candidate, $contract));
         $reader = $newReader();
         $candidate = $reader->next($seen, $now, $after, $scanned);
         if (!is_array($scanned)) throw new RuntimeException('shadow_reader_cursor_unavailable');
-        $next = ['minute'=>$minute, 'last_key'=>null, 'contract'=>$contract, 'after'=>$scanned];
+        $next = ['minute'=>$minute, 'last_key'=>null, 'contract'=>$contract, 'after'=>$scanned, 'all_managers'=>$allManagers];
         if ($candidate === null) {
             $ledger->writeProgress($next);
             return self::status('no_candidate');
         }
 
         $key = self::key($candidate, $contract);
-        if (!in_array($candidate['manager_id'] ?? null, $managers, true) || $ledger->seen($key)) {
+        $managerId = $candidate['manager_id'] ?? null;
+        if (!is_int($managerId) || $managerId < 1 || (!$allManagers && !in_array($managerId, $managers, true))
+            || $ledger->seen($key)) {
             throw new RuntimeException('shadow_candidate_invalid');
         }
         $images = $candidate['context']['image_manifest'] ?? null;

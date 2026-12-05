@@ -527,11 +527,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" <<'INSTALL_REMOTE'
+          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ATTEMPT" <<'INSTALL_REMOTE'
           set -euo pipefail
           umask 077
           EXPECTED_SHA="$1"
           run_id="$2"
+          release_event="$3"
+          release_attempt="$4"
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -551,6 +553,13 @@ jobs:
           test -n "$(find "$snapshot" -maxdepth 1 -type f -name '*.json' -print -quit)"
           (cd "$snapshot"; tar -cf snapshot.tar -- *.json; sha256sum snapshot.tar > snapshot.sha256)
           chmod 400 "$snapshot/snapshot.tar" "$snapshot/snapshot.sha256"
+          if [[ "$release_event" == push && "$release_attempt" == 1 ]]; then
+            qwen_installer=tools/install_manager_qwen_shadow_pilot.php
+            qwen_change="$(git diff --no-renames --name-status "$EXPECTED_SHA^1" "$EXPECTED_SHA" -- "$qwen_installer")"
+            if [[ "$qwen_change" == $'A\t'"$qwen_installer" ]]; then
+              /usr/bin/php "$qwen_installer" "$EXPECTED_SHA" || echo "MANAGER_QWEN_PILOT_INSTALL=unavailable"
+            fi
+          fi
           INSTALL_REMOTE
 
       - name: Fail failed installation

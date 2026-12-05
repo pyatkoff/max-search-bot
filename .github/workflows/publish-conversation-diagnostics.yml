@@ -109,7 +109,7 @@ jobs:
           if [ "$QWEN_SSH_SMOKE" = 'true' ]; then
             test "$GITHUB_REF" = 'refs/heads/main'
             test "$PROFILE_MANAGER_LISTS" = 'false'
-            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/php tools/manager_qwen_shadow.php smoke-ssh"
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/php tools/manager_qwen_shadow.php smoke-ssh && /usr/bin/php tools/manager_qwen_shadow.php pilot-status"
             exit
           fi
 
