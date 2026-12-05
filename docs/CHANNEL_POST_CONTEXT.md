@@ -394,3 +394,28 @@ workers, original sender contracts and MAX confirmation are unchanged. Source
 pins used by a separate publication package require its normal compatibility
 review after this installation; this CLI does not bypass them. Rollback is a
 normal checked release and must not cross an active recovery claim.
+
+### Historical Telegram video-to-photo targets
+
+The ranked existing-post publisher supports a single ordinary video as the
+previous media, with a single Telegram photo as the replacement. Use the same
+ranked plan, two-view check, operation journal and shared editor lease. The
+existing `target_photo_marker_sha256` plan field binds the domain-separated
+`video_preimage_sha256` for this case.
+
+The installed review in `config/anytour_ranked_prior_keyboards.json` must bind
+the exact pair and replacement. Set `target_media_kind` to `video` and include
+`target_video_duration` and `target_video_unique_id_sha256` in the review and
+its attribution receipt. A native event for that exact original clip is
+required as the method receipt. The ready read-only artifact carries
+`video_preimage_sha256`, `video_duration` and
+`target_keyboard_archive_verified` in `target_public`, and the matching
+`prior_keyboard_review` and `observed_editor_bot_id` on the row. Use
+`transferTargetPublicViews` to verify the two public views. The writer
+rechecks the same evidence immediately before editing. Reviews are required
+even when the previous keyboard is empty.
+
+A review cannot admit albums, video notes, forwarded videos or protected
+media. Review footage, audio and attribution before granting a specific
+address. The standard provider response and public readback still verify the
+replacement photo, caption, button, original message ID and publication date.
