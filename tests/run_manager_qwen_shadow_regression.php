@@ -297,4 +297,4 @@ try {
     umask($oldUmask);
 }
 
-require __DIR__ . '/run_manager_qwen_ssh_transport_regression.php';
+require __DIR__ . '/qwen_ssh_transport_checks.php';
