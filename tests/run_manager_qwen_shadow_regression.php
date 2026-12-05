@@ -129,6 +129,8 @@ try {
 
     file_put_contents($config, ManagerQwenShadowLedger::json($settings + ['endpoint'=>'http://example.test/']));
     qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'arbitrary transport accepted');
+    file_put_contents($config, ManagerQwenShadowLedger::json(array_replace($settings, ['manager_ids'=>range(1, 21)])));
+    qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'oversized cohort exceeds reader bounds');
     file_put_contents($config, ManagerQwenShadowLedger::json($settings));
     chmod($config, 0644);
     qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'public config accepted');
@@ -243,6 +245,25 @@ try {
     $afterAuth = ManagerQwenShadowService::tick($settings, $maker, $responder, $clock);
     [, $revokedReceipt] = qwenShadowReceipt($ledger, $revoked);
     qwenShadowAssert($afterAuth['state'] === 'revoked' && !isset($revokedReceipt['result_day']), 'revoked result is dropped');
+
+    $now += 60;
+    $reader->revokedAt = null;
+    $transportUnknown = qwenShadowCandidate('manual', 22);
+    $reader->candidates[] = $transportUnknown;
+    $failure = ManagerQwenShadowService::tick($settings, $maker, static fn()=>null, $clock);
+    [, $transportReceipt] = qwenShadowReceipt($ledger, $transportUnknown);
+    qwenShadowAssert($failure['state'] === 'unknown' && $failure['provider_calls'] === 1
+        && $transportReceipt['state'] === 'unknown' && !isset($transportReceipt['result_day']), 'ambiguous transport commits terminal metadata only');
+
+    $now += 60;
+    $priceObjection = qwenShadowCandidate('prepared', 23);
+    $priceObjection['baseline_proposal']['next_action'] = 'check_offer';
+    $reader->candidates[] = $priceObjection;
+    $checkOffer = array_replace($success, ['next_action'=>'check_offer', 'draft'=>'Какой бюджет вам подходит?']);
+    $actualCheck = ManagerQwenShadowService::tick($settings, $maker, static fn()=>qwenShadowResponse($checkOffer), $clock);
+    [, $offerReceipt] = qwenShadowReceipt($ledger, $priceObjection);
+    qwenShadowAssert($actualCheck['state'] === 'ready' && $offerReceipt['action_matches_baseline'] === true
+        && $offerReceipt['qwen_next_action'] === 'check_offer', 'permitted verification can include a client draft');
 
     $now += 7 * 86400;
     ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
