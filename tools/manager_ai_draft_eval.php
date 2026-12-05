@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 /**
  * Private, one-use evaluation transport. This file has no HTTP/bootstrap path.
- * The reviewed Actions workflow concatenates the two pure draft classes and
- * this file, then invokes main() with sealed bytes, all through SSH stdin.
+ * The workflow invokes main() with sealed bytes over SSH stdin.
+ * The draft service and transport are loaded from the production checkout.
  * Only prepare/cleanup touch their own private /tmp directory. Evaluation
  * loads production config, never a database, session, logger or delivery API.
  */
@@ -225,6 +225,7 @@ LEARNING_GUIDANCE;
 
             // Deliberately no service/bootstrap, session, PDO, router or logger.
             require self::ROOT.'/config.php';
+            require_once self::ROOT.'/services/ManagerAiDraftService.php';
             if (!class_exists('ManagerAiDraftService',false) || !class_exists('ManagerDraftClient',false)
                 || !defined('OPENAI_API_KEY') || !is_string(OPENAI_API_KEY) || trim(OPENAI_API_KEY)===''
                 || OPENAI_API_KEY==='PASTE_OPENAI_API_KEY_HERE' || strlen(OPENAI_API_KEY)>4096
@@ -288,8 +289,8 @@ LEARNING_GUIDANCE;
     /** Verify the actual request projection before spending any provider call. */
     private static function requestedProfile(array $request): array
     {
-        if (($request['model']??null)!=='gpt-6.1-sol' || !is_array($request['reasoning']??null)
-            || ($request['reasoning']['effort']??null)!=='low' || ($request['service_tier']??null)!=='fast') {
+        if (($request['model']??null)!=='gpt-6.2-sol' || !is_array($request['reasoning']??null)
+            || ($request['reasoning']['effort']??null)!=='medium' || ($request['service_tier']??null)!=='default') {
             throw new RuntimeException('requested_profile_mismatch');
         }
         // The requested profile is distinct from allowlisted response metadata.

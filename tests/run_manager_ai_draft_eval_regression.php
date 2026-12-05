@@ -153,16 +153,16 @@ evalCheck('profile and monotonic-duration contract has its own output schema',
     ManagerAiDraftEval::OUTPUT_SCHEMA==='manager_ai_draft_eval_output_v4');
 $actualRequest=ManagerDraftClient::requestBody('synthetic instructions',[]);
 evalCheck('header profile is derived from the actual isolated client request projection',
-    evalCall('requestedProfile',$actualRequest)===['model'=>'gpt-6.1-sol','reasoning_effort'=>'low','service_tier'=>'fast']
-    && $actualRequest['service_tier']==='fast');
+    evalCall('requestedProfile',$actualRequest)===['model'=>'gpt-6.2-sol','reasoning_effort'=>'medium','service_tier'=>'default']
+    && $actualRequest['service_tier']==='default');
 foreach ([
     'other model'=>['model'=>'gpt-5.6-luna','reasoning'=>['effort'=>'low']],
-    'implicit reasoning'=>['model'=>'gpt-6.1-sol'],
-    'other effort'=>['model'=>'gpt-6.1-sol','reasoning'=>['effort'=>'medium']],
-    'ultrafast tier'=>['model'=>'gpt-6.1-sol','reasoning'=>['effort'=>'low'],'service_tier'=>'ultrafast'],
-    'premium tier'=>['model'=>'gpt-6.1-sol','reasoning'=>['effort'=>'low'],'service_tier'=>'priority'],
-    'omitted tier'=>['model'=>'gpt-6.1-sol','reasoning'=>['effort'=>'low']],
-    'explicit null tier'=>['model'=>'gpt-6.1-sol','reasoning'=>['effort'=>'low'],'service_tier'=>null],
+    'implicit reasoning'=>['model'=>'gpt-6.2-sol'],
+    'other effort'=>['model'=>'gpt-6.2-sol','reasoning'=>['effort'=>'low'],'service_tier'=>'default'],
+    'ultrafast tier'=>['model'=>'gpt-6.2-sol','reasoning'=>['effort'=>'medium'],'service_tier'=>'ultrafast'],
+    'premium tier'=>['model'=>'gpt-6.2-sol','reasoning'=>['effort'=>'medium'],'service_tier'=>'priority'],
+    'omitted tier'=>['model'=>'gpt-6.2-sol','reasoning'=>['effort'=>'low']],
+    'explicit null tier'=>['model'=>'gpt-6.2-sol','reasoning'=>['effort'=>'medium'],'service_tier'=>null],
 ] as $name=>$request) {
     evalCheck('profile mismatch refuses '.$name.' before provider is relevant',
         evalRejects(static fn()=>evalCall('requestedProfile',$request)));

@@ -89,15 +89,12 @@ jobs:
                   if not 48<len(decoded)<=65536: fail()
               prefix = "<?php\ndeclare(strict_types=1);\ndefine('MANAGER_AI_DRAFT_EVAL_LIBRARY_ONLY', true);\n"
               pieces = []
-              for filename in ['ai/ManagerDraftClient.php','services/ManagerAiDraftService.php','tools/manager_ai_draft_eval.php']:
+              for filename in ['tools/manager_ai_draft_eval.php']:
                   text = pathlib.Path(filename).read_text()
                   if not text.startswith('<?php\n') or '\r' in text: fail()
                   text = text[len('<?php\n'):]
                   text, count = re.subn(r'^\s*declare\(strict_types=1\);\s*', '', text, count=1)
                   if count != 1: fail()
-                  if filename == 'services/ManagerAiDraftService.php':
-                      text,count = re.subn(r"^require_once dirname\(__DIR__\)\.'/ai/ManagerDraftClient.php';\s*",'',text,count=1)
-                      if count != 1: fail()
                   pieces.append(text+'\n')
               bundle = (prefix+''.join(pieces)).encode()
               if hashlib.sha256(bundle).hexdigest() != task['source_bundle_sha256']: fail()
@@ -241,7 +238,7 @@ jobs:
         run: |
           set -euo pipefail
           "$PRIVATE_DIR/python/bin/python" - <<'PY'
-          import base64, collections, datetime as dt, hashlib, importlib.metadata, json, os, pathlib, re, sys
+          import base64, collections, datetime as dt, hashlib, importlib.metadata, json, math, os, pathlib, re, statistics, sys
           import pyrage
           def fail(): raise SystemExit('invalid_private_evaluation_output')
           try:
@@ -285,7 +282,7 @@ jobs:
                   footer=rows[-1] if rows and isinstance(rows[-1],dict) and rows[-1].get('type')=='footer' else {}
                   valid=parse_valid and header.get('type')=='header' and header.get('schema')=='manager_ai_draft_eval_output_v4' and header.get('repository')=='pyatkoff/max-search-bot' and header.get('expected_cases')==30 and header.get('provider')=='ManagerDraftClient::requestJson' and header.get('retries')==0 and header.get('max_provider_calls')==30 and header.get('max_provider_calls_per_case')==1
                   valid=valid and isinstance(header.get('model'),str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9._:-]{0,127}',header['model']) is not None
-                  valid=valid and header.get('requested_profile')=={'model':'gpt-6.1-sol','reasoning_effort':'low','service_tier':'fast'} and header.get('model')=='gpt-6.1-sol' and header.get('duration_clock')=='server_monotonic_hrtime'
+                  valid=valid and header.get('requested_profile')=={'model':'gpt-6.2-sol','reasoning_effort':'medium','service_tier':'default'} and header.get('model')=='gpt-6.2-sol' and header.get('duration_clock')=='server_monotonic_hrtime'
                   for field in ['task_token','production_sha','source_bundle_sha256']:
                       valid=valid and header.get(field)==task[field]
                   valid=valid and header.get('output_recipient_sha256')==hashlib.sha256(task['output_recipient'].encode()).hexdigest()
@@ -295,6 +292,9 @@ jobs:
                   attempts=0;policy_cases=0;model_cases=0;policy_success=0;provider_success=0
                   case_elapsed=0;provider_elapsed=0;policy_elapsed=0
                   metadata_cases=0;actual_fast_cases=0;usage_cases=0
+                  provider_success_times=[]
+                  token_totals=collections.Counter()
+                  usage_with_input_and_output=0
                   safe_errors={'provider_unavailable','provider_not_configured','provider_refused','provider_incomplete','provider_timeout','provider_response_too_large','invalid_ai_response'}
                   def metadata_valid(value):
                       if value is None: return True
@@ -331,19 +331,31 @@ jobs:
                       if metadata is not None:
                           metadata_cases+=1
                           if metadata['service_tier'] in ['fast','priority']: actual_fast_cases+=1
-                          if metadata['usage']: usage_cases+=1
+                          usage=metadata['usage']
+                          if usage: usage_cases+=1
+                          if 'input_tokens' in usage and 'output_tokens' in usage:
+                              usage_with_input_and_output+=1
+                              token_totals['input_tokens']+=usage['input_tokens']
+                              token_totals['output_tokens']+=usage['output_tokens']
+                              if 'cached_tokens' in usage.get('input_tokens_details',{}):
+                                  token_totals['cached_input_tokens']+=usage['input_tokens_details']['cached_tokens']
+                                  token_totals['cached_input_tokens_reported_cases']+=1
+                              if 'reasoning_tokens' in usage.get('output_tokens_details',{}):
+                                  token_totals['reasoning_tokens']+=usage['output_tokens_details']['reasoning_tokens']
                       result=row.get('result')
                       if not isinstance(result,dict):
                           valid=False
                           break
                       if result.get('ok') is True:
                           expected={'ok','should_draft','draft','next_action','reason','checks','evidence_message_ids','history_incomplete'}
-                          if set(result)!=expected:
+                          if set(result) not in (expected, expected | {'manager_promises'}):
                               valid=False
                               break
                           success+=1
                           if calls==0: policy_success+=1
-                          else: provider_success+=1
+                          else:
+                              provider_success+=1
+                              provider_success_times.append(elapsed)
                       else:
                           code=result.get('error')
                           if set(result)!={'ok','error'} or result.get('ok') is not False or code not in safe_errors:
@@ -372,6 +384,12 @@ jobs:
                   encrypted=pyrage.encrypt(json.dumps(envelope,separators=(',',':')).encode()+b'\n'+data,[recipient])
                   (private/'result.age').write_bytes(encrypted)
                   manifest={'schema':'manager_ai_draft_eval_manifest_v4','repository':'pyatkoff/max-search-bot','production_sha':task['production_sha'],'source_commit':os.environ['GITHUB_SHA'],'source_bundle_sha256':task['source_bundle_sha256'],'ciphertext_sha256':hashlib.sha256(encrypted).hexdigest(),'ciphertext_bytes':len(encrypted),'complete':complete,'expected_cases':30,'completed_cases':len(ids),'processed_cases':len(ids),'provider_attempts':attempts if complete else None,'provider_attempts_recorded':attempts,'policy_cases':policy_cases,'model_cases':model_cases,'successful_cases':success,'policy_successful_cases':policy_success,'provider_successful_cases':provider_success,'duration_ms':footer['duration_ms'] if complete else None,'case_elapsed_ms_sum':case_elapsed,'provider_case_elapsed_ms_sum':provider_elapsed,'policy_case_elapsed_ms_sum':policy_elapsed,'provider_metadata_cases':metadata_cases,'actual_fast_cases':actual_fast_cases,'usage_observed_cases':usage_cases,'errors':dict(errors),'execution':execution,'output_status':'complete' if complete else 'partial'}
+                  if complete:
+                      times=sorted(provider_success_times)
+                      manifest['provider_success_median_ms']=statistics.median(times) if times else None
+                      manifest['provider_success_p90_ms']=times[math.ceil(0.9*len(times))-1] if times else None
+                      manifest['input_output_usage_cases']=usage_with_input_and_output
+                      manifest['observed_token_totals']=dict(token_totals)
                   (private/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
                   with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('ready=true\n')
               elif phase=='cleanup':
