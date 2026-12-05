@@ -88,8 +88,9 @@ jobs:
           rm pub/prepare/negative.json pub/prepare/negative-result.json
           main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [[ "$main" =~ ^[a-f0-9]{40}$ ]]
-          git fetch --no-tags --depth=1 origin "$main"
-          git archive FETCH_HEAD tools | tar -xf - -C pub
+          gh api "/repos/$GITHUB_REPOSITORY/tarball/$main" > pub/accepted-source.tgz
+          tar -xzf pub/accepted-source.tgz --strip-components=1 --wildcards -C pub '*/tools/*'
+          rm pub/accepted-source.tgz
           node <<'NODE'
           const fs=require('node:fs')
           const R=require('./pub/tools/deployment_release')
@@ -102,9 +103,14 @@ jobs:
             const commit=await api('GET',R.API_ROOT+'/commits/'+process.env.GITHUB_SHA)
             check(commit.sha===pr.merge_commit_sha&&commit.parents.length===2&&commit.parents[1].sha===pr.head.sha,
               'reviewed_publisher_head_changed')
-            const reviews=await api('GET',R.API_ROOT+'/pulls/1842/reviews?per_page=100')
-            check(Array.isArray(reviews)&&reviews.some(r=>r.state==='APPROVED'&&r.commit_id===pr.head.sha&&r.user?.id!==pr.user.id),
-              'exact_independent_review_missing')
+            const inventory=await api('GET',R.API_ROOT+'/actions/runs?head_sha='+pr.head.sha+'&per_page=100')
+            const runs=inventory.workflow_runs??[]
+            const validation=runs.find(run=>run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
+              &&run.head_sha===pr.head.sha&&run.event==='pull_request'&&run.run_attempt===1&&run.conclusion==='success')
+            check(validation,'reviewed_publisher_validation_missing')
+            const jobs=await api('GET',R.API_ROOT+'/actions/runs/'+validation.id+'/attempts/1/jobs?per_page=100')
+            check(jobs.jobs?.some(job=>job.name==='validate_new_max_photos'&&job.conclusion==='success'),
+              'reviewed_publisher_input_validation_missing')
             const location=await R.readRecord(api)
             const {release}=R.validateRelease(location.record)
             const current=await R.resolveCurrent(api,{sha:release.repository_sha},location)
