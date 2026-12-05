@@ -424,7 +424,8 @@ jobs:
             mv "$after.filtered" "$after"
             {
               echo "# max-search-bot manager preparation"
-              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1"
+              shadow_config="$(dirname "$(dirname "$root")")/private/manager-qwen-shadow.json"
+              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1 && { [ ! -r $shadow_config ] || ANYTOUR_QWEN_SHADOW_CONFIG=$shadow_config /usr/bin/php $root/tools/manager_qwen_shadow.php tick >/dev/null 2>&1; }"
             } >>"$after"
             trap rollback ERR
             crontab "$after"
