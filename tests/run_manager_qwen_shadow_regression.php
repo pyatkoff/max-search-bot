@@ -147,6 +147,7 @@ try {
         'unavailable'=>false, 'text_truncated'=>false,
     ];
     $prepared = qwenShadowCandidate('prepared', 2);
+    $prepared['context']['context']['selection_snapshots'] = [['fixture'=>'excluded from projection']];
     $reader->candidates = [$manual, $prepared];
     $maker = static fn()=> $reader;
     $calls = [];
@@ -194,7 +195,8 @@ try {
     qwenShadowAssert($second['state'] === 'ready' && count($calls) === 2, 'prepared lane runs in a later minute');
     [$preparedClaim, $preparedReceipt] = qwenShadowReceipt($ledger, $prepared);
     qwenShadowAssert($preparedClaim['input_provenance'] === 'server_issued_context'
-        && $preparedClaim['images_omitted'] === false && $preparedReceipt['state'] === 'ready', 'prepared provenance retained');
+        && $preparedClaim['images_omitted'] === false && $preparedClaim['selection_context_omitted'] === true
+        && $preparedReceipt['state'] === 'ready', 'prepared provenance and omitted selection retained');
 
     $now += 60;
     $noReplay = ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);

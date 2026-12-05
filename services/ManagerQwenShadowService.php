@@ -110,6 +110,7 @@ PROMPT;
         $images = $candidate['context']['image_manifest'] ?? null;
         $imageCount = is_array($images) && array_is_list($images) && count($images) <= 4 ? count($images) : null;
         $payload = $imageCount === null ? null : self::payload($candidate, $modelId, $imageCount > 0);
+        $frozenContext = $candidate['context']['context'] ?? [];
         $baselineAction = $candidate['baseline_proposal']['next_action'] ?? null;
         if (!in_array($baselineAction, self::ACTIONS, true)) $baselineAction = null;
         $next['last_key'] = $key;
@@ -125,7 +126,9 @@ PROMPT;
             'payload_sha256'=>$payload === null ? null : hash('sha256', $payload),
             'projection'=>'dialogue_verified_company_facts_current_post',
             'images_omitted'=>$imageCount === null ? null : $imageCount > 0,
-            'omitted_image_count'=>$imageCount, 'started_at'=>$now,
+            'omitted_image_count'=>$imageCount,
+            'selection_context_omitted'=>!empty($frozenContext['selection_snapshots']) || !empty($frozenContext['working_selection']),
+            'started_at'=>$now,
         ]);
         $ledger->writeProgress($next);
 
