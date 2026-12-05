@@ -233,7 +233,14 @@
     const previous=ready?.kind===kind&&ready.revision===result.revision&&ready.prepared_at===result.prepared_at?ready:null;
     window.clearTimeout?.(expiryTimer);expiryTimer=null;
     ready={...previous,...result,snapshot:saved,kind,expires,prepared_at:result.prepared_at||new Date().toISOString()};
-    if(editablePreview()&&view?.result?.prepared===true&&kind==='prepared'&&hasReadyProposal(ready,saved)){view.snapshot=saved;view.result=ready;renderResult(ready)}
+    if(kind==='prepared'&&view&&!view.stale&&hasReadyProposal(ready,saved)&&currentSnapshot(view.snapshot)
+      &&(view.waitingPreparation||editablePreview()&&view.result?.prepared===true)){
+      const joined=view.waitingPreparation===true;
+      view.snapshot=saved;view.result=ready;
+      if(joined){delete view.waitingPreparation;delete view.retryAction}
+      renderResult(ready);
+      if(joined)setBusy(!!flight);
+    }
     const captured=ready;
     expiryTimer=window.setTimeout?.(()=>{if(ready!==captured)return;clearReady();if(view?.result?.prepared===true){view.result=null;clearBody();status.textContent='Срок хранения готового ответа истёк. Проверьте наличие нового ответа.'}renderButton()},Math.min(expires-Date.now(),2147483647));
     renderButton();
@@ -326,7 +333,7 @@
   }
   function stale(){
     if(!view||view.stale)return;
-    abortFlight();view.stale=true;view.result=null;delete view.retryAction;clearBody();
+    abortFlight();view.stale=true;view.result=null;delete view.retryAction;delete view.waitingPreparation;clearBody();
     clearReady();
     retry.textContent='Подготовить новый ответ';
     status.textContent='Переписка изменилась. Сформируйте ответ заново.';setBusy(false);
@@ -463,16 +470,19 @@
   async function loadProposal(action,generateIfNeeded=false){
     if(!canAnalyze()||flight)return false;
     const recovery=action==='prepared'&&view?.retryAction==='prepared';
+    const checkingPreparation=recovery&&view.waitingPreparation===true;
     abortStatusRead();if(!editablePreview())dismissNotice();
     const saved=snapshot(),savedSelection=selection(),reading=readerPosition();abortFlight();
-    view={snapshot:saved,selection:savedSelection,result:null,stale:false,...(recovery?{retryAction:'prepared'}:{})};
+    view={snapshot:saved,selection:savedSelection,result:null,stale:false,...(recovery?{retryAction:'prepared'}:{}),...(checkingPreparation?{waitingPreparation:true}:{})};
     panel.hidden=false;button.setAttribute('aria-expanded','true');clearBody();retry.textContent=recovery?'Повторить проверку':'Повторить подготовку';status.textContent=recovery?'Проверяем AI-подсказку…':'Читаем переписку и фото, готовим ответ…';
     if(projectUnsupported()){status.textContent=unsupportedProjectText;setBusy(false);positionPanel(true);panel.focus({preventScroll:true});restoreReader(reading);return false}
     const current={ticket:sequence,action,controller:typeof AbortController==='function'?new AbortController():null};flight=current;setBusy(true);positionPanel(true);panel.focus({preventScroll:true});restoreReader(reading);
     const isCurrent=()=>flight===current&&current.ticket===sequence&&!!view&&currentSnapshot(saved);
     try{
-      const request=kind=>W.request('ai-draft.php',editablePreview()&&kind==='prepared'?'prepared_preview':kind,{conversation_id:saved.context.conversationId,latest_message_id:saved.latest},{signal:current.controller?.signal,isCurrent});
-      let result=await request(action);
+      const request=(kind,options={})=>W.request('ai-draft.php',editablePreview()&&kind==='prepared'?'prepared_preview':kind,{conversation_id:saved.context.conversationId,latest_message_id:saved.latest,...options},{signal:current.controller?.signal,isCurrent});
+      const preparationState=(result,state)=>result?.ok===true&&result.preparation_state===state
+        &&typeof result.revision==='string'&&!!result.revision&&result.latest_message_id===saved.latest;
+      let result=await request(action,checkingPreparation?{check_preparation:true}:{});
       if(!isCurrent()){sync();return false}
       if(unsupportedResult(result)){markProjectUnsupported(saved);return false}
       const staleError=['context_changed','context_stale','stale_context','stale_revision','revision_changed'].includes(result?.error);
@@ -481,16 +491,28 @@
       const cacheUnavailable=Number(result?.http_status)>=500||result?.error==='prepared_unavailable';
       if(generateIfNeeded&&action==='prepared'&&!staleError&&(cacheMiss||needsReply||cacheUnavailable)){
         clearReady();action='generate';current.action=action;setBusy(true);
-        result=await request(action);
+        result=await request(action,{prefer_prepared:editablePreview()?'preview':'explicit'});
         if(!isCurrent()){sync();return false}
+        if(preparationState(result,'ready')){
+          action='prepared';current.action=action;setBusy(true);
+          result=await request(action);
+          if(!isCurrent()){sync();return false}
+        }
+      }
+      if(preparationState(result,'pending')){
+        view.waitingPreparation=true;view.retryAction='prepared';
+        retry.textContent='Проверить готовность';
+        status.textContent='Ответ уже в очереди. Здесь появится готовый черновик.';
+        return false;
       }
       if(action==='prepared'&&result?.ok===true&&result.prepared===false){
+        delete view.waitingPreparation;
         clearReady();status.textContent=recovery?'Готовая подсказка больше недоступна. Можно подготовить новый ответ.':'Готового ответа пока нет. Можно сформировать ответ заново.';
         if(recovery){view.retryAction='generate';retry.textContent='Подготовить новый ответ'}return false;
       }
       if(!validResult(result,saved)||action==='prepared'&&result.prepared!==true){if(result?.ok&&result.latest_message_id!==saved.latest)stale();else failure(result,action);return false}
       // Both sources carry server-owned provenance through fresh validation.
-      delete view.retryAction;view.result=result;renderResult(view.result);rememberReady(view.result,saved,action==='prepared'?'prepared':'generated');return true;
+      delete view.retryAction;delete view.waitingPreparation;view.result=result;renderResult(view.result);rememberReady(view.result,saved,action==='prepared'?'prepared':'generated');return true;
     }catch(error){if(isCurrent())failure(null,action);else sync();return false}
     finally{if(flight===current){flight=null;setBusy(false);positionPanel(true);if(watch)scheduleStatus(watch)}}
   }

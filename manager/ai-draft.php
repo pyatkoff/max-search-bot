@@ -29,6 +29,37 @@ function aiDraftRespond(array $result): never
     ManagerHttp::respond($result,$status);
 }
 
+function aiDraftPreparationEvents(): ManagerPreparationMcpService
+{
+    require_once dirname(__DIR__).'/services/ManagerPreparationMcpService.php';
+    // Match the existing dispatcher across both authorized Replies profiles.
+    return new ManagerPreparationMcpService(connectionActive:
+        static fn(string $connection,int $admin):bool=>(new ManagerPreparationOAuth())
+            ->eventConnectionAuthorizedAcrossProfiles('replies',$connection,$admin));
+}
+
+function aiDraftHasActivePreparation(int $cid,int $actor,array $before): bool
+{
+    if (!ManagerPreparedReplyService::hasPendingForViewer($cid,$actor,$before)) return false;
+    try {
+        return aiDraftPreparationEvents()->hasActiveSubscriptions();
+    } catch (Throwable $ignored) {
+        return false;
+    }
+}
+
+function aiDraftRespondPreparation(string $state,int $cid,int $actor,string $csrf,array $before,array $projection): never
+{
+    ManagerHttp::revalidateSession($actor,$csrf);
+    $after=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
+    if(empty($after['ok']))aiDraftRespond($after);
+    if(!hash_equals($before['revision'],$after['revision'])
+        ||($after['viewer_access_revision']??null)!==($before['viewer_access_revision']??null)
+        ||$after['owner_id']!==$before['owner_id'])aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+    aiDraftRespond(['ok'=>true,'prepared'=>false,'preparation_state'=>$state,
+        'revision'=>$after['revision'],'latest_message_id'=>$after['latest_message_id']]+$projection);
+}
+
 try {
     // The normal auth chain has a legacy project UPSERT. This readiness check
     // must precede it, so drafting cannot repair or modify project metadata.
@@ -66,13 +97,7 @@ try {
         // Opening an authorized chat requests work through the existing ChatGPT
         // connection. This path never selects the manual model/API transport.
         session_write_close();
-        require_once dirname(__DIR__).'/services/ManagerPreparationMcpService.php';
-        // This background event owner accepts the canonical legacy or isolated
-        // Replies grant, exactly like the existing minute cron. HTTP MCP callers
-        // retain their endpoint-specific authorization.
-        $events = new ManagerPreparationMcpService(connectionActive:
-            static fn(string $connection,int $admin):bool=>(new ManagerPreparationOAuth())
-                ->eventConnectionAuthorizedAcrossProfiles('replies',$connection,$admin));
+        $events = aiDraftPreparationEvents();
         if (!$events->hasActiveSubscriptions()) aiDraftRespond(['ok'=>false,'error'=>'preparation_unavailable']);
         $requested = ManagerPreparedReplyService::requestOnOpen($cid,$actor,$before);
         if (!empty($requested['ok']) && ($requested['preparation_state'] ?? '') === 'pending') {
@@ -136,6 +161,10 @@ try {
             if($passivePreview)unset($prepared['job_id']);
             aiDraftRespond($proposal+$prepared+$projection+$policyProjection);
         }
+        if (($data['check_preparation']??false)===true&&!empty($prepared['ok'])&&empty($prepared['prepared'])
+            &&aiDraftHasActivePreparation($cid,$actor,$before)) {
+            aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
+        }
         aiDraftRespond($prepared+$projection+$policyProjection);
     }
     if ($action === 'validate') {
@@ -161,6 +190,19 @@ try {
     // Do not hold the manager's session or a database snapshot while waiting
     // for the model: Inbox, logout and reassignment must remain independent.
     session_write_close();
+    if (aiDraftHasActivePreparation($cid,$actor,$before)) {
+        aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
+    }
+    // A worker can complete after the preview miss and before this request.
+    // Only the click's fallback prefers that result; Another variant is explicit.
+    $preferredRead=$data['prefer_prepared']??null;
+    if (in_array($preferredRead,['preview','explicit'],true)) {
+        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$preferredRead==='preview');
+        $existing=$prepared['proposal']??[];
+        if (!empty($prepared['prepared'])&&(!empty($existing['should_draft'])||($existing['next_action']??null)==='no_contact')) {
+            aiDraftRespondPreparation('ready',$cid,$actor,(string)$data['csrf'],$before,$projection);
+        }
+    }
     $inputEvidence = null;
     $generationInstructionRevision=hash('sha256',ManagerAiDraftService::instructions());
     $proposal = ManagerAiDraftService::generate($before['context'], null, $before['company_knowledge'] ?? null,

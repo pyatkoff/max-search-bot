@@ -184,6 +184,60 @@ test('typing out of a generated composer preview cannot extend the candidate ori
   h.P.decorate();assert.equal(h.$('promiseTaskDialog').open,false);h.preserved(before);
 });
 
+test('AI waits for a connected job and the manager can recheck without a second model call',async()=>{
+  const h=await harness({envelope:{should_draft:true,draft:'Готовый черновик.',next_action:'answer_question'}});
+  await h.draft('');
+  let done=false,temporaryFailure=true;
+  const waiting={ok:true,prepared:false,preparation_state:'pending',revision:h.result.revision,latest_message_id:13};
+  h.intercept((url,request)=>{
+    if(url!=='ai-draft.php')return null;
+    if(request.action==='generate')return response(waiting);
+    if(request.action==='prepared_preview'&&!done){
+      if(request.check_preparation&&temporaryFailure){temporaryFailure=false;return response({ok:false,error:'context_unavailable'})}
+      return response(request.check_preparation?waiting:{ok:true,prepared:false});
+    }
+    return null;
+  });
+  await h.$('aiDraftOpen').click();await tick();
+  assert.match(h.$('aiDraftStatus').textContent,/Ответ уже в очереди/);
+  assert.equal(h.aiCalls().filter(call=>call.action==='generate').length,1);
+  assert.equal(h.aiCalls().find(call=>call.action==='generate').prefer_prepared,'preview');
+  await h.$('aiDraftRetry').click();await tick();
+  assert.match(h.$('aiDraftStatus').textContent,/Не удалось проверить AI-подсказку/);
+  assert.equal(h.aiCalls().at(-1).check_preparation,true);
+  await h.$('aiDraftRetry').click();await tick();
+  assert.match(h.$('aiDraftStatus').textContent,/Ответ уже в очереди/);
+  assert.equal(h.aiCalls().at(-1).check_preparation,true);
+  assert.equal(h.aiCalls().filter(call=>call.action==='generate').length,1);
+  done=true;
+  h.window.WorkspaceV2PersonalWorkspace.preparationPermission=()=>({allowed:true,token:'synthetic-ready-after-pending',until:null});
+  h.ai.sync();await tick();await tick();
+  assert.equal(h.C.aiDraftPreview()?.text,h.result.draft);
+  assert.doesNotMatch(h.$('aiDraftStatus').textContent,/Ответ уже в очереди/);
+  assert.equal(h.aiCalls().filter(call=>call.action==='generate').length,1);
+});
+
+test('AI reads the ready reply if the worker completes between the preview and fallback',async()=>{
+  const h=await harness({envelope:{should_draft:true,draft:'Черновик подготовил фоновый исполнитель.',next_action:'answer_question'}});
+  await h.draft('Ручной текст менеджера');
+  let beforeGenerate=true;
+  h.intercept((url,request)=>{
+    if(url!=='ai-draft.php')return null;
+    if(request.action==='generate'){
+      beforeGenerate=false;
+      return response({ok:true,prepared:false,preparation_state:'ready',revision:h.result.revision,latest_message_id:13});
+    }
+    if(request.action==='prepared_preview'&&beforeGenerate)return response({ok:true,prepared:false});
+    return null;
+  });
+  await h.$('aiDraftOpen').click();await tick();await tick();
+  assert.deepEqual(h.aiCalls().map(call=>call.action),['prepared_preview','generate','prepared_preview']);
+  assert.match(h.$('aiDraftPanel').textContent,/Черновик подготовил фоновый исполнитель/);
+  assert.equal(h.$('replyText').value,'Ручной текст менеджера');
+  assert.equal(h.C.aiDraftPreview(),null);
+  assert.equal(h.writes().length,0);
+});
+
 test('UNKNOWN from a candidate keeps the original receipt flow after the AI view expires',async()=>{
   const h=await harness(),before=h.snapshot();await h.show();await checked(h);
   h.intercept((url,request)=>{if(request.action==='bind_promise'){h.success(request);throw Error('synthetic response lost')}return null});
