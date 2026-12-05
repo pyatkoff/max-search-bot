@@ -12,13 +12,18 @@ on:
         type: boolean
         required: false
         default: false
+      qwen_ssh_smoke:
+        description: 'Check the pinned Qwen SSH route with a synthetic request'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
   actions: read
 
 concurrency:
-  group: production-diagnostics
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'production-qwen-ssh-smoke' || 'production-diagnostics' }}
   cancel-in-progress: true
 
 jobs:
@@ -27,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      QWEN_SSH_SMOKE: ${{ github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'true' || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,8 +55,20 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
 
+      - name: Verify the manual Qwen test is scoped to the accepted APP
+        if: env.QWEN_SSH_SMOKE == 'true'
+        env:
+          APP_READY: ${{ steps.release.outputs.ready }}
+          APP_OPERATIONS: ${{ steps.release.outputs.perform_actions }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$APP_READY" = 'true'
+          test "$APP_OPERATIONS" = 'true'
+
       - name: Prepare evidence encryption
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -97,6 +115,12 @@ jobs:
             sleep 5
           done
           test "$deployed" = "$TARGET_SHA"
+
+          if [ "$QWEN_SSH_SMOKE" = 'true' ]; then
+            test "$PROFILE_MANAGER_LISTS" = 'false'
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/php tools/manager_qwen_shadow.php smoke-ssh"
+            exit
+          fi
 
           profile_arg=''
           if [ "$PROFILE_MANAGER_LISTS" = 'true' ]; then profile_arg=' --profile-manager-lists'; fi
@@ -157,7 +181,7 @@ jobs:
           rm -f "$RUNNER_TEMP/deploy_key"
 
       - name: Publish production snapshot
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         env:
           TARGET_SHA: ${{ steps.release.outputs.application_sha }}
         shell: bash
@@ -188,7 +212,7 @@ jobs:
           exit 1
 
       - name: Upload encrypted dialogue evidence
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: encrypted-dialogue-evidence-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -198,7 +222,7 @@ jobs:
           compression-level: 0
 
       - name: Upload Metrika delivery diagnostic
-        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        if: ${{ env.QWEN_SSH_SMOKE != 'true' && steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: metrika-delivery-diagnostic-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
