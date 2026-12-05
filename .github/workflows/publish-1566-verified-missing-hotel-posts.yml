@@ -8,6 +8,7 @@ on:
       - .github/workflows/publish-1566-verified-missing-hotel-posts.yml
       - tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json
       - tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
+      - tools/direct_demand/operations/max-existing-photo/apply-new-max-photos.json
 permissions:
   contents: read
 concurrency:
@@ -128,11 +129,21 @@ jobs:
           const check=(ok,message)=>{if(!ok)throw Error(message)}
           async function admit(){
             const pr=await api('GET',R.API_ROOT+'/pulls/1843')
+            const permitPath='tools/direct_demand/operations/max-existing-photo/apply-new-max-photos.json'
+            const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))
             check(pr.merged===true&&pr.base.ref==='audit/1566-main-hotel-registry-20261119'
-              &&pr.merge_commit_sha===process.env.GITHUB_SHA,'reviewed_publisher_input_not_admitted')
+              &&event.after===process.env.GITHUB_SHA,'reviewed_publisher_input_not_admitted')
             const commit=await api('GET',R.API_ROOT+'/commits/'+process.env.GITHUB_SHA)
-            check(commit.sha===pr.merge_commit_sha&&commit.parents.length===2&&commit.parents[1].sha===pr.head.sha,
-              'reviewed_publisher_head_changed')
+            const preparing=commit.sha===pr.merge_commit_sha
+            if (preparing) {
+              check(commit.parents.length===2&&commit.parents[1].sha===pr.head.sha
+                &&!fs.existsSync(permitPath),'reviewed_publisher_head_changed')
+            } else {
+              check(commit.parents.length===1&&commit.parents[0].sha===pr.merge_commit_sha
+                &&event.before===pr.merge_commit_sha&&commit.files.length===1
+                &&commit.files[0].filename===permitPath&&commit.files[0].status==='added',
+                'only_exact_publisher_activation_is_allowed')
+            }
             const inventory=await api('GET',R.API_ROOT+'/actions/runs?head_sha='+pr.head.sha+'&per_page=100')
             const runs=inventory.workflow_runs??[]
             const validation=runs.find(run=>run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
@@ -154,9 +165,55 @@ jobs:
               &&/^[a-f0-9]{40}$/.test(current.application_sha)
               &&latest.blob===location.blob&&latest.record_digest===location.record_digest,'installed_release_changed')
             fs.appendFileSync(process.env.GITHUB_OUTPUT,'app='+current.application_sha+'\n')
+            if (!preparing) {
+              const permit=JSON.parse(fs.readFileSync(permitPath,'utf8'))
+              check(Object.keys(permit).sort().join(',')==='application_sha,artifact_id,artifact_sha256,input_sha256,run_id'
+                &&permit.application_sha===current.application_sha&&Number.isSafeInteger(permit.run_id)&&permit.run_id>0
+                &&Number.isSafeInteger(permit.artifact_id)&&permit.artifact_id>0
+                &&/^[a-f0-9]{64}$/.test(permit.artifact_sha256)&&/^[a-f0-9]{64}$/.test(permit.input_sha256),
+                'invalid_publisher_activation')
+              const owner=release.closure?.binding
+              check(owner&&Number.isSafeInteger(owner.comment_id),'current_release_slot_unconfirmed')
+              const slot=await api('GET',R.API_ROOT+'/issues/comments/'+owner.comment_id)
+              check(slot.user.id===owner.owner_id&&slot.body===release.closure.expected_terminal,'release_slot_is_not_free')
+              const run=await api('GET',R.API_ROOT+'/actions/runs/'+permit.run_id)
+              check(run.id===permit.run_id&&run.repository.id===1342493152&&run.actor.id===226193297
+                &&run.head_sha===pr.merge_commit_sha&&run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
+                &&run.event==='push'&&run.run_attempt===1&&run.conclusion==='success','original_prepare_run_unconfirmed')
+              const jobs=await api('GET',R.API_ROOT+'/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100')
+              check(jobs.jobs?.some(job=>job.name==='prepare_new_max_photos'&&job.conclusion==='success'
+                &&job.steps.some(s=>s.name==='Run existing MAX publication preparation without writes'&&s.conclusion==='success')),
+                'original_prepare_job_unconfirmed')
+              const artifact=await api('GET',R.API_ROOT+'/actions/artifacts/'+permit.artifact_id)
+              check(artifact.id===permit.artifact_id&&artifact.workflow_run.id===run.id
+                &&artifact.name==='issue-1566-max-first-ten-preparation'&&!artifact.expired
+                &&artifact.digest==='sha256:'+permit.artifact_sha256,'original_prepare_artifact_unconfirmed')
+              fs.writeFileSync('pub/prepare/approved-activation.json',JSON.stringify(permit))
+              fs.appendFileSync(process.env.GITHUB_OUTPUT,'write_requested=true\n')
+            }
           }
           admit().catch(error=>{console.error(error.message);process.exitCode=1})
           NODE
+      - name: Verify the original preparation artifact and the 30-minute admission
+        if: steps.admission.outputs.write_requested == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          activation=pub/prepare/approved-activation.json
+          id="$(jq -er .artifact_id "$activation")"
+          digest="$(jq -er .artifact_sha256 "$activation")"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > pub/prepare/approved.zip
+          printf '%s  pub/prepare/approved.zip\n' "$digest" | sha256sum --check
+          unzip -p pub/prepare/approved.zip input.json | cmp pub/prepare/input.json
+          unzip -p pub/prepare/approved.zip native.json > pub/prepare/approved-native.json
+          sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
+          test "$sha" = "$(jq -er .input_sha256 "$activation")"
+          jq -e --arg sha "$sha" --arg app "$(jq -er .application_sha "$activation")" --arg run "$(jq -er .run_id "$activation")" \
+            '.ok and .production_writes == 0 and .input_sha256 == $sha and .application_sha == $app and .run_id == $run
+             and any(.rows[]; .state == "ready_for_admission")' pub/prepare/approved-native.json
+          rm pub/prepare/approved.zip
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -190,6 +247,7 @@ jobs:
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
       - name: Run existing MAX publication preparation without writes
+        if: steps.admission.outputs.write_requested != 'true'
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -210,11 +268,34 @@ jobs:
           jq -e --arg sha "$sha" --arg app "$APPLICATION_SHA" --arg run "$GITHUB_RUN_ID" \
             '.ok and .production_writes == 0 and .input_sha256 == $sha and .application_sha == $app and .run_id == $run' pub/prepare/native.json
           jq -c '{observed_at, production_writes, rows: [.rows[] | {hotel_id, state, reason}]}' pub/prepare/native.json
-      - name: Keep the original read-only preparation receipt
+      - name: Apply the exact reviewed MAX photo receipt once under CONTENT and PRICE
+        if: steps.admission.outputs.write_requested == 'true'
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          APPLICATION_SHA: ${{ steps.admission.outputs.app }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$APPLICATION_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          packet="$(base64 -w0 pub/prepare/input.json)"
+          native="$(base64 -w0 pub/prepare/approved-native.json)"
+          sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
+          native_sha="$(sha256sum pub/prepare/approved-native.json | cut -d' ' -f1)"
+          [[ "$packet" =~ ^[a-zA-Z0-9+/=]+$ && "$native" =~ ^[a-zA-Z0-9+/=]+$
+             && "$sha" =~ ^[a-f0-9]{64}$ && "$native_sha" =~ ^[a-f0-9]{64}$ ]]
+          ssh -i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" "$USER_VALUE@$HOST_VALUE" \
+            "cd /var/www/anytoour/data/www/app.anytoour.ru && MAX_PREPARE_PACKET='$packet' MAX_PREPARE_SHA='$sha' MAX_APPLY_RECEIPT='$native' MAX_NATIVE_SHA='$native_sha' MAX_APPLICATION_SHA='$APPLICATION_SHA' NATIVE_RUN_ID='$GITHUB_RUN_ID' php" \
+            < 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php' > pub/prepare/applied.json
+          jq -ce --arg run "$GITHUB_RUN_ID" --arg app "$APPLICATION_SHA" \
+            'select(.ok and .mode == "apply_prepared" and .run_id == $run and .application_sha == $app) | .rows' pub/prepare/applied.json
+      - name: Keep the original preparation or publication receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-max-first-ten-preparation
+          name: ${{ steps.admission.outputs.write_requested == 'true' && 'issue-1566-max-photo-apply' || 'issue-1566-max-first-ten-preparation' }}
           path: pub/prepare/
           retention-days: 7
           if-no-files-found: warn
