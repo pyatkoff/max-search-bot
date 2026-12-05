@@ -275,6 +275,7 @@ jobs:
                   if not -60<=age<=300 or (expires-created).total_seconds()!=3600: fail()
                   row['source_commit']=os.environ['GITHUB_SHA']
                   (private/'prepared.json').write_text(json.dumps(row,separators=(',',':'))+'\n')
+                  print('PUBLIC_REPLAY_PREPARED '+json.dumps(row,separators=(',',':')))
               elif phase=='evaluate':
                   execution_path=private/'execution.json'
                   execution=json.loads(execution_path.read_text()) if execution_path.is_file() else {'remote_ok':False,'deployed_ok':False,'main_ok':False}
@@ -391,6 +392,7 @@ jobs:
                       manifest['input_output_usage_cases']=usage_with_input_and_output
                       manifest['observed_token_totals']=dict(token_totals)
                   (private/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
+                  print('MANAGER2_REPLAY_METRICS '+json.dumps(manifest,separators=(',',':')))
                   with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('ready=true\n')
               elif phase=='cleanup':
                   if not parse_valid or rows!=[{'type':'cleanup','ok':True}]: fail()
