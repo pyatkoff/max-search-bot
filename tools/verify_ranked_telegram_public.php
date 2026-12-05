@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace AnyTour\RankedPublicReadback;
 
 use Throwable;
-use function AnyTour\ExistingPostBatch\{requirePost, parseTransferPublic, selectRankedContinuationRows, transferPlanFromBytes, transferReason};
+use function AnyTour\ExistingPostBatch\{requirePost, parseTransferPublic, parseTransferPublicWidget, selectRankedContinuationRows, transferPlanFromBytes, transferReason};
 use const AnyTour\ExistingPostBatch\{RANKED_CONTINUATION_OPERATION, RANKED_RESUME_OPERATION, RANKED_UNREACHED_OPERATION};
 
 require_once __DIR__.'/anytour_existing_post_batch.php';
@@ -118,7 +118,8 @@ function inspectPublicRow(array $plan, array $native, string $digest, callable $
         'publication_id'=>$native['publication_id'], 'version_id'=>$native['version_id'],
         'native_photo_identity_verified'=>true, 'applied'=>false];
     try {
-        $observed = parseTransferPublic($read($native['message_id']), 'anytour', $native['message_id'], $digest);
+        $body = $read($native['message_id']);
+        $observed = parseTransferPublic($body, 'anytour', $native['message_id'], $digest);
         $buttons = $observed['buttons'];
         $entry['caption'] = $observed['caption_sha256'] === $plan['next_caption_sha256'];
         $entry['public_new_photo_marker'] = $observed['single_photo']
@@ -129,10 +130,14 @@ function inspectPublicRow(array $plan, array $native, string $digest, callable $
         $entry['html_sha256'] = $observed['html_sha256'];
         $entry['applied'] = $entry['caption'] && $entry['public_new_photo_marker'] && $entry['original_date'] && $entry['hotel_button'];
 
-        if ($entry['original_date'] && $observed['single_photo'] && $buttons === []
-            && $observed['caption_sha256'] === $plan['target_caption_sha256']
-            && $observed['photo_marker_sha256'] === $plan['target_photo_marker_sha256']) {
-            $entry['previous_public_snapshot'] = true;
+        if (!$entry['applied'] && $entry['original_date'] && $observed['caption_sha256'] === $plan['target_caption_sha256']) {
+            $previousMediaMatches = $observed['single_photo'] && $buttons === []
+                && $observed['photo_marker_sha256'] === $plan['target_photo_marker_sha256'];
+            if (!$observed['single_photo'] && str_contains($body, 'tgme_widget_message_video_player')) {
+                $video = parseTransferPublicWidget($body, 'anytour', $native['message_id'], inspectVideo: true);
+                $previousMediaMatches = $video['video_preimage_sha256'] === $plan['target_photo_marker_sha256'];
+            }
+            if ($previousMediaMatches) $entry['previous_public_snapshot'] = true;
         }
     } catch (Throwable $e) {
         $entry['reason'] = transferReason($e);
