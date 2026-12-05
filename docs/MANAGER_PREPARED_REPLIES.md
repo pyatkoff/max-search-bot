@@ -502,6 +502,42 @@ It neither renews subscriptions nor sends callbacks. The same safe aggregates
 are published as `manager_preparation` in production/autopilot diagnostics; their
 capture time must be considered separately from the tick's own timestamps.
 
+### Qwen4 comparison
+
+The existing cron can run a second, bounded process after the ordinary PHP tick.
+It runs only when the APP account can read `data/private/manager-qwen-shadow/config.json`.
+Installation never creates this file. The primary tick retains its normal queue,
+webhook, manager visibility, and `provider_calls:0` contract. The comparison
+reads saved suggestions and their captured inputs from the two existing lanes.
+The manager's button makes no Qwen4 request.
+
+Provision the private config and ledger for the APP cron account with modes
+`0600` and `0700` respectively. Use this JSON shape and set the approved
+manager IDs (at most 20) for the evaluation cohort before setting `enabled` to true.
+
+```json
+{
+  "enabled": false,
+  "model_id": "qwen4-anytour",
+  "ledger_dir": "/absolute/private/qwen-shadow",
+  "manager_ids": []
+}
+```
+
+The client uses only APP loopback at port 8088. If llama-server runs on another
+host, an authorized, authenticated private forward must bind to APP loopback
+and reach the model's loopback listener. Verify the pinned model ID and a
+synthetic completion from the APP cron account before supplying real inputs.
+The public web root, app API, and ChatGPT webhook are not model transports.
+
+Review each lane separately. Compare the chosen action, grounded facts,
+unnecessary questions, and how much the manager would edit. Track coverage,
+including omitted images or selection snapshots, and latency. The worker keeps
+proposal bodies for seven UTC days during active operation. Never treat a comparison with missing
+evidence as a full-input evaluation. Use verified manager corrections as
+training labels and reserve distinct conversations for a holdout before
+changing model weights.
+
 ## Verification and rollout
 
 Required tests cover canonical collector semantics, private cache/idempotency,
