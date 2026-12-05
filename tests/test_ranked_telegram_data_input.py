@@ -141,6 +141,39 @@ class PacketInspection(unittest.TestCase):
         with self.assertRaises(ValueError):
             M.compare(self.plan_row, dict(self.row, source_public=dict(self.row["source_public"], single_photo=False)), self.channel)
 
+    def test_video_target_requires_exact_installed_review_even_without_prior_buttons(self):
+        target = self.row["target_public"]
+        marker = "9" * 64
+        target.update(single_photo=False, photo_marker_sha256=None, video_preimage_sha256=marker,
+                      video_duration=28, target_keyboard_archive_verified=True)
+        self.plan_row["target_photo_marker_sha256"] = marker
+        self.row["observed_editor_bot_id"] = "123456"
+        evidence = self.root / "config/anytour_ranked_keyboard_evidence"
+        evidence.mkdir()
+        receipts = {}
+        for role in ("method", "attribution"):
+            raw = wire({"role": role})  # PHP authenticates the original receipt content.
+            receipts[role + "_receipt_sha256"] = digest(raw)
+            (evidence / (digest(raw) + ".json")).write_bytes(raw)
+        fields = ("hotel_id", "source_message_id", "target_message_id", "source_version_id", "source_content_hash",
+                  "target_caption_sha256", "target_photo_marker_sha256", "target_published_unixtime", "button_text", "bot_url")
+        review = {k: self.plan_row[k] for k in fields}
+        review.update(receipts, next_caption_sha256=digest(self.plan_row["next_caption"].encode()),
+                      inline_keyboard=[], editor_bot_id="123456", target_media_kind="video",
+                      target_video_duration=28, target_video_unique_id_sha256="b" * 64)
+        self.row["prior_keyboard_review"] = review
+        policy = self.root / "config/anytour_ranked_prior_keyboards.json"
+        with patch.object(M, "ROOT", self.root):
+            policy.write_bytes(wire({"schema": 1, "rows": [], "reviews": [review]}))
+            M.compare(self.plan_row, self.row, self.channel)
+            for change in ({"video_duration": 27}, {"video_preimage_sha256": "a" * 64},
+                           {"target_keyboard_archive_verified": False}, {"single_photo": True}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    M.compare(self.plan_row, dict(self.row, target_public=dict(target, **change)), self.channel)
+            policy.write_bytes(wire({"schema": 1, "rows": [], "reviews": []}))
+            with self.assertRaisesRegex(ValueError, "original method and attribution review unconfirmed"):
+                M.compare(self.plan_row, self.row, self.channel)
+
     def test_exact_prior_keyboard_requires_corroboration_identity_and_digest(self):
         prior = {"text": "Old call to action", "url": "https://t.me/Fixture"}
         pin = {"hotel_id": 1, "source_message_id": "1", "target_message_id": "2", "inline_keyboard": [[prior]]}

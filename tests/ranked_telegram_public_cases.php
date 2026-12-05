@@ -197,6 +197,29 @@ function runCases(): void
     verify('a different caption and old photo do not trigger retries',
         $unexpected['public_verified'] === 0 && $waits === [] && !isset($unexpected['results'][0]['earlier_public_html_sha256']));
 
+    $videoPlan = $delayedPlan;
+    $mediaPath = '/file/captured_clip.mp4';
+    $videoPlan['target_photo_marker_sha256'] = hash('sha256', json_encode(
+        ['telegram-video-preimage-v1', $delayedNative['url'], $mediaPath, 62, []], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    $previousVideo = preg_replace('~<a class="tgme_widget_message_photo_wrap[^>]*></a>~',
+        '<div class="tgme_widget_message_video_player"><video src="https://cdn4.telesco.pe'.$mediaPath.'"></video>'
+        .'<span class="message_video_duration">1:02</span></div>', $previousPage);
+    $previousVideo = preg_replace('~(<time datetime="[^"]+"></time>)~',
+        '<a class="tgme_widget_message_date" href="'.$delayedNative['url'].'">$1</a>', $previousVideo);
+    $waits = []; $reads = 0;
+    $videoPropagation = inspectPublic([[$videoPlan, $delayedNative]], $digest,
+        static function (string $message) use ($previousVideo, $pages, &$reads): string {
+            return ++$reads === 1 ? $previousVideo : $pages[$message];
+        }, $recordWait);
+    verify('an exact old video can propagate to a verified photo after bounded waiting',
+        $videoPropagation['public_verified'] === 1 && $reads === 2 && $waits === [30]
+        && $videoPropagation['results'][0]['earlier_public_html_sha256'] === [hash('sha256', $previousVideo)]);
+    $waits = [];
+    $differentVideo = inspectPublic([[$videoPlan, $delayedNative]], $digest,
+        fn(): string => str_replace($mediaPath, '/file/different_clip.mp4', $previousVideo), $recordWait);
+    verify('a different public video stays unverified and is never retried',
+        $differentVideo['public_verified'] === 0 && $waits === []);
+
     $waits = []; $reads = 0;
     $unavailableAfterOld = inspectPublic([[$delayedPlan, $delayedNative]], $digest,
         static function () use ($previousPage, &$reads): string {

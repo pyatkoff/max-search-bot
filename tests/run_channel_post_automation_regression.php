@@ -1875,6 +1875,67 @@ foreach (['missing review','wrong editor','different output','wrong native metho
     } catch (RuntimeException $error) { $reason = $error->getMessage(); }
     channelPostCheck('ranked transfer holds prior keyboard on '.$case, $reason, 'transfer_target_keyboard_review_unconfirmed');
 }
+
+// Exercise video-to-photo admission without enabling any production MID.
+$videoReview = array_replace($priorReview, ['inline_keyboard'=>[], 'target_media_kind'=>'video',
+    'target_video_duration'=>28,'target_video_unique_id_sha256'=>hash('sha256','original-video')]);
+$videoAttribution = array_replace($reviewAttribution, array_intersect_key($videoReview,
+    array_flip(['inline_keyboard','target_media_kind','target_video_duration','target_video_unique_id_sha256'])));
+$videoMethod = $reviewMethod;
+unset($videoMethod['update']['channel_post']['photo'], $videoMethod['update']['channel_post']['reply_markup']);
+$videoMethod['update']['channel_post']['video'] = ['duration'=>28,'file_id'=>'video-file','file_unique_id'=>'original-video'];
+AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($videoReview,$videoMethod,$videoAttribution);
+channelPostCheck('reviewed original video with no buttons has an independent attributed method receipt',true);
+foreach (['unsupported media','changed clip','changed duration','album','paid','protected','forwarded','changed attribution'] as $case) {
+    $method=$videoMethod; $attribution=$videoAttribution;
+    $msg=&$method['update']['channel_post'];
+    switch ($case) {
+        case 'unsupported media': $msg['video_note']=$msg['video']; unset($msg['video']); break;
+        case 'changed clip': $msg['video']['file_unique_id']='another-video'; break;
+        case 'changed duration': $msg['video']['duration']=27; break;
+        case 'album': $msg['media_group_id']='group'; break;
+        case 'paid': $msg['is_paid_post']=true; break;
+        case 'protected': $msg['has_protected_content']=true; break;
+        case 'forwarded': $msg['forward_origin']=['type'=>'channel']; break;
+        case 'changed attribution': unset($attribution['target_video_unique_id_sha256']); break;
+    }
+    unset($msg);
+    $reason=null;
+    try { AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($videoReview,$method,$attribution); }
+    catch (RuntimeException $error) { $reason=$error->getMessage(); }
+    channelPostCheck('video replacement refuses '.$case,$reason,'transfer_target_keyboard_review_unconfirmed');
+}
+$videoWidget = '<div class="tgme_widget_message" data-post="anytour/1725">'
+    .'<a class="tgme_widget_message_video_player" href="https://t.me/anytour/1725">'
+    .'<video src="https://cdn4.telesco.pe/file/original-video.mp4?token=short"></video>'
+    .'<span class="message_video_duration">0:28</span></a>'
+    .'<div class="tgme_widget_message_text">Old <a href="https://example.test/offer">offer</a></div>'
+    .'<a class="tgme_widget_message_date" href="https://t.me/anytour/1725"><time datetime="2026-10-01T11:00:00Z">11:00</time></a></div>';
+$videoViews = AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $videoWidget,
+    str_replace('token=short','token=renewed',$videoWidget), [], false, true);
+channelPostCheck('same video across both public views tolerates a renewed CDN query',
+    [$videoViews['single_photo'],$videoViews['video_duration'],strlen($videoViews['video_preimage_sha256'])], [false,28,64]);
+foreach ([
+    'different MP4'=>str_replace('original-video.mp4','different-video.mp4',$videoWidget),
+    'changed price URL'=>str_replace('example.test/offer','example.test/other',$videoWidget),
+    'album layout'=>str_replace('data-post=', 'data-group="album" data-post=', $videoWidget),
+    'wrong date link'=>str_replace('message_date" href="https://t.me/anytour/1725', 'message_date" href="https://t.me/anytour/1724', $videoWidget),
+    'round clip'=>str_replace('tgme_widget_message_video_player','tgme_widget_message_roundvideo',$videoWidget),
+] as $case=>$body) {
+    $reason=null;
+    try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725',$videoWidget,$body,[],false,true); }
+    catch (RuntimeException $error) { $reason=$error->getMessage(); }
+    channelPostCheck('video target rejects '.$case,$reason,'transfer_target_public_changed');
+}
+$reason=null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($priorScope + ['source_caption_sha256'=>hash('sha256','source'),
+        'source_photo_marker_sha256'=>hash('sha256','photo')],
+    ['url'=>'https://t.me/any_toour/713','single_photo'=>true,'caption_sha256'=>hash('sha256','source'),
+        'photo_marker_sha256'=>hash('sha256','photo')],
+    $videoViews); }
+catch (RuntimeException $error) { $reason=$error->getMessage(); }
+channelPostCheck('passing a parsed video without an installed review cannot admit a media write',$reason,'transfer_target_public_changed');
+
 foreach (AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['rows'] as $pin) {
     if (isset(AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['reviews'][$pin['target_message_id']])) continue;
     $pin['claimed_review'] = ['per_message_editability_confirmed'=>true, 'attribution_confirmed'=>true];

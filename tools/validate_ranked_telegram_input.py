@@ -93,10 +93,19 @@ def prior_keyboard_review_matches(plan, row, channel):
                                       "source_content_hash", "target_caption_sha256", "target_photo_marker_sha256",
                                       "target_published_unixtime")}
     pins = [pin for pin in config["rows"] if pin["target_message_id"] == plan["target_message_id"]]
-    if len(pins) != 1:
+    video = review.get("target_media_kind") == "video"
+    if len(pins) != 1 and (not video or pins):
         return False
+    if video:
+        target = row["target_public"]
+        video_id = review.get("target_video_unique_id_sha256")
+        if (type(review.get("target_video_duration")) is not int
+                or review["target_video_duration"] <= 0
+                or target.get("video_duration") != review["target_video_duration"]
+                or not isinstance(video_id, str) or not re.fullmatch(r"[a-f0-9]{64}", video_id)):
+            return False
     expected.update(next_caption_sha256=sha(plan["next_caption"].encode()), button_text=channel["button_text"],
-                    bot_url=channel["bot_url"], inline_keyboard=pins[0]["inline_keyboard"],
+                    bot_url=channel["bot_url"], inline_keyboard=pins[0]["inline_keyboard"] if pins else [],
                     editor_bot_id=row.get("observed_editor_bot_id"))
     if not isinstance(expected["editor_bot_id"], str) or not re.fullmatch(r"[1-9][0-9]{0,19}", expected["editor_bot_id"]):
         return False
@@ -115,6 +124,14 @@ def prior_keyboard_review_matches(plan, row, channel):
 
 def target_preimage_marker(row):
     target = row["target_public"]
+    if "video_preimage_sha256" in target:
+        marker = target["video_preimage_sha256"]
+        require(target.get("single_photo") is False and target.get("photo_marker_sha256") is None
+                and target.get("plain_text_preimage_sha256") is None
+                and target.get("target_keyboard_archive_verified") is True
+                and isinstance(marker, str) and re.fullmatch(r"[a-f0-9]{64}", marker),
+                "single video target was not verified")
+        return marker
     if target["single_photo"] is True:
         marker = target["photo_marker_sha256"]
         require(isinstance(marker, str) and re.fullmatch(r"[0-9a-f]{64}", marker)
@@ -159,9 +176,13 @@ def compare(plan, row, channel):
             and n["current_token_resolves"] is True
             and n["native_claim_held_or_unknown"] is False and n["hotel_id"] == row["hotel_id"]
             and n["caption_sha256"] == s["caption_sha256"] and len(n["attachments"]) == 1, "source or target changed")
-    # A matching public button establishes the preimage only.
-    if t["buttons"]:
-        require(prior_keyboard_review_matches(plan, row, channel), "original method and attribution review unconfirmed")
+    # A matching public button establishes the preimage only. Video always needs both receipts.
+    video = "video_preimage_sha256" in t
+    review = row.get("prior_keyboard_review")
+    if t["buttons"] or video:
+        require(prior_keyboard_review_matches(plan, row, channel)
+                and isinstance(review, dict) and (review.get("target_media_kind") == "video") == video,
+                "original method and attribution review unconfirmed")
     # The editor creates its own destination button. The original token must resolve to this source.
     photo = n["attachments"][0]
     require(photo["type"] == "image" and photo["provider"] == "telegram" and photo["reusable_telegram_photo"] is True,

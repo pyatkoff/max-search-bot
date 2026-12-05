@@ -574,7 +574,8 @@ function parseTransferPublic(string $body, string $channel, string $message, boo
     return parseTransferPublicWidget($body, $channel, $message);
 }
 
-function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false, bool $embedded = false): array
+function parseTransferPublicWidget(string $body, string $channel, string $message, bool $inspectPlainText = false,
+    bool $embedded = false, bool $inspectVideo = false): array
 {
     requirePost(strlen($body) <= 1_000_000, 'transfer_public_body_unbounded');
     $url = 'https://t.me/' . $channel . '/' . $message;
@@ -626,7 +627,43 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
         'published_unixtime' => (new DateTimeImmutable($dates->item(0)->getAttribute('datetime')))->getTimestamp(),
         'single_photo' => $single && $photoUrl !== '', 'photo_url' => $photoUrl,
         'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons]
-        + ($inspectPlainText ? ['plain_text_layout'=>transferPlainTextLayout($xp, $node, $text->item(0), $message, $embedded)] : []);
+        + ($inspectPlainText ? ['plain_text_layout'=>transferPlainTextLayout($xp, $node, $text->item(0), $message, $embedded)] : [])
+        + ($inspectVideo ? transferVideoWidgetEvidence($xp, $node, $text->item(0), $url) : []);
+}
+
+/** Identify a single ordinary clip without fetching or exposing its media URL. */
+function transferVideoWidgetEvidence(DOMXPath $xp, \DOMElement $node, \DOMElement $caption, string $url): array
+{
+    $reason = 'transfer_target_public_changed';
+    $cls = static fn(string $class): string => 'contains(concat(" ",normalize-space(@class)," ")," '.$class.' ")';
+    foreach ($xp->query('ancestor-or-self::*|.//*', $node) as $element) {
+        requirePost(!preg_match('/protected|no.?forward|service_message|paid.media|spoiler|round.?video/i', $element->getAttribute('class'))
+            && !$element->hasAttribute('data-group') && !$element->hasAttribute('data-media-group-id')
+            && !$element->hasAttribute('data-protected') && !$element->hasAttribute('data-no-forward'), $reason);
+    }
+    foreach (['photo_wrap','grouped','grouped_wrap','document_wrap','audio','voice','poll','reply','forwarded_from'] as $part) {
+        requirePost($xp->query('.//*['.$cls('tgme_widget_message_'.$part).']', $node)->length === 0, $reason);
+    }
+    $player = $xp->query('.//*['.$cls('tgme_widget_message_video_player').']', $node);
+    $video = $xp->query('.//video', $node);
+    $duration = $xp->query('.//*['.$cls('message_video_duration').']', $node);
+    requirePost($player->length === 1 && $video->length === 1 && $duration->length === 1
+        && $xp->query('.//audio|.//iframe|.//source', $node)->length === 0
+        && $xp->query('.//a['.$cls('tgme_widget_message_date').' and @href="'.$url.'"]/time[@datetime]', $node)->length === 1
+        && $xp->query('.//video', $player->item(0))->length === 1
+        && (!$player->item(0)->hasAttribute('href') || $player->item(0)->getAttribute('href') === $url)
+        && preg_match('/\A([0-9]{1,3}):([0-5][0-9])\z/D', trim($duration->item(0)->textContent), $match) === 1, $reason);
+    $seconds = (int)$match[1] * 60 + (int)$match[2];
+    $media = parse_url($video->item(0)->getAttribute('src'));
+    requirePost($seconds > 0 && is_array($media) && ($media['scheme'] ?? '') === 'https'
+        && preg_match('/\Acdn[1-9][0-9]*\.telesco\.pe\z/D', $media['host'] ?? '') === 1
+        && preg_match('~\A/file/[A-Za-z0-9_-]{1,128}\.mp4\z~D', $media['path'] ?? '') === 1
+        && !array_intersect(['user','pass','port','fragment'], array_keys($media)), $reason);
+    $links = [];
+    foreach ($xp->query('.//a[@href]', $caption) as $link) $links[] = $link->getAttribute('href');
+    return ['video_duration'=>$seconds, 'video_preimage_sha256'=>hash('sha256', json_encode(
+        ['telegram-video-preimage-v1', $url, $media['path'], $seconds, $links],
+        JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR))];
 }
 
 /** Installed application data, never taken from an incoming ranked packet. */
@@ -655,7 +692,8 @@ function transferRankedKeyboardConfig(): array
                     && preg_match('/\A[a-f0-9]{64}\z/D', $entry['target_caption_sha256']) === 1
                     && !isset($result['rows'][$entry['target_message_id']]), 'transfer_prior_keyboard_config_invalid');
             } else {
-                requirePost(is_array($entry['inline_keyboard'] ?? null) && $entry['inline_keyboard'] !== [],
+                $video = $key === 'reviews' && ($entry['target_media_kind'] ?? null) === 'video';
+                requirePost(is_array($entry['inline_keyboard'] ?? null) && ($video || $entry['inline_keyboard'] !== []),
                     'transfer_prior_keyboard_config_invalid');
             }
             $result[$key][$entry['target_message_id']] = $entry;
@@ -705,15 +743,31 @@ function transferKeyboardReviewEvidence(array $review, array $method, array $att
         && (string)($message['message_id'] ?? '') === $review['target_message_id']
         && ($message['date'] ?? null) === $review['target_published_unixtime']
         && is_string($message['caption'] ?? null) && hash('sha256', $message['caption']) === $review['target_caption_sha256']
-        && is_array($message['photo'] ?? null) && array_is_list($message['photo']) && $message['photo'] !== []
         && ($message['has_protected_content'] ?? false) === false && ($message['is_paid_post'] ?? false) === false
         && !array_intersect(['paid_media','media_group_id','business_connection_id','suggested_post_info',
-            'video','audio','document','video_note','animation','voice','sticker','live_photo'], array_keys($message)), $reason);
-    foreach ($message['photo'] as $size) {
-        requirePost(is_array($size) && is_string($size['file_id'] ?? null) && $size['file_id'] !== ''
-            && is_string($size['file_unique_id'] ?? null) && $size['file_unique_id'] !== '', $reason);
+            'audio','document','video_note','animation','voice','sticker','live_photo'], array_keys($message)), $reason);
+    $videoReview = ($review['target_media_kind'] ?? null) === 'video';
+    if ($videoReview) {
+        $video = $message['video'] ?? null;
+        $videoHash = $review['target_video_unique_id_sha256'] ?? null;
+        $seconds = $review['target_video_duration'] ?? null;
+        requirePost(!array_key_exists('photo', $message) && !array_key_exists('forward_origin', $message) && is_array($video) && is_int($seconds) && $seconds > 0
+            && ($video['duration'] ?? null) === $seconds
+            && is_string($video['file_id'] ?? null) && $video['file_id'] !== ''
+            && is_string($video['file_unique_id'] ?? null) && $video['file_unique_id'] !== ''
+            && is_string($videoHash) && hash_equals($videoHash, hash('sha256', $video['file_unique_id'])), $reason);
+        foreach (['target_media_kind','target_video_duration','target_video_unique_id_sha256'] as $key) {
+            requirePost(($attribution[$key] ?? null) === $review[$key], $reason);
+        }
+    } else {
+        requirePost(!isset($review['target_media_kind']) && !array_key_exists('video', $message)
+            && is_array($message['photo'] ?? null) && array_is_list($message['photo']) && $message['photo'] !== [], $reason);
+        foreach ($message['photo'] as $size) {
+            requirePost(is_array($size) && is_string($size['file_id'] ?? null) && $size['file_id'] !== ''
+                && is_string($size['file_unique_id'] ?? null) && $size['file_unique_id'] !== '', $reason);
+        }
     }
-    $markup = $message['reply_markup'] ?? null;
+    $markup = $message['reply_markup'] ?? ($videoReview ? ['inline_keyboard'=>[]] : null);
     requirePost(is_array($markup) && array_keys($markup) === ['inline_keyboard']
         && is_array($markup['inline_keyboard']), $reason);
     $keyboard = [];
@@ -765,17 +819,23 @@ function transferRequireKeyboardReview(array $row, array $expected, ?array $revi
     }
 }
 
-function transferGuardTargetKeyboard(array $embedded, array $archive, ?array $expected = null): void
+function transferGuardTargetKeyboard(array $embedded, array $archive, ?array $expected = null, bool $video = false): void
 {
     requirePost($embedded['url'] === $archive['url']
         && $embedded['published_unixtime'] === $archive['published_unixtime']
         && $embedded['caption_sha256'] === $archive['caption_sha256'], 'transfer_target_public_changed');
+    if ($video) {
+        requirePost($expected !== null && isset($archive['video_preimage_sha256'], $embedded['video_preimage_sha256'])
+            && hash_equals($archive['video_preimage_sha256'], $embedded['video_preimage_sha256']), 'transfer_target_public_changed');
+    }
     if ($expected === null) {
         requirePost($embedded['buttons'] === [] && $archive['buttons'] === [], 'transfer_target_keyboard_changed');
         return;
     }
-    requirePost($archive['single_photo'] && $embedded['single_photo']
-        && $archive['photo_marker_sha256'] === $embedded['photo_marker_sha256'], 'transfer_target_public_changed');
+    if (!$video) {
+        requirePost($archive['single_photo'] && $embedded['single_photo']
+            && $archive['photo_marker_sha256'] === $embedded['photo_marker_sha256'], 'transfer_target_public_changed');
+    }
     requirePost($archive['inline_keyboard'] === $expected
         && ($embedded['inline_keyboard'] === [] || $embedded['inline_keyboard'] === $expected)
         && array_filter(array_column($archive['buttons'], 'hotel_url')) === [], 'transfer_target_keyboard_changed');
@@ -895,10 +955,12 @@ function transferPlainTextPreimage(string $message, string $embedHtml, string $a
     }
 }
 
-function transferTargetPublicViews(string $message, string $embedBody, string $archiveBody, ?array $expected, bool $plainText = false): array
+function transferTargetPublicViews(string $message, string $embedBody, string $archiveBody, ?array $expected, bool $plainText = false,
+    bool $video = false): array
 {
-    $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message, $plainText, true);
-    $archive = parseTransferPublicWidget($archiveBody, 'anytour', $message, $plainText);
+    requirePost(!$plainText || !$video, 'transfer_target_public_changed');
+    $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message, $plainText, true, $video);
+    $archive = parseTransferPublicWidget($archiveBody, 'anytour', $message, $plainText, false, $video);
     if ($plainText) {
         $digest = transferPlainTextViews($message, $embedded, $archive);
         requirePost($expected === null && $digest !== null, 'transfer_target_public_changed');
@@ -906,9 +968,10 @@ function transferTargetPublicViews(string $message, string $embedBody, string $a
     }
     if ($expected !== null) {
         $embedded['inline_keyboard'] = transferPublicUrlKeyboard($embedBody, $message, true, 'transfer_target_keyboard_changed');
-        $archive['inline_keyboard'] = transferPublicUrlKeyboard($archiveBody, $message, false, 'transfer_target_keyboard_changed');
+        $archive['inline_keyboard'] = transferPublicUrlKeyboard($archiveBody, $message, $video && $expected === [],
+            'transfer_target_keyboard_changed');
     }
-    transferGuardTargetKeyboard($embedded, $archive, $expected);
+    transferGuardTargetKeyboard($embedded, $archive, $expected, $video);
     if ($expected !== null) $embedded['prior_inline_keyboard'] = $archive['inline_keyboard'];
     return $embedded + ['archive_keyboard_verified'=>true, 'archive_html_sha256'=>$archive['html_sha256']];
 }
@@ -946,12 +1009,17 @@ function transferTargetPublic(array $row, bool|string $next, string $editorBotId
         transferRequireOlderTarget($message, $latest);
     }
     $expected = $ranked ? transferRankedPriorKeyboard($row) : null;
+    $pin = $ranked ? (transferRankedKeyboardConfig()['reviews'][$message] ?? null) : null;
+    $video = ($pin['target_media_kind'] ?? null) === 'video';
+    if ($video) $expected ??= [];
     if ($expected !== null) transferRequireKeyboardReview($row, $expected, transferRankedKeyboardReview($row), $editorBotId);
     $embed = transferReadBytes('https://t.me/anytour/'.$message.'?embed=1&mode=tme', $next);
     $archive = transferReadBytes('https://t.me/s/anytour?before='.((int)$message+1), $next);
     $plainText = $ranked && isset(transferRankedKeyboardConfig()['plain_text_targets'][$message]);
     if ($plainText) requirePost(transferPlainTextTarget($row), 'transfer_target_public_changed');
-    $observed = transferTargetPublicViews($message, $embed, $archive, $expected, $plainText);
+    $observed = transferTargetPublicViews($message, $embed, $archive, $expected, $plainText, $video);
+    if ($video) requirePost($observed['video_duration'] === $pin['target_video_duration']
+        && hash_equals($row['target_photo_marker_sha256'], $observed['video_preimage_sha256']), 'transfer_target_public_changed');
     if ($ranked) $observed['newer_public_message_id'] = (string)$latest;
     return $observed;
 }
@@ -964,7 +1032,14 @@ function transferPublicPreimage(array $row, array $source, array $target): void
     $mediaMatches = transferPlainTextTarget($row)
         ? $target['single_photo'] === false && $target['photo_marker_sha256'] === null
             && ($target['plain_text_preimage_sha256'] ?? null) === $row['target_photo_marker_sha256']
-        : $target['single_photo'] === true && $target['photo_marker_sha256'] === $row['target_photo_marker_sha256'];
+        : ($target['single_photo'] === true && $target['photo_marker_sha256'] === $row['target_photo_marker_sha256']);
+    if (isset($target['video_preimage_sha256'])) {
+        $pin = transferRankedKeyboardConfig()['reviews'][$row['target_message_id']] ?? null;
+        $mediaMatches = ($pin['target_media_kind'] ?? null) === 'video'
+            && ($pin['target_photo_marker_sha256'] ?? null) === $row['target_photo_marker_sha256']
+            && $target['video_preimage_sha256'] === $row['target_photo_marker_sha256']
+            && $target['single_photo'] === false && $target['photo_marker_sha256'] === null;
+    }
     requirePost($target['url'] === 'https://t.me/anytour/'.$row['target_message_id']
         && $target['published_unixtime'] === $row['target_published_unixtime']
         && $target['caption_sha256'] === $row['target_caption_sha256'] && $mediaMatches, 'transfer_target_public_changed');
