@@ -105,6 +105,26 @@ function qwenShadowRemove(string $directory): void
     rmdir($directory);
 }
 
+$modelList = '{"data":[{"id":"qwen4-anytour"}]}';
+$probePaths = [];
+$qwenProbe = static function (string $path) use (&$modelList, &$probePaths): ?string {
+    $probePaths[] = $path;
+    return match ($path) {
+        '/health' => '{"status":"ok"}',
+        '/v1/models' => $modelList,
+        default => null,
+    };
+};
+qwenShadowAssert(ManagerQwenShadowService::probe($qwenProbe) === 'ready'
+    && $probePaths === ['/health', '/v1/models'], 'probe checks the expected alias using only health and model reads');
+$modelList = '{"data":[{"id":"another-model"}]}';
+qwenShadowAssert(ManagerQwenShadowService::probe($qwenProbe) === 'model_mismatch', 'another model is not ready');
+$noHealth = static function (string $path): ?string {
+    if ($path !== '/health') throw new RuntimeException('probe queried models without health');
+    return null;
+};
+qwenShadowAssert(ManagerQwenShadowService::probe($noHealth) === 'unavailable', 'missing service stays unavailable');
+
 $oldUmask = umask(0077);
 $private = realpath(sys_get_temp_dir()) . '/manager-qwen-fixture-' . bin2hex(random_bytes(6));
 mkdir($private, 0700);

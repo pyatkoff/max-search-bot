@@ -6,12 +6,18 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
-if (($argv[1] ?? '') !== 'tick' || count($argv) !== 2) {
-    fwrite(STDERR, "Usage: php tools/manager_qwen_shadow.php tick\n");
+$command = $argv[1] ?? '';
+if (count($argv) !== 2 || !in_array($command, ['tick', 'probe'], true)) {
+    fwrite(STDERR, "Usage: php tools/manager_qwen_shadow.php tick|probe\n");
     exit(2);
 }
 
 require_once dirname(__DIR__) . '/services/ManagerQwenShadowService.php';
+
+if ($command === 'probe') {
+    echo ManagerQwenShadowService::probe() . "\n";
+    exit;
+}
 
 try {
     $root = dirname(__DIR__);

@@ -8,7 +8,9 @@ require_once __DIR__ . '/ManagerAiTextRedactor.php';
 final class ManagerQwenShadowService
 {
     private const CONTRACT = 'manager-qwen-comparison-v1';
-    private const ENDPOINT = 'http://127.0.0.1:8088/v1/chat/completions';
+    private const LOOPBACK = 'http://127.0.0.1:8088';
+    private const PROBE_MODEL_ID = 'qwen4-anytour';
+    private const PROBE_TIMEOUT_MS = 1200;
     private const MAX_PAYLOAD_BYTES = 10000;
     private const MAX_RESPONSE_BYTES = 24576;
     private const MAX_TOKENS = 420;
@@ -279,24 +281,52 @@ PROMPT;
         return ManagerAiTextRedactor::redact($value, $selectionUnread, $linksRedacted) === $value;
     }
 
+    /** Readiness and the expected serving alias, with no inference or application data. */
+    public static function probe(?callable $get = null): string
+    {
+        $get ??= static fn(string $path): ?string => self::request($path, null, self::PROBE_TIMEOUT_MS);
+        $rawHealth = $get('/health');
+        $health = is_string($rawHealth) ? json_decode($rawHealth, true, 8) : null;
+        if (($health['status'] ?? null) !== 'ok') return 'unavailable';
+
+        $rawModels = $get('/v1/models');
+        $models = is_string($rawModels) ? json_decode($rawModels, true, 12) : null;
+        if (!is_array($models['data'] ?? null) || !array_is_list($models['data'])) return 'unavailable';
+        foreach ($models['data'] as $model) {
+            if (($model['id'] ?? null) === self::PROBE_MODEL_ID) return 'ready';
+        }
+        return 'model_mismatch';
+    }
+
     private static function send(string $payload): ?string
     {
-        $handle = curl_init(self::ENDPOINT);
+        return self::request('/v1/chat/completions', $payload, self::TIMEOUT_MS);
+    }
+
+    private static function request(string $path, ?string $payload, int $timeoutMs): ?string
+    {
+        if (!function_exists('curl_init')) return null;
+        $handle = curl_init(self::LOOPBACK . $path);
         if ($handle === false) return null;
         $response = '';
         try {
-            if (!curl_setopt_array($handle, [
-                CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>$payload,
-                CURLOPT_HTTPHEADER=>['Content-Type: application/json', 'Accept: application/json'],
+            $options = [
+                CURLOPT_HTTPHEADER=>$payload === null ? ['Accept: application/json'] :
+                    ['Content-Type: application/json', 'Accept: application/json'],
                 CURLOPT_PROTOCOLS=>CURLPROTO_HTTP, CURLOPT_FOLLOWLOCATION=>false,
                 CURLOPT_PROXY=>'', CURLOPT_NOPROXY=>'*', CURLOPT_CONNECTTIMEOUT_MS=>500,
-                CURLOPT_TIMEOUT_MS=>self::TIMEOUT_MS, CURLOPT_NOSIGNAL=>true,
+                CURLOPT_TIMEOUT_MS=>$timeoutMs, CURLOPT_NOSIGNAL=>true,
                 CURLOPT_WRITEFUNCTION=>static function ($ignored, string $chunk) use (&$response): int {
                     if (strlen($response) + strlen($chunk) > self::MAX_RESPONSE_BYTES) return 0;
                     $response .= $chunk;
                     return strlen($chunk);
                 },
-            ])) return null;
+            ];
+            if ($payload !== null) {
+                $options[CURLOPT_POST] = true;
+                $options[CURLOPT_POSTFIELDS] = $payload;
+            }
+            if (!curl_setopt_array($handle, $options)) return null;
             return curl_exec($handle) !== false && curl_getinfo($handle, CURLINFO_RESPONSE_CODE) === 200 ? $response : null;
         } finally {
             curl_close($handle);
