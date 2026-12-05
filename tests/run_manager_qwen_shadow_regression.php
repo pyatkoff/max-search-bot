@@ -1,0 +1,255 @@
+<?php
+
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/services/ManagerQwenShadowService.php';
+
+final class QwenShadowFixtureReader
+{
+    public array $candidates = [];
+    public int $admissionChecks = 0;
+    public bool $crashAfterRequest = false;
+    public ?int $revokedAt = null;
+
+    public function next(callable $seen, int $now, array $after, ?array &$scanned): ?array
+    {
+        $scanned = $after;
+        foreach ($this->candidates as $candidate) {
+            if ($seen($candidate)) continue;
+            $lane = $candidate['lane'];
+            $scanned[$lane] = ['captured_at'=>$candidate['captured_at'], 'baseline_id'=>$candidate['baseline_id']];
+            $scanned['next_lane'] = $lane === 'manual' ? 'prepared' : 'manual';
+            return $candidate;
+        }
+        return null;
+    }
+
+    public function stillAdmitted(array $candidate, int $now): bool
+    {
+        $this->admissionChecks++;
+        if ($this->crashAfterRequest && $this->admissionChecks === 2) throw new RuntimeException('fixture interrupted');
+        return $this->revokedAt === null || $this->admissionChecks < $this->revokedAt;
+    }
+}
+
+function qwenShadowAssert(bool $condition, string $message): void
+{
+    if (!$condition) throw new RuntimeException($message);
+}
+
+function qwenShadowReject(callable $work, string $message): void
+{
+    try {
+        $work();
+    } catch (RuntimeException $error) {
+        return;
+    }
+    throw new RuntimeException($message);
+}
+
+function qwenShadowCandidate(string $lane, int $n): array
+{
+    return [
+        'lane'=>$lane,
+        'baseline_id'=>hash($lane === 'manual' ? 'md5' : 'sha256', 'baseline-' . $n),
+        'input_sha256'=>hash('sha256', 'fixture-input-' . $n),
+        'context_revision'=>hash('sha256', 'fixture-context-' . $n),
+        'input_provenance'=>$lane === 'manual' ? 'captured_manual_arguments' : 'server_issued_context',
+        'external_model_input'=>'unknown',
+        'manager_id'=>7, 'conversation_id'=>123, 'captured_at'=>1799999900,
+        'context'=>[
+            'instructions'=>'BASELINE_ONLY_INSTRUCTIONS',
+            'image_manifest'=>[],
+            'context'=>[
+                'history_incomplete'=>false, 'media_unread'=>false, 'selections_link_unread'=>false,
+                'messages'=>[
+                    ['id'=>789, 'sender_type'=>'customer', 'text'=>'Хочу в Египет. Почта fixture@example.test.'],
+                    ['id'=>790, 'sender_type'=>'manager', 'text'=>'Вижу запрос.'],
+                ],
+                'verified_company_facts'=>[['text'=>'Подбор туров.', 'provenance'=>'UNUSED_FIXTURE_SOURCE']],
+            ],
+        ],
+        'baseline_proposal'=>['next_action'=>'clarify', 'draft'=>'PRIMARY_DRAFT_FIXTURE'],
+    ];
+}
+
+function qwenShadowResponse(string|array $content, string $model = 'qwen4-anytour', string $finish = 'stop'): string
+{
+    return ManagerQwenShadowLedger::json([
+        'model'=>$model, 'choices'=>[['finish_reason'=>$finish, 'message'=>[
+            'content'=>is_string($content) ? $content : ManagerQwenShadowLedger::json($content),
+        ]]],
+    ]);
+}
+
+function qwenShadowReceipt(string $dir, array $candidate): array
+{
+    foreach (glob($dir . '/*.claim.json') ?: [] as $path) {
+        $claim = ManagerQwenShadowLedger::read($path, 8192);
+        if ($claim['baseline_id'] === $candidate['baseline_id']) {
+            $receipt = substr($path, 0, -strlen('.claim.json')) . '.receipt.json';
+            return [$claim, ManagerQwenShadowLedger::present($receipt) ? ManagerQwenShadowLedger::read($receipt, 8192) : null, $path];
+        }
+    }
+    throw new RuntimeException('claim not found');
+}
+
+function qwenShadowRemove(string $directory): void
+{
+    foreach (scandir($directory) ?: [] as $file) {
+        if ($file === '.' || $file === '..') continue;
+        $path = $directory . '/' . $file;
+        if (is_dir($path)) qwenShadowRemove($path);
+        else unlink($path);
+    }
+    rmdir($directory);
+}
+
+$oldUmask = umask(0077);
+$private = realpath(sys_get_temp_dir()) . '/manager-qwen-fixture-' . bin2hex(random_bytes(6));
+mkdir($private, 0700);
+try {
+    $app = $private . '/app';
+    $ledger = $private . '/ledger';
+    mkdir($app, 0700);
+    mkdir($ledger, 0700);
+    $primary = $app . '/existing-preparation-queue.json';
+    file_put_contents($primary, '{"prepared":"PRIMARY_DRAFT_FIXTURE","manual":"PRIMARY_MANUAL_FIXTURE"}');
+    $primaryBefore = hash_file('sha256', $primary);
+    $config = $private . '/manager-qwen-shadow.json';
+    $settings = [
+        'enabled'=>true, 'model_id'=>'qwen4-anytour', 'ledger_dir'=>$ledger, 'manager_ids'=>[7],
+    ];
+    $failIfCalled = static function (): never { throw new RuntimeException('disabled tick initialized a dependency'); };
+    ManagerQwenShadowService::tick(ManagerQwenShadowService::settings(false, $app), $failIfCalled, $failIfCalled);
+    file_put_contents($config, ManagerQwenShadowLedger::json(array_replace($settings, ['enabled'=>false, 'manager_ids'=>[]])));
+    $disabled = ManagerQwenShadowService::tick(ManagerQwenShadowService::settings($config, $app), $failIfCalled, $failIfCalled);
+    qwenShadowAssert($disabled === ['ok'=>true, 'state'=>'disabled', 'provider_calls'=>0], 'opt-out is inert');
+    qwenShadowAssert(count(scandir($ledger)) === 2, 'opt-out creates no ledger');
+
+    file_put_contents($config, ManagerQwenShadowLedger::json($settings + ['endpoint'=>'http://example.test/']));
+    qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'arbitrary transport accepted');
+    file_put_contents($config, ManagerQwenShadowLedger::json($settings));
+    chmod($config, 0644);
+    qwenShadowReject(static fn()=>ManagerQwenShadowService::settings($config, $app), 'public config accepted');
+    chmod($config, 0600);
+    qwenShadowAssert(ManagerQwenShadowService::settings($config, $app) === $settings, 'valid private settings rejected');
+
+    $now = 1800000000;
+    $clock = static function () use (&$now): int { return $now; };
+    $reader = new QwenShadowFixtureReader();
+    $manual = qwenShadowCandidate('manual', 1);
+    $manual['context']['image_manifest'] = [['payload_sha256'=>hash('sha256', 'fixture-omitted-image')]];
+    $manual['context']['context']['origin_posts']['current'] = [
+        'entry_id'=>456, 'title'=>'Публикация', 'text'=>'Отель у моря. Ссылка https://example.test/full-image.',
+        'unavailable'=>false, 'text_truncated'=>false,
+    ];
+    $prepared = qwenShadowCandidate('prepared', 2);
+    $reader->candidates = [$manual, $prepared];
+    $maker = static fn()=> $reader;
+    $calls = [];
+    $success = ['next_action'=>'clarify', 'draft'=>'Какие даты вам подходят?', 'rationale'=>'Нужно уточнить даты: диапазон неизвестен.'];
+    $responder = static function (string $body) use (&$calls, $success): string {
+        $calls[] = json_decode($body, true, 12, JSON_THROW_ON_ERROR);
+        return qwenShadowResponse($success);
+    };
+
+    $first = ManagerQwenShadowService::tick($settings, $maker, $responder, $clock);
+    qwenShadowAssert($first === ['ok'=>true, 'state'=>'ready', 'provider_calls'=>1], 'manual baseline result');
+    qwenShadowAssert(count($calls) === 1 && $calls[0]['model'] === 'qwen4-anytour'
+        && $calls[0]['chat_template_kwargs'] === ['enable_thinking'=>false]
+        && $calls[0]['response_format'] === ['type'=>'json_object'], 'bounded model request');
+    $observation = json_decode($calls[0]['messages'][1]['content'], true, 12, JSON_THROW_ON_ERROR);
+    qwenShadowAssert($observation['images_omitted'] === true && $observation['origin_post']['title'] === 'Публикация'
+        && str_contains($observation['origin_post']['caption'], 'Отель у моря')
+        && !str_contains($observation['origin_post']['caption'], 'https://'), 'admitted caption and omitted image');
+    $wire = ManagerQwenShadowLedger::json($calls[0]);
+    foreach (['fixture@example.test', 'BASELINE_ONLY_INSTRUCTIONS', 'UNUSED_FIXTURE_SOURCE',
+        'PRIMARY_DRAFT_FIXTURE', 'payload_sha256', 'conversation_id'] as $privateString) {
+        qwenShadowAssert(!str_contains($wire, $privateString), 'unnecessary private field in model request');
+    }
+    [$claim, $receipt, $claimPath] = qwenShadowReceipt($ledger, $manual);
+    qwenShadowAssert($claim['images_omitted'] === true && $claim['omitted_image_count'] === 1
+        && $claim['external_model_input'] === 'unknown' && $claim['input_sha256'] === $manual['input_sha256']
+        && $claim['baseline_next_action'] === 'clarify' && $receipt['qwen_next_action'] === 'clarify'
+        && $receipt['action_matches_baseline'] === true && $receipt['state'] === 'ready', 'complete immutable linkage');
+    $bodyPath = $ledger . '/results-' . $receipt['result_day'] . '/' . basename($claimPath, '.claim.json') . '.json';
+    qwenShadowAssert(ManagerQwenShadowLedger::read($bodyPath, 8192) === $success, 'private review result stores only validated schema');
+    qwenShadowAssert(!str_contains(file_get_contents($claimPath), $success['draft']), 'no reply in metadata');
+    $same = ManagerQwenShadowService::tick($settings, $failIfCalled, $failIfCalled, $clock);
+    qwenShadowAssert($same['state'] === 'minute_consumed', 'same minute cannot reach another lane');
+
+    $now += 60;
+    $existingLock = (new ManagerQwenShadowLedger($ledger))->lock();
+    qwenShadowAssert(is_resource($existingLock), 'fixture obtained worker lock');
+    try {
+        $concurrent = ManagerQwenShadowService::tick($settings, $failIfCalled, $failIfCalled, $clock);
+        qwenShadowAssert($concurrent['state'] === 'busy', 'overlap must not claim or call');
+    } finally {
+        fclose($existingLock);
+    }
+    $second = ManagerQwenShadowService::tick($settings, $maker, $responder, $clock);
+    qwenShadowAssert($second['state'] === 'ready' && count($calls) === 2, 'prepared lane runs in a later minute');
+    [$preparedClaim, $preparedReceipt] = qwenShadowReceipt($ledger, $prepared);
+    qwenShadowAssert($preparedClaim['input_provenance'] === 'server_issued_context'
+        && $preparedClaim['images_omitted'] === false && $preparedReceipt['state'] === 'ready', 'prepared provenance retained');
+
+    $now += 60;
+    $noReplay = ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
+    qwenShadowAssert($noReplay['state'] === 'no_candidate', 'existing claims are never dispatched again');
+
+    $now += 60;
+    $unread = qwenShadowCandidate('manual', 3);
+    $unread['context']['context']['media_unread'] = true;
+    $reader->candidates[] = $unread;
+    $skipped = ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
+    qwenShadowAssert($skipped['state'] === 'unsupported_input' && $skipped['provider_calls'] === 0, 'genuinely unread input excluded');
+
+    $invalidCases = [
+        qwenShadowResponse(['next_action'=>'clarify', 'draft'=>null, 'rationale'=>'Отсутствует нужное вложение.']),
+        qwenShadowResponse($success, 'another-model'),
+        qwenShadowResponse($success, 'qwen4-anytour', 'length'),
+        qwenShadowResponse('{"next_action":"clarify","next_action":"clarify","draft":"Даты?","rationale":"Уточнить."}'),
+        qwenShadowResponse(array_replace($success, ['draft'=>'fixture@example.test'])),
+    ];
+    foreach ($invalidCases as $index => $response) {
+        $now += 60;
+        $bad = qwenShadowCandidate('prepared', 10 + $index);
+        $reader->candidates[] = $bad;
+        $invalid = ManagerQwenShadowService::tick($settings, $maker, static fn()=>$response, $clock);
+        [, $invalidReceipt] = qwenShadowReceipt($ledger, $bad);
+        qwenShadowAssert($invalid['state'] === 'invalid_response' && !isset($invalidReceipt['result_day']), 'unvalidated output not retained');
+    }
+
+    $now += 60;
+    $interrupted = qwenShadowCandidate('manual', 20);
+    $reader->candidates[] = $interrupted;
+    $reader->admissionChecks = 0;
+    $reader->crashAfterRequest = true;
+    qwenShadowReject(static fn()=>ManagerQwenShadowService::tick($settings, $maker, $responder, $clock), 'crash fixture did not interrupt');
+    [, $pendingReceipt] = qwenShadowReceipt($ledger, $interrupted);
+    qwenShadowAssert($pendingReceipt === null, 'interrupted claim included no terminal proof');
+    $now += 60;
+    $reader->crashAfterRequest = false;
+    $recovered = ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
+    [, $unknown] = qwenShadowReceipt($ledger, $interrupted);
+    qwenShadowAssert($recovered['state'] === 'no_candidate' && $unknown['state'] === 'unknown', 'recovery never retries unknown dispatch');
+
+    $now += 60;
+    $revoked = qwenShadowCandidate('prepared', 21);
+    $reader->candidates[] = $revoked;
+    $reader->admissionChecks = 0;
+    $reader->revokedAt = 2;
+    $afterAuth = ManagerQwenShadowService::tick($settings, $maker, $responder, $clock);
+    [, $revokedReceipt] = qwenShadowReceipt($ledger, $revoked);
+    qwenShadowAssert($afterAuth['state'] === 'revoked' && !isset($revokedReceipt['result_day']), 'revoked result is dropped');
+
+    $now += 7 * 86400;
+    ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
+    qwenShadowAssert(!file_exists($bodyPath) && is_file($claimPath), 'review text expires and deduplication remains intact');
+    qwenShadowAssert(hash_file('sha256', $primary) === $primaryBefore, 'shadow never changes existing prepared and manual drafts');
+    echo "Manager Qwen shadow regression: ok\n";
+} finally {
+    qwenShadowRemove($private);
+    umask($oldUmask);
+}
