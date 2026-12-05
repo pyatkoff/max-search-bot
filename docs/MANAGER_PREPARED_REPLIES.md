@@ -524,11 +524,23 @@ manager IDs (at most 20) for the evaluation cohort before setting `enabled` to t
 }
 ```
 
-The client uses only APP loopback at port 8088. If llama-server runs on another
-host, an authorized, authenticated private forward must bind to APP loopback
-and reach the model's loopback listener. Verify the pinned model ID and a
-synthetic completion from the APP cron account before supplying real inputs.
-The public web root, app API, and ChatGPT webhook are not model transports.
+The default `loopback` transport uses APP loopback port 8088. To reach the
+approved EPYC model, add `"transport": "epyc_ssh"` to the private config and use
+the fixed alias `qwen4-anytour`. Normal APP deployment prepares an Ed25519
+identity in the private shadow directory and prints only its public half. The
+identity and the EPYC host pin stay on APP, mode 0600. The registered EPYC key
+must have `restrict` and an exact forced command running
+`tools/anytour_qwen_model.py` from an EPYC private directory with
+`/usr/bin/python3 -I -S`. Preserve all existing EPYC keys. The command accepts
+only health, model identity, and bounded non-streaming Qwen chat requests to
+EPYC loopback.
+
+After enrollment, use the existing production diagnostics workflow with
+`qwen_ssh_smoke` enabled on current main. It verifies the accepted APP SHA and
+runs the model identity probe and one synthetic chat through the same APP
+account and transport. Only the test outcomes appear in the logs. Enable the
+private comparison config after both outcomes are `ready`. Revoke access by
+removing the single tagged public key on EPYC.
 
 Review each lane separately. Compare the chosen action, grounded facts,
 unnecessary questions, and how much the manager would edit. Track coverage,

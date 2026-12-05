@@ -296,3 +296,5 @@ try {
     qwenShadowRemove($private);
     umask($oldUmask);
 }
+
+require __DIR__ . '/qwen_ssh_transport_checks.php';

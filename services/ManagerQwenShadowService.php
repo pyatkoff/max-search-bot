@@ -38,6 +38,13 @@ PROMPT;
         $value = ManagerQwenShadowLedger::read($path, 8192);
         if (($value['enabled'] ?? null) === false) return null;
         $keys = ['enabled', 'model_id', 'ledger_dir', 'manager_ids'];
+        if (array_key_exists('transport', $value)) {
+            $keys[] = 'transport';
+            if (!in_array($value['transport'], ['loopback', 'epyc_ssh'], true)
+                || ($value['transport'] === 'epyc_ssh' && ($value['model_id'] ?? null) !== self::PROBE_MODEL_ID)) {
+                throw new RuntimeException('shadow_config_invalid');
+            }
+        }
         if (($value['enabled'] ?? null) !== true || count($value) !== count($keys)
             || array_diff($keys, array_keys($value))
             || !is_string($value['model_id']) || preg_match('~\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\z~D', $value['model_id']) !== 1
@@ -296,6 +303,20 @@ PROMPT;
             if (($model['id'] ?? null) === self::PROBE_MODEL_ID) return 'ready';
         }
         return 'model_mismatch';
+    }
+
+    /** One synthetic conversation using the production payload and response contract. */
+    public static function syntheticSmoke(callable $request): string
+    {
+        $candidate = ['context'=>['context'=>[
+            'history_incomplete'=>false, 'media_unread'=>false, 'selections_link_unread'=>false,
+            'messages'=>[['sender_type'=>'customer', 'text'=>'Хотим в отпуск.']],
+        ]]];
+        $payload = self::payload($candidate, self::PROBE_MODEL_ID, false);
+        if ($payload === null) return 'unavailable';
+        $raw = $request('/v1/chat/completions', $payload, self::TIMEOUT_MS);
+        if (!is_string($raw)) return 'unavailable';
+        return self::proposal($raw, self::PROBE_MODEL_ID) !== null ? 'ready' : 'invalid_response';
     }
 
     private static function send(string $payload): ?string
