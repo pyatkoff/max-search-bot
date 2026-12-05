@@ -1,14 +1,190 @@
 name: "#1566 Publish missing MAX and silent Telegram posts from first 19"
 on:
+  pull_request:
+    branches: [audit/1566-main-hotel-registry-20261119]
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
-    paths: ['.github/workflows/publish-1566-verified-missing-hotel-posts.yml']
+    paths:
+      - .github/workflows/publish-1566-verified-missing-hotel-posts.yml
+      - tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json
+      - tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
 permissions:
   contents: read
 concurrency:
   group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
+  validate_new_max_photos:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1842
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the first ten rows without server access
+        shell: bash
+        run: |
+          set -euo pipefail
+          packet='tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json'
+          helper='tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php'
+          php -l "$helper"
+          mkdir -p pub/prepare
+          jq -ce 'if (.rows|length) != 50 or (.first_portion|length) != 10 then error("packet size changed") else
+            . as $p | [$p.first_portion[] as $id | $p.rows[] | select(.hotel_id == $id)] as $rows |
+            if ($rows|map(.hotel_id)) != $p.first_portion or ($rows|map(.hotel_id)|unique|length) != 10 then error("portion changed")
+            else {issue, destination, rows:$rows} end end' "$packet" > pub/prepare/input.json
+          sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
+          MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$sha" MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper"
+          jq -ce '.rows[0].offer_id = "max_0"' pub/prepare/input.json > pub/prepare/negative.json
+          badSha="$(sha256sum pub/prepare/negative.json | cut -d' ' -f1)"
+          if MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$badSha" MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/negative.json)" php "$helper" > pub/prepare/negative-result.json; then
+            echo "Mismatched offer unexpectedly accepted"
+            exit 1
+          fi
+          jq -e '.reason == "invalid_packet_row" and .production_writes == 0' pub/prepare/negative-result.json
+          rm pub/prepare/negative.json pub/prepare/negative-result.json
+  prepare_new_max_photos:
+    if: >-
+      github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.repository.id == 1342493152 && github.event.sender.id == 226193297 &&
+      github.event.created == false && github.event.forced == false &&
+      github.actor == 'pyatkoff' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the exact input and authenticate the installed application
+        id: admission
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          packet='tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json'
+          helper='tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php'
+          php -l "$helper"
+          mkdir -p pub/prepare
+          jq -ce 'if (.rows|length) != 50 or (.first_portion|length) != 10 then error("packet size changed") else
+            . as $p | [$p.first_portion[] as $id | $p.rows[] | select(.hotel_id == $id)] as $rows |
+            if ($rows|map(.hotel_id)) != $p.first_portion or ($rows|map(.hotel_id)|unique|length) != 10 then error("portion changed")
+            else {issue, destination, rows:$rows} end end' "$packet" > pub/prepare/input.json
+          sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
+          MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$sha" MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper"
+          jq -ce '.rows[0].offer_id = "max_0"' pub/prepare/input.json > pub/prepare/negative.json
+          badSha="$(sha256sum pub/prepare/negative.json | cut -d' ' -f1)"
+          if MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$badSha" MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/negative.json)" php "$helper" > pub/prepare/negative-result.json; then
+            echo "Mismatched offer unexpectedly accepted"
+            exit 1
+          fi
+          jq -e '.reason == "invalid_packet_row" and .production_writes == 0' pub/prepare/negative-result.json
+          rm pub/prepare/negative.json pub/prepare/negative-result.json
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          [[ "$main" =~ ^[a-f0-9]{40}$ ]]
+          gh api "/repos/$GITHUB_REPOSITORY/tarball/$main" > pub/accepted-source.tgz
+          tar -xzf pub/accepted-source.tgz --strip-components=1 --wildcards -C pub '*/tools/*'
+          rm pub/accepted-source.tgz
+          node <<'NODE'
+          const fs=require('node:fs')
+          const R=require('./pub/tools/deployment_release')
+          const api=R.makeReadApi(process.env.GITHUB_TOKEN)
+          const check=(ok,message)=>{if(!ok)throw Error(message)}
+          async function admit(){
+            const pr=await api('GET',R.API_ROOT+'/pulls/1842')
+            check(pr.merged===true&&pr.base.ref==='audit/1566-main-hotel-registry-20261119'
+              &&pr.merge_commit_sha===process.env.GITHUB_SHA,'reviewed_publisher_input_not_admitted')
+            const commit=await api('GET',R.API_ROOT+'/commits/'+process.env.GITHUB_SHA)
+            check(commit.sha===pr.merge_commit_sha&&commit.parents.length===2&&commit.parents[1].sha===pr.head.sha,
+              'reviewed_publisher_head_changed')
+            const inventory=await api('GET',R.API_ROOT+'/actions/runs?head_sha='+pr.head.sha+'&per_page=100')
+            const runs=inventory.workflow_runs??[]
+            const validation=runs.find(run=>run.path==='.github/workflows/publish-1566-verified-missing-hotel-posts.yml'
+              &&run.head_sha===pr.head.sha&&run.event==='pull_request'&&run.run_attempt===1&&run.conclusion==='success')
+            check(validation,'reviewed_publisher_validation_missing')
+            const jobs=await api('GET',R.API_ROOT+'/actions/runs/'+validation.id+'/attempts/1/jobs?per_page=100')
+            check(jobs.jobs?.some(job=>job.name==='validate_new_max_photos'&&job.conclusion==='success'),
+              'reviewed_publisher_input_validation_missing')
+            const location=await R.readRecord(api)
+            const {release}=R.validateRelease(location.record)
+            const current=await R.resolveCurrent(api,{sha:release.repository_sha},location)
+            const latest=await R.readRecord(api)
+            check(current.ready===true&&current.perform_actions===true&&current.repository_sha===release.repository_sha
+              &&/^[a-f0-9]{40}$/.test(current.application_sha)
+              &&latest.blob===location.blob&&latest.record_digest===location.record_digest,'installed_release_changed')
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,'app='+current.application_sha+'\n')
+          }
+          admit().catch(error=>{console.error(error.message);process.exitCode=1})
+          NODE
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Run existing MAX publication preparation without writes
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          APPLICATION_SHA: ${{ steps.admission.outputs.app }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$APPLICATION_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          packet="$(base64 -w0 pub/prepare/input.json)"
+          sha="$(sha256sum pub/prepare/input.json | cut -d' ' -f1)"
+          [[ "$packet" =~ ^[a-zA-Z0-9+/=]+$ && "$sha" =~ ^[a-f0-9]{64}$ ]]
+          ssh -i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" "$USER_VALUE@$HOST_VALUE" \
+            "cd /var/www/anytoour/data/www/app.anytoour.ru && MAX_PREPARE_PACKET='$packet' MAX_PREPARE_SHA='$sha' MAX_APPLICATION_SHA='$APPLICATION_SHA' NATIVE_RUN_ID='$GITHUB_RUN_ID' php" \
+            < 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php' > pub/prepare/native.json
+          jq -e --arg sha "$sha" --arg app "$APPLICATION_SHA" --arg run "$GITHUB_RUN_ID" \
+            '.ok and .production_writes == 0 and .input_sha256 == $sha and .application_sha == $app and .run_id == $run' pub/prepare/native.json
+      - name: Keep the original read-only preparation receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-max-first-ten-preparation
+          path: pub/prepare/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove runner-only connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
   max:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
