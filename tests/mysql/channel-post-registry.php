@@ -546,6 +546,63 @@ try {
     $releaseLock->closeCursor();
 }
 
+$newPhotoMid = 'mid.ffffc1752b045fed01234567890abca9';
+$newPhotoSlug = rtrim(strtr(base64_encode(hex2bin(substr($newPhotoMid, -16))), '+/', '-_'), '=');
+$newPhotoUrl = 'https://max.ru/anytour/' . $newPhotoSlug;
+$newPhotoMessage = [
+    'recipient'=>['chat_id'=>(int)$reviewedChannel,'chat_type'=>'channel'],
+    'timestamp'=>1796000000000, 'url'=>$newPhotoUrl, 'body'=>[
+        'mid'=>$newPhotoMid, 'text'=>'Туры в новый тестовый отель', 'markup'=>[],
+        'attachments'=>[['type'=>'image','payload'=>['photo_id'=>'789','token'=>'fixture-new-photo']]],
+    ],
+];
+$newPhoto = ChannelPostIncomingAdapter::maxSnapshot($newPhotoMessage);
+$newPhoto['metadata']['hotel_catalog_id'] = 2224;
+$newPhotoLock = ChannelPostRegistryService::reviewedMaxMediaLockName($newPhotoMid);
+nativePostCheck('one-photo publisher cannot register without its exact MID lock',
+    $registry->registerReviewedMaxPhotoPublication($newPhotoMid, $newPhoto) === null);
+$getLock->execute([$newPhotoLock]);
+nativePostCheck('one-photo publisher holds the exact MID lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $wrongChannel = $newPhoto;
+    $wrongChannel['raw_body']['recipient']['chat_id'] = -80492244209683;
+    $wrongChannelRejected = false;
+    try {
+        $registry->registerReviewedMaxPhotoPublication($newPhotoMid, $wrongChannel);
+    } catch (InvalidArgumentException $error) {
+        $wrongChannelRejected = $error->getMessage() === 'reviewed_max_photo_hotel_invalid';
+    }
+    nativePostCheck('new photo rejects an original from the small channel and a different DB session',
+        $wrongChannelRejected && $otherRegistry->registerReviewedMaxPhotoPublication($newPhotoMid, $newPhoto) === null);
+    $registeredPhoto = $registry->registerReviewedMaxPhotoPublication($newPhotoMid, $newPhoto);
+    nativePostCheck('new photo uses the scoped CTA without changing the configured channel label',
+        $registeredPhoto['state'] === 'pending'
+        && ChannelPostButtonTransport::buttonLabel($registeredPhoto) === $hotelDatesButton
+        && $registeredPhoto['channel']['button_text'] === $reviewedChannelButton
+        && $registry->registerReviewedMaxPhotoPublication($newPhotoMid, $newPhoto) === null);
+    $photoPublicationId = $registeredPhoto['publication_id'];
+    $photoVersion = $registeredPhoto['version_id'];
+    $claim = $registry->claimPublication($photoPublicationId, $photoVersion);
+    nativePostCheck('new photo uses the existing once-only write fence',
+        is_array($claim) && $registry->markExternalWriteStarted($photoPublicationId, $photoVersion, $claim['claim_token'])
+        && !$registry->markExternalWriteStarted($photoPublicationId, $photoVersion, $claim['claim_token']));
+    $newPhotoMessage['body']['attachments'][] = ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+        'type'=>'link', 'text'=>$hotelDatesButton,'url'=>ChannelPostButtonTransport::buttonUrl($claim),
+    ]]]]];
+    $observed = ChannelPostIncomingAdapter::maxSnapshot($newPhotoMessage);
+    $readback = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($claim, $observed, 'existing_media_button');
+    $http = array_map(static fn(string $operation): array => ['operation'=>$operation, 'http'=>200, 'transport_error'=>0],
+        ['bot_identity', 'channel_rights', 'current_post', 'append_button', 'verify_post']);
+    $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,'http_results'=>$http];
+    nativePostCheck('one-photo receipt completes the exact registry version with the scoped CTA',
+        $registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified', $readback)
+        && $registry->publication($photoPublicationId)['state'] === 'sent');
+} finally {
+    $releaseLock->execute([$newPhotoLock]);
+    $releaseLock->closeCursor();
+}
+
 require_once dirname(__DIR__).'/fixtures/channel_post_zero_write_recovery.php';
 runChannelPostZeroWriteRecoveryChecks($pdo, 'nativePostCheck', $secondPdo);
 echo 'NATIVE CHANNEL POST MYSQL OK (' . $passed . " checks)\n";
