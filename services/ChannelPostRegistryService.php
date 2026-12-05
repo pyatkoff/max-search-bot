@@ -280,8 +280,10 @@ final class ChannelPostRegistryService
     public static function reviewedMaxMediaReadbackReceipt(array $publication, array $snapshot, string $mode): array
     {
         if (!self::reviewedMaxMediaPublication($publication)
-            || !in_array($mode, ['existing_media_button', 'media_caption', 'scoped_media_button'], true)
-            || (($mode === 'scoped_media_button') !== self::reviewedMaxScopedVideoButton($publication)))
+            || !in_array($mode, ['existing_media_button', 'media_caption', 'scoped_media_button', 'photo_button_reconciled'], true)
+            || (($mode === 'scoped_media_button') !== self::reviewedMaxScopedVideoButton($publication))
+            || ($mode === 'photo_button_reconciled'
+                && array_column($publication['snapshot']['attachments'] ?? [], 'type') !== ['image']))
             throw new InvalidArgumentException('reviewed_max_media_readback_invalid');
         $raw = $snapshot['raw_body'] ?? null;
         if (!is_array($raw) || ($raw['body']['mid'] ?? '') !== $publication['external_message_id']
@@ -317,7 +319,7 @@ final class ChannelPostRegistryService
             || ($written['state'] ?? '') !== 'write_started' || (int)($written['write_attempts'] ?? 0) !== 1
             || ($receipt['verified'] ?? null) !== true || ($receipt['content_preserved'] ?? null) !== true
             || ($receipt['button_verified'] ?? null) !== true || (int)($receipt['write_attempts'] ?? 0) !== 1
-            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button'], true)
+            || !in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button', 'photo_button_reconciled'], true)
             || (($receipt['reviewed_readback_mode'] === 'scoped_media_button') !== self::reviewedMaxScopedVideoButton($current)))
             return false;
         try {
@@ -340,6 +342,12 @@ final class ChannelPostRegistryService
                     ['bot_identity', 'channel_rights', 'current_post', 'append_button', 'verify_post']) return false;
                 foreach ($steps as $step)
                     if (($step['http'] ?? 0) !== 200 || ($step['transport_error'] ?? 1) !== 0) return false;
+            }
+            if ($receipt['reviewed_readback_mode'] === 'photo_button_reconciled') {
+                if (array_column($stored['attachments'] ?? [], 'type') !== ['image']
+                    || ($receipt['reconciled'] ?? null) !== true || ($receipt['request_count'] ?? null) !== 1
+                    || ($receipt['http_results'] ?? null) !== [['operation'=>'verify_post', 'http'=>200, 'transport_error'=>0]])
+                    return false;
             }
             return true;
         } catch (Throwable $ignored) { return false; }
@@ -2179,7 +2187,7 @@ final class ChannelPostRegistryService
         foreach (['credential_version','channel_config_version'] as $key) {
             if (is_int($receipt[$key] ?? null) && $receipt[$key] > 0) $safe[$key] = $receipt[$key];
         }
-        if (in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button'], true))
+        if (in_array($receipt['reviewed_readback_mode'] ?? '', ['existing_media_button', 'media_caption', 'scoped_media_button', 'photo_button_reconciled'], true))
             $safe['reviewed_readback_mode'] = $receipt['reviewed_readback_mode'];
         foreach (['plan_digest','public_baseline_sha256','provider_result_sha256','reviewed_content_sha256',
             'reviewed_media_order_sha256','reviewed_button_url_sha256','reviewed_button_text_sha256','reviewed_post_url_sha256','reviewed_message_sha256'] as $key) {

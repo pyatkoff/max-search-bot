@@ -595,9 +595,18 @@ try {
     $http = array_map(static fn(string $operation): array => ['operation'=>$operation, 'http'=>200, 'transport_error'=>0],
         ['bot_identity', 'channel_rights', 'current_post', 'append_button', 'verify_post']);
     $readback += ['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true,'http_results'=>$http];
-    nativePostCheck('one-photo receipt completes the exact registry version with the scoped CTA',
-        $registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified', $readback)
-        && $registry->publication($photoPublicationId)['state'] === 'sent');
+    $recovery = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($claim, $observed, 'photo_button_reconciled')
+        + ['verified'=>true, 'write_attempts'=>1, 'content_preserved'=>true, 'button_verified'=>true,
+           'reconciled'=>true, 'request_count'=>1, 'http_results'=>[end($http)]];
+    nativePostCheck('one-photo reconciliation rejects an unproved or unmarked old write',
+        !$registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified',
+            array_replace($readback, ['http_results'=>$recovery['http_results']]))
+        && !$registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified',
+            array_replace($recovery, ['reconciled'=>false])));
+    nativePostCheck('one-photo readback closes the existing registry version without repeating the provider write',
+        $registry->finishPublication($photoPublicationId, $photoVersion, $claim['claim_token'], 'sent', 'verified_after_unknown_response', $recovery)
+        && $registry->publication($photoPublicationId)['state'] === 'sent'
+        && $registry->publication($photoPublicationId)['write_attempts'] === 1);
 } finally {
     $releaseLock->execute([$newPhotoLock]);
     $releaseLock->closeCursor();
