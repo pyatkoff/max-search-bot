@@ -465,3 +465,33 @@ jobs:
         shell: bash
         run: |
           rm -rf "$PRIVATE_DIR"
+
+  recover_encrypted_result:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/analysis/manager-ai-draft-eval-20261017' && github.event.head_commit.message == 'Manager2: retrieve encrypted case evidence and clear the unused preparation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    steps:
+      - name: Read the exact encrypted evaluation artifact
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$GITHUB_REPOSITORY" = 'pyatkoff/max-search-bot'
+          mkdir -m 700 "$RUNNER_TEMP/manager2-evidence"
+          cd "$RUNNER_TEMP/manager2-evidence"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts/15958404882/zip" > evidence.zip
+          printf '%s  %s\n' '063cbb9fa9df7fe730f7f1d35cb721fdcf814263399288543ec4d01af95dcf1d' evidence.zip | sha256sum -c -
+          python3 - <<'PY'
+          import base64, hashlib, zipfile
+          with zipfile.ZipFile('evidence.zip') as archive:
+              content=archive.read('result.age')
+          if len(content)!=38467 or hashlib.sha256(content).hexdigest()!='51a829512a8e943db6d320a56483f4a0590b603f3f36c4a2e675dfa186f82080':
+              raise SystemExit('unexpected_encrypted_output')
+          b64=base64.b64encode(content).decode('ascii')
+          for index, start in enumerate(range(0,len(b64),720),1):
+              print(f'M2_ENCRYPTED_EVIDENCE {index:03d} {b64[start:start+720]}')
+          PY
