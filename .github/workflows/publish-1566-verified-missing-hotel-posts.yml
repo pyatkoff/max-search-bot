@@ -45,7 +45,7 @@ jobs:
               {application_sha, input_sha256, observed_at, archive_delta_count, production_writes,
                rows: [.rows[] | {hotel_id, offer_id, state, reason}]}' native.json
   validate_new_max_photos:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1842
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1843
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -76,7 +76,6 @@ jobs:
           rm pub/prepare/negative.json pub/prepare/negative-result.json
   prepare_new_max_photos:
     if: >-
-      github.sha == '654275cff06dc9815fc4b172b93225888baa1a71' &&
       github.event_name == 'push' && github.repository == 'pyatkoff/max-search-bot' &&
       github.event.repository.id == 1342493152 && github.event.sender.id == 226193297 &&
       github.event.created == false && github.event.forced == false &&
@@ -128,7 +127,7 @@ jobs:
           const api=R.makeReadApi(process.env.GITHUB_TOKEN)
           const check=(ok,message)=>{if(!ok)throw Error(message)}
           async function admit(){
-            const pr=await api('GET',R.API_ROOT+'/pulls/1842')
+            const pr=await api('GET',R.API_ROOT+'/pulls/1843')
             check(pr.merged===true&&pr.base.ref==='audit/1566-main-hotel-registry-20261119'
               &&pr.merge_commit_sha===process.env.GITHUB_SHA,'reviewed_publisher_input_not_admitted')
             const commit=await api('GET',R.API_ROOT+'/commits/'+process.env.GITHUB_SHA)
@@ -145,6 +144,11 @@ jobs:
             const location=await R.readRecord(api)
             const {release}=R.validateRelease(location.record)
             const current=await R.resolveCurrent(api,{sha:release.repository_sha},location)
+            const scoped=await api('GET',R.API_ROOT+'/pulls/1844')
+            check(scoped.merged===true&&/^[a-f0-9]{40}$/.test(scoped.merge_commit_sha),'photo_cta_release_pending')
+            const ancestry=await api('GET',R.API_ROOT+'/compare/'+scoped.merge_commit_sha+'...'+current.application_sha+'?per_page=1')
+            check((ancestry.status==='identical'||ancestry.status==='ahead')&&ancestry.merge_base_commit.sha===scoped.merge_commit_sha,
+              'photo_cta_application_not_installed')
             const latest=await R.readRecord(api)
             check(current.ready===true&&current.perform_actions===true&&current.repository_sha===release.repository_sha
               &&/^[a-f0-9]{40}$/.test(current.application_sha)
