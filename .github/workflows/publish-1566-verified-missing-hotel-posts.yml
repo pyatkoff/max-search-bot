@@ -74,6 +74,24 @@ jobs:
             exit 1
           fi
           jq -e '.reason == "invalid_packet_row" and .production_writes == 0' pub/prepare/negative-result.json
+          # A correct card packet cannot reach the server with a changed or stale receipt.
+          bad_receipt="$(printf '{}' | base64 -w0)"
+          if MAX_APPLY_RECEIPT="$bad_receipt" MAX_NATIVE_SHA="$sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "A different preparation digest unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_digest_changed"' pub/prepare/negative-write.json
+          stale_receipt="$(jq -cn --arg sha "$sha" --argjson rows "$(jq -c .rows pub/prepare/input.json)" \
+             '{ok:true, production_writes:0, application_sha:"", input_sha256:$sha, observed_at:"2000-01-01T00:00:00Z",rows:$rows}')"
+          stale_sha="$(printf '%s' "$stale_receipt" | sha256sum | cut -d' ' -f1)"
+          if MAX_APPLY_RECEIPT="$(printf '%s' "$stale_receipt" | base64 -w0)" MAX_NATIVE_SHA="$stale_sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "An expired preparation receipt unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_stale_or_outside_scope"' pub/prepare/negative-write.json
+          rm pub/prepare/negative-write.json
           rm pub/prepare/negative.json pub/prepare/negative-result.json
   prepare_new_max_photos:
     if: >-
@@ -118,6 +136,24 @@ jobs:
             exit 1
           fi
           jq -e '.reason == "invalid_packet_row" and .production_writes == 0' pub/prepare/negative-result.json
+          # A correct card packet cannot reach the server with a changed or stale receipt.
+          bad_receipt="$(printf '{}' | base64 -w0)"
+          if MAX_APPLY_RECEIPT="$bad_receipt" MAX_NATIVE_SHA="$sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "A different preparation digest unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_digest_changed"' pub/prepare/negative-write.json
+          stale_receipt="$(jq -cn --arg sha "$sha" --argjson rows "$(jq -c .rows pub/prepare/input.json)" \
+             '{ok:true, production_writes:0, application_sha:"", input_sha256:$sha, observed_at:"2000-01-01T00:00:00Z",rows:$rows}')"
+          stale_sha="$(printf '%s' "$stale_receipt" | sha256sum | cut -d' ' -f1)"
+          if MAX_APPLY_RECEIPT="$(printf '%s' "$stale_receipt" | base64 -w0)" MAX_NATIVE_SHA="$stale_sha" MAX_PREPARE_SHA="$sha" \
+              MAX_PREPARE_PACKET="$(base64 -w0 pub/prepare/input.json)" php "$helper" > pub/prepare/negative-write.json; then
+            echo "An expired preparation receipt unexpectedly admitted"
+            exit 1
+          fi
+          jq -e '.reason == "prepared_receipt_stale_or_outside_scope"' pub/prepare/negative-write.json
+          rm pub/prepare/negative-write.json
           rm pub/prepare/negative.json pub/prepare/negative-result.json
           main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [[ "$main" =~ ^[a-f0-9]{40}$ ]]
