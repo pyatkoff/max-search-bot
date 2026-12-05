@@ -1,10 +1,11 @@
-name: "#1566 Read the original Selectum Family Resort Side MAX receipt and exact post"
+name: "#1566 Close the original Selectum Family Resort Side MAX registry receipt"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
     paths: ['.github/workflows/read-1566-anantara-max-receipt.yml']
 permissions:
   contents: read
+  issues: read
 concurrency:
   group: anytour-issue-1566-registry-read
   cancel-in-progress: false
@@ -13,12 +14,20 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '42276767a8fe5b3e7a58ba4a016fd18a588c0919' &&
+      github.event.before == '3cee90385ddcaa608bd7b601990e5e21a760233a' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Prepare SELECT-only program
+      - name: Confirm the existing release is free
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e '.user.id == 226193297 and .body == "PR1848: установлено, выпуск свободен"'
+      - name: Prepare one registry-only reconciliation
         shell: bash
         run: |
           set -euo pipefail
@@ -31,8 +40,10 @@ jobs:
           ini_set('log_errors', '0');
           $result = ['ok'=>false, 'hotel_id'=>1501, 'provider_writes'=>0, 'db_writes'=>0];
           $stage = 'release';
+          $lease = null;
+          $lockName = null;
           try {
-              if (PHP_SAPI !== 'cli' || trim((string) shell_exec('git rev-parse HEAD')) !== '55357aafe118cf7153441873580768f1312c9533') {
+              if (PHP_SAPI !== 'cli' || trim((string) shell_exec('git rev-parse HEAD')) !== '55357aafe118cf7153441883580768f1312c9533') {
                   throw new RuntimeException();
               }
               ob_start();
@@ -59,8 +70,17 @@ jobs:
               $result['original_stage'] = $receipt['state'];
               $stage = 'database_and_native_post';
               $pdo = ConversationDb::connection();
-              $pdo->exec('SET SESSION TRANSACTION READ ONLY');
-              $pdo->beginTransaction();
+              $leasePath = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              if (realpath($leasePath) !== $leasePath || is_link($leasePath)) throw new RuntimeException();
+              $lease = fopen($leasePath, 'rb');
+              if (!is_resource($lease) || !flock($lease, LOCK_EX | LOCK_NB)) throw new RuntimeException();
+              $wantedLock = ChannelPostRegistryService::reviewedMaxMediaLockName($mid);
+              $query = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+              $query->execute([$wantedLock]);
+              $owned = (int)$query->fetchColumn() === 1;
+              $query->closeCursor();
+              if (!$owned) throw new RuntimeException();
+              $lockName = $wantedLock;
               $registry = new ChannelPostRegistryService($pdo);
               $post = $registry->publication($publicationId);
               if (!$post || $post['external_message_id'] !== $mid || $post['channel_id'] !== '-68765999669267'
@@ -96,13 +116,42 @@ jobs:
                   && (int) ($resolved['version_id'] ?? 0) === (int) $post['version_id']
                   && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === 1501;
               $result['photo_count'] = count(array_filter($snapshot['attachments'], static fn ($item) => $item['type'] === 'image'));
-              $pdo->rollBack();
-              $result['ok'] = true;
+              $stage = 'original_write_completion';
+              $file = fstat($lease);
+              $currentFile = stat($leasePath);
+              if (!$result['original_version_matches'] || !$result['button_verified'] || !$result['button_label_match']
+                  || !$result['entry_verified'] || $result['photo_count'] !== 1 || $result['button_count'] !== 1
+                  || !in_array($post['state'], ['write_started','unknown'], true) || (int)$post['write_attempts'] !== 1
+                  || ($receipt['post_write_attempts'] ?? null) !== 1
+                  || ($receipt['reason'] ?? '') !== 'button_outcome_unconfirmed_no_retry'
+                  || $registry->publication($publicationId) !== $post
+                  || is_link($leasePath) || !$file || !$currentFile
+                  || $file['dev'] !== $currentFile['dev'] || $file['ino'] !== $currentFile['ino']
+                  || trim((string)shell_exec('git rev-parse HEAD')) !== '55357aafe118cf7153441883580768f1312c9533') {
+                  throw new RuntimeException();
+              }
+              if (!$registry->confirmReviewedMaxPhotoButton($post, $snapshot)) {
+                  throw new RuntimeException();
+              }
+              $result['db_writes'] = 1;
+              $final = $registry->publication($publicationId);
+              $result['final_registry_state'] = $final['state'] ?? '';
+              $result['ok'] = $result['final_registry_state'] === 'sent' && (int)($final['version_id'] ?? 0) === 19440;
           } catch (Throwable) {
               if (isset($pdo) && $pdo->inTransaction()) {
                   $pdo->rollBack();
               }
               $result['error_stage'] = $stage;
+          } finally {
+              if ($lockName !== null) {
+                  $query = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                  $query->execute([$lockName]);
+                  $query->closeCursor();
+              }
+              if (is_resource($lease)) {
+                  flock($lease, LOCK_UN);
+                  fclose($lease);
+              }
           }
           echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
           exit($result['ok'] ? 0 : 2);
@@ -140,7 +189,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Check only existing Selectum Family Resort Side message and contextual button
+      - name: Finish the existing Selectum Family Resort Side registry record without a provider write
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -157,7 +206,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-selectum-family-side-max-readback
+          name: issue-1566-selectum-family-side-max-registry-close
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
