@@ -161,6 +161,29 @@ final class ChannelPostRegistryService
             self::REVIEWED_MAX_CHANNEL, $messageId, $snapshot, null, true);
     }
 
+    /** Register a freshly created single photo with the publisher's scoped hotel CTA. */
+    public function registerReviewedMaxPhotoPublication(string $messageId, array $snapshot): ?array
+    {
+        self::reviewedMaxMediaLockName($messageId);
+        $attachments = (array)($snapshot['attachments'] ?? []);
+        $photo = $attachments[0] ?? [];
+        $raw = $snapshot['raw_body'] ?? null;
+        $slug = rtrim(strtr(base64_encode(hex2bin(substr($messageId, -16))), '+/', '-_'), '=');
+        if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
+            || count($attachments) !== 1 || ($photo['type'] ?? '') !== 'image' || ($photo['provider'] ?? '') !== 'max'
+            || preg_match('/\A[0-9]+\z/D', (string)($photo['photo_id'] ?? '')) !== 1
+            || !is_array($raw) || ($raw['body']['mid'] ?? '') !== $messageId
+            || (string)($raw['recipient']['chat_id'] ?? '') !== self::REVIEWED_MAX_CHANNEL
+            || ($raw['recipient']['chat_type'] ?? '') !== 'channel'
+            || ($snapshot['post_url'] ?? '') !== 'https://max.ru/anytour/' . $slug) {
+            throw new InvalidArgumentException('reviewed_max_photo_hotel_invalid');
+        }
+        $snapshot['metadata']['observation_kind'] = self::REVIEWED_MAX_MEDIA;
+        $snapshot['metadata']['reviewed_max_hotel_dates_button'] = true;
+        return $this->registerObservation('anytour', 'max', self::REVIEWED_MAX_BOT,
+            self::REVIEWED_MAX_CHANNEL, $messageId, $snapshot, null, true);
+    }
+
     private function ownsReviewedMaxMediaLock(string $messageId): bool
     {
         if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return false;
