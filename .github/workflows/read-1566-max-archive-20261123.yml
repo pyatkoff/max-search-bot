@@ -1,4 +1,4 @@
-name: "#1566 Identify existing MAX videos by their native preview frames"
+name: "#1566 Find hotel signage within thirteen existing MAX videos"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '7ad94ab72783c2109ee7e09aa00ab14a5b332715' &&
+      github.event.before == '7888115daa369c4ca2a86eb170ee9a34f1068d2f' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -67,8 +67,7 @@ jobs:
                   require_once $root.'/services/ChannelPostRuntime.php';
                   require_once $root.'/services/MaxTransport.php';
               } finally { ob_end_clean(); }
-              $ffmpeg=trim((string)shell_exec('command -v ffmpeg 2>/dev/null'));
-              foreach ($targets as [$mid,$url]) {
+                  foreach ($targets as [$mid,$url]) {
                   $row=['url'=>$url,'status'=>'native_unavailable','frames'=>[]];
                   $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
                   $m=$r['data']??null;
@@ -97,37 +96,15 @@ jobs:
                   }
                   $urls=$video['urls']??[];
                   $clipUrl=$urls['mp4_360']??$urls['mp4_240']??$urls['mp4_144']??'';
-                  if ($ffmpeg!=='' && is_string($clipUrl) && $clipUrl!=='' && (int)$row['duration']<=180) {
-                      $media=clipBytes($clipUrl,10000000);
+                  if (is_string($clipUrl) && $clipUrl!=='') {
+                      $media=clipBytes($clipUrl,5000000);
                       if ($media!==null && strlen($media)>16 && substr($media,4,4)==='ftyp') {
-                          $clip=tempnam(sys_get_temp_dir(),'anytour-max-clip-');
-                          $frame=tempnam(sys_get_temp_dir(),'anytour-max-vframe-');
-                          try {
-                              if ($clip!==false && $frame!==false && file_put_contents($clip,$media)===strlen($media)) {
-                                  $times=array_unique([0,2,5,(int)floor((int)$row['duration']*0.65)]);
-                                  foreach ($times as $second) {
-                                      if ($second!==0 && $second>=(int)$row['duration']) continue;
-                                      $args=['timeout','8',$ffmpeg,'-nostdin','-hide_banner','-loglevel','error','-y','-threads','1',
-                                          '-ss',(string)$second,'-i',$clip,'-an','-frames:v','1','-vf','scale=960:-2','-q:v','5','-threads','1','-f','image2',$frame];
-                                      $status=0;
-                                      exec(implode(' ',array_map('escapeshellarg',$args)).' >/dev/null 2>&1',$ignored,$status);
-                                      if ($status===0) {
-                                          $image=file_get_contents($frame,false,null,0,350001);
-                                          if (is_string($image) && strlen($image)<=350000 && @getimagesizefromstring($image))
-                                              $row['frames'][]=base64_encode($image);
-                                      }
-                                  }
-                              }
-                          } finally {
-                              if ($clip!==false) unlink($clip);
-                              if ($frame!==false) unlink($frame);
-                          }
+                          $row['clip']=base64_encode($media);
                       }
                   }
                   $out['rows'][]=$row;
               }
               if (!sourceStillCurrent($root,$app)) throw new RuntimeException('installed_checkout_changed');
-              $out['frame_extractor']=$ffmpeg!=='';
               $out['ok']=true;
           } catch(Throwable $e) { $out['error']=$e->getMessage()==='installed_checkout_changed'?'installed_checkout_changed':'video_read_failed'; }
           echo json_encode($out,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
@@ -186,18 +163,41 @@ jobs:
           import base64,json,os,pathlib,re,subprocess,tempfile
           data=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'max-frames.json').read_text())
           assert data['ok'] and data['provider_writes']==data['db_writes']==data['new_posts']==0, data.get('error')
-          for row in data['rows']:
+          from concurrent.futures import ThreadPoolExecutor
+          def read_frames(row):
               frames=row.pop('frames')
-              row['frame_count']=len(frames)
-              observations=[]
+              clip=row.pop('clip',None)
+              row['clip_downloaded']=clip is not None
+              ocr=[]
               with tempfile.TemporaryDirectory() as work:
+                  folder=pathlib.Path(work)
+                  photos=[]
                   for index, blob in enumerate(frames):
-                      path=pathlib.Path(work)/f'{index}.jpg'
+                      path=folder/f'preview-{index}.jpg'
                       path.write_bytes(base64.b64decode(blob,validate=True))
-                      out=subprocess.run(['tesseract',str(path),'stdout','--psm','11'],capture_output=True,timeout=12,text=True)
-                      lines=[' '.join(l.split()) for l in out.stdout.splitlines()]
-                      observations.extend(l for l in lines if re.search('[a-zA-Z]{3}',l) and 4<=len(l)<=100)
-              row['ocr']=list(dict.fromkeys(observations))[:25]
+                      photos.append(path)
+                  if clip:
+                      path=folder/'original.mp4'
+                      path.write_bytes(base64.b64decode(clip,validate=True))
+                      duration=int(row.get('duration') or 0)
+                      if duration>1000: duration=duration//1000
+                      for second in sorted({0,2,5,10,15,duration//2,max(0,duration-5)}):
+                          if second and second>=duration: continue
+                          frame=folder/f'frame-{second}.jpg'
+                          subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-threads','1',
+                              '-ss',str(second),'-i',str(path),'-an','-frames:v','1','-vf','scale=1080:-2',
+                              '-q:v','4','-threads','1',str(frame)],capture_output=True,timeout=10)
+                          if frame.exists(): photos.append(frame)
+                  for path in photos:
+                      o=subprocess.run(['tesseract',str(path),'stdout','--psm','11'],capture_output=True,timeout=8,text=True)
+                      lines=[' '.join(l.split()) for l in o.stdout.splitlines()]
+                      ocr.extend(l for l in lines if re.search('[a-zA-Z]{3}',l) and 4<=len(l)<=100)
+                  row['frame_count']=len(photos)
+              row['ocr']=list(dict.fromkeys(ocr))[:40]
+              return row
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              data['rows']=list(pool.map(read_frames,data['rows']))
+          for row in data['rows']:
               print('OLD_MAX_FRAME_RESULT '+json.dumps(row,ensure_ascii=False))
           print('OLD_MAX_FRAME_SUMMARY '+json.dumps({k:v for k,v in data.items() if k!='rows'}))
           pathlib.Path('pub/native-video-identity.json').write_text(json.dumps(data,ensure_ascii=False)+'\n')
@@ -205,7 +205,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: issue-1566-existing-max-video-identity
+          name: issue-1566-existing-max-video-frame-identity
           path: pub/native-video-identity.json
           retention-days: 7
           if-no-files-found: warn
