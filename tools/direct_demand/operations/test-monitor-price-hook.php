@@ -887,10 +887,10 @@ hook_test_check($legacyPins['services/ChannelPostAutomationService.php']==='f597
 hook_test_check(count($monitorPins)===23
     &&$monitorPins['integrations/ChannelPostApiTransport.php']==='8c6d048f6167828f17b8b38779050f6b7eb37c78'
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
-    &&$monitorPins['services/ChannelPostButtonTransport.php']==='8faa690c9bf1e1985d5b0b25c1116619b4667069'
-    &&$monitorPins['services/ChannelPostRegistryService.php']==='2093920f6af905e28bc1849ed6c4490c3b19884e'
+    &&$monitorPins['services/ChannelPostButtonTransport.php']==='96732057da765a833df339e41a2c470eaedcec0a'
+    &&$monitorPins['services/ChannelPostRegistryService.php']==='e193efd41e3eb253d0973876f7f28c990c6832cc'
     &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
-    &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_pr1800_monitor_pins_missing');
+    &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_monitor_pins_missing');
 $bundlePath=tempnam(sys_get_temp_dir(),'monitor-pin-test-');
 try {
     exec('python3 '.escapeshellarg(__DIR__.'/build-monitor-price-hook.py').' '.escapeshellarg($bundlePath),$bundleOutput,$bundleExit);
@@ -920,6 +920,15 @@ foreach(array_keys($monitorPins) as $path){
     $runtimeFixturePins=$monitorPins;$runtimeFixturePins[$path]=str_repeat('0',40);
     hook_test_reject(static fn()=>hook_test_runtime(),'changed_surface_accepted_'.$path);
 }
+foreach([
+    'services/ChannelPostButtonTransport.php'=>'8faa690c9bf1e1985d5b0b25c1116619b4667069',
+    'services/ChannelPostRegistryService.php'=>'2093920f6af905e28bc1849ed6c4490c3b19884e',
+] as $path=>$previousPin) {
+    $runtimeFixturePins=$monitorPins;
+    $runtimeFixturePins[$path]=$previousPin;
+    hook_test_reject(static fn()=>hook_test_runtime(),'pre_pr1848_surface_accepted_'.$path);
+}
+
 foreach(['services/ChannelPostAutomationService.php'=>'f5975ab95de5f45e087eb7a0f768f566c5bca648',
     'services/ChannelPostRegistryService.php'=>'94fb1988ac8caf90dc5103aa23c58e7aad6ea691',
     'services/ChannelPostReconciliationService.php'=>'43133f576845c14446102dedfffb7f0de2d4ba1c'] as $path=>$oldPin){
