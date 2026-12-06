@@ -32,6 +32,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
+          persist-credentials: false
       # Every PR has required regression on this same merge commit. Only its
       # scope call owns the identical policy selftests; these three known
       # companions still run the selector. Manual/unknown callers validate.

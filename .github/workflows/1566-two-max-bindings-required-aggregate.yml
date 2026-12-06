@@ -1,4 +1,4 @@
-name: '#1566 Aggregate the original successful APP and MAX editor checks'
+name: '#1566 Aggregate successful checks using the installed APP scope selector'
 on:
   push:
     branches: [audit/1566-two-max-bindings-required-ci-20261207]
