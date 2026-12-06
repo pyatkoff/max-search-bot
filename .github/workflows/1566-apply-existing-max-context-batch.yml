@@ -67,7 +67,7 @@ jobs:
           assert re.fullmatch(r"https://github\.com/pyatkoff/poisk-turov-test/actions/runs/[0-9]+(?:/job/[0-9]+)?",terminal)
           route=envelope["route_proof"]
           assert re.fullmatch(r"https://github\.com/pyatkoff/tour-max/actions/runs/[0-9]+/job/[0-9]+",route["proof_url"])
-          assert route["route_writes"]==route["post_writes"]==route["ad_clicks"]==0 and route["unread_feeds"]=={}
+          assert route["route_writes"]==route["post_writes"]==route["ad_clicks"]==0 and route["unread_feeds"] in ({}, [])
           time=dt.datetime.fromisoformat(route["observed_at"])
           assert 0<=(dt.datetime.now(dt.timezone.utc)-time).total_seconds()<660
           plan=json.loads((packet/"existing_context_batch_20261206.json").read_text())
