@@ -1,4 +1,4 @@
-name: "#1566 Confirm one exact old review and match archived videos"
+name: "#1566 Prepare the existing SRNTY review in read-only mode"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '97f53904ba3608afaddcf6c0a72c26ca50daec64' &&
+      github.event.before == '53961dd749402af30c2eccfe1a471f7dd74d9513' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -21,6 +21,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 53961dd749402af30c2eccfe1a471f7dd74d9513
+          persist-credentials: false
       - name: Prepare SELECT-only program
         shell: bash
         run: |
@@ -35,243 +39,114 @@ jobs:
           ini_set('log_errors', '0');
           
           $app = '55357aafe118cf7153441873580768f1312c9533';
-          $main = '-68765999669267';
-          $small = '-80492244209683';
-          $targets = json_decode('[{"url":"https://max.ru/anytour/AaDtL6DyOng","mid":"mid.ffffc1752b045fed01a0ed2fa0f23a78","label":null},{"url":"https://max.ru/anytour/AZ_mlvAqKbc","mid":"mid.ffffc1752b045fed019fe696f02a29b7","label":null},{"url":"https://max.ru/anytour/AZ-d9oISPVw","mid":"mid.ffffc1752b045fed019f9df682123d5c","label":null},{"url":"https://max.ru/anytour/AZ9aqJ2wEOg","mid":"mid.ffffc1752b045fed019f5aa89db010e8","label":null},{"url":"https://max.ru/anytour/AZ877yseN8Y","mid":"mid.ffffc1752b045fed019f3bef2b1e37c6","label":null},{"url":"https://max.ru/anytour/AZ8NXFwddzI","mid":"mid.ffffc1752b045fed019f0d5c5c1d7732","label":null},{"url":"https://max.ru/anytour/AZ7esQWcFw8","mid":"mid.ffffc1752b045fed019edeb1059c170f","label":null},{"url":"https://max.ru/anytour/AZ663sYlMeg","mid":"mid.ffffc1752b045fed019ebadec62531e8","label":null},{"url":"https://max.ru/anytour/AZ6THjfJTvQ","mid":"mid.ffffc1752b045fed019e931e37c94ef4","label":null},{"url":"https://max.ru/anytour/AZ5ufW12bac","mid":"mid.ffffc1752b045fed019e6e7d6d766da7","label":null},{"url":"https://max.ru/anytour/AZ5VDakVXQc","mid":"mid.ffffc1752b045fed019e550da9155d07","label":null},{"url":"https://max.ru/anytour/AZ38t2ZLWBk","mid":"mid.ffffc1752b045fed019dfcb7664b5819","label":null},{"url":"https://max.ru/anytour/AZ2LeSYMTgg","mid":"mid.ffffc1752b045fed019d8b79260c4e08","label":null},{"url":"https://max.ru/anytour/AaIxf75gVxI","mid":"mid.ffffc1752b045fed01a2317fbe605712","label":"Titanic Pearl"},{"url":"https://max.ru/anytour/AaJBHHg-XJY","mid":"mid.ffffc1752b045fed01a2411c783e5c96","label":"Adalya Beyond"},{"url":"https://max.ru/anytour/AaJGhsXPOw8","mid":"mid.ffffc1752b045fed01a24686c5cf3b0f","label":"Club Marco Polo"},{"url":"https://max.ru/anytour/AaDnuqwoCqA","mid":"mid.ffffc1752b045fed01a0e7baac280aa0","label":"SRNTY Sahl Hasheesh"}]', true, 16, JSON_THROW_ON_ERROR);
-          $out = ['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'app'=>$app,'posts'=>[],'videos'=>[]];
-          $stage = 'application';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $targetMid = 'mid.ffffc1752b045fed01a0e7baac280aa0';
+          $sourceUrl = 'https://max.ru/channel_anytour/AaHQ_YcmDok';
+          $targetUrl = 'https://max.ru/anytour/AaDnuqwoCqA';
+          $out = ['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app];
+          $stage = 'installed_app';
           $db = null;
-          
-          function verifyIssue1566PairApp(string $app): void
-          {
-              if (getcwd() !== '/var/www/anytoour/data/www/app.anytoour.ru'
-                  || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $app
-                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
-                  throw new RuntimeException();
-              }
-          }
-          
-          function issue1566PairRead(string $mid, string $channel, string $url): ?array
-          {
-              $r = ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
-              $m = $r['data'] ?? null;
-              if (($r['http'] ?? 0) !== 200 || !empty($r['transport_error']) || !is_array($m)
-                  || ($m['body']['mid'] ?? '') !== $mid || ($m['recipient']['chat_type'] ?? '') !== 'channel'
-                  || (string)($m['recipient']['chat_id'] ?? '') !== $channel) return null;
-              $s = ChannelPostIncomingAdapter::maxSnapshot($m);
-              if (!is_array($s) || (($s['post_url'] ?? '') !== '' && $s['post_url'] !== $url)) return null;
-              return $s;
-          }
-          
-          function issue1566PairButtonCount(array $snapshot): int
-          {
-              return array_sum(array_map(static fn ($row) => is_array($row) ? count($row) : 0, $snapshot['keyboard'] ?? []));
-          }
-          
           try {
-              verifyIssue1566PairApp($app);
+              maxEditInstalled($app);
               ob_start();
               try {
-                  require getcwd() . '/config.php';
-                  require_once getcwd() . '/services/ChannelPostRuntime.php';
-                  require_once getcwd() . '/services/ChannelPostEntryService.php';
-                  require_once getcwd() . '/services/ChannelPostButtonTransport.php';
+                  require $root . '/config.php';
+                  require_once $root . '/services/ChannelPostRuntime.php';
+                  require_once $root . '/services/ChannelPostEntryService.php';
+                  require_once $root . '/services/ChannelPostAutomationService.php';
+                  require_once $root . '/services/MaxTransport.php';
+                  require_once $root . '/tools/anytour_existing_post_max_transfer.php';
               } finally { ob_end_clean(); }
-              $identity = ChannelPostRuntime::identity('max');
-              if (ProjectConfig::projectId() !== 'anytour' || !$identity) throw new RuntimeException();
-          
-              $stage = 'read_native_posts';
-              $byMid = [];
-              foreach ($targets as $target) {
-                  $mid = $target['mid'];
-                  $byMid[$mid] = issue1566PairRead($mid, $main, $target['url']);
-              }
-          
-              $stage = 'readonly_registry';
+              $stage = 'readonly_preflight';
               $db = ConversationDb::connection();
-              if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false
-                  || !$db->beginTransaction()) throw new RuntimeException();
+              maxEditNeed(ProjectConfig::projectId() === 'anytour'
+                  && $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') !== false
+                  && $db->beginTransaction(), 'read_only_snapshot_unavailable');
               $registry = new ChannelPostRegistryService($db);
-              $mainChannel = $registry->channel('anytour','max',$identity['bot_key'],$main);
-              $smallChannel = $registry->channel('anytour','max',$identity['bot_key'],$small);
-              if ((int)($mainChannel['id'] ?? 0) !== 4 || (int)($smallChannel['id'] ?? 0) !== 9) throw new RuntimeException();
-              $query = $db->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=?');
-              $videos = [];
-              foreach ($targets as $target) {
-                  $mid = $target['mid'];
-                  $s = $byMid[$mid];
-                  if (!is_array($s)) {
-                      $out['posts'][] = ['url'=>$target['url'],'proof'=>'current_native_read_unconfirmed'];
-                      continue;
-                  }
-                  if ($target['label'] === null) {
-                      $ids = ChannelPostIncomingAdapter::maxVideoIds($s);
-                      if (count($ids) === 1 && $ids[0] !== '' && trim($s['text']) === '' && issue1566PairButtonCount($s) === 0) {
-                          $videos[$ids[0]][] = $target['url'];
-                      } else {
-                          $out['videos'][] = ['url'=>$target['url'],'proof'=>'stable_unassigned_video_unconfirmed','sources'=>[]];
-                      }
-                      continue;
-                  }
-          
-                  $query->execute([4,$mid]);
-                  $pubs = $query->fetchAll(PDO::FETCH_COLUMN);
-                  $query->closeCursor();
-                  $p = count($pubs) === 1 ? $registry->publication((int)$pubs[0]) : null;
-                  $token = (string)($p['start_payload'] ?? '');
-                  $expectedUrl = $p && $token !== '' ? ChannelPostButtonTransport::buttonUrl($p) : '';
-                  $expectedLabel = $p ? ChannelPostButtonTransport::buttonLabel($p) : '';
-                  $resolved = $token !== '' ? ChannelPostEntryService::resolve('max',$token,$registry) : null;
-                  $out['posts'][] = [
-                      'url'=>$target['url'],'label'=>$target['label'],
-                      'title_confirmed'=>mb_stripos($s['text'],$target['label'],0,'UTF-8') !== false,
-                      'has_caption_links'=>preg_match('~https?://~i',$s['text']) === 1
-                          || in_array('link',array_column($s['markup'] ?? [],'type'),true),
-                      'button_count'=>issue1566PairButtonCount($s),'registry_count'=>count($pubs),
-                      'publication_id'=>$p['publication_id'] ?? null,'version_id'=>$p['version_id'] ?? null,
-                      'hotel_id'=>(int)($p['snapshot']['metadata']['hotel_catalog_id'] ?? 0),
-                      'button_matches_existing_registry'=>$expectedUrl !== ''
-                          && ChannelPostIncomingAdapter::containsOnlyButton($s,$expectedUrl,$expectedLabel),
-                      'registry_token_resolves_same_post'=>$p && $resolved
-                          && (int)$p['publication_id'] === (int)$resolved['publication_id'],
-                      'fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($s),
-                  ];
+              $source = $registry->publication(1251);
+              $sourceMid = $source['external_message_id'] ?? '';
+              $map = json_decode(file_get_contents($root . '/resources/max2-common-v2/canonical-map-v1055.json'), true, 32, JSON_THROW_ON_ERROR);
+              $binding = $map['bindings_by_post_id']['1251'] ?? [];
+              maxEditNeed(($binding['post_url'] ?? '') === $sourceUrl && maxEditUrl($sourceMid,HOTEL_MAX) === $sourceUrl
+                  && ($binding['offer_id'] ?? '') === 'max_129406' && (int)($binding['hotel_id'] ?? 0) === 129406
+                  && (int)($binding['publication_id'] ?? 0) === 1251
+                  && (int)($source['version_id'] ?? 0) === 16817
+                  && ($source['content_hash'] ?? '') === '7b0f16d0920b155f737adfe2dc9be2d5b197c7400cd41537166590c016d6205c', 'canonical_existing_review_source_changed');
+              $plan = [
+                  'kind'=>'same_hotel_media_button','hotel'=>129406,'hotel_name'=>'SRNTY Sahl Hasheesh',
+                  'target_mid'=>$targetMid,'target_ms'=>1790594165800,'target_url'=>$targetUrl,
+                  'target_fingerprint'=>'4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a',
+                  'source_publication'=>1251,'source_version'=>16817,'source_content_hash'=>'7b0f16d0920b155f737adfe2dc9be2d5b197c7400cd41537166590c016d6205c',
+                  'source_mid'=>$sourceMid,'source_url'=>$sourceUrl,'caption'=>'',
+                  'target_media'=>['video'],
+                  'target_media_order_sha256'=>'a9e5910252212f0fb9b61caa621d8ac2b5bea96514ebe4a396c8c503a5bb3a52',
+                  'target_caption_sha256'=>'1ae8c724aec8a19debae079bb1b8e7f397936c3dfc6af578c698b7a888969978',
+                  'target_markup_sha256'=>'65629a67d32ae0ac4237566cca61d8322ee78e2bf405e4676a3984f613160d06',
+              ];
+              maxEditNeed(maxEditPreservesApprovedReview($plan), 'review_permission_outside_scope');
+              $row = [
+                  'mode'=>$plan['kind'],'hotel_id'=>129406,'source_id'=>1251,'name'=>$plan['hotel_name'],
+                  'source_mid'=>$sourceMid,'source_url'=>$sourceUrl,'target_mid'=>$targetMid,'target_url'=>$targetUrl,
+                  'target_ms'=>$plan['target_ms'],'target_fingerprint'=>$plan['target_fingerprint'],
+                  'target_media'=>$plan['target_media'],'target_media_order_sha256'=>$plan['target_media_order_sha256'],
+                  'target_caption_sha256'=>$plan['target_caption_sha256'],'target_markup_sha256'=>$plan['target_markup_sha256'],
+              ];
+              $stage = 'checked_existing_editor';
+              $body = maxEditJson($plan);
+              $planHash = hash('sha256',$body);
+              $plan['source_aliases'] = [$plan['hotel_name']];
+              [$proof,$channel] = maxEditEvidence($db,$registry,$plan,$app);
+              \AnyTour\ExistingPostBatch\maxTransferNativeEditor($channel,['channel_id'=>MAIN_MAX,'config_version'=>$proof['target_config']]);
+              $observed = maxBatchObservePair($db,$registry,$channel,$row);
+              $legacy = [];
+              foreach (['hotel_id','source_id','source_mid','native_source_date_ms','source_version','source_content_sha256','source_photo_sha256','source_caption_sha256','target_mid'] as $key) {
+                  $legacy[] = $observed[$key] ?? null;
               }
-          
-              $stage = 'compare_existing_small_channel_videos';
-              $q = $db->prepare("SELECT p.id,p.external_message_id,v.state,v.snapshot_json
-                  FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id
-                  WHERE p.post_channel_id=? AND v.state='sent' AND
-                  CASE WHEN JSON_VALID(v.snapshot_json) THEN
-                    JSON_SEARCH(v.snapshot_json,'one','video',NULL,'$.attachments[*].type') IS NOT NULL
-                  ELSE 0 END
-                  ORDER BY p.id DESC LIMIT 300");
-              $q->execute([9]);
-              $matches = []; $scanned = 0;
-              while ($source = $q->fetch(PDO::FETCH_ASSOC)) {
-                  ++$scanned;
-                  $snapshot = json_decode($source['snapshot_json'],true,96);
-                  if (!is_array($snapshot)) continue;
-                  foreach (array_unique(ChannelPostIncomingAdapter::maxVideoIds($snapshot)) as $videoId) {
-                      if ($videoId !== '' && isset($videos[$videoId])) {
-                          $matches[$videoId][] = [
-                              'source_publication_id'=>(int)$source['id'],
-                              'source_mid'=>$source['external_message_id'],
-                              'source_hotel_id'=>(int)($snapshot['metadata']['hotel_catalog_id'] ?? 0),
-                          ];
-                      }
-                  }
-              }
-              $q->closeCursor();
-              foreach ($videos as $videoId=>$urls) {
-                  foreach ($urls as $url) $out['videos'][]=['url'=>$url,'sources'=>$matches[$videoId] ?? []];
-              }
-              $out['saved_small_channel_video_posts_compared'] = $scanned;
-          
-              $stage = 'known_review_source';
-              $reviewSource = $registry->publication(1251);
-              $mid = (string)($reviewSource['external_message_id'] ?? '');
-              $sourceUrl = 'https://max.ru/channel_anytour/AaHQ_YcmDok';
-              $derived = preg_match('/\Amid\.[0-9a-f]{32}\z/D',$mid)
-                  ? 'https://max.ru/channel_anytour/'.rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=')
-                  : '';
+              $row['original_legacy_identity_sha256'] = hash('sha256',maxEditJson($legacy));
+              $approval = [
+                  'plan'=>json_decode($body,true,16,JSON_THROW_ON_ERROR),'sha256'=>$planHash,
+                  'source_photo_sha256'=>$observed['source_photo_sha256'],'source_caption_sha256'=>$observed['source_caption_sha256'],
+                  'config_version'=>$proof['target_config'],'approved_row'=>$row,
+              ];
+              maxBatchVerifyCurrent($approval,$observed,$proof['target_config']);
+              $lock = ChannelPostRegistryService::reviewedMaxMediaLockName($targetMid);
+              $directory = '/var/www/anytoour/data/channel-post-operations/' . $lock;
+              maxEditNeed(!is_link($directory) && !file_exists($directory),'target_receipt_exists_no_replay');
               $db->rollBack();
-              $native = $derived === $sourceUrl ? issue1566PairRead($mid,$small,$sourceUrl) : null;
-              $out['known_review_source'] = [
-                  'url'=>$sourceUrl,'publication_id'=>1251,'mid_matches'=>$derived === $sourceUrl,
-                  'native_read'=>(bool)$native,'canonical_catalog_id'=>129406,
-                  'registry_hotel_id'=>(int)($reviewSource['snapshot']['metadata']['hotel_catalog_id'] ?? 0),
-                  'native_name_matches'=>is_array($native) && mb_stripos($native['text'],'SRNTY',0,'UTF-8') !== false,
-                  'registry_state'=>$reviewSource['state'] ?? null,
-              ];
-              $stage = 'existing_review_in_place_preflight';
-              $reviewMid = 'mid.ffffc1752b045fed01a0e7baac280aa0';
-              $target = $byMid[$reviewMid] ?? [];
-              $targetText = (string)($target['text'] ?? '');
-              $targetMarkup = (array)($target['markup'] ?? []);
-              $targetIds = $target ? ChannelPostIncomingAdapter::maxVideoIds($target) : [];
-              $targetMs = $target['raw_body']['timestamp'] ?? null;
-              $reviewMarker = preg_match('/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|турист|гост|семь)|турагент.{0,15}для своего отдыха)/iu', $targetText) === 1;
-              $managerMarker = preg_match('/(?:менеджер.{0,35}(?:видео|ролик|снял|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок|доминикан|punta cana)/iu', $targetText) === 1;
-              $commercialMarker = preg_match('/(?:тур[ыа]?|предложени|отдых|брониров|вылет)/iu', $targetText) === 1;
-              $targetFirst = mb_stripos(mb_substr($targetText,0,300),'SRNTY Sahl Hasheesh',0,'UTF-8') !== false;
-              $out['review_preflight'] = [
-                  'original_fingerprint_matches'=>$target
-                      && hash_equals('4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a',ChannelPostIncomingAdapter::contentFingerprint($target)),
-                  'target_ms'=>$targetMs, 'target_name_in_first_300'=>$targetFirst,
-                  'review_marker'=>$reviewMarker, 'manager_video_or_excluded_country_marker'=>$managerMarker,
-                  'commercial_marker'=>$commercialMarker, 'linked_message'=>!empty($target['raw_body']['link']),
-                  'button_count'=>issue1566PairButtonCount($target),
-                  'content_capability'=>$target['metadata']['capability'] ?? null,
-                  'target_media'=>array_column($target['attachments'] ?? [],'type'),
-                  'one_stable_video'=>count($targetIds) === 1 && $targetIds[0] !== '',
-                  'target_caption_sha256'=>hash('sha256',$targetText),
-                  'target_markup_sha256'=>hash('sha256',json_encode($targetMarkup,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)),
-                  'target_media_order_sha256'=>count($targetIds) === 1 && $targetIds[0] !== ''
-                      ? hash('sha256',json_encode([['video',$targetIds[0]]],JSON_THROW_ON_ERROR)) : null,
-                  'source_version'=>$reviewSource['version_id'] ?? null,
-                  'source_content_hash'=>$reviewSource['content_hash'] ?? null,
-                  'source_photo_count'=>is_array($native) ? count($native['attachments'] ?? []) : null,
-                  'source_canonical_button_matches'=>is_array($native) && is_array($reviewSource)
-                      && ChannelPostIncomingAdapter::containsOnlyButton($native,ChannelPostButtonTransport::buttonUrl($reviewSource),ChannelPostButtonTransport::buttonLabel($reviewSource)),
-              ];
-              $stage = 'compare_live_small_channel_videos';
-              $out['live_small_scan'] = ['pages'=>0,'posts'=>0,'matches'=>[],'status'=>'empty_scope'];
-              $cursor = (int)floor(microtime(true)*1000);
-              $seen = [];
-              if ($videos) $out['live_small_scan']['status'] = 'bound_reached';
-              for ($page = 0; $videos && $page < 12; ++$page) {
-                  $r = ChannelPostApiTransport::buttonRequest('max','GET','/messages',
-                      ['chat_id'=>$small,'from'=>$cursor,'to'=>1,'count'=>100],null);
-                  $messages = $r['data']['messages'] ?? null;
-                  if (($r['http'] ?? 0) !== 200 || !empty($r['transport_error'])
-                      || !is_array($messages) || !array_is_list($messages) || count($messages) > 100) {
-                      $out['live_small_scan']['status'] = 'native_page_unavailable';
-                      break;
-                  }
-                  ++$out['live_small_scan']['pages'];
-                  $next = $cursor;
-                  foreach ($messages as $m) {
-                      $ts = $m['timestamp'] ?? null;
-                      $sourceMid = $m['body']['mid'] ?? null;
-                      if (($m['recipient']['chat_type'] ?? '') !== 'channel'
-                          || (string)($m['recipient']['chat_id'] ?? '') !== $small
-                          || !is_int($ts) || $ts <= 0 || !is_string($sourceMid)
-                          || !preg_match('/\Amid\.[0-9a-f]{32}\z/D',$sourceMid)) continue;
-                      $next = min($next,$ts);
-                      if (isset($seen[$sourceMid])) continue;
-                      $seen[$sourceMid]=true;
-                      ++$out['live_small_scan']['posts'];
-                      $s = ChannelPostIncomingAdapter::maxSnapshot($m);
-                      if (!$s) continue;
-                      foreach (array_unique(ChannelPostIncomingAdapter::maxVideoIds($s)) as $id) {
-                          if ($id === '' || !isset($videos[$id])) continue;
-                          $sourcePost = 'https://max.ru/channel_anytour/'.rtrim(strtr(base64_encode(hex2bin(substr($sourceMid,-16))),'+/','-_'),'=');
-                          $out['live_small_scan']['matches'][] = [
-                              'targets'=>$videos[$id], 'source'=>$sourcePost, 'source_has_caption'=>trim($s['text']) !== '',
-                          ];
-                      }
-                  }
-                  if (count($messages) < 100) {
-                      $out['live_small_scan']['status'] = 'end_of_history';
-                      break;
-                  }
-                  if ($next >= $cursor) {
-                      $out['live_small_scan']['status'] = 'cursor_unconfirmed';
-                      break;
-                  }
-                  $cursor = $next;
-              }
-              verifyIssue1566PairApp($app);
-              $out['observed_utc']=gmdate(DATE_ATOM);
-              $out['ok']=true;
-          } catch (Throwable) {
+              maxEditInstalled($app);
+              $out['ready_for_in_place_preparation'] = true;
+              $out['plan_sha256'] = $planHash;
+              $out['checkpoint_sha256'] = hash('sha256',maxEditJson(['plan_sha256'=>$planHash] + $proof));
+              $out['target_url'] = $targetUrl;
+              $out['target_mid'] = $targetMid;
+              $out['source_url'] = $sourceUrl;
+              $out['observed_utc'] = gmdate(DATE_ATOM);
+              $out['ok'] = true;
+          } catch (Throwable $e) {
               if ($db && $db->inTransaction()) $db->rollBack();
-              $out['error_stage']=$stage;
+              $out['stage'] = $stage;
+              $out['reason'] = preg_match('/\A[a-z_]{3,85}\z/D',$e->getMessage()) ? $e->getMessage() : 'read_unavailable';
           }
           echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
           exit($out['ok'] ? 0 : 2);
           PHP
+          python3 - <<'PY'
+          from pathlib import Path
+          directory = Path('tools/direct_demand/operations/max-existing-photo')
+          editor = (directory / 'editor.php').read_text()
+          boundary = "if (PHP_SAPI !== 'cli' || realpath("
+          assert editor.count(boundary) == 1
+          prefix = editor.split(boundary, 1)[0].rstrip()
+          assert prefix.endswith("}")
+          helpers = []
+          for name in ('batch_input.php','observe_pair.php'):
+              value = (directory / name).read_text()
+              assert value.startswith('<?php\n')
+              helpers.append(value.split('declare(strict_types=1);',1)[1])
+          script = Path('pub/read-only.php')
+          tail = script.read_text().split('declare(strict_types=1);',1)[1]
+          script.write_text(prefix+'\n'+'\n'.join(helpers)+'\n'+tail)
+          PY
           php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
         env:
@@ -316,13 +191,13 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_MATCH_RESULT " + json.dumps(d,ensure_ascii=False))'
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); print("REVIEW_PREFLIGHT " + json.dumps(d,ensure_ascii=False)); assert d["ok"] and d["provider_writes"] == d["db_writes"] == d["new_posts"] == 0'
       - name: Save bounded match evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-old-review-and-live-video-match
+          name: issue-1566-srnty-review-preflight
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
