@@ -82,22 +82,37 @@ try {
     $empty = ManagerQwenShadowPilotStatus::read($app);
     qwenPilotStatusCheck($empty['mode'] === 'all' && $empty['coverage'] === 'complete'
         && $empty['invalid_pairs'] === 0 && $empty['lanes']['manual']['ready'] === 0
-        && $empty['lanes']['prepared']['ready'] === 0, 'all-mode config is valid with an empty ledger');
+        && $empty['lanes']['prepared']['ready'] === 0
+        && $empty['ready_comparison']['manual']['latency_ms'] === ['sample_count'=>0, 'median'=>null, 'p90'=>null],
+        'all-mode config is valid with an empty ledger and unmeasured latency');
 
     $now = 1800000000;
     $ledger = new ManagerQwenShadowLedger($ledgerDir);
     $fixtureCases = [
-        ['manual', 'ready'], ['prepared', 'ready'], ['prepared', 'unknown'],
-        ['manual', 'pending'], ['manual', 'invalid_response'], ['prepared', 'revoked'],
-        ['manual', 'unsupported_input'],
+        ['manual', 'ready', 76, 'clarify'],
+        ['manual', 'ready', 101, 'check_offer'],
+        ['manual', 'ready', null, null],
+        ['prepared', 'ready', 65, null],
+        ['prepared', 'ready', 90, 'check_offer'],
+        ['prepared', 'unknown', 53000, null],
+        ['manual', 'pending', null, null],
+        ['manual', 'invalid_response', 51000, null],
+        ['prepared', 'revoked', 50000, null],
+        ['manual', 'unsupported_input', null, null],
     ];
-    foreach ($fixtureCases as $index => [$lane, $state]) {
+    foreach ($fixtureCases as $index => [$lane, $state, $elapsed, $baselineAction]) {
         $key = hash('sha256', 'fixture-case-' . $index);
         $ledger->claim($key, qwenPilotStatusClaim($lane));
         if ($state === 'pending') continue;
         $body = $state === 'ready'
             ? ['next_action'=>'clarify', 'draft'=>'PRIVATE_DRAFT_FIXTURE', 'rationale'=>'PRIVATE_REASON_FIXTURE'] : null;
-        $ledger->finish($key, $state, $now + 5, 76, $body);
+        $ledger->finish($key, $state, $now + 5, $elapsed, $body, $baselineAction);
+        if ($state === 'ready' && $elapsed === null) {
+            $receiptPath = $ledgerDir . '/' . $key . '.receipt.json';
+            $legacyReceipt = ManagerQwenShadowLedger::read($receiptPath, 1024);
+            unset($legacyReceipt['action_matches_baseline']);
+            file_put_contents($receiptPath, ManagerQwenShadowLedger::json($legacyReceipt));
+        }
     }
     $invalidKey = hash('sha256', 'fixture-invalid');
     $ledger->claim($invalidKey, qwenPilotStatusClaim('manual'));
@@ -109,10 +124,20 @@ try {
     qwenPilotStatusCheck($status === [
         'mode'=>'all', 'coverage'=>'complete', 'invalid_pairs'=>1,
         'lanes'=>[
-            'manual'=>['ready'=>1, 'unknown'=>0, 'invalid_response'=>1, 'revoked'=>0, 'unsupported_input'=>1, 'pending'=>1],
-            'prepared'=>['ready'=>1, 'unknown'=>1, 'invalid_response'=>0, 'revoked'=>1, 'unsupported_input'=>0, 'pending'=>0],
+            'manual'=>['ready'=>3, 'unknown'=>0, 'invalid_response'=>1, 'revoked'=>0, 'unsupported_input'=>1, 'pending'=>1],
+            'prepared'=>['ready'=>2, 'unknown'=>1, 'invalid_response'=>0, 'revoked'=>1, 'unsupported_input'=>0, 'pending'=>0],
         ],
-    ], 'paired terminal states and pending claims count by lane');
+        'ready_comparison'=>[
+            'manual'=>[
+                'action'=>['agrees'=>1, 'differs'=>1, 'unknown'=>1],
+                'latency_ms'=>['sample_count'=>2, 'median'=>88, 'p90'=>101],
+            ],
+            'prepared'=>[
+                'action'=>['agrees'=>0, 'differs'=>1, 'unknown'=>1],
+                'latency_ms'=>['sample_count'=>2, 'median'=>77, 'p90'=>90],
+            ],
+        ],
+    ], 'state counts stay separate from ready action agreement and observed latency');
     qwenPilotStatusCheck(scandir($ledgerDir) === $before && !file_exists($ledgerDir . '/tick.lock'), 'status leaves private ledger intact');
     qwenPilotStatusCheck(qwenPilotStatusFromCli($app, $fixture . '/not-a-valid-config.json') === $status,
         'CLI uses the fixed private config and emits only the aggregate without an application bootstrap');
