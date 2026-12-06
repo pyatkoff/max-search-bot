@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'e6171da904556e0d1ddea328fcdd5ca882329d8d' &&
+      github.event.before == 'c70b2143108ac6f183fc162d829e682759d11b1a' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 78c552d840760461199cde33111048db47e16dfe
+          ref: 27a26173f4bd61fc5e61bfdfba4473263aa7131a
           persist-credentials: false
       - name: Stage a SELECT and MAX-GET only matcher
         shell: bash
@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           umask 077
           mkdir -p pub/packet
-          cp tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json pub/packet/materials.json
+          cp tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-next-50-20261206.json pub/packet/materials.json
           cat > pub/packet/read.php <<'PHP'
           <?php
           declare(strict_types=1);
