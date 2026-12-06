@@ -1,4 +1,4 @@
-name: "#1566 Read exact hotel IDs and links for selected old MAX posts"
+name: "#1566 Read the existing offer pages of the selected old MAX posts"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,13 +10,13 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'f12cd9da6be72845f2df1b8c5622b212b7e31d67' &&
+      github.event.before == '50efeee2fe36a7c679317b82719ce98b44c83cb3' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - name: Prepare exact old-post and catalog reads
+      - name: Prepare bounded public HTML reads
         shell: bash
         run: |
           set -euo pipefail
@@ -26,138 +26,43 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha = 'abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
-          $pairs = json_decode('[{"id":1,"q":"CLUB MARCO POLO","target":"mid.ffffc1752b045fed01a24686c5cf3b0f","sources":["mid.ffffb6caf0606fed01a1ecb5c77e0727"]},{"id":7,"q":"RAS AL KHAIMAH","target":"mid.ffffc1752b045fed01a217c9934956ba","sources":["mid.ffffb6caf0606fed01a1ec0c0b9471cf"]},{"id":20,"q":"SWANDOR","target":"mid.ffffc1752b045fed01a1c04060c20915","sources":["mid.ffffb6caf0606fed01a1ec0a72a31e32"]},{"id":33,"q":"LAGOON VILLAS","target":"mid.ffffc1752b045fed01a1639bb063798b","sources":["mid.ffffb6caf0606fed01a172c3efcf55ba"]},{"id":38,"q":"SUNRISE REMAL","target":"mid.ffffc1752b045fed01a13f8dded1740d","sources":["mid.ffffb6caf0606fed01a17501f67c595d","mid.ffffb6caf0606fed01a17501edbc64dc"]},{"id":15,"q":"RIU DUBAI","target":"mid.ffffc1752b045fed01a1e4b7278932fa","sources":[]},{"id":22,"q":"CENTARA MIRAGE","target":"mid.ffffc1752b045fed01a1abbb6f18476e","sources":[]},{"id":32,"q":"HAMPTON BY HILTON","target":"mid.ffffc1752b045fed01a1680c13675aa8","sources":[]},{"id":34,"q":"CHATEAU VINTAGE","target":"mid.ffffc1752b045fed01a15d98d24637f5","sources":[]},{"id":37,"q":"DELTA HOTELS","target":"mid.ffffc1752b045fed01a14512156a053f","sources":[]},{"id":2,"q":"ADALYA BEYOND","target":"mid.ffffc1752b045fed01a2411c783e5c96","sources":[]},{"id":5,"q":"TITANIC PEARL","target":"mid.ffffc1752b045fed01a2317fbe605712","sources":[]},{"id":26,"q":"TITANIC PEARL","target":"mid.ffffc1752b045fed01a191dcf7090fc0","sources":[]}]', true, 16, JSON_THROW_ON_ERROR);
-          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0, 'rows' => []];
-          
-          function urlsForEvidence($value, array &$urls): void
-          {
-              if (is_array($value)) {
-                  foreach ($value as $item) {
-                      urlsForEvidence($item, $urls);
-                  }
-              } elseif (is_string($value)) {
-                  preg_match_all('~https?://[^\s<>"\']+~u', html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches);
-                  foreach ($matches[0] as $url) {
-                      $urls[] = rtrim($url, '.,;)');
-                  }
-              }
-          }
-          
-          function exactEvidence(PDOStatement $stmt, string $mid, string $chat, int $dbChannel): array
-          {
-              if (!preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid)) {
-                  throw new RuntimeException('invalid_mid');
-              }
-              $r = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/' . $mid, [], null);
-              $m = $r['data'] ?? null;
-              $http = (int)($r['http'] ?? 0);
-              if ($http === 429) {
-                  throw new RuntimeException('provider_rate_limit');
-              }
-              if ($http !== 200 || !is_array($m) || !empty($r['transport_error'])
-                  || ($m['body']['mid'] ?? '') !== $mid || ($m['recipient']['chat_type'] ?? '') !== 'channel'
-                  || (string)($m['recipient']['chat_id'] ?? '') !== $chat) {
-                  return ['mid' => $mid, 'native_verified' => false, 'http' => $http];
-              }
-              $snapshot = ChannelPostIncomingAdapter::maxSnapshot($m);
-              $stmt->execute([$dbChannel, $mid]);
-              $registry = [];
-              foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                  $stored = json_decode((string)$row['snapshot_json'], true);
-                  $registry[] = [
-                      'publication_id' => (int)$row['id'], 'version_id' => (int)$row['version_id'],
-                      'hotel_id' => (int)($stored['metadata']['hotel_catalog_id'] ?? 0),
-                  ];
-              }
-              $stmt->closeCursor();
-              $captionUrls = [];
-              urlsForEvidence($m['body']['text'] ?? '', $captionUrls);
-              urlsForEvidence($m['body']['markup'] ?? [], $captionUrls);
-              $links = [];
-              foreach (array_unique($captionUrls) as $url) {
-                  $parts = parse_url($url);
-                  $host = strtolower((string)($parts['host'] ?? ''));
-                  if (!in_array($host, ['anytoour.ru', 'app.anytoour.ru', 'anytour.online', 'tourvisor.ru'], true)) {
+          $rows = json_decode('[[1,["/poisk-turov-tg/0ms35n7v2k/"]],[7,["/poisk-turov-tg/r02jq53ut8/"]],[20,["/poisk-turov-tg/1ei3u6h4k3/"]],[33,["/poisk-turov-tg/x6o2s69i3h/"]],[38,["/poisk-turov-tg/c08jy8t9n7/"]],[15,["/poisk-turov-tg/a65ft5z39q/","/poisk-turov-tg/j04ip4z27p/"]],[22,["/poisk-turov-tg/y1t48eo42n/","/poisk-turov-tg/7z3tk57qw8/","/poisk-turov-tg/y8m2n1q4s1/"]],[32,["/poisk-turov-tg/9e1yf10h3m/"]],[34,["/poisk-turov-tg/8zx5l02ac3/"]],[37,["/poisk-turov-tg/n72cd4h89e/"]],[2,["/poisk-turov-tg/l4o5i32d4a/"]],[5,["/poisk-turov-tg/4qc42is65p/"]],[26,["/poisk-turov-tg/q56er9e66s/"]]]', true, 16, JSON_THROW_ON_ERROR);
+          $out = ['ok' => true, 'observed_at' => gmdate(DATE_ATOM), 'provider_writes' => 0, 'db_writes' => 0,
+              'new_posts' => 0, 'ad_clicks' => 0, 'rows' => []];
+          foreach ($rows as [$number, $paths]) {
+              foreach ($paths as $path) {
+                  if (!preg_match('~\A/poisk-turov-tg/[a-z0-9]{10}/\z~D', $path)) {
                       continue;
                   }
-                  $query = [];
-                  parse_str($parts['query'] ?? '', $query);
-                  $ids = [];
-                  foreach (['hotel', 'hotelId', 'hotelid', 'hotel_id', 'hotels'] as $name) {
-                      if (isset($query[$name]) && is_string($query[$name]) && ctype_digit($query[$name])) {
-                          $ids[] = (int)$query[$name];
-                      }
+                  $url = 'https://anytour.online' . $path;
+                  $buffer = '';
+                  $capture = curl_init($url);
+                  curl_setopt_array($capture, [
+                      CURLOPT_HTTPGET => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 4,
+                      CURLOPT_TIMEOUT => 8, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
+                      CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$buffer): int {
+                          if (strlen($buffer) + strlen($chunk) > 1024 * 1024) return 0;
+                          $buffer .= $chunk;
+                          return strlen($chunk);
+                      },
+                  ]);
+                  $received = curl_exec($capture);
+                  $http = (int)curl_getinfo($capture, CURLINFO_RESPONSE_CODE);
+                  curl_close($capture);
+                  $html = html_entity_decode($buffer, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                  preg_match_all('~\b(data-hotels?|data-hotel-id)\s*=\s*(["\'])([0-9,\s]{1,60})\2~i', $html, $attributes, PREG_SET_ORDER);
+                  preg_match_all('~(\?|&)(hotels?|hotelId|hotel_id)=([0-9]{1,7})(?![0-9])~i', $html, $parameters, PREG_SET_ORDER);
+                  preg_match_all('~["\'](hotelId|hotel_id|selectedHotels)["\']\s*:\s*["\']?(\d{1,7})(?!\d)~i', $html, $json, PREG_SET_ORDER);
+                  $out['rows'][] = ['inventory_row' => $number, 'path' => $path, 'http' => $http, 'received' => $received === true,
+                      'html_sha256' => hash('sha256', $buffer), 'attributes' => array_values(array_unique(array_column($attributes, 3))),
+                      'query_hotel_ids' => array_values(array_unique(array_column($parameters, 3))), 'json_hotel_ids' => array_values(array_unique(array_column($json, 2)))];
+                  if ($http === 429) {
+                      $out['stop_reason'] = 'public_read_rate_limited';
+                      break 2;
                   }
-                  $path = (string)($parts['path'] ?? '');
-                  $salePath = preg_match('~\A/poisk-turov(?:-tg|-max)?/[A-Za-z0-9_-]{1,32}/?\z~D', $path) ? $path : null;
-                  $links[] = ['host' => $host, 'hotel_ids' => array_values(array_unique($ids)), 'sale_path' => $salePath, 'url_sha256' => hash('sha256', $url)];
-              }
-              $buttons = [];
-              foreach ($snapshot['keyboard'] ?? [] as $row) {
-                  foreach ($row as $button) {
-                      $url = $button['url'] ?? '';
-                      $buttons[] = $url === '' ? null : hash('sha256', $url);
-                  }
-              }
-              return ['mid' => $mid, 'native_verified' => true, 'registry' => $registry, 'caption_links' => $links,
-                  'button_hashes' => $buttons, 'media' => array_values(array_filter(
-                      array_column($m['body']['attachments'] ?? [], 'type'), static fn($type) => $type !== 'inline_keyboard'
-                  ))];
-          }
-          
-          $db = null;
-          try {
-              if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha
-                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
-                  throw new RuntimeException('installed_app_changed');
-              }
-              ob_start();
-              try {
-                  require $root . '/config.php';
-                  require_once $root . '/services/ChannelPostRuntime.php';
-                  require_once $root . '/services/DestinationCatalogRepository.php';
-              } finally {
-                  ob_end_clean();
-              }
-              $db = ConversationDb::connection();
-              if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
-                  throw new RuntimeException('read_only_registry_unavailable');
-              }
-              $stmt = $db->prepare('SELECT p.id, v.id AS version_id, v.snapshot_json FROM post_publications p
-                  LEFT JOIN post_versions v ON v.id = p.current_version_id
-                  WHERE p.post_channel_id = ? AND p.external_message_id = ? ORDER BY p.id');
-              $catalog = [];
-              foreach ($pairs as $pair) {
-                  $row = ['inventory_row' => $pair['id'], 'catalog_query' => $pair['q']];
-                  try {
-                      $row['catalog'] = $catalog[$pair['q']] ??= DestinationCatalogRepository::query(6, ['%UF_NAME' => $pair['q']], [], 24);
-                  } catch (Throwable $e) {
-                      $row['catalog_error'] = get_class($e);
-                  }
-                  $row['target'] = exactEvidence($stmt, $pair['target'], '-68765999669267', 4);
-                  $row['sources'] = [];
-                  foreach ($pair['sources'] as $mid) {
-                      $row['sources'][] = exactEvidence($stmt, $mid, '-80492244209683', 9);
-                  }
-                  $out['rows'][] = $row;
-              }
-              $out['ok'] = true;
-              $out['application_sha'] = $sha;
-              $out['observed_at'] = gmdate(DATE_ATOM);
-          } catch (Throwable $e) {
-              $out['error_type'] = get_class($e);
-              if ($e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D', $e->getMessage())) {
-                  $out['stop_reason'] = $e->getMessage();
-              }
-          } finally {
-              if ($db !== null && $db->inTransaction()) {
-                  $db->rollBack();
               }
           }
           echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
-          exit($out['ok'] ? 0 : 2);
           PHP
           php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
@@ -192,7 +97,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read the selected MIDs and official catalog
+      - name: Read the retained direct offer URLs without redirects
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -204,12 +109,12 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_REMAINING_EXACT_EVIDENCE " + json.dumps(d,ensure_ascii=False))'
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_REMAINING_OFFER_PAGE_EVIDENCE " + json.dumps(d,ensure_ascii=False))'
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-max-remaining-exact-evidence
+          name: issue-1566-max-remaining-offer-page-evidence
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
