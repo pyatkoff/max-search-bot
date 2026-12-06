@@ -1,97 +1,215 @@
-name: "#1566 Find identifying previews for thirteen existing MAX videos"
+name: "#1566 Identify existing MAX videos by their native preview frames"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
-  public_history:
+  archive_frames:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'fe5d1d648ae2c8c864a38985e15e7903c40b657b' &&
+      github.event.before == '7ad94ab72783c2109ee7e09aa00ab14a5b332715' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Recover archive dispositions from the previous authenticated read
+      - name: Prepare read-only video review
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          ini_set('display_errors','0');
+          ini_set('log_errors','0');
+          $app='6d6f7880806cce74da4a16569c01938793742543';
+          $root='/var/www/anytoour/data/www/app.anytoour.ru';
+          $targets=json_decode('[["mid.ffffc1752b045fed01a0ed2fa0f23a78","https://max.ru/anytour/AaDtL6DyOng"],["mid.ffffc1752b045fed019fe696f02a29b7","https://max.ru/anytour/AZ_mlvAqKbc"],["mid.ffffc1752b045fed019f9df682123d5c","https://max.ru/anytour/AZ-d9oISPVw"],["mid.ffffc1752b045fed019f5aa89db010e8","https://max.ru/anytour/AZ9aqJ2wEOg"],["mid.ffffc1752b045fed019f3bef2b1e37c6","https://max.ru/anytour/AZ877yseN8Y"],["mid.ffffc1752b045fed019f0d5c5c1d7732","https://max.ru/anytour/AZ8NXFwddzI"],["mid.ffffc1752b045fed019edeb1059c170f","https://max.ru/anytour/AZ7esQWcFw8"],["mid.ffffc1752b045fed019ebadec62531e8","https://max.ru/anytour/AZ663sYlMeg"],["mid.ffffc1752b045fed019e931e37c94ef4","https://max.ru/anytour/AZ6THjfJTvQ"],["mid.ffffc1752b045fed019e6e7d6d766da7","https://max.ru/anytour/AZ5ufW12bac"],["mid.ffffc1752b045fed019e550da9155d07","https://max.ru/anytour/AZ5VDakVXQc"],["mid.ffffc1752b045fed019dfcb7664b5819","https://max.ru/anytour/AZ38t2ZLWBk"],["mid.ffffc1752b045fed019d8b79260c4e08","https://max.ru/anytour/AZ2LeSYMTgg"]]',true,32,JSON_THROW_ON_ERROR);
+          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app,'rows'=>[]];
+          
+          function clipBytes(string $url,int $limit): ?string
+          {
+              $parts=parse_url($url);
+              $host=strtolower((string)($parts['host']??''));
+              if (($parts['scheme']??'')!=='https' || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])
+                  || !preg_match('/\A(?:[a-z0-9-]+\.)*(?:oneme\.ru|max\.ru|okcdn\.ru|mycdn\.me|vkvideo\.ru|vk-cdn\.net|userapi\.com)\z/D',$host)) return null;
+              $body='';
+              $ch=curl_init($url);
+              curl_setopt_array($ch,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>9,
+                  CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
+                  CURLOPT_WRITEFUNCTION=>static function($h,string $chunk) use (&$body,$limit): int {
+                      if (strlen($body)+strlen($chunk)>$limit) return 0;
+                      $body.=$chunk;
+                      return strlen($chunk);
+                  }]);
+              $ok=curl_exec($ch);
+              $code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);
+              curl_close($ch);
+              return $ok && $code===200 ? $body : null;
+          }
+          
+          function sourceStillCurrent(string $root,string $app): bool
+          {
+              return getcwd()===$root && trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))===$app
+                  && trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))==='';
+          }
+          
+          try {
+              if (!sourceStillCurrent($root,$app)) throw new RuntimeException('installed_checkout_changed');
+              ob_start();
+              try {
+                  require $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRuntime.php';
+                  require_once $root.'/services/MaxTransport.php';
+              } finally { ob_end_clean(); }
+              $ffmpeg=trim((string)shell_exec('command -v ffmpeg 2>/dev/null'));
+              foreach ($targets as [$mid,$url]) {
+                  $row=['url'=>$url,'status'=>'native_unavailable','frames'=>[]];
+                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+                  $m=$r['data']??null;
+                  $single=$m['body']['attachments']??[];
+                  if (($r['http']??0)!==200 || ($m['body']['mid']??'')!==$mid
+                      || ($m['recipient']['chat_type']??'')!=='channel' || (string)($m['recipient']['chat_id']??'')!=='-68765999669267'
+                      || count($single)!==1 || ($single[0]['type']??'')!=='video') { $out['rows'][]=$row; continue; }
+                  $a=$single[0];
+                  $token=$a['payload']['token']??'';
+                  $row['status']='native_single_video';
+                  $video=null;
+                  if (is_string($token) && ChannelPostIncomingAdapter::maxVideoTokenValid($token)) {
+                      $video=MaxTransport::request('https://platform-api2.max.ru',MAX_SEARCH_TOKEN,'GET','/videos/'.rawurlencode($token));
+                      $row['video_http']=is_array($video)?200:(int)(MaxTransport::lastError()['http_code']??0);
+                      if (in_array($row['video_http'],[429,503],true)) {
+                          $out['rows'][]=$row;
+                          $out['backoff']=true;
+                          break;
+                      }
+                  }
+                  $row['duration']=$video['duration']??$a['duration']??null;
+                  $thumb=$video['thumbnail']['url']??$a['thumbnail']['url']??$a['payload']['thumbnail']['url']??'';
+                  if (is_string($thumb) && $thumb!=='') {
+                      $bytes=clipBytes($thumb,350000);
+                      if ($bytes!==null && @getimagesizefromstring($bytes)) $row['frames'][]=base64_encode($bytes);
+                  }
+                  $urls=$video['urls']??[];
+                  $clipUrl=$urls['mp4_360']??$urls['mp4_240']??$urls['mp4_144']??'';
+                  if ($ffmpeg!=='' && is_string($clipUrl) && $clipUrl!=='' && (int)$row['duration']<=180) {
+                      $media=clipBytes($clipUrl,10000000);
+                      if ($media!==null && strlen($media)>16 && substr($media,4,4)==='ftyp') {
+                          $clip=tempnam(sys_get_temp_dir(),'anytour-max-clip-');
+                          $frame=tempnam(sys_get_temp_dir(),'anytour-max-vframe-');
+                          try {
+                              if ($clip!==false && $frame!==false && file_put_contents($clip,$media)===strlen($media)) {
+                                  $times=array_unique([0,2,5,(int)floor((int)$row['duration']*0.65)]);
+                                  foreach ($times as $second) {
+                                      if ($second!==0 && $second>=(int)$row['duration']) continue;
+                                      $args=['timeout','8',$ffmpeg,'-nostdin','-hide_banner','-loglevel','error','-y','-threads','1',
+                                          '-ss',(string)$second,'-i',$clip,'-an','-frames:v','1','-vf','scale=960:-2','-q:v','5','-threads','1','-f','image2',$frame];
+                                      $status=0;
+                                      exec(implode(' ',array_map('escapeshellarg',$args)).' >/dev/null 2>&1',$ignored,$status);
+                                      if ($status===0) {
+                                          $image=file_get_contents($frame,false,null,0,350001);
+                                          if (is_string($image) && strlen($image)<=350000 && @getimagesizefromstring($image))
+                                              $row['frames'][]=base64_encode($image);
+                                      }
+                                  }
+                              }
+                          } finally {
+                              if ($clip!==false) unlink($clip);
+                              if ($frame!==false) unlink($frame);
+                          }
+                      }
+                  }
+                  $out['rows'][]=$row;
+              }
+              if (!sourceStillCurrent($root,$app)) throw new RuntimeException('installed_checkout_changed');
+              $out['frame_extractor']=$ffmpeg!=='';
+              $out['ok']=true;
+          } catch(Throwable $e) { $out['error']=$e->getMessage()==='installed_checkout_changed'?'installed_checkout_changed':'video_read_failed'; }
+          echo json_encode($out,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
+          PHP
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
         env:
-          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p pub
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15961453147/zip" > "$RUNNER_TEMP/named.zip"
-          printf '%s  %s\n' '85b80b5ac39fa1e987f8650081f49d94e9f4ac6bec2eaaec7a2d3f7ae560e705' "$RUNNER_TEMP/named.zip" | sha256sum --check
+          umask 077
           python3 - <<'PY'
-          import json, os, zipfile
-          with zipfile.ZipFile(os.path.join(os.environ['RUNNER_TEMP'],'named.zip')) as source:
-              data=json.loads(source.read('registry.json'))
-          assert data['ok'] and data['provider_writes']==data['db_writes']==data['new_posts']==0
-          rows=[{k: row[k] for k in ('target_url','names','state','hotel_id','offer_id','source_url') if k in row}
-                for row in data['rows']]
-          print("OLDER_NAMED_TARGETS "+json.dumps(rows,ensure_ascii=False))
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
           PY
-      - name: Read public descriptions and video preview metadata
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read video frames on the existing MAX posts
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > "$RUNNER_TEMP/max-frames.json"
+      - name: Collect legible hotel names and frame counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v tesseract >/dev/null; then sudo apt-get -qq update && sudo apt-get install -y -qq tesseract-ocr; fi
           python3 - <<'PY'
-          import concurrent.futures, html.parser, json, pathlib, re, urllib.parse, urllib.request
-          urls=["https://max.ru/anytour/AaDtL6DyOng","https://max.ru/anytour/AZ_mlvAqKbc","https://max.ru/anytour/AZ-d9oISPVw","https://max.ru/anytour/AZ9aqJ2wEOg","https://max.ru/anytour/AZ877yseN8Y","https://max.ru/anytour/AZ8NXFwddzI","https://max.ru/anytour/AZ7esQWcFw8","https://max.ru/anytour/AZ663sYlMeg","https://max.ru/anytour/AZ6THjfJTvQ","https://max.ru/anytour/AZ5ufW12bac","https://max.ru/anytour/AZ5VDakVXQc","https://max.ru/anytour/AZ38t2ZLWBk","https://max.ru/anytour/AZ2LeSYMTgg"]
-          class Page(html.parser.HTMLParser):
-              def __init__(self):
-                  super().__init__(convert_charrefs=True)
-                  self.meta={}
-                  self.tags={}
-                  self.assets=[]
-              def handle_starttag(self, tag, raw):
-                  attrs=dict(raw)
-                  if tag=='meta':
-                      key=attrs.get('property',attrs.get('name',''))
-                      if key and attrs.get('content'):
-                          self.meta[key]=attrs['content']
-                  if tag in ('video','source','img','canvas'):
-                      self.tags[tag]=self.tags.get(tag,0)+1
-                      for attr in ('src','poster','data-src','itemprop'):
-                          if attrs.get(attr):
-                              self.assets.append((tag,attr,attrs[attr]))
-          def inspect(url):
-              try:
-                  request=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; AnyTour archive review)'})
-                  with urllib.request.urlopen(request,timeout=18) as response:
-                      assert urllib.parse.urlparse(response.geturl()).hostname=='max.ru'
-                      status=response.status
-                      content=response.read(1500001)
-                  assert len(content)<=1500000
-                  page=Page()
-                  raw=content.decode('utf-8')
-                  page.feed(raw)
-                  links=[urllib.parse.urlparse(value) for _,_,value in page.assets]
-                  video_fields=list(dict.fromkeys(re.findall(r'"([A-Za-z0-9_]{0,20}(?:video|poster|thumb|playback)[A-Za-z0-9_]{0,28})"\s*:',raw,re.I)))[:18]
-                  return {'url':url,'http':status,'tags':page.tags,'title':page.meta.get('og:title','')[:130],
-                          'description':page.meta.get('og:description','')[:360],
-                          'video_meta_keys':sorted(k for k in page.meta if 'video' in k),
-                          'asset_hosts':sorted({x.hostname for x in links if x.hostname}),
-                          'video_fields':video_fields,
-                          'external_image_meta':bool(page.meta.get('og:image','').startswith('https://'))}
-              except Exception as exc:
-                  return {'url':url,'read_error':type(exc).__name__}
-          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-              result=list(pool.map(inspect,urls))
-          summary={'posts':result,'provider_writes':0,'registry_writes':0,'new_posts':0}
-          pathlib.Path('pub/public-video-previews.json').write_text(json.dumps(summary,ensure_ascii=False)+'\n')
-          for row in result:
-              print('OLD_MAX_PREVIEW '+json.dumps(row,ensure_ascii=False))
-          assert len(result)==13 and all('http' in row for row in result)
+          import base64,json,os,pathlib,re,subprocess,tempfile
+          data=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'max-frames.json').read_text())
+          assert data['ok'] and data['provider_writes']==data['db_writes']==data['new_posts']==0, data.get('error')
+          for row in data['rows']:
+              frames=row.pop('frames')
+              row['frame_count']=len(frames)
+              observations=[]
+              with tempfile.TemporaryDirectory() as work:
+                  for index, blob in enumerate(frames):
+                      path=pathlib.Path(work)/f'{index}.jpg'
+                      path.write_bytes(base64.b64decode(blob,validate=True))
+                      out=subprocess.run(['tesseract',str(path),'stdout','--psm','11'],capture_output=True,timeout=12,text=True)
+                      lines=[' '.join(l.split()) for l in out.stdout.splitlines()]
+                      observations.extend(l for l in lines if re.search('[a-zA-Z]{3}',l) and 4<=len(l)<=100)
+              row['ocr']=list(dict.fromkeys(observations))[:25]
+              print('OLD_MAX_FRAME_RESULT '+json.dumps(row,ensure_ascii=False))
+          print('OLD_MAX_FRAME_SUMMARY '+json.dumps({k:v for k,v in data.items() if k!='rows'}))
+          pathlib.Path('pub/native-video-identity.json').write_text(json.dumps(data,ensure_ascii=False)+'\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: issue-1566-existing-public-video-previews
-          path: pub/public-video-previews.json
+          name: issue-1566-existing-max-video-identity
+          path: pub/native-video-identity.json
           retention-days: 7
           if-no-files-found: warn
+      - name: Remove transient connection and frame material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/max-frames.json" pub/read-only.php
