@@ -1,19 +1,21 @@
-name: "#1566 Prepare the existing SRNTY review in read-only mode"
+name: "#1566 Add one button to the existing SRNTY review"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
     paths: ['.github/workflows/read-1566-main-hotel-history.yml']
 permissions:
   contents: read
+  actions: read
+  issues: read
 concurrency:
-  group: anytour-issue-1566-registry-read
+  group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '53961dd749402af30c2eccfe1a471f7dd74d9513' &&
+      github.event.before == '39ddf5a98a62740d130ad014a7adcf8cfe719ca4' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -25,15 +27,56 @@ jobs:
         with:
           ref: 53961dd749402af30c2eccfe1a471f7dd74d9513
           persist-credentials: false
-      - name: Prepare SELECT-only program
+      - name: Authenticate the original preflight and unchanged routes for this exact old post
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pub
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e '.user.id == 226193297 and .body == "PR1848: установлено, выпуск свободен"' > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47587258182" |
+            jq -e '.conclusion == "success" and .head_sha == "39ddf5a98a62740d130ad014a7adcf8cfe719ca4" and .run_attempt == 1' > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15960947227/zip" > pub/original.zip
+          printf '%s  pub/original.zip\n' '742629d157a2f7941ba91fb4b562fc4f687cca809c241c774496f1cf469a2beb' | sha256sum --check
+          gh api "/repos/pyatkoff/tour-max/actions/runs/47587354617" |
+            jq -e '.conclusion == "success" and .head_sha == "aa313c9b08bf459ec07f5a7c5127f57740e69a5f" and .run_attempt == 1 and .actor.id == 226193297' > /dev/null
+          gh api "/repos/pyatkoff/tour-max/actions/jobs/145885403430/logs" > pub/routes.log
+          python3 - <<'PY'
+          import datetime as dt, json, pathlib, re, zipfile
+          with zipfile.ZipFile("pub/original.zip") as archive:
+              assert archive.namelist() == ["registry.json"]
+              original=json.loads(archive.read("registry.json"))
+          assert original["ok"] and original["ready_for_in_place_preparation"]
+          assert original["provider_writes"] == original["db_writes"] == original["new_posts"] == 0
+          assert original["target_mid"] == "mid.ffffc1752b045fed01a0e7baac280aa0"
+          assert original["application_sha"] == "55357aafe118cf7153441873580768f1312c9533"
+          assert original["plan_sha256"] == "f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c"
+          assert original["checkpoint_sha256"] == "200576aa1108c4440e066cbdee7fb20c7f331bc5580e238a08040d8ed8ca250a"
+          log=pathlib.Path("pub/routes.log").read_text()
+          matches=re.findall(r"MAX_SINGLE_VIDEO_ROUTE_READ=(\{[^\n]*\})",log)
+          assert len(matches) == 1
+          route=json.loads(matches[0])
+          assert route["rows"] == [{"hotel_id":129406,"offer_id":"max_129406","target_mid":"mid.ffffc1752b045fed01a0e7baac280aa0","blockers":[]}]
+          assert route["route_writes"] == route["post_writes"] == route["ad_clicks"] == 0
+          assert route["observed_at"] == "2026-12-06T00:22:03+00:00"
+          age=(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(route["observed_at"])).total_seconds()
+          assert 0 <= age < 660
+          print("Original SRNTY preflight and both existing MAX2 routes verified")
+          PY
+      - name: Stage the existing scoped editor and its exact preflight
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          mkdir pub
-          cat > pub/read-only.php <<'PHP'
+          mkdir -p pub/packet
+          cat > pub/packet/apply.php <<'PHP'
           <?php
           declare(strict_types=1);
+          require_once __DIR__ . '/editor.php';
+          require_once __DIR__ . '/batch_input.php';
+          require_once __DIR__ . '/observe_pair.php';
           
           ini_set('display_errors', '0');
           ini_set('log_errors', '0');
@@ -46,6 +89,14 @@ jobs:
           $out = ['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app];
           $stage = 'installed_app';
           $db = null;
+          if (($argv[1] ?? '') === '--activate') {
+              $data = file_get_contents(__DIR__ . '/approval.json');
+              $approval = json_decode($data, true, 16, JSON_THROW_ON_ERROR);
+              maxEditNeed(is_array($approval) && ($approval['sha256'] ?? '') === 'f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c'
+                  && ($approval['route_observed_utc'] ?? '') === '2026-12-06T00:22:03+00:00', 'review_approval_not_exact');
+              exit(maxEditRun(['review-129406','--apply',__DIR__ . '/plan.json','f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c',
+                  $app,'200576aa1108c4440e066cbdee7fb20c7f331bc5580e238a08040d8ed8ca250a'],$approval));
+          }
           try {
               maxEditInstalled($app);
               ob_start();
@@ -121,7 +172,16 @@ jobs:
               $out['target_mid'] = $targetMid;
               $out['source_url'] = $sourceUrl;
               $out['observed_utc'] = gmdate(DATE_ATOM);
+              maxEditNeed(hash_equals('f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c', $planHash)
+                  && hash_equals('200576aa1108c4440e066cbdee7fb20c7f331bc5580e238a08040d8ed8ca250a', $out['checkpoint_sha256']), 'original_review_preflight_changed');
+              $approval['route_observed_utc'] = '2026-12-06T00:22:03+00:00';
+              maxEditRequireFreshRoute($approval['route_observed_utc'], microtime(true));
+              $approvalBytes = maxEditJson($approval);
+              maxEditNeed(($argv[1] ?? '') === '--seal'
+                  && file_put_contents(__DIR__ . '/plan.json',$body) === strlen($body)
+                  && file_put_contents(__DIR__ . '/approval.json',$approvalBytes) === strlen($approvalBytes), 'review_stage_failed');
               $out['ok'] = true;
+              $out['phase'] = 'sealed_read_only';
           } catch (Throwable $e) {
               if ($db && $db->inTransaction()) $db->rollBack();
               $out['stage'] = $stage;
@@ -130,24 +190,8 @@ jobs:
           echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
           exit($out['ok'] ? 0 : 2);
           PHP
-          python3 - <<'PY'
-          from pathlib import Path
-          directory = Path('tools/direct_demand/operations/max-existing-photo')
-          editor = (directory / 'editor.php').read_text()
-          boundary = "if (PHP_SAPI !== 'cli' || realpath("
-          assert editor.count(boundary) == 1
-          prefix = editor.split(boundary, 1)[0].rstrip()
-          assert prefix.endswith("}")
-          helpers = []
-          for name in ('batch_input.php','observe_pair.php'):
-              value = (directory / name).read_text()
-              assert value.startswith('<?php\n')
-              helpers.append(value.split('declare(strict_types=1);',1)[1])
-          script = Path('pub/read-only.php')
-          tail = script.read_text().split('declare(strict_types=1);',1)[1]
-          script.write_text(prefix+'\n'+'\n'.join(helpers)+'\n'+tail)
-          PY
-          php -l pub/read-only.php
+          install -m600 tools/direct_demand/operations/max-existing-photo/{editor.php,batch_input.php,observe_pair.php} pub/packet/
+          for script in pub/packet/*.php; do php -l "$script"; done
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -180,7 +224,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read only the exact existing MAX posts
+      - name: Apply one button to the same existing SRNTY MID
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -191,13 +235,28 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); print("REVIEW_PREFLIGHT " + json.dumps(d,ensure_ascii=False)); assert d["ok"] and d["provider_writes"] == d["db_writes"] == d["new_posts"] == 0'
+          tar -C pub/packet -cf - apply.php editor.php batch_input.php observe_pair.php |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-srnty-XXXXXXXX); trap "rm -f -- \"$d/apply.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\"; rm -f -- \"$d/plan.json\" \"$d/approval.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/apply.php" --seal; php "$d/apply.php" --activate' > pub/registry.json || test -s pub/registry.json
+          python3 -c 'import json; d=json.loads(open("pub/registry.json").read().splitlines()[-1]); print("SRNTY_EXISTING_EDIT " + json.dumps(d,ensure_ascii=False)); assert d["state"] == "existing_max_message_updated_and_verified" and d.get("new_posts") == d.get("ad_writes") == 0'
+      - name: Independently reread the same public SRNTY URL
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --max-time 25 --max-filesize 1200000 \
+            'https://max.ru/anytour/AaDnuqwoCqA' > pub/srnty-public.html
+          python3 - <<'PY'
+          import html, re
+          from pathlib import Path
+          page=html.unescape(Path('pub/srnty-public.html').read_text())
+          assert re.search(r'SRNTY[\s\u00a0]+Sahl[\s\u00a0]+Hasheesh',page,re.I)
+          print("SRNTY_PUBLIC_ADDRESS_VERIFIED=true")
+          PY
       - name: Save bounded match evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-srnty-review-preflight
+          name: issue-1566-srnty-existing-post-edit
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
