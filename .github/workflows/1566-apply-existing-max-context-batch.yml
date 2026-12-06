@@ -1,7 +1,7 @@
 name: "#1566 Bind the two admitted existing Meraki and Papillon contexts"
 on:
   push:
-    branches: [audit/1566-existing-max-context-batch-20261206]
+    branches: [audit/1566-two-bindings-current-app-20261207]
     paths: ['.github/workflows/1566-apply-existing-max-context-batch.yml']
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45' &&
+      github.event.before == 'a363a9a62390588b467024772bbce31c8d8988ac' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -41,16 +41,16 @@ jobs:
           {"state":"waiting_for_current_editor_admission","shared_editor":null,"route_proof":null,"rows":{}}
           JSON
           jq -e '.state=="returned_to_hotel_content" and (.rows|type=="object" and length>0)' pub/admission-envelope.json > /dev/null
-          git merge-base --is-ancestor cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45 HEAD
+          git merge-base --is-ancestor a363a9a62390588b467024772bbce31c8d8988ac HEAD
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
             jq -e '.user.id==226193297 and .body=="PR1867: установлено, выпуск свободен"' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/issues/1566" > pub/editor-issue.json
-          for record in 7320449705 7459838485 6975336312; do
+          for record in 7320449705 7459838485 6975336312 7336465222; do
             gh api "/repos/$GITHUB_REPOSITORY/issues/comments/$record" > "pub/record-$record.json"
           done
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47711455621" |
-            jq -e '.conclusion=="success" and .head_sha=="fc12ad70110470398f083e7ee04a296e3284c75f" and .run_attempt==1' > /dev/null
-          gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/actions/runs/47711455621/jobs?per_page=100" |
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47711883809" |
+            jq -e '.conclusion=="success" and .head_sha=="f8b5a3aa6511db34f2a9fb402d566be7b3f11e1b" and .run_attempt==1' > /dev/null
+          gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/actions/runs/47711883809/jobs?per_page=100" |
             jq -e '[.[].jobs[] | select((.name=="regression" or .name=="guard") and .conclusion=="success")] | length==2' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47710107180" |
             jq -e '.conclusion=="success" and .head_sha=="f80b8d0d48697eeebb8fed9afae012c8db0f00b4" and .run_attempt==1' > /dev/null
@@ -64,7 +64,7 @@ jobs:
           issue=json.loads((public/"editor-issue.json").read_text())
           assert issue["number"]==1566 and issue["updated_at"]==envelope["shared_editor"]["issue_updated_at"]
           records=envelope["shared_editor"]["records"]
-          assert set(records)=={"7320449705","7459838485","6975336312"}
+          assert set(records)=={"7320449705","7459838485","6975336312","7336465222"}
           for key,expected in records.items():
               record=json.loads((public/f"record-{key}.json").read_text())
               assert str(record["id"])==key and record["user"]["id"]==226193297
