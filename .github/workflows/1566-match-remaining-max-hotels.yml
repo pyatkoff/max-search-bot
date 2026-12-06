@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '4823180c1dcf913d9d0b23d40ef38480239f7943' &&
+      github.event.before == '41929703131be0649b50f1f217f987137eb1bcf2' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -77,7 +77,7 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - editor.php restore_sunny_days_context.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/restore_sunny_days_context.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/restore_sunny_days_context.php" --check abf9f4ad6f920a49e6b10d150f898b2166cce1ac fdd20ca79b0bb1e98a33e93ba7b2d3ca975bcf2ddb8dae9bc4a353487bbc1272' > pub/registry.json || test -s pub/registry.json
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/restore_sunny_days_context.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/restore_sunny_days_context.php" --check abf9f4ad6f920a49e6b10d150f898b2166cce1ac' > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
           import json
           r=json.load(open('pub/registry.json'))
