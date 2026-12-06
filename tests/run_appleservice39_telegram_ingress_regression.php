@@ -232,30 +232,30 @@ appleTgCheck('new starts cannot replay an inconclusive send',
 $fail=false;
 
 $before=count($sent);
-$initial=$update(904,1,'/start as39_device-ipad');
+$initial=$update(914,1,'/start as39_device-ipad');
 $noConnection=static fn(array $owner,string $sender):?TelegramMessengerAdapter=>null;
 appleTgCheck('a missing outgoing connection leaves the captured reply pending and the lead visible',
     AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503
-    &&ManagerConversationService::repairEntryContext($one(904))['reply']['state']==='pending'&&count($sent)===$before);
-$pendingEvent=ManagerConversationService::repairEntryContext($one(904))['event_id'];
+    &&ManagerConversationService::repairEntryContext($one(914))['reply']['state']==='pending'&&count($sent)===$before);
+$pendingEvent=ManagerConversationService::repairEntryContext($one(914))['event_id'];
 $alertCount=count($alerts);
 appleTgCheck('a fresh start resumes the same unsent reply once without another handoff',
-    $run($update(904,2,'/start'))===200&&$run($initial)===200&&$run($update(904,3,'/start as39_device-ipad'))===200
-    &&ManagerConversationService::repairEntryContext($one(904))['event_id']===$pendingEvent
-    &&ManagerConversationService::repairEntryContext($one(904))['reply']['state']==='delivered'
+    $run($update(914,2,'/start'))===200&&$run($initial)===200&&$run($update(914,3,'/start as39_device-ipad'))===200
+    &&ManagerConversationService::repairEntryContext($one(914))['event_id']===$pendingEvent
+    &&ManagerConversationService::repairEntryContext($one(914))['reply']['state']==='delivered'
     &&count($sent)===$before+1&&count($alerts)===$alertCount);
 
-$initial=$update(905,1,'/start as39_device-ipad');
+$initial=$update(915,1,'/start as39_device-ipad');
 $before=count($sent);
 appleTgCheck('a different opaque start cannot resume a saved service reply',
     AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503
-    &&$run($update(905,2,'/start unrelated-entry'))===200
-    &&ManagerConversationService::repairEntryContext($one(905))['reply']['state']==='pending'&&count($sent)===$before);
-$answered=$one(905);
+    &&$run($update(915,2,'/start unrelated-entry'))===200
+    &&ManagerConversationService::repairEntryContext($one(915))['reply']['state']==='pending'&&count($sent)===$before);
+$answered=$one(915);
 $pdo->prepare("UPDATE conversations SET status='manager',manager_id=55 WHERE id=?")->execute([$answered['id']]);
 appleTgCheck('a manager reply keeps subsequent starts quiet',
     ConversationRecorder::outboundForConversation((int)$answered['id'],'telegram','Уже ответили','manager',55,[],'99881')
-    &&$run($update(905,3,'/start as39_device-ipad'))===200&&count($sent)===$before);
+    &&$run($update(915,3,'/start as39_device-ipad'))===200&&count($sent)===$before);
 
 $rejectedSends=0;
 $rejectedFactory=static function()use(&$rejectedSends):TelegramMessengerAdapter{
@@ -263,13 +263,13 @@ $rejectedFactory=static function()use(&$rejectedSends):TelegramMessengerAdapter{
         public function lastFailure():?array{return ['category'=>'blocked','http_code'=>403];}
     };
 };
-$initial=$update(906,1,'/start as39_device-ipad');
+$initial=$update(916,1,'/start as39_device-ipad');
 appleTgCheck('a definite Telegram refusal is saved and visible without retrying the original request',
     AppleService39TelegramIngress::handle($binding,$initial,$rejectedFactory,$notify)===200
-    &&ManagerConversationService::repairEntryContext($one(906))['reply']['state']==='rejected'
-    &&ManagerConversationService::repairEntryContext($one(906))['reply']['reason']==='blocked'
+    &&ManagerConversationService::repairEntryContext($one(916))['reply']['state']==='rejected'
+    &&ManagerConversationService::repairEntryContext($one(916))['reply']['reason']==='blocked'
     &&AppleService39TelegramIngress::handle($binding,$initial,$rejectedFactory,$notify)===200
-    &&$run($update(906,2,'/start as39_device-ipad'))===200&&$rejectedSends===1&&count($sent)===$before);
+    &&$run($update(916,2,'/start as39_device-ipad'))===200&&$rejectedSends===1&&count($sent)===$before);
 $before=count($sent);
 appleTgCheck('first ordinary incoming message triggers a single neutral acknowledgement',
     $run($update(902,1,'Здравствуйте'))===200&&$run($update(902,2,'Есть вопрос'))===200
