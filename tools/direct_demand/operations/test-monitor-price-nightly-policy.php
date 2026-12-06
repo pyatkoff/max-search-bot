@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-native-policy.php';
 $checks=0;
 function check(bool $ok,string $case):void {global $checks;if(!$ok)throw new RuntimeException($case);$checks++;}
 function rejects(callable $fn,string $reason):void {

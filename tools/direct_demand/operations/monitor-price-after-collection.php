@@ -5,6 +5,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-journal-preparation.php';
 require_once __DIR__.'/monitor-price-tv1582-manifest.php';
 require_once __DIR__.'/monitor-price-tv1582-recovery.php';
