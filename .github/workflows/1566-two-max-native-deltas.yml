@@ -1,4 +1,4 @@
-name: "#1566 Check exact old MAX binding evidence after 304 accepted"
+name: "#1566 Compare Meraki stored and live hashes with the same adapter"
 on:
   push:
     branches: [audit/1566-two-max-native-deltas-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '1b3e86be063f1f0821f49e03a42959eee40b15bc' &&
+      github.event.before == '4428e3e5a63fddafb35a35fcf4973d459b2f578f' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -57,7 +57,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Compare six addresses and verify missing TVID fields in the saved inventory
+      - name: Read one Meraki preimage and recompute the historical fingerprint
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -73,8 +73,8 @@ jobs:
           python3 - <<'PY'
           import json
           r=json.load(open('pub/registry.json'))
-          print("MAX_EXISTING_CONTEXT_REMAINING_PROOF "+json.dumps(r,ensure_ascii=False))
-          assert r['state']=='diagnosed' and len(r['rows'])==6 and r['prior_inventory_mids']==54
+          print("MAX_MERAKI_HASH_PREIMAGE_PROOF "+json.dumps(r,ensure_ascii=False))
+          assert r['state']=='diagnosed' and len(r['rows'])==1 and r['rows'][0]['hotel_id']==80964
           assert r['provider_writes']==r['db_writes']==r['new_posts']==0
           PY
       - name: Save the exact read-only checkpoint
