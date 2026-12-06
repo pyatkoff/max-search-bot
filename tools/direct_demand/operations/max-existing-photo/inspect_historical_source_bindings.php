@@ -104,10 +104,43 @@ try {
         maxEditNeed(($p['external_message_id'] ?? '') === 'mid.ffffc1752b045fed01a1d51e37477878'
             && (int)($p['version_id'] ?? 0) === 4376, 'papillon_version_changed');
         $live = maxEditRead($p['external_message_id'],MAIN_MAX);
-        $old = markDetails($p['snapshot']);
-        $now = markDetails($live['snapshot']);
-        $papillon = ['same_url_set'=>$old['link_hashes']===$now['link_hashes'],'same_text'=>$p['snapshot']['text']===$live['snapshot']['text'],
-            'stored'=>$old,'live'=>$now];
+        $native = $live['snapshot'];
+        $stored = $p['snapshot'];
+        $counts = static function (array $nodes): array {
+            $quotes = $unquoted = [];
+            foreach ($nodes as $node) {
+                if (($node['type'] ?? '') === 'quote') {
+                    $quotes[] = $node;
+                    continue;
+                }
+                ksort($node);
+                $unquoted[] = maxEditJson($node);
+            }
+            sort($unquoted);
+            return ['quote_count'=>count($quotes),'nonquote'=>$unquoted];
+        };
+        $old = $counts($stored['markup'] ?? []);
+        $now = $counts($native['markup'] ?? []);
+        $channel = $registry->channel(MAX_PROJECT,'max',MAX_BOT,MAIN_MAX);
+        $button = ChannelPostButtonTransport::buttonUrl($p);
+        $label = ChannelPostButtonTransport::buttonLabel($p);
+        $source = $registry->publication(438);
+        $orig = maxEditRead($source['external_message_id'],HOTEL_MAX);
+        $map = json_decode(file_get_contents(getcwd().'/resources/max2-common-v2/canonical-map-v1055.json'),
+            true,32,JSON_THROW_ON_ERROR)['bindings_by_post_id'][438] ?? [];
+        $papillon = ['same_nonquote_markup'=>$old['nonquote']===$now['nonquote'],
+            'same_text'=>$stored['text']===$native['text'],'quote_count_stored'=>$old['quote_count'],'quote_count_live'=>$now['quote_count'],
+            'same_photo_ids'=>maxEditPhotos($stored)===maxEditPhotos($native) && count(maxEditPhotos($native))===1,
+            'same_native_timestamp'=>($stored['raw_body']['timestamp']??null)===($live['message']['timestamp']??null),
+            'same_existing_button'=>ChannelPostIncomingAdapter::containsOnlyButton($native,$button,$label),
+            'stored_fingerprint'=>$p['content_hash'],
+            'live_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($native,$button,(string)$channel['bot_url']),
+            'stored_recalculated'=>ChannelPostIncomingAdapter::contentFingerprint($stored,$button,(string)$channel['bot_url']),
+            'source_version'=>(int)$source['version_id'],
+            'source_unchanged_id'=>($source['external_message_id']??'')==='mid.ffffb6caf0606fed01a1a9bbc857077d',
+            'canonical_hotel_id'=>(int)($map['hotel_id']??0),
+            'canonical_source_url'=>$map['post_url']??null,
+            'source_title_verified'=>mb_stripos(mb_substr((string)$orig['snapshot']['text'],0,330),'Papillon Zeugma')!==false];
     } finally {
         $pdo->rollBack();
     }

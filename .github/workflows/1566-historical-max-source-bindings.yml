@@ -1,4 +1,4 @@
-name: "#1566 Check four unresolved MAX source histories and the Papillon markup"
+name: "#1566 Prove the exact remaining markup differences of Papillon without writes"
 on:
   push:
     branches: [audit/1566-historical-max-source-bindings-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '79d35c6401d71b03a7fa2308810aa6abdb1097cd' &&
+      github.event.before == 'ec166994b24679a823f08d02960b1344c1e5feeb' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
