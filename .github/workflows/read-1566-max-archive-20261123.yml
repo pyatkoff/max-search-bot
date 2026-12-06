@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'f50caf726a05d0ea1779bd57dc2d14bf7fc80508' &&
+      github.event.before == 'cca0f43cd491ec0dccbbc3f01625f3b5e3de560b' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -98,11 +98,11 @@ jobs:
                   $clipUrl=$urls['mp4_144']??$urls['mp4_240']??$urls['mp4_360']??$urls['mp4_480']??$urls['mp4_720']??$urls['mp4_1080']??'';
                   $row['video_renditions']=array_keys(array_filter((array)$urls,'is_string'));
                   $row['cdn_host']=is_string($clipUrl) && $clipUrl!=='' ? parse_url($clipUrl,PHP_URL_HOST) : null;
-                  if (is_string($clipUrl) && $clipUrl!=='') {
-                      $media=clipBytes($clipUrl,9000000);
-                      if ($media!==null && strlen($media)>16 && substr($media,4,4)==='ftyp') {
-                          $row['clip']=base64_encode($media);
-                      }
+                  if (is_string($clipUrl) && strlen($clipUrl)<6000 && str_starts_with($clipUrl,'https://')
+                      && preg_match('/\Amaxvd[0-9]+\.okcdn\.ru\z/D',(string)$row['cdn_host'])
+                      && !preg_match('/[\x00-\x20\x7f]/',$clipUrl)
+                      && !parse_url($clipUrl,PHP_URL_USER) && !parse_url($clipUrl,PHP_URL_PORT)) {
+                      $row['transient_video_uri']=$clipUrl;
                   }
                   $out['rows'][]=$row;
               }
@@ -168,8 +168,8 @@ jobs:
           from concurrent.futures import ThreadPoolExecutor
           def read_frames(row):
               frames=row.pop('frames')
-              clip=row.pop('clip',None)
-              row['clip_downloaded']=clip is not None
+              uri=row.pop('transient_video_uri',None)
+              row['video_available']=uri is not None
               ocr=[]; skipped=0
               with tempfile.TemporaryDirectory() as work:
                   folder=pathlib.Path(work)
@@ -178,18 +178,20 @@ jobs:
                       path=folder/f'preview-{index}.jpg'
                       path.write_bytes(base64.b64decode(blob,validate=True))
                       photos.append(path)
-                  if clip:
-                      path=folder/'original.mp4'
-                      path.write_bytes(base64.b64decode(clip,validate=True))
+                  if uri:
                       duration=int(row.get('duration') or 0)
                       if duration>1000: duration=duration//1000
                       for second in sorted({0,2,5,10,15,duration//2,max(0,duration-5)}):
                           if second and second>=duration: continue
                           frame=folder/f'frame-{second}.jpg'
-                          subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-threads','1','-filter_threads','1',
-                              '-ss',str(second),'-i',str(path),'-an','-frames:v','1','-vf','scale=1080:-2',
-                              '-q:v','4','-threads','1',str(frame)],capture_output=True,timeout=10)
-                          if frame.exists(): photos.append(frame)
+                          try:
+                              result=subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-threads','1',
+                                  '-filter_threads','1','-rw_timeout','5000000','-protocol_whitelist','https,tls,tcp',
+                                  '-ss',str(second),'-i',uri,'-an','-frames:v','1','-vf','scale=1080:-2',
+                                  '-q:v','4','-threads','1',str(frame)],capture_output=True,timeout=7)
+                          except subprocess.TimeoutExpired:
+                              continue
+                          if result.returncode==0 and frame.exists(): photos.append(frame)
                   for path in photos:
                       try:
                           o=subprocess.run(['tesseract',str(path),'stdout','--psm','11'],capture_output=True,timeout=12,text=True,
