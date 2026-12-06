@@ -1,0 +1,67 @@
+name: "#1566 Identify two single-hotel MAX forms and join the existing source map"
+on:
+  push:
+    branches: [audit/1566-four-max-original-price-forms-20261207]
+    paths: ['.github/workflows/1566-join-two-max-original-forms.yml']
+permissions:
+  contents: read
+jobs:
+  public-form-read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '96cd7361a268f74f7e3677ed7e8100bc31685feb' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read the two original forms and join exact Tourvisor ID to the existing source map
+        run: |
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          import json
+          import re
+          
+          class OriginalHotelForm(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.selected = set()
+          
+              def handle_starttag(self, tag, attributes):
+                  attributes = dict(attributes)
+                  value = attributes.get('value') or ''
+                  if (tag == 'input' and attributes.get('name') == 'hotel'
+                          and 'checked' in attributes and re.fullmatch(r'[1-9][0-9]{0,8}', value)
+                          and attributes.get('id') == 'hotel' + value):
+                      self.selected.add(value)
+          
+          class DoNotRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          links = json.loads('[["https://max.ru/anytour/AaFjm7BjeYs","https://anytour.online/poisk-turov-tg/x6o2s69i3h/"],["https://max.ru/anytour/AaGR3PcJD8A","https://anytour.online/poisk-turov-tg/q56er9e66s/"]]')
+          binding = json.loads(Path('resources/max2-common-v2/canonical-map-v1055.json').read_text())
+          assert binding['source_map_sha256'] == '581591d2165213a65b53a457123f3078fd36b0db1bbf664d91008efa359e5595'
+          assert len(binding['bindings_by_post_id']) == 1055
+          
+          def inspect(row):
+              post, form = row
+              assert re.fullmatch(r'https://anytour\.online/poisk-turov(?:-tg|-max)?/[a-z0-9]{6,24}/?', form)
+              response = build_opener(DoNotRedirect()).open(Request(form, headers={'User-Agent':'AnyTour existing post audit'}), timeout=12)
+              with response:
+                  assert response.status == 200 and response.url == form
+                  body = response.read(1500001)
+                  assert len(body) <= 1500000
+                  parser = OriginalHotelForm()
+                  parser.feed(body.decode(response.headers.get_content_charset() or 'utf-8'))
+              sources = [{key: value for key, value in item.items() if key != 'alias'}
+                         for item in binding['bindings_by_post_id'].values()
+                         if item['hotel_id'] in parser.selected and item['offer_id'] == 'max_' + item['hotel_id']]
+              return {'post_url':post,'form_url':form,'selected_tvid':sorted(parser.selected),'canonical_source_rows':sources}
+          
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              result = list(pool.map(inspect, links))
+          print('MAX_SINGLE_FORM_CANONICAL_JOIN ' + json.dumps({'rows':result,'new_posts':0,'registry_writes':0}))
+          PY
