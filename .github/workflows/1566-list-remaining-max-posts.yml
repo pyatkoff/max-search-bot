@@ -1,0 +1,185 @@
+name: "#1566 List existing MAX archive posts outside the 289 transfers"
+on:
+  push:
+    branches: [audit/1566-list-remaining-max-posts-20261206]
+    paths: ['.github/workflows/1566-list-remaining-max-posts.yml']
+permissions:
+  contents: read
+jobs:
+  registry:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.sender.id == 226193297 &&
+      github.event.before == '22ff4b4b66bcf3cb1b25916d6f9ffd42f0f2d7be' &&
+      github.event.created == false && github.event.forced == false &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Prepare the read-only historical search
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $channel = '-68765999669267';
+          $transferred = array_fill_keys(json_decode('["mid.ffffc1752b045fed01a094c193680c0f","mid.ffffc1752b045fed019fd1089e775ecc","mid.ffffc1752b045fed01a01044fef81c8a","mid.ffffc1752b045fed019b0d3efe3a53a6","mid.ffffc1752b045fed019d97340e5d3b52","mid.ffffc1752b045fed01a076e6558b0796","mid.ffffc1752b045fed019dd46098e13b40","mid.ffffc1752b045fed01a120af414f3af2","mid.ffffc1752b045fed019bc626978a37fd","mid.ffffc1752b045fed019b220d05567ba1","mid.ffffc1752b045fed019b36b71a1322bc","mid.ffffc1752b045fed019aee56fd27270f","mid.ffffc1752b045fed019ecf72f6e26c50","mid.ffffc1752b045fed019aa624a8c82841","mid.ffffc1752b045fed019ac4e4ade3085b","mid.ffffc1752b045fed01a0c3f1440b4385","mid.ffffc1752b045fed019ebaf0bbe8177e","mid.ffffc1752b045fed019f4b34e8c351a4","mid.ffffc1752b045fed019d1a96678e38da","mid.ffffc1752b045fed019bd0ff375f1090","mid.ffffc1752b045fed019f1ca0532d1966","mid.ffffc1752b045fed019e9cf4b2645d32","mid.ffffc1752b045fed019cf147283d75ce","mid.ffffc1752b045fed019c6bff92fc577c","mid.ffffc1752b045fed019c04ab6cd52c66","mid.ffffc1752b045fed019b0d42f9162d50","mid.ffffc1752b045fed019a9b9eadc056d8","mid.ffffc1752b045fed019cbd888a39056f","mid.ffffc1752b045fed019deda50ad36b43","mid.ffffc1752b045fed019d53a38c143ee1","mid.ffffc1752b045fed019e5f5d3e9a1c92","mid.ffffc1752b045fed019f034916691cdc","mid.ffffc1752b045fed019ad996d5d93676","mid.ffffc1752b045fed019b69c44ca42d14","mid.ffffc1752b045fed01a02476fc840574","mid.ffffc1752b045fed01a0b3e82d481ad9","mid.ffffc1752b045fed01a0e25556124d78","mid.ffffc1752b045fed019c669b83763340","mid.ffffc1752b045fed019c8558e6737a0c","mid.ffffc1752b045fed019b5a54e5465e1e","mid.ffffc1752b045fed019ee95367b6667c","mid.ffffc1752b045fed019a77f2e870047e","mid.ffffc1752b045fed019df33ab40533f5","mid.ffffc1752b045fed019d90dddeec7355","mid.ffffc1752b045fed019ea2044a97156d","mid.ffffc1752b045fed019b554bd9ab4653","mid.ffffc1752b045fed019ab542b809409c","mid.ffffc1752b045fed019c5c3691bc41f9","mid.ffffc1752b045fed019acaa272b82c7f","mid.ffffc1752b045fed019f7ef2b5a36e25","mid.ffffc1752b045fed019b40cbfb766d22","mid.ffffc1752b045fed019c5ca663163542","mid.ffffc1752b045fed01a0d87111892a94","mid.ffffc1752b045fed019a3004aae3460c","mid.ffffc1752b045fed019d3e45fa3c0aee","mid.ffffc1752b045fed019beae380394932","mid.ffffc1752b045fed019f93423d06001e","mid.ffffc1752b045fed019bd5cad9be1f04","mid.ffffc1752b045fed019d67ba52433fc3","mid.ffffc1752b045fed019e4f9d60f121d5","mid.ffffc1752b045fed019a967ea83c6cdb","mid.ffffc1752b045fed019be0bf1a841f91","mid.ffffc1752b045fed019d627edfc84db6","mid.ffffc1752b045fed019d1fde95846aa6","mid.ffffc1752b045fed019ae8fbf2e92e5f","mid.ffffc1752b045fed019c9f5dae410ae9","mid.ffffc1752b045fed019cc81581ed7e25","mid.ffffc1752b045fed019a4fe3bf3665b8","mid.ffffc1752b045fed019f45cb8a5460f6","mid.ffffc1752b045fed019a3f42c5d92375","mid.ffffc1752b045fed01a125f8c55c4fc4","mid.ffffc1752b045fed019f6f1ed3b46d12","mid.ffffc1752b045fed019fd10771555c57","mid.ffffc1752b045fed019dba83de551c3f","mid.ffffc1752b045fed019bd0faa38b535a","mid.ffffc1752b045fed019b977c6a243c1f","mid.ffffc1752b045fed019a39eeef461a1f","mid.ffffc1752b045fed01a13048c6af1105","mid.ffffc1752b045fed019b4bd5512a63d6","mid.ffffc1752b045fed019d5dd0e7831750","mid.ffffc1752b045fed019a699aaaa76dae","mid.ffffc1752b045fed019cf0e2ae584483","mid.ffffc1752b045fed019eb5afafd07002","mid.ffffc1752b045fed019cfbb84012065e","mid.ffffc1752b045fed019ff0e23bf611f5","mid.ffffc1752b045fed019d10ff4955129b","mid.ffffc1752b045fed019c7fc3e8a55232","mid.ffffc1752b045fed019b367894ed53c3","mid.ffffc1752b045fed01a0f23cd1603d4a","mid.ffffc1752b045fed01a05c190f737852","mid.ffffc1752b045fed019c8a7b4d1d01aa","mid.ffffc1752b045fed019c32995d460eb0","mid.ffffc1752b045fed019c2d6b05c44cef","mid.ffffc1752b045fed019fd65dc0d62fc3","mid.ffffc1752b045fed019eb06bad1c4e5c","mid.ffffc1752b045fed019dfcb7b6d4590a","mid.ffffc1752b045fed019adeb47ad168e0","mid.ffffc1752b045fed019c475a85cd4a3c","mid.ffffc1752b045fed019d8b7ae19959cd","mid.ffffc1752b045fed019b8912034134b2","mid.ffffc1752b045fed019a828a23063fe7","mid.ffffc1752b045fed01a0b8d9f5bf018d","mid.ffffc1752b045fed019c660b5cdf2d44","mid.ffffc1752b045fed019e4a6c10843f00","mid.ffffc1752b045fed019abf870ea92d79","mid.ffffc1752b045fed01a04ce654b96d47","mid.ffffc1752b045fed019dab2238085f14","mid.ffffc1752b045fed019e070cb7e6429d","mid.ffffc1752b045fed019a77f119dd545a","mid.ffffc1752b045fed019aa1127b97255a","mid.ffffc1752b045fed019b1ceafe2d3a08","mid.ffffc1752b045fed019ad4c0f0cc7ebe","mid.ffffc1752b045fed019d24a66aed09d5","mid.ffffc1752b045fed019e211511282a2d","mid.ffffc1752b045fed019b2bb280517fab","mid.ffffc1752b045fed019dca21ecde5ba8","mid.ffffc1752b045fed019a2f83f47b362c","mid.ffffc1752b045fed01a101ebd45d28de","mid.ffffc1752b045fed01a038d11d861bf7","mid.ffffc1752b045fed01a09ffb7e7877b1","mid.ffffc1752b045fed01a0ce2c57ef1951","mid.ffffc1752b045fed019f21eba96a41be","mid.ffffc1752b045fed019fc19008af78d4","mid.ffffc1752b045fed019e6e7f5a2431bb","mid.ffffc1752b045fed019f64e8cbcd17de","mid.ffffc1752b045fed019cf7102522571e","mid.ffffc1752b045fed019ab0d60d935467","mid.ffffc1752b045fed019aca84b9721cb5","mid.ffffc1752b045fed019f367e5e6f3a38","mid.ffffc1752b045fed019b45e7791857f7","mid.ffffc1752b045fed019fdb56b68a7eab","mid.ffffc1752b045fed019e889feceb0e13","mid.ffffc1752b045fed019efe2453ab5cfe","mid.ffffc1752b045fed019a9190762c0d6c","mid.ffffc1752b045fed019a53f2052b273c","mid.ffffc1752b045fed01a07b1ca0190add","mid.ffffc1752b045fed01a08b24beb60c11","mid.ffffc1752b045fed019c575d6d7202cb","mid.ffffc1752b045fed019aabedaef40a10","mid.ffffc1752b045fed019d81803bad7a37","mid.ffffc1752b045fed019b9de24b483a10","mid.ffffc1752b045fed019e1be1361f2e5d","mid.ffffc1752b045fed019a88412bc2554e","mid.ffffc1752b045fed01a0004248d7106d","mid.ffffc1752b045fed019eca4fcca7326f","mid.ffffc1752b045fed019db5147edc22ca","mid.ffffc1752b045fed019c0e8f162313bb","mid.ffffc1752b045fed019c51b30fb55ff7","mid.ffffc1752b045fed019fad2d1c7b273c","mid.ffffc1752b045fed019ef394dadd0d39","mid.ffffc1752b045fed019ba7a49010745c","mid.ffffc1752b045fed019bbc92355d070f","mid.ffffc1752b045fed019fc6b5b0852353","mid.ffffc1752b045fed019c4275e8de19f0","mid.ffffc1752b045fed019ac4bb5057477c","mid.ffffc1752b045fed019c7fc4cb510cb3","mid.ffffc1752b045fed019d85a338ea1b27","mid.ffffc1752b045fed019b7487919a7d7c","mid.ffffc1752b045fed019bf538dc4352cd","mid.ffffc1752b045fed01a01f1442cd5959","mid.ffffc1752b045fed019c0e8904cf529c","mid.ffffc1752b045fed019b0329eb4153ea","mid.ffffc1752b045fed019a53f1bffc5448","mid.ffffc1752b045fed019bb191b6fb0a29","mid.ffffc1752b045fed019f5fb7403c2ce1","mid.ffffc1752b045fed019e5510474f73d2","mid.ffffc1752b045fed01a057b7ac2128a3","mid.ffffc1752b045fed019c99bf3f337cbb","mid.ffffc1752b045fed01a134ab9ed74869","mid.ffffc1752b045fed019f40b28b30558c","mid.ffffc1752b045fed019fb7680d2d1be1","mid.ffffc1752b045fed019febad19a5633d","mid.ffffc1752b045fed019f9df97adf003c","mid.ffffc1752b045fed019ce752070f786d","mid.ffffc1752b045fed019ee4406b3f4530","mid.ffffc1752b045fed019af8bf9fe07361","mid.ffffc1752b045fed019a4893ab277409","mid.ffffc1752b045fed019cd368e188272e","mid.ffffc1752b045fed019e78e40bf155e4","mid.ffffc1752b045fed019a3f434fb813da","mid.ffffc1752b045fed019bb6a2a7d6450a","mid.ffffc1752b045fed01a0436e70941072","mid.ffffc1752b045fed01a0fcce0dc50c73","mid.ffffc1752b045fed019f797f36fd3412","mid.ffffc1752b045fed019abbdf2a1a3c48","mid.ffffc1752b045fed019bef75ccdb600a","mid.ffffc1752b045fed019e1be6e30439c5","mid.ffffc1752b045fed019c898faa786412","mid.ffffc1752b045fed019c3d251ce044cd","mid.ffffc1752b045fed019da0f779396440","mid.ffffc1752b045fed019c8f35b45462b8","mid.ffffc1752b045fed01a0aa565299012a","mid.ffffc1752b045fed01a048e897ef69df","mid.ffffc1752b045fed019d43409f1a1c5b","mid.ffffc1752b045fed01a0c817adeb5cb8","mid.ffffc1752b045fed019ccca9cab557ba","mid.ffffc1752b045fed019a8da8958909e8","mid.ffffc1752b045fed019b7a3369db5309","mid.ffffc1752b045fed019c7014dc45769a","mid.ffffc1752b045fed019e314dbc081d6e","mid.ffffc1752b045fed01a00a14f33d1197","mid.ffffc1752b045fed019de2999f1f21ce","mid.ffffc1752b045fed01a09ac4b8ec5665","mid.ffffc1752b045fed01a0e7baac280aa0","mid.ffffc1752b045fed019f177ed8df1943","mid.ffffc1752b045fed019bfef701880847","mid.ffffc1752b045fed019ed9e0af4924d4","mid.ffffc1752b045fed019ba2b6a2c11fd9","mid.ffffc1752b045fed019e64cd85d1114d","mid.ffffc1752b045fed019dbfab201a6b9e","mid.ffffc1752b045fed019d868060613f9a","mid.ffffc1752b045fed01a085e18b4e4602","mid.ffffc1752b045fed019c290e1334742d","mid.ffffc1752b045fed019eac5fd1c62d39","mid.ffffc1752b045fed019e82e6a18167c7","mid.ffffc1752b045fed019b70223a0d19c8","mid.ffffc1752b045fed019ab0d7fe233f4b","mid.ffffc1752b045fed01a13ab209274ae7","mid.ffffc1752b045fed019bf983d4413c46","mid.ffffc1752b045fed019ffa43c2db4f05","mid.ffffc1752b045fed019ae8fad6b7538a","mid.ffffc1752b045fed019ff56c48d53b74","mid.ffffc1752b045fed019caa6790895bd4","mid.ffffc1752b045fed0199e43dd2a87d84","mid.ffffc1752b045fed019fdb57d2a637db","mid.ffffc1752b045fed019fb21126c22ff4","mid.ffffc1752b045fed019f5ab011cf675c","mid.ffffc1752b045fed019ad4bfe4125377","mid.ffffc1752b045fed019c7554103139cc","mid.ffffc1752b045fed01a0e25482083972","mid.ffffc1752b045fed019fa27dca7703a5","mid.ffffc1752b045fed019a5de3e17f5f12","mid.ffffc1752b045fed019e40a7c736677e","mid.ffffc1752b045fed01a11b6be76024a9","mid.ffffc1752b045fed01a110eaf65b0cae","mid.ffffc1752b045fed019f8e52c68f2638","mid.ffffc1752b045fed019c5ca20dca51fb","mid.ffffc1752b045fed01a071bb17be2719","mid.ffffc1752b045fed019fb768ca33593f","mid.ffffc1752b045fed019c23699b782b3f","mid.ffffc1752b045fed019bb6a26a9901be","mid.ffffc1752b045fed01a013c8cf581536","mid.ffffc1752b045fed019d71932b30617b","mid.ffffc1752b045fed01a0ed31fa5b30ed","mid.ffffc1752b045fed019f0d66825c5fd5","mid.ffffc1752b045fed019c3d227fd652d5","mid.ffffc1752b045fed019dd92308137778","mid.ffffc1752b045fed019d2ed8a79c6355","mid.ffffc1752b045fed01a10b7747055404","mid.ffffc1752b045fed019ef8b30b7b1628","mid.ffffc1752b045fed019c1def1c57215b","mid.ffffc1752b045fed019fcc0d5d203bf2","mid.ffffc1752b045fed019c1429ac36789c","mid.ffffc1752b045fed01a0af80c55271ab","mid.ffffc1752b045fed019a6ded555074aa","mid.ffffc1752b045fed019e3a786f9f2f1b","mid.ffffc1752b045fed019b9351a62c2ff1","mid.ffffc1752b045fed019dde4a7cf24d00","mid.ffffc1752b045fed019f88dabe0a43c4","mid.ffffc1752b045fed019f5094a9745409","mid.ffffc1752b045fed019a6320670f1e63","mid.ffffc1752b045fed019e9320db922723","mid.ffffc1752b045fed019eee618646596d","mid.ffffc1752b045fed019e2b4cd7832083","mid.ffffc1752b045fed019b328a620403ed","mid.ffffc1752b045fed019f127ab59d1b13","mid.ffffc1752b045fed019b4bd30b7f53d8","mid.ffffc1752b045fed01a02e25e65b4007","mid.ffffc1752b045fed019f2be11f6f4ff4","mid.ffffc1752b045fed019cdc5a78da2f39","mid.ffffc1752b045fed019e8e2537e07d60","mid.ffffc1752b045fed019dafc2bfd06b56","mid.ffffc1752b045fed019f3bfc45091222","mid.ffffc1752b045fed019a585c1aaa1f39","mid.ffffc1752b045fed019e6a822ba3465a","mid.ffffc1752b045fed019f272e99a915c3","mid.ffffc1752b045fed019ebfd9ecb82551","mid.ffffc1752b045fed01a0196c6f954334","mid.ffffc1752b045fed019eab56076f3d40","mid.ffffc1752b045fed019c09b0cb847a5a","mid.ffffc1752b045fed01a06737110b7ee5","mid.ffffc1752b045fed019cae1821961d2b","mid.ffffc1752b045fed019edec4de843c85","mid.ffffc1752b045fed01a17d1c59ca201a","mid.ffffc1752b045fed01a1b0d12f472628","mid.ffffc1752b045fed019ed455b5ed78ff","mid.ffffc1752b045fed01a0d3509e520772","mid.ffffc1752b045fed01a080c424437df7","mid.ffffc1752b045fed019b83cec57a06b1"]', true, 16, JSON_THROW_ON_ERROR), true);
+          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0];
+
+          function publicUrl(string $mid): string
+          {
+              return 'https://max.ru/anytour/' . rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=');
+          }
+
+          function captionPreview(array $message): string
+          {
+              $caption = html_entity_decode((string)($message['body']['text'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+              $caption = preg_replace('/https?:\/\/\S+/u', '', $caption) ?? $caption;
+              $caption = trim(preg_replace('/[\p{Z}\s]+/u', ' ', $caption) ?? $caption);
+              if (mb_strlen($caption, 'UTF-8') > 124) {
+                  $caption = rtrim(mb_substr($caption, 0, 121, 'UTF-8')) . '…';
+              }
+              return $caption;
+          }
+
+          $stage = 'application';
+          try {
+              if (getcwd() !== $root || count($transferred) !== 289) {
+                  throw new RuntimeException('unexpected_input');
+              }
+              ob_start();
+              try {
+                  require $root . '/config.php';
+                  require_once $root . '/services/ChannelPostRuntime.php';
+              } finally {
+                  ob_end_clean();
+              }
+
+              $stage = 'archive';
+              $cursor = (int)floor(microtime(true) * 1000);
+              $seen = [];
+              $untransferred = [];
+              $complete = false;
+              for ($page = 1; $page <= 10; ++$page) {
+                  $response = ChannelPostApiTransport::buttonRequest(
+                      'max', 'GET', '/messages', ['chat_id' => $channel, 'from' => $cursor, 'to' => 1, 'count' => 100], null
+                  );
+                  $messages = $response['data']['messages'] ?? null;
+                  if (($response['http'] ?? 0) !== 200 || !empty($response['transport_error'])
+                      || !is_array($messages) || !array_is_list($messages) || count($messages) > 100) {
+                      throw new RuntimeException('archive_unavailable');
+                  }
+                  $next = $cursor;
+                  foreach ($messages as $message) {
+                      $mid = $message['body']['mid'] ?? '';
+                      $timestamp = $message['timestamp'] ?? null;
+                      if (($message['recipient']['chat_type'] ?? '') !== 'channel'
+                          || (string)($message['recipient']['chat_id'] ?? '') !== $channel
+                          || !is_int($timestamp) || $timestamp <= 0 || $timestamp > $cursor
+                          || !is_string($mid) || !preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid)) {
+                          throw new RuntimeException('malformed_entry');
+                      }
+                      $next = min($next, $timestamp);
+                      if (isset($seen[$mid])) {
+                          continue;
+                      }
+                      $seen[$mid] = true;
+                      if (isset($transferred[$mid])) {
+                          continue;
+                      }
+                      $types = array_values(array_filter(array_column($message['body']['attachments'] ?? [], 'type'),
+                          static fn(string $type): bool => $type !== 'inline_keyboard'));
+                      $untransferred[] = ['url' => publicUrl($mid), 'mid' => $mid, 'published_ms' => $timestamp,
+                          'caption' => captionPreview($message), 'media' => array_count_values($types)];
+                  }
+                  if (count($messages) < 100) {
+                      $complete = true;
+                      break;
+                  }
+                  if ($next >= $cursor) {
+                      throw new RuntimeException('stalled_cursor');
+                  }
+                  $cursor = $next;
+              }
+              if (!$complete) {
+                  throw new RuntimeException('incomplete_archive');
+              }
+              usort($untransferred, static fn(array $a, array $b): int => $b['published_ms'] <=> $a['published_ms']
+                  ?: strcmp($a['mid'], $b['mid']));
+              $missing = array_keys(array_diff_key($transferred, $seen));
+              $out = array_replace($out, ['ok' => true, 'observed_at' => gmdate(DATE_ATOM),
+                  'archive_posts' => count($seen), 'archive_pages' => $page, 'excluded_transfers' => count($transferred),
+                  'missing_transfer_mids' => $missing, 'remaining_posts' => count($untransferred), 'posts' => $untransferred]);
+          } catch (Throwable $e) {
+              $out['failed_stage'] = $stage;
+              $out['error_type'] = get_class($e);
+              if ($e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D', $e->getMessage())) {
+                  $out['stop_reason'] = $e->getMessage();
+              }
+          }
+          echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
+          exit($out['ok'] ? 0 : 2);
+          PHP
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: List the remaining big MAX posts without writes
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_REMAINING_POSTS " + json.dumps(d,ensure_ascii=False))'
+      - name: Save the bounded source matches
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-remaining-max-archive-posts
+          path: pub/registry.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove transient connection files
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
