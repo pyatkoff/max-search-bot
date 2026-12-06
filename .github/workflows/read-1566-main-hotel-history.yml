@@ -1,4 +1,4 @@
-name: "#1566 Seal the existing Turunc review plan without writing"
+name: "#1566 Add one button to the existing Turunc review"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -8,14 +8,14 @@ permissions:
   actions: read
   issues: read
 concurrency:
-  group: anytour-issue-1566-registry-read
+  group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == 'dd577fed859b456ca7bc392d725e2b8b5372b624' &&
+      github.event.before == '0f214973cc09ed56fc56d8d6f287c42a5362ac11' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -160,7 +160,7 @@ jobs:
                   'target_media'=>['image'],
                   'target_media_order_sha256'=>hash('sha256',maxEditJson($media)),
                   'target_caption_sha256'=>hash('sha256',(string)$snapshot['text']),
-                  'target_markup_sha256'=>maxEditMarkupDigest($snapshot['markup']??[]),
+                  'target_markup_sha256'=>hash('sha256',maxEditJson($snapshot['markup']??[])),
               ];
               maxEditNeed(maxEditPreservesApprovedReview($plan),'turunc_review_permission_outside_scope');
               $body=maxEditJson($plan); $planHash=hash('sha256',$body);
@@ -239,7 +239,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Seal the exact Turunc plan without a provider or database write
+      - name: Prepare and apply one button to the same existing Turunc MID
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -251,21 +251,37 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - apply.php editor.php batch_input.php observe_pair.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-turunc-seal-XXXXXXXX); trap "rm -f -- \"$d/apply.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\" \"$d/plan.json\" \"$d/approval.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/apply.php" --seal' > pub/seal.json || test -s pub/seal.json
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-turunc-XXXXXXXX); trap "rm -f -- \"$d/apply.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\" \"$d/plan.json\" \"$d/approval.json\" \"$d/canonical-prep.json\" \"$d/seal.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/apply.php" --seal > "$d/seal.json"; php "$d/apply.php" --prepare > "$d/canonical-prep.json"; php "$d/apply.php" --activate' > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
           import json
-          d=json.load(open("pub/seal.json"))
-          print("TURUNC_SEAL "+json.dumps(d,ensure_ascii=False))
-          assert d["ok"] and d["provider_writes"]==d["db_writes"]==d["new_posts"]==0
-          assert d["ready_for_in_place_preparation"]
+          lines=[x for x in open("pub/registry.json").read().splitlines() if x.strip()]
+          d=json.loads(lines[-1])
+          print("TURUNC_EXISTING_EDIT "+json.dumps(d,ensure_ascii=False))
+          assert d["state"]=="existing_max_message_updated_and_verified"
+          assert d.get("new_posts")==d.get("ad_writes")==0
           assert d["target_mid"]=="mid.ffffc1752b045fed019fa7b14aea5ee5"
+          assert d["hotel_id"]==1712
+          PY
+      - name: Independently reread the same public Turunc URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --max-time 25 --max-filesize 1200000             'https://max.ru/anytour/AZ-nsUrqXuU' > pub/turunc-public.html
+          python3 - <<'PY'
+          import html,re
+          from pathlib import Path
+          page=html.unescape(Path("pub/turunc-public.html").read_text())
+          assert re.search(r'Turunc[\s\u00a0]+Hotel',page,re.I)
+          print("TURUNC_PUBLIC_ADDRESS_VERIFIED=true")
           PY
       - name: Save bounded edit evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-turunc-sealed-plan
-          path: pub/seal.json
+          name: issue-1566-turunc-existing-post-edit
+          path: |
+            pub/registry.json
+            pub/turunc-public.html
           retention-days: 7
           if-no-files-found: warn
       - name: Remove runner-only connection material
