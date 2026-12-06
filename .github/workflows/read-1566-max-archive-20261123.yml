@@ -1,4 +1,4 @@
-name: "#1566 Search the complete small MAX history for missing hotel originals"
+name: "#1566 Verify one matching Royal Atlantis Icon original and old MAX post"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'bbd51a0d5f7dfc6eb8ee21529eee0342cb3fa00e' &&
+      github.event.before == 'dd37d01abcd6199ca9ffad5821a8905d528c68dc' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -27,102 +27,92 @@ jobs:
           declare(strict_types=1);
           ini_set('display_errors','0');
           ini_set('log_errors','0');
-          $app='6d6f7880806cce74da4a16569c01938793742543';
           $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $small='-80492244209683';
-          $targets=[
-            'AaBhZRPRMt4'=>['Fun Sun Smart Akman Beach','Fun Sun Smart Akman Park','Marvida Hotel Akman Park','Otium Park Club Akman','Club Akman Park','Akman Park','Akman Beach'],
-            'AZ_mmwHjeQQ'=>['Royal Atlantis Icon'],
-            'AZ-DrDljfPI'=>['Nova Life','NovaLife','Club Hotel Anjeliq','Club Anjeliq','Anjeliq Club'],
-            'AZ-DqmRQHF8'=>['Nova Life','NovaLife','Club Hotel Anjeliq','Club Anjeliq','Anjeliq Club'],
-            'AZ9qJiegAbI'=>['Cenger Blue Collection','Çenger Blue Collection','Cenger Blue','Çenger Blue'],
-          ];
-          function titleKey(string $title): string {
-              $text=html_entity_decode($title,ENT_QUOTES|ENT_HTML5,'UTF-8');
-              return ' '.trim(preg_replace('/[^\p{L}\p{N}]+/u',' ',mb_strtolower($text,'UTF-8'))??'').' ';
-          }
-          function checkApp(string $root,string $app): void {
-              if(getcwd()!==$root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))!==$app
-                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))!=='')
-                  throw new RuntimeException('installed_app_changed');
-          }
-          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'pages'=>0,'posts'=>0,'rows'=>[],'status'=>'bound_reached'];
-          $stage='application';
+          $app='6d6f7880806cce74da4a16569c01938793742543';
+          $sourceMid='mid.ffffb6caf0606fed01a1ebfb36fb4cd7';
+          $targetMid='mid.ffffc1752b045fed019fe69b01e37904';
+          $hotel=121821;
+          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app,'hotel_id'=>$hotel];
           $db=null;
-          try {
-              checkApp($root,$app);
-              ob_start();
+          $stage='installed_checkout';
+          function exactApp(string $root,string $app): bool {
+              return getcwd()===$root&&trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))===$app
+                  && trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))==='';
+          }
+          function exactNative(string $mid,string $id): ?array {
+              $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+              $m=$r['data']??null;
+              if(($r['http']??0)!==200 || !empty($r['transport_error']) || ($m['body']['mid']??'')!==$mid
+                  || ($m['recipient']['chat_type']??'')!=='channel' || (string)($m['recipient']['chat_id']??'')!==$id) return null;
+              return ChannelPostIncomingAdapter::maxSnapshot($m);
+          }
+          function catalogHasOffer(string $file,string $offer): ?bool {
+              $c=curl_init('https://app.anytoour.ru/feed/'.$file);
+              $body='';
               try {
+                  curl_setopt_array($c,[CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>12,CURLOPT_FOLLOWLOCATION=>false,
+                      CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
+                      CURLOPT_WRITEFUNCTION=>static function($h,string $part)use(&$body): int {
+                          if(strlen($body)+strlen($part)>5500000)return 0;
+                          $body.=$part;return strlen($part);
+                      }]);
+                  if(curl_exec($c)!==true || curl_getinfo($c,CURLINFO_RESPONSE_CODE)!==200)return null;
+              }finally{curl_close($c);}
+              $xml=simplexml_load_string($body,SimpleXMLElement::class,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
+              if(!$xml||!isset($xml->shop->offers))return null;
+              foreach($xml->shop->offers->offer as $row)if((string)$row['id']===$offer)return true;
+              return false;
+          }
+          try {
+              if(!exactApp($root,$app))throw new RuntimeException();
+              ob_start();
+              try{
                   require $root.'/config.php';
                   require_once $root.'/services/ChannelPostRuntime.php';
-              } finally { ob_end_clean(); }
-              $stage='native_history';
-              $cursor=(int)floor(microtime(true)*1000);
-              $seen=[]; $matches=[];
-              for($page=0;$page<24;++$page){
-                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages',['chat_id'=>$small,'from'=>$cursor,'to'=>1,'count'=>100],null);
-                  $messages=$r['data']['messages']??null;
-                  if(($r['http']??0)!==200 || !empty($r['transport_error']) || !is_array($messages)
-                      || !array_is_list($messages) || count($messages)>100) { $out['status']='native_page_unavailable';break; }
-                  ++$out['pages'];
-                  $next=$cursor;
-                  foreach($messages as $m){
-                      $mid=$m['body']['mid']??'';
-                      $ts=$m['timestamp']??null;
-                      if(($m['recipient']['chat_type']??'')!=='channel' || (string)($m['recipient']['chat_id']??'')!==$small
-                          || !is_int($ts) || $ts<=0 || $ts>$cursor || !is_string($mid)
-                          || !preg_match('/\Amid\.[0-9a-f]{32}\z/D',$mid)) throw new RuntimeException('malformed_history');
-                      $next=min($next,$ts);
-                      if(isset($seen[$mid]))continue;
-                      $seen[$mid]=true;
-                      $s=ChannelPostIncomingAdapter::maxSnapshot($m);
-                      if(!is_array($s))continue;
-                      $title=titleKey(mb_substr((string)($s['text']??''),0,330));
-                      $hit=[];
-                      foreach($targets as $slug=>$aliases) {
-                          foreach($aliases as $alias) if(str_contains($title,titleKey($alias))) $hit[$slug][]=$alias;
-                      }
-                      if($hit===[])continue;
-                      $public='https://max.ru/channel_anytour/'.rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=');
-                      $matches[$mid]=['source_url'=>$public,'source_mid'=>$mid,'timestamp_ms'=>$ts,
-                          'target_names'=>$hit,'source_media'=>array_column($s['attachments']??[],'type'),
-                          'source_has_one_button'=>array_sum(array_map('count',$s['keyboard']??[]))===1];
-                  }
-                  if(count($messages)<100) { $out['status']='end_of_history';break; }
-                  if($next>=$cursor) { $out['status']='cursor_unconfirmed';break; }
-                  $cursor=$next;
-              }
-              $out['posts']=count($seen);
+                  require_once $root.'/services/ChannelPostEntryService.php';
+              }finally{ob_end_clean();}
+              $stage='native_pair';
+              $source=exactNative($sourceMid,'-80492244209683');
+              $target=exactNative($targetMid,'-68765999669267');
+              if(!$source||!$target)throw new RuntimeException();
+              $title='Royal Atlantis Icon';
+              $out['source']=['url'=>$source['post_url'],'mid'=>$sourceMid,'name_matches'=>mb_stripos(mb_substr($source['text'],0,340),$title)!==false,
+                  'media'=>array_column($source['attachments'],'type'),'fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($source)];
+              $out['target']=['url'=>$target['post_url'],'mid'=>$targetMid,'name_matches'=>mb_stripos(mb_substr($target['text'],0,700),$title)!==false,
+                  'review'=>preg_match('/(?:отзыв|выбор турагента|наши туристы|впечатления)/iu',$target['text'])===1,
+                  'protected'=>preg_match('/(?:наш(?:а|и)? менеджер|видеокружок|доминикан|подборка\s+(?:отелей|туров))/iu',$target['text'])===1,
+                  'media'=>array_column($target['attachments'],'type'),'fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($target),
+                  'timestamp_ms'=>$target['raw_body']['timestamp']??null,'has_buttons'=>!empty($target['keyboard']),
+                  'has_linked_message'=>!empty($target['raw_body']['link']),
+                  'caption_sha256'=>hash('sha256',$target['text']),
+                  'markup_sha256'=>hash('sha256',json_encode($target['markup']??[],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))];
               $stage='readonly_registry';
-              $map=json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR)['bindings_by_post_id'];
               $db=ConversationDb::connection();
-              if($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')===false || !$db->beginTransaction())
-                  throw new RuntimeException('read_only_registry_unavailable');
-              $q=$db->prepare('SELECT p.id,p.current_version_id AS version_id,v.state
-                  FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id
-                  WHERE p.post_channel_id=9 AND p.external_message_id=?');
-              foreach($matches as $mid=>$row){
-                  $q->execute([$mid]);
-                  $registry=$q->fetchAll(PDO::FETCH_ASSOC);
-                  $q->closeCursor();
-                  $row['registry_count']=count($registry);
-                  $row['registry']=array_map(static function (array $r) use ($map): array {
-                      $binding=$map[(int)$r['id']]??[];
-                      return ['id'=>(int)$r['id'],'version_id'=>(int)$r['version_id'],'state'=>$r['state'],
-                          'canonical_hotel_id'=>$binding['hotel_id']??null,'canonical_offer_id'=>$binding['offer_id']??null];
-                  },$registry);
-                  $out['rows'][]=$row;
-              }
+              if($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')===false||!$db->beginTransaction())throw new RuntimeException();
+              $registry=new ChannelPostRegistryService($db);
+              $pub=$registry->publication(2364);
+              if(!$pub||($pub['external_message_id']??'')!==$sourceMid||($pub['snapshot']['post_url']??'')!==$out['source']['url'])throw new RuntimeException();
+              $button=ChannelPostButtonTransport::buttonUrl($pub);
+              $context=ChannelPostEntryService::resolve('max',$pub['start_payload'],$registry);
+              $out['source']+=['publication_id'=>(int)$pub['publication_id'],'version_id'=>(int)$pub['version_id'],
+                  'state'=>$pub['state'],'stored_hotel_id'=>(int)($pub['snapshot']['metadata']['hotel_catalog_id']??0),
+                  'content_hash'=>$pub['content_hash'],'same_original_photo'=>(string)($source['attachments'][0]['photo_id']??'')!==''
+                      && (string)$source['attachments'][0]['photo_id']===(string)($pub['snapshot']['attachments'][0]['photo_id']??''),
+                  'source_one_original_button'=>ChannelPostIncomingAdapter::containsOnlyButton($source,$button,ChannelPostButtonTransport::buttonLabel($pub)),
+                  'source_button_resolves_original'=>(int)($context['publication_id']??0)===2364&&($context['message_id']??'')===$sourceMid];
+              $q=$db->prepare("SELECT COUNT(*) FROM post_publications p LEFT JOIN post_versions v ON p.current_version_id=v.id 
+                  WHERE p.post_channel_id=4 AND (p.external_message_id=? OR
+                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END=?)");
+              $q->execute([$targetMid,(string)$hotel]);
+              $out['target']['registry_conflicts']=(int)$q->fetchColumn();
+              $q->closeCursor();
               $db->rollBack();
-              checkApp($root,$app);
-              $out['ok']=true;
-              $out['application_sha']=$app;
-              $out['observed_utc']=gmdate(DATE_ATOM);
-          } catch(Throwable $e) {
-              if($db&&$db->inTransaction())$db->rollBack();
-              $out['failed_stage']=$stage;
-          }
-          echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
+              $stage='public_feed';
+              $out['public_feed']=['max'=>catalogHasOffer('hotel-posts-max.xml','max_121821'),
+                  'combined'=>catalogHasOffer('hotel-posts-all.xml','max_121821')];
+              $out['ok']=exactApp($root,$app);
+          }catch(Throwable $e){if($db&&$db->inTransaction())$db->rollBack();$out['failed_stage']=$stage;}
+          echo json_encode($out,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),"\n";
           exit($out['ok']?0:2);
           PHP
           php -l pub/read-only.php
@@ -158,7 +148,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read the historical small channel without changes
+      - name: Verify the existing original, target, registry and public feeds
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -170,12 +160,12 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_LIVE_HISTORICAL_SOURCES " + json.dumps(d,ensure_ascii=False))'
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_ROYAL_EXISTING_PAIR " + json.dumps(d,ensure_ascii=False))'
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-missing-originals-in-small-max-history
+          name: issue-1566-royal-atlantis-icon-existing-pair
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
