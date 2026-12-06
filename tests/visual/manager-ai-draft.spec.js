@@ -134,6 +134,28 @@ async function settled(page){
   });
 }
 const aiViewports=[{width:390,height:420},{width:390,height:900},{width:430,height:900},{width:768,height:900},{width:1440,height:900}];
+
+for(const width of [390,1440])test(`Joined AI recommendation appears without a second click at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const pending={ok:true,prepared:false,preparation_state:'pending',revision:'1'.repeat(64),latest_message_id:35};
+  let finished=false;
+  const state=await setup(page,{previewHandler:async data=>{
+    if(!data.check_preparation)return {body:{ok:true,prepared:false}};
+    if(!finished)return {body:pending};
+    return {body:prepared({should_draft:false,draft:null,next_action:'no_contact',preparation_source:'manual_api'})};
+  }});
+  state.setAI(async data=>{expect(data.action).toBe('generate');return {body:pending}});
+  const reply=page.locator('#replyText'),status=page.locator('#aiDraftStatus');
+  await reply.fill('Ручной текст менеджера');await openAi(page);
+  await expect(status).toContainText('Ответ уже в очереди');
+  finished=true;
+  await expect(status).toContainText('Сейчас отвечать не нужно.');
+  await expect(reply).toHaveValue('Ручной текст менеджера');
+  expect(state.aiCalls().map(call=>call.action)).toEqual(['generate']);
+  expect(state.previewCalls().some(call=>call.check_preparation===true)).toBe(true);
+  await bounded(page);clean(state);
+});
+
 // Current native UI contract replaces the removed overlay/Insert-first presentation.
 // Existing auth, stale, retry, File and manual-send boundaries remain exercised below.
 for(const viewport of aiViewports)test('Editable AI preserves reading, native input, File and manager review '+viewport.width+'x'+viewport.height,async({page,browserName})=>{

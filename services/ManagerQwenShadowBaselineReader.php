@@ -17,10 +17,11 @@ final class ManagerQwenShadowBaselineReader
     private const MAX_PROPOSAL_BYTES = 32768;
     private const LANES = ['manual', 'prepared'];
 
-    public function __construct(private PDO $pdo, private array $optInManagerIds, private string $project = 'anytour')
+    public function __construct(private PDO $pdo, private array|string $optInManagerIds, private string $project = 'anytour')
     {
-        if ($project !== 'anytour' || !array_is_list($optInManagerIds) || count($optInManagerIds) > self::MAX_OPT_INS
-            || in_array(false, array_map(static fn($id) => is_int($id) && $id > 0, $optInManagerIds), true)) {
+        if ($project !== 'anytour' || ($optInManagerIds !== 'all'
+            && (!is_array($optInManagerIds) || !array_is_list($optInManagerIds) || count($optInManagerIds) > self::MAX_OPT_INS
+                || in_array(false, array_map(static fn($id) => is_int($id) && $id > 0, $optInManagerIds), true)))) {
             throw new InvalidArgumentException('shadow_baseline_invalid_scope');
         }
     }
@@ -105,7 +106,10 @@ final class ManagerQwenShadowBaselineReader
                 .' JOIN manager_prepared_reply_inputs i ON i.job_id=l.job_id AND i.receipt_id=l.receipt_id';
             $sourceGate = "r.status='ready' AND r.purpose='background'";
         }
-        $managers = implode(',', array_fill(0, count($this->optInManagerIds), '?'));
+        $managerIds = $this->optInManagerIds === 'all' ? [] : $this->optInManagerIds;
+        // All managers still requires an active assigned owner in this project and the normal eligibility checks.
+        $managerGate = $this->optInManagerIds === 'all' ? ''
+            : ' AND r.manager_id IN ('.implode(',', array_fill(0, count($managerIds), '?')).')';
         $idLength = $lane === 'manual' ? 32 : 64;
         $mysql = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
         $validId = $mysql
@@ -115,17 +119,17 @@ final class ManagerQwenShadowBaselineReader
         $sql = 'SELECT '.($mysql ? '/*+ MAX_EXECUTION_TIME(2000) */ ' : '')
             ."$idColumn AS baseline_id,$timeColumn AS captured_at,r.created_at AS created_at,"
             .'r.conversation_id,r.manager_id,r.project_key,r.context_revision,r.instruction_revision,r.latest_message_id,'
-            .'c.id,c.channel,c.status,c.source_id,c.started_at,c.last_message_at'
+            .'c.id,c.project_key AS conversation_project_key,c.channel,c.status,c.source_id,c.started_at,c.last_message_at'
             .' FROM '.$source.' JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key'
             ." AND c.manager_id=r.manager_id AND c.status='manager' AND c.is_test=0"
             .' JOIN managers m ON m.id=c.manager_id AND m.is_active=1'
-            ." WHERE $sourceGate AND $validId AND r.project_key=? AND r.manager_id IN ($managers)"
+            ." WHERE $sourceGate AND $validId AND r.project_key=? AND r.manager_id>0".$managerGate
             ." AND c.channel IN ('telegram','max') AND NOT ".InternalOwnerDialogueScope::conversationSql('c')
             .' AND (COALESCE(c.source_id,0)=0 OR EXISTS (SELECT 1 FROM conversation_sources s WHERE s.id=c.source_id AND s.is_active=1))'
             .' AND EXISTS (SELECT 1 FROM manager_projects mp JOIN projects p ON p.id=mp.project_id'
             .' WHERE mp.manager_id=r.manager_id AND p.project_key=r.project_key AND p.is_active=1)'
             ." AND $timeColumn>=? AND $timeColumn<=?";
-        $args = [$this->project, ...$this->optInManagerIds, self::utc($now-self::LOOKBACK_SECONDS), self::utc($now)];
+        $args = [$this->project, ...$managerIds, self::utc($now-self::LOOKBACK_SECONDS), self::utc($now)];
         if ($id !== null) {
             $sql .= " AND $idColumn=?";
             $args[] = $id;
@@ -150,6 +154,7 @@ final class ManagerQwenShadowBaselineReader
         $conversation = (int)$row['conversation_id'];
         if (!$this->cursor($lane, ['baseline_id' => $id, 'captured_at' => $captured], $now)
             || $created === null || $created > $captured
+            || $row['project_key'] !== $this->project || $row['conversation_project_key'] !== $this->project
             || !self::hex($row['context_revision'], 64) || !self::hex($row['instruction_revision'], 64)
             || !RoutingAccessService::canSeeConversation($manager, $row)
             || !ManagerPreparationPolicy::effective($this->pdo, $manager, $conversation, $this->project, $now)['allowed']) return null;

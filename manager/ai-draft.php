@@ -38,9 +38,10 @@ function aiDraftPreparationEvents(): ManagerPreparationMcpService
             ->eventConnectionAuthorizedAcrossProfiles('replies',$connection,$admin));
 }
 
-function aiDraftHasActivePreparation(int $cid,int $actor,array $before): bool
+function aiDraftHasActivePreparation(int $cid,int $actor,array $before,bool $startedOnly=false): bool
 {
-    if (!ManagerPreparedReplyService::hasPendingForViewer($cid,$actor,$before)) return false;
+    if (!ManagerPreparedReplyService::hasPendingForViewer($cid,$actor,$before,$startedOnly)) return false;
+    if ($startedOnly) return true;
     try {
         return aiDraftPreparationEvents()->hasActiveSubscriptions();
     } catch (Throwable $ignored) {
@@ -60,6 +61,19 @@ function aiDraftRespondPreparation(string $state,int $cid,int $actor,string $csr
         'revision'=>$after['revision'],'latest_message_id'=>$after['latest_message_id']]+$projection);
 }
 
+function aiDraftRespondManual(array $result,int $cid,int $actor,string $csrf,array $before,bool $prepared=false): never
+{
+    ManagerHttp::revalidateSession($actor,$csrf);
+    $after=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
+    if(empty($after['ok']))aiDraftRespond($after);
+    if(!hash_equals($before['revision'],$after['revision'])||(int)$after['owner_id']!==$actor
+        ||!empty($after['supervisor_read'])||($before['viewer_access_revision']??null)!==($after['viewer_access_revision']??null))
+        aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+    aiDraftRespond($result+['prepared'=>$prepared,'preparation_source'=>'manual_api',
+        'admission'=>ManagerAiReplyAdmission::unavailable(),'promise_candidates'=>ManagerPromiseCandidates::project($result,$after)]);
+}
+
+$generationLocked=false;
 try {
     // The normal auth chain has a legacy project UPSERT. This readiness check
     // must precede it, so drafting cannot repair or modify project metadata.
@@ -97,6 +111,14 @@ try {
         // Opening an authorized chat requests work through the existing ChatGPT
         // connection. This path never selects the manual model/API transport.
         session_write_close();
+        if(!$supervisor&&ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS)!==null){
+            ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
+            $after=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
+            if(empty($after['ok']))aiDraftRespond($after);
+            if(!hash_equals($before['revision'],$after['revision'])||(int)$after['owner_id']!==$actor)
+                aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+            aiDraftRespond(['ok'=>true,'requested'=>true,'queued'=>false,'preparation_state'=>'ready']+$projection+$policyProjection);
+        }
         $events = aiDraftPreparationEvents();
         if (!$events->hasActiveSubscriptions()) aiDraftRespond(['ok'=>false,'error'=>'preparation_unavailable']);
         $requested = ManagerPreparedReplyService::requestOnOpen($cid,$actor,$before);
@@ -161,9 +183,14 @@ try {
             if($passivePreview)unset($prepared['job_id']);
             aiDraftRespond($proposal+$prepared+$projection+$policyProjection);
         }
-        if (($data['check_preparation']??false)===true&&!empty($prepared['ok'])&&empty($prepared['prepared'])
-            &&aiDraftHasActivePreparation($cid,$actor,$before)) {
-            aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
+        if (($data['check_preparation']??false)===true&&!empty($prepared['ok'])&&empty($prepared['prepared'])) {
+            if(!$supervisor&&($manual=ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS))!==null)
+                aiDraftRespondManual($manual,$cid,$actor,(string)$data['csrf'],$before,true);
+            if(aiDraftHasActivePreparation($cid,$actor,$before))
+                aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
+            if(!ManagerPreparedReplyService::tryGeneration($cid))
+                aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
+            ManagerPreparedReplyService::releaseGeneration($cid);
         }
         aiDraftRespond($prepared+$projection+$policyProjection);
     }
@@ -190,9 +217,9 @@ try {
     // Do not hold the manager's session or a database snapshot while waiting
     // for the model: Inbox, logout and reassignment must remain independent.
     session_write_close();
-    if (aiDraftHasActivePreparation($cid,$actor,$before)) {
+    $generationLocked=ManagerPreparedReplyService::tryGeneration($cid);
+    if(!$generationLocked)
         aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
-    }
     // A worker can complete after the preview miss and before this request.
     // Only the click's fallback prefers that result; Another variant is explicit.
     $preferredRead=$data['prefer_prepared']??null;
@@ -203,6 +230,11 @@ try {
             aiDraftRespondPreparation('ready',$cid,$actor,(string)$data['csrf'],$before,$projection);
         }
     }
+    if(!$supervisor&&in_array($preferredRead,['preview','explicit'],true)
+        &&($manual=ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS))!==null)
+        aiDraftRespondManual($manual,$cid,$actor,(string)$data['csrf'],$before);
+    if(aiDraftHasActivePreparation($cid,$actor,$before,!$supervisor))
+        aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
     $inputEvidence = null;
     $generationInstructionRevision=hash('sha256',ManagerAiDraftService::instructions());
     $proposal = ManagerAiDraftService::generate($before['context'], null, $before['company_knowledge'] ?? null,
@@ -222,8 +254,14 @@ try {
     // Persist the bounded proposal and its captured input after fresh authorization.
     // A feedback outage must not discard an otherwise usable suggestion.
     $draftId = $supervisor?null:ManagerAiDraftFeedbackService::record($cid,$actor,$after,$proposal,null,$inputEvidence);
+    if($draftId!==null){
+        try{ManagerPreparedReplyService::retireQueuedForManual($cid,$actor,$after);}
+        catch(Throwable $ignored){/* The stored manual draft still prevents a duplicate worker handoff. */}
+    }
     try{$admission=ManagerAiReplyAdmission::manual($actor,$before,$after,$proposal,$inputEvidence,$generationInstructionRevision,hash('sha256',ManagerAiDraftService::instructions()),$draftId,time());}
     catch(Throwable $ignored){$admission=ManagerAiReplyAdmission::unavailable();}
+    try{ManagerPreparedReplyService::releaseGeneration($cid);}catch(Throwable $ignored){}
+    $generationLocked=false;
     aiDraftRespond($proposal + [
         'admission'=>$admission,
         'promise_candidates'=>ManagerPromiseCandidates::project($proposal,$before),
@@ -232,6 +270,9 @@ try {
         'draft_id'=>$draftId,
     ]+$projection);
 } catch (Throwable $error) {
+    if($generationLocked){
+        try{ManagerPreparedReplyService::releaseGeneration($cid);}catch(Throwable $ignored){}
+    }
     // No transcript, prompt, generated text, URL, credential or exception text.
     error_log('MANAGER_AI_DRAFT_FAILURE '.get_class($error));
     aiDraftRespond(['ok'=>false,'error'=>'context_unavailable']);
