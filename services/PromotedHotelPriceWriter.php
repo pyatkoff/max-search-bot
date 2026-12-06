@@ -25,13 +25,14 @@ final class PromotedHotelPriceWriter
         private readonly ?Closure $requireWindow = null,
     ) {}
 
-    /** Protect original HTML formatting. New price suffix contains plain text. */
+    /** Protect original HTML formatting around the plain-text price block. */
     public static function maxHtml(string $old, string $new, array $markup): string
     {
         $old16 = mb_convert_encoding($old, 'UTF-16LE', 'UTF-8');
         $new16 = mb_convert_encoding($new, 'UTF-16LE', 'UTF-8');
         self::need(array_is_list($markup) && count($markup) <= 100, 'invalid_max_markup');
         usort($markup, static fn(array $a, array $b): int => ($a['from'] ?? -1) <=> ($b['from'] ?? -1));
+        $shifted = self::priceMarkup($old, $new, $markup, 'from');
         $tags = ['strong'=>'b', 'emphasized'=>'i', 'underline'=>'u', 'strikethrough'=>'s', 'monospaced'=>'code', 'link'=>'a'];
         $escape = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $slice = static function (string $text, int $offset, int $length): string {
@@ -41,16 +42,18 @@ final class PromotedHotelPriceWriter
         };
         $cursor = 0;
         $result = '';
-        foreach ($markup as $span) {
+        foreach ($markup as $index => $span) {
             $type = $span['type'] ?? null;
             $offset = $span['from'] ?? null;
+            $newOffset = $shifted[$index]['from'] ?? null;
             $length = $span['length'] ?? null;
-            self::need(is_string($type) && isset($tags[$type]) && is_int($offset) && is_int($length)
-                && $offset >= $cursor && $length > 0 && $offset + $length <= strlen($old16) / 2
-                && $offset + $length <= strlen($new16) / 2, 'unsupported_max_markup');
+            self::need(is_string($type) && isset($tags[$type]) && is_int($offset) && is_int($newOffset)
+                && is_int($length) && $offset >= 0 && $newOffset >= $cursor && $length > 0
+                && $offset + $length <= strlen($old16) / 2
+                && $newOffset + $length <= strlen($new16) / 2, 'unsupported_max_markup');
             $value = $slice($old16, $offset, $length);
-            self::need($value === $slice($new16, $offset, $length), 'price_overlaps_existing_markup');
-            $result .= $escape($slice($new16, $cursor, $offset - $cursor));
+            self::need($value === $slice($new16, $newOffset, $length), 'price_overlaps_existing_markup');
+            $result .= $escape($slice($new16, $cursor, $newOffset - $cursor));
             $attr = '';
             if ($type === 'link') {
                 $url = $span['url'] ?? null;
@@ -59,7 +62,7 @@ final class PromotedHotelPriceWriter
             }
             $tag = $tags[$type];
             $result .= '<'.$tag.$attr.'>'.$escape($value).'</'.$tag.'>';
-            $cursor = $offset + $length;
+            $cursor = $newOffset + $length;
         }
         return $result.$escape($slice($new16, $cursor, intdiv(strlen($new16), 2) - $cursor));
     }
@@ -68,18 +71,60 @@ final class PromotedHotelPriceWriter
     public static function revision(string $old, string $block, bool $telegram): string
     {
         $prefix = $old;
-        $split = strrpos($old, "\n\n".self::PRICE_PREFIX);
-        if ($split !== false) {
-            $previous = substr($old, $split + 2);
-            self::need(self::completePrice($previous), 'unexpected_existing_price_block');
+        $suffix = '';
+        $span = self::priceSpan($old);
+        if ($span !== null) {
+            [$start, $end] = $span;
+            $previous = substr($old, $start, $end - $start);
             if (self::observed($previous) > self::observed($block)) return $old;
-            $prefix = substr($old, 0, $split);
+            $prefix = substr($old, 0, $start - 2);
+            $suffix = substr($old, $end);
         }
-        self::need($prefix !== '' && !preg_match('/Цена найдена мониторингом|^\s*💰|[0-9][ \x{00a0}\x{202f}]*₽/mu', $prefix)
+        $editorialText = $prefix.$suffix;
+        self::need($prefix !== '' && !preg_match('/Цена найдена мониторингом|^\s*💰|[0-9][ \x{00a0}\x{202f}]*₽/mu', $editorialText)
             && self::completePrice($block), 'unexpected_caption_or_price');
-        $new = $prefix."\n\n".$block;
+        $new = $prefix."\n\n".$block.$suffix;
         self::need(!$telegram || strlen(mb_convert_encoding($new, 'UTF-16LE', 'UTF-8')) <= 2048, 'telegram_caption_limit');
         return $new;
+    }
+
+    private static function priceSpan(string $text): ?array
+    {
+        $separator = strpos($text, "\n\n".self::PRICE_PREFIX);
+        if ($separator === false) return null;
+        $start = $separator + 2;
+        $end = strpos($text, "\n\n", $start);
+        if ($end === false) $end = strlen($text);
+        self::need(self::completePrice(substr($text, $start, $end - $start)), 'unexpected_existing_price_block');
+        return [$start, $end];
+    }
+
+    private static function priceMarkup(string $old, string $new, array $markup, string $offsetKey): array
+    {
+        if ($markup === []) return $markup;
+        $span = self::priceSpan($old);
+        if ($span === null) return $markup;
+        [$start, $end] = $span;
+        $replacement = self::priceSpan($new);
+        self::need($replacement !== null && $replacement[0] === $start
+            && substr($old, 0, $start) === substr($new, 0, $start)
+            && substr($old, $end) === substr($new, $replacement[1]), 'price_editorial_text_changed');
+        $oldSuffix = intdiv(strlen(mb_convert_encoding(substr($old, 0, $end), 'UTF-16LE', 'UTF-8')), 2);
+        $newSuffix = intdiv(strlen(mb_convert_encoding(substr($new, 0, $replacement[1]), 'UTF-16LE', 'UTF-8')), 2);
+        $shift = $newSuffix - $oldSuffix;
+        if ($shift === 0) return $markup;
+        $startUnit = intdiv(strlen(mb_convert_encoding(substr($old, 0, $start), 'UTF-16LE', 'UTF-8')), 2);
+        foreach ($markup as $index => $item) {
+            $offset = $item[$offsetKey] ?? null;
+            $length = $item['length'] ?? null;
+            self::need(is_int($offset) && $offset >= 0 && is_int($length) && $length > 0, 'invalid_price_markup');
+            if ($offset >= $oldSuffix) {
+                $markup[$index][$offsetKey] = $offset + $shift;
+            } else {
+                self::need($offset + $length <= $startUnit, 'price_overlaps_existing_markup');
+            }
+        }
+        return $markup;
     }
 
     private static function completePrice(string $block): bool
@@ -331,19 +376,24 @@ final class PromotedHotelPriceWriter
             $forward = $native['metadata']['link'] ?? null;
             $markup = $native['markup'];
             $body = ['text'=>self::maxHtml($native['text'], $new, $markup), 'format'=>'html'];
+            $markup = self::priceMarkup($native['text'], $new, $markup, 'from');
         } else {
             $button = [['text'=>$buttonText, 'url'=>$buttonUrl]];
             self::need($published['buttons'] === $button, 'public_telegram_button_unverified');
             $old16 = mb_convert_encoding($snapshot['text'], 'UTF-16LE', 'UTF-8');
             $new16 = mb_convert_encoding($new, 'UTF-16LE', 'UTF-8');
-            foreach ($markup as $span) {
+            $shifted = self::priceMarkup($snapshot['text'], $new, $markup, 'offset');
+            foreach ($markup as $index => $span) {
                 $offset = $span['offset'] ?? null;
+                $newOffset = $shifted[$index]['offset'] ?? null;
                 $length = $span['length'] ?? null;
-                self::need(is_int($offset) && $offset >= 0 && is_int($length) && $length > 0
-                    && ($offset + $length) * 2 <= min(strlen($old16), strlen($new16))
-                    && substr($old16, $offset * 2, $length * 2) === substr($new16, $offset * 2, $length * 2),
+                self::need(is_int($offset) && $offset >= 0 && is_int($newOffset) && $newOffset >= 0
+                    && is_int($length) && $length > 0 && ($offset + $length) * 2 <= strlen($old16)
+                    && ($newOffset + $length) * 2 <= strlen($new16)
+                    && substr($old16, $offset * 2, $length * 2) === substr($new16, $newOffset * 2, $length * 2),
                     'price_overlaps_existing_markup');
             }
+            $markup = $shifted;
             $body = ['caption'=>$new, 'caption_entities'=>$markup, 'reply_markup'=>['inline_keyboard'=>[$button]]];
         }
         if (!$apply) return ['result'=>'eligible', 'public_verified'=>true];
