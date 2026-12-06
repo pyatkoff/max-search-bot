@@ -157,7 +157,7 @@ try {
         hook_need($validated === null && $error->getMessage() === 'hook_native_permit_changed_stop', 'unvalidated_scope_exposed');
     }
     $terminal = strpos($driver, "\$out['nightly_cycle_completed']=\$state['nightly_cycle']['state']==='completed'");
-    $nativeTail = strpos($driver, "if (\$out['primary_cycle_completed'])");
+    $nativeTail = strpos($driver, "if (\$out['primary_cycle_completed'] || \$reservedTime)");
     $call = strpos($driver, 'hook_native_promoted($lock, $root, $installed, $checkWindow, $out)');
     hook_need($terminal !== false && $terminal < $nativeTail && $nativeTail < $call, 'promoted_before_terminal_primary');
     echo 'PROMOTED_NATIVE_TAIL_OK cases='.(count($scenarios)+count($scopes)+2)." primary_receipt_preserved\n";
