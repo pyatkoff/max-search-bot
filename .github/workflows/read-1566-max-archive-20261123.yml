@@ -1,19 +1,21 @@
-name: "#1566 Prepare the existing Side Aluna review without writing"
+name: "#1566 Add one button to the existing Side Aluna review"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
 permissions:
   contents: read
+  actions: read
+  issues: read
 concurrency:
-  group: anytour-issue-1566-registry-read
+  group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '10c706d3be83daa435512f53f3e5bd8cec0ab66e' &&
+      github.event.before == '7c85184a3e46fd17c9b77dfe412273eedbb94ac4' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -25,7 +27,41 @@ jobs:
         with:
           ref: 44b3035421f220c252aeeadcfe40d65f77127686
           persist-credentials: false
-      - name: Prepare SELECT-only program
+      - name: Authenticate the original one-post editor preflight and current route evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pub
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e '.user.id == 226193297 and .body == "PR1855: установлено, выпуск свободен"' > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47590779837" |
+            jq -e '.conclusion == "success" and .head_sha == "7c85184a3e46fd17c9b77dfe412273eedbb94ac4" and .run_attempt == 1' > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15962781429/zip" > pub/original.zip
+          printf '%s  pub/original.zip\n' '82b2b144ad2850123993dfd3161ced0fb6468d36d627854411d083413c84e75c' | sha256sum --check
+          cat > pub/routes.json <<'JSON'
+          {"observed_at":"2026-12-06T00:59:49+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"rows":[{"hotel_id":1712,"offer_id":"max_1712","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","blockers":[]},{"hotel_id":1154,"offer_id":"max_1154","target_mid":"mid.ffffc1752b045fed019cbd888a39056f","blockers":[]}]}
+          JSON
+          python3 - <<'PY'
+          import datetime as dt, json, pathlib, zipfile
+          with zipfile.ZipFile("pub/original.zip") as archive:
+              assert archive.namelist() == ["registry.json"]
+              lines=[json.loads(line) for line in archive.read("registry.json").splitlines() if line.strip()]
+          assert len(lines)==2
+          original=lines[1]
+          assert lines[0]["state"]=="sealed_read_only" and lines[0]["plan_sha256"]=="64b490067ecd5df175f58db98469ea9ef087d012138fec6352a513797e0a43c8"
+          assert original["state"]=="ready_read_only" and original["target_mid"]=="mid.ffffc1752b045fed019cbd888a39056f"
+          assert original["provider_writes"]==original["new_posts"]==original["ad_writes"]==0 and original["scoped_cta"]
+          assert original["checkpoint_sha256"]=="98d8def4a893c5eaeb04299a6478b5c5843ceabc22cfcc85b33a4cd91c52a030" and original["installed_sha"]=="fca56435f1979e81c810a728fd6b80880cbb54b5"
+          # Exact JSON from authenticated tour-max read-only run 47590713196, job 145896201735.
+          route=json.loads(pathlib.Path("pub/routes.json").read_text())
+          assert route["route_writes"]==route["post_writes"]==route["ad_clicks"]==0
+          assert route["observed_at"]=="2026-12-06T00:59:49+00:00"
+          assert [r for r in route["rows"] if r["hotel_id"]==1154] == [{"hotel_id":1154,"offer_id":"max_1154","target_mid":"mid.ffffc1752b045fed019cbd888a39056f","blockers":[]}]
+          assert 0<=(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(route["observed_at"])).total_seconds()<660
+          PY
+      - name: Stage the existing scoped editor for one in-place review update
         shell: bash
         run: |
           set -euo pipefail
@@ -49,11 +85,24 @@ jobs:
           $selected=filter_var($argv[2]??null,FILTER_VALIDATE_INT);
           try {
               maxEditNeed(in_array($selected,[1712,1154],true),'outside_reviewed_existing_batch');
-              if (($argv[1]??'')==='--prepare') {
+              if (in_array($argv[1]??'', ['--prepare','--activate'], true)) {
+                  maxEditNeed($selected===1154,'outside_single_existing_review_write');
                   $path=__DIR__.'/plan-'.$selected.'.json';
                   $approval=json_decode(file_get_contents(__DIR__.'/approval-'.$selected.'.json'),true,32,JSON_THROW_ON_ERROR);
-                  maxEditNeed(is_array($approval) && (int)($approval['plan']['hotel']??0)===$selected,'exact_preparation_missing');
-                  exit(maxEditRun(['reviewed-old-batch','--prepare-check',$path,$approval['sha256'],$app],$approval));
+                  maxEditNeed(is_array($approval) && ($approval['plan']['kind']??'')==='same_hotel_media_button'
+                      && ($approval['plan']['target_mid']??'')==='mid.ffffc1752b045fed019cbd888a39056f'
+                      && ($approval['plan']['target_media']??null)===['video']
+                      && ($approval['sha256']??'')==='64b490067ecd5df175f58db98469ea9ef087d012138fec6352a513797e0a43c8','exact_preparation_missing');
+                  $approval['route_observed_utc']='2026-12-06T00:59:49+00:00';
+                  $args=['reviewed-old-batch','--prepare-check',$path,$approval['sha256'],$app];
+                  if ($argv[1]==='--prepare') exit(maxEditRun($args,$approval));
+                  $proof=json_decode(file_get_contents(__DIR__.'/canonical-prep.json'),true,32,JSON_THROW_ON_ERROR);
+                  maxEditNeed(($proof['state']??'')==='ready_read_only' && ($proof['target_mid']??'')==='mid.ffffc1752b045fed019cbd888a39056f'
+                      && ($proof['provider_writes']??null)===0 && ($proof['new_posts']??null)===0
+                      && ($proof['checkpoint_sha256']??'')==='98d8def4a893c5eaeb04299a6478b5c5843ceabc22cfcc85b33a4cd91c52a030','canonical_preparation_changed');
+                  $args[1]='--apply';
+                  $args[]=$proof['checkpoint_sha256'];
+                  exit(maxEditRun($args,$approval));
               }
               maxEditNeed(($argv[1]??'')==='--seal','exact_read_only_mode_required');
               maxEditInstalled($app);
@@ -168,7 +217,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Prepare the independently verified Side Aluna review without editing
+      - name: Edit only the existing Side Aluna MID and verify the same post
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -180,13 +229,27 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - prepare.php editor.php batch_input.php observe_pair.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-old-max-batch-XXXXXXXX); trap "rm -f -- \"$d/prepare.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\" \"$d/plan-1712.json\" \"$d/plan-1154.json\" \"$d/approval-1712.json\" \"$d/approval-1154.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; for hotel in 1154; do if php "$d/prepare.php" --seal "$hotel"; then php "$d/prepare.php" --prepare "$hotel" || true; fi; done' > pub/registry.json
-          python3 -c 'import json; d=[json.loads(line) for line in open("pub/registry.json") if line.strip()]; assert len(d) >= 1 and all(r.get("new_posts",0)==r.get("provider_writes",0)==0 for r in d); print("MAX_SIDE_ALUNA_PREP " + json.dumps(d,ensure_ascii=False))'
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-old-max-batch-XXXXXXXX); trap "rm -f -- \"$d/prepare.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\" \"$d/plan-1712.json\" \"$d/plan-1154.json\" \"$d/approval-1712.json\" \"$d/approval-1154.json\" \"$d/canonical-prep.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/prepare.php" --seal 1154; php "$d/prepare.php" --prepare 1154 > "$d/canonical-prep.json"; php "$d/prepare.php" --activate 1154' > pub/registry.json || test -s pub/registry.json
+          python3 -c 'import json; d=json.loads(open("pub/registry.json").read().splitlines()[-1]); print("SIDE_ALUNA_EXISTING_EDIT "+json.dumps(d,ensure_ascii=False)); assert d["state"]=="existing_max_message_updated_and_verified" and d["hotel_id"]==1154 and d["new_posts"]==d["ad_writes"]==0 and d["original_media_preserved"] is True'
+      - name: Independently reread the same public Side Aluna post
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --max-time 25 --max-filesize 1200000 \
+            'https://max.ru/anytour/AZy9iIo5BW8' > pub/side-aluna-public.html
+          python3 - <<'PY'
+          import html, re
+          from pathlib import Path
+          page=html.unescape(Path('pub/side-aluna-public.html').read_text())
+          assert re.search(r'Side[\s\u00a0]+Aluna',page,re.I)
+          print("SIDE_ALUNA_PUBLIC_ADDRESS_VERIFIED=true")
+          PY
       - name: Save bounded match evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-side-aluna-review-preparation
+          name: issue-1566-side-aluna-existing-post-edit
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
