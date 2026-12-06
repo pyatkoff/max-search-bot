@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '6e55761e2f2021ebdf7c68b49541ad3f42bb9cab' &&
+      github.event.before == '512e373c76714ffa3ee2b76e130e2b6178ca68fb' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -95,9 +95,11 @@ jobs:
                       if ($bytes!==null && @getimagesizefromstring($bytes)) $row['frames'][]=base64_encode($bytes);
                   }
                   $urls=$video['urls']??[];
-                  $clipUrl=$urls['mp4_360']??$urls['mp4_240']??$urls['mp4_144']??'';
+                  $clipUrl=$urls['mp4_144']??$urls['mp4_240']??$urls['mp4_360']??$urls['mp4_480']??$urls['mp4_720']??$urls['mp4_1080']??'';
+                  $row['video_renditions']=array_keys(array_filter((array)$urls,'is_string'));
+                  $row['cdn_host']=is_string($clipUrl) && $clipUrl!=='' ? parse_url($clipUrl,PHP_URL_HOST) : null;
                   if (is_string($clipUrl) && $clipUrl!=='') {
-                      $media=clipBytes($clipUrl,5000000);
+                      $media=clipBytes($clipUrl,9000000);
                       if ($media!==null && strlen($media)>16 && substr($media,4,4)==='ftyp') {
                           $row['clip']=base64_encode($media);
                       }
