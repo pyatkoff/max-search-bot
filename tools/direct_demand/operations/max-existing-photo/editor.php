@@ -835,7 +835,7 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
         maxEditNeed(hash_equals($approved, $sealed), 'approved_checkpoint_changed');
         maxEditInstalled($sha);
         $targetMediaKey = $ordered ? 'target_preimage' : ($preserveMedia ? 'target_media_ids' : 'target_photo_ids');
-        maxEditNeed(maxEditTarget($pdo, $plan) === $proof[$targetMediaKey], 'original_target_changed_before_edit');
+        maxEditNeed(maxEditTarget($pdo, $registry, $plan) === $proof[$targetMediaKey], 'original_target_changed_before_edit');
         if (is_resource($lease)) {
             maxEditAssertLeaseIdentity($lease, $leasePath);
         }
