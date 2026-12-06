@@ -1,4 +1,4 @@
-name: '#1566 Verify exact MAX bindings on the installed APP source tree'
+name: '#1566 Validate installed APP and its exact old-post editor separately in one CI gate'
 
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -46,7 +46,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -72,7 +72,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -134,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -196,7 +196,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -221,7 +221,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -239,7 +239,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -255,7 +255,7 @@ jobs:
 
   regression:
     name: regression
-    needs: [change-scope, inventory, php-syntax, required, prepared-mysql, appleservice39-mysql, hotel-catalogue, oauth]
+    needs: [change-scope, inventory, php-syntax, required, prepared-mysql, appleservice39-mysql, hotel-catalogue, oauth, max-editor-regression]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -266,6 +266,7 @@ jobs:
       - name: Require every gate
         id: source_checks
         env:
+          EDITOR_RESULT: ${{ needs.max-editor-regression.result }}
           SCOPE_RESULT: ${{ needs.change-scope.result }}
           CI_MODE: ${{ needs.change-scope.outputs.mode }}
           BACKEND_PROFILE: ${{ needs.change-scope.outputs.backend }}
@@ -278,6 +279,7 @@ jobs:
           PREPARED_MYSQL_RESULT: ${{ needs.prepared-mysql.result }}
           APPLESERVICE39_MYSQL_RESULT: ${{ needs.appleservice39-mysql.result }}
         run: |
+          test "$EDITOR_RESULT" = success
           test "$SCOPE_RESULT" = success
           test "$INVENTORY_RESULT" = success
           test "$SYNTAX_RESULT" = success
@@ -317,7 +319,7 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - name: Respect ready release priority
         id: release_admission
@@ -367,13 +369,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
           persist-credentials: false
       - name: Reject retired host references on the reviewed source
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "a363a9a62390588b467024772bbce31c8d8988ac"
+          test "$(git rev-parse HEAD)" = "bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f"
           retired="anytour"" .online"
           retired="${retired/ /}"
           if git grep -n -F "$retired" -- .; then
@@ -381,3 +383,37 @@ jobs:
             exit 1
           fi
           echo 'RETIRED_DOMAIN_REFERENCES=0'
+
+  max-editor-regression:
+    name: max-editor-regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a363a9a62390588b467024772bbce31c8d8988ac
+          path: .reviewed-1566-source
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom
+          coverage: none
+      - name: Validate the exact editor with installed APP integrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f"
+          test "$(git -C .reviewed-1566-source rev-parse HEAD)" = "a363a9a62390588b467024772bbce31c8d8988ac"
+          src=tools/direct_demand/operations/max-existing-photo
+          install -d "$src"
+          cp ".reviewed-1566-source/$src/"* "$src/"
+          scripts=(run_1566_max_existing_photo_batch.php run_1566_max_ordered_copy.php run_1566_max_public_render_949.php)
+          for script in "${scripts[@]}"; do
+            cp ".reviewed-1566-source/tests/$script" tests/
+            php "tests/$script"
+          done
+          echo 'MAX_EXISTING_EDITOR_REGRESSIONS=3/3'
