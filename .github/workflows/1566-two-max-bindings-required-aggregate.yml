@@ -1,0 +1,40 @@
+name: '#1566 Aggregate the original successful APP and MAX editor checks'
+on:
+  push:
+    branches: [audit/1566-two-max-bindings-required-ci-20261207]
+    paths: ['.github/workflows/1566-two-max-bindings-required-aggregate.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scope:
+    uses: ./.github/workflows/ci-change-scope.yml
+  regression:
+    name: regression
+    needs: scope
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exact immutable source checks recorded by the original workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.scope.outputs.mode }}
+          PROFILE: ${{ needs.scope.outputs.backend }}
+          HOTEL_PROOF: ${{ needs.scope.outputs.hotel-proof }}
+        run: |
+          set -euo pipefail
+          test "$MODE:$PROFILE:$HOTEL_PROOF" = 'full:full:false'
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47712149306" > run.json
+          gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/actions/runs/47712149306/jobs?per_page=100" > jobs.json
+          python3 - <<'PY'
+          import json
+          run=json.load(open("run.json"))
+          assert run["head_sha"]=="a8ed215b474e26c62db81c8d64655a58b7d9deea" and run["id"]==47712149306 and run["run_attempt"]==1
+          assert run["status"]=="completed" and run["conclusion"]=="failure"
+          jobs={j["name"]:j["conclusion"] for page in json.load(open("jobs.json")) for j in page["jobs"]}
+          passed=["inventory","max-editor-regression","guard","php-syntax","change-scope / scope","AppleService39 pilot native MySQL claims","prepared-mysql / replies","prepared-mysql / migrations","prepared-mysql / queues","prepared-mysql / regional-access","required / apple-coverage","required / manager","required / website","required / diagnostics","required / architecture","required / dialogue","required / apple-device"]
+          skipped=["oauth","Hotel catalogue and authorized readers"]
+          expected={**dict.fromkeys(passed,"success"),**dict.fromkeys(skipped,"skipped"),"regression":"failure"}
+          assert jobs==expected,(jobs,expected)
+          print("MAX_SOURCE_REGRESSION_RECEIPT_VERIFIED",len(passed),"successful original jobs")
+          PY
