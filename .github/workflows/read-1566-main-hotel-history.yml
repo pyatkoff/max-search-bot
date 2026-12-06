@@ -1,101 +1,225 @@
-name: "#1566 Inspect the 19 captioned unregistered public MAX posts"
+name: "#1566 Verify the named existing MAX posts as a single batch"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
     paths: ['.github/workflows/read-1566-main-hotel-history.yml']
 permissions:
-  actions: read
   contents: read
 concurrency:
   group: anytour-issue-1566-registry-read
   cancel-in-progress: false
 jobs:
-  public:
+  registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
-      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
+      github.actor == 'pyatkoff' &&
+      github.event.before == '321a4ca24ea40e6e9d767d5c31a80af9843d489e' &&
+      github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
-      github.event.before == 'e524563ef1d5cf72568b169059138a38cb6d6cfc' && github.run_attempt == 1
+      github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - name: Read existing public posts only, without sending or following their links
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Prepare SELECT-only program
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
           mkdir pub
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47588878062" |
-            jq -e '.conclusion == "success" and .head_sha == "e524563ef1d5cf72568b169059138a38cb6d6cfc" and .run_attempt == 1' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15961558012/zip" > pub/native.zip
-          printf '%s  pub/native.zip\n' '8262fb3c66e0fa285cf22ec132ed65b7cb2f491789adf5736e5402bf8274730b' | sha256sum --check
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          ini_set('display_errors','0');
+          ini_set('log_errors','0');
+          
+          $root='/var/www/anytoour/data/www/app.anytoour.ru';
+          $app='55357aafe118cf7153441873580768f1312c9533';
+          $main='-68765999669267';
+          $small='-80492244209683';
+          $targets=json_decode('[{"url":"https://max.ru/anytour/AaBhZRPRMt4","mid":"mid.ffffc1752b045fed01a0616513d132de","aliases":["Fun Sun Smart Akman Beach","Smart Akman Beach"],"keep_editorial":false},{"url":"https://max.ru/anytour/AaAzN3ZwfcU","mid":"mid.ffffc1752b045fed01a0333776707dc5","aliases":["My Home Resort"],"keep_editorial":false},{"url":"https://max.ru/anytour/AaAAQ226Z5Q","mid":"mid.ffffc1752b045fed01a000436dba6794","aliases":["Rove Al Marjan Island"],"keep_editorial":true},{"url":"https://max.ru/anytour/AZ_mmwHjeQQ","mid":"mid.ffffc1752b045fed019fe69b01e37904","aliases":["Royal Atlantis Icon"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZ-nsUrqXuU","mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","aliases":["Turunc Hotel","Turunc Resort Hotel","Turunc Resort"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZ-DrDljfPI","mid":"mid.ffffc1752b045fed019f83ac39637cf2","aliases":["Nova Life"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZ-DqmRQHF8","mid":"mid.ffffc1752b045fed019f83aa64501c5f","aliases":["Nova Life"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZ9qJiegAbI","mid":"mid.ffffc1752b045fed019f6a2627a001b2","aliases":["Cenger Blue Collection","Cenger Blue"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZ6maemBHgk","mid":"mid.ffffc1752b045fed019ea669e9811e09","aliases":["Sunrise Grand Select Montemare Resort","Sunrise Montemare Resort Grand Select","Sunrise Montemare Resort"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZ6mZd9cP1Y","mid":"mid.ffffc1752b045fed019ea665df5c3f56","aliases":["Sunrise Grand Select Montemare Resort","Sunrise Montemare Resort Grand Select","Sunrise Montemare Resort"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZzdKOibJ4g","mid":"mid.ffffc1752b045fed019cdd28e89b2788","aliases":["Lonicera Resort Spa","Lonicera Resort And Spa","Lonicera Resort"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZy9iIo5BW8","mid":"mid.ffffc1752b045fed019cbd888a39056f","aliases":["Side Aluna","Diamond Beach Hotel"],"keep_editorial":false},{"url":"https://max.ru/anytour/AZy0OmFRdGE","mid":"mid.ffffc1752b045fed019cb43a61517461","aliases":["Swiss Inn Resort Hurghada"],"keep_editorial":false}]',true,32,JSON_THROW_ON_ERROR);
+          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'rows'=>[],'application_sha'=>$app];
+          $stage='application';
+          $db=null;
+          
+          function lookup1566Need(bool $ok): void { if (!$ok) throw new RuntimeException(); }
+          function lookup1566Name(string $s): string
+          {
+              $s=html_entity_decode($s,ENT_QUOTES|ENT_HTML5,'UTF-8');
+              return ' '.trim(preg_replace('/[^\p{L}\p{N}]+/u',' ',mb_strtolower($s,'UTF-8'))??'').' ';
+          }
+          function lookup1566Native(string $id,string $channel,string $url): ?array
+          {
+              $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$id,[],null);
+              $m=$r['data']??null;
+              if (($r['http']??0)!==200 || !empty($r['transport_error']) || !is_array($m)
+                  || ($m['body']['mid']??'')!==$id || ($m['recipient']['chat_type']??'')!=='channel'
+                  || (string)($m['recipient']['chat_id']??'')!==$channel) return null;
+              $s=ChannelPostIncomingAdapter::maxSnapshot($m);
+              return is_array($s) && (($s['post_url']??'')==='' || $s['post_url']===$url) ? $s : null;
+          }
+          function lookup1566Installed(string $app,string $root): bool
+          {
+              return getcwd()===$root && trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))===$app
+                  && trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))==='';
+          }
+          
+          try {
+              lookup1566Need(lookup1566Installed($app,$root));
+              ob_start();
+              try {
+                  require $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRuntime.php';
+                  require_once $root.'/services/ChannelPostEntryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally { ob_end_clean(); }
+              $stage='readonly_registry';
+              $identity=ChannelPostRuntime::identity('max');
+              $map=json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR)['bindings_by_post_id'];
+              $db=ConversationDb::connection();
+              lookup1566Need(ProjectConfig::projectId()==='anytour' && $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')!==false
+                  && $db->beginTransaction() && count($map)===1055);
+              $registry=new ChannelPostRegistryService($db);
+              $big=$registry->channel('anytour','max',$identity['bot_key'],$main);
+              $little=$registry->channel('anytour','max',$identity['bot_key'],$small);
+              lookup1566Need((int)($big['id']??0)===4 && (int)($little['id']??0)===9);
+          
+              $q=$db->prepare('SELECT p.id,p.external_message_id,v.id AS version_id,v.state,
+                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, \'$.metadata.hotel_catalog_id\')) END AS hotel_id,
+                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, \'$.text\')) END AS caption
+                  FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id
+                  WHERE p.post_channel_id=? ORDER BY p.id LIMIT 10000');
+              $q->execute([4]); $registered=[]; $inMain=[];
+              while ($row=$q->fetch(PDO::FETCH_ASSOC)) {
+                  $registered[$row['external_message_id']]=true;
+                  if ((int)$row['hotel_id']>0) $inMain[(int)$row['hotel_id']][]=$row['external_message_id'];
+              }
+              $q->closeCursor();
+              $q->execute([9]);$nameRows=[];
+              while ($row=$q->fetch(PDO::FETCH_ASSOC)) {
+                  $id=(int)$row['id'];
+                  $binding=$map[$id]??null;
+                  $tv=(int)($binding['hotel_id']??0);
+                  if (!$binding || $row['state']!=='sent' || $tv<1 || ($binding['offer_id']??'')!=='max_'.$tv
+                      || ((int)$row['hotel_id']>0 && (int)$row['hotel_id']!==$tv)
+                      || !preg_match('/\Amid\.[0-9a-f]{32}\z/D',$row['external_message_id'])) continue;
+                  $url='https://max.ru/channel_anytour/'.rtrim(strtr(base64_encode(hex2bin(substr($row['external_message_id'],-16))),'+/','-_'),'=');
+                  if ($url!==($binding['post_url']??'')) continue;
+                  $nameRows[]=['hotel_id'=>$tv,'offer_id'=>$binding['offer_id'],'source_url'=>$url,
+                      'source_mid'=>$row['external_message_id'],'source_id'=>$id,'source_version'=>(int)$row['version_id'],
+                      'title_key'=>lookup1566Name(mb_substr((string)$row['caption'],0,180))];
+              }
+              $q->closeCursor();
+              $db->rollBack();
+              lookup1566Need(count($nameRows)>1000);
+              $out['source_entries_read']=count($nameRows);
+              $stage='same_hotel_pair_readback';
+              foreach ($targets as $target) {
+                  $row=['target_url'=>$target['url'],'target_mid'=>$target['mid'],'names'=>$target['aliases'],'state'=>'held'];
+                  if ($target['keep_editorial']) {$out['rows'][]=$row+['reason'=>'protected_original_editorial'];continue;}
+                  if (isset($registered[$target['mid']])) {$out['rows'][]=$row+['reason'=>'already_registered_target'];continue;}
+                  $catalog=[];
+                  foreach ($nameRows as $source) {
+                      foreach ($target['aliases'] as $name) {
+                          if (str_contains($source['title_key'],lookup1566Name($name))) $catalog[$source['hotel_id']]=$source;
+                      }
+                  }
+                  if (count($catalog)!==1) {
+                      $out['rows'][]=$row+['reason'=>count($catalog) ? 'ambiguous_canonical_source' : 'no_current_small_channel_source',
+                          'candidate_ids'=>array_keys($catalog)];continue;
+                  }
+                  $source=reset($catalog); unset($source['title_key']);
+                  if (isset($inMain[$source['hotel_id']])) {
+                      $out['rows'][]=$row+$source+['reason'=>'hotel_already_in_main','registered_main_count'=>count($inMain[$source['hotel_id']])];continue;
+                  }
+                  $targetNative=lookup1566Native($target['mid'],$main,$target['url']);
+                  $sourceNative=lookup1566Native($source['source_mid'],$small,$source['source_url']);
+                  if (!$targetNative || !$sourceNative) {
+                      $out['rows'][]=$row+$source+['reason'=>'exact_native_pair_unavailable'];continue;
+                  }
+                  $pair=false;
+                  foreach ($target['aliases'] as $name) {
+                      $needle=lookup1566Name($name);
+                      if (str_contains(lookup1566Name(mb_substr($targetNative['text'],0,700)),$needle)
+                          && str_contains(lookup1566Name(mb_substr($sourceNative['text'],0,300)),$needle)) $pair=true;
+                  }
+                  $protected=preg_match('/(?:наш(?:а|и)? менеджер|менеджер.{0,40}(?:видео|снял|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок|доминикан|punta cana|подборка\s+(?:отелей|туров))/iu',$targetNative['text'])===1;
+                  if (!$pair || $protected || !empty($targetNative['keyboard']) || !empty($targetNative['raw_body']['link'])
+                      || ($targetNative['metadata']['capability']??'')!=='supported') {
+                      $out['rows'][]=$row+$source+['reason'=>'original_target_or_title_does_not_pass','same_name'=>$pair,'protected'=>$protected];continue;
+                  }
+                  $row['state']='exact_pair_for_editor_preparation';
+                  $out['rows'][]=$row+$source+['target_ms'=>$targetNative['raw_body']['timestamp']??null,
+                      'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($targetNative),
+                      'media'=>array_column($targetNative['attachments'],'type'),
+                      'preserve_caption'=>true,'preserve_links'=>true];
+              }
+              lookup1566Need(lookup1566Installed($app,$root));
+              $out['ok']=true;
+              $out['observed_utc']=gmdate(DATE_ATOM);
+          } catch (Throwable) {
+              if ($db && $db->inTransaction()) $db->rollBack();
+              $out['error_stage']=$stage;
+          }
+          echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          exit($out['ok']?0:2);
+          PHP
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
           python3 - <<'PY'
-          import json, re, urllib.request, urllib.error, zipfile
-          from concurrent.futures import ThreadPoolExecutor
-          from html.parser import HTMLParser
-          from pathlib import Path
-          with zipfile.ZipFile("pub/native.zip") as archive:
-              assert archive.namelist() == ["registry.json"]
-              native=json.loads(archive.read("registry.json"))
-          assert native["ok"] and native["provider_writes"] == native["db_writes"] == native["new_posts"] == 0
-          candidates=[r for r in native["free_existing_posts"] if not r["caption_empty"]]
-          assert len(candidates)==19
-          class Page(HTMLParser):
-              def __init__(self):
-                  super().__init__(convert_charrefs=True)
-                  self.captions=[]; self.depth=0; self.metadata={}
-              def handle_starttag(self, name, attributes):
-                  fields=dict(attributes)
-                  if name == "meta":
-                      key=fields.get("property") or fields.get("name")
-                      if key: self.metadata[key]=fields.get("content","")
-                  if name == "div" and (self.depth or "description--full" in (fields.get("class") or "").split()):
-                      self.depth+=1
-                  if self.depth and name in ("p","br"):
-                      self.captions.append("\n")
-              def handle_endtag(self,name):
-                  if name=="div" and self.depth: self.depth-=1
-              def handle_data(self,text):
-                  if self.depth: self.captions.append(text)
-          def read(row):
-              url=row["target_url"]
-              result={k:row[k] for k in ("target_url","target_mid","protected","review","links","media")}
-              assert re.fullmatch(r"https://max\.ru/anytour/[A-Za-z0-9_-]{11}",url)
-              try:
-                  request=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Cache-Control":"no-cache"})
-                  with urllib.request.urlopen(request,timeout=12) as res:
-                      raw=res.read(2000001)
-                      assert res.geturl()==url and res.status==200 and len(raw)<=2000000
-                  page=Page()
-                  page.feed(raw.decode("utf-8"))
-                  page.close()
-                  text="".join(page.captions).strip() or page.metadata.get("og:description","")
-                  text=re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[\w]{2,}|(?:\+?\d[\s()–-]*){7,}", "[redacted]", text)
-                  headings=[re.sub(r"\s+"," ",line).strip()[:115] for line in text.splitlines() if line.strip()][:3]
-                  names=sorted(set(re.findall(r"(?:[A-Z][A-Za-z0-9&'’.-]+[ \u00a0]+){1,6}(?:Resort|Hotel|Palace|Beach|Club|Spa|Royal|Bay|Island|Suites|Village|Premium|Collection)(?:\b|$)", text[:1300])))
-                  result.update(http=200,headings=headings,possible_hotel_names=names[:15])
-              except urllib.error.HTTPError as error:
-                  result.update(http=error.code,limited=error.code==429 or error.headers.get("Retry-After") is not None)
-                  error.close()
-              except (OSError,ValueError,AssertionError) as error:
-                  result["status"]=type(error).__name__
-              return result
-          rows=[]
-          with ThreadPoolExecutor(max_workers=3) as pool:
-              for i in range(0,len(candidates),3):
-                  chunk=list(pool.map(read,candidates[i:i+3]))
-                  rows.extend(chunk)
-                  if any(row.get("limited") for row in chunk):
-                      break
-          out={"mode":"public_existing_only","writes":0,"ad_clicks":0,"rows":rows,"scope":len(candidates)}
-          Path("pub/public-headings.json").write_text(json.dumps(out,ensure_ascii=False))
-          print("MAX_PUBLIC_OLD_HEADINGS "+json.dumps(out,ensure_ascii=False))
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
           PY
-      - name: Preserve the bounded candidate lookup
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Match existing MAX posts without writing to the channel
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); print("MAX_NAMED_BATCH " + json.dumps(d,ensure_ascii=False)); assert d["ok"] and d["provider_writes"] == d["db_writes"] == d["new_posts"] == 0'
+      - name: Save bounded match evidence
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-public-old-post-headings
-          path: pub/public-headings.json
+          name: issue-1566-named-old-max-batch-preflight
+          path: pub/registry.json
           retention-days: 7
+          if-no-files-found: warn
+      - name: Remove runner-only connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
