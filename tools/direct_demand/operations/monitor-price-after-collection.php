@@ -327,6 +327,13 @@ function hook_native_authority(string $resource):array {
     return $value;
 }
 function hook_native_require_window(array $binding,callable $read,?array &$permit=null):int {
+    if (isset($binding['standing_policy_sha256'])) {
+        $main = $read('main');
+        $feed = $read('feed');
+        $expiry = monitor_hook_native_standing_permit($read('handoff'), $feed, $main, $binding, time());
+        $permit = [];
+        return $expiry;
+    }
     // Read the lease last so a handoff changed during the other reads also stops the writer.
     $main=$read('main');$content=$read('content');$feed=$read('feed');$handoff=$read('handoff');
     $expiry = monitor_hook_native_permit($handoff,$content,$feed,$main,$binding,time());
@@ -439,8 +446,10 @@ try{
     hook_need(!($inspect&&$nightly),'hook_argument_invalid');
     if($native){
         hook_need($collectionStartedAt===null&&$collectorRunId===null,'hook_native_conflicting_identity');
-        hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1
-            &&preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1,'hook_native_permit_input_invalid');
+        $standing = preg_match('/\A[a-f0-9]{64}\z/D', $argv[4]) === 1;
+        hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1 && ($standing
+            || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1),
+            'hook_native_permit_input_invalid');
         $nativeReceipt=hook_native_receipt($argv[2],$startedAt);
         $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
         $out['native_receipt']=$nativeReceipt;
@@ -479,7 +488,10 @@ try{
     if($native){
         hook_need(is_resource($lock)&&time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
         $binding=['receipt_sha256'=>$nativeReceipt['receipt_sha256'],'workflow_sha'=>$argv[3],
-            'bundle_sha256'=>hash_file('sha256',__FILE__),'app_sha'=>$installed,'handoff_updated_at'=>$argv[4]];
+            'bundle_sha256'=>hash_file('sha256',__FILE__),'app_sha'=>$installed];
+        $binding += $standing
+            ? ['standing_policy_sha256'=>$argv[4], 'receipt_cutoff'=>$nativeReceipt['deadline'] - 300]
+            : ['handoff_updated_at'=>$argv[4]];
         $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt):int{
             $expiry=hook_native_require_window($binding,'hook_native_authority',$permit);
             hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
