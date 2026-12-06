@@ -343,8 +343,10 @@ final class RepairMaxWebhookService
         $meta = json_decode((string)$owner['metadata_json'],true);
         if (!is_array($meta)) return false;
         $known = self::contextFingerprint($meta['repair_context'] ?? []);
-        if (($intent['post_id'] ?? '') === 'menu') {
-            return is_string($intent['menu_context_sha256'] ?? null) && hash_equals($intent['menu_context_sha256'],$known);
+        $entry = RepairProjectSettings::entry($connection,(string)($intent['entry_code'] ?? ''));
+        if (($entry['scope'] ?? '') === 'menu' || array_key_exists('menu_context_sha256',$intent)) {
+            return ($entry['scope'] ?? '') === 'menu'
+                && is_string($intent['menu_context_sha256'] ?? null) && hash_equals($intent['menu_context_sha256'],$known);
         }
         $context = $payload['repair_context'] ?? null;
         return is_array($context) && ($context['entry_code'] ?? null) === ($intent['entry_code'] ?? null)
