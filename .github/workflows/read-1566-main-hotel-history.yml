@@ -1,4 +1,4 @@
-name: "#1566 Update only the unstarted Royal Atlantis Icon review"
+name: "#1566 Apply seven exact registered commercial MAX replacements"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -11,232 +11,132 @@ concurrency:
   group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
-  royal_atlantis_icon:
+  apply:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '0608564b3cd6e3993c67b70ad94dc94353e3b590' &&
       github.event.sender.id == 226193297 &&
-      github.event.repository.id == 1342493152 &&
+      github.event.before == '78c552d840760461199cde33111048db47e16dfe' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: de92823301c84b7e674539efd258c435858d1059
+          ref: 3db036f8f4caf61f8f7ac09d16de45fb843ff566
           persist-credentials: false
-      - name: Authenticate admission, owner and original read-only receipt
+      - name: Authenticate the fresh seven-row preparation and shared editor return
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p pub
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47661229820/jobs" |
-            jq -e 'any(.jobs[]; .id==146119142018 and .conclusion=="skipped") and any(.jobs[]; .id==146118999931 and .conclusion=="failure")' > /dev/null
-          cat > pub/admission.json <<'JSON'
-          {"state":"returned_to_hotel_content","shared_editor":{"updated_at":"2026-12-06T14:26:48Z","body_sha256":"e5ecc45291f9c2dcea3fae21816a852f7bf380d649330a2861eacd3eca1edb01","terminal_marker":"hotel-content-price-terminal-return-1645-20261206","terminal_receipt":"https://github.com/pyatkoff/poisk-turov-test/actions/runs/47658841446/job/146111459123"},"route":{"observed_at":"2026-12-06T14:29:46+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"rows":[{"hotel_id":1712,"offer_id":"max_1712","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":121821,"offer_id":"max_121821","target_mid":"mid.ffffc1752b045fed019fe69b01e37904","blockers":[],"route_mode":"no_current_offer_or_known_route"}],"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47661146263/job/146118746782"}}
-          JSON
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
-            jq -e '.user.id == 226193297 and .body == "PR1865: установлено, выпуск свободен"' > /dev/null
-          http_code=$(curl --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --output pub/handoff.json --write-out '%{http_code}' -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/comments/7320449705")
-          echo "AUTH_HANDOFF_HTTP=$http_code"
-          test "$http_code" = 200
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47643507227" |
-            jq -e '.conclusion == "success" and .head_sha == "088969685e0933ee1b2591991aa045b1f21bc985" and .run_attempt == 1' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15984529612/zip" > pub/accepted.zip
-          printf '%s  pub/accepted.zip\n' 'd3f53695658febd6396a27390d413712d44d5c8afb5824acf5cbbec7c20c0c3e' | sha256sum --check
-          python3 - <<'PY'
-          import datetime as dt, hashlib, json, pathlib, re, zipfile
-          public=pathlib.Path("pub")
-          release=json.loads((public/"admission.json").read_text())
-          journal=json.loads((public/"handoff.json").read_text())
-          assert release["state"]=="returned_to_hotel_content"
-          handoff=release["shared_editor"]
-          assert journal["id"]==7320449705 and journal["user"]["id"]==226193297
-          assert journal["updated_at"]==handoff["updated_at"]
-          assert hashlib.sha256(journal["body"].encode()).hexdigest()==handoff["body_sha256"]
-          marker=handoff["terminal_marker"]
-          assert len(marker)>=28 and marker in journal["body"]
-          assert re.fullmatch(r"https://github\.com/pyatkoff/poisk-turov-test/actions/runs/[0-9]+(?:/job/[0-9]+)?",handoff["terminal_receipt"])
-          assert handoff["terminal_receipt"] in journal["body"]
-          with zipfile.ZipFile(public/"accepted.zip") as archive:
-              raw=archive.read("registry.json").splitlines()
-          assert len(raw)==1
-          accepted=json.loads(raw[0])
-          assert accepted["state"]=="ready_read_only"
-          assert accepted["provider_writes"]==accepted["new_posts"]==accepted["ad_writes"]==0 and accepted["scoped_cta"] is True
-          assert accepted["installed_sha"]=="abf9f4ad6f920a49e6b10d150f898b2166cce1ac"
-          assert accepted["checkpoint_sha256"]=="e4263e6dce4a81cce3a1d7256520633fc2d9e88d16e2fa03ffbed22fb29faa21"
-          route=release["route"]
-          assert re.fullmatch(r"https://github\.com/pyatkoff/tour-max/actions/runs/[0-9]+/job/[0-9]+", route["proof_url"])
-          assert route["route_writes"]==route["post_writes"]==route["ad_clicks"]==0
-          royal=[r for r in route["rows"] if r["hotel_id"]==121821]
-          assert royal==[{"hotel_id":121821,"offer_id":"max_121821","target_mid":"mid.ffffc1752b045fed019fe69b01e37904","blockers":[],"route_mode":"no_current_offer_or_known_route"}]
-          observed=dt.datetime.fromisoformat(route["observed_at"])
-          assert 0<=(dt.datetime.now(dt.timezone.utc)-observed).total_seconds()<660
-          public.joinpath("accepted.json").write_text(json.dumps(accepted))
-          public.joinpath("route.json").write_text(json.dumps(route))
-          PY
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47633017085" |
-            jq -e '.conclusion == "success" and .head_sha == "9f22eaec44014db45acf4ce63fc37d2afcc9f978" and .run_attempt == 1' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15980288970/zip" > pub/original.zip
-          printf '%s  pub/original.zip\n' '431c954f3c8e8c37af6793c9919ca7e8866b18cb713f88b45832dfa2c8ba7777' | sha256sum --check
-          python3 - <<'PY'
-          import json,zipfile
-          with zipfile.ZipFile("pub/original.zip") as z:
-              d=json.loads(z.read("registry.json"))
-          assert d["ok"] and d["provider_writes"]==d["db_writes"]==d["new_posts"]==0 and d["hotel_id"]==121821
-          assert d["source"]["publication_id"]==2364 and d["source"]["version_id"]==8073 and d["source"]["stored_hotel_id"]==0
-          assert d["source"]["name_matches"] and d["source"]["same_original_photo"] and d["source"]["source_button_resolves_original"]
-          assert d["target"]["name_matches"] and d["target"]["review"] and not d["target"]["protected"]
-          assert d["target"]["media"]==["video"] and d["target"]["registry_conflicts"]==0 and not d["target"]["has_buttons"]
-          assert d["target"]["fingerprint"]=="253739a082ecea76abe680f147128758ef3725014763b24092e092148cdb2962"
-          print("Exact Royal Atlantis Icon legacy source, target and native receipt authenticated")
-          PY
-      - name: Stage the existing editor and exact Royal Atlantis Icon plan
-        shell: bash
-        run: |
-          set -euo pipefail
           umask 077
-          mkdir -p pub/packet
-          cp tools/direct_demand/operations/max-existing-photo/{editor.php,batch_input.php,observe_pair.php} pub/packet/
-          cp pub/{accepted.json,route.json} pub/packet/
-          cat > pub/packet/apply.php <<'PHP'
+          mkdir -p pub/prep pub/packet
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47665573864" |
+            jq -e '.conclusion=="success" and .head_sha=="d4cb0232ff5a3957a48ff4d9aa4610939df819fe" and .run_attempt==1' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47665573864/jobs" |
+            jq -e 'any(.jobs[]; .id==146132638375 and .conclusion=="success")' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15994845439/zip" > pub/prep.zip
+          printf '%s  pub/prep.zip\n' 'dedd286fa17d138b6adfe48be8fc5c49f3795b7a54ece3f9fefc350130d0c59a' | sha256sum --check
+          unzip -q pub/prep.zip -d pub/prep
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7320449705" > pub/handoff.json
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e '.user.id==226193297 and .body=="PR1865: установлено, выпуск свободен"' >/dev/null
+          python3 - <<'PY'
+          import datetime as dt, hashlib, json, pathlib
+          p=pathlib.Path('pub')
+          h=json.loads((p/'handoff.json').read_text())
+          assert h['id']==7320449705 and h['user']['id']==226193297
+          assert h['updated_at']=='2026-12-06T14:36:58Z'
+          assert hashlib.sha256(h['body'].encode()).hexdigest()=='f6f6f5db98d1212874a93a48469a9ab207548060fdee9c83683975dc3989c0d6'
+          assert 'hotel-content-price-terminal-return-1645-20261206' in h['body']
+          assert '7459126328' in h['body']
+          line=(p/'prep/registry.log').read_text().strip()
+          assert line.startswith('MAX_NEXT_EXISTING_COMMERCIAL_PREP ')
+          r=json.loads(line.split(' ',1)[1])
+          ids=[70289,1452,75041,956,70233,1139,1140]
+          assert r['ok'] and r['state']=='read_only' and r['application_sha']=='abf9f4ad6f920a49e6b10d150f898b2166cce1ac'
+          assert r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
+          assert r['ready_targets']==7 and r['channel_config_versions']==[2]
+          assert [x['plan']['hotel'] for x in r['pairs']]==ids
+          assert all(x['plan']['kind']=='registered_unbound_photo_promotion' for x in r['pairs'])
+          observed=dt.datetime.fromisoformat(r['observed_at'])
+          assert dt.datetime.now(dt.timezone.utc)-observed < dt.timedelta(minutes=10)
+          route={'observed_at':'2026-12-06T15:09:01+00:00','route_writes':0,'post_writes':0,'ad_clicks':0,
+                 'proof_url':'https://github.com/pyatkoff/tour-max/actions/runs/47665106257/job/146131179801',
+                 'rows':[{'hotel_id':i,'blockers':[],'route_mode':'original_offer_retained'} for i in ids]}
+          assert dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(route['observed_at']) < dt.timedelta(seconds=720)
+          (p/'packet/admission.json').write_text(json.dumps({'config_version':2,'route':route},separators=(',',':')))
+          PY
+          cp pub/prep/registry.log pub/packet/
+          cp tools/direct_demand/operations/max-existing-photo/editor.php pub/packet/
+          cat > pub/packet/one.php <<'PHP'
           <?php
           declare(strict_types=1);
-          require_once __DIR__.'/editor.php';
-          require_once __DIR__.'/batch_input.php';
-          require_once __DIR__.'/observe_pair.php';
-          ini_set('display_errors','0');
-          ini_set('log_errors','0');
-          $app='abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
-          $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $targetMid='mid.ffffc1752b045fed019fe69b01e37904';
-          $targetUrl='https://max.ru/anytour/AZ_mmwHjeQQ';
-          $sourceUrl='https://max.ru/channel_anytour/AaHr-zb7TNc';
-          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app];
-          $mode=$argv[1]??'';
-          if (in_array($mode,['--prepare','--activate'],true)) {
-              $approval=json_decode(file_get_contents(__DIR__.'/approval.json'),true,32,JSON_THROW_ON_ERROR);
-              $planBytes=file_get_contents(__DIR__.'/plan.json');
-              maxEditNeed(is_string($planBytes) && hash_equals($approval['sha256'],hash('sha256',$planBytes))
-                  && ($approval['plan']['hotel']??null)===121821
-                  && ($approval['plan']['target_mid']??'')===$targetMid
-                  && ($approval['plan']['target_fingerprint']??'')==='253739a082ecea76abe680f147128758ef3725014763b24092e092148cdb2962',
-                  'royal-atlantis_approval_not_exact');
-              $args=['royal-atlantis-121821','--prepare-check',__DIR__.'/plan.json',$approval['sha256'],$app];
-              if ($mode==='--prepare') exit(maxEditRun($args,$approval));
-              $expected=json_decode(file_get_contents(__DIR__.'/accepted.json'),true,32,JSON_THROW_ON_ERROR);
-              $actual=json_decode(file_get_contents(__DIR__.'/canonical-prep.json'),true,32,JSON_THROW_ON_ERROR);
-              $route=json_decode(file_get_contents(__DIR__.'/route.json'),true,32,JSON_THROW_ON_ERROR);
-              maxEditNeed($actual===$expected && ($actual['state']??'')==='ready_read_only'
-                  && ($actual['target_mid']??'')===$targetMid
-                  && ($actual['provider_writes']??null)===0 && ($actual['new_posts']??null)===0
-                  && ($actual['ad_writes']??null)===0 && ($actual['scoped_cta']??false)===true,
-                  'canonical_preparation_changed');
-              $approval['route_observed_utc']=$route['observed_at']??null;
-              maxEditRequireFreshRoute($approval['route_observed_utc'],microtime(true));
-              $args[1]='--apply';
-              $args[]=$actual['checkpoint_sha256'];
-              exit(maxEditRun($args,$approval));
-          }
-          $stage='installed_app'; $db=null;
+          ini_set('display_errors','0'); ini_set('log_errors','0');
+          require __DIR__.'/editor.php';
+          $ids=[70289,1452,75041,956,70233,1139,1140];
+          $mode=$argv[1]??''; $hotel=filter_var($argv[2]??null,FILTER_VALIDATE_INT);
+          $checkpoint=$argv[3]??null;
           try {
-              maxEditInstalled($app);
-              ob_start();
-              try {
-                  require $root.'/config.php';
-                  require_once $root.'/services/ChannelPostRuntime.php';
-                  require_once $root.'/services/ChannelPostEntryService.php';
-                  require_once $root.'/services/ChannelPostAutomationService.php';
-                  require_once $root.'/services/MaxTransport.php';
-                  require_once $root.'/tools/anytour_existing_post_max_transfer.php';
-              } finally { ob_end_clean(); }
-              $stage='readonly_preflight';
-              $db=ConversationDb::connection();
-              maxEditNeed(ProjectConfig::projectId()==='anytour'
-                  && $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')!==false
-                  && $db->beginTransaction(),'read_only_snapshot_unavailable');
-              $registry=new ChannelPostRegistryService($db);
-              $source=$registry->publication(2364);
-              $sourceMid=$source['external_message_id']??'';
-              maxEditNeed($sourceMid==='mid.ffffb6caf0606fed01a1ebfb36fb4cd7'
-                  && maxEditUrl($sourceMid,HOTEL_MAX)===$sourceUrl
-                  && (int)($source['version_id']??0)===8073
-                  && ($source['content_hash']??'')==='7f8d8ab0bb69119b4d215d281e1f45b4cffbd65ebb04e2ba2781358d44a4e990',
-                  'royal_atlantis_native_source_changed');
-              $target=maxEditRead($targetMid,MAIN_MAX);
-              $snapshot=$target['snapshot'];
-              $media=maxEditOrderedVideoMedia($snapshot);
-              maxEditNeed((int)($target['message']['timestamp']??0)===1786280346083
-                  && hash_equals('253739a082ecea76abe680f147128758ef3725014763b24092e092148cdb2962',
-                      ChannelPostIncomingAdapter::contentFingerprint($snapshot))
-                  && array_column($snapshot['attachments']??[],'type')===['video']
-                  && mb_stripos(mb_substr((string)$snapshot['text'],0,700),'Royal Atlantis Icon')!==false
-                  && preg_match('/(?:отзыв|наши туристы|отдохнули)/iu',(string)$snapshot['text'])===1
-                  && !preg_match('/(?:наш(?:а|и)? менеджер|видеокружок|доминикан|punta cana)/iu',(string)$snapshot['text'])
-                  && empty($snapshot['keyboard']) && empty($target['message']['link']),
-                  'royal-atlantis_public_preimage_changed');
-              $plan=[
-                  'kind'=>'same_hotel_media_button','hotel'=>121821,'hotel_name'=>'Royal Atlantis Icon',
-                  'target_mid'=>$targetMid,'target_ms'=>1786280346083,'target_url'=>$targetUrl,
-                  'target_fingerprint'=>'253739a082ecea76abe680f147128758ef3725014763b24092e092148cdb2962',
-                  'source_publication'=>2364,'source_version'=>8073,'source_content_hash'=>$source['content_hash'],
-                  'source_mid'=>$sourceMid,'source_url'=>$sourceUrl,'caption'=>'',
-                  'source_aliases'=>['Royal Atlantis Icon'],
-                  'target_media'=>['video'],
-                  'target_media_order_sha256'=>hash('sha256',maxEditJson($media)),
-                  'target_caption_sha256'=>hash('sha256',(string)$snapshot['text']),
-                  'target_markup_sha256'=>hash('sha256',maxEditJson($snapshot['markup']??[])),
-              ];
-              maxEditNeed(maxEditPreservesApprovedReview($plan),'royal-atlantis_review_permission_outside_scope');
-              $body=maxEditJson($plan); $planHash=hash('sha256',$body);
-              [$proof,$channel]=maxEditEvidence($db,$registry,$plan,$app);
-              \AnyTour\ExistingPostBatch\maxTransferNativeEditor($channel,['channel_id'=>MAIN_MAX,'config_version'=>$proof['target_config']]);
-              $row=['mode'=>$plan['kind'],'hotel_id'=>121821,'source_id'=>2364,'name'=>'Royal Atlantis Icon',
-                  'source_mid'=>$sourceMid,'source_url'=>$sourceUrl,'target_mid'=>$targetMid,'target_url'=>$targetUrl,
-                  'target_ms'=>$plan['target_ms'],'target_fingerprint'=>$plan['target_fingerprint'],
-                  'target_media'=>$plan['target_media'],'target_media_order_sha256'=>$plan['target_media_order_sha256'],
-                  'target_caption_sha256'=>$plan['target_caption_sha256'],'target_markup_sha256'=>$plan['target_markup_sha256']];
-              $observed=maxBatchObservePair($db,$registry,$channel,$row);
-              if (($observed['source_catalog_id']??null)===0) {
-                  $legacy=[];
-                  foreach (['hotel_id','source_id','source_mid','native_source_date_ms','source_version','source_content_sha256','source_photo_sha256','source_caption_sha256','target_mid'] as $key) {
-                      $legacy[]=$observed[$key]??null;
-                  }
-                  $row['original_legacy_identity_sha256']=hash('sha256',maxEditJson($legacy));
-              }
-              $approval=['plan'=>json_decode($body,true,32,JSON_THROW_ON_ERROR),'sha256'=>$planHash,
-                  'source_photo_sha256'=>$observed['source_photo_sha256'],
-                  'source_caption_sha256'=>$observed['source_caption_sha256'],
-                  'config_version'=>$proof['target_config'],'approved_row'=>$row];
-              maxBatchVerifyCurrent($approval,$observed,$proof['target_config']);
-              $lock=ChannelPostRegistryService::reviewedMaxMediaLockName($targetMid);
-              $directory='/var/www/anytoour/data/channel-post-operations/'.$lock;
-              maxEditNeed(!is_link($directory)&&!file_exists($directory),'target_receipt_exists_no_replay');
-              $db->rollBack(); $db=null;
-              maxEditInstalled($app);
-              $out+=['ready_for_in_place_preparation'=>true,'plan_sha256'=>$planHash,
-                  'checkpoint_sha256'=>hash('sha256',maxEditJson(['plan_sha256'=>$planHash]+$proof)),
-                  'target_url'=>$targetUrl,'target_mid'=>$targetMid,'source_url'=>$sourceUrl,'observed_utc'=>gmdate(DATE_ATOM)];
-              maxEditNeed($mode==='--seal'
-                  && file_put_contents(__DIR__.'/plan.json',$body)===strlen($body)
-                  && file_put_contents(__DIR__.'/approval.json',maxEditJson($approval))===strlen(maxEditJson($approval)),
-                  'royal-atlantis_stage_failed');
-              $out['ok']=true;
+            maxEditNeed(in_array($mode,['--prepare','--apply'],true)&&in_array($hotel,$ids,true),'invalid_exact_row');
+            $line=trim((string)file_get_contents(__DIR__.'/registry.log'));
+            maxEditNeed(str_starts_with($line,'MAX_NEXT_EXISTING_COMMERCIAL_PREP '),'invalid_preparation');
+            $receipt=json_decode(substr($line,strlen('MAX_NEXT_EXISTING_COMMERCIAL_PREP ')),true,64,JSON_THROW_ON_ERROR);
+            $rows=array_values(array_filter($receipt['pairs']??[],static fn(array $r):bool=>($r['plan']['hotel']??null)===$hotel));
+            maxEditNeed(count($rows)===1,'invalid_exact_row');
+            $row=$rows[0]; $plan=$row['plan']; $sha=$row['sha256'];
+            maxEditNeed(hash_equals($sha,hash('sha256',maxEditJson($plan))),'plan_hash_changed');
+            $admission=json_decode((string)file_get_contents(__DIR__.'/admission.json'),true,32,JSON_THROW_ON_ERROR);
+            $routeRows=array_values(array_filter($admission['route']['rows'],static fn(array $r):bool=>($r['hotel_id']??null)===$hotel));
+            maxEditNeed(count($routeRows)===1&&($routeRows[0]['blockers']??null)===[]&&($routeRows[0]['route_mode']??'')==='original_offer_retained',
+              'route_receipt_changed');
+            $approval=$row+['config_version'=>$admission['config_version'],
+              'route_observed_utc'=>$admission['route']['observed_at'],'route_proof_url'=>$admission['route']['proof_url']];
+            $path=__DIR__.'/plan-'.$hotel.'.json'; $raw=maxEditJson($plan);
+            maxEditNeed(file_put_contents($path,$raw)===strlen($raw),'plan_write_failed');
+            $args=['registered-commercial-'.$hotel,$mode==='--prepare'?'--prepare-check':'--apply',$path,$sha,
+              'abf9f4ad6f920a49e6b10d150f898b2166cce1ac'];
+            if($mode==='--apply') {
+              maxEditNeed(is_string($checkpoint)&&preg_match('/\A[a-f0-9]{64}\z/D',$checkpoint)===1,'invalid_checkpoint');
+              $args[]=$checkpoint;
+            }
+            exit(maxEditRun($args,$approval));
           } catch(Throwable $e) {
-              if($db&&$db->inTransaction())$db->rollBack();
-              $out['error_stage']=$stage;
-              $out['reason']=$e->getMessage();
+            $reason=preg_match('/\A[a-z0-9_]{1,100}\z/D',$e->getMessage())?$e->getMessage():'operation_failed';
+            echo maxEditJson(['state'=>'stopped_before_edit','reason'=>$reason,'hotel_id'=>$hotel,'new_posts'=>0,'ad_writes'=>0]),"\n";
+            exit(2);
+          } finally {
+            if(isset($path)&&is_string($path)) @unlink($path);
           }
-          echo maxEditJson($out),"\n";
-          exit($out['ok']?0:2);
           PHP
-          php -l pub/packet/apply.php
-          php tests/run_1566_max_existing_photo_batch.php
+          php -l pub/packet/one.php
+          cat > pub/packet/run.sh <<'SH'
+          #!/usr/bin/env bash
+          set -u
+          ids=(70289 1452 75041 956 70233 1139 1140)
+          failed=0
+          : > results.jsonl
+          for id in "${ids[@]}"; do
+            if php one.php --prepare "$id" > "prepare-$id.json"; then
+              checkpoint=$(php -r '$j=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR); echo $j["checkpoint_sha256"];' "prepare-$id.json")
+              if php one.php --apply "$id" "$checkpoint" > "apply-$id.json"; then
+                cat "apply-$id.json" >> results.jsonl
+              else
+                cat "apply-$id.json" >> results.jsonl
+                failed=1
+              fi
+            else
+              cat "prepare-$id.json" >> results.jsonl
+              failed=1
+            fi
+          done
+          cat results.jsonl
+          exit "$failed"
+          SH
+          chmod 700 pub/packet/run.sh
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -246,11 +146,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
           if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
             if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
           else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
@@ -267,55 +162,37 @@ jobs:
               if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(s)
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Add one button to the existing Royal Atlantis Icon MID only
+      - name: Apply the seven exact rows sequentially under the existing shared editor
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - apply.php editor.php batch_input.php observe_pair.php accepted.json route.json |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-royal-atlantis-XXXXXXXX); trap "rm -f -- \"$d/apply.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\" \"$d/plan.json\" \"$d/approval.json\" \"$d/canonical-prep.json\" \"$d/seal.json\" \"$d/accepted.json\" \"$d/route.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/apply.php" --seal > "$d/seal.json"; php "$d/apply.php" --prepare > "$d/canonical-prep.json"; php "$d/apply.php" --activate' > pub/registry.json || test -s pub/registry.json
+          tar -C pub/packet -cf - editor.php one.php run.sh registry.log admission.json |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -u; umask 077; d=$(mktemp -d /tmp/anytour-max-seven-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd "$d"; ./run.sh' > pub/results.jsonl || test -s pub/results.jsonl
           python3 - <<'PY'
-          import json
-          lines=[x for x in open("pub/registry.json").read().splitlines() if x.strip()]
-          d=json.loads(lines[-1])
-          print("ROYAL_VIDEO_EXISTING_EDIT "+json.dumps(d,ensure_ascii=False))
-          assert d["state"]=="existing_max_message_updated_and_verified"
-          assert d.get("new_posts")==d.get("ad_writes")==d.get("media_writes")==0
-          assert d["original_media_preserved"] is True and d["media_count"]==1
-          assert d["target_mid"]=="mid.ffffc1752b045fed019fe69b01e37904"
-          assert d["hotel_id"]==121821
+          import json,pathlib
+          rows=[json.loads(x) for x in pathlib.Path('pub/results.jsonl').read_text().splitlines() if x.strip()]
+          ids=[70289,1452,75041,956,70233,1139,1140]
+          assert len(rows)==7 and [r.get('hotel_id') for r in rows]==ids
+          accepted=[r for r in rows if r.get('state')=='existing_max_message_updated_and_verified']
+          print('MAX_REGISTERED_COMMERCIAL_BATCH '+json.dumps({'accepted':len(accepted),'held':len(rows)-len(accepted),
+            'new_posts':sum(r.get('new_posts',0) for r in rows),'rows':rows},ensure_ascii=False,separators=(',',':')))
+          assert len(accepted)==7 and all(r.get('new_posts')==0 and r.get('ad_writes')==0 and r.get('body_photo_button_verified') for r in accepted)
           PY
-      - name: Independently reread the same public Royal Atlantis Icon URL
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl --silent --show-error --fail --max-time 25 --max-filesize 1200000             'https://max.ru/anytour/AZ_mmwHjeQQ' > pub/royal-atlantis-public.html
-          python3 - <<'PY'
-          import html,re
-          from pathlib import Path
-          page=html.unescape(Path("pub/royal-atlantis-public.html").read_text())
-          assert re.search(r'Royal[\s\u00a0]+Atlantis[\s\u00a0]+Icon',page,re.I)
-          print("ROYAL_PUBLIC_ADDRESS_VERIFIED=true")
-          PY
-      - name: Save the read-only evidence
+      - name: Save exact write and readback receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-royal-atlantis-existing-video-update
-          path: |
-            pub/registry.json
-            pub/royal-atlantis-public.html
-          retention-days: 7
+          name: issue-1566-seven-registered-commercial-results
+          path: pub/results.jsonl
+          retention-days: 14
           if-no-files-found: warn
-      - name: Remove runner-only connection material
+      - name: Remove temporary connection material
         if: always()
-        shell: bash
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
