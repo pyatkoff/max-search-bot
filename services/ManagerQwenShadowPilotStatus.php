@@ -38,6 +38,8 @@ final class ManagerQwenShadowPilotStatus
             return ['coverage'=>'unavailable'];
         }
         $summary = array_fill_keys(self::LANES, array_fill_keys([...self::TERMINAL_STATES, 'pending'], 0));
+        $actionCounts = array_fill_keys(self::LANES, ['agrees'=>0, 'differs'=>0, 'unknown'=>0]);
+        $latencies = array_fill_keys(self::LANES, []);
         $coverage = 'complete';
         $invalid = 0;
         $entries = 0;
@@ -65,8 +67,17 @@ final class ManagerQwenShadowPilotStatus
                         || !is_int($claim['started_at'] ?? null)) {
                         throw new RuntimeException('invalid_claim');
                     }
-                    $state = self::receiptState($directory . '/' . $parts[1] . '.receipt.json');
+                    $receipt = self::readReceipt($directory . '/' . $parts[1] . '.receipt.json');
+                    $state = $receipt['state'] ?? 'pending';
                     $summary[$lane][$state]++;
+                    if ($state !== 'ready') continue;
+                    $agreement = match ($receipt['action_matches_baseline'] ?? null) {
+                        true => 'agrees',
+                        false => 'differs',
+                        default => 'unknown',
+                    };
+                    $actionCounts[$lane][$agreement]++;
+                    if ($receipt['elapsed_ms'] !== null) $latencies[$lane][] = $receipt['elapsed_ms'];
                 } catch (Throwable $ignored) {
                     $invalid++;
                 }
@@ -75,14 +86,40 @@ final class ManagerQwenShadowPilotStatus
             closedir($handle);
         }
 
-        // Entries appear in filesystem order. At a cap, counts are lower bounds.
+        $readyComparison = [];
+        foreach (self::LANES as $lane) {
+            $readyComparison[$lane] = [
+                'action'=>$actionCounts[$lane],
+                'latency_ms'=>self::latencySummary($latencies[$lane]),
+            ];
+        }
+
+        // Entries appear in filesystem order. At a cap, counts are lower bounds and
+        // latency percentiles describe only the observed sample.
         // Atomic appends can appear during this observation. No draft bodies are read.
-        return ['coverage'=>$coverage, 'invalid_pairs'=>$invalid, 'lanes'=>$summary];
+        return ['coverage'=>$coverage, 'invalid_pairs'=>$invalid, 'lanes'=>$summary,
+            'ready_comparison'=>$readyComparison];
     }
 
-    private static function receiptState(string $path): string
+    private static function latencySummary(array $samples): array
     {
-        if (!ManagerQwenShadowLedger::present($path)) return 'pending';
+        $count = count($samples);
+        if ($count === 0) return ['sample_count'=>0, 'median'=>null, 'p90'=>null];
+
+        sort($samples, SORT_NUMERIC);
+        $lower = $samples[intdiv($count - 1, 2)];
+        $upper = $samples[intdiv($count, 2)];
+        return [
+            'sample_count'=>$count,
+            // Whole milliseconds, rounding down a half-millisecond midpoint.
+            'median'=>$lower + intdiv($upper - $lower, 2),
+            'p90'=>$samples[(int)ceil($count * 0.9) - 1],
+        ];
+    }
+
+    private static function readReceipt(string $path): ?array
+    {
+        if (!ManagerQwenShadowLedger::present($path)) return null;
         $receipt = ManagerQwenShadowLedger::read($path, 1024);
         $state = $receipt['state'] ?? null;
         if (!in_array($state, self::TERMINAL_STATES, true) || !is_int($receipt['finished_at'] ?? null)
@@ -91,6 +128,6 @@ final class ManagerQwenShadowPilotStatus
             || ($state === 'ready' && !is_int($receipt['result_day'] ?? null))) {
             throw new RuntimeException('invalid_receipt');
         }
-        return $state;
+        return $receipt;
     }
 }
