@@ -1,4 +1,4 @@
-name: "#1566 Verify the exact source and target snapshots for four existing MAX posts"
+name: "#1566 Inspect the exact Sunrise Remal source button discrepancy without writes"
 on:
   push:
     branches: [audit/1566-four-max-original-price-forms-20261207]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'fd06838fdbb87ad0e153e124fa5c4f3f1e8a97c6' &&
+      github.event.before == 'f878c2de15bceb7fd07a5084899e789961290907' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -23,8 +23,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pub/packet
-          cp tools/direct_demand/operations/max-existing-photo/{editor.php,inspect_legacy_max_source_preimages.php} pub/packet/
-          php -l pub/packet/inspect_legacy_max_source_preimages.php
+          cp tools/direct_demand/operations/max-existing-photo/{editor.php,inspect_remal_source_button.php} pub/packet/
+          php -l pub/packet/inspect_remal_source_button.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -57,7 +57,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read original snapshots and resolve each existing button without opening a chat
+      - name: Compare the exact original and live Sunrise Remal buttons
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -68,20 +68,20 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php inspect_legacy_max_source_preimages.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-delta-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/inspect_legacy_max_source_preimages.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/inspect_legacy_max_source_preimages.php"' > pub/registry.json || test -s pub/registry.json
+          tar -C pub/packet -cf - editor.php inspect_remal_source_button.php |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-delta-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/inspect_remal_source_button.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/inspect_remal_source_button.php"' > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
           import json
           r=json.load(open('pub/registry.json'))
-          print("MAX_LEGACY_SOURCE_PREIMAGES "+json.dumps(r,ensure_ascii=False))
-          assert r['state']=='diagnosed' and len(r['rows'])==4
+          print("MAX_REMAL_BUTTON_PROOF "+json.dumps(r,ensure_ascii=False))
+          assert r['state']=='diagnosed' and len(r['rows'])==1 and r['rows'][0]['hotel_id']==496
           assert r['provider_writes']==r['db_writes']==r['new_posts']==0
           PY
       - name: Save the exact read-only checkpoint
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-legacy-max-source-preimages
+          name: issue-1566-remal-source-button-readback
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
