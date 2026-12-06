@@ -403,4 +403,34 @@ try {
     unlink($turuncFile);
 }
 
+$heldPhotoRows = [
+    [
+        'state'=>'first_edit_started', 'plan_sha256'=>$turuncApproval['sha256'],
+        'installed_sha'=>'fca56435f1979e81c810a728fd6b80880cbb54b5',
+        'target_mid'=>$turuncPlan['target_mid'], 'target_fingerprint'=>$turuncPlan['target_fingerprint'],
+        'hotel_id'=>1712,
+    ],
+    ['state'=>'original_media_verified', 'media_writes'=>0],
+    [
+        'state'=>'held_no_retry', 'reason'=>'reviewed_max_media_hotel_invalid',
+        'target_mid'=>$turuncPlan['target_mid'], 'new_posts'=>0, 'ad_writes'=>0,
+    ],
+];
+$heldPhotoBytes=implode("\n",array_map('maxEditJson',$heldPhotoRows))."\n";
+$heldPhotoHash=hash('sha256',$heldPhotoBytes);
+maxEditVerifyHeldPhotoReceipt($heldPhotoBytes,$heldPhotoHash,$turuncApproval['sha256'],$turuncPlan);
+check(refuses(fn()=>maxEditVerifyHeldPhotoReceipt($heldPhotoBytes,$heldPhotoHash,str_repeat('e',64),$turuncPlan),
+    'reviewed_photo_hold_outcome_unconfirmed'), 'an old held receipt must belong to this same plan');
+check(refuses(fn()=>maxEditVerifyHeldPhotoReceipt($heldPhotoBytes,str_repeat('e',64),$turuncApproval['sha256'],$turuncPlan),
+    'reviewed_photo_hold_digest_changed'), 'recovery must match the admitted original receipt bytes');
+$heldPhotoRows[2]['publication_id']=4237;
+$uncertainPhotoBytes=implode("\n",array_map('maxEditJson',$heldPhotoRows))."\n";
+check(refuses(fn()=>maxEditVerifyHeldPhotoReceipt($uncertainPhotoBytes,hash('sha256',$uncertainPhotoBytes),
+    $turuncApproval['sha256'],$turuncPlan),'reviewed_photo_hold_outcome_unconfirmed'),
+    'a receipt naming a publication is outside the unstarted photo recovery');
+$extendedReceipt=$heldPhotoBytes.maxEditJson(['state'=>'existing_message_button_check_started'])."\n";
+check(refuses(fn()=>maxEditVerifyHeldPhotoReceipt($extendedReceipt,hash('sha256',$extendedReceipt),
+    $turuncApproval['sha256'],$turuncPlan),'reviewed_photo_hold_has_unverified_steps'),
+    'a later write stage prevents recovery');
+
 echo "MAX seven input, publisher lease and no-replay source regression passed\n";
