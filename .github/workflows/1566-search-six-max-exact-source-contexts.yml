@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '2acb463f163c77c6a877c7e2acd41c8b4eea4316' &&
+      github.event.before == 'b59b15f3fb319826573e1d487b4082b7d52f2bfa' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest

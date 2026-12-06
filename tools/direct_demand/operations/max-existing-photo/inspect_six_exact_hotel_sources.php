@@ -21,7 +21,7 @@ try {
     $rows = [];
     try {
         $query = $pdo->prepare("SELECT p.id AS publication_id, p.post_channel_id AS channel_id,
-                p.external_message_id AS mid, v.id AS version_id, p.state AS publication_state, v.state AS version_state
+                p.external_message_id AS mid, v.id AS version_id, v.state AS version_state
             FROM post_publications p JOIN post_versions v
                 ON p.current_version_id=v.id AND p.id=v.publication_id
             WHERE p.post_channel_id IN (?,?) AND CASE WHEN JSON_VALID(v.snapshot_json)
