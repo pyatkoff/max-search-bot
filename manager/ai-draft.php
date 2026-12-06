@@ -111,6 +111,14 @@ try {
         // Opening an authorized chat requests work through the existing ChatGPT
         // connection. This path never selects the manual model/API transport.
         session_write_close();
+        if(!$supervisor&&ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS)!==null){
+            ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
+            $after=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
+            if(empty($after['ok']))aiDraftRespond($after);
+            if(!hash_equals($before['revision'],$after['revision'])||(int)$after['owner_id']!==$actor)
+                aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+            aiDraftRespond(['ok'=>true,'requested'=>true,'queued'=>false,'preparation_state'=>'ready']+$projection+$policyProjection);
+        }
         $events = aiDraftPreparationEvents();
         if (!$events->hasActiveSubscriptions()) aiDraftRespond(['ok'=>false,'error'=>'preparation_unavailable']);
         $requested = ManagerPreparedReplyService::requestOnOpen($cid,$actor,$before);

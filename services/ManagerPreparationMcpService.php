@@ -377,6 +377,11 @@ final class ManagerPreparationMcpService
         $e=ManagerPreparedInputEvidence::capture($packet,$images);
         $issued=$e&&$connection!==null?$this->storeCall('issueInput',[$packet,$images,$admin,$connection,$authorize])
             :['ok'=>true,'capture'=>['captured'=>false,'reason'=>'capture_unavailable']];
+        if(($issued['ok']??false)===true&&$this->store===null){
+            $authorize();
+            $claimed=ManagerPreparedReplyService::claimWorkerContext($packet);
+            if(empty($claimed['ok']))$issued=$claimed;
+        }
         if(($issued['ok']??false)!==true){$packet=$issued;$result['content']=[];}
         else{
             $capture=$issued['capture']??null;

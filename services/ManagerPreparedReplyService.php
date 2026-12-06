@@ -74,8 +74,6 @@ final class ManagerPreparedReplyService
             if(!self::project($project)||$project!==ProjectConfig::projectId())return self::failure('reply_not_allowed');
             $policy=ManagerPreparationPolicy::effective($pdo,$owner,$cid,$project);
             if(!$policy['allowed'])return ['ok'=>true,'requested'=>false,'preparation_state'=>'paused'];
-            if($viewer===$owner&&ManagerAiDraftFeedbackService::currentManual($cid,$owner,$fresh,self::TTL_SECONDS)!==null)
-                return ['ok'=>true,'requested'=>true,'preparation_state'=>'ready'];
             $available=self::prepared($cid,$owner,$fresh,true);
             if(!empty($available['prepared']))return ['ok'=>true,'requested'=>true,'preparation_state'=>'ready'];
             $instruction=self::instructionRevision();
@@ -376,23 +374,9 @@ final class ManagerPreparedReplyService
                 isset($snapshot['photo_context'])?static fn(array $context):?array=>$snapshot['photo_context']->read($context):null);
             if (isset($input['error'])) return self::failure('context_unavailable');
             // Network I/O must not expose a now-revoked/edited/expired job.
-            $cid=(int)$row['conversation_id'];
-            if(!self::tryGeneration($cid))return self::failure('job_unavailable');
-            try{
-                $fresh=self::load($pdo,$jobId);
-                if($fresh===null||$fresh['status']!=='pending'||!self::currentRow($fresh))return self::failure('job_unavailable');
-                $current=self::snapshotFor($pdo,$fresh);
-                if($current===null)return self::failure('stale_context');
-                $owner=(int)$fresh['manager_id'];
-                if((!self::openRequest($fresh)||(int)$fresh['requested_by_manager_id']===$owner)
-                    &&ManagerAiDraftFeedbackService::currentManual($cid,$owner,$current,self::TTL_SECONDS)!==null)
-                    return self::failure('job_unavailable');
-                if(($fresh['worker_started_at']??null)===null){
-                    $q=$pdo->prepare("UPDATE manager_prepared_replies SET worker_started_at=? WHERE job_id=? AND status='pending' AND worker_started_at IS NULL AND expires_at>?");
-                    $now=self::utc(time());$q->execute([$now,$jobId,$now]);
-                    if($q->rowCount()!==1)return self::failure('job_unavailable');
-                }
-            }finally{self::releaseGeneration($cid);}
+            $fresh = self::load($pdo, $jobId);
+            if ($fresh === null || $fresh['status'] !== 'pending' || !self::currentRow($fresh)) return self::failure('job_unavailable');
+            if (self::snapshotFor($pdo, $fresh) === null) return self::failure('stale_context');
             return ['ok'=>true,'job_id'=>$jobId,'revision'=>$row['context_revision'],
                 'preparation_scope'=>self::openRequest($row) ? 'opened_chat' : ((int)$row['manager_id'] === 0 ? 'unassigned_waiting' : 'assigned_manager'),
                 'latest_message_id'=>(int)$row['latest_message_id'],
@@ -428,6 +412,38 @@ final class ManagerPreparedReplyService
         }catch(DomainException $error){throw $error;}
         catch(Throwable $ignored){return ['ok'=>true,'capture'=>['captured'=>false,'reason'=>'capture_unavailable']];}
         finally{if($started&&$pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();}
+    }
+
+    /** Reserve work only at final worker delivery; assembling context stays read-only. */
+    public static function claimWorkerContext(array $packet): array
+    {
+        try{
+            $jobId=$packet['job_id']??null;
+            if(!self::revision($jobId))return self::failure('job_unavailable');
+            $pdo=ConversationDb::connection();
+            $row=self::load($pdo,$jobId);
+            if($row===null)return self::failure('job_unavailable');
+            $cid=(int)$row['conversation_id'];
+            if(!self::tryGeneration($cid))return self::failure('job_unavailable');
+            try{
+                $fresh=self::load($pdo,$jobId);
+                if($fresh===null||$fresh['status']!=='pending'||!self::currentRow($fresh)
+                    ||$fresh['context_revision']!==($packet['revision']??null)
+                    ||(int)$fresh['latest_message_id']!==($packet['latest_message_id']??null))return self::failure('job_unavailable');
+                $current=self::snapshotFor($pdo,$fresh);
+                if($current===null)return self::failure('stale_context');
+                $owner=(int)$fresh['manager_id'];
+                if((!self::openRequest($fresh)||(int)$fresh['requested_by_manager_id']===$owner)
+                    &&ManagerAiDraftFeedbackService::currentManual($cid,$owner,$current,self::TTL_SECONDS)!==null)
+                    return self::failure('job_unavailable');
+                if(($fresh['worker_started_at']??null)===null){
+                    $q=$pdo->prepare("UPDATE manager_prepared_replies SET worker_started_at=? WHERE job_id=? AND status='pending' AND worker_started_at IS NULL AND expires_at>?");
+                    $now=self::utc(time());$q->execute([$now,$jobId,$now]);
+                    if($q->rowCount()!==1)return self::failure('job_unavailable');
+                }
+                return ['ok'=>true];
+            }finally{self::releaseGeneration($cid);}
+        }catch(Throwable $ignored){return self::failure('job_unavailable');}
     }
 
     private static function lockedJob(PDO $pdo,string $job): ?array

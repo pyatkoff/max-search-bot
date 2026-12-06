@@ -478,12 +478,13 @@ function preparedReplyOpenRequests(): void
     $pdo->executed=[];$pending=ManagerPreparedReplyService::pending(20);
     $history=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
     $check('pending request inventory is bounded metadata with canonical source visibility',count($pending['jobs'])===1&&$pending['jobs'][0]['job_id']===$job&&$history===[]&&!str_contains(json_encode($pending,JSON_THROW_ON_ERROR),'PRIVATE'));
+    $context=ManagerPreparedReplyService::context($job);
     $check('waiting job can be taken by an explicit click',
         !ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true)&&ManagerPreparedReplyService::tryGeneration(101));
     try {
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
             $check('the worker cannot receive context during foreground generation',
-                (ManagerPreparedReplyService::context($job)['error']??null)==='job_unavailable'
+                (ManagerPreparedReplyService::claimWorkerContext($context)['error']??null)==='job_unavailable'
                 &&!ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true));
         }else{
             $other=new PDO(getenv('PREPARED_REPLY_MYSQL_DSN'),getenv('PREPARED_REPLY_MYSQL_USER')?:null,getenv('PREPARED_REPLY_MYSQL_PASS')?:null,
@@ -492,13 +493,13 @@ function preparedReplyOpenRequests(): void
             $connection->setValue(null,$other);
             try{
                 $check('a second MySQL connection cannot issue work for the held dialogue',
-                    (ManagerPreparedReplyService::context($job)['error']??null)==='job_unavailable');
+                    (ManagerPreparedReplyService::claimWorkerContext($context)['error']??null)==='job_unavailable');
             }finally{$connection->setValue(null,$pdo);}
         }
     } finally {ManagerPreparedReplyService::releaseGeneration(101);}
-    $context=ManagerPreparedReplyService::context($job);
     $check('released context prevents an overlapping manual provider call',
-        ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true));
+        !empty(ManagerPreparedReplyService::claimWorkerContext($context)['ok'])
+        &&ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true));
     $check('worker receives opened-chat scope and canonical instructions',!empty($context['ok'])&&$context['preparation_scope']==='opened_chat'&&$context['instructions']===ManagerAiDraftService::instructions($context['context'])&&$context['revision']===$snap['revision']);
     $check('worker completion validates the exact source revision',!empty(ManagerPreparedReplyService::complete($job,$snap['revision'],preparedReplyProposal())['ok']));
     $check('completed open work no longer reports pending',!ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap));
