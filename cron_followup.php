@@ -34,8 +34,12 @@ try {
     $now = time();
     // Existing scheduler, no second queue or webhook replay. Recovery is off by default.
     try {
-        require_once __DIR__.'/services/AppleService39TelegramIngress.php';
-        $epoch=AppleService39TelegramIngress::recoveryEpoch();
+        $rawRecoveryEpoch=getenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX');
+        $epoch=null;
+        if(is_string($rawRecoveryEpoch)&&$rawRecoveryEpoch!==''){
+            require_once __DIR__.'/services/AppleService39TelegramIngress.php';
+            $epoch=AppleService39TelegramIngress::recoveryEpoch();
+        }
         if($epoch!==null&&$now>=$epoch){
             $repairBinding=AppleService39TelegramConnection::forecastBinding(ConversationDb::connection());
             $recovery=$repairBinding===null?['enabled'=>true,'error'=>'verified_binding_unavailable']:
