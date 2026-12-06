@@ -86,6 +86,39 @@ function existingContextWrite(PDO $pdo, int $publication, array $latest, string 
     return $version;
 }
 
+/**
+ * Only this reviewed historical row can carry its pre-stable-video hash.
+ * Recompute from the saved snapshot with the installed adapter before accepting it.
+ */
+function existingContextLegacyMerakiEquivalent(
+    array $plan, array $target, array $native, string $fingerprint, string $button, string $label, string $botUrl
+): bool {
+    if (($plan['hotel_id'] ?? null) !== 80964 || ($plan['target_publication'] ?? null) !== 160
+        || ($plan['target_version'] ?? null) !== 247 || ($plan['source_publication'] ?? null) !== 286
+        || ($plan['source_version'] ?? null) !== 17603
+        || ($plan['target_mid'] ?? '') !== 'mid.ffffc1752b045fed01a19c183f535af2'
+        || ($plan['source_mid'] ?? '') !== 'mid.ffffb6caf0606fed01a19e8a7a112d24'
+        || (int)($target['version_id'] ?? 0) !== 247
+        || ($target['content_hash'] ?? '') !== '999f41cc06eca1f8705507ee310b1d4aadc57dd1f5ac95b0760ce772c3f47f50'
+        || $fingerprint !== '6898f66e735a803066582cae86e88576b0f2a2c94d8b0bfbc8d372696e46ca4e') {
+        return false;
+    }
+    $saved = $target['snapshot'];
+    $live = $native['snapshot'];
+    $video = ChannelPostIncomingAdapter::maxVideoIds($saved);
+
+    return array_column($saved['attachments'] ?? [], 'type') === ['video']
+        && array_column($live['attachments'] ?? [], 'type') === ['video']
+        && preg_match('/\A[0-9]+\z/D', $video[0] ?? '') === 1
+        && $video === ChannelPostIncomingAdapter::maxVideoIds($live)
+        && ($saved['text'] ?? null) === ($live['text'] ?? null)
+        && ($saved['markup'] ?? []) === ($live['markup'] ?? [])
+        && ($saved['raw_body']['body']['mid'] ?? null) === $plan['target_mid']
+        && ($saved['raw_body']['timestamp'] ?? null) === ($native['message']['timestamp'] ?? null)
+        && ChannelPostIncomingAdapter::containsOnlyButton($live, $button, $label)
+        && hash_equals($fingerprint, ChannelPostIncomingAdapter::contentFingerprint($saved, $button, $botUrl));
+}
+
 function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, array $map,
     array $plan, string $app, ?array $approved, $lease): array
 {
@@ -152,8 +185,9 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
             'existing_target_button_changed');
         $fingerprint = ChannelPostIncomingAdapter::contentFingerprint($native['snapshot'], $button, $botUrl);
         $nativeDate = $native['message']['timestamp'] ?? null;
+        $legacyMeraki = existingContextLegacyMerakiEquivalent($plan, $target, $native, $fingerprint, $button, $label, $botUrl);
         maxEditNeed(is_int($nativeDate) && $nativeDate > 0 && is_string($target['content_hash'] ?? null)
-            && hash_equals($target['content_hash'], $fingerprint), 'existing_target_native_snapshot_changed');
+            && (hash_equals($target['content_hash'], $fingerprint) || $legacyMeraki), 'existing_target_native_snapshot_changed');
         maxEditNeed(existingContextTitle((string)$native['snapshot']['text'], $name)
             && existingContextTitle(mb_substr((string)$liveSource['snapshot']['text'], 0, 330, 'UTF-8'), $name),
             'same_hotel_title_unconfirmed');
@@ -185,7 +219,8 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
             'channel_config_version'=>(int)$channel['config_version']]));
         if (!$apply) {
             $pdo->rollBack();
-            return ['state'=>'ready_read_only', 'checkpoint_sha256'=>$checkpoint, 'version_id'=>(int)$latest['id']] + $base;
+            return ['state'=>'ready_read_only', 'checkpoint_sha256'=>$checkpoint, 'version_id'=>(int)$latest['id'],
+                'legacy_meraki_preimage_verified'=>$legacyMeraki] + $base;
         }
 
         existingContextApproval($plan, $approved, $checkpoint);
@@ -197,6 +232,9 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
         $receipt = ['completion_kind'=>EXISTING_CONTEXT_COMPLETION, 'prior_version_id'=>(int)$latest['id'],
             'hotel_id'=>$hotel, 'source_publication'=>$sourceId, 'source_version'=>(int)$source['version_id'],
             'native_content_verified'=>true, 'button_verified'=>true, 'provider_writes'=>0, 'write_attempts'=>0];
+        if ($legacyMeraki) {
+            $receipt['legacy_stored_fingerprint'] = $target['content_hash'];
+        }
         $startedWrite = true;
         $version = existingContextWrite($pdo, $id, $latest, $fingerprint, $snapshot, $receipt, $checkpoint);
         $resolved = ChannelPostEntryService::resolve('max', $startPayload, $registry);
