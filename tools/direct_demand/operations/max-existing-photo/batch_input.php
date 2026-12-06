@@ -218,6 +218,14 @@ function maxBatchSingleVideoObservation(array $row, array $evidence): array
         && ($evidence['write_admission'] ?? null) === false, 'native_single_video_preflight_held');
     $source = $evidence['source'];
     $target = $evidence['target'];
+    $protection = $target['protection_signals'] ?? null;
+    maxEditNeed(is_array($protection), 'single_video_protection_evidence_missing');
+    $approvedReview = maxEditPreservesApprovedReview($row)
+        && ($target['exact_existing_review_verified'] ?? null) === true
+        && (($protection['author_review'] ?? null) === true || ($protection['tourist_review'] ?? null) === true)
+        && ($protection['manager_video'] ?? null) === false
+        && ($protection['dominican_republic'] ?? null) === false
+        && !in_array(true, array_diff_key($protection, ['author_review'=>true, 'tourist_review'=>true]), true);
     maxEditNeed($source['source_version'] === $row['source_version']
         && $source['source_url'] === $row['source_url']
         && $source['source_catalog_id'] === 0
@@ -225,8 +233,9 @@ function maxBatchSingleVideoObservation(array $row, array $evidence): array
         && $target['publication_id'] === null && $target['provider_url_matches'] === true
         && $target['published_ms'] === $row['target_ms'] && $target['target_fingerprint'] === $row['target_fingerprint']
         && $target['native_edit_capability'] === 'supported' && $target['editor_title_prefix'] === true
-        && $target['commercial_caption_signal'] === true && $target['editor_protected_signal'] === false
-        && !in_array(true, $target['protection_signals'], true) && $target['manager_mentioned'] === false
+        && $target['commercial_caption_signal'] === true
+        && ($approvedReview || ($target['editor_protected_signal'] === false
+            && !in_array(true, $protection, true) && $target['manager_mentioned'] === false))
         && $target['target_media'] === ['video'] && $target['stable_media_ids'] === 1
         && $target['button_count'] === 0 && $target['linked_message'] === false
         && $target['markup_sha256'] === $row['target_native_markup_sha256'], 'single_video_preimage_changed');
