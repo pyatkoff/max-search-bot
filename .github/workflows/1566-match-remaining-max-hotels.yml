@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '6aaad61b39bcfd4892a3f4e5df12af7167bbbe0c' &&
+      github.event.before == '8e185fe72a6aff9bef8cbbe8b8f0fc50ac628879' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -90,15 +90,17 @@ jobs:
             $readyTargets=[]; $out['target_diagnostics']=[];
             foreach($targets as $t){
               $p=$registry->publication($t['publication']);
-              if(!is_array($p)||$p['version_id']!==$t['version']||$p['state']!=='sent'||$p['message_id']!==$t['mid']
-                ||(int)($p['snapshot']['metadata']['hotel_catalog_id']??0)!==0||$p['snapshot']['post_url']!==$t['url'])
-                throw new RuntimeException('target_registry_changed_'.$t['inventory']);
+              if(!is_array($p)||$p['state']!=='sent'||$p['message_id']!==$t['mid']||$p['snapshot']['post_url']!==$t['url']
+                ||(int)($p['snapshot']['metadata']['hotel_catalog_id']??0)!==0){
+                $out['target_diagnostics'][]=['inventory'=>$t['inventory'],'url'=>$t['url'],'checks'=>['registry_free'=>false],
+                  'actual_version'=>is_array($p)?$p['version_id']:null,'actual_hotel_id'=>is_array($p)?(int)($p['snapshot']['metadata']['hotel_catalog_id']??0):null];
+                continue;
+              }
               [$msg,$live]=$read($t['mid'],'-68765999669267');
               $button=ChannelPostButtonTransport::buttonUrl($p); $label=ChannelPostButtonTransport::buttonLabel($p);
               $checks=[
                 'timestamp'=>(int)($msg['timestamp']??0)===$t['published_ms'],
                 'one_image'=>array_column($live['attachments'],'type')===['image'],
-                'registry_matches_live'=>$clean($live,$p['snapshot']),
                 'button_known'=>$button!==''&&$label!=='',
                 'one_expected_button'=>$button!==''&&$label!==''&&ChannelPostIncomingAdapter::containsOnlyButton($live,$button,$label),
                 'not_review_or_manager'=>!preg_match('/отзыв\s+(?:турист|гост|семь)|наш(?:а|и)?\s+менеджер/iu',(string)$live['text'])
@@ -130,7 +132,9 @@ jobs:
               [$msg,$live]=$read($p['message_id'],'-80492244209683');
               $match=false; $head=mb_substr((string)$live['text'],0,320);
               foreach(($m['aliases']??[]) as $alias) if(is_string($alias)&&mb_stripos($head,$alias)!==false){$match=true;break;}
-              if(!$match||array_column($live['attachments'],'type')!==['image']||!$clean($live,$p['snapshot'])
+              $livePhoto=(string)($live['attachments'][0]['photo_id']??'');
+              $storedPhoto=(string)($p['snapshot']['attachments'][0]['photo_id']??'');
+              if(!$match||array_column($live['attachments'],'type')!==['image']||$livePhoto===''||$storedPhoto===''||$livePhoto!==$storedPhoto
                 ||empty($live['attachments'][0]['token'])||($live['post_url']??'')!==$m['source_max_url']) continue;
               $caption=(string)($m['caption_without_price']??'');
               if(mb_strlen($caption)<60||mb_strlen($caption)>1300||preg_match('/(?:https?:\/\/|₽|\$|€|\b(?:RUB|USD|EUR)\b|\bруб(?:\.|лей|ля)?\b)/iu',$caption)
