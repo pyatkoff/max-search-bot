@@ -360,9 +360,15 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
         ];
     } else {
         hook_need($targetBlob === 'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093', 'hook_promoted_app_not_installed');
+        $writer = hook_git(['rev-parse', $installed.':services/PromotedHotelPriceWriter.php'], 'hook_promoted_app_not_installed');
+        // Admit the currently installed writer and the reviewed in-place caption update.
+        hook_need(in_array($writer, [
+            '96e6d20e777a84b06e64b0e585d94a5e22bf395b',
+            '3f0eab4a96af1396bf45b4df6174c9514f9d4537',
+        ], true), 'hook_promoted_app_not_installed');
         $pins = [
             'services/PromotedHotelPriceMaintenance.php'=>'d317d34587c69c0d24b07d2d2478ca61a3c5e37e',
-            'services/PromotedHotelPriceWriter.php'=>'96e6d20e777a84b06e64b0e585d94a5e22bf395b',
+            'services/PromotedHotelPriceWriter.php'=>$writer,
             'tools/prepare_promoted_hotel_prices.py'=>'15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea',
         ];
     }
