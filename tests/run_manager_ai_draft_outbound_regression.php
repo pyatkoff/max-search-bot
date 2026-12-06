@@ -221,7 +221,7 @@ function draftOutboundTelegramTransport(string $root,string $parent): void
         'ProjectTelegramMessengerFactory','ManagerReplyQueueService','DiagnosticLogger'] as $dependency)
         file_put_contents($dir.'/services/'.$dependency.'.php',"<?php\n// Isolated external dependency only.\n");
     file_put_contents($dir.'/integrations/WebsiteMessengerAdapter.php',"<?php\n");
-    foreach (['integrations/TelegramMessengerAdapter.php','services/ManagerOutboundService.php',
+    foreach (['integrations/TelegramMessengerAdapter.php','services/ManagerOutboundService.php','services/AppleService39ReplyFence.php',
         'services/ManagerSendAttemptService.php','contracts/MessengerInterface.php','contracts/OutboundMetadataMessengerInterface.php'] as $path) {
         if (!copy($root.'/'.$path,$dir.'/'.$path)) throw new RuntimeException('Cannot copy Telegram transport source');
         draftOutboundCheck($path.' executes exact bytes in the isolated transport process',hash_file('sha256',$root.'/'.$path)===hash_file('sha256',$dir.'/'.$path));
@@ -254,7 +254,7 @@ class ManagerConversationService {public static function visibleConversation(int
 class ManagerSendGuardService {public static function acquire(...$args): bool{return true;}public static function release(...$args): void{}public static function isImmediateDuplicate(...$args): bool{return false;}}
 class ManagerReplyQueueService {public const SEND_BOUNDARY='reply_boundary';public static function captureSendBoundary(int $id): array{return ['version'=>1,'customer_message_id'=>0,'request_event_id'=>0];}}
 class ProjectTelegramMessengerFactory {public static function forConversation(...$args): TelegramMessengerAdapter{return TelegramResultFixture::$adapter;}}
-class ConversationControlService {public static function event(...$args): bool {TelegramResultFixture::$events[]=$args;return true;}}
+class ConversationControlService {public static function event(...$args): bool {if($args[1]==='repair_manager_send_started'){TelegramResultFixture::$pdo->prepare('INSERT INTO conversation_events VALUES(?,?)')->execute([$args[0],$args[1]]);return true;}TelegramResultFixture::$events[]=$args;return true;}}
 class ManagerPushService {public static function notifyConversation(...$args): void{}}
 class ProjectConfig {public static function projectId(): string{return 'anytour';}}
 class MetrikaConversionGoalService {public static function managerReply(...$args): void{throw new RuntimeException('Foreign project conversion');}}
@@ -269,6 +269,7 @@ $pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPT
 TelegramResultFixture::$pdo=$pdo;
 $pdo->exec("CREATE TABLE managers(id INTEGER PRIMARY KEY,is_active INTEGER);INSERT INTO managers VALUES(7,1);
 CREATE TABLE conversations(id INTEGER PRIMARY KEY);INSERT INTO conversations VALUES(42);
+CREATE TABLE conversation_events(conversation_id INTEGER,event_type TEXT);
 CREATE TABLE manager_send_attempts(manager_id INTEGER,operation_id TEXT,conversation_id INTEGER,context_hash TEXT,request_hash TEXT,operation_kind TEXT,state TEXT,result_json TEXT,created_at TEXT,updated_at TEXT,PRIMARY KEY(manager_id,operation_id))");
 TelegramResultFixture::$adapter=new TelegramMessengerAdapter(null,'manager',false,'fixture-private-token','123456789');
 $cases=[
@@ -340,7 +341,7 @@ try {
         file_put_contents($tmp.'/integrations/'.$adapter.'.php', "<?php\n// Synthetic adapter only.\n");
     }
     file_put_contents($tmp.'/config.php', "<?php\nthrow new LogicException('real_bootstrap_forbidden_in_outbound_fixture');\n");
-    foreach (['ConversationRecordClock','ManagerReplyQueueService','ManagerOutboundService','ProjectTelegramMessengerFactory','ConversationRecorder','ManagerSendAttemptService','ManagerAiSentTextService','ManagerMediaCache'] as $service) {
+    foreach (['ConversationRecordClock','ManagerReplyQueueService','ManagerOutboundService','AppleService39ReplyFence','ProjectTelegramMessengerFactory','ConversationRecorder','ManagerSendAttemptService','ManagerAiSentTextService','ManagerMediaCache'] as $service) {
         $source = $root.'/services/'.$service.'.php';
         $target = $tmp.'/services/'.$service.'.php';
         if (!copy($source,$target)) throw new RuntimeException('Cannot copy canonical service');
