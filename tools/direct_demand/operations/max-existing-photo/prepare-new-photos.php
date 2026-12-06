@@ -161,157 +161,7 @@ function runPreparation(array $rows, string $application, string $digest): array
         'archive_delta_count'=>count($delta), 'production_writes'=>0, 'rows'=>$results];
 }
 
-function savePhotoReceipt(string $path, array $receipt): void
-{
-    $tmp = $path . '.tmp';
-    $body = json_encode($receipt, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-    $file = fopen($tmp, 'xb');
-    requireProof(is_resource($file), 'receipt_storage_failed');
-    try {
-        requireProof(fwrite($file, $body) === strlen($body) && fflush($file)
-            && (!function_exists('fsync') || fsync($file)), 'receipt_storage_failed');
-    } finally {
-        fclose($file);
-    }
-    requireProof(chmod($tmp, 0600) && rename($tmp, $path), 'receipt_storage_failed');
-}
-
-function requirePhotoLease($lease, string $path): void
-{
-    clearstatcache(true, $path);
-    $locked = fstat($lease);
-    $current = stat($path);
-    requireProof(!is_link($path) && is_array($locked) && is_array($current)
-        && $locked['dev'] === $current['dev'] && $locked['ino'] === $current['ino'], 'editor_lease_identity_changed');
-}
-
-/** Use the original #1566 publication journal and the existing registry worker. */
-function publishPreparedPhoto(array $row, array $proof, ChannelPostRegistryService $registry, PDO $pdo, $lease, string $leasePath, string $application): array
-{
-    $hotel = $row['hotel_id'];
-    $operation = 'issue1566-main-max-hotel-' . $hotel . '-v1';
-    $dir = OP_ROOT . '/' . $operation;
-    $path = $dir . '/publication.json';
-    $source = readMax('/messages/' . $proof['source_mid']);
-    $snapshot = ChannelPostIncomingAdapter::maxSnapshot($source);
-    $photo = $snapshot['attachments'][0] ?? [];
-    $token = $photo['token'] ?? '';
-    requireProof(($source['body']['mid'] ?? '') === $proof['source_mid']
-        && (string)($source['recipient']['chat_id'] ?? '') === SMALL_CHANNEL
-        && count($snapshot['attachments'] ?? []) === 1 && ($photo['type'] ?? '') === 'image'
-        && is_string($token) && $token !== '' && strlen($token) <= 4096
-        && hash_equals($proof['source_photo_id_sha256'], hash('sha256', (string)($photo['photo_id'] ?? ''))),
-        'source_photo_reuse_unavailable');
-    requirePhotoLease($lease, $leasePath);
-    requireProof(trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) === $application
-        && !file_exists($dir) && !is_link($dir) && mkdir($dir, 0700), 'prior_operation_requires_reconciliation');
-
-    $record = ['operation'=>$operation, 'hotel_id'=>$hotel, 'state'=>'send_started',
-        'caption_sha256'=>hash('sha256', $row['caption_without_price']), 'source_photo_id_sha256'=>$proof['source_photo_id_sha256'],
-        'started_at'=>gmdate(DATE_ATOM), 'post_write_attempts'=>1];
-    savePhotoReceipt($path, $record);
-    $lockName = null;
-    try {
-        [$title, $body] = explode("\n", $row['caption_without_price'], 2);
-        $text = '<b>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</b>\n"
-            . htmlspecialchars($body, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $sent = MaxTransport::request('https://platform-api2.max.ru', MAX_SEARCH_TOKEN, 'POST', '/messages',
-            ['chat_id'=>MAIN_CHANNEL, 'disable_link_preview'=>'true'],
-            ['text'=>$text, 'format'=>'html', 'attachments'=>[['type'=>'image', 'payload'=>['token'=>$token]]]], null);
-        $mid = $sent['message']['body']['mid'] ?? '';
-        if (method_exists(MaxTransport::class, 'lastRetryAfterAt') && MaxTransport::lastRetryAfterAt() !== null) {
-            $record['retry_after'] = MaxTransport::lastRetryAfterAt();
-        }
-        requireProof(is_string($mid) && preg_match('/\Amid\.ffffc1752b045fed[0-9a-f]{16}\z/D', $mid) === 1,
-            'send_outcome_unconfirmed_no_retry');
-        $record['mid'] = $mid;
-        $record['state'] = 'provider_posted';
-        savePhotoReceipt($path, $record);
-
-        $slug = rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=');
-        $url = 'https://max.ru/anytour/' . $slug;
-        $observed = readMax('/messages/' . $mid);
-        $snapshot = ChannelPostIncomingAdapter::maxSnapshot($observed);
-        requireProof(($observed['body']['mid'] ?? '') === $mid
-            && (string)($observed['recipient']['chat_id'] ?? '') === MAIN_CHANNEL
-            && ($snapshot['text'] ?? '') === $row['caption_without_price']
-            && count($snapshot['attachments'] ?? []) === 1
-            && ($snapshot['attachments'][0]['type'] ?? '') === 'image'
-            && !empty($snapshot['attachments'][0]['photo_id'])
-            && basename((string)($snapshot['post_url'] ?? '')) === $slug, 'post_native_readback_failed');
-        $snapshot['post_url'] = $url;
-        $snapshot['metadata']['hotel_catalog_id'] = $hotel;
-        $snapshot['metadata']['logical_id'] = 'commercial-main-hotel-' . $hotel . '-v1';
-        $snapshot['metadata']['source_revision_ms'] = (string)($observed['timestamp'] ?? '');
-        $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
-
-        $name = ChannelPostRegistryService::reviewedMaxMediaLockName($mid);
-        $query = $pdo->prepare('SELECT GET_LOCK(?, 0)');
-        $query->execute([$name]);
-        $owned = (int)$query->fetchColumn() === 1;
-        $query->closeCursor();
-        requireProof($owned, 'published_mid_lock_unavailable');
-        $lockName = $name;
-        requirePhotoLease($lease, $leasePath);
-        $registered = $registry->registerReviewedMaxPhotoPublication($mid, $snapshot);
-        requireProof(is_array($registered) && ($registered['state'] ?? '') === 'pending', 'published_mid_requires_reconciliation');
-        $record['publication_id'] = (int)$registered['publication_id'];
-        $record['version_id'] = (int)$registered['version_id'];
-        $record['state'] = 'button_started';
-        savePhotoReceipt($path, $record);
-        $button = (new ChannelPostAutomationService($registry))->processPublication(
-            'anytour', 'max', 'id9704048781_1_bot', $record['publication_id'], $record['version_id']);
-        $workerReason = (string)($button['reason'] ?? '');
-        if (preg_match('/\A[a-z_]{3,75}\z/D', $workerReason)) {
-            $record['button_worker_reason'] = $workerReason;
-        }
-        $final = $registry->publication($record['publication_id']);
-        if (($button['state'] ?? '') !== 'sent' || empty($button['receipt']['button_verified'])) {
-            // Complete the original claim only from a new, exact provider read.
-            // A missing or mismatched button is still UNKNOWN and never retried.
-            savePhotoReceipt($path, $record);
-            requirePhotoLease($lease, $leasePath);
-            requireProof(is_array($final) && (int)$final['version_id'] === $record['version_id']
-                && ($final['external_message_id'] ?? '') === $mid && (int)($final['write_attempts'] ?? 0) === 1
-                && trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) === $application
-                && json_decode(file_get_contents($path), true, 16, JSON_THROW_ON_ERROR) === $record
-                && method_exists($registry, 'confirmReviewedMaxPhotoButton'), 'button_outcome_unconfirmed_no_retry');
-            $readback = ChannelPostIncomingAdapter::maxSnapshot(readMax('/messages/' . $mid));
-            requirePhotoLease($lease, $leasePath);
-            requireProof(is_array($readback) && $registry->confirmReviewedMaxPhotoButton($final, $readback),
-                'button_outcome_unconfirmed_no_retry');
-            $record['button_reconciled'] = true;
-            $final = $registry->publication($record['publication_id']);
-        }
-        requireProof(is_array($final) && ($final['state'] ?? '') === 'sent' && (int)$final['version_id'] === $record['version_id']
-            && ($final['snapshot']['post_url'] ?? '') === $url && ChannelPostButtonTransport::buttonLabel($final) === CTA,
-            'published_registry_readback_unconfirmed');
-        $context = ChannelPostEntryService::resolve('max', $final['start_payload'], $registry);
-        requireProof((int)($context['publication_id'] ?? 0) === $record['publication_id']
-            && (int)($context['version_id'] ?? 0) === $record['version_id']
-            && (int)($context['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $hotel, 'hotel_entry_readback_unconfirmed');
-        $record['state'] = 'published_native_verified';
-        $record['post_url'] = $url;
-        $record['verified_at'] = gmdate(DATE_ATOM);
-        $record['button_label'] = CTA;
-        $record['photo_id_sha256'] = hash('sha256', (string)$snapshot['attachments'][0]['photo_id']);
-        savePhotoReceipt($path, $record);
-    } catch (Throwable $error) {
-        $reason = $error->getMessage();
-        $record['state'] = 'unknown_no_retry';
-        $record['reason'] = preg_match('/\A[a-z_]{3,75}\z/D', $reason) ? $reason : 'publication_requires_reconciliation';
-        savePhotoReceipt($path, $record);
-    } finally {
-        if ($lockName !== null) {
-            $query = $pdo->prepare('SELECT RELEASE_LOCK(?)');
-            $query->execute([$lockName]);
-            $query->closeCursor();
-        }
-    }
-    return $record;
-}
-
-function applyPreparedPhotos(array $rows, string $application, string $digest, string $receiptJson): array
+function rejectPreparedPublication(array $rows, string $application, string $digest, string $receiptJson): array
 {
     requireProof(hash_equals((string)getenv('MAX_NATIVE_SHA'), hash('sha256', $receiptJson)), 'prepared_receipt_digest_changed');
     $receipt = json_decode($receiptJson, true, 32, JSON_THROW_ON_ERROR);
@@ -321,42 +171,7 @@ function applyPreparedPhotos(array $rows, string $application, string $digest, s
         && $timestamp > 0 && $timestamp <= time() && time() - $timestamp <= 1800
         && array_column($receipt['rows'] ?? [], 'hotel_id') === array_column($rows, 'hotel_id'),
         'prepared_receipt_stale_or_outside_scope');
-    $path = OP_ROOT . '/monitor-price-after-collection-v1.jsonl';
-    requireProof(realpath(OP_ROOT) === OP_ROOT && is_file($path) && !is_link($path), 'shared_editor_lease_missing');
-    $lease = fopen($path, 'rb');
-    requireProof(is_resource($lease) && flock($lease, LOCK_EX | LOCK_NB), 'editor_busy');
-    try {
-        requirePhotoLease($lease, $path);
-        $live = runPreparation($rows, $application, $digest);
-        requireProof($receipt['main_channel_config'] === $live['main_channel_config'], 'prepared_channel_configuration_changed');
-        $pdo = ConversationDb::connection();
-        $registry = new ChannelPostRegistryService($pdo);
-        requireProof(method_exists($registry, 'registerReviewedMaxPhotoPublication'), 'photo_cta_application_unavailable');
-        $rowsWritten = [];
-        foreach ($rows as $i => $row) {
-            $prepared = $receipt['rows'][$i];
-            $proof = $live['rows'][$i];
-            if ($prepared !== $proof || $proof['state'] !== 'ready_for_admission') {
-                $rowsWritten[] = ['hotel_id'=>$row['hotel_id'], 'state'=>'held_before_send',
-                    'reason'=>$proof['reason'] ?? 'prepared_row_changed'];
-                continue;
-            }
-            try {
-                $written = publishPreparedPhoto($row, $proof, $registry, $pdo, $lease, $path, $application);
-            } catch (RuntimeException $error) {
-                if ($error->getMessage() === 'provider_retry_after_stop' || $error->getMessage() === 'receipt_storage_failed') throw $error;
-                $rowsWritten[] = ['hotel_id'=>$row['hotel_id'], 'state'=>'held_before_send', 'reason'=>$error->getMessage()];
-                continue;
-            }
-            $rowsWritten[] = $written;
-            if ($written['state'] === 'unknown_no_retry') break;
-        }
-        return ['ok'=>true,'mode'=>'apply_prepared', 'application_sha'=>$application, 'input_sha256'=>$digest,
-            'run_id'=>(string)getenv('NATIVE_RUN_ID'), 'rows'=>$rowsWritten];
-    } finally {
-        flock($lease, LOCK_UN);
-        fclose($lease);
-    }
+    return ['ok'=>false,'reason'=>'max_batch_publication_disabled','production_writes'=>0];
 }
 
 ini_set('display_errors', '0');
@@ -375,14 +190,14 @@ try {
     } elseif ($nativePacket !== '') {
         $native = base64_decode($nativePacket, true);
         requireProof(is_string($native) && strlen($native) > 0 && strlen($native) <= 50000, 'invalid_prepared_receipt_size');
-        $out = applyPreparedPhotos($rows, $app, $digest, $native);
+        $out = rejectPreparedPublication($rows, $app, $digest, $native);
     } else {
         $out = runPreparation($rows, $app, $digest);
     }
 } catch (Throwable $error) {
     $message = $error->getMessage();
     $out = ['ok'=>false, 'reason'=>preg_match('/\A[a-z_]{3,75}\z/D', $message) ? $message : 'native_preparation_failed',
-        'production_writes'=>(string)getenv('MAX_APPLY_RECEIPT') === '' ? 0 : null];
+        'production_writes'=>0];
 }
 ob_end_clean();
 echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
