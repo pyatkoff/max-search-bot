@@ -1,113 +1,156 @@
-name: "#1566 Reconcile Turunc same version through the existing registry service"
+name: "#1566 Prepare the next existing-MAX commercial batch"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
     paths: ['.github/workflows/1566-match-remaining-max-hotels.yml']
 permissions:
   contents: read
-  issues: read
-  actions: read
 concurrency:
-  group: anytour-authorized-channel-publication
+  group: anytour-issue-1566-registry-read
   cancel-in-progress: false
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '02f609fb19c2a4576390c5df091d70498767d720' &&
+      github.event.before == '6697a41f15497ba50523dab3ac3e4dcf07324301' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 1a297a400f3e4fd062c04c9977af2aaf47f772b6
+          ref: 78c552d840760461199cde33111048db47e16dfe
           persist-credentials: false
-      - name: Authenticate the unchanged existing ownership and stage the same editor
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Stage a SELECT and MAX-GET only matcher
+        shell: bash
         run: |
           set -euo pipefail
+          umask 077
           mkdir -p pub/packet
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7320449705" > pub/owner.json
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47661229820/jobs" > pub/original.json
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47661405590/jobs" > pub/readback.json
-          python3 - <<'PY'
-          import hashlib,json
-          owner=json.load(open("pub/owner.json"))
-          assert owner["user"]["id"]==226193297 and owner["updated_at"]=="2026-12-06T14:26:48Z"
-          assert hashlib.sha256(owner["body"].encode()).hexdigest()=="e5ecc45291f9c2dcea3fae21816a852f7bf380d649330a2861eacd3eca1edb01"
-          assert any(x["id"]==146118999931 and x["conclusion"]=="failure" for x in json.load(open("pub/original.json"))["jobs"])
-          assert any(x["id"]==146119534802 and x["conclusion"]=="success" for x in json.load(open("pub/readback.json"))["jobs"])
-          PY
-          cp tools/direct_demand/operations/max-existing-photo/editor.php pub/packet/
-          cat > pub/packet/reconcile.php <<'PHP'
+          cp tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-50-20261206.json pub/packet/materials.json
+          cat > pub/packet/read.php <<'PHP'
           <?php
           declare(strict_types=1);
-          require __DIR__.'/editor.php';
+          ini_set('display_errors','0');
+          ini_set('log_errors','0');
           $app='abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
-          $mid='mid.ffffc1752b045fed019fa7b14aea5ee5';
-          $url='https://max.ru/anytour/AZ-nsUrqXuU';
-          $lease=null; $db=null; $held=false; $wrote=false;
+          $targets=[
+            ['inventory'=>2,'publication'=>4182,'version'=>19380,'mid'=>'mid.ffffc1752b045fed01a2411c783e5c96','url'=>'https://max.ru/anytour/AaJBHHg-XJY','published_ms'=>1796388714558],
+            ['inventory'=>5,'publication'=>4163,'version'=>19361,'mid'=>'mid.ffffc1752b045fed01a2317fbe605712','url'=>'https://max.ru/anytour/AaIxf75gVxI','published_ms'=>1796126785120],
+            ['inventory'=>15,'publication'=>1431,'version'=>6456,'mid'=>'mid.ffffc1752b045fed01a1e4b7278932fa','url'=>'https://max.ru/anytour/AaHktyeJMvo','published_ms'=>1794838570889],
+            ['inventory'=>22,'publication'=>446,'version'=>817,'mid'=>'mid.ffffc1752b045fed01a1abbb6f18476e','url'=>'https://max.ru/anytour/AaGru28YR24','published_ms'=>1793882550040],
+            ['inventory'=>32,'publication'=>40,'version'=>47,'mid'=>'mid.ffffc1752b045fed01a1680c13675aa8','url'=>'https://max.ru/anytour/AaFoDBNnWqg','published_ms'=>1792746984295],
+            ['inventory'=>34,'publication'=>29,'version'=>33,'mid'=>'mid.ffffc1752b045fed01a15d98d24637f5','url'=>'https://max.ru/anytour/AaFdmNJGN_U','published_ms'=>1792571658822],
+            ['inventory'=>37,'publication'=>11,'version'=>13,'mid'=>'mid.ffffc1752b045fed01a14512156a053f','url'=>'https://max.ru/anytour/AaFFEhVqBT8','published_ms'=>1792160175466]
+          ];
+          $out=['ok'=>false,'state'=>'read_only','application_sha'=>$app,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'ad_clicks'=>0];
           try {
-              maxEditInstalled($app);
-              $root=getcwd();
-              ob_start();
-              try {
-                  require $root.'/config.php';
-                  require_once $root.'/services/ChannelPostRuntime.php';
-                  require_once $root.'/services/ChannelPostEntryService.php';
-              } finally { ob_end_clean(); }
-              $leasePath='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
-              $lease=maxEditBatchLease($leasePath,true);
-              $lock=ChannelPostRegistryService::reviewedMaxMediaLockName($mid);
-              $db=ConversationDb::connection();
-              $q=$db->prepare('SELECT GET_LOCK(?,0)'); $q->execute([$lock]); $held=(int)$q->fetchColumn()===1; $q->closeCursor();
-              maxEditNeed($held,'same_target_edit_in_progress');
-              $dir='/var/www/anytoour/data/channel-post-operations/'.$lock;
-              $receipt=$dir.'/reviewed-existing-photo.jsonl';
-              maxEditNeed(realpath($dir)===$dir && is_file($receipt) && !is_link($receipt) && filesize($receipt)<=65536,'original_held_journal_unavailable');
-              $raw=file_get_contents($receipt);
-              $events=array_map(static fn($v)=>json_decode($v,true,20,JSON_THROW_ON_ERROR),preg_split('/\R/',trim($raw)));
-              $registered=false; $heldOriginal=false;
-              foreach ($events as $ev) {
-                  if (($ev['state']??'')==='existing_message_registered' && (int)($ev['publication_id']??0)===4238 && (int)($ev['version_id']??0)===19597) $registered=true;
-                  if (($ev['state']??'')==='held_no_retry' && ($ev['reason']??'')==='final_registry_state_unconfirmed' && ($ev['target_mid']??'')===$mid) $heldOriginal=true;
-              }
-              maxEditNeed($registered && $heldOriginal,'original_held_receipt_changed');
-              $reg=new ChannelPostRegistryService($db);
-              $p=$reg->publication(4238);
-              maxEditNeed(is_array($p) && $p['version_id']===19597 && $p['message_id']===$mid && $p['write_attempts']===1 &&
-                  (int)($p['snapshot']['metadata']['hotel_catalog_id']??0)===1712 && ($p['snapshot']['post_url']??'')===$url &&
-                  in_array($p['state'],['write_started','unknown'],true),'original_registry_state_changed');
-              $read=maxEditRead($mid,MAIN_MAX);
-              $observed=$read['snapshot'];
-              maxEditNeed((int)($read['message']['timestamp']??0)===1785224841962 &&
-                  hash('sha256',(string)($observed['text']??''))==='cf34bab6e1bfee1847a403e0ae31f72c488e84f679190df0596c7405901caff8',
-                  'original_caption_or_date_changed');
-              maxEditAssertLeaseIdentity($lease,$leasePath);
-              maxEditInstalled($app);
-              maxEditNeed($reg->confirmReviewedMaxPhotoButton($p,$observed),'existing_reconciliation_rejected');
-              $wrote=true;
-              $readback=ChannelPostEntryService::resolve('max',$p['start_payload'],$reg);
-              maxEditNeed(is_array($readback) && $readback['state']==='sent' && $readback['version_id']===19597 &&
-                  $readback['message_id']===$mid && (int)($readback['snapshot']['metadata']['hotel_catalog_id']??0)===1712
-                  && ($readback['snapshot']['post_url']??'')===$url,'reconciliation_readback_changed');
-              $out=['state'=>'reconciled','original_run'=>47661229820,'original_job'=>146118999931,
-                  'original_journal_sha256'=>hash('sha256',$raw),'publication_id'=>4238,'version_id'=>19597,'hotel_id'=>1712,
-                  'target_mid'=>$mid,'target_url'=>$url,'button_and_content_verified'=>true,'db_writes'=>1,'provider_writes'=>0,'new_posts'=>0];
-          } catch (Throwable $e) {
-              $out=['state'=>'held_no_retry','reason'=>$e instanceof RuntimeException?$e->getMessage():get_class($e),'db_writes'=>$wrote?1:0,'provider_writes'=>0,'new_posts'=>0];
-          } finally {
-              if($held&&$db instanceof PDO){$q=$db->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lock]);$q->closeCursor();}
-              if(is_resource($lease))fclose($lease);
+            if(PHP_SAPI!=='cli'||trim((string)shell_exec('git rev-parse HEAD'))!==$app
+              ||trim((string)shell_exec('git status --porcelain --untracked-files=no'))!=='') throw new RuntimeException('installed_app_changed');
+            $root=getcwd();
+            ob_start();
+            try {
+              require $root.'/config.php';
+              require_once $root.'/services/ChannelPostRuntime.php';
+              require_once $root.'/services/ChannelPostEntryService.php';
+              require_once $root.'/services/ChannelPostButtonTransport.php';
+              require_once $root.'/integrations/ChannelPostApiTransport.php';
+            } finally { ob_end_clean(); }
+            if(ProjectConfig::projectId()!=='anytour'||count($targets)!==7) throw new RuntimeException('scope_changed');
+            $db=ConversationDb::connection();
+            if($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')===false||!$db->beginTransaction())
+              throw new RuntimeException('read_only_snapshot_unavailable');
+            $registry=new ChannelPostRegistryService($db);
+            $materials=json_decode(file_get_contents(__DIR__.'/materials.json'),true,32,JSON_THROW_ON_ERROR);
+            if(($materials['state']??'')!=='materials_prepared_native_admission_required'||count($materials['rows']??[])!==50)
+              throw new RuntimeException('materials_changed');
+            $map=json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
+            if(($map['binding_count']??0)!==1055||count($map['bindings_by_post_id']??[])!==1055)
+              throw new RuntimeException('canonical_map_changed');
+            $hotel="CAST(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(v.snapshot_json),v.snapshot_json,'{}'),'$.metadata.hotel_catalog_id')) AS UNSIGNED)";
+            $q=$db->query("SELECT DISTINCT $hotel hotel_id FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id WHERE p.post_channel_id=4 AND $hotel>0");
+            $used=array_fill_keys(array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN)),true);
+            $clean=static function(array $a,array $b):bool {
+              foreach(['text','attachments','markup','keyboard','post_url'] as $k) if(($a[$k]??null)!==($b[$k]??null)) return false;
+              return true;
+            };
+            $read=static function(string $mid,string $chat):array {
+              $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+              $m=$r['data']??null;
+              if(($r['http']??0)!==200||!empty($r['transport_error'])||!is_array($m)
+                ||($m['body']['mid']??'')!==$mid||(string)($m['recipient']['chat_id']??'')!==$chat
+                ||($m['recipient']['chat_type']??'')!=='channel') throw new RuntimeException('native_read_changed');
+              $s=ChannelPostIncomingAdapter::maxSnapshot($m);
+              if(!is_array($s)||($s['metadata']['capability']??'')!=='supported') throw new RuntimeException('native_snapshot_unsupported');
+              return [$m,$s];
+            };
+            $readyTargets=[];
+            foreach($targets as $t){
+              $p=$registry->publication($t['publication']);
+              if(!is_array($p)||$p['version_id']!==$t['version']||$p['state']!=='sent'||$p['message_id']!==$t['mid']
+                ||(int)($p['snapshot']['metadata']['hotel_catalog_id']??0)!==0||$p['snapshot']['post_url']!==$t['url'])
+                throw new RuntimeException('target_registry_changed_'.$t['inventory']);
+              [$msg,$live]=$read($t['mid'],'-68765999669267');
+              $button=ChannelPostButtonTransport::buttonUrl($p); $label=ChannelPostButtonTransport::buttonLabel($p);
+              if((int)($msg['timestamp']??0)!==$t['published_ms']||array_column($live['attachments'],'type')!==['image']
+                ||!$clean($live,$p['snapshot'])||$button===''||$label===''
+                ||!ChannelPostIncomingAdapter::containsOnlyButton($live,$button,$label)
+                ||preg_match('/отзыв\s+(?:турист|гост|семь)|наш(?:а|и)?\s+менеджер/iu',(string)$live['text']))
+                throw new RuntimeException('target_not_free_commercial_'.$t['inventory']);
+              $resolved=$registry->resolveToken('anytour','max',$p['bot_key'],$p['start_payload']);
+              if(!is_array($resolved)||($resolved['message_id']??'')!==$t['mid']) throw new RuntimeException('target_token_changed_'.$t['inventory']);
+              $readyTargets[]=$t+[
+                'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($live),
+                'target_content_hash'=>$p['content_hash'],
+                'target_button_sha256'=>hash('sha256',$button),
+                'target_caption_sha256'=>hash('sha256',(string)$live['text']),
+                'target_photo_sha256'=>hash('sha256',(string)($live['attachments'][0]['photo_id']??''))
+              ];
+            }
+            $candidates=[];
+            foreach($materials['rows'] as $m){
+              $id=(int)($m['hotel_id']??0); $sourceId=(int)($m['source_max_publication_id']??0);
+              if($id<=0||isset($used[$id])||preg_match('/доминикан|dominican|punta\s*cana|bavaro|la\s*romana/iu',
+                ($m['hotel_name']??'').' '.($m['caption_without_price']??''))) continue;
+              $binding=$map['bindings_by_post_id'][(string)$sourceId]??null;
+              if(!is_array($binding)||(int)($binding['hotel_id']??0)!==$id||($binding['offer_id']??'')!=='max_'.$id
+                ||($binding['post_url']??'')!==($m['source_max_url']??'')) continue;
+              $p=$registry->publication($sourceId);
+              if(!is_array($p)||$p['state']!=='sent'||$p['message_id']!==($binding['post_id']??'')
+                ||(int)$p['version_id']<=0) continue;
+              [$msg,$live]=$read($p['message_id'],'-80492244209683');
+              $match=false; $head=mb_substr((string)$live['text'],0,320);
+              foreach(($m['aliases']??[]) as $alias) if(is_string($alias)&&mb_stripos($head,$alias)!==false){$match=true;break;}
+              if(!$match||array_column($live['attachments'],'type')!==['image']||!$clean($live,$p['snapshot'])
+                ||empty($live['attachments'][0]['token'])||($live['post_url']??'')!==$m['source_max_url']) continue;
+              $caption=(string)($m['caption_without_price']??'');
+              if(mb_strlen($caption)<60||mb_strlen($caption)>1300||preg_match('/(?:https?:\/\/|₽|\$|€|\b(?:RUB|USD|EUR)\b|\bруб(?:\.|лей|ля)?\b)/iu',$caption)
+                ||!str_contains(mb_strtolower(explode("\n",$caption,2)[0]),mb_strtolower((string)$m['hotel_name']))) continue;
+              $candidates[]=[
+                'hotel_id'=>$id,'hotel_name'=>$m['hotel_name'],'aliases'=>$m['aliases'],'offer_id'=>$m['offer_id'],
+                'caption_without_price'=>$caption,'source_publication'=>$sourceId,'source_version'=>$p['version_id'],
+                'source_content_hash'=>$p['content_hash'],'source_mid'=>$p['message_id'],'source_url'=>$m['source_max_url'],
+                'source_photo_sha256'=>hash('sha256',(string)$live['attachments'][0]['photo_id']),
+                'source_receipt'=>$m['original_source_receipt']
+              ];
+            }
+            if(count($candidates)<count($readyTargets)) throw new RuntimeException('not_enough_unused_prepared_hotels');
+            $pairs=[];
+            foreach($readyTargets as $i=>$t) $pairs[]=$t+$candidates[$i];
+            $db->rollBack();
+            $out+=['ok'=>true,'observed_at'=>gmdate(DATE_ATOM),'ready_targets'=>count($readyTargets),
+              'unused_prepared_hotels'=>count($candidates),'pairs'=>$pairs];
+          } catch(Throwable $e) {
+            if(isset($db)&&$db instanceof PDO&&$db->inTransaction())$db->rollBack();
+            $out['reason']=$e instanceof RuntimeException?$e->getMessage():get_class($e);
           }
-          echo maxEditJson($out),"\n";
-          exit($out['state']==='reconciled'?0:2);
+          echo 'MAX_NEXT_EXISTING_COMMERCIAL_PREP '.json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          exit(($out['ok']??false)?0:2);
           PHP
-          php -l pub/packet/reconcile.php
+          php -l pub/packet/read.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -140,7 +183,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Finalize only the existing Turunc registry version
+      - name: Match verified prepared hotels to free commercial old posts without writes
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -151,21 +194,24 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php reconcile.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/reconcile.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/reconcile.php"' > pub/registry.json || test -s pub/registry.json
+          tar -C pub/packet -cf - read.php materials.json |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; d=$(mktemp -d /tmp/anytour-max-next-prep-XXXXXXXX); trap "rm -f -- \"$d/read.php\" \"$d/materials.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/read.php"' > pub/registry.log || test -s pub/registry.log
           python3 - <<'PY'
           import json
-          r=json.load(open('pub/registry.json'))
-          print("TURUNC_REGISTRY_RECONCILIATION "+json.dumps(r,ensure_ascii=False))
-          assert r['state']=='reconciled' and r['hotel_id']==1712 and r['publication_id']==4238
-          assert r['db_writes']==1 and r['provider_writes']==r['new_posts']==0 and r['version_id']==19597
+          line=open('pub/registry.log').read().strip()
+          assert line.startswith('MAX_NEXT_EXISTING_COMMERCIAL_PREP ')
+          r=json.loads(line.split(' ',1)[1])
+          print('MAX_NEXT_EXISTING_COMMERCIAL_PREP '+json.dumps({k:v for k,v in r.items() if k!='pairs'},ensure_ascii=False))
+          for p in r.get('pairs',[]): print(json.dumps({'hotel_id':p['hotel_id'],'hotel_name':p['hotel_name'],'target_url':p['url'],'target_mid':p['mid'],'source_url':p['source_url']},ensure_ascii=False))
+          assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
+          assert r['ready_targets']==7 and len(r['pairs'])==7
           PY
-      - name: Save the exact repair receipt
+      - name: Save the exact preparation receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-turunc-registry-reconciliation
-          path: pub/registry.json
+          name: issue-1566-next-seven-existing-commercial-preparation
+          path: pub/registry.log
           retention-days: 7
           if-no-files-found: warn
       - name: Remove temporary connection material
