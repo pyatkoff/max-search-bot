@@ -40,7 +40,7 @@
     const authGeneration=S.authGeneration,openGeneration=window.WorkspaceV2Conversation?.getOpenGeneration?.()??0;
     const repair=conversation.repair_context,entryCode=typeof repair?.entry_code==='string'?repair.entry_code:'';
     const lastMessageId=Array.isArray(S.detail?.messages)?S.detail.messages.reduce((last,message)=>Math.max(last,Number(message.id)||0),0):0;
-    return {id,managerId,authGeneration,openGeneration,key:[managerId,authGeneration,id,openGeneration,String(conversation.last_message_at||''),entryCode,lastMessageId].join(':')};
+    return {id,managerId,authGeneration,openGeneration,channel:conversation.channel,key:[managerId,authGeneration,id,openGeneration,String(conversation.last_message_at||''),entryCode,lastMessageId].join(':')};
   }
   function canonicalReadFailed(){
     return ['conversationLoadStatus','conversationRefreshStatus'].some(id=>{
@@ -183,7 +183,7 @@
       &&typeof value.model==='string'&&value.model.length<=160
       &&typeof value.service==='string'&&value.service.length<=240
       &&typeof value.reply?.text==='string'&&value.reply.text.length>0&&value.reply.text.length<=8192
-      &&['pending','attempted','delivered','unknown','suppressed'].includes(value.reply.state)?value:null;
+      &&['pending','attempted','delivered','unknown','suppressed','rejected'].includes(value.reply.state)?value:null;
   }
   function repairTitle(entry){return [entry.model,entry.service].filter(Boolean).join(' · ')||'Консультация по ремонту'}
   function repairMarkup(entry,context){
@@ -192,12 +192,24 @@
     const head=node('div','postContextHead'),identity=node('div','postContextIdentity');
     identity.appendChild(node('div','postContextTitle',repairTitle(entry)));
     identity.appendChild(node('div','postContextMeta','Выбрано при переходе. Уточнения клиента — в переписке.'));head.appendChild(identity);
-    const url=safePostUrl(entry.post_url,'max');
+    const url=safePostUrl(entry.post_url,context.channel);
     if(url){const link=node('a','postContextOriginal','Открыть пост');link.href=url;link.target='_blank';link.rel='noopener noreferrer';head.appendChild(link)}
     card.appendChild(head);
     if(!url)card.appendChild(node('div','postContextMeta','Ссылка на публикацию недоступна.'));
     const state=entry.reply.state;
-    card.appendChild(node('div','postContextMeta',state==='delivered'?'Отправка подтверждена':state==='suppressed'?'Ответ не отправлен':'Отправка ответа не подтверждена'));
+    const telegramStatuses={
+      pending:'Бот ещё не отправил ответ',
+      attempted:'Нет сохранённого результата попытки отправки',
+      rejected:'Telegram отклонил ответ бота',
+    };
+    const refusal={
+      blocked:'Клиент заблокировал бота. Связаться можно по другому каналу.',
+      connection_unavailable:'Telegram отклонил подключение бота',
+    };
+    const reason=state==='rejected'&&(entry.reply.reason==='blocked'||entry.reply.reason==='connection_unavailable')?refusal[entry.reply.reason]:null;
+    const status=(context.channel==='telegram'?(reason||telegramStatuses[state]):null)
+      ||(state==='delivered'?'Отправка подтверждена':state==='suppressed'?'Ответ не отправлен':'Отправка ответа не подтверждена');
+    card.appendChild(node('div','postContextMeta',status));
     const detail=disclosure('repair-event-'+entry.event_id,'Сохранённый первый ответ бота',context);
     const text=node('div','postContextText',entry.reply.text);text.dataset.postScrollTop=String(detail.top);
     detail.el.appendChild(text);card.appendChild(detail.el);return card;
@@ -245,7 +257,7 @@
     if(apple){
       // A permalink is shown only when the protected endpoint returned a verified publication.
       // Native post context and paid advertising attribution are never treated as synonyms.
-      const url=repair?safePostUrl(repair.post_url,'max'):funnel?safePostUrl(funnel.post_url,'max'):
+      const url=repair?safePostUrl(repair.post_url,context.channel):funnel?safePostUrl(funnel.post_url,'max'):
         available?safePostUrl(latest.post_url,latest.platform):'';
       sourceLink.hidden=!url;sourceLink.href=url||'';host.dataset.hasQuickLink=url?'true':'false';
       teaser.textContent=(repair||funnel||available)?(url?'Источник: ':'Контекст входа: ')+description:'Источник обращения не определён';
