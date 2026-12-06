@@ -23,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -42,7 +42,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -68,7 +68,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -118,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -178,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -200,7 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -265,7 +265,7 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - name: Respect ready release priority
         id: release_admission
@@ -315,13 +315,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f80b8d0d48697eeebb8fed9afae012c8db0f00b4
+          ref: cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45
           persist-credentials: false
       - name: Reject retired host references on the reviewed source
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "f80b8d0d48697eeebb8fed9afae012c8db0f00b4"
+          test "$(git rev-parse HEAD)" = "cf3b6b4e036ab3d126d8e1648ebd7900a9ca6c45"
           retired="anytour"" .online"
           retired="${retired/ /}"
           if git grep -n -F "$retired" -- .; then
