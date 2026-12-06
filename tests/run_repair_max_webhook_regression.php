@@ -338,10 +338,6 @@ $catalogBefore = $catalogProperty->getValue();
 $changedCatalog = $catalogBefore;
 $changedCatalog['repair-iphone-x-battery-replacement']['price_text'] = 'Synthetic changed catalog text';
 $catalogProperty->setValue(null,$changedCatalog);
-$laterMetadata = json_decode((string)$pendingConversation['metadata_json'],true);
-$laterMetadata['repair_context'] = ['model'=>'Later model','service'=>'Later service','entry_code'=>'later'];
-$q = $pdo->prepare('UPDATE conversations SET metadata_json=? WHERE id=?');
-$q->execute([json_encode($laterMetadata),(int)$pendingConversation['id']]);
 $before = count($sent);
 $notifyBefore = count($notifications);
 repairCheck('same delivery replay recovers only the unsent pending entry answer', $handle('appleservice39',$pendingStart)['result'] === 'duplicate' && count($sent) === $before+1 && count($notifications) === $notifyBefore && repairEntryIntent($pdo,(int)$pendingConversation['id'])['state'] === 'delivered');
@@ -350,6 +346,44 @@ $mirror = $pdo->query('SELECT text,metadata_json FROM messages WHERE conversatio
 repairCheck('pending recovery uses immutable captured text and entry context', end($sent)['text'] === $captured['repair_entry_reply']['text']
     && $mirror['text'] === $captured['repair_entry_reply']['text']
     && (json_decode((string)$mirror['metadata_json'],true)['repair_context'] ?? null) === $captured['repair_context']);
+
+$staleStart = repairStart(7032);
+$handle('appleservice39',$staleStart,$constructionFailure);
+$staleConversation = repairConversation($pdo,'appleservice39',7032);
+$laterMetadata = json_decode((string)$staleConversation['metadata_json'],true);
+$laterMetadata['repair_context'] = ['model'=>'Later model','service'=>'Later service','entry_code'=>'later'];
+$pdo->prepare('UPDATE conversations SET metadata_json=? WHERE id=?')->execute([json_encode($laterMetadata),(int)$staleConversation['id']]);
+$before = count($sent);
+repairCheck('Apple stale captured context is suppressed without a provider call',
+    $handle('appleservice39',$staleStart)['result']==='duplicate' && count($sent)===$before
+    && repairEntryIntent($pdo,(int)$staleConversation['id'])['state']==='suppressed');
+
+$oldStart = repairStart(7033,'as39_x_battery',1800000000310);
+$newStart = repairStart(7033,'as39_model-iphone-8',1800000000311);
+$backStart = repairStart(7033,'as39_x_battery',1800000000312);
+$handle('appleservice39',$oldStart,$constructionFailure);
+$before = count($sent);
+$handle('appleservice39',$newStart);
+$handle('appleservice39',$backStart);
+$history = (int)$pdo->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+$handle('appleservice39',$oldStart);
+repairCheck('Apple original webhook stays quiet after A B A entry changes', count($sent)===$before+2
+    && (int)$pdo->query('SELECT COUNT(*) FROM messages')->fetchColumn()===$history);
+
+$managerStart = repairStart(7034);
+$handle('appleservice39',$managerStart,$constructionFailure);
+$managerConversation = repairConversation($pdo,'appleservice39',7034);
+$managerConversationId=(int)$managerConversation['id'];
+$pdo->exec("UPDATE conversations SET status='manager',manager_id=99 WHERE id=$managerConversationId");
+$pdo->prepare("INSERT INTO messages(conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES(?,'outbound','manager','99','max','synthetic_manager_reply','Fixture','{}')")->execute([$managerConversationId]);
+$before=count($sent);
+$handle('appleservice39',$managerStart);
+repairCheck('Apple pending original webhook is suppressed after a manager reply', count($sent)===$before
+    && repairEntryIntent($pdo,$managerConversationId)['state']==='suppressed');
+$handle('appleservice39',repairStart(7034,'as39_model-iphone-8',1800000000313));
+repairCheck('Apple fresh context is retained without bot interruption after manager reply', count($sent)===$before
+    && repairEntryIntent($pdo,$managerConversationId)['state']==='suppressed'
+    && json_decode(repairConversation($pdo,'appleservice39',7034)['metadata_json'],true)['repair_context']['model']==='iPhone 8');
 
 $attempts = 0;
 $ambiguous = static function () use (&$attempts): MaxMessengerAdapter {
