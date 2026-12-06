@@ -194,6 +194,7 @@ $loop=source_between($driver,'    foreach($roster as',$scanMarker).$scanMarker;
 define_source('function run_refresh_fixture(int $admitUntil):array {global $fixture;
     $roster=monitor_hook_order([9=>["tourvisor_hotel_id"=>30],7=>["tourvisor_hotel_id"=>10],42=>["tourvisor_hotel_id"=>20]],[]);
     $native=false;$inspect=false;$nightly=true;$policy=["admit_until"=>$admitUntil,"pair_limit"=>100];$today=new DateTimeImmutable("@0");
+    $pairPolicy=$policy;$promotedCutoff=null;
     $out=["updated_pairs"=>0,"scanned_pairs"=>0];$processed=[];'.$initialRead.$loop.'
         $tv=$row["tourvisor_hotel_id"];check(isset($snapshots[$tv]),"current_snapshot_omitted");
         $processed[$tv]=$snapshots[$tv]["read"];$fixture["clock"]+=700;
@@ -213,11 +214,25 @@ define_source('function run_native_batch_fixture(int $count,int $admitUntil):arr
     $native=true;$nightly=true;$inspect=false;$startedAt=time();$lock=null;$today=new DateTimeImmutable("@0");
     $roster=array_map(static fn(int $id):array=>["tourvisor_hotel_id"=>$id],range(1,$count));
     $policy=["admit_until"=>$admitUntil,"pair_limit"=>100];$out=["updated_pairs"=>0,"unchanged_pairs"=>0,"eligible_pairs"=>0,"held_pairs"=>0,"scanned_pairs"=>0,"deferred"=>[]];
+    $pairPolicy=$policy;$promotedCutoff=$fixture["promoted_cutoff"]??null;$priorityCount=$fixture["priority_count"]??0;
     $state=["pending"=>null,"completed"=>[],"nightly_cycle"=>["state"=>"started"]];'.$initialRead.$nativeLoop.'
             $fixture["events"][]="complete:".$tv;$state["completed"][$tv]=["operation"=>"original-".$tv];$out["updated_pairs"]++;
             hook_append($lock,$state);$fixture["clock"]+=$fixture["after_pair"][$tv]??0;
         }catch(Throwable $e){throw $e;}
-    }'.$terminal.'return ["state"=>$state,"out"=>$out];}');
+    }'.$terminal.'return compact("state","out","policy","pairPolicy","promotedCutoff");}');
+$promoted=source_between($driver,"    if (\$native) {\n        // The original primary cycle", "    \$out['ok']=true;\$out['installed_sha']");
+function hook_native_promoted($lock,string $root,string $installed,\Closure $checkWindow,array &$out):void {
+    global $fixture;
+    check(end($fixture['appends'])['nightly_cycle']['state']==='budget_exhausted','promoted_before_primary_terminal');
+    $checkWindow();
+    $fixture['events'][]='promoted';
+}
+define_source('function run_promoted_reserve_fixture(array $input):array {
+    ["state"=>$state,"out"=>$out,"policy"=>$policy,"pairPolicy"=>$pairPolicy,"promotedCutoff"=>$promotedCutoff]=$input;
+    $native=true;
+    $lock=null;$root="fixture";$installed="fixture";
+    $checkWindow=static function ():void {};
+    '.$promoted.'return $out;}');
 reset_fixture();$fixture['unavailable']=range(26,30);$result=run_native_batch_fixture(51,2000);
 check($fixture['reads']===[range(1,25),range(26,50),[51]],'native_batch_changed_order_or_size');
 check(array_search('complete:25',$fixture['events'],true)<array_search('source:26',$fixture['events'],true),'native_first_pairs_waited_for_second_source_batch');
@@ -233,6 +248,24 @@ check($fixture['reads']===[range(1,25),range(26,50)] && array_keys($result['stat
     'native_read_crossing_deadline_admitted_more_pairs');
 reset_fixture();$result=run_native_batch_fixture(51,1000);
 check($fixture['reads']===[] && $result['out']['updated_pairs']===0 && $result['out']['scanned_pairs']===0,'already_expired_window_read_source');
+reset_fixture();$fixture['promoted_cutoff']=1210;$fixture['priority_count']=2;$fixture['after_pair']=[1=>215];
+$result=run_native_batch_fixture(51,1300);
+check(array_keys($result['state']['completed'])===[1,2] && $result['out']['scanned_pairs']===2,
+    'promoted_reserve_interrupted_priority_rows');
+$delivery=run_promoted_reserve_fixture($result);
+check(end($fixture['events'])==='promoted' && $delivery['primary_yielded_for_promoted']===true
+    && $delivery['primary_cycle_completed']===false,'reserved_time_did_not_reach_promoted_writer');
+$result['out']['admission_stop_reason']='hook_native_permit_changed_stop';
+check(!isset(run_promoted_reserve_fixture($result)['primary_yielded_for_promoted']),
+    'revoked_permit_admitted_promoted_writer');
+unset($result['out']['admission_stop_reason']);
+$fixture['clock']=1270;
+check(!isset(run_promoted_reserve_fixture($result)['primary_yielded_for_promoted']),
+    'promoted_admitted_without_time_left');
+reset_fixture();$fixture['promoted_cutoff']=1210;$fixture['priority_count']=3;$fixture['after_pair']=[1=>301];
+$result=run_native_batch_fixture(51,1300);
+check(!isset(run_promoted_reserve_fixture($result)['primary_yielded_for_promoted']),
+    'promoted_admitted_before_priority_rows');
 reset_fixture();$fixture['read_error'][2]='hook_native_deadline_elapsed';$result=run_native_batch_fixture(51,2000);
 check(array_keys($result['state']['completed'])===range(1,25) && $result['state']['nightly_cycle']['state']==='budget_exhausted',
     'deadline_during_transport_retry_lost_completed_pairs');

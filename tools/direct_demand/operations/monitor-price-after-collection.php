@@ -178,7 +178,7 @@ function hook_prepare_feed(array $journal,string $installed):array {
     return ['schema_version'=>3,'operation'=>monitor_hook_feed_operation($journal['operation'],gmdate('Ymd')),'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$at),'price_updates'=>[$binding]];
 }
 /** Order publication work from the current combined feed. */
-function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today,int $now):array {
+function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today,int $now,?int &$priorityCount=null):array {
     $priority=[];
     hook_need(stripos($xml,'<!DOCTYPE')===false&&stripos($xml,'<!ENTITY')===false,'hook_publication_order_feed_invalid');
     $doc=new DOMDocument();$prior=libxml_use_internal_errors(true);
@@ -216,6 +216,7 @@ function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today
         $rank=min($priority[$offers['max']??'']??3,$priority[$offers['telegram']??'']??3);
         $groups[$rank][]=$row;
     }
+    $priorityCount=count($groups[0])+count($groups[1]);
     return array_merge(...$groups);
 }
 
@@ -545,24 +546,33 @@ try{
     hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
-    $roster=hook_measure($out,'publication_order_read',fn()=>hook_publication_order($roster,hook_read(getcwd().'/feed/hotel-posts-all.xml',4000000),$today,time()));$policy=monitor_hook_pass_policy($nightly,count($roster),$nightly?$startedAt:time());
+    $priorityCount=0;
+    $roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today,&$priorityCount) {
+        return hook_publication_order($roster,hook_read(getcwd().'/feed/hotel-posts-all.xml',4000000),$today,time(),$priorityCount);
+    });
+    $policy=monitor_hook_pass_policy($nightly,count($roster),$nightly?$startedAt:time());
     if($native){
         $policy['admit_until']=min($policy['admit_until'],$nativeReceipt['deadline']-$policy['finish_reserve_seconds'],$permitExpiry);
         $policy['budget_seconds']=$nativeReceipt['deadline']-$startedAt;
     }
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
+    // Reserve delivery time only after the priority rows have had their turn.
+    // On a short handoff keep all available time for the primary cycle.
+    $promotedCutoff=$native && $policy['admit_until']-time()>=180 ? $policy['admit_until']-90 : null;
+    $pairPolicy=$policy;
     $snapshotsFetchedAt=time();
     // Native admission is tied to the collector's deadline. Read each ordered
     // group when we reach it, and check the cutoff before every HTTP retry.
     $snapshots=$native ? [] : hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));
     $out['snapshot_reads']=$native ? 0 : 1;
-    $nativeRead=static function(string $url)use($policy):string {
-        hook_need(time()<$policy['admit_until'],'hook_native_deadline_elapsed');
+    $nativeRead=static function(string $url)use(&$pairPolicy):string {
+        hook_need(time()<$pairPolicy['admit_until'],'hook_native_deadline_elapsed');
         return hook_get($url);
     };
     foreach($roster as $rosterIndex=>$row){
-        if(!$inspect&&!monitor_hook_can_start_pair($policy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
+        if($promotedCutoff!==null && $rosterIndex===$priorityCount)$pairPolicy['admit_until']=$promotedCutoff;
+        if(!$inspect&&!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
         $tv=$row['tourvisor_hotel_id'];
         if(($native && !array_key_exists($tv,$snapshots)) || ($nightly && monitor_hook_snapshot_refresh_due($snapshotsFetchedAt,time()))){
             $snapshotsFetchedAt=time();
@@ -575,7 +585,7 @@ try{
                 $out['bounded_pass_stopped']=true;
                 break;
             }
-            if(!monitor_hook_can_start_pair($policy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
+            if(!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
         }
         $out['scanned_pairs']++;
         if ($native && $snapshots[$tv]===null) $out['source_unread_ids'][]=$tv;
@@ -635,10 +645,10 @@ try{
         if($native){
             try{
                 hook_measure($out,'writer_permit',$checkWindow);
-                hook_need(monitor_hook_can_start_pair($policy,time(),$out['updated_pairs']),'hook_native_deadline_elapsed');
             }catch(RuntimeException $e){
                 $out['admission_stop_reason']=$e->getMessage();$out['bounded_pass_stopped']=true;break;
             }
+            if(!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
         }
         $state['pending']=['tourvisor_hotel_id'=>$tv,'operation'=>$op,'phase'=>'post_started','at'=>gmdate('c'),
             'collector_cycle'=>$nightly?monitor_hook_preflight_cycle_identity($state['nightly_cycle']):null];hook_append($lock,$state);
@@ -678,8 +688,13 @@ try{
         $out['primary_cycle_completed'] = $out['nightly_cycle_completed'];
         $out['installed_sha'] = $installed;
         $out['promoted_posts'] = ['status'=>'deferred_at_primary_cutoff'];
-        if ($out['primary_cycle_completed']) {
+        $now = time();
+        $reservedTime = $promotedCutoff !== null && $pairPolicy['admit_until'] === $promotedCutoff
+            && $now >= $promotedCutoff && $now+30 < $policy['admit_until']
+            && empty($out['admission_stop_reason']);
+        if ($out['primary_cycle_completed'] || $reservedTime) {
             hook_need($state['pending'] === null, 'hook_pending_operation_requires_reconciliation');
+            $out['primary_yielded_for_promoted'] = !$out['primary_cycle_completed'];
             hook_measure($out, 'promoted_posts', static function () use ($lock, $root, $installed, $checkWindow, &$out) {
                 hook_native_promoted($lock, $root, $installed, $checkWindow, $out);
             });
