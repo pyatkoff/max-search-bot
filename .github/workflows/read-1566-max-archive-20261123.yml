@@ -1,4 +1,4 @@
-name: "#1566 Verify the exact Sunny Days El Palacio hotel context repair without any writes"
+name: "#1566 Preflight the specific Sunny Days hotel context repair without writes"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -10,96 +10,22 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '088969685e0933ee1b2591991aa045b1f21bc985' &&
+      github.event.before == '2d329312a28085ba6a638544e570ec680dcc06ed' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
-      - name: Prepare read-only reconciliation
-        shell: bash
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 961610308f673bc7aa3d91ce47416cc146666698
+          persist-credentials: false
+      - name: Stage the specific existing-context reader
         run: |
           set -euo pipefail
-          umask 077
-          mkdir pub
-          cat > pub/read-only.php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          ini_set('display_errors','0');
-          ini_set('log_errors','0');
-          $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $app='abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
-          $mid='mid.ffffc1752b045fed019e4a6c10843f00';
-          $channel='-68765999669267';
-          $url='https://max.ru/anytour/AZ5KbBCEPwA';
-          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app];
-          $db=null;$stage='application';
-          function checked(bool $ok): void{if(!$ok)throw new RuntimeException();}
-          function runtime(string $root,string $app): bool{return getcwd()===$root&&trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))===$app&&
-              trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))==='';}
-          function brief(array $s,string $button='',string $base=''): array{
-              return ['snapshot_hash'=>ChannelPostIncomingAdapter::contentFingerprint($s,$button,$base),
-                  'text_hash'=>hash('sha256',(string)($s['text']??'')),
-                  'markup_hash'=>hash('sha256',json_encode($s['markup']??[],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)),
-                  'single_photo_id'=>(string)($s['attachments'][0]['photo_id']??''),
-                  'media'=>array_column($s['attachments']??[],'type'),
-                  'hotel_id'=>(int)($s['metadata']['hotel_catalog_id']??0),
-                  'public_url'=>$s['post_url']??null,
-                  'button_count'=>array_sum(array_map('count',$s['keyboard']??[]))];
-          }
-          try{
-              checked(runtime($root,$app));
-              ob_start();
-              try{
-                  require $root.'/config.php';
-                  require_once $root.'/services/ChannelPostRuntime.php';
-                  require_once $root.'/services/ChannelPostEntryService.php';
-              }finally{ob_end_clean();}
-              $stage='native_target';
-              $result=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
-              $m=$result['data']??null;
-              checked(($result['http']??0)===200&&empty($result['transport_error'])&&($m['body']['mid']??'')===$mid
-                &&($m['recipient']['chat_type']??'')==='channel'&&(string)($m['recipient']['chat_id']??'')===$channel);
-              $snapshot=ChannelPostIncomingAdapter::maxSnapshot($m);
-              checked(is_array($snapshot)&&(!isset($snapshot['post_url'])||$snapshot['post_url']===''||$snapshot['post_url']===$url));
-              $snapshot['post_url']=$url;
-              $stage='existing_registry';
-              $db=ConversationDb::connection();
-              checked($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')!==false&&$db->beginTransaction());
-              $registry=new ChannelPostRegistryService($db);
-              $p=$registry->publication(4104);
-              checked(is_array($p)&&$p['external_message_id']===$mid);
-              $q=$db->prepare('SELECT id,version_number,state,write_attempts,content_hash,snapshot_json FROM post_versions WHERE publication_id=? AND id IN (?,?) ORDER BY id');
-              $q->execute([4104,19032,19033]);
-              $rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
-              checked(count($rows)===2);
-              $original=json_decode($rows[0]['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
-              $current=json_decode($rows[1]['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
-              $button=ChannelPostButtonTransport::buttonUrl($p);
-              $label=ChannelPostButtonTransport::buttonLabel($p);
-              $out['original']=brief($original)+['version_id'=>(int)$rows[0]['id'],'registry_hash'=>$rows[0]['content_hash'],
-                  'state'=>$rows[0]['state'],'write_attempts'=>(int)$rows[0]['write_attempts'],
-                  'has_transfer_marker'=>($original['metadata']['logical_id']??null)==='commercial-main-hotel-473-v1'];
-              $out['current']=brief($current)+['version_id'=>(int)$rows[1]['id'],'registry_hash'=>$rows[1]['content_hash'],
-                  'state'=>$rows[1]['state'],'write_attempts'=>(int)$rows[1]['write_attempts']];
-              $out['native']=brief($snapshot,$button,(string)$p['channel']['bot_url'])
-                  +['has_same_one_hotel_button'=>ChannelPostIncomingAdapter::containsOnlyButton($snapshot,$button,$label),
-                    'canonical_heading'=>mb_stripos(mb_substr($snapshot['text'],0,350),'Sunny Days El Palacio')!==false,
-                    'native_timestamp_ms'=>$m['timestamp']??null,'button_label'=>$label,'publication_version'=>(int)$p['version_id']];
-              $resolved=ChannelPostEntryService::resolve('max',$p['start_payload'],$registry);
-              $out['resolver']=['publication_id'=>$resolved['publication_id']??null,'version_id'=>$resolved['version_id']??null,
-                  'hotel_id'=>$resolved['snapshot']['metadata']['hotel_catalog_id']??null];
-              $q=$db->prepare("SELECT COUNT(*) FROM post_publications p JOIN post_versions v ON p.current_version_id=v.id AND p.id=v.publication_id
-                 WHERE p.post_channel_id=4 AND p.id<>4104 AND CASE WHEN JSON_VALID(v.snapshot_json)
-                 THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END=?");
-              $q->execute(['473']);$out['duplicate_live_hotel_rows']=(int)$q->fetchColumn();$q->closeCursor();
-              $db->rollBack();$db=null;
-              $out['observed_at']=gmdate(DATE_ATOM);$out['ok']=runtime($root,$app);
-          }catch(Throwable $e){if($db&&$db->inTransaction())$db->rollBack();$out['failed_stage']=$stage;}
-          echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
-          exit($out['ok']?0:2);
-          PHP
-          php -l pub/read-only.php
+          mkdir -p pub/packet
+          cp tools/direct_demand/operations/max-existing-photo/{editor.php,restore_sunny_days_context.php} pub/packet/
+          php -l pub/packet/restore_sunny_days_context.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -121,18 +47,18 @@ jobs:
           ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
           python3 - <<'PY'
           import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35); found=[]
           for s in scan.stdout.splitlines():
               q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+              if len(q)<3 or q[0].startswith('#'): continue
+              try: fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception: continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(s)
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read exact exceptional publication versions without edits
+      - name: Preflight the exact Sunny Days registry context repair
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -143,27 +69,23 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-      - name: Summarise unique addresses and expose only token-free audit rows
-        shell: bash
-        run: |
-          set -euo pipefail
+          tar -C pub/packet -cf - editor.php restore_sunny_days_context.php |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/restore_sunny_days_context.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/restore_sunny_days_context.php" --check abf9f4ad6f920a49e6b10d150f898b2166cce1ac' > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
-          import json, pathlib
-          p=pathlib.Path('pub/registry.json')
-          d=json.loads(p.read_bytes())
-          print('SUNNY_DAYS_CONTEXT_CHECK '+json.dumps(d,ensure_ascii=False))
-          assert d['ok'] and d['provider_writes']==d['db_writes']==d['new_posts']==0
+          import json
+          r=json.load(open('pub/registry.json'))
+          print("SUNNY_CONTEXT_REPAIR_READY "+json.dumps(r,ensure_ascii=False))
+          assert r['state']=='ready_read_only' and r['hotel_id']==473 and r['publication_id']==4104
+          assert r['db_writes']==r['provider_writes']==r['new_posts']==0 and len(r['checkpoint_sha256'])==64
           PY
-      - name: Save the ledger with no post bodies or button tokens
+      - name: Save the exact read-only checkpoint
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-sunny-days-existing-context-read-only
+          name: issue-1566-sunny-days-repair-preflight
           path: pub/registry.json
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: warn
-      - name: Remove temporary connection files
+      - name: Remove temporary connection material
         if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
