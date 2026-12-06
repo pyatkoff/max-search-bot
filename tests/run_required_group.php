@@ -17,12 +17,22 @@ if (!is_array($catalog) || $catalog === []) {
 $group = (string)($argv[1] ?? 'all');
 $profile = (string)($argv[2] ?? 'full');
 $prAppleLanes = [
-    'ci-apple-coverage' => 'php tests/run_appleservice39_coverage_regression.php',
-    'ci-apple-device' => 'php tests/run_appleservice39_device_publisher_regression.php',
+    'ci-apple-coverage' => ['php tests/run_appleservice39_coverage_regression.php'],
+    'ci-apple-device' => ['php tests/run_appleservice39_device_publisher_regression.php'],
 ];
 $deployAppleLanes = $prAppleLanes + [
-    'ci-deploy-apple-publisher' => 'php tests/run_appleservice39_publisher_regression.php',
+    'ci-deploy-apple-publisher' => ['php tests/run_appleservice39_publisher_regression.php'],
+    'ci-deploy-apple-application' => [
+        'php tests/run_appleservice39_telegram_connection_regression.php',
+        'php tests/run_appleservice39_telegram_ingress_regression.php',
+        'php tests/run_appleservice39_telegram_device_publisher_regression.php',
+        'php tests/run_appleservice39_setup_regression.php',
+        'php tests/run_appleservice39_search_plan_regression.php',
+        'php tests/run_appleservice39_search_publisher_regression.php',
+    ],
 ];
+$prLaneCommands = array_merge(...array_values($prAppleLanes));
+$deployLaneCommands = array_merge(...array_values($deployAppleLanes));
 $architectureProfiles = [
     'hotel-catalogue-data', 'telegram-public-observer',
     'ci-architecture-core', 'ci-deploy-architecture-core', ...array_keys($deployAppleLanes),
@@ -43,7 +53,7 @@ $applePublisherChecks = [
 
 if ($group === 'architecture' && str_starts_with($profile, 'ci-')) {
     $commands = array_column($catalog['architecture'] ?? [], 'command');
-    $lanes = str_starts_with($profile, 'ci-deploy-') ? $deployAppleLanes : $prAppleLanes;
+    $lanes = str_starts_with($profile, 'ci-deploy-') ? $deployLaneCommands : $prLaneCommands;
     foreach ($lanes as $command) {
         if (count(array_keys($commands, $command, true)) !== 1) {
             fwrite(STDERR, "Architecture lane command missing or repeated: {$command}\n");
@@ -90,10 +100,10 @@ foreach ($groups as $name) {
         $id = (string)$check['id'];
         $excluded = match ($profile) {
             'full' => false,
-            'ci-architecture-core' => in_array($command, $prAppleLanes, true),
-            'ci-deploy-architecture-core' => in_array($command, $deployAppleLanes, true),
+            'ci-architecture-core' => in_array($command, $prLaneCommands, true),
+            'ci-deploy-architecture-core' => in_array($command, $deployLaneCommands, true),
             default => isset($deployAppleLanes[$profile])
-                ? $command !== $deployAppleLanes[$profile]
+                ? !in_array($command, $deployAppleLanes[$profile], true)
                 : in_array($command, $applePublisherChecks, true),
         };
         if ($excluded) {

@@ -246,10 +246,10 @@ async function selectPreviousFailedWave(snapshot,c,get) {
     &&Number.isSafeInteger(relation.ahead_by)&&relation.ahead_by>0
     &&relation.behind_by===0,'previous_deploy_not_ancestor');
   const parentJobs=await get('/actions/runs/'+oldId+'/attempts/1/jobs?per_page=100');
-  const jobNames=['verify-syntax','verify-inventory','verify / application',
-    'verify / diagnostics','deploy','verify'];
-  requireValue(Array.isArray(parentJobs?.jobs)&&parentJobs.total_count===jobNames.length
-    &&parentJobs.jobs.length===jobNames.length
+  requireValue(Array.isArray(parentJobs?.jobs)&&parentJobs.total_count===parentJobs.jobs.length,
+    'previous_deploy_jobs_incomplete');
+  const jobNames=[...installationJobNames(parentJobs.jobs),'verify'];
+  requireValue(parentJobs.jobs.length===jobNames.length
     &&new Set(parentJobs.jobs.map(j=>j.name)).size===jobNames.length
     &&jobNames.every(name=>parentJobs.jobs.some(j=>j.name===name)),'previous_deploy_jobs_incomplete');
   for(const job of parentJobs.jobs) {
@@ -500,6 +500,20 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
 }
 
 const INSTALL_JOBS = ['verify-inventory','verify-syntax','verify / application','verify / diagnostics','deploy'];
+const APPLE_SERVICE39_JOB = 'verify / apple-service39';
+const APPLE_SERVICE39_GATE = 'Require the complete deployment verification with AppleService39';
+
+function installationJobNames(jobs) {
+  // The original deploy gate identifies which job set this release used.
+  const deployment=jobs.find(job=>job?.name==='deploy');
+  const steps=Array.isArray(deployment?.steps)?deployment.steps:[];
+  const gates=steps.filter(step=>step?.name===APPLE_SERVICE39_GATE);
+  const appleJobPresent=jobs.some(job=>job?.name===APPLE_SERVICE39_JOB);
+  if(gates.length===0&&!appleJobPresent)return INSTALL_JOBS;
+  requireValue(appleJobPresent&&gates.length===1&&gates[0].status==='completed'&&gates[0].conclusion==='success',
+    'apple_service39_installation_gate_unconfirmed');
+  return [...INSTALL_JOBS,APPLE_SERVICE39_JOB];
+}
 const VERIFY_STEPS = {check:'Verify installed production checks',download:'Download exact installed diagnostic snapshot',
   status:'Publish verification stage status',publication:release.PENDING_BINDING_STEP,
   cleanup:'Remove acknowledged diagnostic snapshot'};
@@ -540,14 +554,15 @@ function deploymentHistory(history,first,current,c,admitting=false,exhausted=fal
   requireValue(Array.isArray(history?.jobs)&&history.total_count===history.jobs.length&&history.jobs.length<100&&
     history.jobs.every(j=>j&&typeof j==='object'&&!Array.isArray(j))&&
     new Set(history.jobs.map(j=>j.id)).size===history.jobs.length,'incomplete_deployment_jobs');
-  const names=new Set([...INSTALL_JOBS,'verify']);
+  const installJobs=installationJobNames(history.jobs.filter(job=>job.run_attempt===1));
+  const names=new Set([...installJobs,'verify']);
   for(const j of history.jobs)requireValue(id(j.id)&&j.run_id===c.deploy&&j.head_sha===c.sha&&
     names.has(j.name)&&[1,2].includes(j.run_attempt)&&Array.isArray(j.steps),'untrusted_deployment_job');
   const at=(name,attempt,required=true)=>{
     const rows=history.jobs.filter(j=>j.name===name&&j.run_attempt===attempt);
     requireValue(rows.length<=1&&(!required||rows.length===1),'ambiguous_deployment_job');return rows[0]||null;
   };
-  for(const name of INSTALL_JOBS) {
+  for(const name of installJobs) {
     const old=at(name,1),latest=at(name,2,false);
     requireValue(old.status==='completed'&&old.conclusion==='success'&&
       old.steps.length>0&&old.steps.every(s=>s.status==='completed'&&s.conclusion==='success'),'installation_unconfirmed');
@@ -603,7 +618,7 @@ async function admitVerification({env,api}) {
     trustedAttempt(run,c,1,env.GITHUB_EVENT_NAME);
     const jobs=await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100');
     requireValue(Array.isArray(jobs?.jobs)&&jobs.total_count===jobs.jobs.length&&jobs.jobs.length<100,'incomplete_deployment_jobs');
-    for(const name of INSTALL_JOBS) {
+    for(const name of installationJobNames(jobs.jobs)) {
       const rows=jobs.jobs.filter(j=>j.name===name);
       requireValue(rows.length===1&&rows[0].run_id===c.deploy&&rows[0].head_sha===c.sha&&
         rows[0].status==='completed'&&rows[0].conclusion==='success','installation_unconfirmed');
@@ -725,12 +740,16 @@ async function verifyUnchangedJobs(api,snapshot,c) {
     }
   }
   const jobs=release.boundedList(await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100'),'jobs','incomplete_noop_jobs');
-  requireValue(jobs.length===INSTALL_JOBS.length+1&&jobs.every(j=>[...INSTALL_JOBS,'verify'].includes(j.name)),'unknown_noop_job');
+  const jobNames=[...installationJobNames(jobs),'verify'];
+  requireValue(jobs.length===jobNames.length&&jobNames.every(name=>jobs.filter(j=>j.name===name).length===1),'unknown_noop_job');
+  const appleJob=jobs.find(j=>j.name===APPLE_SERVICE39_JOB);
+  if(appleJob)requireValue(appleJob.run_id===c.deploy&&appleJob.head_sha===c.sha
+    &&appleJob.status==='completed'&&appleJob.conclusion==='success','apple_service39_installation_gate_unconfirmed');
   const deployment=jobs.find(j=>j.name==='deploy'),verification=jobs.find(j=>j.name==='verify');
   for(const j of [deployment,verification])requireValue(j?.run_id===c.deploy&&j.head_sha===c.sha
     &&j.status==='completed'&&j.conclusion==='success','noop_job_unconfirmed');
   const deployAllowed=new Set(['Set up job','Complete job','Post Checkout exact deployment SHA',
-    'Require the complete deployment verification','Checkout exact deployment SHA','Verify deployment SHA is current main',
+    'Require the complete deployment verification',APPLE_SERVICE39_GATE,'Checkout exact deployment SHA','Verify deployment SHA is current main',
     'Resolve original accepted installation and complete release intent','Prepare canonical SSH private key',
     'Select installation or prove the unchanged application without mutation','Fail failed installation']);
   onlyMetadataSteps(deployment,deployAllowed,['Select installation or prove the unchanged application without mutation']);
