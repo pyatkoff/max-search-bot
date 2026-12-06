@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '7888115daa369c4ca2a86eb170ee9a34f1068d2f' &&
+      github.event.before == '6e55761e2f2021ebdf7c68b49541ad3f42bb9cab' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -168,7 +168,7 @@ jobs:
               frames=row.pop('frames')
               clip=row.pop('clip',None)
               row['clip_downloaded']=clip is not None
-              ocr=[]
+              ocr=[]; skipped=0
               with tempfile.TemporaryDirectory() as work:
                   folder=pathlib.Path(work)
                   photos=[]
@@ -189,11 +189,17 @@ jobs:
                               '-q:v','4','-threads','1',str(frame)],capture_output=True,timeout=10)
                           if frame.exists(): photos.append(frame)
                   for path in photos:
-                      o=subprocess.run(['tesseract',str(path),'stdout','--psm','11'],capture_output=True,timeout=8,text=True)
+                      try:
+                          o=subprocess.run(['tesseract',str(path),'stdout','--psm','11'],capture_output=True,timeout=12,text=True,
+                                           env=dict(os.environ,OMP_NUM_THREADS='1',OMP_THREAD_LIMIT='1'))
+                      except subprocess.TimeoutExpired:
+                          skipped+=1
+                          continue
                       lines=[' '.join(l.split()) for l in o.stdout.splitlines()]
                       ocr.extend(l for l in lines if re.search('[a-zA-Z]{3}',l) and 4<=len(l)<=100)
                   row['frame_count']=len(photos)
               row['ocr']=list(dict.fromkeys(ocr))[:40]
+              row['ocr_frames_timed_out']=skipped
               return row
           with ThreadPoolExecutor(max_workers=4) as pool:
               data['rows']=list(pool.map(read_frames,data['rows']))
