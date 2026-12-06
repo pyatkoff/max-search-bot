@@ -1,4 +1,4 @@
-name: "#1566 Match existing MAX post sources and verify current buttons"
+name: "#1566 Confirm one exact old review and match archived videos"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '2ba41fe1216ffd0e0e50b3b2e1a52b13cb4ac74d' &&
+      github.event.before == '97f53904ba3608afaddcf6c0a72c26ca50daec64' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -184,6 +184,84 @@ jobs:
                   'native_name_matches'=>is_array($native) && mb_stripos($native['text'],'SRNTY',0,'UTF-8') !== false,
                   'registry_state'=>$reviewSource['state'] ?? null,
               ];
+              $stage = 'existing_review_in_place_preflight';
+              $reviewMid = 'mid.ffffc1752b045fed01a0e7baac280aa0';
+              $target = $byMid[$reviewMid] ?? [];
+              $targetText = (string)($target['text'] ?? '');
+              $targetMarkup = (array)($target['markup'] ?? []);
+              $targetIds = $target ? ChannelPostIncomingAdapter::maxVideoIds($target) : [];
+              $targetMs = $target['raw_body']['timestamp'] ?? null;
+              $reviewMarker = preg_match('/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|турист|гост|семь)|турагент.{0,15}для своего отдыха)/iu', $targetText) === 1;
+              $managerMarker = preg_match('/(?:менеджер.{0,35}(?:видео|ролик|снял|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок|доминикан|punta cana)/iu', $targetText) === 1;
+              $commercialMarker = preg_match('/(?:тур[ыа]?|предложени|отдых|брониров|вылет)/iu', $targetText) === 1;
+              $targetFirst = mb_stripos(mb_substr($targetText,0,300),'SRNTY Sahl Hasheesh',0,'UTF-8') !== false;
+              $out['review_preflight'] = [
+                  'original_fingerprint_matches'=>$target
+                      && hash_equals('4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a',ChannelPostIncomingAdapter::contentFingerprint($target)),
+                  'target_ms'=>$targetMs, 'target_name_in_first_300'=>$targetFirst,
+                  'review_marker'=>$reviewMarker, 'manager_video_or_excluded_country_marker'=>$managerMarker,
+                  'commercial_marker'=>$commercialMarker, 'linked_message'=>!empty($target['raw_body']['link']),
+                  'button_count'=>issue1566PairButtonCount($target),
+                  'content_capability'=>$target['metadata']['capability'] ?? null,
+                  'target_media'=>array_column($target['attachments'] ?? [],'type'),
+                  'one_stable_video'=>count($targetIds) === 1 && $targetIds[0] !== '',
+                  'target_caption_sha256'=>hash('sha256',$targetText),
+                  'target_markup_sha256'=>hash('sha256',json_encode($targetMarkup,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)),
+                  'target_media_order_sha256'=>count($targetIds) === 1 && $targetIds[0] !== ''
+                      ? hash('sha256',json_encode([['video',$targetIds[0]]],JSON_THROW_ON_ERROR)) : null,
+                  'source_version'=>$reviewSource['version_id'] ?? null,
+                  'source_content_hash'=>$reviewSource['content_hash'] ?? null,
+                  'source_photo_count'=>is_array($native) ? count($native['attachments'] ?? []) : null,
+                  'source_canonical_button_matches'=>is_array($native) && is_array($reviewSource)
+                      && ChannelPostIncomingAdapter::containsOnlyButton($native,ChannelPostButtonTransport::buttonUrl($reviewSource),ChannelPostButtonTransport::buttonLabel($reviewSource)),
+              ];
+              $stage = 'compare_live_small_channel_videos';
+              $out['live_small_scan'] = ['pages'=>0,'posts'=>0,'matches'=>[],'status'=>'empty_scope'];
+              $cursor = (int)floor(microtime(true)*1000);
+              $seen = [];
+              if ($videos) $out['live_small_scan']['status'] = 'bound_reached';
+              for ($page = 0; $videos && $page < 12; ++$page) {
+                  $r = ChannelPostApiTransport::buttonRequest('max','GET','/messages',
+                      ['chat_id'=>$small,'from'=>$cursor,'to'=>1,'count'=>100],null);
+                  $messages = $r['data']['messages'] ?? null;
+                  if (($r['http'] ?? 0) !== 200 || !empty($r['transport_error'])
+                      || !is_array($messages) || !array_is_list($messages) || count($messages) > 100) {
+                      $out['live_small_scan']['status'] = 'native_page_unavailable';
+                      break;
+                  }
+                  ++$out['live_small_scan']['pages'];
+                  $next = $cursor;
+                  foreach ($messages as $m) {
+                      $ts = $m['timestamp'] ?? null;
+                      $sourceMid = $m['body']['mid'] ?? null;
+                      if (($m['recipient']['chat_type'] ?? '') !== 'channel'
+                          || (string)($m['recipient']['chat_id'] ?? '') !== $small
+                          || !is_int($ts) || $ts <= 0 || !is_string($sourceMid)
+                          || !preg_match('/\Amid\.[0-9a-f]{32}\z/D',$sourceMid)) continue;
+                      $next = min($next,$ts);
+                      if (isset($seen[$sourceMid])) continue;
+                      $seen[$sourceMid]=true;
+                      ++$out['live_small_scan']['posts'];
+                      $s = ChannelPostIncomingAdapter::maxSnapshot($m);
+                      if (!$s) continue;
+                      foreach (array_unique(ChannelPostIncomingAdapter::maxVideoIds($s)) as $id) {
+                          if ($id === '' || !isset($videos[$id])) continue;
+                          $sourcePost = 'https://max.ru/channel_anytour/'.rtrim(strtr(base64_encode(hex2bin(substr($sourceMid,-16))),'+/','-_'),'=');
+                          $out['live_small_scan']['matches'][] = [
+                              'targets'=>$videos[$id], 'source'=>$sourcePost, 'source_has_caption'=>trim($s['text']) !== '',
+                          ];
+                      }
+                  }
+                  if (count($messages) < 100) {
+                      $out['live_small_scan']['status'] = 'end_of_history';
+                      break;
+                  }
+                  if ($next >= $cursor) {
+                      $out['live_small_scan']['status'] = 'cursor_unconfirmed';
+                      break;
+                  }
+                  $cursor = $next;
+              }
               verifyIssue1566PairApp($app);
               $out['observed_utc']=gmdate(DATE_ATOM);
               $out['ok']=true;
@@ -244,7 +322,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-existing-max-source-button-readback
+          name: issue-1566-old-review-and-live-video-match
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
