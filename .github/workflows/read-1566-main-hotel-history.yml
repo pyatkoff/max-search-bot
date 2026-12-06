@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == 'cf588b7aba4d7cf37cc4afa5b79b94d15cf5c5fe' &&
+      github.event.before == '743052d0da1ab6ea2eb4e07f517f483b3577a346' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           mkdir -p pub
           cat > pub/admission.json <<'JSON'
-          {"state":"returned_to_hotel_content","shared_editor":{"updated_at":"2026-12-06T09:48:12Z","body_sha256":"84ea171d732b0270378900dfa9cb2c7e0eaee7e75c827cfc051bd7b291db1344","terminal_marker":"PRICE_1215_RETURNED_TO_HOTEL_CONTENT_20261206","terminal_receipt":"https://github.com/pyatkoff/poisk-turov-test/actions/runs/47634184798/job/146033641758"},"route":{"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47634929873/job/146035751903","route_writes":0,"post_writes":0,"ad_clicks":0,"observed_at":"2026-12-06T09:47:04+00:00","rows":[{"hotel_id":1712,"offer_id":"max_1712","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":121821,"offer_id":"max_121821","target_mid":"mid.ffffc1752b045fed019fe69b01e37904","blockers":[],"route_mode":"no_current_offer_or_known_route"}]}}
+          {"state":"returned_to_hotel_content","shared_editor":{"updated_at":"2026-12-06T09:48:12Z","body_sha256":"84ea171d732b0270378900dfa9cb2c7e0eaee7e75c827cfc051bd7b291db1344","terminal_marker":"PRICE_1215_RETURNED_TO_HOTEL_CONTENT_20261206","terminal_receipt":"https://github.com/pyatkoff/poisk-turov-test/actions/runs/47634184798/job/146033641758"},"route":{"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47635318378/job/146036993277","route_writes":0,"post_writes":0,"ad_clicks":0,"observed_at":"2026-12-06T09:51:32+00:00","rows":[{"hotel_id":1712,"offer_id":"max_1712","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":121821,"offer_id":"max_121821","target_mid":"mid.ffffc1752b045fed019fe69b01e37904","blockers":[],"route_mode":"no_current_offer_or_known_route"}]}}
           JSON
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
             jq -e '.user.id == 226193297 and .body == "PR1860: установлено, выпуск свободен"' > /dev/null
@@ -342,7 +342,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == 'cf588b7aba4d7cf37cc4afa5b79b94d15cf5c5fe' &&
+      github.event.before == '743052d0da1ab6ea2eb4e07f517f483b3577a346' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -362,7 +362,7 @@ jobs:
           set -euo pipefail
           mkdir -p pub
           cat > pub/admission.json <<'JSON'
-          {"state":"returned_to_hotel_content","shared_editor":{"updated_at":"2026-12-06T09:48:12Z","body_sha256":"84ea171d732b0270378900dfa9cb2c7e0eaee7e75c827cfc051bd7b291db1344","terminal_marker":"PRICE_1215_RETURNED_TO_HOTEL_CONTENT_20261206","terminal_receipt":"https://github.com/pyatkoff/poisk-turov-test/actions/runs/47634184798/job/146033641758"},"route":{"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47634929873/job/146035751903","route_writes":0,"post_writes":0,"ad_clicks":0,"observed_at":"2026-12-06T09:47:04+00:00","rows":[{"hotel_id":1712,"offer_id":"max_1712","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":121821,"offer_id":"max_121821","target_mid":"mid.ffffc1752b045fed019fe69b01e37904","blockers":[],"route_mode":"no_current_offer_or_known_route"}]}}
+          {"state":"returned_to_hotel_content","shared_editor":{"updated_at":"2026-12-06T09:48:12Z","body_sha256":"84ea171d732b0270378900dfa9cb2c7e0eaee7e75c827cfc051bd7b291db1344","terminal_marker":"PRICE_1215_RETURNED_TO_HOTEL_CONTENT_20261206","terminal_receipt":"https://github.com/pyatkoff/poisk-turov-test/actions/runs/47634184798/job/146033641758"},"route":{"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47635318378/job/146036993277","route_writes":0,"post_writes":0,"ad_clicks":0,"observed_at":"2026-12-06T09:51:32+00:00","rows":[{"hotel_id":1712,"offer_id":"max_1712","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":121821,"offer_id":"max_121821","target_mid":"mid.ffffc1752b045fed019fe69b01e37904","blockers":[],"route_mode":"no_current_offer_or_known_route"}]}}
           JSON
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
             jq -e '.user.id == 226193297 and .body == "PR1860: установлено, выпуск свободен"' > /dev/null
