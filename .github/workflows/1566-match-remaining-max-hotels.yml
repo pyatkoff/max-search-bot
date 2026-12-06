@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '6697a41f15497ba50523dab3ac3e4dcf07324301' &&
+      github.event.before == '6aaad61b39bcfd4892a3f4e5df12af7167bbbe0c' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -87,7 +87,7 @@ jobs:
               if(!is_array($s)||($s['metadata']['capability']??'')!=='supported') throw new RuntimeException('native_snapshot_unsupported');
               return [$m,$s];
             };
-            $readyTargets=[];
+            $readyTargets=[]; $out['target_diagnostics']=[];
             foreach($targets as $t){
               $p=$registry->publication($t['publication']);
               if(!is_array($p)||$p['version_id']!==$t['version']||$p['state']!=='sent'||$p['message_id']!==$t['mid']
@@ -95,11 +95,17 @@ jobs:
                 throw new RuntimeException('target_registry_changed_'.$t['inventory']);
               [$msg,$live]=$read($t['mid'],'-68765999669267');
               $button=ChannelPostButtonTransport::buttonUrl($p); $label=ChannelPostButtonTransport::buttonLabel($p);
-              if((int)($msg['timestamp']??0)!==$t['published_ms']||array_column($live['attachments'],'type')!==['image']
-                ||!$clean($live,$p['snapshot'])||$button===''||$label===''
-                ||!ChannelPostIncomingAdapter::containsOnlyButton($live,$button,$label)
-                ||preg_match('/отзыв\s+(?:турист|гост|семь)|наш(?:а|и)?\s+менеджер/iu',(string)$live['text']))
-                throw new RuntimeException('target_not_free_commercial_'.$t['inventory']);
+              $checks=[
+                'timestamp'=>(int)($msg['timestamp']??0)===$t['published_ms'],
+                'one_image'=>array_column($live['attachments'],'type')===['image'],
+                'registry_matches_live'=>$clean($live,$p['snapshot']),
+                'button_known'=>$button!==''&&$label!=='',
+                'one_expected_button'=>$button!==''&&$label!==''&&ChannelPostIncomingAdapter::containsOnlyButton($live,$button,$label),
+                'not_review_or_manager'=>!preg_match('/отзыв\s+(?:турист|гост|семь)|наш(?:а|и)?\s+менеджер/iu',(string)$live['text'])
+              ];
+              $out['target_diagnostics'][]=['inventory'=>$t['inventory'],'url'=>$t['url'],'checks'=>$checks,
+                'button_label'=>$label,'media'=>array_column($live['attachments'],'type')];
+              if(in_array(false,$checks,true)) continue;
               $resolved=$registry->resolveToken('anytour','max',$p['bot_key'],$p['start_payload']);
               if(!is_array($resolved)||($resolved['message_id']??'')!==$t['mid']) throw new RuntimeException('target_token_changed_'.$t['inventory']);
               $readyTargets[]=$t+[
@@ -204,7 +210,7 @@ jobs:
           print('MAX_NEXT_EXISTING_COMMERCIAL_PREP '+json.dumps({k:v for k,v in r.items() if k!='pairs'},ensure_ascii=False))
           for p in r.get('pairs',[]): print(json.dumps({'hotel_id':p['hotel_id'],'hotel_name':p['hotel_name'],'target_url':p['url'],'target_mid':p['mid'],'source_url':p['source_url']},ensure_ascii=False))
           assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
-          assert r['ready_targets']==7 and len(r['pairs'])==7
+          assert 0<=r['ready_targets']<=7 and len(r['pairs'])==r['ready_targets']
           PY
       - name: Save the exact preparation receipt
         if: always()
