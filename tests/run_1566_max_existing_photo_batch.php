@@ -358,4 +358,49 @@ foreach ([
         'authorization cannot move to another hotel, post, media, preimage or edit kind');
 }
 
+$authorizedImageSnapshot = ['attachments'=>[
+    ['provider'=>'max','type'=>'image','photo_id'=>'11'],
+]];
+check(maxEditOrderedVideoMedia($authorizedImageSnapshot, true) === [['image','11']],
+    'the exact authorized review may preserve its one original image');
+check(refuses(fn()=>maxEditOrderedVideoMedia($authorizedImageSnapshot), 'unapproved_target_media'),
+    'ordinary media-button plans still require a video');
+
+$turuncPlan = [
+    'kind'=>'same_hotel_media_button',
+    'hotel'=>1712,
+    'hotel_name'=>'Turunc Hotel',
+    'target_mid'=>'mid.ffffc1752b045fed019fa7b14aea5ee5',
+    'target_ms'=>1785224841962,
+    'target_url'=>'https://max.ru/anytour/AZ-nsUrqXuU',
+    'target_fingerprint'=>'bf2c5db1520ff37300099576ee9882f21a9685194e1c7b308cbdad3a5843d3d2',
+    'source_publication'=>1029,
+    'source_version'=>12974,
+    'source_content_hash'=>str_repeat('a',64),
+    'source_mid'=>'mid.ffffb6caf0606fed01a1b7b0423f3689',
+    'source_url'=>'https://max.ru/channel_anytour/AaG3sEI_Nok',
+    'caption'=>'',
+    'target_media'=>['image'],
+    'target_media_order_sha256'=>str_repeat('b',64),
+    'target_caption_sha256'=>str_repeat('c',64),
+    'target_markup_sha256'=>str_repeat('d',64),
+];
+$turuncBytes=maxEditJson($turuncPlan);
+$turuncApproval=['sha256'=>hash('sha256',$turuncBytes),'plan'=>$turuncPlan];
+$turuncFile=tempnam(sys_get_temp_dir(),'max-turunc-plan-');
+try {
+    file_put_contents($turuncFile,$turuncBytes);
+    check(maxEditPlan($turuncFile,$turuncApproval['sha256'],$turuncApproval)['target_media']===['image'],
+        'the exact authorized Turunc image plan passes the reviewed plan fence');
+    $wrongTurunc=$turuncPlan;
+    $wrongTurunc['target_fingerprint']=str_repeat('f',64);
+    $wrongBytes=maxEditJson($wrongTurunc);
+    $wrongApproval=['sha256'=>hash('sha256',$wrongBytes),'plan'=>$wrongTurunc];
+    file_put_contents($turuncFile,$wrongBytes);
+    check(refuses(fn()=>maxEditPlan($turuncFile,$wrongApproval['sha256'],$wrongApproval),'unapproved_target_media'),
+        'another image preimage cannot use the exact Turunc exception');
+} finally {
+    unlink($turuncFile);
+}
+
 echo "MAX seven input, publisher lease and no-replay source regression passed\n";

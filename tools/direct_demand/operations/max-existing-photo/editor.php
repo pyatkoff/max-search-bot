@@ -100,7 +100,10 @@ function maxEditPlan(string $path, string $expected, ?array $approval = null): a
     }
     $caption = $plan['caption'];
     if ($preserveMedia) {
-        maxEditRequireVideoMediaTypes($plan['target_media'] ?? null);
+        $approvedImageReview = maxEditPreservesApprovedReview($plan) && ($plan['target_media'] ?? null) === ['image'];
+        if (!$approvedImageReview) {
+            maxEditRequireVideoMediaTypes($plan['target_media'] ?? null);
+        }
         maxEditNeed(($plan['kind'] === 'same_hotel_media_caption'
                 ? in_array('image', $plan['target_media'], true) && $caption !== '' : $caption === '')
             && !array_key_exists('target_photo_count', $plan) && !array_key_exists('target_photo_order_sha256', $plan),
@@ -175,12 +178,14 @@ function maxEditRequireVideoMediaTypes(mixed $types): void
 }
 
 /** Provider media IDs, never the rotating access tokens. */
-function maxEditOrderedVideoMedia(array $snapshot): array
+function maxEditOrderedVideoMedia(array $snapshot, bool $allowApprovedImage = false): array
 {
     $attachments = $snapshot['attachments'] ?? [];
     maxEditNeed(is_array($attachments) && array_is_list($attachments), 'native_media_id_unconfirmed');
     $types = array_column($attachments, 'type');
-    maxEditRequireVideoMediaTypes($types);
+    if (!($allowApprovedImage && $types === ['image'])) {
+        maxEditRequireVideoMediaTypes($types);
+    }
     maxEditNeed(count($types) === count($attachments), 'native_media_id_unconfirmed');
     $videos = ChannelPostIncomingAdapter::maxVideoIds($snapshot);
     $media = [];
@@ -246,7 +251,7 @@ function maxEditPreservesApprovedReview(array $plan): bool
 function maxEditRequireMediaPreimage(array $read, array $plan): array
 {
     $snapshot = $read['snapshot'];
-    $media = maxEditOrderedVideoMedia($snapshot);
+    $media = maxEditOrderedVideoMedia($snapshot, maxEditPreservesApprovedReview($plan));
     $text = (string)($snapshot['text'] ?? '');
     $hotelName = $plan['name'] ?? $plan['source_aliases'][0] ?? $plan['hotel_name'];
     maxEditNeed(empty($snapshot['keyboard']) && empty($read['message']['link'])
@@ -427,7 +432,7 @@ function maxEditValidatePost(array $read, array $proof, array $plan): void
     $preserveMedia = maxEditPreservesMedia($plan['kind'] ?? '');
     if ($preserveAlbum || $preserveMedia) {
         $sameMedia = $preserveMedia
-            ? maxEditOrderedVideoMedia($snapshot) === $proof['target_media_ids']
+            ? maxEditOrderedVideoMedia($snapshot, maxEditPreservesApprovedReview($plan)) === $proof['target_media_ids']
             : maxEditPhotos($snapshot) === $proof['target_photo_ids'];
         $contentMatches = ($plan['kind'] ?? '') === 'same_hotel_media_caption'
             ? $sameMedia && $snapshot['text'] === $plan['caption'] && ($snapshot['markup'] ?? []) === []
