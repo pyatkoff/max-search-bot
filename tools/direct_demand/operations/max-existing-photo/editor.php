@@ -334,8 +334,7 @@ function maxEditRegisteredUnboundTarget(ChannelPostRegistryService $registry, ar
         || ($publication['external_message_id'] ?? $publication['message_id'] ?? '') !== $plan['target_mid']
         || (int)($publication['snapshot']['metadata']['hotel_catalog_id'] ?? 0) !== 0
         || ($publication['claim_token'] ?? null) !== null || ($publication['claimed_at'] ?? null) !== null
-        || !hash_equals($plan['target_content_hash'], (string)($publication['content_hash'] ?? ''))
-        || !hash_equals($plan['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($publication['snapshot']))) {
+        || !hash_equals($plan['target_content_hash'], (string)($publication['content_hash'] ?? ''))) {
         return false;
     }
     $button = ChannelPostButtonTransport::buttonUrl($publication);
