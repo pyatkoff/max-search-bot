@@ -1,4 +1,4 @@
-name: "#1566 Match all existing MAX posts against the canonical small channel"
+name: "#1566 Verify existing MAX stock and resolve free old post titles"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == 'a90e2f1749f4421ad32a3c7c615c9013be0e2b79' &&
+      github.event.before == 'cbd9ddf9ee874e11f69044e88bbddb2aaa7cc203' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -105,7 +105,7 @@ jobs:
               $mc=$registry->channel('anytour','max',$identity['bot_key'],$main);
               $sc=$registry->channel('anytour','max',$identity['bot_key'],$small);
               bulk1566Assert((int)($mc['id']??0)===4 && (int)($sc['id']??0)===9);
-              $sql='SELECT p.id,p.external_message_id,v.id AS version_id,v.state,
+              $sql='SELECT p.id,p.external_message_id,v.id AS version_id,v.state,p.start_payload,v.content_hash,
                   CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, \'$.metadata.hotel_catalog_id\')) END AS hotel_id,
                   CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, \'$.text\')) END AS caption
                   FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id
@@ -114,11 +114,12 @@ jobs:
               $q->execute([4]);
               $occupied=[]; $mainHotels=[];
               while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
-                  $occupied[$r['external_message_id']]=['id'=>(int)$r['id'],'state'=>$r['state'],'hotel_id'=>(int)$r['hotel_id']];
+                  $occupied[$r['external_message_id']]=['id'=>(int)$r['id'],'state'=>$r['state'],'hotel_id'=>(int)$r['hotel_id'],
+                      'content_hash'=>$r['content_hash'],'token'=>$r['start_payload']];
                   if ((int)$r['hotel_id']>0) $mainHotels[(int)$r['hotel_id']]=true;
               }
               $q->closeCursor();
-              $q->execute([9]); $names=[]; $mapped=0; $invalidSources=0;
+              $q->execute([9]); $names=[]; $titleByHotel=[]; $mapped=0; $invalidSources=0;
               while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
                   $id=(string)$r['id'];
                   $x=$bindings[$id] ?? null;
@@ -136,6 +137,7 @@ jobs:
                   $name=$titles[0];
                   $key=bulk1566TitleKey($name);
                   if (mb_strlen($key)<8 || mb_strlen($key)>100 || !preg_match('/\p{L}{3}/u',$key)) continue;
+                  $titleByHotel[$tv]=$key;
                   $names[$key][$tv]=['hotel_id'=>$tv,'offer_id'=>$x['offer_id'],'name'=>$name,
                       'source_id'=>(int)$id,'source_mid'=>$mid,'source_url'=>$x['post_url'],'source_version'=>(int)$r['version_id']];
               }
@@ -145,7 +147,11 @@ jobs:
           
               $stage='main_channel_history';
               $cursor=(int)floor(microtime(true)*1000);
-              $seen=[]; $matches=[]; $held=[]; $accepted=[]; $historyComplete=false; $pages=0;
+              $seen=[]; $matches=[]; $held=[]; $accepted=[]; $strict=[]; $historyComplete=false; $pages=0;
+              $free=[]; $reuse=[];
+              $protectedPreviousTargets=[
+                  'AZvvdczbYAo','AZwymV1GDrA','AaAZbG-VQzQ','AaA7HKAZCt0','AaCvgMVScas','AaCz6C1IGtk','AZvGJpeKN_0'
+              ];
               $counts=['unregistered'=>0,'registered'=>0,'no_heading'=>0,'no_exact_heading_match'=>0,
                   'ambiguous_heading'=>0,'already_hotel_in_main'=>0,'managed_or_protected'=>0,
                   'existing_button_or_linked'=>0,'unsupported_media'=>0];
@@ -169,12 +175,39 @@ jobs:
                           ++$counts['registered'];
                           $registered=$occupied[$mid];
                           if ($registered['hotel_id']>0 && $registered['state']==='sent' && !empty($snap['keyboard'])) {
-                              $accepted[$registered['hotel_id']]=true;
+                              $id=$registered['hotel_id'];
+                              $accepted[$id]=true;
+                              $url=bulk1566Url($mid,'anytour');
+                              $key=$titleByHotel[$id]??'';
+                              $heading=' '.bulk1566TitleKey(mb_substr($snap['text'],0,350)).' ';
+                              $buttonUrl=rtrim((string)($mc['bot_url']??''),'/').'?start='.rawurlencode((string)($registered['token']??''));
+                              $validButton=ChannelPostIncomingAdapter::containsOnlyButton($snap,$buttonUrl,'Рассчитать на мои даты')
+                                  || ChannelPostIncomingAdapter::containsOnlyButton($snap,$buttonUrl,'✈️ Рассчитать на мои даты');
+                              if ($key!=='' && str_contains($heading,' '.$key.' ') && $validButton
+                                  && is_string($registered['content_hash'])
+                                  && hash_equals($registered['content_hash'],ChannelPostIncomingAdapter::contentFingerprint($snap))
+                                  && !in_array(basename($url),$protectedPreviousTargets,true)) {
+                                  $strict[$id]=true;
+                              }
                           }
                           continue;
                       }
                       ++$counts['unregistered'];
                       $caption=$snap['text'];
+                      $url=bulk1566Url($mid,'anytour');
+                      $media=array_column($snap['attachments']??[],'type');
+                      $linked=!empty($m['link']);
+                      $keyboard=!empty($snap['keyboard']);
+                      $links=preg_match('~https?://~i',$caption)===1 || in_array('link',array_column($snap['markup']??[],'type'),true);
+                      $reviewSignal=preg_match('/(?:отзыв|выбор турагента|турагент.{0,15}для своего отдыха|впечатления наших туристов)/iu',$caption)===1;
+                      $protectionSignal=preg_match('/(?:наш(?:а|и)? менеджер|менеджер.{0,40}(?:видео|снял|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок|доминикан|punta cana|подборка\s+(?:отелей|туров))/iu',$caption)===1;
+                      $commercialSignal=preg_match('/(?:адрес поездки|тур в |предложени|стоимост|вылет|брониров|питание)/iu',$caption)===1;
+                      $sameHotelKeyword=preg_match('/(?:отель|resort|hotel|residence|palace|club)/iu',$caption)===1;
+                      $freeRow=['target_url'=>$url,'target_mid'=>$mid,'target_ms'=>$ts,'media'=>$media,
+                          'keyboard'=>$keyboard,'linked'=>$linked,'links'=>$links,'review'=>$reviewSignal,'protected'=>$protectionSignal,
+                          'commercial'=>$commercialSignal,'caption_empty'=>trim($caption)==='',
+                          'capability'=>$snap['metadata']['capability']??null];
+                      $free[]=$freeRow;
                       $titles=bulk1566Headings($caption);
                       if (!$titles) {++$counts['no_heading'];continue;}
                       $found=[];
@@ -182,7 +215,24 @@ jobs:
                           $candidates=$names[bulk1566TitleKey($title)]??[];
                           foreach ($candidates as $tv=>$candidate) $found[$tv]=$candidate;
                       }
-                      if (!$found) {++$counts['no_exact_heading_match'];continue;}
+                      $matchKind='exact_heading';
+                      if (!$found) {
+                          $lead=' '.bulk1566TitleKey(mb_substr($caption,0,420)).' ';
+                          foreach ($names as $key=>$candidates) {
+                              if (mb_strlen($key)<12 || !str_contains($key,' ') || !str_contains($lead,' '.$key.' ')) continue;
+                              foreach ($candidates as $tv=>$candidate) $found[$tv]=$candidate;
+                          }
+                          $matchKind='exact_name_in_caption';
+                      }
+                      if (!$found) {
+                          ++$counts['no_exact_heading_match'];
+                          if (!$keyboard && !$linked && !$links && !$reviewSignal && !$protectionSignal
+                              && $commercialSignal && $sameHotelKeyword && $media===['image']
+                              && ($snap['metadata']['capability']??'')==='supported') {
+                              $reuse[]=$freeRow+['target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($snap)];
+                          }
+                          continue;
+                      }
                       if (count($found)!==1) {++$counts['ambiguous_heading'];continue;}
                       $candidate=reset($found);
                       $tv=$candidate['hotel_id'];
@@ -194,7 +244,7 @@ jobs:
                       $media=array_column($snap['attachments']??[],'type');
                       $record=$candidate+['target_url'=>$url,'target_mid'=>$mid,'target_ms'=>$ts,
                           'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($snap),'target_media'=>$media,
-                          'review'=>$review,'native_caption_links'=>preg_match('~https?://~i',$caption)===1
+                          'review'=>$review,'name_match'=>$matchKind,'native_caption_links'=>preg_match('~https?://~i',$caption)===1
                             || in_array('link',array_column($snap['markup']??[],'type'),true)];
                       if (!empty($snap['keyboard']) || !empty($m['link'])) {
                           ++$counts['existing_button_or_linked'];
@@ -216,7 +266,9 @@ jobs:
               bulk1566CleanCheckout($app,$root);
               $out+=['observed_utc'=>gmdate(DATE_ATOM),'source_canonical_mapped'=>$mapped,'source_title_keys'=>count($names),
                   'invalid_source_records'=>$invalidSources,'archive_messages'=>count($seen),'archive_pages'=>$pages,
-                  'history_complete'=>$historyComplete,'registered_hotel_ids_with_keyboard'=>count($accepted),'counts'=>$counts,
+                  'history_complete'=>$historyComplete,'registered_hotel_ids_with_keyboard'=>count($accepted),
+                  'registered_exact_native_content_and_button'=>count($strict),'counts'=>$counts,
+                  'free_existing_posts'=>$free,'possible_unlinked_commercial_photo_slots'=>$reuse,
                   'duplicate_matching_targets'=>$duplicates,'unique_candidates'=>count($selected),
                   'exact_candidates'=>$selected,'held_exact'=>array_slice($held,0,50)];
               $out['ok']=$historyComplete;
@@ -277,7 +329,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-existing-max-archive-matches
+          name: issue-1566-existing-max-occupancy-and-verified-context
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
