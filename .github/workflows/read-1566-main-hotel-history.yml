@@ -1,10 +1,9 @@
-name: "#1566 Verify bounded existing MAX readback"
+name: "#1566 Match existing MAX post sources and verify current buttons"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
     paths: ['.github/workflows/read-1566-main-hotel-history.yml']
 permissions:
-  actions: read
   contents: read
 concurrency:
   group: anytour-issue-1566-registry-read
@@ -13,33 +12,243 @@ jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
-      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
+      github.actor == 'pyatkoff' &&
+      github.event.before == '2ba41fe1216ffd0e0e50b3b2e1a52b13cb4ac74d' &&
+      github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
-      github.event.before == '94c2eee85b3d2a1d0dafbca34b7af12e27bde291' && github.run_attempt == 1
+      github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 7
     steps:
-      - name: Verify the original read and summarize exact existing posts
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Prepare SELECT-only program
         shell: bash
         run: |
           set -euo pipefail
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47586067811" |
-            jq -e '.conclusion == "success" and .head_sha == "94c2eee85b3d2a1d0dafbca34b7af12e27bde291" and .run_attempt == 1' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15960562229/zip" > registry.zip
-          printf '%s  registry.zip\n' '3f87eb1f688bf490d08cacdd0fcc34c0684981f053dc12388d4b53954638a09a' | sha256sum --check
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          ini_set('display_errors', '0');
+          ini_set('log_errors', '0');
+          
+          $app = '55357aafe118cf7153441873580768f1312c9533';
+          $main = '-68765999669267';
+          $small = '-80492244209683';
+          $targets = json_decode('[{"url":"https://max.ru/anytour/AaDtL6DyOng","mid":"mid.ffffc1752b045fed01a0ed2fa0f23a78","label":null},{"url":"https://max.ru/anytour/AZ_mlvAqKbc","mid":"mid.ffffc1752b045fed019fe696f02a29b7","label":null},{"url":"https://max.ru/anytour/AZ-d9oISPVw","mid":"mid.ffffc1752b045fed019f9df682123d5c","label":null},{"url":"https://max.ru/anytour/AZ9aqJ2wEOg","mid":"mid.ffffc1752b045fed019f5aa89db010e8","label":null},{"url":"https://max.ru/anytour/AZ877yseN8Y","mid":"mid.ffffc1752b045fed019f3bef2b1e37c6","label":null},{"url":"https://max.ru/anytour/AZ8NXFwddzI","mid":"mid.ffffc1752b045fed019f0d5c5c1d7732","label":null},{"url":"https://max.ru/anytour/AZ7esQWcFw8","mid":"mid.ffffc1752b045fed019edeb1059c170f","label":null},{"url":"https://max.ru/anytour/AZ663sYlMeg","mid":"mid.ffffc1752b045fed019ebadec62531e8","label":null},{"url":"https://max.ru/anytour/AZ6THjfJTvQ","mid":"mid.ffffc1752b045fed019e931e37c94ef4","label":null},{"url":"https://max.ru/anytour/AZ5ufW12bac","mid":"mid.ffffc1752b045fed019e6e7d6d766da7","label":null},{"url":"https://max.ru/anytour/AZ5VDakVXQc","mid":"mid.ffffc1752b045fed019e550da9155d07","label":null},{"url":"https://max.ru/anytour/AZ38t2ZLWBk","mid":"mid.ffffc1752b045fed019dfcb7664b5819","label":null},{"url":"https://max.ru/anytour/AZ2LeSYMTgg","mid":"mid.ffffc1752b045fed019d8b79260c4e08","label":null},{"url":"https://max.ru/anytour/AaIxf75gVxI","mid":"mid.ffffc1752b045fed01a2317fbe605712","label":"Titanic Pearl"},{"url":"https://max.ru/anytour/AaJBHHg-XJY","mid":"mid.ffffc1752b045fed01a2411c783e5c96","label":"Adalya Beyond"},{"url":"https://max.ru/anytour/AaJGhsXPOw8","mid":"mid.ffffc1752b045fed01a24686c5cf3b0f","label":"Club Marco Polo"},{"url":"https://max.ru/anytour/AaDnuqwoCqA","mid":"mid.ffffc1752b045fed01a0e7baac280aa0","label":"SRNTY Sahl Hasheesh"}]', true, 16, JSON_THROW_ON_ERROR);
+          $out = ['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'app'=>$app,'posts'=>[],'videos'=>[]];
+          $stage = 'application';
+          $db = null;
+          
+          function verifyIssue1566PairApp(string $app): void
+          {
+              if (getcwd() !== '/var/www/anytoour/data/www/app.anytoour.ru'
+                  || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $app
+                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
+                  throw new RuntimeException();
+              }
+          }
+          
+          function issue1566PairRead(string $mid, string $channel, string $url): ?array
+          {
+              $r = ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+              $m = $r['data'] ?? null;
+              if (($r['http'] ?? 0) !== 200 || !empty($r['transport_error']) || !is_array($m)
+                  || ($m['body']['mid'] ?? '') !== $mid || ($m['recipient']['chat_type'] ?? '') !== 'channel'
+                  || (string)($m['recipient']['chat_id'] ?? '') !== $channel) return null;
+              $s = ChannelPostIncomingAdapter::maxSnapshot($m);
+              if (!is_array($s) || (($s['post_url'] ?? '') !== '' && $s['post_url'] !== $url)) return null;
+              return $s;
+          }
+          
+          function issue1566PairButtonCount(array $snapshot): int
+          {
+              return array_sum(array_map(static fn ($row) => is_array($row) ? count($row) : 0, $snapshot['keyboard'] ?? []));
+          }
+          
+          try {
+              verifyIssue1566PairApp($app);
+              ob_start();
+              try {
+                  require getcwd() . '/config.php';
+                  require_once getcwd() . '/services/ChannelPostRuntime.php';
+                  require_once getcwd() . '/services/ChannelPostEntryService.php';
+                  require_once getcwd() . '/services/ChannelPostButtonTransport.php';
+              } finally { ob_end_clean(); }
+              $identity = ChannelPostRuntime::identity('max');
+              if (ProjectConfig::projectId() !== 'anytour' || !$identity) throw new RuntimeException();
+          
+              $stage = 'read_native_posts';
+              $byMid = [];
+              foreach ($targets as $target) {
+                  $mid = $target['mid'];
+                  $byMid[$mid] = issue1566PairRead($mid, $main, $target['url']);
+              }
+          
+              $stage = 'readonly_registry';
+              $db = ConversationDb::connection();
+              if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false
+                  || !$db->beginTransaction()) throw new RuntimeException();
+              $registry = new ChannelPostRegistryService($db);
+              $mainChannel = $registry->channel('anytour','max',$identity['bot_key'],$main);
+              $smallChannel = $registry->channel('anytour','max',$identity['bot_key'],$small);
+              if ((int)($mainChannel['id'] ?? 0) !== 4 || (int)($smallChannel['id'] ?? 0) !== 9) throw new RuntimeException();
+              $query = $db->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=?');
+              $videos = [];
+              foreach ($targets as $target) {
+                  $mid = $target['mid'];
+                  $s = $byMid[$mid];
+                  if (!is_array($s)) {
+                      $out['posts'][] = ['url'=>$target['url'],'proof'=>'current_native_read_unconfirmed'];
+                      continue;
+                  }
+                  if ($target['label'] === null) {
+                      $ids = ChannelPostIncomingAdapter::maxVideoIds($s);
+                      if (count($ids) === 1 && $ids[0] !== '' && trim($s['text']) === '' && issue1566PairButtonCount($s) === 0) {
+                          $videos[$ids[0]][] = $target['url'];
+                      } else {
+                          $out['videos'][] = ['url'=>$target['url'],'proof'=>'stable_unassigned_video_unconfirmed','sources'=>[]];
+                      }
+                      continue;
+                  }
+          
+                  $query->execute([4,$mid]);
+                  $pubs = $query->fetchAll(PDO::FETCH_COLUMN);
+                  $query->closeCursor();
+                  $p = count($pubs) === 1 ? $registry->publication((int)$pubs[0]) : null;
+                  $token = (string)($p['start_payload'] ?? '');
+                  $expectedUrl = $p && $token !== '' ? ChannelPostButtonTransport::buttonUrl($p) : '';
+                  $expectedLabel = $p ? ChannelPostButtonTransport::buttonLabel($p) : '';
+                  $resolved = $token !== '' ? ChannelPostEntryService::resolve('max',$token,$registry) : null;
+                  $out['posts'][] = [
+                      'url'=>$target['url'],'label'=>$target['label'],
+                      'title_confirmed'=>mb_stripos($s['text'],$target['label'],0,'UTF-8') !== false,
+                      'has_caption_links'=>preg_match('~https?://~i',$s['text']) === 1
+                          || in_array('link',array_column($s['markup'] ?? [],'type'),true),
+                      'button_count'=>issue1566PairButtonCount($s),'registry_count'=>count($pubs),
+                      'publication_id'=>$p['publication_id'] ?? null,'version_id'=>$p['version_id'] ?? null,
+                      'hotel_id'=>(int)($p['snapshot']['metadata']['hotel_catalog_id'] ?? 0),
+                      'button_matches_existing_registry'=>$expectedUrl !== ''
+                          && ChannelPostIncomingAdapter::containsOnlyButton($s,$expectedUrl,$expectedLabel),
+                      'registry_token_resolves_same_post'=>$p && $resolved
+                          && (int)$p['publication_id'] === (int)$resolved['publication_id'],
+                      'fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($s),
+                  ];
+              }
+          
+              $stage = 'compare_existing_small_channel_videos';
+              $q = $db->prepare("SELECT p.id,p.external_message_id,v.state,v.snapshot_json
+                  FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id
+                  WHERE p.post_channel_id=? AND v.state='sent' AND
+                  CASE WHEN JSON_VALID(v.snapshot_json) THEN
+                    JSON_SEARCH(v.snapshot_json,'one','video',NULL,'$.attachments[*].type') IS NOT NULL
+                  ELSE 0 END
+                  ORDER BY p.id DESC LIMIT 300");
+              $q->execute([9]);
+              $matches = []; $scanned = 0;
+              while ($source = $q->fetch(PDO::FETCH_ASSOC)) {
+                  ++$scanned;
+                  $snapshot = json_decode($source['snapshot_json'],true,96);
+                  if (!is_array($snapshot)) continue;
+                  foreach (array_unique(ChannelPostIncomingAdapter::maxVideoIds($snapshot)) as $videoId) {
+                      if ($videoId !== '' && isset($videos[$videoId])) {
+                          $matches[$videoId][] = [
+                              'source_publication_id'=>(int)$source['id'],
+                              'source_mid'=>$source['external_message_id'],
+                              'source_hotel_id'=>(int)($snapshot['metadata']['hotel_catalog_id'] ?? 0),
+                          ];
+                      }
+                  }
+              }
+              $q->closeCursor();
+              foreach ($videos as $videoId=>$urls) {
+                  foreach ($urls as $url) $out['videos'][]=['url'=>$url,'sources'=>$matches[$videoId] ?? []];
+              }
+              $out['saved_small_channel_video_posts_compared'] = $scanned;
+          
+              $stage = 'known_review_source';
+              $reviewSource = $registry->publication(1251);
+              $mid = (string)($reviewSource['external_message_id'] ?? '');
+              $sourceUrl = 'https://max.ru/channel_anytour/AaHQ_YcmDok';
+              $derived = preg_match('/\Amid\.[0-9a-f]{32}\z/D',$mid)
+                  ? 'https://max.ru/channel_anytour/'.rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=')
+                  : '';
+              $db->rollBack();
+              $native = $derived === $sourceUrl ? issue1566PairRead($mid,$small,$sourceUrl) : null;
+              $out['known_review_source'] = [
+                  'url'=>$sourceUrl,'publication_id'=>1251,'mid_matches'=>$derived === $sourceUrl,
+                  'native_read'=>(bool)$native,'canonical_catalog_id'=>129406,
+                  'registry_hotel_id'=>(int)($reviewSource['snapshot']['metadata']['hotel_catalog_id'] ?? 0),
+                  'native_name_matches'=>is_array($native) && mb_stripos($native['text'],'SRNTY',0,'UTF-8') !== false,
+                  'registry_state'=>$reviewSource['state'] ?? null,
+              ];
+              verifyIssue1566PairApp($app);
+              $out['observed_utc']=gmdate(DATE_ATOM);
+              $out['ok']=true;
+          } catch (Throwable) {
+              if ($db && $db->inTransaction()) $db->rollBack();
+              $out['error_stage']=$stage;
+          }
+          echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
+          exit($out['ok'] ? 0 : 2);
+          PHP
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
           python3 - <<'PY'
-          import json, zipfile
-          with zipfile.ZipFile("registry.zip") as archive:
-              assert archive.namelist() == ["registry.json"]
-              data = json.loads(archive.read("registry.json"))
-          assert data["ok"] and data["production_writes"] == 0 and len(data["rows"]) == 16
-          keys = ("url", "mid", "label", "native_status", "registry_matches", "registered_hotel_id",
-                  "version_id", "registry_state", "caption_empty", "label_found", "has_links",
-                  "button_count", "media_types", "content_fingerprint")
-          for row in data["rows"]:
-              assert row["url"].startswith("https://max.ru/anytour/")
-              print("EXISTING_POST " + json.dumps({key: row.get(key) for key in keys}, ensure_ascii=False))
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
           PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read only the exact existing MAX posts
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_MATCH_RESULT " + json.dumps(d,ensure_ascii=False))'
+      - name: Save bounded match evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-existing-max-source-button-readback
+          path: pub/registry.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove runner-only connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
