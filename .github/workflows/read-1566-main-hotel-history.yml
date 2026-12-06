@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '58cb296f9aa9a6d1c96fcf3a22a362229f6a19ee' &&
+      github.event.before == '1954dd4b80b6656f00c11bcda960a38da53b35df' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -39,8 +39,9 @@ jobs:
           JSON
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
             jq -e '.user.id == 226193297 and .body == "PR1860: установлено, выпуск свободен"' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7320449705" > pub/handoff.json
-          echo "AUTH_HANDOFF_OK"
+          http_code=$(curl --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --output pub/handoff.json --write-out '%{http_code}' -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/comments/7320449705")
+          echo "AUTH_HANDOFF_HTTP=$http_code"
+          test "$http_code" = 200
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47630648358" |
             jq -e '.conclusion == "success" and .head_sha == "f91964b25171cf3b53492c3dda38b2c859b13fac" and .run_attempt == 1' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15978549482/zip" > pub/accepted.zip
@@ -344,7 +345,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '58cb296f9aa9a6d1c96fcf3a22a362229f6a19ee' &&
+      github.event.before == '1954dd4b80b6656f00c11bcda960a38da53b35df' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -368,7 +369,9 @@ jobs:
           JSON
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
             jq -e '.user.id == 226193297 and .body == "PR1860: установлено, выпуск свободен"' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7320449705" > pub/handoff.json
+          http_code=$(curl --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 20 --output pub/handoff.json --write-out '%{http_code}' -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/comments/7320449705")
+          echo "AUTH_HANDOFF_HTTP=$http_code"
+          test "$http_code" = 200
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47633283118" |
             jq -e '.conclusion == "success" and .head_sha == "7753f93937158b918964e975da73f7210ce39fe7" and .run_attempt == 1' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15979724557/zip" > pub/accepted.zip
