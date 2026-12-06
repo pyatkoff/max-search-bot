@@ -1,129 +1,38 @@
-name: "#1566 Trace existing MAX buttons and immutable hotel registry history"
+name: "#1566 Independently read the restored Sunny Days context"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
     paths: ['.github/workflows/1566-match-remaining-max-hotels.yml']
 permissions:
   contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'b92000a62a591c0fb4c4c7ea4b23c0cae6c70d2d' &&
+      github.event.before == '4823180c1dcf913d9d0b23d40ef38480239f7943' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
-      - name: Prepare exact registry history reads
-        shell: bash
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 961610308f673bc7aa3d91ce47416cc146666698
+          persist-credentials: false
+      - name: Prepare readback output
+        run: mkdir -p pub
+      - name: Stage the specific existing-context editor
         run: |
           set -euo pipefail
-          umask 077
-          mkdir pub
-          cat > pub/read-only.php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          
-          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha = 'abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
-          $rows = json_decode('[[1,"mid.ffffc1752b045fed01a24686c5cf3b0f",4186,"e034026db80af8309eaedb6aa7f7d6fb641659c06f5a83ad9a0dbeb922091322",[2527],1111,null],[7,"mid.ffffc1752b045fed01a217c9934956ba",3882,"3086848bfecdb60b4bdd88674336a4f6f088e98f7dfb98f9fdb2f62e1516ee03",[2445],135442,"SO%RAS AL KHAIMAH"],[20,"mid.ffffc1752b045fed01a1c04060c20915",1161,"ef32f9aac7dbcad9f5eb46f5dd312ba1e83e2e398cd792c7947339aa726814d1",[2426],1428,null],[33,"mid.ffffc1752b045fed01a1639bb063798b",37,"e11b7ec082816342f915c08114df3dd8ae6848ff0a313d26f28257e5be40879e",[57],119045,null],[38,"mid.ffffc1752b045fed01a13f8dded1740d",5,"97a9e071f0635a928d25af01c4b94ec4b2a10d20093c1cd701b9da5e2d684648",[59,58],496,null],[15,"mid.ffffc1752b045fed01a1e4b7278932fa",1431,"6b15ffbe8f358ec94d377737f2ea4f292f54a7d851ddccd8141cfa3d3b097505",[],73347,null],[22,"mid.ffffc1752b045fed01a1abbb6f18476e",446,"0e3f294afc6b20a4532cbee07474faefd9c1d283dda787d59ab4a02e98e2c9b9",[],76213,null],[32,"mid.ffffc1752b045fed01a1680c13675aa8",40,"05c29da62268183d63a68bbb71a06045757b5200d0991c076ded778e743de80d",[],68024,null],[34,"mid.ffffc1752b045fed01a15d98d24637f5",29,"05312dc3a80e24963d369ff51d8694985d731cc551ed058e8a839878eb27a74d",[],160504,null],[37,"mid.ffffc1752b045fed01a14512156a053f",11,"d68f5f760c6886e5d885da0388002b4c4adc7f6dd7b0b7b7001a770e9b3c3662",[],102139,null],[2,"mid.ffffc1752b045fed01a2411c783e5c96",4182,"aa1098fa711d7c3d833021733ef8447f5b78e14786819999b5213fc9ce8db7df",[],167672,null],[5,"mid.ffffc1752b045fed01a2317fbe605712",4163,"af208ffcd1b1f4efd9fdff507c2675ee7e001eb6d4524a7131d84b8c59a6a0c2",[],162750,null],[41,"mid.ffffc1752b045fed01a0616513d132de",0,null,[],0,"AKMAN"],[49,"mid.ffffc1752b045fed019f83aa64501c5f",0,null,[],0,"NOVA LIFE"],[50,"mid.ffffc1752b045fed019f6a2627a001b2",0,null,[],0,"CENGER BLUE"]]', true, 16, JSON_THROW_ON_ERROR);
-          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0, 'ad_clicks' => 0, 'rows' => []];
-          $db = null;
-          try {
-              if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha
-                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
-                  throw new RuntimeException('installed_app_changed');
-              }
-              ob_start();
-              try {
-                  require $root . '/config.php';
-                  require_once $root . '/services/ChannelPostRuntime.php';
-                  require_once $root . '/services/DestinationCatalogRepository.php';
-              } finally {
-                  ob_end_clean();
-              }
-              $db = ConversationDb::connection();
-              if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
-                  throw new RuntimeException('read_only_registry_unavailable');
-              }
-              $history = $db->prepare('SELECT id, state, snapshot_json FROM post_versions WHERE publication_id = ? ORDER BY id DESC LIMIT 50');
-              $getHistory = static function (int $publication) use ($history): array {
-                  $history->execute([$publication]);
-                  $found = [];
-                  foreach ($history->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                      $s = json_decode((string)$row['snapshot_json'], true);
-                      $found[] = [(int)$row['id'], (string)$row['state'], (int)($s['metadata']['hotel_catalog_id'] ?? 0)];
-                  }
-                  $history->closeCursor();
-                  return $found;
-              };
-              $registry = new ChannelPostRegistryService($db);
-              $selected = [];
-              foreach ($rows as [$n, $mid, $publication, $liveButtonHash, $sources, $hotelId, $term]) {
-                  $catalog = [];
-                  $catalogError = null;
-                  if ($term !== null) {
-                      try {
-                          $catalog = DestinationCatalogRepository::query(6, ['%UF_NAME' => $term], [], 24);
-                      } catch (Throwable $e) {
-                          $catalogError = get_class($e);
-                      }
-                  }
-                  $p = $publication ? $registry->publication($publication) : null;
-                  $matches = false;
-                  $resolves = false;
-                  if (is_array($p) && ($p['message_id'] ?? null) === $mid) {
-                      $button = ChannelPostButtonTransport::buttonUrl($p);
-                      $matches = is_string($liveButtonHash) && $button !== '' && hash_equals($liveButtonHash, hash('sha256', $button));
-                      $published = $registry->resolveToken('anytour', 'max', $p['bot_key'], $p['start_payload']);
-                      $resolves = is_array($published) && ($published['message_id'] ?? null) === $mid;
-                  }
-                  $selected[$n] = ['inventory_row' => $n, 'hotel_id_to_search' => $hotelId, 'catalog' => $catalog,
-                      'catalog_error' => $catalogError, 'expected_button_matches_native_hash' => $matches, 'token_resolves_same_mid' => $resolves,
-                      'registry_current_target' => $p ? [$p['publication_id'], $p['version_id'], $p['state'], (int)($p['snapshot']['metadata']['hotel_catalog_id'] ?? 0)] : null,
-                      'target_history' => $publication ? $getHistory($publication) : [],
-                      'source_history' => array_map(static fn($id) => ['publication_id' => $id, 'versions' => $getHistory($id)], $sources)];
-              }
-              $candidateIds = [];
-              foreach ($selected as $row) {
-                  if ($row['hotel_id_to_search'] > 0) $candidateIds[] = $row['hotel_id_to_search'];
-                  foreach ($row['catalog'] as $entry) {
-                      if ((int)($entry['UF_HID'] ?? 0) > 0) $candidateIds[] = (int)$entry['UF_HID'];
-                  }
-              }
-              $candidateIds = array_values(array_unique($candidateIds));
-              if (count($candidateIds) < 1 || count($candidateIds) > 80) throw new RuntimeException('candidate_catalog_size_unexpected');
-              $hotel = "CAST(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(v.snapshot_json), v.snapshot_json, '{}'), '$.metadata.hotel_catalog_id')) AS UNSIGNED)";
-              $in = implode(',', array_fill(0, count($candidateIds), '?'));
-              $q = $db->prepare("SELECT p.post_channel_id, p.id, p.external_message_id, v.id AS version_id, v.state, $hotel AS hotel_id
-                  FROM post_publications p JOIN post_versions v ON v.id = p.current_version_id
-                  WHERE p.post_channel_id IN (4,9) AND $hotel IN ($in) ORDER BY p.id LIMIT 150");
-              $q->execute($candidateIds);
-              $found = $q->fetchAll(PDO::FETCH_ASSOC);
-              foreach ($found as &$matched) {
-                  $mid = $matched['external_message_id'];
-                  $channel = (int)$matched['post_channel_id'] === 4 ? 'anytour' : 'channel_anytour';
-                  $matched['url'] = is_string($mid) && preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid)
-                      ? 'https://max.ru/' . $channel . '/' . rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=') : null;
-              }
-              unset($matched);
-              $out['application_sha'] = $sha;
-              $out['observed_at'] = gmdate(DATE_ATOM);
-              $out['rows'] = array_values($selected);
-              $out['current_registrations'] = $found;
-              $out['ok'] = true;
-          } catch (Throwable $e) {
-              $out['error_type'] = get_class($e);
-              if ($e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D', $e->getMessage())) $out['stop_reason'] = $e->getMessage();
-          } finally {
-              if ($db !== null && $db->inTransaction()) $db->rollBack();
-          }
-          echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
-          exit($out['ok'] ? 0 : 2);
-          PHP
-          php -l pub/read-only.php
+          mkdir -p pub/packet
+          cp tools/direct_demand/operations/max-existing-photo/{editor.php,restore_sunny_days_context.php} pub/packet/
+          php -l pub/packet/restore_sunny_days_context.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -145,18 +54,18 @@ jobs:
           ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
           python3 - <<'PY'
           import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35); found=[]
           for s in scan.stdout.splitlines():
               q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+              if len(q)<3 or q[0].startswith('#'): continue
+              try: fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception: continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(s)
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read existing registry contexts and the authoritative hotel catalog
+      - name: Read the exact Sunny Days public context and registry
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -167,17 +76,23 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_REMAINING_CONTEXT_HISTORY " + json.dumps(d,ensure_ascii=False))'
-      - name: Save the bounded source matches
+          tar -C pub/packet -cf - editor.php restore_sunny_days_context.php |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/restore_sunny_days_context.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/restore_sunny_days_context.php" --check abf9f4ad6f920a49e6b10d150f898b2166cce1ac fdd20ca79b0bb1e98a33e93ba7b2d3ca975bcf2ddb8dae9bc4a353487bbc1272' > pub/registry.json || test -s pub/registry.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('pub/registry.json'))
+          print("SUNNY_CONTEXT_READBACK "+json.dumps(r,ensure_ascii=False))
+          assert r['state']=='already_restored' and r['hotel_id']==473 and r['publication_id']==4104
+          assert r['db_writes']==r['provider_writes']==r['new_posts']==0 and r['version_id']>19033
+          PY
+      - name: Save the exact repair receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-max-remaining-context-history
+          name: issue-1566-sunny-days-independent-readback
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
-      - name: Remove transient connection files
+      - name: Remove temporary connection material
         if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
