@@ -485,6 +485,15 @@ function preparedReplyOpenRequests(): void
             $check('the worker cannot receive context during foreground generation',
                 (ManagerPreparedReplyService::context($job)['error']??null)==='job_unavailable'
                 &&!ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true));
+        }else{
+            $other=new PDO(getenv('PREPARED_REPLY_MYSQL_DSN'),getenv('PREPARED_REPLY_MYSQL_USER')?:null,getenv('PREPARED_REPLY_MYSQL_PASS')?:null,
+                [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            $connection=new ReflectionProperty(ConversationDb::class,'pdo');
+            $connection->setValue(null,$other);
+            try{
+                $check('a second MySQL connection cannot issue work for the held dialogue',
+                    (ManagerPreparedReplyService::context($job)['error']??null)==='job_unavailable');
+            }finally{$connection->setValue(null,$pdo);}
         }
     } finally {ManagerPreparedReplyService::releaseGeneration(101);}
     $context=ManagerPreparedReplyService::context($job);

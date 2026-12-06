@@ -210,7 +210,7 @@ try {
     // for the model: Inbox, logout and reassignment must remain independent.
     session_write_close();
     $generationLocked=ManagerPreparedReplyService::tryGeneration($cid);
-    if(!$generationLocked||aiDraftHasActivePreparation($cid,$actor,$before,!$supervisor))
+    if(!$generationLocked)
         aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
     // A worker can complete after the preview miss and before this request.
     // Only the click's fallback prefers that result; Another variant is explicit.
@@ -225,6 +225,8 @@ try {
     if(!$supervisor&&in_array($preferredRead,['preview','explicit'],true)
         &&($manual=ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS))!==null)
         aiDraftRespondManual($manual,$cid,$actor,(string)$data['csrf'],$before);
+    if(aiDraftHasActivePreparation($cid,$actor,$before,!$supervisor))
+        aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
     $inputEvidence = null;
     $generationInstructionRevision=hash('sha256',ManagerAiDraftService::instructions());
     $proposal = ManagerAiDraftService::generate($before['context'], null, $before['company_knowledge'] ?? null,
