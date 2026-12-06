@@ -1,0 +1,180 @@
+name: "#1566 Bind verified same-hotel contexts on existing MAX posts"
+on:
+  push:
+    branches: [audit/1566-existing-max-context-batch-20261206]
+    paths: ['.github/workflows/1566-apply-existing-max-context-batch.yml']
+permissions:
+  contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  registry:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.sender.id == 226193297 &&
+      github.event.before == '6780e53b86e14b44f903c6d5b285144c06f062d5' &&
+      github.event.created == false && github.event.forced == false &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage the batch context reader and pinned destinations
+        run: |
+          set -euo pipefail
+          mkdir -p pub/packet
+          cp tools/direct_demand/operations/max-existing-photo/{editor.php,bind_existing_context_batch.php,existing_context_batch_20261206.json} pub/packet/
+          php -l pub/packet/bind_existing_context_batch.php
+      - name: Verify the returned editor, sealed preflight and fresh routes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > pub/admission-envelope.json <<'JSON'
+          {"state":"returned_to_hotel_content","shared_editor":{"updated_at":"2026-12-06T14:26:48Z","body_sha256":"e5ecc45291f9c2dcea3fae21816a852f7bf380d649330a2861eacd3eca1edb01","terminal_marker":"hotel-content-price-terminal-return-1645-20261206","terminal_receipt":"https://github.com/pyatkoff/poisk-turov-test/actions/runs/47658841446/job/146111459123"},"route_proof":{"observed_at":"2026-12-06T14:27:30+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"unread_feeds":[],"rows":[{"hotel_id":1042,"offer_id":"max_1042","target_mid":"mid.ffffc1752b045fed01a1e9ef8cdd4596","blockers":[],"target_url":"https://max.ru/anytour/AaHp74zdRZY","regions":{"1":"https://max.ru/anytour/AaHp74zdRZY","213":"https://max.ru/anytour/AaHp74zdRZY"}},{"hotel_id":245,"offer_id":"max_245","target_mid":"mid.ffffc1752b045fed01a1df40b5a908f6","blockers":[],"target_url":"https://max.ru/anytour/AaHfQLWpCPY","regions":{"1":"https://max.ru/anytour/AaHfQLWpCPY","213":"https://max.ru/anytour/AaHfQLWpCPY"}},{"hotel_id":50869,"offer_id":"max_50869","target_mid":"mid.ffffc1752b045fed01a1c591172e2c73","blockers":[],"target_url":"https://max.ru/anytour/AaHFkRcuLHM","regions":{"1":"https://max.ru/anytour/AaHFkRcuLHM","213":"https://max.ru/anytour/AaHFkRcuLHM"}},{"hotel_id":67910,"offer_id":"max_67910","target_mid":"mid.ffffc1752b045fed01a1bb757a6057c4","blockers":[],"target_url":"https://max.ru/anytour/AaG7dXpgV8Q","regions":{"1":"https://max.ru/channel_anytour/AaF5iOyMXHU","213":"https://max.ru/channel_anytour/AaF5iOyMXHU"}},{"hotel_id":90236,"offer_id":"max_90236","target_mid":"mid.ffffc1752b045fed01a18bd9660f01fa","blockers":[],"target_url":"https://max.ru/anytour/AaGL2WYPAfo","regions":{"1":"https://max.ru/channel_anytour/AaG2kb5GDi8","213":"https://max.ru/channel_anytour/AaG2kb5GDi8"}},{"hotel_id":415,"offer_id":"max_415","target_mid":"mid.ffffc1752b045fed01a1545719463d38","blockers":[],"target_url":"https://max.ru/anytour/AaFUVxlGPTg","regions":{"1":"https://max.ru/anytour/AaFUVxlGPTg","213":"https://max.ru/anytour/AaFUVxlGPTg"}}],"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47660940197/job/146118074870"},"rows":{"245":"baa748c239fb82cd99bc9dd5da9ee3d3d697ba0e1703af39c0cf67848967a84a","415":"3faca7cda984d281482630d149f0152cee534fddf45f1b605e77a9a1166020b6","1042":"63e79817c957e21e4a8751a86c00f86350a1a7104a281725a1ed7b2930ae6d5f","50869":"b4e40111be7901b6e3180b7f1dc8758eef56941a5746ce93fb391c18915e0add","67910":"07666686389b2979a6b4707c362ae2f6e474eb1bc109853f7ad2d264e7646a4c","90236":"1d8e08d540bb18b1a9d0ae9f194a0255b554a1f67aea26ef0f6039e3bd7b3952"}}
+          JSON
+          jq -e '.state=="returned_to_hotel_content" and (.rows|type=="object" and length>0)' pub/admission-envelope.json > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e '.user.id==226193297 and .body=="PR1865: установлено, выпуск свободен"' > /dev/null
+          curl --silent --show-error --fail --retry 3 --retry-all-errors --retry-delay 10 \
+            -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/comments/7320449705" -o pub/handoff.json
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47647613363" |
+            jq -e '.conclusion=="success" and .head_sha=="6780e53b86e14b44f903c6d5b285144c06f062d5" and .run_attempt==1' > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15986613460/zip" > pub/accepted.zip
+          printf '%s  pub/accepted.zip\n' '20bc5550bf8f3592222e0278877038470e587de7419a0a20f48f9d291922ab48' | sha256sum --check
+          python3 - <<'PY'
+          import datetime as dt,hashlib,json,pathlib,re,zipfile
+          public=pathlib.Path("pub")
+          packet=public/"packet"
+          envelope=json.loads((public/"admission-envelope.json").read_text())
+          journal=json.loads((public/"handoff.json").read_text())
+          handoff=envelope["shared_editor"]
+          assert journal["id"]==7320449705 and journal["user"]["id"]==226193297
+          assert journal["updated_at"]==handoff["updated_at"]
+          assert hashlib.sha256(journal["body"].encode()).hexdigest()==handoff["body_sha256"]
+          marker=handoff["terminal_marker"]
+          terminal=handoff["terminal_receipt"]
+          assert re.fullmatch(r"[a-z0-9_-]{28,100}",marker) and re.search(r"return|terminal",marker)
+          later=journal["body"].split("<!-- hotel-content-price-handoff-1515-20261206 -->",1)[1]
+          assert f"<!-- {marker} -->" in later and terminal in later.split(f"<!-- {marker} -->",1)[1]
+          assert re.fullmatch(r"https://github\.com/pyatkoff/poisk-turov-test/actions/runs/[0-9]+(?:/job/[0-9]+)?",terminal)
+          route=envelope["route_proof"]
+          assert re.fullmatch(r"https://github\.com/pyatkoff/tour-max/actions/runs/[0-9]+/job/[0-9]+",route["proof_url"])
+          assert route["route_writes"]==route["post_writes"]==route["ad_clicks"]==0 and route["unread_feeds"] in ({}, [])
+          time=dt.datetime.fromisoformat(route["observed_at"])
+          assert 0<=(dt.datetime.now(dt.timezone.utc)-time).total_seconds()<660
+          plan=json.loads((packet/"existing_context_batch_20261206.json").read_text())
+          plan_by_hotel={str(r["hotel_id"]):r for r in plan}
+          plan_sha=hashlib.sha256((packet/"existing_context_batch_20261206.json").read_bytes()).hexdigest()
+          assert plan_sha=="2fe76b7cdc738a1a774ba51e68d40d5a8cb26a4e58ccc922e34a160b8372a297"
+          with zipfile.ZipFile(public/"accepted.zip") as archive:
+              accepted=json.loads(archive.read("registry.json"))
+          assert accepted["phase"]=="check" and accepted["plan_sha256"]==plan_sha
+          assert accepted["application_sha"]=="abf9f4ad6f920a49e6b10d150f898b2166cce1ac"
+          assert accepted["new_posts"]==accepted["provider_writes"]==0
+          known={str(r["hotel_id"]):r for r in accepted["rows"] if r["state"]=="ready_read_only" and r["db_writes"]==0}
+          assert {k:[v["checkpoint_sha256"],v["target_url"],v["source_url"]] for k,v in known.items()}=={"245":["baa748c239fb82cd99bc9dd5da9ee3d3d697ba0e1703af39c0cf67848967a84a","https://max.ru/anytour/AaHfQLWpCPY","https://max.ru/channel_anytour/AaGgXAZ5Tak"],"415":["3faca7cda984d281482630d149f0152cee534fddf45f1b605e77a9a1166020b6","https://max.ru/anytour/AaFUVxlGPTg","https://max.ru/channel_anytour/AaG3sp-8SoU"],"1042":["63e79817c957e21e4a8751a86c00f86350a1a7104a281725a1ed7b2930ae6d5f","https://max.ru/anytour/AaHp74zdRZY","https://max.ru/channel_anytour/AaG3gav_G40"],"50869":["b4e40111be7901b6e3180b7f1dc8758eef56941a5746ce93fb391c18915e0add","https://max.ru/anytour/AaHFkRcuLHM","https://max.ru/channel_anytour/AaG3_az3K-k"],"67910":["07666686389b2979a6b4707c362ae2f6e474eb1bc109853f7ad2d264e7646a4c","https://max.ru/anytour/AaG7dXpgV8Q","https://max.ru/channel_anytour/AaF5iOyMXHU"],"90236":["1d8e08d540bb18b1a9d0ae9f194a0255b554a1f67aea26ef0f6039e3bd7b3952","https://max.ru/anytour/AaGL2WYPAfo","https://max.ru/channel_anytour/AaG2kb5GDi8"]}
+          route_by_hotel={str(r["hotel_id"]):r for r in route["rows"]}
+          assert len(route["rows"])==len(route_by_hotel)
+          permits={}
+          assert 0<len(envelope["rows"])<=len(known)
+          for hotel,checkpoint in envelope["rows"].items():
+              row=known[hotel]
+              item=plan_by_hotel[hotel]
+              read=route_by_hotel[hotel]
+              assert checkpoint==row["checkpoint_sha256"] and read["blockers"]==[]
+              assert read["target_mid"]==row["target_mid"] and read["target_url"]==row["target_url"]
+              assert read["regions"]=={"1":item["current_route"],"213":item["current_route"]}
+              permits[hotel]={"checkpoint_sha256":checkpoint,"target_url":row["target_url"],"source_url":row["source_url"],
+                  "regions":read["regions"],"public_feeds_verified":True,"observed_at":route["observed_at"],
+                  "route_writes":0,"post_writes":0,"ad_clicks":0}
+          (packet/"admission.json").write_text(json.dumps({"state":envelope["state"],"application_sha":accepted["application_sha"],
+              "plan_sha256":plan_sha,"rows":permits}))
+          PY
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35); found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'): continue
+              try: fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception: continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Bind the admitted existing hotel contexts through the shared editor
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          tar -C pub/packet -cf - editor.php bind_existing_context_batch.php existing_context_batch_20261206.json admission.json |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-write-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/bind_existing_context_batch.php\" \"$d/existing_context_batch_20261206.json\" \"$d/admission.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/bind_existing_context_batch.php" --apply abf9f4ad6f920a49e6b10d150f898b2166cce1ac "$d/existing_context_batch_20261206.json" "$d/admission.json"; php "$d/bind_existing_context_batch.php" --check abf9f4ad6f920a49e6b10d150f898b2166cce1ac "$d/existing_context_batch_20261206.json"' > pub/batch-read.ndjson
+          sed -n '1p' pub/batch-read.ndjson > pub/registry.json
+          sed -n '2p' pub/batch-read.ndjson > pub/readback.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('pub/registry.json'))
+          print("MAX_EXISTING_CONTEXT_BATCH_WRITE "+json.dumps(r,ensure_ascii=False))
+          assert r['state']=='batch_complete' and r['phase']=='apply'
+          assert r['provider_writes']==r['new_posts']==0 and len(r['rows'])>0
+          assert all(row['state'] in ('bound','already_bound','held') for row in r['rows'])
+          PY
+          python3 - <<'PY'
+          import json
+          receipts=json.load(open('pub/registry.json'))
+          report=json.load(open('pub/readback.json'))
+          assert report['provider_writes']==report['new_posts']==0 and report['phase']=='check'
+          print("MAX_EXISTING_CONTEXT_BATCH_READBACK "+json.dumps(report,ensure_ascii=False))
+          current={r['hotel_id']:r for r in report['rows']}
+          for row in receipts['rows']:
+              if row['state'] in ('bound','already_bound'):
+                  assert current[row['hotel_id']]['state']=='already_bound'
+                  assert current[row['hotel_id']]['version_id']==row['version_id'] and current[row['hotel_id']]['db_writes']==0
+          PY
+      - name: Save the exact read-only checkpoint
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-existing-max-context-batch-result
+          path: |
+            pub/registry.json
+            pub/readback.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove temporary connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
