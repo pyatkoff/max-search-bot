@@ -1,0 +1,58 @@
+name: "#1566 Confirm hotel IDs returned by the four original MAX tour forms"
+on:
+  push:
+    branches: ['audit/1566-four-max-original-price-forms-20261207']
+    paths: ['.github/workflows/1566-confirm-four-original-max-form-ids.yml']
+permissions:
+  contents: read
+jobs:
+  public-form-read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '4a37f437dd9c83fc32eded3892e978f4a9e50e80' && github.event.created == false && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read four HTTPS tour form documents without running scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,concurrent.futures,hashlib,html,re,urllib.request,urllib.parse
+          legacy='anytour'+'.online'
+          rows=json.loads("[[1111,\"Club Marco Polo\",\"https://OLD_ANYTOUR_HOST/poisk-turov-tg/0ms35n7v2k/\"],[135442,\"SO/ Ras Al Khaimah\",\"https://OLD_ANYTOUR_HOST/poisk-turov-tg/r02jq53ut8/\"],[1428,\"Swandor\",\"https://OLD_ANYTOUR_HOST/poisk-turov-tg/1ei3u6h4k3/\"],[496,\"Sunrise Remal Resort\",\"https://OLD_ANYTOUR_HOST/poisk-turov-tg/c08jy8t9n7/\"]]").copy()
+          hosts={legacy,'anytoour.ru','www.anytoour.ru','app.anytoour.ru'}
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  url=urllib.parse.urlsplit(newurl)
+                  if url.scheme!='https' or url.hostname not in hosts or url.username or url.password:
+                      raise ValueError('unexpected_redirect')
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          def fetch(row):
+              expected,name,template=row
+              url=template.replace('OLD_ANYTOUR_HOST',legacy)
+              opener=urllib.request.build_opener(Redirect())
+              try:
+                  request=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Accept':'text/html'})
+                  with opener.open(request,timeout=22) as response:
+                      data=response.read(5_000_001)
+                      if len(data)>5_000_000: raise ValueError('page_too_large')
+                      body=html.unescape(data.decode('utf-8','replace'))
+                      pattern=r'(?<![0-9])'+str(expected)+r'(?![0-9])'
+                      hits=[]
+                      for match in re.finditer(pattern,body):
+                          start=max(0,match.start()-95); end=min(len(body),match.end()+95)
+                          sample=' '.join(body[start:end].split())
+                          if re.search(r'hotel|отел|select|resort|swandor|marco polo',sample,re.I):
+                              hits.append(sample)
+                      hotel_controls=[]
+                      for match in re.finditer(r'<(?:input|select|option)\b[^<]{0,300}>',body,re.I):
+                          if re.search(r'hotel|отел',match.group(),re.I):
+                              hotel_controls.append(' '.join(match.group().split()))
+                      return {'hotel_id':expected,'status':response.status,'final_host':urllib.parse.urlsplit(response.url).hostname,
+                          'dig':hashlib.sha256(data).hexdigest(),'expected_mentions':len(hits),'evidence':hits[:5],
+                          'hotel_controls':hotel_controls[:5]}
+              except Exception as error:
+                  return {'hotel_id':expected,'state':'document_not_confirmed','reason':type(error).__name__}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              result=list(pool.map(fetch,rows))
+          print('MAX_PUBLIC_FORM_PREFILL_EVIDENCE '+json.dumps({'rows':result,'new_posts':0,'registry_writes':0},ensure_ascii=False))
+          assert len(result)==4
+          PY
