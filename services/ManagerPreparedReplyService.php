@@ -156,7 +156,6 @@ final class ManagerPreparedReplyService
                 if (!self::matches($snapshot, $revision, $latest) || self::projectFor($pdo, $cid, $actor) !== $project) {
                     ++$out['skipped']; continue;
                 }
-                if(ManagerAiDraftFeedbackService::currentManual($cid,$actor,$snapshot,self::TTL_SECONDS)!==null){++$out['skipped'];continue;}
                 $instruction = self::instructionRevision();
                 $id = hash('sha256', json_encode(['manager_prepared_reply_v1',$cid,$actor,$project,$revision,$instruction], JSON_THROW_ON_ERROR));
                 if($policy['binding']!==null)$id=hash('sha256',json_encode(['manager_prepared_policy_v1',$id,$policy['binding']],JSON_THROW_ON_ERROR));
@@ -168,6 +167,9 @@ final class ManagerPreparedReplyService
                     if (!$renewExpired || (self::timestamp($previous['expires_at']) ?? PHP_INT_MAX) > time()
                         || $previous['status']==='ready') {
                         ++$out['existing']; $out['job_ids'][] = $previous['job_id']; continue;
+                    }
+                    if(ManagerAiDraftFeedbackService::currentManual($cid,$actor,$snapshot,self::TTL_SECONDS)!==null){
+                        ++$out['existing'];$out['job_ids'][]=$previous['job_id'];continue;
                     }
                     $id = hash('sha256', json_encode(['manager_prepared_renewal_v1',$id,$previous['job_id']], JSON_THROW_ON_ERROR));
                 }
