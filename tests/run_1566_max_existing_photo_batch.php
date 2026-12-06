@@ -433,4 +433,13 @@ check(refuses(fn()=>maxEditVerifyHeldPhotoReceipt($extendedReceipt,hash('sha256'
     $turuncApproval['sha256'],$turuncPlan),'reviewed_photo_hold_has_unverified_steps'),
     'a later write stage prevents recovery');
 
+$royalAtlantisReview = [
+    'kind'=>'same_hotel_media_button', 'hotel'=>121821,
+    'target_mid'=>'mid.ffffc1752b045fed019fe69b01e37904', 'target_media'=>['video'],
+    'target_fingerprint'=>'253739a082ecea76abe680f147128758ef3725014763b24092e092148cdb2962',
+];
+check(maxEditPreservesApprovedReview($royalAtlantisReview), 'The exact Royal Atlantis Icon video review keeps its original body');
+check(!maxEditPreservesApprovedReview(array_replace($royalAtlantisReview, ['target_fingerprint'=>str_repeat('f',64)])),
+    'A changed Royal Atlantis Icon review must be reviewed again');
+
 echo "MAX seven input, publisher lease and no-replay source regression passed\n";

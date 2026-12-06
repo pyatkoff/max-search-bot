@@ -235,6 +235,12 @@ function maxEditPreservesApprovedReview(array $plan): bool
             'target_media'=>['video'],
             'target_fingerprint'=>'8eb2daf3c8ed585da16bca579b1096ff54f861142c1541a1c2ddbe32595fca5c',
         ],
+        [
+            'hotel'=>121821,
+            'target_mid'=>'mid.ffffc1752b045fed019fe69b01e37904',
+            'target_media'=>['video'],
+            'target_fingerprint'=>'253739a082ecea76abe680f147128758ef3725014763b24092e092148cdb2962',
+        ],
     ];
     $hotel = $plan['hotel'] ?? $plan['hotel_id'] ?? null;
     foreach ($approved as $row) {
