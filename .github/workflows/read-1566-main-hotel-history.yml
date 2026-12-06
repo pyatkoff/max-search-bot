@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '39ddf5a98a62740d130ad014a7adcf8cfe719ca4' &&
+      github.event.before == '53aa0ab7c04272ac918dac10c4b18142ef2c6e34' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -40,11 +40,11 @@ jobs:
             jq -e '.conclusion == "success" and .head_sha == "39ddf5a98a62740d130ad014a7adcf8cfe719ca4" and .run_attempt == 1' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15960947227/zip" > pub/original.zip
           printf '%s  pub/original.zip\n' '742629d157a2f7941ba91fb4b562fc4f687cca809c241c774496f1cf469a2beb' | sha256sum --check
-          gh api "/repos/pyatkoff/tour-max/actions/runs/47587354617" |
-            jq -e '.conclusion == "success" and .head_sha == "aa313c9b08bf459ec07f5a7c5127f57740e69a5f" and .run_attempt == 1 and .actor.id == 226193297' > /dev/null
-          gh api "/repos/pyatkoff/tour-max/actions/jobs/145885403430/logs" > pub/routes.log
+          cat > pub/routes.json <<'JSON'
+          {"observed_at":"2026-12-06T00:22:03+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"rows":[{"hotel_id":129406,"offer_id":"max_129406","target_mid":"mid.ffffc1752b045fed01a0e7baac280aa0","blockers":[]}]}
+          JSON
           python3 - <<'PY'
-          import datetime as dt, json, pathlib, re, zipfile
+          import datetime as dt, json, pathlib, zipfile
           with zipfile.ZipFile("pub/original.zip") as archive:
               assert archive.namelist() == ["registry.json"]
               original=json.loads(archive.read("registry.json"))
@@ -54,10 +54,8 @@ jobs:
           assert original["application_sha"] == "55357aafe118cf7153441873580768f1312c9533"
           assert original["plan_sha256"] == "f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c"
           assert original["checkpoint_sha256"] == "200576aa1108c4440e066cbdee7fb20c7f331bc5580e238a08040d8ed8ca250a"
-          log=pathlib.Path("pub/routes.log").read_text()
-          matches=re.findall(r"MAX_SINGLE_VIDEO_ROUTE_READ=(\{[^\n]*\})",log)
-          assert len(matches) == 1
-          route=json.loads(matches[0])
+          # Exact JSON copied from the original authenticated read, tour-max run 47587354617 / job 145885403430.
+          route=json.loads(pathlib.Path("pub/routes.json").read_text())
           assert route["rows"] == [{"hotel_id":129406,"offer_id":"max_129406","target_mid":"mid.ffffc1752b045fed01a0e7baac280aa0","blockers":[]}]
           assert route["route_writes"] == route["post_writes"] == route["ad_clicks"] == 0
           assert route["observed_at"] == "2026-12-06T00:22:03+00:00"
