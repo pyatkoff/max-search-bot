@@ -1,4 +1,4 @@
-name: "#1566 Describe the two held MAX registry and live post differences"
+name: "#1566 Check exact old MAX binding evidence after 304 accepted"
 on:
   push:
     branches: [audit/1566-two-max-native-deltas-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '6780e53b86e14b44f903c6d5b285144c06f062d5' &&
+      github.event.before == '1b3e86be063f1f0821f49e03a42959eee40b15bc' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -23,8 +23,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pub/packet
-          cp tools/direct_demand/operations/max-existing-photo/{editor.php,inspect_existing_context_drift.php} pub/packet/
-          php -l pub/packet/inspect_existing_context_drift.php
+          cp tools/direct_demand/operations/max-existing-photo/{editor.php,inspect_existing_context_remaining.php} pub/packet/
+          php -l pub/packet/inspect_existing_context_remaining.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -57,7 +57,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Compare the two held live posts with their exact registry versions
+      - name: Compare six addresses and verify missing TVID fields in the saved inventory
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -68,13 +68,13 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php inspect_existing_context_drift.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-delta-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/inspect_existing_context_drift.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/inspect_existing_context_drift.php"' > pub/registry.json || test -s pub/registry.json
+          tar -C pub/packet -cf - editor.php inspect_existing_context_remaining.php |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-delta-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/inspect_existing_context_remaining.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/inspect_existing_context_remaining.php"' > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
           import json
           r=json.load(open('pub/registry.json'))
-          print("MAX_EXISTING_CONTEXT_TWO_DELTAS "+json.dumps(r,ensure_ascii=False))
-          assert r['state']=='diagnosed' and len(r['rows'])==2
+          print("MAX_EXISTING_CONTEXT_REMAINING_PROOF "+json.dumps(r,ensure_ascii=False))
+          assert r['state']=='diagnosed' and len(r['rows'])==6 and r['prior_inventory_mids']==54
           assert r['provider_writes']==r['db_writes']==r['new_posts']==0
           PY
       - name: Save the exact read-only checkpoint
