@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '53aa0ab7c04272ac918dac10c4b18142ef2c6e34' &&
+      github.event.before == '977f1a676c93930f3e405559c1e1abe708e12260' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -87,13 +87,24 @@ jobs:
           $out = ['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app];
           $stage = 'installed_app';
           $db = null;
-          if (($argv[1] ?? '') === '--activate') {
+          if (in_array($argv[1] ?? '', ['--prepare','--activate'], true)) {
               $data = file_get_contents(__DIR__ . '/approval.json');
               $approval = json_decode($data, true, 16, JSON_THROW_ON_ERROR);
               maxEditNeed(is_array($approval) && ($approval['sha256'] ?? '') === 'f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c'
                   && ($approval['route_observed_utc'] ?? '') === '2026-12-06T00:22:03+00:00', 'review_approval_not_exact');
-              exit(maxEditRun(['review-129406','--apply',__DIR__ . '/plan.json','f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c',
-                  $app,'200576aa1108c4440e066cbdee7fb20c7f331bc5580e238a08040d8ed8ca250a'],$approval));
+              $args = ['review-129406','--prepare-check',__DIR__ . '/plan.json','f43fbbb7b0769bbfe5821537cd30be5dcae2a02d6fb2f94a4d40b2811b60a77c',$app];
+              if ($argv[1] === '--prepare') exit(maxEditRun($args, $approval));
+              $evidence = json_decode(file_get_contents(__DIR__ . '/canonical-prep.json'),true,16,JSON_THROW_ON_ERROR);
+              maxEditNeed(($evidence['state'] ?? '') === 'ready_read_only' && ($evidence['provider_writes'] ?? null) === 0
+                  && ($evidence['new_posts'] ?? null) === 0 && ($evidence['ad_writes'] ?? null) === 0
+                  && ($evidence['installed_sha'] ?? null) === $app
+                  && ($evidence['target_mid'] ?? null) === 'mid.ffffc1752b045fed01a0e7baac280aa0'
+                  && ($evidence['scoped_cta'] ?? null) === true
+                  && preg_match('/\A[a-f0-9]{64}\z/D', $evidence['checkpoint_sha256'] ?? '') === 1,
+                  'original_canonical_preparation_unavailable');
+              $args[1] = '--apply';
+              $args[] = $evidence['checkpoint_sha256'];
+              exit(maxEditRun($args, $approval));
           }
           try {
               maxEditInstalled($app);
@@ -234,7 +245,7 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - apply.php editor.php batch_input.php observe_pair.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-srnty-XXXXXXXX); trap "rm -f -- \"$d/apply.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\"; rm -f -- \"$d/plan.json\" \"$d/approval.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/apply.php" --seal; php "$d/apply.php" --activate' > pub/registry.json || test -s pub/registry.json
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-srnty-XXXXXXXX); trap "rm -f -- \"$d/apply.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\"; rm -f -- \"$d/plan.json\" \"$d/approval.json\" \"$d/canonical-prep.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/apply.php" --seal; php "$d/apply.php" --prepare > "$d/canonical-prep.json"; php "$d/apply.php" --activate' > pub/registry.json || test -s pub/registry.json
           python3 -c 'import json; d=json.loads(open("pub/registry.json").read().splitlines()[-1]); print("SRNTY_EXISTING_EDIT " + json.dumps(d,ensure_ascii=False)); assert d["state"] == "existing_max_message_updated_and_verified" and d.get("new_posts") == d.get("ad_writes") == 0'
       - name: Independently reread the same public SRNTY URL
         continue-on-error: true
