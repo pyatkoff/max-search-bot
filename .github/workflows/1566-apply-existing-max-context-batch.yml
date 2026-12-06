@@ -48,10 +48,10 @@ jobs:
           for record in 7320449705 7459838485 6975336312 7336465222; do
             gh api "/repos/$GITHUB_REPOSITORY/issues/comments/$record" > "pub/record-$record.json"
           done
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47711883809" |
-            jq -e '.conclusion=="success" and .head_sha=="f8b5a3aa6511db34f2a9fb402d566be7b3f11e1b" and .run_attempt==1' > /dev/null
-          gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/actions/runs/47711883809/jobs?per_page=100" |
-            jq -e '[.[].jobs[] | select((.name=="regression" or .name=="guard") and .conclusion=="success")] | length==2' > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47712149306" |
+            jq -e '.conclusion=="success" and .head_sha=="a8ed215b474e26c62db81c8d64655a58b7d9deea" and .run_attempt==1' > /dev/null
+          gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/actions/runs/47712149306/jobs?per_page=100" |
+            jq -e '[.[].jobs[] | select((.name=="regression" or .name=="guard" or .name=="max-editor-regression") and .conclusion=="success")] | length==3' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47710107180" |
             jq -e '.conclusion=="success" and .head_sha=="f80b8d0d48697eeebb8fed9afae012c8db0f00b4" and .run_attempt==1' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16012818618/zip" > pub/accepted.zip
