@@ -208,11 +208,39 @@ function maxEditMediaMarkupMatches(array $markup, string $expected): bool
  */
 function maxEditPreservesApprovedReview(array $plan): bool
 {
-    return ($plan['kind'] ?? $plan['mode'] ?? '') === 'same_hotel_media_button'
-        && ($plan['hotel'] ?? $plan['hotel_id'] ?? null) === 129406
-        && ($plan['target_mid'] ?? '') === 'mid.ffffc1752b045fed01a0e7baac280aa0'
-        && ($plan['target_media'] ?? null) === ['video']
-        && ($plan['target_fingerprint'] ?? '') === '4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a';
+    if (($plan['kind'] ?? $plan['mode'] ?? '') !== 'same_hotel_media_button') {
+        return false;
+    }
+    $approved = [
+        [
+            'hotel'=>129406,
+            'target_mid'=>'mid.ffffc1752b045fed01a0e7baac280aa0',
+            'target_media'=>['video'],
+            'target_fingerprint'=>'4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a',
+        ],
+        [
+            'hotel'=>1712,
+            'target_mid'=>'mid.ffffc1752b045fed019fa7b14aea5ee5',
+            'target_media'=>['image'],
+            'target_fingerprint'=>'bf2c5db1520ff37300099576ee9882f21a9685194e1c7b308cbdad3a5843d3d2',
+        ],
+        [
+            'hotel'=>1154,
+            'target_mid'=>'mid.ffffc1752b045fed019cbd888a39056f',
+            'target_media'=>['video'],
+            'target_fingerprint'=>'8eb2daf3c8ed585da16bca579b1096ff54f861142c1541a1c2ddbe32595fca5c',
+        ],
+    ];
+    $hotel = $plan['hotel'] ?? $plan['hotel_id'] ?? null;
+    foreach ($approved as $row) {
+        if ($hotel === $row['hotel']
+            && ($plan['target_mid'] ?? '') === $row['target_mid']
+            && ($plan['target_media'] ?? null) === $row['target_media']
+            && ($plan['target_fingerprint'] ?? '') === $row['target_fingerprint']) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function maxEditRequireMediaPreimage(array $read, array $plan): array
