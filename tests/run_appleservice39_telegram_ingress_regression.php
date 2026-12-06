@@ -256,6 +256,62 @@ $pdo->prepare("UPDATE conversations SET status='manager',manager_id=55 WHERE id=
 appleTgCheck('a manager reply keeps subsequent starts quiet',
     ConversationRecorder::outboundForConversation((int)$answered['id'],'telegram','Уже ответили','manager',55,[],'99881')
     &&$run($update(915,3,'/start as39_device-ipad'))===200&&count($sent)===$before);
+$history=$count('SELECT COUNT(*) FROM messages');$push=count($alerts);
+appleTgCheck('the original pending webhook stays quiet after the manager reply',
+    $run($initial)===200&&$run($initial)===200
+    &&ManagerConversationService::repairEntryContext($one(915))['reply']['state']==='pending'
+    &&count($sent)===$before&&count($alerts)===$push&&$count('SELECT COUNT(*) FROM messages')===$history);
+appleTgCheck('a new valid service after a manager reply updates context but does not interrupt the manager',
+    $run($update(915,4,'/start as39_'.$catalogueKey))===200
+    &&ManagerConversationService::repairEntryContext($one(915))['service']==='Замена аккумулятора'
+    &&$run($update(915,4,'/start as39_'.$catalogueKey))===200&&$run($initial)===200
+    &&count($sent)===$before&&count($alerts)===$push);
+
+$initial=$update(917,1,'/start as39_device-ipad');
+$before=count($sent);
+appleTgCheck('the original pending webhook still recovers exactly once before a manager reply',
+    AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503
+    &&$run($initial)===200&&$run($initial)===200
+    &&ManagerConversationService::repairEntryContext($one(917))['reply']['state']==='delivered'
+    &&count($sent)===$before+1);
+
+$initial=$update(918,1,'/start as39_device-ipad');
+$before=count($sent);
+appleTgCheck('capture a pending original service before a service switch',
+    AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503);
+$oldEvent=ManagerConversationService::repairEntryContext($one(918))['event_id'];
+$changed=$update(918,2,'/start as39_'.$catalogueKey);
+appleTgCheck('a new valid service becomes current and sends its own reply once',
+    $run($changed)===200&&$run($changed)===200
+    &&ManagerConversationService::repairEntryContext($one(918))['event_id']!==$oldEvent
+    &&ManagerConversationService::repairEntryContext($one(918))['service']==='Замена аккумулятора'
+    &&count($sent)===$before+1);
+$currentEvent=ManagerConversationService::repairEntryContext($one(918))['event_id'];
+$history=$count('SELECT COUNT(*) FROM messages');$push=count($alerts);
+appleTgCheck('original webhook cannot send a superseded pending service reply',
+    $run($initial)===200&&$run($initial)===200
+    &&ManagerConversationService::repairEntryContext($one(918))['event_id']===$currentEvent
+    &&count($sent)===$before+1&&count($alerts)===$push&&$count('SELECT COUNT(*) FROM messages')===$history);
+$back=$update(918,3,'/start as39_device-ipad');
+appleTgCheck('returning to the original code cannot revive its older pending event',
+    AppleService39TelegramIngress::handle($binding,$back,$noConnection,$notify)===503
+    &&ManagerConversationService::repairEntryContext($one(918))['event_id']!==$oldEvent
+    &&$run($initial)===200&&count($sent)===$before+1
+    &&$run($back)===200&&$run($back)===200&&count($sent)===$before+2);
+
+$initial=$update(919,1,'/start as39_device-ipad');
+$before=count($sent);
+appleTgCheck('capture a pending reply before testing the atomic claim',
+    AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503);
+$managerBeforeClaim=static function(array $owner,string $sender)use($pdo,$factory):TelegramMessengerAdapter{
+    $pdo->prepare("UPDATE conversations SET status='manager',manager_id=55 WHERE id=?")->execute([$owner['id']]);
+    if(!ConversationRecorder::outboundForConversation((int)$owner['id'],'telegram','Уже ответили','manager',55,[],'99882'))throw new RuntimeException('fixture_manager_reply');
+    return $factory($owner,$sender);
+};
+appleTgCheck('atomic original claim rechecks a manager reply recorded after lookup',
+    AppleService39TelegramIngress::handle($binding,$initial,$managerBeforeClaim,$notify)===200
+    &&$run($initial)===200&&count($sent)===$before
+    &&ManagerConversationService::repairEntryContext($one(919))['reply']['state']==='pending');
 
 $rejectedSends=0;
 $rejectedFactory=static function()use(&$rejectedSends):TelegramMessengerAdapter{

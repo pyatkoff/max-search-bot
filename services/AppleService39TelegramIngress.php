@@ -138,8 +138,17 @@ final class AppleService39TelegramIngress
         $stateExpr=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.state'))":"json_extract(payload_json,'$.state')";
         $resume=$pendingEntryId>0&&$pendingEntryCode!=='';
         $noManagerReply="NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=conversation_events.conversation_id AND m.direction='outbound' AND m.sender_type='manager')";
-        $lookup=$resume?"id=? AND $stateExpr='pending' AND $noManagerReply":"$keyExpr=?";
-        $q=$pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type=? AND $lookup ORDER BY id DESC LIMIT 2");
+        $entryExpr=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(conversation_events.payload_json,'$.entry_code'))":"json_extract(conversation_events.payload_json,'$.entry_code')";
+        $currentId=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(c.metadata_json,'$.repair_telegram_entry_id'))":"json_extract(c.metadata_json,'$.repair_telegram_entry_id')";
+        $currentCode=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(c.metadata_json,'$.repair_context.entry_code'))":"json_extract(c.metadata_json,'$.repair_context.entry_code')";
+        // Both an original webhook replay and a fresh start must still own the current reply.
+        // Match the event ID as well as the code: a customer may switch A -> B -> A.
+        $currentReply="EXISTS(SELECT 1 FROM conversations c WHERE c.id=conversation_events.conversation_id AND
+            (($entryExpr='' AND COALESCE($currentId,0)=0)
+             OR ($entryExpr<>'' AND $currentId=conversation_events.id AND $currentCode=$entryExpr)))";
+        $safeReply="$noManagerReply AND $currentReply";
+        $lookup=$resume?"id=? AND $stateExpr='pending'":"$keyExpr=?";
+        $q=$pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type=? AND $lookup AND $safeReply ORDER BY id DESC LIMIT 2");
         $q->execute([$id,self::EVENT,$resume?$pendingEntryId:$key]);$matches=$q->fetchAll(PDO::FETCH_ASSOC);
         if(!$matches)return;
         if(count($matches)!==1)throw new RuntimeException('reply_ambiguous');
@@ -159,7 +168,7 @@ final class AppleService39TelegramIngress
         $change="UPDATE conversation_events SET payload_json=? WHERE id=? AND conversation_id=? AND event_type=? AND $keyExpr=? AND $stateExpr=?";
         $eligible=$data['entry_code']!==''?"c.status IN ('waiting_manager','manager')":"c.status='waiting_manager' AND c.manager_id IS NULL";
         $claim=$pdo->prepare($change.($active?" AND EXISTS(SELECT 1 FROM conversations c WHERE c.id=conversation_events.conversation_id AND $eligible)":'')
-            .($resume?" AND $noManagerReply":''));
+            ." AND $safeReply");
         $data['state']=$active?'attempted':'suppressed';
         $claim->execute([json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$row['id'],$id,self::EVENT,$key,'pending']);
         if($claim->rowCount()!==1||!$active)return;
