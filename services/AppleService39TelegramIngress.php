@@ -7,6 +7,7 @@ require_once __DIR__.'/AppleService39PilotCatalog.php';
 require_once __DIR__.'/ConversationRecorder.php';
 require_once __DIR__.'/ConversationControlService.php';
 require_once __DIR__.'/AppleService39ReplyFence.php';
+require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/../integrations/TelegramIncomingAdapter.php';
 require_once __DIR__.'/AppleService39TelegramDevicePublisher.php';
 require_once __DIR__.'/AppleService39TelegramFunnel.php';
@@ -16,6 +17,18 @@ final class AppleService39TelegramIngress
     private const PROJECT='appleservice39';
     private const SOURCE='telegram:appleservice39-main';
     private const EVENT='repair_telegram_reply';
+    private const RECOVERY_LIMIT=5;
+    private const RECOVERY_MIN_AGE=30;
+    private const RECOVERY_MAX_AGE=600;
+
+    /** Explicit forward-only activation; absence or invalid value disables recovery. */
+    public static function recoveryEpoch(): ?int
+    {
+        $raw=getenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX');
+        if(!is_string($raw)||!preg_match('/\A[0-9]{10}\z/D',$raw))return null;
+        $epoch=(int)$raw;
+        return $epoch>=946684800&&$epoch<=4102444800?$epoch:null;
+    }
 
     public static function authenticated(?array $binding,string $secret):bool
     {
@@ -95,7 +108,8 @@ final class AppleService39TelegramIngress
                     $reply=$entry?AppleService39PilotCatalog::responseText($entry,'AppleService39'):'Здравствуйте! Ваше обращение в AppleService39 передано менеджеру. Можете написать, какая у вас модель и что произошло.';
                     ConversationControlService::event($id,self::EVENT,'system',null,['delivery_key'=>$key,'bot_id'=>$binding['bot_id'],'source_key'=>self::SOURCE,
                         'entry_code'=>$entry['start_payload']??'','post_id'=>$entry['post_id']??'','model'=>$entry['model']??'','service'=>$entry['service']??'',
-                        'text'=>$reply,'state'=>'pending']);
+                        'text'=>$reply,'state'=>'pending']
+                        +($entry!==null&&($epoch=self::recoveryEpoch())!==null&&time()>=$epoch?['recovery_epoch'=>$epoch]:[]));
                     if($entry)$meta['repair_telegram_entry_id']=(int)$pdo->lastInsertId();
                 }elseif($start&&($entry!==null||$code==='')){
                     // A fresh start may resume the current contextual reply before its first send.
@@ -120,6 +134,87 @@ final class AppleService39TelegramIngress
         }finally{
             if($locked){try{$q=$pdo->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lock]);}catch(Throwable $ignored){}}
         }
+    }
+
+    /** Bounded retry of only new, explicitly enrolled contextual replies.
+     *  Never replays an inbound webhook, creates a lead or re-renders saved text.
+     *  No recovery for historical, neutral, attempted, unknown or rejected intents.
+     */
+    public static function recoverCurrent(array $binding,?callable $factory=null,?int $now=null): array
+    {
+        $now??=time();$epoch=self::recoveryEpoch();
+        $report=['enabled'=>false,'selected'=>0,'delivered'=>0,'held'=>0,'failed'=>0];
+        if($epoch===null||$now<$epoch)return $report;
+        $report['enabled']=true;
+        if(($binding['project_key']??null)!==self::PROJECT||($binding['source_key']??null)!==self::SOURCE
+            ||!is_int($binding['source_id']??null)||$binding['source_id']<=0
+            ||!is_string($binding['bot_id']??null)||!preg_match('/\A[1-9][0-9]{0,15}\z/D',$binding['bot_id'])){
+            $report['failed']=1;return $report;
+        }
+        $pdo=ConversationDb::connection();
+        if($pdo->inTransaction()){$report['failed']=1;return $report;}
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $json=static function(string $column,string $field)use($mysql):string{
+            $safe="CASE WHEN JSON_VALID($column) THEN $column ELSE '{}' END";
+            return $mysql?"JSON_UNQUOTE(JSON_EXTRACT($safe,'$.$field'))":"json_extract($safe,'$.$field')";
+        };
+        $state=$json('e.payload_json','state');$enrolled=$json('e.payload_json','recovery_epoch');
+        $bot=$json('e.payload_json','bot_id');$source=$json('e.payload_json','source_key');
+        $code=$json('e.payload_json','entry_code');$current=$json('c.metadata_json','repair_telegram_entry_id');
+        $currentCode=$json('c.metadata_json','repair_context.entry_code');$ownerBot=$json('c.metadata_json','telegram_bot_id');
+        $clock=ConversationRecordClock::sql('payload_json',$mysql);
+        $where="c.project_key=? AND c.channel='telegram' AND c.source_id=? AND p.is_active=1
+            AND s.source_key=? AND s.channel=c.channel AND s.is_active=1 AND s.handling_mode='manager'
+            AND c.status IN ('waiting_manager','manager') AND e.event_type=? AND $state='pending'
+            AND $enrolled=? AND $bot=? AND $ownerBot=$bot AND $source=s.source_key
+            AND $current=e.id AND $code<>'' AND $currentCode=$code AND $clock BETWEEN ? AND ?
+            AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.direction='outbound' AND m.sender_type='manager')
+            AND NOT EXISTS(SELECT 1 FROM conversation_events d WHERE d.conversation_id=c.id AND d.event_type='repair_manager_send_started')";
+        $sql="SELECT e.id AS event_id,e.payload_json,c.id AS conversation_id,c.external_chat_id
+            FROM conversation_events e JOIN conversations c ON c.id=e.conversation_id
+            JOIN projects p ON p.project_key=c.project_key JOIN conversation_sources s ON s.id=c.source_id AND s.project_id=p.id
+            WHERE $where";
+        // Numeric binding explicitly, including SQLite JSON integer comparisons.
+        $args=[self::PROJECT,$binding['source_id'],self::SOURCE,self::EVENT,$epoch,$binding['bot_id'],
+            max($epoch,$now-self::RECOVERY_MAX_AGE),$now-self::RECOVERY_MIN_AGE];
+        $read=static function(string $query,array $params)use($pdo):array{
+            $q=$pdo->prepare($query);
+            foreach($params as $i=>$arg)$q->bindValue($i+1,$arg,is_int($arg)?PDO::PARAM_INT:PDO::PARAM_STR);
+            $q->execute();return $q->fetchAll(PDO::FETCH_ASSOC);
+        };
+        $rows=$read($sql.' ORDER BY e.id ASC LIMIT '.self::RECOVERY_LIMIT,$args);
+        $report['selected']=count($rows);
+        foreach($rows as $row){
+            $id=(int)$row['conversation_id'];$event=(int)$row['event_id'];$user=(string)$row['external_chat_id'];
+            if(!preg_match('/\A[1-9][0-9]{0,15}\z/D',$user)){$report['held']++;continue;}
+            // The very same per-user lock as handle(), then the same conversation send fence.
+            $lock='repair-tg:'.substr(hash('sha256',self::PROJECT."\0".$user),0,48);$locked=false;
+            try{
+                if($mysql){
+                    $q=$pdo->prepare('SELECT GET_LOCK(?,0)');$q->execute([$lock]);$locked=(string)$q->fetchColumn()==='1';
+                    if(!$locked){$report['held']++;continue;}
+                }
+                $fresh=$read($sql.' AND e.id=? AND c.id=? AND c.external_chat_id=?',array_merge($args,[$event,$id,$user]));
+                if(count($fresh)!==1){$report['held']++;continue;}
+                $data=json_decode($fresh[0]['payload_json'],true);
+                $recorded=ConversationRecordClock::read($fresh[0]['payload_json']);
+                $key=$data['delivery_key']??null;$entry=$data['entry_code']??null;
+                if(($data['recovery_epoch']??null)!==$epoch||$recorded===null||$recorded<max($epoch,$now-self::RECOVERY_MAX_AGE)
+                    ||$recorded>$now-self::RECOVERY_MIN_AGE||!is_string($key)||!preg_match('/\A[a-f0-9]{64}\z/D',$key)
+                    ||!is_string($entry)||$entry===''){$report['held']++;continue;}
+                self::deliver($pdo,$id,$binding['bot_id'],$key,$factory,$event,$entry);
+                $q=$pdo->prepare('SELECT payload_json FROM conversation_events WHERE id=? AND conversation_id=? AND event_type=?');
+                $q->execute([$event,$id,self::EVENT]);$after=json_decode((string)$q->fetchColumn(),true);
+                if(($after['state']??null)==='delivered')$report['delivered']++;
+                else $report['held']++;
+            }catch(Throwable $e){
+                if($pdo->inTransaction())$pdo->rollBack();
+                $report['failed']++;
+            }finally{
+                if($locked){try{$q=$pdo->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lock]);}catch(Throwable $ignored){}}
+            }
+        }
+        return $report;
     }
 
     private static function owner(PDO $pdo,int $id):?array

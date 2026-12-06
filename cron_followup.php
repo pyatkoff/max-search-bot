@@ -32,6 +32,19 @@ try {
     require_once(__DIR__ . '/services/LeadTaskReminderService.php');
 
     $now = time();
+    // Existing scheduler, no second queue or webhook replay. Recovery is off by default.
+    try {
+        require_once __DIR__.'/services/AppleService39TelegramIngress.php';
+        $epoch=AppleService39TelegramIngress::recoveryEpoch();
+        if($epoch!==null&&$now>=$epoch){
+            $repairBinding=AppleService39TelegramConnection::forecastBinding(ConversationDb::connection());
+            $recovery=$repairBinding===null?['enabled'=>true,'error'=>'verified_binding_unavailable']:
+                AppleService39TelegramIngress::recoverCurrent($repairBinding,null,$now);
+            cronLog('APPLE_SERVICE39_TELEGRAM_RECOVERY '.json_encode($recovery,JSON_THROW_ON_ERROR));
+        }
+    }catch(Throwable $unavailable){
+        cronLog('APPLE_SERVICE39_TELEGRAM_RECOVERY {"enabled":true,"error":"recovery_unavailable"}');
+    }
     $sent = 0;
     $waiting = 0;
     $files = FollowupQueueService::list(__DIR__);
