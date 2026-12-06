@@ -11,13 +11,13 @@ const photo='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><r
 function post(id=11,entryId=101,overrides={}){
  return {entry_id:entryId,title:id===11?'Турция — семейный отдых в октябре':'Египет — отдых у моря',channel_name:'AnyTour Москва',platform:'max',post_url:'https://max.ru/c/-80095447388179/AaE53iyDMmw',entered_at:'2026-10-14 09:20:00',version_number:2,media_count:1,media_url:`/manager/post-context-media.php?conversation_id=${id}&entry_id=${entryId}&attachment=0`,text:'Турция, Анталья. Вылет из Москвы 24 октября, 7 ночей.\nОтель 5★, всё включено. 2 взрослых.\nЦена из публикации: 150 000 ₽ за всех.\n'+Array.from({length:12},(_,i)=>`Условие ${i+1}: уточнить доступность отеля и цену на новые даты.`).join('\n'),...overrides};
 }
-async function setup(page,{holdPostIds=[],postStatus=200,postFailure=false,photoFailure=false,managerRole='manager',repairEntry=false}={}){
+async function setup(page,{holdPostIds=[],postStatus=200,postFailure=false,photoFailure=false,managerRole='manager',repairEntry=false,repairChannel='max'}={}){
  const calls=[],unexpected=[],errors=[],held=[],holdIds=new Set(holdPostIds);let detailStatus=200;
  const manager={id:7,role:managerRole,display_name:'Мария',is_working:true};
  const contexts=new Map([[11,{current:post(),history:[post(11,100,{title:'Предыдущий пост — Кемер',text:'Предыдущие условия: 130 000 ₽ за двоих.',version_number:1})]}],[12,{current:post(12,202,{text:'Египет, 8 ночей. Цена из публикации: 180 000 ₽ за всех.'}),history:[]}]]);
  const revisions=new Map([[11,0],[12,0]]);
  const isRepair=id=>repairEntry&&id===11;
- const conv=id=>({id,manager_id:7,manager_name:'Мария',status:'manager',channel:'max',source_name:isRepair(id)?'AppleService39':'AnyTour Москва',display_name:id===11?'Анна Морозова':'Алексей Иванов',last_message_at:`2026-10-14 09:20:0${revisions.get(id)||0}`,...(isRepair(id)?{project_key:'appleservice39',repair_context:{model:'iPhone 15 Pro Max',service:'Замена аккумулятора',entry_code:'as39_repair-iphone-15-pro-max-battery-replacement'}}:{})});
+ const conv=id=>({id,manager_id:7,manager_name:'Мария',status:'manager',channel:isRepair(id)?repairChannel:'max',source_name:isRepair(id)?'AppleService39':'AnyTour Москва',display_name:id===11?'Анна Морозова':'Алексей Иванов',last_message_at:`2026-10-14 09:20:0${revisions.get(id)||0}`,...(isRepair(id)?{project_key:'appleservice39',repair_context:{model:'iPhone 15 Pro Max',service:'Замена аккумулятора',entry_code:'as39_repair-iphone-15-pro-max-battery-replacement'}}:{})});
  const messages=id=>Array.from({length:35+(revisions.get(id)||0)},(_,i)=>({id:i+1,sender_type:i%3===0?'manager':'customer',manager_id:i%3===0?7:null,text:isRepair(id)?(i>=34?'Можно записаться на замену аккумулятора завтра?':'Сообщение '+(i+1)+'. Обсуждаем модель телефона и удобное время ремонта.'):(i>=34?'А сколько будет на других датах, на двоих с ребёнком?':'Сообщение '+(i+1)+'. Обсуждаем семейный отдых, отели и даты.'),created_at:'2026-10-14 09:20:00'}));
  await page.addInitScript(()=>{
   sessionStorage.clear();
@@ -103,6 +103,17 @@ for(const width of [390,430,768,1440])test.describe('Source publication at '+wid
   await openLead(page);await expect(page.locator('.postContextToggle')).toContainText('Замена дисплея iPhone');const before=await conversationCapacity(page);await openPostOverlay(page);
   await expect(page.locator('.postContextOverlay')).toContainText('несколько визитов');await expect(page.locator('.postContextOriginal')).toHaveAttribute('href',url);
   await unchangedCapacity(page,before);await bounded(page);await capture(page,browserName,width,'shared-funnel');clean(s);
+ });
+ test('Telegram repair entry exposes its verified link and a refused first answer',async({page})=>{
+  const s=await setup(page,{repairEntry:true,repairChannel:'telegram'}),url='https://t.me/appleservice39/37';
+  s.contexts.set(11,{current:null,history:[],repair:{event_id:51,model:'iPhone',service:'Ремонт и замена корпуса',post_url:url,
+    reply:{state:'rejected',reason:'blocked',text:'Здравствуйте! Это AppleService39.'}}});
+  await openLead(page);await openPostOverlay(page);
+  const host=page.locator('#conversationPostContext');
+  await expect(host.locator('.postContextQuickLink')).toHaveAttribute('href',url);
+  await expect(host.locator('.postContextRepair .postContextOriginal')).toHaveAttribute('href',url);
+  await expect(host.getByText('Клиент заблокировал бота. Связаться можно по другому каналу.')).toBeVisible();
+  await bounded(page);clean(s);
  });
  test('repair entry keeps captured reply, honest send status and source link usable beside the composer',async({page,browserName})=>{
   const s=await setup(page,{repairEntry:true}),url='https://max.ru/channel_appleservice39ru/AaRepairFixture';
