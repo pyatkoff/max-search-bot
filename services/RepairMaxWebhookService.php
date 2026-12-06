@@ -7,6 +7,7 @@ require_once __DIR__.'/AppleService39PilotCatalog.php';
 require_once __DIR__.'/RepairProjectSettings.php';
 require_once __DIR__.'/ConversationRecorder.php';
 require_once __DIR__.'/ConversationControlService.php';
+require_once __DIR__.'/AppleService39ReplyFence.php';
 require_once __DIR__.'/ChannelPostRegistryService.php';
 require_once __DIR__.'/ProjectFunnelConversation.php';
 require_once __DIR__.'/MaxInboundMediaArchiveService.php';
@@ -324,6 +325,7 @@ final class RepairMaxWebhookService
     {
         if (!self::mayReply($owner,$intent,$entryReply,$connection,$conversationId,$chatId)) return false;
         if ($connection->projectKey() !== AppleService39PilotCatalog::PROJECT) return true;
+        if (AppleService39ReplyFence::managerDispatchRecorded($pdo,$conversationId)) return false;
         $q = $pdo->prepare("SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager' LIMIT 1");
         $q->execute([$conversationId]);
         if ($q->fetchColumn()) return false;
@@ -355,6 +357,20 @@ final class RepairMaxWebhookService
 
     /** One intent per native entry, or the unchanged first-handoff greeting. */
     private static function deliverPendingReply(PDO $pdo, ProjectMaxConnection $connection, int $conversationId, int $chatId, string $deliveryKey, ?callable $factory): bool
+    {
+        $guarded=$connection->projectKey()===AppleService39PilotCatalog::PROJECT;
+        if($guarded&&!AppleService39ReplyFence::acquire($pdo,$conversationId))return false;
+        try {
+            return self::deliverPendingReplyLocked($pdo,$connection,$conversationId,$chatId,$deliveryKey,$factory);
+        } catch(Throwable $e) {
+            if($pdo->inTransaction())$pdo->rollBack();
+            throw $e;
+        } finally {
+            if($guarded)AppleService39ReplyFence::release($pdo,$conversationId);
+        }
+    }
+
+    private static function deliverPendingReplyLocked(PDO $pdo, ProjectMaxConnection $connection, int $conversationId, int $chatId, string $deliveryKey, ?callable $factory): bool
     {
         foreach (['bot_started'=>'repair_entry_reply','waiting_manager'=>'repair_greeting'] as $eventType=>$key) {
             $q = $pdo->prepare('SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type=? AND payload_json LIKE ? ORDER BY id DESC LIMIT 2');

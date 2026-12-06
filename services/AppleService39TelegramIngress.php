@@ -6,6 +6,7 @@ require_once __DIR__.'/ProjectTelegramMessengerFactory.php';
 require_once __DIR__.'/AppleService39PilotCatalog.php';
 require_once __DIR__.'/ConversationRecorder.php';
 require_once __DIR__.'/ConversationControlService.php';
+require_once __DIR__.'/AppleService39ReplyFence.php';
 require_once __DIR__.'/../integrations/TelegramIncomingAdapter.php';
 require_once __DIR__.'/AppleService39TelegramDevicePublisher.php';
 require_once __DIR__.'/AppleService39TelegramFunnel.php';
@@ -132,6 +133,20 @@ final class AppleService39TelegramIngress
     }
 
     private static function deliver(PDO $pdo,int $id,string $bot,string $key,?callable $factory,int $pendingEntryId,string $pendingEntryCode):void
+    {
+        if(!AppleService39ReplyFence::acquire($pdo,$id))throw new RuntimeException('reply_guard_unavailable');
+        try {
+            if(AppleService39ReplyFence::managerDispatchRecorded($pdo,$id))return;
+            self::deliverLocked($pdo,$id,$bot,$key,$factory,$pendingEntryId,$pendingEntryCode);
+        } catch(Throwable $e) {
+            if($pdo->inTransaction())$pdo->rollBack();
+            throw $e;
+        } finally {
+            AppleService39ReplyFence::release($pdo,$id);
+        }
+    }
+
+    private static function deliverLocked(PDO $pdo,int $id,string $bot,string $key,?callable $factory,int $pendingEntryId,string $pendingEntryCode):void
     {
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $keyExpr=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.delivery_key'))":"json_extract(payload_json,'$.delivery_key')";

@@ -336,3 +336,15 @@ appleTgCheck('a changed bot cannot retarget the existing private conversation',
     &&$count("SELECT COUNT(*) FROM messages WHERE conversation_id=".(int)$one(902)['id']." AND external_message_id='3'")===0);
 appleTgCheck('inactive dedicated source prevents all recorded effects',
     AppleService39TelegramIngress::handle(array_replace($binding,['source_id'=>21]),$update(904,1,'hello'),$factory,$notify)===503&&!$one(904));
+
+$initial=$update(921,1,'/start as39_device-ipad');
+$before=count($sent);
+appleTgCheck('capture pending reply before an uncertain manager dispatch',
+    AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503);
+$managerBoundaryId=(int)$one(921)['id'];
+appleTgCheck('manager dispatch fence can persist without a confirmed manager transcript',
+    AppleService39ReplyFence::markManagerDispatch($pdo,$managerBoundaryId,55,'text')
+    &&AppleService39ReplyFence::managerDispatchRecorded($pdo,$managerBoundaryId));
+appleTgCheck('original and fresh start cannot send after uncertain manager dispatch',
+    $run($initial)===200&&$run($update(921,2,'/start'))===200&&count($sent)===$before
+    &&ManagerConversationService::repairEntryContext($one(921))['reply']['state']==='pending');

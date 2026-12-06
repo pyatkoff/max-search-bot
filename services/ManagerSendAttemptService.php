@@ -76,8 +76,8 @@ final class ManagerSendAttemptService
                 if (is_array($raw)) {
                     $category=(string)($raw['category']??'unknown');$code=(int)($raw['http_code']??0);
                     $zero=$kind==='media'&&$category==='not_dispatched'&&in_array($raw['reason']??'',['file_unavailable','context_changed'],true)&&$code===0;
-                    $definite=$kind==='media'?self::isDefiniteMediaFailure($raw):(in_array($category,['suspended','blocked','unsupported','attempt_context_changed','connection_unavailable'],true)||($code>=400&&$code<500&&!in_array($code,[408,409,429],true)));
-                    if ($definite) {$state='rejected';$failure=['category'=>$zero?'not_dispatched':(in_array($category,['suspended','blocked','unavailable','unsupported','attempt_context_changed','connection_unavailable','provider_rejected'],true)?$category:'unknown')];if($zero)$failure['reason']=$raw['reason'];}
+                    $definite=$kind==='media'?self::isDefiniteMediaFailure($raw):(in_array($category,['suspended','blocked','unsupported','attempt_context_changed','connection_unavailable','reply_guard_unavailable'],true)||($code>=400&&$code<500&&!in_array($code,[408,409,429],true)));
+                    if ($definite) {$state='rejected';$failure=['category'=>$zero?'not_dispatched':(in_array($category,['suspended','blocked','unavailable','unsupported','attempt_context_changed','connection_unavailable','reply_guard_unavailable','provider_rejected'],true)?$category:'unknown')];if($zero)$failure['reason']=$raw['reason'];}
                 }
             }
         } catch (Throwable $e) { /* No exception/provider payload in the receipt. */ }
@@ -141,7 +141,7 @@ final class ManagerSendAttemptService
     {
         if($failure===null)return false;$category=(string)($failure['category']??'unknown');$code=(int)($failure['http_code']??0);
         return ($category==='not_dispatched'&&$code===0&&in_array($failure['reason']??'',['file_unavailable','context_changed'],true))
-            ||in_array($category,['suspended','blocked','unsupported','attempt_context_changed','connection_unavailable'],true)
+            ||in_array($category,['suspended','blocked','unsupported','attempt_context_changed','connection_unavailable','reply_guard_unavailable'],true)
             ||($code>=400&&$code<500&&!in_array($code,[408,409,429],true));
     }
     /** Cancellation only fences a delayed request which never reserved its ID. */

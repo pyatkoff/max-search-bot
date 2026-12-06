@@ -409,6 +409,16 @@ repairCheck('Apple current saved menu reply recovers exactly once without erasin
     && repairEntryIntent($pdo,$menuId)['state']==='delivered'
     && json_decode(repairConversation($pdo,'appleservice39',7036)['metadata_json'],true)['repair_context']['entry_code']==='as39_x_battery');
 
+$managerUnknownStart=repairStart(7037);
+$handle('appleservice39',$managerUnknownStart,$constructionFailure);
+$managerUnknownId=(int)repairConversation($pdo,'appleservice39',7037)['id'];
+$before=count($sent);
+repairCheck('Apple manager dispatch fence persists before a confirmed manager transcript',
+    AppleService39ReplyFence::markManagerDispatch($pdo,$managerUnknownId,99,'media'));
+$handle('appleservice39',$managerUnknownStart);
+repairCheck('Apple uncertain manager media dispatch suppresses pending bot reply',
+    count($sent)===$before&&repairEntryIntent($pdo,$managerUnknownId)['state']==='suppressed');
+
 $attempts = 0;
 $ambiguous = static function () use (&$attempts): MaxMessengerAdapter {
     return new MaxMessengerAdapter(static function () use (&$attempts): bool { $attempts++; throw new RuntimeException('synthetic ambiguous provider outcome'); },null,'system',null,false);

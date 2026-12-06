@@ -70,4 +70,17 @@ try{
     nativeSendCheck('forward100 is idempotent and leaves installed text and media receipts unchanged',$rows===$pdo->query('SELECT * FROM manager_send_attempts ORDER BY operation_id')->fetchAll()&&$pdo->query("SELECT operation_kind FROM manager_send_attempts WHERE operation_id='".str_repeat('a',32)."'")->fetchColumn()==='text');
     nativeSendCheck('native media workflow preserves transcript read assignment and operator state',sendAttemptProtected($pdo)===$protected);
 }finally{unlink($file);}
+require_once dirname(__DIR__,2).'/services/AppleService39ReplyFence.php';
+nativeSendCheck('repair conversation lock is acquired on one native connection',
+    AppleService39ReplyFence::acquire($pdo,101,0));
+try {
+    nativeSendCheck('independent native connection cannot cross same repair send boundary',
+        !AppleService39ReplyFence::acquire($second,101,0));
+    nativeSendCheck('independent repair conversation remains available',
+        AppleService39ReplyFence::acquire($second,102,0));
+    AppleService39ReplyFence::release($second,102);
+}finally{AppleService39ReplyFence::release($pdo,101);}
+nativeSendCheck('repair send boundary becomes available after release',
+    AppleService39ReplyFence::acquire($second,101,0));
+AppleService39ReplyFence::release($second,101);
 echo 'TOTAL '.$passed.' | PASS '.$passed." | FAIL 0\n";
