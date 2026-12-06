@@ -1,0 +1,275 @@
+name: "#1566 Compare original media identity across existing MAX posts"
+on:
+  push:
+    branches: [audit/1566-existing-max-video-source-identity]
+    paths: ['.github/workflows/1566-existing-max-video-source-identity.yml']
+permissions:
+  contents: read
+jobs:
+  registry:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.sender.id == 226193297 &&
+      github.event.before == '22ff4b4b66bcf3cb1b25916d6f9ffd42f0f2d7be' &&
+      github.event.created == false && github.event.forced == false &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Prepare the read-only historical search
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $application = 'abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
+          $large = '-68765999669267';
+          $small = '-80492244209683';
+          $destinations = json_decode('[["mid.ffffc1752b045fed01a0ed2fa0f23a78","https://max.ru/anytour/AaDtL6DyOng"],["mid.ffffc1752b045fed019fe696f02a29b7","https://max.ru/anytour/AZ_mlvAqKbc"],["mid.ffffc1752b045fed019f9df682123d5c","https://max.ru/anytour/AZ-d9oISPVw"],["mid.ffffc1752b045fed019f5aa89db010e8","https://max.ru/anytour/AZ9aqJ2wEOg"],["mid.ffffc1752b045fed019f3bef2b1e37c6","https://max.ru/anytour/AZ877yseN8Y"],["mid.ffffc1752b045fed019f0d5c5c1d7732","https://max.ru/anytour/AZ8NXFwddzI"],["mid.ffffc1752b045fed019edeb1059c170f","https://max.ru/anytour/AZ7esQWcFw8"],["mid.ffffc1752b045fed019ebadec62531e8","https://max.ru/anytour/AZ663sYlMeg"],["mid.ffffc1752b045fed019e931e37c94ef4","https://max.ru/anytour/AZ6THjfJTvQ"],["mid.ffffc1752b045fed019e6e7d6d766da7","https://max.ru/anytour/AZ5ufW12bac"],["mid.ffffc1752b045fed019e550da9155d07","https://max.ru/anytour/AZ5VDakVXQc"],["mid.ffffc1752b045fed019dfcb7664b5819","https://max.ru/anytour/AZ38t2ZLWBk"],["mid.ffffc1752b045fed019d8b79260c4e08","https://max.ru/anytour/AZ2LeSYMTgg"]]', true, 16, JSON_THROW_ON_ERROR);
+          $named = [
+              'AaBhZRPRMt4' => ['Akman Park', 'Akman Beach', 'Акман Парк', 'Акман Бич'],
+              'AZ-DrDljfPI' => ['Nova Life', 'NovaLife', 'Club Hotel Anjeliq', 'Club Anjeliq', 'Anjeliq Club', 'Нова Лайф'],
+              'AZ-DqmRQHF8' => ['Nova Life', 'NovaLife', 'Club Hotel Anjeliq', 'Club Anjeliq', 'Anjeliq Club', 'Нова Лайф'],
+              'AZ9qJiegAbI' => ['Cenger Blue', 'Çenger Blue', 'Ченгер Блю', 'Сенгер Блю'],
+          ];
+
+          function checkApp(string $root, string $sha): void
+          {
+              if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha
+                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
+                  throw new RuntimeException('installed_app_changed');
+              }
+          }
+
+          function singleVideoKey(array $message): ?string
+          {
+              $attachments = $message['body']['attachments'] ?? [];
+              $media = array_values(array_filter($attachments, static fn(array $a): bool =>
+                  ($a['type'] ?? '') !== 'inline_keyboard'));
+              if (count($media) !== 1 || ($media[0]['type'] ?? '') !== 'video') {
+                  return null;
+              }
+              $token = $media[0]['payload']['token'] ?? '';
+              return is_string($token) && ChannelPostIncomingAdapter::maxVideoTokenValid($token)
+                  ? hash('sha256', $token) : null;
+          }
+
+          function sourceUrl(string $mid): string
+          {
+              return 'https://max.ru/channel_anytour/' .
+                  rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=');
+          }
+
+          function cleanText(string $text): string
+          {
+              return ' ' . trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ',
+                  mb_strtolower(html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'UTF-8')) ?? '') . ' ';
+          }
+
+          function keepMatch(array &$matches, string $mid, string $target, string $reason): void
+          {
+              $matches[$mid][$target][$reason] = true;
+          }
+
+          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0];
+          $stage = 'application';
+          $db = null;
+          try {
+              checkApp($root, $application);
+              ob_start();
+              try {
+                  require $root . '/config.php';
+                  require_once $root . '/services/ChannelPostRuntime.php';
+              } finally {
+                  ob_end_clean();
+              }
+
+              $stage = 'destination_reads';
+              $byVideo = [];
+              $forwarded = [];
+              $targetStates = [];
+              foreach ($destinations as [$mid, $url]) {
+                  $response = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/' . $mid, [], null);
+                  $message = $response['data'] ?? null;
+                  if (($response['http'] ?? 0) !== 200 || !empty($response['transport_error'])
+                      || !is_array($message) || ($message['body']['mid'] ?? '') !== $mid
+                      || ($message['recipient']['chat_type'] ?? '') !== 'channel'
+                      || (string)($message['recipient']['chat_id'] ?? '') !== $large) {
+                      throw new RuntimeException('destination_unavailable');
+                  }
+                  $key = singleVideoKey($message);
+                  $linked = $message['link']['message']['mid'] ?? null;
+                  if ($key !== null) {
+                      $byVideo[$key][] = $url;
+                  }
+                  $hasOriginal = is_string($linked) && preg_match('/\Amid\.[0-9a-f]{32}\z/D', $linked) === 1;
+                  if ($hasOriginal) {
+                      $forwarded[$linked][] = $url;
+                  }
+                  $targetStates[] = ['url' => $url, 'has_video_key' => $key !== null, 'has_original_message' => $hasOriginal];
+              }
+
+              $stage = 'small_history';
+              $cursor = (int)floor(microtime(true) * 1000);
+              $seen = [];
+              $matches = [];
+              $full = false;
+              $videoCount = 0;
+              for ($page = 1; $page <= 25; ++$page) {
+                  $response = ChannelPostApiTransport::buttonRequest(
+                      'max', 'GET', '/messages', ['chat_id' => $small, 'from' => $cursor, 'to' => 1, 'count' => 100], null
+                  );
+                  $messages = $response['data']['messages'] ?? null;
+                  if (($response['http'] ?? 0) !== 200 || !empty($response['transport_error'])
+                      || !is_array($messages) || !array_is_list($messages) || count($messages) > 100) {
+                      throw new RuntimeException('small_history_unavailable');
+                  }
+                  $next = $cursor;
+                  foreach ($messages as $message) {
+                      $mid = $message['body']['mid'] ?? '';
+                      $timestamp = $message['timestamp'] ?? null;
+                      if (($message['recipient']['chat_type'] ?? '') !== 'channel'
+                          || (string)($message['recipient']['chat_id'] ?? '') !== $small
+                          || !is_int($timestamp) || $timestamp <= 0 || $timestamp > $cursor
+                          || !is_string($mid) || !preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid)) {
+                          throw new RuntimeException('malformed_history');
+                      }
+                      $next = min($next, $timestamp);
+                      if (isset($seen[$mid])) {
+                          continue;
+                      }
+                      $seen[$mid] = true;
+
+                      foreach ($forwarded[$mid] ?? [] as $target) {
+                          keepMatch($matches, $mid, $target, 'native_forward');
+                      }
+                      $key = singleVideoKey($message);
+                      if ($key !== null) {
+                          ++$videoCount;
+                          foreach ($byVideo[$key] ?? [] as $target) {
+                              keepMatch($matches, $mid, $target, 'same_native_video');
+                          }
+                      }
+
+                      $text = cleanText((string)($message['body']['text'] ?? ''));
+                      foreach ($named as $slug => $aliases) {
+                          foreach ($aliases as $alias) {
+                              if (str_contains($text, cleanText($alias))) {
+                                  keepMatch($matches, $mid, 'https://max.ru/anytour/' . $slug, 'full_caption_alias');
+                                  break;
+                              }
+                          }
+                      }
+                  }
+                  if (count($messages) < 100) {
+                      $full = true;
+                      break;
+                  }
+                  if ($next >= $cursor) {
+                      throw new RuntimeException('cursor_unconfirmed');
+                  }
+                  $cursor = $next;
+              }
+              if (!$full) {
+                  throw new RuntimeException('page_limit');
+              }
+
+              $stage = 'readonly_source_context';
+              $rows = [];
+              if ($matches !== []) {
+                  $db = ConversationDb::connection();
+                  if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
+                      throw new RuntimeException('read_only_registry_unavailable');
+                  }
+                  $query = $db->prepare('SELECT p.id AS publication_id, v.id AS version_id, v.state, v.hotel_catalog_id
+                      FROM post_publications p LEFT JOIN post_versions v ON v.id = p.current_version_id
+                      WHERE p.post_channel_id = 9 AND p.external_message_id = ? ORDER BY p.id');
+                  foreach ($matches as $mid => $targets) {
+                      $query->execute([$mid]);
+                      $context = $query->fetchAll(PDO::FETCH_ASSOC);
+                      $query->closeCursor();
+                      $rows[] = ['source_url' => sourceUrl($mid), 'source_mid' => $mid, 'registry' => $context,
+                          'targets' => array_map('array_keys', $targets)];
+                  }
+                  $db->rollBack();
+              }
+              checkApp($root, $application);
+              $out = array_replace($out, ['ok' => true, 'application_sha' => $application, 'observed_at' => gmdate(DATE_ATOM),
+                  'targets' => $targetStates, 'source_pages' => $page, 'source_posts' => count($seen),
+                  'source_single_video_posts' => $videoCount, 'candidates' => $rows]);
+          } catch (Throwable $e) {
+              if ($db !== null && $db->inTransaction()) {
+                  $db->rollBack();
+              }
+              $out['failed_stage'] = $stage;
+              $out['error_type'] = get_class($e);
+              if ($e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D', $e->getMessage())) {
+                  $out['stop_reason'] = $e->getMessage();
+              }
+          }
+          echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
+          exit($out['ok'] ? 0 : 2);
+          PHP
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read exact old videos and existing small-channel source history
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_EXISTING_SOURCE_IDENTITY " + json.dumps(d,ensure_ascii=False))'
+      - name: Save the bounded source matches
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-existing-max-video-source-identity
+          path: pub/registry.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove transient connection files
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
