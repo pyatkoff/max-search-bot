@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '8e185fe72a6aff9bef8cbbe8b8f0fc50ac628879' &&
+      github.event.before == '1e40a988d03430caf15dc2aa8bf0190d410e984d' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -90,7 +90,7 @@ jobs:
             $readyTargets=[]; $out['target_diagnostics']=[];
             foreach($targets as $t){
               $p=$registry->publication($t['publication']);
-              if(!is_array($p)||$p['state']!=='sent'||$p['message_id']!==$t['mid']||$p['snapshot']['post_url']!==$t['url']
+              if(!is_array($p)||$p['state']!=='sent'||$p['message_id']!==$t['mid']
                 ||(int)($p['snapshot']['metadata']['hotel_catalog_id']??0)!==0){
                 $out['target_diagnostics'][]=['inventory'=>$t['inventory'],'url'=>$t['url'],'checks'=>['registry_free'=>false],
                   'actual_version'=>is_array($p)?$p['version_id']:null,'actual_hotel_id'=>is_array($p)?(int)($p['snapshot']['metadata']['hotel_catalog_id']??0):null];
@@ -127,7 +127,7 @@ jobs:
               if(!is_array($binding)||(int)($binding['hotel_id']??0)!==$id||($binding['offer_id']??'')!=='max_'.$id
                 ||($binding['post_url']??'')!==($m['source_max_url']??'')) continue;
               $p=$registry->publication($sourceId);
-              if(!is_array($p)||$p['state']!=='sent'||$p['message_id']!==($binding['post_id']??'')
+              if(!is_array($p)||$p['state']!=='sent'||(int)($p['publication_id']??0)!==$sourceId
                 ||(int)$p['version_id']<=0) continue;
               [$msg,$live]=$read($p['message_id'],'-80492244209683');
               $match=false; $head=mb_substr((string)$live['text'],0,320);
