@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'a363a9a62390588b467024772bbce31c8d8988ac' &&
+      github.event.before == 'c11889831983f94a77f41baf3cfa1bd34766087a' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -24,12 +24,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Stage the batch context reader and pinned destinations
         run: |
           set -euo pipefail
           mkdir -p pub/packet
           cp tools/direct_demand/operations/max-existing-photo/{editor.php,bind_existing_context_batch.php,existing_context_batch_20261206.json} pub/packet/
+          printf '%s  %s\n' 'fd555c6d56c058943656ae2f8af534426e00f96b8c4208f7b4154ddae0bfaf2e' pub/packet/editor.php '785bf0c0239624742de5da2c9bc43ead52586b6247867d377aaa298d4da33c63' pub/packet/bind_existing_context_batch.php | sha256sum --check
           php -l pub/packet/bind_existing_context_batch.php
       - name: Verify the returned editor, sealed preflight and fresh routes
         env:
@@ -38,10 +39,10 @@ jobs:
         run: |
           set -euo pipefail
           cat > pub/admission-envelope.json <<'JSON'
-          {"state":"returned_to_hotel_content","shared_editor":{"owner":"MAX HOTEL/CONTENT","records":{"7320449705":{"updated_at":"2026-12-06T17:31:13Z","body_sha256":"25c3f91138fbb570848ffd82ecf1566c5e678b3f67db1d4c4c1f76fdd1d71066"},"7459838485":{"updated_at":"2026-12-06T15:25:27Z","body_sha256":"f47a0bc77416cdb285ceea7fb68d5d06f655173a4b520ae0c49a2f9a44fca480"},"6975336312":{"updated_at":"2026-12-06T21:45:12Z","body_sha256":"1e5ecba53c5996c9e98bdd2ef056f6757b945f58a4b920792f05a2f6cc7c773e"},"7336465222":{"updated_at":"2026-12-06T22:40:51Z","body_sha256":"69dcee397a7b74687dd28b4becc612f958e45c661232a40db62066307adeb249"}},"issue_body_sha256":"c497223b7f714cedfd54b2604d3fc03d7e71bc45da11532c73c38ad1f0a42d28","issue_comment_count":276},"route_proof":{"observed_at":"2026-12-06T22:48:07+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"unread_feeds":[],"rows":[{"hotel_id":80964,"offer_id":"max_80964","target_mid":"mid.ffffc1752b045fed01a19c183f535af2","blockers":[],"target_url":"https://max.ru/anytour/AaGcGD9TWvI","regions":{"1":"https://max.ru/channel_anytour/AaGeinoRLSQ","213":"https://max.ru/channel_anytour/AaGeinoRLSQ"}},{"hotel_id":1422,"offer_id":"max_1422","target_mid":"mid.ffffc1752b045fed01a1d51e37477878","blockers":[],"target_url":"https://max.ru/anytour/AaHVHjdHeHg","regions":{"1":"https://max.ru/anytour/AaHVHjdHeHg","213":"https://max.ru/anytour/AaHVHjdHeHg"}}],"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47712272167/job/146280480955"},"rows":{"1422":"22e51d96758f6b822f97cea37448f1e72aa050eb5298c8efee83d6ad20dd92e9","80964":"0dcdc2270fb7f6bf18a6c0dbcf273067df367ace65aa40c337af0435b9c24105"}}
+          {"state":"returned_to_hotel_content","shared_editor":{"owner":"MAX HOTEL/CONTENT","records":{"7320449705":{"updated_at":"2026-12-06T17:31:13Z","body_sha256":"25c3f91138fbb570848ffd82ecf1566c5e678b3f67db1d4c4c1f76fdd1d71066"},"7459838485":{"updated_at":"2026-12-06T15:25:27Z","body_sha256":"f47a0bc77416cdb285ceea7fb68d5d06f655173a4b520ae0c49a2f9a44fca480"},"6975336312":{"updated_at":"2026-12-06T21:45:12Z","body_sha256":"1e5ecba53c5996c9e98bdd2ef056f6757b945f58a4b920792f05a2f6cc7c773e"},"7336465222":{"updated_at":"2026-12-06T22:40:51Z","body_sha256":"69dcee397a7b74687dd28b4becc612f958e45c661232a40db62066307adeb249"}},"issue_body_sha256":"c497223b7f714cedfd54b2604d3fc03d7e71bc45da11532c73c38ad1f0a42d28","issue_comment_count":276},"route_proof":{"observed_at":"2026-12-06T22:59:15+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"unread_feeds":[],"rows":[{"hotel_id":80964,"offer_id":"max_80964","target_mid":"mid.ffffc1752b045fed01a19c183f535af2","blockers":[],"target_url":"https://max.ru/anytour/AaGcGD9TWvI","regions":{"1":"https://max.ru/channel_anytour/AaGeinoRLSQ","213":"https://max.ru/channel_anytour/AaGeinoRLSQ"}},{"hotel_id":1422,"offer_id":"max_1422","target_mid":"mid.ffffc1752b045fed01a1d51e37477878","blockers":[],"target_url":"https://max.ru/anytour/AaHVHjdHeHg","regions":{"1":"https://max.ru/anytour/AaHVHjdHeHg","213":"https://max.ru/anytour/AaHVHjdHeHg"}}],"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/47713370502/job/146284006901"},"rows":{"1422":"22e51d96758f6b822f97cea37448f1e72aa050eb5298c8efee83d6ad20dd92e9","80964":"0dcdc2270fb7f6bf18a6c0dbcf273067df367ace65aa40c337af0435b9c24105"}}
           JSON
           jq -e '.state=="returned_to_hotel_content" and (.rows|type=="object" and length>0)' pub/admission-envelope.json > /dev/null
-          git merge-base --is-ancestor a363a9a62390588b467024772bbce31c8d8988ac HEAD
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = 'c11889831983f94a77f41baf3cfa1bd34766087a'
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
             jq -e '.user.id==226193297 and .body=="PR1867: установлено, выпуск свободен"' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/issues/1566" > pub/editor-issue.json
@@ -89,7 +90,7 @@ jobs:
           assert accepted["application_sha"]=="bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f"
           assert accepted["new_posts"]==accepted["provider_writes"]==0
           known={str(r["hotel_id"]):r for r in accepted["rows"] if r["state"]=="ready_read_only" and r["db_writes"]==0}
-          assert {k:[v["checkpoint_sha256"],v["target_url"],v["source_url"]] for k,v in known.items()}=={"245":["baa748c239fb82cd99bc9dd5da9ee3d3d697ba0e1703af39c0cf67848967a84a","https://max.ru/anytour/AaHfQLWpCPY","https://max.ru/channel_anytour/AaGgXAZ5Tak"],"415":["3faca7cda984d281482630d149f0152cee534fddf45f1b605e77a9a1166020b6","https://max.ru/anytour/AaFUVxlGPTg","https://max.ru/channel_anytour/AaG3sp-8SoU"],"1042":["63e79817c957e21e4a8751a86c00f86350a1a7104a281725a1ed7b2930ae6d5f","https://max.ru/anytour/AaHp74zdRZY","https://max.ru/channel_anytour/AaG3gav_G40"],"50869":["b4e40111be7901b6e3180b7f1dc8758eef56941a5746ce93fb391c18915e0add","https://max.ru/anytour/AaHFkRcuLHM","https://max.ru/channel_anytour/AaG3_az3K-k"],"67910":["07666686389b2979a6b4707c362ae2f6e474eb1bc109853f7ad2d264e7646a4c","https://max.ru/anytour/AaG7dXpgV8Q","https://max.ru/channel_anytour/AaF5iOyMXHU"],"90236":["1d8e08d540bb18b1a9d0ae9f194a0255b554a1f67aea26ef0f6039e3bd7b3952","https://max.ru/anytour/AaGL2WYPAfo","https://max.ru/channel_anytour/AaG2kb5GDi8"]}
+          assert {k:[v["checkpoint_sha256"],v["target_url"],v["source_url"]] for k,v in known.items()}=={"1422":["22e51d96758f6b822f97cea37448f1e72aa050eb5298c8efee83d6ad20dd92e9","https://max.ru/anytour/AaHVHjdHeHg","https://max.ru/channel_anytour/AaGpu8hXB30"],"80964":["0dcdc2270fb7f6bf18a6c0dbcf273067df367ace65aa40c337af0435b9c24105","https://max.ru/anytour/AaGcGD9TWvI","https://max.ru/channel_anytour/AaGeinoRLSQ"]}, "reviewed two-row scope differs"
           assert set(known)=={"80964","1422"}
           assert set(envelope["rows"])<=set(known)
           route_by_hotel={str(r["hotel_id"]):r for r in route["rows"]}
