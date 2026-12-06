@@ -33,10 +33,12 @@ const SOURCE_BINDING_DIAGNOSTIC_STAGES = [
     'evidence', 'runtime', 'bootstrap', 'project', 'operations', 'journal',
     'public', 'database', 'channel', 'transaction', 'rows',
 ];
-const SOURCE_BINDING_DIAGNOSTIC_MIDS = ['11', '13', '21', '23'];
+const SOURCE_BINDING_SOURCE_MIDS = ['11', '13', '21', '23'];
+const SOURCE_BINDING_MAIN_MIDS = ['1763', '1784', '1787', '1788', '1790'];
 const SOURCE_BINDING_DIAGNOSTIC_REASONS = [
     'hotel_source_binding_changed',
     'hotel_source_binding_channel_changed',
+    'hotel_source_binding_diagnostic_scope_invalid',
     'hotel_source_binding_evidence_changed',
     'hotel_source_binding_held',
     'hotel_source_binding_operations_changed',
@@ -76,12 +78,13 @@ final class SourceBindingDiagnosticException extends RuntimeException
 }
 
 /** Run one fixed read-only phase without exposing an underlying exception. */
-function sourceBindingDiagnosticStage(string $stage, ?string $mid, callable $work)
+function sourceBindingDiagnosticStage(string $stage, ?string $mid, callable $work, bool $mainChannel = false)
 {
-    requirePost(in_array($stage, SOURCE_BINDING_DIAGNOSTIC_STAGES, true)
-        && ($mid === null || in_array($mid, SOURCE_BINDING_DIAGNOSTIC_MIDS, true)),
-        'hotel_source_binding_diagnostic_scope_invalid');
+    $diagnosticMids = $mainChannel ? SOURCE_BINDING_MAIN_MIDS : SOURCE_BINDING_SOURCE_MIDS;
     try {
+        requirePost(in_array($stage, SOURCE_BINDING_DIAGNOSTIC_STAGES, true)
+            && ($mid === null || in_array($mid, $diagnosticMids, true)),
+            'hotel_source_binding_diagnostic_scope_invalid');
         return $work();
     } catch (Throwable $error) {
         $reason = transferReason($error);
@@ -1050,7 +1053,7 @@ function transferPublicPreimage(array $row, array $source, array $target): void
  * The admitted publisher must authenticate the evidence and hold the CONTENT/PRICE lease.
  */
 function restoreTelegramHotelSourceBindings(PDO $pdo, ChannelPostRegistryService $registry, array $rows,
-    string $evidenceDigest, bool $apply = false): array
+    string $evidenceDigest, bool $apply = false, bool $mainChannel = false): array
 {
     if ($rows === [] || !array_is_list($rows) || count($rows) > 5
         || preg_match('/\A[a-f0-9]{64}\z/D', $evidenceDigest) !== 1) {
@@ -1073,6 +1076,10 @@ function restoreTelegramHotelSourceBindings(PDO $pdo, ChannelPostRegistryService
             || isset($ids[$row['source_publication_id']]) || isset($hotels[$row['hotel_id']])) {
             throw new \InvalidArgumentException('hotel_source_binding_plan_invalid');
         }
+        if ($mainChannel && (!is_string($row['hotel_title'] ?? null)
+            || preg_match("~\\A[A-Za-z0-9][\\p{L}\\p{N} &'+().,/-]{1,179}\\z~u", $row['hotel_title']) !== 1)) {
+            throw new \InvalidArgumentException('hotel_source_binding_plan_invalid');
+        }
         $ids[$row['source_publication_id']] = true;
         $hotels[$row['hotel_id']] = true;
     }
@@ -1080,11 +1087,12 @@ function restoreTelegramHotelSourceBindings(PDO $pdo, ChannelPostRegistryService
     requirePost(!$pdo->inTransaction(), 'hotel_source_binding_requires_own_transaction');
     $pdo->beginTransaction();
     try {
-        $channel = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1002262666616', true, $apply);
+        $channel = $registry->channel('anytour', 'telegram', 'anyru_bot',
+            $mainChannel ? '-1001845835645' : '-1002262666616', true, $apply);
         requirePost(is_array($channel), 'hotel_source_binding_changed');
         $results = [];
         foreach ($rows as $row) {
-            $results[] = restoreTelegramHotelSourceBinding($pdo, $registry, $channel, $row, $evidenceDigest, $apply);
+            $results[] = restoreTelegramHotelSourceBinding($pdo, $registry, $channel, $row, $evidenceDigest, $apply, $mainChannel);
         }
         $pdo->commit();
         return $results;
@@ -1095,7 +1103,7 @@ function restoreTelegramHotelSourceBindings(PDO $pdo, ChannelPostRegistryService
 }
 
 function restoreTelegramHotelSourceBinding(PDO $pdo, ChannelPostRegistryService $registry, array $channel,
-    array $row, string $evidenceDigest, bool $apply): array
+    array $row, string $evidenceDigest, bool $apply, bool $mainChannel): array
 {
     $id = $row['source_publication_id'];
     $expectedVersion = $row['source_version_id'];
@@ -1117,7 +1125,7 @@ function restoreTelegramHotelSourceBinding(PDO $pdo, ChannelPostRegistryService 
     if (!preg_match('/\Ap_[A-Za-z0-9_-]{24}\z/D', $token) || !is_array($snapshot['metadata'] ?? null)
         || ($snapshot['metadata']['hotel_catalog_id'] ?? null) !== null
         || ($snapshot['metadata']['capability'] ?? '') !== 'supported' || !empty($snapshot['metadata']['media_group_id'])
-        || ($snapshot['post_url'] ?? '') !== 'https://t.me/any_toour/' . $mid
+        || ($snapshot['post_url'] ?? '') !== 'https://t.me/' . ($mainChannel ? 'anytour' : 'any_toour') . '/' . $mid
         || !hash_equals($row['source_content_hash'], (string)$previous['content_hash'])
         || !hash_equals($row['source_content_hash'], ChannelPostIncomingAdapter::contentFingerprint($snapshot))
         || ($photo['type'] ?? '') !== 'image' || ($photo['provider'] ?? '') !== 'telegram'
@@ -1132,8 +1140,25 @@ function restoreTelegramHotelSourceBinding(PDO $pdo, ChannelPostRegistryService 
         LIMIT 1" . $lock, [$id]);
     if ($held) throw new RuntimeException('hotel_source_binding_held');
 
+    if ($mainChannel) {
+        $title = $snapshot['title'] ?? '';
+        requirePost($title === '' || $title === $row['hotel_title'], 'hotel_source_binding_changed');
+        $hotelPath = "JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')";
+        $logicalPath = "JSON_EXTRACT(v.snapshot_json,'$.metadata.logical_id')";
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $hotelPath = "JSON_UNQUOTE($hotelPath)";
+            $logicalPath = "JSON_UNQUOTE($logicalPath)";
+        }
+        $duplicate = telegramSourceBindingRow($pdo, "SELECT p.id FROM post_publications p
+            JOIN post_versions v ON v.id=p.current_version_id WHERE p.post_channel_id=? AND p.id<>?
+            AND (CAST($hotelPath AS CHAR)=? OR $logicalPath IN (?,?)) LIMIT 1" . $lock,
+            [(int)$channel['id'], $id, (string)$hotel, 'commercial-hotel-'.$hotel.'-v1', 'commercial-main-hotel-'.$hotel.'-v1']);
+        requirePost($duplicate === null, 'hotel_source_binding_changed');
+        $snapshot['title'] = $row['hotel_title'];
+    }
     $snapshot['metadata']['hotel_catalog_id'] = $hotel;
-    $receipt = ['completion_kind'=>'telegram_hotel_source_binding_v1', 'evidence_sha256'=>$evidenceDigest,
+    $receipt = ['completion_kind'=>$mainChannel ? 'telegram_main_hotel_binding_v1' : 'telegram_hotel_source_binding_v1',
+        'evidence_sha256'=>$evidenceDigest,
         'source_version_id'=>$expectedVersion, 'hotel_id'=>$hotel, 'write_attempts'=>0, 'request_count'=>0];
     $eventKey = hash('sha256', $receipt['completion_kind'].':'.$evidenceDigest.':'.$id.':'.$expectedVersion.':'.$hotel);
     $event = telegramSourceBindingRow($pdo, 'SELECT version_id FROM post_observations WHERE publication_id=? AND source_event_key=?' . $lock,
@@ -1188,13 +1213,15 @@ function telegramSourceBindingRow(PDO $pdo, string $sql, array $params): ?array
 }
 
 /** Observe only the four source MIDs in the original read packet. */
-function observeTelegramSourceBindingPublic(array $row, callable $read): array
+function observeTelegramSourceBindingPublic(array $row, callable $read, bool $mainChannel = false): array
 {
     $mid = $row['source_message_id'];
-    requirePost(in_array($mid, ['11', '13', '21', '23'], true), 'hotel_source_binding_public_scope_invalid');
-    $url = 'https://t.me/any_toour/'.$mid;
-    $embedded = parseTransferPublicWidget($read($url.'?embed=1&mode=tme'), 'any_toour', $mid);
-    $archive = parseTransferPublicWidget($read('https://t.me/s/any_toour?before='.((int)$mid+1)), 'any_toour', $mid);
+    $knownMids = $mainChannel ? SOURCE_BINDING_MAIN_MIDS : SOURCE_BINDING_SOURCE_MIDS;
+    requirePost(in_array($mid, $knownMids, true), 'hotel_source_binding_public_scope_invalid');
+    $handle = $mainChannel ? 'anytour' : 'any_toour';
+    $url = 'https://t.me/'.$handle.'/'.$mid;
+    $embedded = parseTransferPublicWidget($read($url.'?embed=1&mode=tme'), $handle, $mid);
+    $archive = parseTransferPublicWidget($read('https://t.me/s/'.$handle.'?before='.((int)$mid+1)), $handle, $mid);
     foreach ([$embedded, $archive] as $public) {
         requirePost($public['single_photo'] && $public['published_unixtime'] === $row['source_public_unixtime']
             && $public['caption_sha256'] === $row['source_public_caption_sha256']
@@ -1203,25 +1230,130 @@ function observeTelegramSourceBindingPublic(array $row, callable $read): array
     $buttons = $archive['buttons'];
     $button = $buttons[0] ?? [];
     requirePost(count($buttons) === 1 && is_string($button['hotel_url'] ?? null)
-        && $button['text'] === '✈️ Узнать стоимость тура' && $button['url_sha256'] === $row['source_button_sha256']
+        && $button['text'] === ($mainChannel ? '✈️ Рассчитать на мои даты' : '✈️ Узнать стоимость тура')
+        && $button['url_sha256'] === $row['source_button_sha256']
         && ($embedded['buttons'] === [] || $embedded['buttons'] === $buttons), 'hotel_source_binding_public_button_changed');
     return ['source_message_id'=>$mid, 'embed_sha256'=>$embedded['html_sha256'], 'archive_sha256'=>$archive['html_sha256'],
         'caption_sha256'=>$embedded['caption_sha256'], 'photo_marker_sha256'=>$embedded['photo_marker_sha256'],
         'published_unixtime'=>$embedded['published_unixtime'], 'button_sha256'=>$button['url_sha256']];
 }
 
-/** This exact recovery packet is bound to #1777's native read and the #1566 archive proof. */
-function checkTelegramSourceBindings(string $root, string $applicationSha, string $evidenceDigest): array
+/** Run both journal fences and the public reads through one exact channel profile. */
+function checkTelegramSourceBindingObservations(array $rows, bool $mainChannel,
+    callable $journalCheck, callable $publicCheck): array
 {
-    sourceBindingDiagnosticStage('evidence', null, static function () use ($evidenceDigest): void {
+    $expectedMids = $mainChannel ? SOURCE_BINDING_MAIN_MIDS : SOURCE_BINDING_SOURCE_MIDS;
+    $actualMids = array_map(static fn(array $row): string => (string)($row['source_message_id'] ?? ''), $rows);
+    $expectedSorted = $expectedMids;
+    $actualSorted = $actualMids;
+    sort($expectedSorted, SORT_STRING);
+    sort($actualSorted, SORT_STRING);
+    sourceBindingDiagnosticStage('evidence', null, static function () use ($actualSorted, $expectedSorted): void {
+        requirePost($actualSorted === $expectedSorted, 'hotel_source_binding_diagnostic_scope_invalid');
+    }, $mainChannel);
+
+    $publicReadback = [];
+    foreach ($rows as $row) {
+        $mid = (string)$row['source_message_id'];
+        sourceBindingDiagnosticStage('journal', $mid, static fn() => $journalCheck($row), $mainChannel);
+        $publicReadback[] = sourceBindingDiagnosticStage(
+            'public', $mid, static fn() => $publicCheck($row), $mainChannel);
+    }
+    foreach ($rows as $row) {
+        $mid = (string)$row['source_message_id'];
+        sourceBindingDiagnosticStage('journal', $mid, static fn() => $journalCheck($row), $mainChannel);
+    }
+    return $publicReadback;
+}
+
+/** This packet binds the five already published posts to the original registry and public observations. */
+function telegramMainHotelBindingPlan(string $evidenceDigest): array
+{
+    requirePost($evidenceDigest === 'df64b34bbbed3df7a1c2af3408f5135e3cc01ac908fbc7bd5f8dd22406a862b9', 'hotel_source_binding_evidence_changed');
+    return [
+        [
+            'source_publication_id' => 1383,
+            'source_version_id' => 6103,
+            'source_message_id' => '1788',
+            'source_public_unixtime' => 1794745986,
+            'source_public_caption_sha256' => '3bc6b4119768c6c07e894fa5590370fc0ca3709cb020cf02b3f99894ed6fa2a9',
+            'source_public_photo_sha256' => 'c24827412de4aa2bd6aa83182d3d76b5ad3d61256358f0a36c846a504c939733',
+            'hotel_id' => 245,
+            'hotel_title' => 'JAZ Sharm Dreams',
+            'source_content_hash' => 'ef5192751cb28325c87d257fa25abdf3362ec5218c903fb42c827cce4b420ef2',
+            'source_photo_sha256' => '47ca7cdb88c5e33e73d7f7888892ecae37e1823afeefe7c43389dd3f7d398e62',
+            'source_button_sha256' => '95776f90fc660e4b4c242ad9a01655d65993d3c4b3338fbdf82b840ceeb46886',
+        ],
+        [
+            'source_publication_id' => 1363,
+            'source_version_id' => 4373,
+            'source_message_id' => '1787',
+            'source_public_unixtime' => 1794570684,
+            'source_public_caption_sha256' => 'd22cf0015619d0b5201880ca6420fdbdd6f4a590033955f2edb06ec9f5c12898',
+            'source_public_photo_sha256' => 'b75a94e4d17830dadc4bf8ab7e6f77a2b311d09d2f998b84b00519ed40bcd168',
+            'hotel_id' => 1422,
+            'hotel_title' => 'Papillon Zeugma Relaxury',
+            'source_content_hash' => '716364b8de9e4edce011b44695954a2e37456bdc7bbfb4cc89f9a48f7845c773',
+            'source_photo_sha256' => '128053547c442c4cbb81efe583c1a48fc2a74c79a47ab3e3d019932dcf065c23',
+            'source_button_sha256' => '874bfdd65b79e767f088f437a3e13b7f121b99bafc746396edafa6bf9a72bfa6',
+        ],
+        [
+            'source_publication_id' => 1517,
+            'source_version_id' => 7045,
+            'source_message_id' => '1790',
+            'source_public_unixtime' => 1794913040,
+            'source_public_caption_sha256' => '8e5152fa0b12ffc5a2b25232a6714f36aa4db05315fa7f55822fa9cf0f898e2b',
+            'source_public_photo_sha256' => '70de07c970ecc68097a074017bc1c5042ec9f45476662c22b894e348f06d99a2',
+            'hotel_id' => 1042,
+            'hotel_title' => 'Belek Beach Resort',
+            'source_content_hash' => '4d8f11249871d4b405c66f5d804855fa0ce6f8b12fdef3f1f140b5cd195e3121',
+            'source_photo_sha256' => 'c3a703dad138c5046dad66377435bae5815598bd45a1a38dec58e4036bbcd492',
+            'source_button_sha256' => 'f410e0c2f8bb0daa7ae3d9f4ada40e6f7da9b6dc32cf56d5e376263726fce802',
+        ],
+        [
+            'source_publication_id' => 1162,
+            'source_version_id' => 3442,
+            'source_message_id' => '1784',
+            'source_public_unixtime' => 1794307769,
+            'source_public_caption_sha256' => '73597bbd853f31755bbb3d1ff3c64dc398cf96f6e1de603eebb656c60807b50c',
+            'source_public_photo_sha256' => 'c314650d50aa02b14ab343670b6e32a84d3f20aad07538307fed696ee265ce99',
+            'hotel_id' => 50869,
+            'hotel_title' => 'Riu Sri Lanka',
+            'source_content_hash' => '34efe0f8d456afeaf52dde030a050b0123901e39765b4cbe91a3902a225bf10f',
+            'source_photo_sha256' => '29f290227e00a3a7f6b1c20c8e151a982030ca26864653d0278c99874ef93c02',
+            'source_button_sha256' => '24bde0f15777cdd7b3a5676a4992a4902f4389aaa71cae7eadf2ef8ede4fa311',
+        ],
+        [
+            'source_publication_id' => 89,
+            'source_version_id' => 101,
+            'source_message_id' => '1763',
+            'source_public_unixtime' => 1793347339,
+            'source_public_caption_sha256' => '86984be6a1f468449446727ecc896d6f8187f75c009e550044f6513616b8c8cd',
+            'source_public_photo_sha256' => '4d0d5d4bb391b65532a4e80c1fb0632cb47c6ee86ba149eb7eed05e46dfa89bb',
+            'hotel_id' => 90236,
+            'hotel_title' => 'The V Luxury Resort',
+            'source_content_hash' => '35e7d7c64c33d70e2a31995819284085231918e644c528982a6fe588213c7050',
+            'source_photo_sha256' => 'be9f4175b967ef48d6d29ffb2f2ecc9c1365d26f2d84e3c646a54276a8110d2e',
+            'source_button_sha256' => '7a618c3a17a9f0c8347e828dab6e9c4cdc28d168062151adcf1cc2e2a26e40f5',
+        ],
+    ];
+}
+
+/** Verify an exact source or main-channel binding packet on the installed application. */
+function checkTelegramSourceBindings(string $root, string $applicationSha, string $evidenceDigest, bool $mainChannel = false): array
+{
+    $mainPlan = sourceBindingDiagnosticStage('evidence', null, static function () use ($evidenceDigest, $mainChannel): ?array {
+        if ($mainChannel) return telegramMainHotelBindingPlan($evidenceDigest);
         requirePost($evidenceDigest === '03a4db29b000b314f7af2dc32df99b96fce30590bfc09f674532267ba18be7c6',
             'hotel_source_binding_evidence_changed');
+        return null;
     });
     sourceBindingDiagnosticStage('runtime', null, static fn() => transferRuntime($root, $applicationSha));
     sourceBindingDiagnosticStage('bootstrap', null, static function () use ($root): void {
         ob_start();
         try {
             require_once $root.'/config.php';
+            require_once $root.'/services/ProjectConfig.php';
             require_once $root.'/services/ChannelPostRegistryService.php';
         } finally {
             ob_end_clean();
@@ -1230,7 +1362,7 @@ function checkTelegramSourceBindings(string $root, string $applicationSha, strin
     sourceBindingDiagnosticStage('project', null, static function (): void {
         requirePost(ProjectConfig::projectId() === 'anytour', 'hotel_source_binding_project_changed');
     });
-    $rows = [
+    $rows = $mainPlan ?? [
         [
             'source_publication_id' => 102,
             'source_version_id' => 16738,
@@ -1283,18 +1415,13 @@ function checkTelegramSourceBindings(string $root, string $applicationSha, strin
     sourceBindingDiagnosticStage('operations', null, static function (): void {
         requirePost(realpath(POST_OPS) === POST_OPS && is_dir(POST_OPS), 'hotel_source_binding_operations_changed');
     });
-    $publicReadback = [];
-    foreach ($rows as $row) {
-        $mid = $row['source_message_id'];
-        sourceBindingDiagnosticStage('journal', $mid,
-            static fn() => assertTransferSourceJournalClear($row['source_publication_id']));
-        $publicReadback[] = sourceBindingDiagnosticStage('public', $mid,
-            static fn() => observeTelegramSourceBindingPublic($row, __NAMESPACE__.'\\readTransferPublicUrl'));
-    }
-    foreach ($rows as $row) {
-        sourceBindingDiagnosticStage('journal', $row['source_message_id'],
-            static fn() => assertTransferSourceJournalClear($row['source_publication_id']));
-    }
+    $publicReadback = checkTelegramSourceBindingObservations(
+        $rows,
+        $mainChannel,
+        static fn(array $row) => assertTransferSourceJournalClear($row['source_publication_id']),
+        static fn(array $row) => observeTelegramSourceBindingPublic(
+            $row, __NAMESPACE__.'\\readTransferPublicUrl', $mainChannel)
+    );
     sourceBindingDiagnosticStage('runtime', null, static fn() => transferRuntime($root, $applicationSha));
     $pdo = sourceBindingDiagnosticStage('database', null, static fn() => ConversationDb::connection());
     sourceBindingDiagnosticStage('database', null, static function () use ($pdo): void {
@@ -1302,15 +1429,15 @@ function checkTelegramSourceBindings(string $root, string $applicationSha, strin
     });
     $registry = sourceBindingDiagnosticStage('database', null,
         static fn() => new ChannelPostRegistryService($pdo));
-    sourceBindingDiagnosticStage('channel', null, static function () use ($registry): void {
-        $channel = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1002262666616');
-        requirePost($channel && (int)$channel['id'] === 10, 'hotel_source_binding_channel_changed');
+    sourceBindingDiagnosticStage('channel', null, static function () use ($registry, $mainChannel): void {
+        $channel = $registry->channel('anytour', 'telegram', 'anyru_bot', $mainChannel ? '-1001845835645' : '-1002262666616');
+        requirePost($channel && (int)$channel['id'] === ($mainChannel ? 6 : 10), 'hotel_source_binding_channel_changed');
     });
     sourceBindingDiagnosticStage('transaction', null,
         static fn() => $pdo->exec('SET TRANSACTION READ ONLY'));
     $results = sourceBindingDiagnosticStage('rows', null,
-        static fn() => restoreTelegramHotelSourceBindings($pdo, $registry, $rows, $evidenceDigest));
-    return ['schema'=>1, 'ok'=>true, 'operation'=>'telegram_hotel_source_binding_v1',
+        static fn() => restoreTelegramHotelSourceBindings($pdo, $registry, $rows, $evidenceDigest, false, $mainChannel));
+    return ['schema'=>1, 'ok'=>true, 'operation'=>$mainChannel ? 'telegram_main_hotel_binding_v1' : 'telegram_hotel_source_binding_v1',
         'mode'=>'read_only', 'application_sha'=>$applicationSha, 'evidence_sha256'=>$evidenceDigest,
         'provider_write_attempts'=>0, 'supplier_requests'=>0, 'bot_starts'=>0, 'results'=>$results,
         'public_readback'=>$publicReadback, 'finished_at_utc'=>gmdate(DATE_ATOM)];
@@ -2909,7 +3036,8 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     $command = $argv[1] ?? '';
     $packetCheck = $command === '--check-ranked-transfer-data' && count($argv) === 4;
     $packetApply = $command === '--apply-ranked-transfer-data' && count($argv) === 6;
-    $sourceBindings = $command === '--check-telegram-source-bindings';
+    $mainBindings = $command === '--check-telegram-existing-hotel-bindings';
+    $sourceBindings = $command === '--check-telegram-source-bindings' || $mainBindings;
     $packetPlan = null;
     $publisherPilot = in_array($command, ['--check-publisher-keyboard-pilot','--apply-publisher-keyboard-pilot'], true);
     $publisherMediaPilot = in_array($command, ['--check-publisher-media-pilot','--apply-publisher-media-pilot'], true);
@@ -2934,7 +3062,7 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         }
         $parent = $rankedUnreached ? rankedUnreachedEvidence() : null;
         if ($sourceBindings && count($argv) === 4) {
-            $result = checkTelegramSourceBindings($root, $argv[2], $argv[3]);
+            $result = checkTelegramSourceBindings($root, $argv[2], $argv[3], $mainBindings);
         } elseif ($publisherMediaPilot && count($argv) === 3 && $command === '--check-publisher-media-pilot') {
             $plan = publisherMediaPlan($root, $argv[2]);
             $result = ['ok'=>true, 'operation'=>$plan['operation'], 'mode'=>'offline_plan_check',
@@ -2975,7 +3103,8 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         $result = ['ok'=>false,'operation'=>$rankedUnreached ? RANKED_UNREACHED_OPERATION : ($rankedResume ? RANKED_RESUME_OPERATION : ($rankedContinuation ? RANKED_CONTINUATION_OPERATION
             : ($remaining ? REMAINING_TRANSFER_OPERATION : transferProfileOperation($next)))),'state'=>'requires_readback',
             'reason'=>transferReason($error)];
-        if ($sourceBindings) $result = ['ok'=>false, 'operation'=>'telegram_hotel_source_binding_v1',
+        if ($sourceBindings) $result = ['ok'=>false,
+            'operation'=>$mainBindings ? 'telegram_main_hotel_binding_v1' : 'telegram_hotel_source_binding_v1',
             'state'=>'requires_readback'] + sourceBindingDiagnosticFailure($error);
         if ($publisherPilot) $result = ['ok'=>false, 'operation'=>'hotel_publisher_keyboard_pilot',
             'state'=>'requires_readback', 'full_transfer'=>false, 'message_id'=>'1047', 'reason'=>transferReason($error)];

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once dirname(__DIR__) . '/services/ChannelPostRegistryService.php';
 require_once dirname(__DIR__) . '/services/ChannelPostAutomationService.php';
+require_once dirname(__DIR__) . '/services/SourceQualificationPrompt.php';
 require_once dirname(__DIR__) . '/integrations/ChannelPostIncomingAdapter.php';
 require_once __DIR__ . '/fixtures/channel_post_registry_fixture.php';
 require_once dirname(__DIR__) . '/tools/anytour_existing_post_batch.php';
@@ -777,6 +778,99 @@ postCheck('source hotel binding replay returns the restored version without a se
     && $readBindingTables() === $bindingAfterTables);
 
 
+
+[$mainBindingDb, $mainBindingRegistry, $mainBindingTransfer, , $mainBindingMessage] = hotelTransferFixture();
+$mainBindingTarget = $mainBindingRegistry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+$mainBindingToken = 'p_' . str_repeat('h', 24);
+$mainBindingMid = '1788';
+$mainBindingDb->prepare('INSERT INTO post_publications (post_channel_id,source_id,external_message_id,start_payload)
+    VALUES (?,?,?,?)')->execute([$mainBindingTarget['id'], $mainBindingTarget['source_id'], $mainBindingMid, $mainBindingToken]);
+$mainBindingMessage['message_id'] = (int)$mainBindingMid;
+$mainBindingMessage['chat']['id'] = -1001845835645;
+$mainBindingMessage['chat']['username'] = 'anytour';
+$mainBindingMessage['caption'] = 'Сегодня отличное предложение для отдыха в Египте.';
+$mainBindingButton = $mainBindingTarget['bot_url'].'?start='.$mainBindingToken;
+$mainBindingMessage['reply_markup']['inline_keyboard'][0][0]['url'] = $mainBindingButton;
+$mainBindingSnapshot = ChannelPostIncomingAdapter::telegramSnapshot($mainBindingMessage);
+$mainBindingSnapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($mainBindingSnapshot);
+$mainBinding = $mainBindingRegistry->registerPublication('anytour', 'telegram', 'anyru_bot',
+    '-1001845835645', $mainBindingMid, $mainBindingSnapshot);
+$mainBindingRegistry->confirmObservedButton($mainBinding['publication_id'], $mainBinding['version_id'],
+    ['verified'=>true,'button_verified'=>true]);
+$mainBindingBefore = $mainBindingRegistry->resolveToken('anytour', 'telegram', 'anyru_bot', $mainBindingToken);
+$mainBindingRow = [
+    'source_publication_id'=>$mainBinding['publication_id'],
+    'source_version_id'=>$mainBinding['version_id'],
+    'source_message_id'=>$mainBindingMid,
+    'hotel_id'=>245,
+    'hotel_title'=>'JAZ Sharm Dreams',
+    'source_content_hash'=>$mainBinding['content_hash'],
+    'source_photo_sha256'=>hash('sha256', $mainBindingMessage['photo'][0]['file_unique_id']),
+    'source_button_sha256'=>hash('sha256', $mainBindingButton),
+];
+$mainBindingDigest = hash('sha256', 'accepted-main-binding-fixture');
+$mainBindingPreview = \AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings(
+    $mainBindingDb, $mainBindingRegistry, [$mainBindingRow], $mainBindingDigest, false, true);
+postCheck('main hotel binding preview preserves the existing post and token',
+    $mainBindingPreview[0]['state'] === 'ready' && $mainBindingBefore['state'] === 'sent'
+    && SourceQualificationPrompt::publicationContext($mainBindingBefore)['hotel_name'] === ''
+    && $mainBindingRegistry->resolveToken('anytour', 'telegram', 'anyru_bot', $mainBindingToken) === $mainBindingBefore);
+$mainBindingApplied = \AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings(
+    $mainBindingDb, $mainBindingRegistry, [$mainBindingRow], $mainBindingDigest, true, true);
+$mainBindingAfter = $mainBindingRegistry->resolveToken('anytour', 'telegram', 'anyru_bot', $mainBindingToken);
+$mainBindingExpected = $mainBindingBefore['snapshot'];
+$mainBindingExpected['title'] = $mainBindingRow['hotel_title'];
+$mainBindingExpected['metadata']['hotel_catalog_id'] = $mainBindingRow['hotel_id'];
+postCheck('main hotel binding reuses the public button and gives Telegram the canonical hotel name',
+    $mainBindingApplied[0]['state'] === 'restored'
+    && $mainBindingAfter['snapshot'] === $mainBindingExpected
+    && $mainBindingAfter['content_hash'] === $mainBindingBefore['content_hash']
+    && $mainBindingAfter['receipt']['write_attempts'] === 0
+    && SourceQualificationPrompt::publicationContext($mainBindingAfter)['hotel_name'] === 'JAZ Sharm Dreams'
+    && $mainBindingRegistry->pendingPublications('anytour', 'telegram', 'anyru_bot') === []);
+$mainBindingReplay = \AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings(
+    $mainBindingDb, $mainBindingRegistry, [$mainBindingRow], $mainBindingDigest, true, true);
+postCheck('main hotel binding replay does not change the current version',
+    $mainBindingReplay[0]['state'] === 'already_restored'
+    && $mainBindingReplay[0]['version_id'] === $mainBindingAfter['version_id']);
+
+$mainObservationPlan = \AnyTour\ExistingPostBatch\telegramMainHotelBindingPlan(
+    'df64b34bbbed3df7a1c2af3408f5135e3cc01ac908fbc7bd5f8dd22406a862b9');
+$mainObservationJournal = [];
+$mainObservationPublic = [];
+$mainObservationReadback = \AnyTour\ExistingPostBatch\checkTelegramSourceBindingObservations(
+    $mainObservationPlan,
+    true,
+    static function(array $row) use (&$mainObservationJournal): void {
+        $mainObservationJournal[] = $row['source_message_id'];
+    },
+    static function(array $row) use (&$mainObservationPublic): array {
+        $mainObservationPublic[] = $row['source_message_id'];
+        return ['source_message_id'=>$row['source_message_id']];
+    }
+);
+$mainObservationExpected = array_column($mainObservationPlan, 'source_message_id');
+postCheck('main binding command orchestration checks all five public posts between two journal fences',
+    count($mainObservationReadback) === 5
+    && $mainObservationPublic === $mainObservationExpected
+    && $mainObservationJournal === array_merge($mainObservationExpected, $mainObservationExpected));
+$crossProfileRefused = false;
+try {
+    \AnyTour\ExistingPostBatch\checkTelegramSourceBindingObservations(
+        $mainObservationPlan,
+        false,
+        static fn(array $row) => null,
+        static fn(array $row): array => []
+    );
+} catch (RuntimeException $error) {
+    $failure = \AnyTour\ExistingPostBatch\sourceBindingDiagnosticFailure($error);
+    $crossProfileRefused = $failure === [
+        'stage'=>'evidence',
+        'reason'=>'hotel_source_binding_diagnostic_scope_invalid',
+    ];
+}
+postCheck('main binding command refuses the small-channel diagnostic profile', $crossProfileRefused);
+
 $publicBindingUrl = 'https://t.me/any_toour/21';
 $publicBindingButton = 'https://t.me/anyru_bot?start=p_'.str_repeat('a', 24);
 $publicBindingLabel = '✈️ Узнать стоимость тура';
@@ -849,8 +943,11 @@ postCheck('source binding diagnostic replaces private exception content with a f
 postCheck('source binding diagnostic JSON excludes exception text, SQL, URL, token and stack',
     preg_match('/Secret|ProjectConfig|SELECT|https:|token|stack/i', json_encode($privateDiagnostic, JSON_THROW_ON_ERROR)) === 0);
 postCheck('source binding diagnostic rejects a MID outside the four-row packet',
-    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\sourceBindingDiagnosticStage('public', '24', static fn()=>true),
-        'hotel_source_binding_diagnostic_scope_invalid'));
+    $bindingDiagnostic('public', '24', new RuntimeException('unexpected_diagnostic_body')) === [
+        'stage'=>'public',
+        'reason'=>'hotel_source_binding_diagnostic_scope_invalid',
+        'source_message_id'=>'24',
+    ]);
 
 /** Real receive/registry/worker flow; the only provider is this in-memory fixture. */
 function historicalPublisherKeyboardFixture(array $changes = []): array
