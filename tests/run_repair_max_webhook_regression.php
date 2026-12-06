@@ -1210,5 +1210,57 @@ repairCheck('other device keys and other companies remain outside the Apple cate
     AppleService39PilotCatalog::landingPayloadForPost('device-unknown') === null
     && AppleService39PilotCatalog::resolve('repair_two',AppleService39PilotCatalog::BOT,'as39_device-ipad') === null);
 
+$maxRecoveryEnv=getenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+try{
+    $recoveryPdo=repairFixture();$recoverySent=[];$recoveryNotices=[];$recoveryFail=false;
+    $recoveryFactory=static function()use(&$recoverySent,&$recoveryFail):MaxMessengerAdapter{
+        return new MaxMessengerAdapter(static function($chat,string $text)use(&$recoverySent,&$recoveryFail){
+            $recoverySent[]=$text;
+            if($recoveryFail)throw new RuntimeException('fixture uncertain');
+            return 'recovery_fixture_'.count($recoverySent);
+        },null,'system',null,false);
+    };
+    $recoveryHandle=static function(array $update,?callable $adapter=null)use($recoveryFactory,&$recoveryNotices):array{
+        return RepairMaxWebhookService::handle('appleservice39',str_repeat('a',32),$update,$adapter??$recoveryFactory,
+            static function(int $id)use(&$recoveryNotices):void{$recoveryNotices[]=$id;});
+    };
+    $connection=ProjectMaxConnection::resolve('appleservice39');
+    putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+    repairCheck('MAX recovery is off without an explicit epoch',
+        !RepairMaxWebhookService::recoverAppleCurrent($connection,$recoveryFactory)['enabled']&&$recoverySent===[]);
+    $historical=repairStart(9900,'as39_x_battery',1800000500000);
+    $recoveryHandle($historical,$constructionFailure);
+    $activation=time()-1;
+    putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX='.$activation);
+    $fresh=repairStart(9901,'as39_x_battery',1800000500001);
+    $blocked=repairStart(9902,'as39_x_battery',1800000500002);
+    $changed=repairStart(9903,'as39_x_battery',1800000500003);
+    $uncertain=repairStart(9904,'as39_x_battery',1800000500004);
+    foreach([$fresh,$blocked,$changed] as $pending)repairCheck('capture new enrolled MAX pending without dispatch',
+        $recoveryHandle($pending,$constructionFailure)['status']===503);
+    $recoveryFail=true;$recoveryHandle($uncertain);$recoveryFail=false;
+    $blockedId=(int)repairConversation($recoveryPdo,'appleservice39',9902)['id'];
+    AppleService39ReplyFence::markManagerDispatch($recoveryPdo,$blockedId,99,'text');
+    $recoveryHandle(repairStart(9903,'as39_model-iphone-8',1800000500005));
+    $before=count($recoverySent);$push=count($recoveryNotices);
+    $history=(int)$recoveryPdo->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+    $now=time()+31;
+    $report=RepairMaxWebhookService::recoverAppleCurrent($connection,$recoveryFactory,$now);
+    $freshId=(int)repairConversation($recoveryPdo,'appleservice39',9901)['id'];
+    repairCheck('MAX forward recovery sends only the current saved pending reply without another webhook or handoff',
+        $report['enabled']&&$report['selected']===1&&$report['delivered']===1&&$report['failed']===0
+        &&repairEntryIntent($recoveryPdo,$freshId)['state']==='delivered'&&count($recoverySent)===$before+1
+        &&count($recoveryNotices)===$push&&(int)$recoveryPdo->query('SELECT COUNT(*) FROM messages')->fetchColumn()===$history+1);
+    $again=RepairMaxWebhookService::recoverAppleCurrent($connection,$recoveryFactory,$now);
+    repairCheck('MAX recovery and original webhook never send the same reply twice',
+        $again['selected']===0&&$recoveryHandle($fresh)['result']==='duplicate'&&count($recoverySent)===$before+1);
+    repairCheck('MAX historical, manager dispatch and uncertain receipts remain held',
+        repairEntryIntent($recoveryPdo,(int)repairConversation($recoveryPdo,'appleservice39',9900)['id'])['state']==='pending'
+        &&repairEntryIntent($recoveryPdo,$blockedId)['state']==='pending'
+        &&repairEntryIntent($recoveryPdo,(int)repairConversation($recoveryPdo,'appleservice39',9904)['id'])['state']==='unknown');
+}finally{
+    if($maxRecoveryEnv===false)putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+    else putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX='.$maxRecoveryEnv);
+}
 echo 'TOTAL '.$passed.' passed'.PHP_EOL;
 
