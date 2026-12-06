@@ -1,4 +1,4 @@
-name: "#1566 Independently read the restored Sunny Days context"
+name: "#1566 Reconcile Turunc from the original held receipt without replay"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '41929703131be0649b50f1f217f987137eb1bcf2' &&
+      github.event.before == 'ae373abab78c20e6b0c510a4e6e4e3524aeeaf2f' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -25,14 +25,74 @@ jobs:
         with:
           ref: 961610308f673bc7aa3d91ce47416cc146666698
           persist-credentials: false
-      - name: Prepare readback output
-        run: mkdir -p pub
-      - name: Stage the specific existing-context editor
+      - name: Stage read-only Turunc reconciliation
         run: |
-          set -euo pipefail
-          mkdir -p pub/packet
-          cp tools/direct_demand/operations/max-existing-photo/{editor.php,restore_sunny_days_context.php} pub/packet/
-          php -l pub/packet/restore_sunny_days_context.php
+          mkdir -p pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $sha = 'abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
+          $mid = 'mid.ffffc1752b045fed019fa7b14aea5ee5';
+          $out = ['original_run' => 47661229820, 'original_job' => 146118999931, 'mid' => $mid,
+              'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0, 'ok' => false];
+          $db = null;
+          try {
+              if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha) {
+                  throw new RuntimeException('installed_app_changed');
+              }
+              ob_start();
+              try {
+                  require $root . '/config.php';
+                  require_once $root . '/services/ChannelPostRuntime.php';
+              } finally { ob_end_clean(); }
+              $db = ConversationDb::connection();
+              if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
+                  throw new RuntimeException('read_only_registry_unavailable');
+              }
+              $reg = new ChannelPostRegistryService($db);
+              $query = $db->prepare('SELECT p.id, p.current_version_id, v.id AS version_id, v.state, v.write_attempts, v.claim_token,
+                  v.error_reason, v.snapshot_json, v.receipt_json FROM post_publications p LEFT JOIN post_versions v ON v.publication_id=p.id
+                  WHERE p.post_channel_id=4 AND p.external_message_id=? ORDER BY v.id DESC LIMIT 10');
+              $query->execute([$mid]);
+              $rows = [];
+              $current = null;
+              foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                  $snapshot = json_decode((string)$row['snapshot_json'], true);
+                  $receipt = json_decode((string)$row['receipt_json'], true);
+                  if ((int)$row['version_id'] === (int)$row['current_version_id']) $current = $reg->publication((int)$row['id']);
+                  $rows[] = ['publication_id'=>(int)$row['id'],'version_id'=>(int)$row['version_id'],'current'=>(int)$row['version_id']===(int)$row['current_version_id'],
+                      'state'=>$row['state'],'error_reason'=>$row['error_reason'],'write_attempts'=>(int)$row['write_attempts'],'claimed'=>!empty($row['claim_token']),
+                      'hotel_id'=>(int)($snapshot['metadata']['hotel_catalog_id']??0),
+                      'receipt_state'=>$receipt['state']??null,'write_outcome'=>$receipt['write_outcome']??null];
+              }
+              $query->closeCursor();
+              $lock = $db->prepare('SELECT IS_FREE_LOCK(?)');
+              $lock->execute([ChannelPostRegistryService::reviewedMaxMediaLockName($mid)]);
+              $out['target_sql_lock_free'] = (int)$lock->fetchColumn() === 1;
+              $lock->closeCursor();
+              $r = ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+              $m = $r['data'] ?? null;
+              if (($r['http']??0) !== 200 || !is_array($m) || ($m['body']['mid']??'')!==$mid
+                  || ($m['recipient']['chat_type']??'')!=='channel' || (string)($m['recipient']['chat_id']??'')!=='-68765999669267') {
+                  throw new RuntimeException('exact_target_read_unavailable');
+              }
+              $s = ChannelPostIncomingAdapter::maxSnapshot($m);
+              $buttons = [];
+              foreach ($s['keyboard'] ?? [] as $group) foreach ($group as $b) {
+                  $buttons[] = ['label'=>$b['text']??null,'matches_registry'=>is_array($current)&&($b['url']??'')===ChannelPostButtonTransport::buttonUrl($current)];
+              }
+              $out += ['registry'=>$rows,'timestamp'=>$m['timestamp'],'caption_sha256'=>hash('sha256',(string)($m['body']['text']??'')),
+                  'photos'=>array_values(array_filter(array_map(static fn($v)=>$v['payload']['photo_id']??null,$m['body']['attachments']??[]))),
+                  'buttons'=>$buttons,'observed_at'=>gmdate(DATE_ATOM)];
+              $out['ok'] = true;
+          } catch (Throwable $e) {
+              $out['reason'] = $e instanceof RuntimeException ? $e->getMessage() : get_class($e);
+          } finally { if ($db !== null && $db->inTransaction()) $db->rollBack(); }
+          echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
+          exit($out['ok'] ? 0 : 2);
+          PHP
+          php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -65,7 +125,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read the exact Sunny Days public context and registry
+      - name: Read the original Turunc target without replay
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -76,20 +136,25 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php restore_sunny_days_context.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/restore_sunny_days_context.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/restore_sunny_days_context.php" --check abf9f4ad6f920a49e6b10d150f898b2166cce1ac' > pub/registry.json || test -s pub/registry.json
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["db_writes"]==d["provider_writes"]==0; print("TURUNC_UNKNOWN_READBACK "+json.dumps(d,ensure_ascii=False))'
+      - name: Independently reread the same public Turunc URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --max-time 25 --max-filesize 1200000             'https://max.ru/anytour/AZ-nsUrqXuU' > pub/turunc-public.html
           python3 - <<'PY'
-          import json
-          r=json.load(open('pub/registry.json'))
-          print("SUNNY_CONTEXT_READBACK "+json.dumps(r,ensure_ascii=False))
-          assert r['state']=='already_restored' and r['hotel_id']==473 and r['publication_id']==4104
-          assert r['db_writes']==r['provider_writes']==r['new_posts']==0 and r['version_id']>19033
+          import html,re
+          from pathlib import Path
+          page=html.unescape(Path("pub/turunc-public.html").read_text())
+          assert re.search(r'Turunc[\s\u00a0]+Hotel',page,re.I)
+          print("TURUNC_PUBLIC_ADDRESS_VERIFIED=true")
           PY
       - name: Save the exact repair receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-sunny-days-independent-readback
+          name: issue-1566-turunc-original-held-readback
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
