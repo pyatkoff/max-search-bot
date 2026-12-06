@@ -323,6 +323,30 @@ $authorizedReview = [
     'target_fingerprint'=>'4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a',
 ];
 check(maxEditPreservesApprovedReview($authorizedReview), 'the owner-authorized unchanged review may preserve media and add a button');
+$approvedNewReviews = [
+    [
+        'kind'=>'same_hotel_media_button',
+        'hotel'=>1712,
+        'target_mid'=>'mid.ffffc1752b045fed019fa7b14aea5ee5',
+        'target_media'=>['image'],
+        'target_fingerprint'=>'bf2c5db1520ff37300099576ee9882f21a9685194e1c7b308cbdad3a5843d3d2',
+    ],
+    [
+        'kind'=>'same_hotel_media_button',
+        'hotel'=>1154,
+        'target_mid'=>'mid.ffffc1752b045fed019cbd888a39056f',
+        'target_media'=>['video'],
+        'target_fingerprint'=>'8eb2daf3c8ed585da16bca579b1096ff54f861142c1541a1c2ddbe32595fca5c',
+    ],
+];
+foreach ($approvedNewReviews as $review) {
+    check(maxEditPreservesApprovedReview($review),
+        'each owner-authorized same-hotel review keeps its exact MID, media and preimage');
+    check(!maxEditPreservesApprovedReview(array_replace($review,['hotel'=>999999])),
+        'an approved review cannot be rebound to another hotel');
+    check(!maxEditPreservesApprovedReview(array_replace($review,['target_mid'=>$authorizedReview['target_mid']])),
+        'an approved review cannot be moved to another MID');
+}
 foreach ([
     ['kind'=>'same_hotel_media_caption'],
     ['hotel'=>129405],
