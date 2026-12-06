@@ -330,16 +330,16 @@ final class RepairMaxWebhookService
         if (!$entryReply) return true;
         // The latest recognized entry owns the saved reply, even for an A -> B -> A switch.
         // An opaque start is not a new recognized repair intent.
-        $q = $pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type='bot_started' ORDER BY id DESC");
+        $safeJson = "CASE WHEN JSON_VALID(payload_json) THEN payload_json ELSE '{}' END";
+        $q = $pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type='bot_started'
+            AND (NOT JSON_VALID(payload_json) OR JSON_EXTRACT($safeJson,'$.repair_entry_reply') IS NOT NULL)
+            ORDER BY id DESC LIMIT 1");
         $q->execute([$conversationId]);
-        $latest = null;
-        while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
-            $data = json_decode((string)$row['payload_json'],true);
-            if (!is_array($data)) return false;
-            if (array_key_exists('repair_entry_reply',$data)) { $latest = (int)$row['id']; break; }
-        }
+        $latest = $q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
-        if ($latest !== $eventId) return false;
+        if (!$latest || (int)$latest['id'] !== $eventId) return false;
+        $latestPayload = json_decode((string)$latest['payload_json'],true);
+        if (!is_array($latestPayload) || !is_array($latestPayload['repair_entry_reply'] ?? null)) return false;
         $meta = json_decode((string)$owner['metadata_json'],true);
         if (!is_array($meta)) return false;
         $known = self::contextFingerprint($meta['repair_context'] ?? []);

@@ -385,6 +385,30 @@ repairCheck('Apple fresh context is retained without bot interruption after mana
     && repairEntryIntent($pdo,$managerConversationId)['state']==='suppressed'
     && json_decode(repairConversation($pdo,'appleservice39',7034)['metadata_json'],true)['repair_context']['model']==='iPhone 8');
 
+$managerRaceStart=repairStart(7035);
+$handle('appleservice39',$managerRaceStart,$constructionFailure);
+$managerRaceId=(int)repairConversation($pdo,'appleservice39',7035)['id'];
+$replyBeforeClaim=static function(ProjectMaxConnection $connection)use($pdo,$factory,$managerRaceId):MaxMessengerAdapter{
+    $pdo->exec("UPDATE conversations SET status='manager',manager_id=99 WHERE id=$managerRaceId");
+    $pdo->prepare("INSERT INTO messages(conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES(?,'outbound','manager','99','max','synthetic_manager_race','Fixture','{}')")->execute([$managerRaceId]);
+    return $factory($connection);
+};
+$before=count($sent);
+$handle('appleservice39',$managerRaceStart,$replyBeforeClaim);
+repairCheck('Apple manager response recorded during adapter construction fences the claim', count($sent)===$before
+    && repairEntryIntent($pdo,$managerRaceId)['state']==='suppressed');
+
+$handle('appleservice39',repairStart(7036,'as39_x_battery',1800000000314));
+$menuPending=repairStart(7036,'as39_menu',1800000000315);
+$handle('appleservice39',$menuPending,$constructionFailure);
+$menuId=(int)repairConversation($pdo,'appleservice39',7036)['id'];
+$before=count($sent);
+$handle('appleservice39',$menuPending);
+$handle('appleservice39',$menuPending);
+repairCheck('Apple current saved menu reply recovers exactly once without erasing selected service', count($sent)===$before+1
+    && repairEntryIntent($pdo,$menuId)['state']==='delivered'
+    && json_decode(repairConversation($pdo,'appleservice39',7036)['metadata_json'],true)['repair_context']['entry_code']==='as39_x_battery');
+
 $attempts = 0;
 $ambiguous = static function () use (&$attempts): MaxMessengerAdapter {
     return new MaxMessengerAdapter(static function () use (&$attempts): bool { $attempts++; throw new RuntimeException('synthetic ambiguous provider outcome'); },null,'system',null,false);
