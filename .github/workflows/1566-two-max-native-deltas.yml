@@ -1,4 +1,4 @@
-name: "#1566 Check exact Sunrise Meraki reviewed binding in read-only mode"
+name: "#1566 Verify registered MAX source fences using fixtures"
 on:
   push:
     branches: [audit/1566-two-max-native-deltas-20261206]
@@ -6,11 +6,11 @@ on:
 permissions:
   contents: read
 jobs:
-  registry:
+  source-fences:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '53f75418c4faebd9ee72b8cbefd385d807410203' &&
+      github.event.before == '7f41a53ef8c50e4713ce5d066ee6d2b6669af28d' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -18,104 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 5e870c057d9ec26f307e99486f52438e9b1b85bd
+          ref: f167a670cd52573a83c9044a431b28b029693b33
           persist-credentials: false
-      - name: Stage the exact read-only delta comparison
+      - name: PHP lint and registered source fence body tests
         run: |
-          set -euo pipefail
-          mkdir -p pub/packet
-          cp tools/direct_demand/operations/max-existing-photo/{editor.php,bind_existing_context_batch.php} pub/packet/
-          cat > pub/packet/inspect_existing_context_remaining.php <<'PHP'
-          <?php
-          declare(strict_types=1);
-
-          require __DIR__ . '/bind_existing_context_batch.php';
-
-          $app = 'abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
-          maxEditInstalled($app);
-          $root = getcwd();
-          ob_start();
-          try {
-              require $root . '/config.php';
-              require_once $root . '/services/ChannelPostRuntime.php';
-              require_once $root . '/services/ChannelPostEntryService.php';
-          } finally {
-              ob_end_clean();
-          }
-          $row = json_decode('{"hotel_id":80964,"name":"Meraki Resort Sharm","target_mid":"mid.ffffc1752b045fed01a19c183f535af2","target_url":"https://max.ru/anytour/AaGcGD9TWvI","target_publication":160,"target_version":247,"source_mid":"mid.ffffb6caf0606fed01a19e8a7a112d24","source_url":"https://max.ru/channel_anytour/AaGeinoRLSQ","source_publication":286,"source_version":17603,"current_route":"https://max.ru/channel_anytour/AaGeinoRLSQ"}', true, 32, JSON_THROW_ON_ERROR);
-          $map = existingContextJson($root . '/resources/max2-common-v2/canonical-map-v1055.json', 3000000);
-          $pdo = ConversationDb::connection();
-          $registry = new ChannelPostRegistryService($pdo);
-          $approved = null;
-          $check = existingContextRow($pdo, $registry, $map['bindings_by_post_id'], $row, $app, $approved, null);
-          $wrongHotelRejected = !existingContextLegacyMerakiEquivalent(['hotel_id'=>1422] + $row, [], [], '', '', '', '');
-          echo maxEditJson(['state'=>'diagnosed','application_sha'=>$app,'observed_at'=>gmdate(DATE_ATOM),
-              'new_posts'=>0,'db_writes'=>$check['db_writes'],'provider_writes'=>0,'wrong_hotel_rejected'=>$wrongHotelRejected,
-              'rows'=>[$check]]), "\n";
-          PHP
-          php -l pub/packet/bind_existing_context_batch.php
-          php -l pub/packet/inspect_existing_context_remaining.php
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35); found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'): continue
-              try: fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception: continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Read one Meraki preimage and recompute the historical fingerprint
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
-                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php bind_existing_context_batch.php inspect_existing_context_remaining.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-delta-XXXXXXXX); trap "rm -f -- \"$d/bind_existing_context_batch.php\" \"$d/editor.php\" \"$d/inspect_existing_context_remaining.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/inspect_existing_context_remaining.php"' > pub/registry.json || test -s pub/registry.json
-          python3 - <<'PY'
-          import json
-          r=json.load(open('pub/registry.json'))
-          print("MAX_MERAKI_REVIEW_PRECHECK "+json.dumps(r,ensure_ascii=False))
-          assert r['state']=='diagnosed' and len(r['rows'])==1 and r['rows'][0]['hotel_id']==80964
-          assert r['provider_writes']==r['db_writes']==r['new_posts']==0
-          assert r['wrong_hotel_rejected'] and r['rows'][0]['state']=='ready_read_only' and r['rows'][0]['legacy_meraki_preimage_verified']
-          PY
-      - name: Save the exact read-only checkpoint
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1566-existing-max-two-native-deltas
-          path: pub/registry.json
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Remove temporary connection material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+          php -l tools/direct_demand/operations/max-existing-photo/editor.php
+          php -l tests/run_registered_max_source_fence_regression.php
+          php tests/run_registered_max_source_fence_regression.php
