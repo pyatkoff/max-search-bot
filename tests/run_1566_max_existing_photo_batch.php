@@ -315,4 +315,23 @@ $foreignKeyboard['snapshot']['keyboard'] = [[['text'=>'Other button']]];
 check(refuses(fn()=>maxEditRequireMediaPreimage($foreignKeyboard,$originalMixedPlan), 'original_media_preimage_changed'),
     'stop before replacing a concurrently added keyboard');
 
+$authorizedReview = [
+    'kind'=>'same_hotel_media_button',
+    'hotel'=>129406,
+    'target_mid'=>'mid.ffffc1752b045fed01a0e7baac280aa0',
+    'target_media'=>['video'],
+    'target_fingerprint'=>'4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a',
+];
+check(maxEditPreservesApprovedReview($authorizedReview), 'the owner-authorized unchanged review may preserve media and add a button');
+foreach ([
+    ['kind'=>'same_hotel_media_caption'],
+    ['hotel'=>129405],
+    ['target_mid'=>'mid.ffffc1752b045fed01a0e7baac280aa1'],
+    ['target_media'=>['image','video']],
+    ['target_fingerprint'=>str_repeat('f',64)],
+] as $change) {
+    check(!maxEditPreservesApprovedReview(array_replace($authorizedReview,$change)),
+        'authorization cannot move to another hotel, post, media, preimage or edit kind');
+}
+
 echo "MAX seven input, publisher lease and no-replay source regression passed\n";
