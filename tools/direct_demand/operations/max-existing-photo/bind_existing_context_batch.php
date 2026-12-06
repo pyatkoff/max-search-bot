@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/editor.php';
+require_once __DIR__ . '/legacy-original-context.php';
 
 const EXISTING_CONTEXT_LEASE = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
 const EXISTING_CONTEXT_COMPLETION = 'existing_max_same_hotel_context_v1';
@@ -57,10 +58,13 @@ function existingContextCheckConflicts(PDO $pdo, int $publication, int $hotel): 
 
 function existingContextApproval(array $r, array $approved, string $checkpoint): void
 {
+    $routeMatches = isset($r['original_form_url'])
+        ? existingContextLegacyRouteAbsent($r, $approved['legacy_route'] ?? [])
+        : ($approved['regions'] ?? []) === ['1'=>$r['current_route'], '213'=>$r['current_route']];
     maxEditNeed(($approved['checkpoint_sha256'] ?? '') === $checkpoint
         && ($approved['source_url'] ?? '') === $r['source_url']
         && ($approved['target_url'] ?? '') === $r['target_url']
-        && ($approved['regions'] ?? []) === ['1'=>$r['current_route'], '213'=>$r['current_route']]
+        && $routeMatches
         && ($approved['public_feeds_verified'] ?? false) === true
         && ($approved['route_writes'] ?? null) === 0 && ($approved['post_writes'] ?? null) === 0
         && ($approved['ad_clicks'] ?? null) === 0, 'approved_route_or_checkpoint_changed');
@@ -172,14 +176,20 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
     $url = maxEditUrl($mid, MAIN_MAX);
     $sourceUrl = maxEditUrl($sourceMid, HOTEL_MAX);
     $name = existingContextField($plan, 'name');
-    $expectedRoute = existingContextField($plan, 'current_route');
+    $legacyOriginal = isset($plan['original_form_url']);
     $nameKey = 'commercial-main-hotel-' . $hotel . '-v1';
     $binding = $map[$sourceId] ?? [];
     maxEditNeed($hotel > 0 && $id > 0 && $sourceId > 0 && $url === $plan['target_url']
-        && $sourceUrl === $plan['source_url'] && in_array($expectedRoute, [$sourceUrl, $url], true)
-        && (int)($binding['hotel_id'] ?? 0) === $hotel && ($binding['post_url'] ?? '') === $sourceUrl
-        && ($binding['offer_id'] ?? '') === 'max_' . $hotel && preg_match('/\Ah1_[a-f0-9]{32}\z/D', $binding['alias'] ?? '') === 1,
-        'canonical_hotel_source_changed');
+        && $sourceUrl === $plan['source_url'], 'publication_identity_changed');
+    if ($legacyOriginal) {
+        maxEditNeed(existingContextLegacySourceUnmapped($plan, $map), 'legacy_source_has_canonical_mapping');
+        existingContextVerifyOriginalForm($plan);
+    } else {
+        maxEditNeed(in_array(existingContextField($plan, 'current_route'), [$sourceUrl, $url], true)
+            && (int)($binding['hotel_id'] ?? 0) === $hotel && ($binding['post_url'] ?? '') === $sourceUrl
+            && ($binding['offer_id'] ?? '') === 'max_' . $hotel && preg_match('/\Ah1_[a-f0-9]{32}\z/D', $binding['alias'] ?? '') === 1,
+            'canonical_hotel_source_changed');
+    }
     $lockName = ChannelPostRegistryService::reviewedMaxMediaLockName($mid);
     $locked = false;
     $startedWrite = false;
@@ -254,6 +264,9 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
             && in_array($snapshot['metadata']['logical_id'] ?? '', ['', $nameKey], true),
             'existing_context_preimage_changed');
         existingContextCheckConflicts($pdo, $id, $hotel);
+        if ($legacyOriginal) {
+            existingContextVerifyLegacySource($pdo, $registry, $plan, $source, $liveSource, $native, $fingerprint);
+        }
         $checkpoint = hash('sha256', maxEditJson(['plan'=>$plan, 'app'=>$app, 'target_hash'=>$fingerprint,
             'target_snapshot_sha256'=>hash('sha256', $latest['snapshot_json']),
             'source_snapshot_sha256'=>ChannelPostIncomingAdapter::contentFingerprint($liveSource['snapshot']),
@@ -278,6 +291,9 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
         $receipt = ['completion_kind'=>EXISTING_CONTEXT_COMPLETION, 'prior_version_id'=>(int)$latest['id'],
             'hotel_id'=>$hotel, 'source_publication'=>$sourceId, 'source_version'=>(int)$source['version_id'],
             'native_content_verified'=>true, 'button_verified'=>true, 'provider_writes'=>0, 'write_attempts'=>0];
+        if ($legacyOriginal) {
+            $receipt['original_form_verified'] = $plan['original_form_url'];
+        }
         if ($legacyMeraki || $legacyPapillon) {
             $receipt['legacy_stored_fingerprint'] = $target['content_hash'];
         }
@@ -310,12 +326,19 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
 function existingContextBatch(array $args): array
 {
     [$script, $mode, $app, $planPath] = array_pad($args, 4, '');
-    $apply = $mode === '--apply';
-    maxEditNeed(in_array($mode, ['--check','--apply'], true) && count($args) === ($apply ? 5 : 4)
+    $legacy = in_array($mode, ['--check-legacy-form','--apply-legacy-form'], true);
+    $apply = in_array($mode, ['--apply','--apply-legacy-form'], true);
+    maxEditNeed(in_array($mode, ['--check','--apply','--check-legacy-form','--apply-legacy-form'], true) && count($args) === ($apply ? 5 : 4)
         && preg_match('/\A[a-f0-9]{40}\z/D', $app) === 1, 'exact_mode_and_app_required');
     $plan = existingContextJson($planPath);
-    maxEditNeed(array_is_list($plan) && count($plan) === 8 && count(array_unique(array_column($plan,'target_mid'))) === 8
-        && count(array_unique(array_column($plan,'hotel_id'))) === 8, 'unique_reviewed_batch_required');
+    if ($legacy) {
+        maxEditNeed($plan === existingContextJson(__DIR__ . '/legacy-original-context-20261207.json'),
+            'legacy_plan_outside_exact_reviewed_scope');
+    } else {
+        maxEditNeed(array_is_list($plan) && count($plan) === 8 && count(array_unique(array_column($plan,'target_mid'))) === 8
+            && count(array_unique(array_column($plan,'hotel_id'))) === 8
+            && array_column($plan, 'original_form_url') === [], 'unique_reviewed_batch_required');
+    }
     $approved = $apply ? existingContextJson($args[4]) : [];
     if ($apply) {
         maxEditNeed(($approved['state'] ?? '') === 'returned_to_hotel_content'
