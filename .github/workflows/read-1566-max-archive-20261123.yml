@@ -1,16 +1,21 @@
-name: "#1566 Preflight the specific Sunny Days hotel context repair without writes"
+name: "#1566 Restore Sunny Days hotel context on its existing MAX post"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
     paths: ['.github/workflows/read-1566-max-archive-20261123.yml']
 permissions:
   contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '2d329312a28085ba6a638544e570ec680dcc06ed' &&
+      github.event.before == '22ff4b4b66bcf3cb1b25916d6f9ffd42f0f2d7be' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -20,7 +25,45 @@ jobs:
         with:
           ref: 961610308f673bc7aa3d91ce47416cc146666698
           persist-credentials: false
-      - name: Stage the specific existing-context reader
+      - name: Authenticate PRICE terminal return and the exact preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pub
+          cat > pub/admission.json <<'JSON'
+          {"state":"returned_to_hotel_content","shared_editor":{"updated_at":"2026-12-06T14:11:14Z","body_sha256":"093d713e5d6a85e9df45a7e536659e3f13ee9409a83077d9c3bc3224b42a38bb","terminal_marker":"tg-editor-owner-max-source-7458702084-20261206","terminal_receipt":"https://github.com/pyatkoff/poisk-turov-test/actions/runs/47658841446/job/146111459123"}}
+          JSON
+          jq -e '.state=="returned_to_hotel_content" and (.shared_editor|type=="object")' pub/admission.json >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e '.user.id == 226193297 and .body == "PR1865: установлено, выпуск свободен"' > /dev/null
+          curl --silent --show-error --fail --retry 3 --retry-all-errors --retry-delay 10 \
+            -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/comments/7320449705" -o pub/handoff.json
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47643994161" |
+            jq -e '.conclusion=="success" and .head_sha=="22ff4b4b66bcf3cb1b25916d6f9ffd42f0f2d7be" and .run_attempt==1' > /dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15985017662/zip" > pub/accepted.zip
+          printf '%s  pub/accepted.zip\n' 'a4344ef1dbc873eeae140540e0812f3a666122dc97f18ccc076fd8b9d6555aab' | sha256sum --check
+          python3 - <<'PY'
+          import hashlib,json,pathlib,re,zipfile
+          admission=json.loads(pathlib.Path("pub/admission.json").read_text())
+          journal=json.loads(pathlib.Path("pub/handoff.json").read_text())
+          handoff=admission["shared_editor"]
+          assert journal["id"]==7320449705 and journal["user"]["id"]==226193297
+          assert journal["updated_at"]==handoff["updated_at"]
+          assert hashlib.sha256(journal["body"].encode()).hexdigest()==handoff["body_sha256"]
+          marker=handoff["terminal_marker"]
+          assert len(marker)>=28 and marker in journal["body"]
+          assert re.fullmatch(r"https://github\.com/pyatkoff/poisk-turov-test/actions/runs/[0-9]+(?:/job/[0-9]+)?",handoff["terminal_receipt"])
+          assert handoff["terminal_receipt"] in journal["body"]
+          with zipfile.ZipFile("pub/accepted.zip") as z:
+              r=json.loads(z.read("registry.json"))
+          assert r["state"]=="ready_read_only" and r["target_mid"]=="mid.ffffc1752b045fed019e4a6c10843f00"
+          assert r["application_sha"]=="abf9f4ad6f920a49e6b10d150f898b2166cce1ac"
+          assert r["db_writes"]==r["provider_writes"]==r["new_posts"]==0 and r["checkpoint_sha256"]=="fdd20ca79b0bb1e98a33e93ba7b2d3ca975bcf2ddb8dae9bc4a353487bbc1272"
+          PY
+      - name: Stage the specific existing-context editor
         run: |
           set -euo pipefail
           mkdir -p pub/packet
@@ -58,7 +101,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Preflight the exact Sunny Days registry context repair
+      - name: Restore the exact Sunny Days context in the registry
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -70,19 +113,19 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - editor.php restore_sunny_days_context.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/restore_sunny_days_context.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/restore_sunny_days_context.php" --check abf9f4ad6f920a49e6b10d150f898b2166cce1ac' > pub/registry.json || test -s pub/registry.json
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-sunny-context-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/restore_sunny_days_context.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/restore_sunny_days_context.php" --apply abf9f4ad6f920a49e6b10d150f898b2166cce1ac fdd20ca79b0bb1e98a33e93ba7b2d3ca975bcf2ddb8dae9bc4a353487bbc1272' > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
           import json
           r=json.load(open('pub/registry.json'))
-          print("SUNNY_CONTEXT_REPAIR_READY "+json.dumps(r,ensure_ascii=False))
-          assert r['state']=='ready_read_only' and r['hotel_id']==473 and r['publication_id']==4104
-          assert r['db_writes']==r['provider_writes']==r['new_posts']==0 and len(r['checkpoint_sha256'])==64
+          print("SUNNY_CONTEXT_REPAIR_RESULT "+json.dumps(r,ensure_ascii=False))
+          assert r['state'] in ('restored','already_restored') and r['hotel_id']==473 and r['publication_id']==4104
+          assert r['provider_writes']==r['new_posts']==0 and r['version_id']>19033
           PY
-      - name: Save the exact read-only checkpoint
+      - name: Save the exact repair receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-sunny-days-repair-preflight
+          name: issue-1566-sunny-days-repair-result
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
