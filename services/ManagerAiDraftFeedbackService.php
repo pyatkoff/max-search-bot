@@ -76,6 +76,26 @@ final class ManagerAiDraftFeedbackService
         }
     }
 
+    /** Reuse a completed manual draft only inside the same authorized owner binding. */
+    public static function currentManual(int $cid,int $actor,array $snapshot,int $seconds=600): ?array
+    {
+        if($actor<=0||!self::revision($snapshot['revision']??null)||!is_int($snapshot['latest_message_id']??null))return null;
+        $pdo=ConversationDb::connection();
+        $q=$pdo->prepare("SELECT draft_id,proposal_json,created_at FROM manager_ai_drafts WHERE conversation_id=? AND manager_id=? AND project_key=? AND context_revision=? AND instruction_revision=? AND latest_message_id=? AND preparation_job_id IS NULL AND created_at>=? AND created_at<=? ORDER BY created_at DESC,draft_id DESC LIMIT 1");
+        $now=time();
+        $q->execute([$cid,$actor,$snapshot['project_key'],$snapshot['revision'],
+            hash('sha256',ManagerAiDraftService::instructions()),$snapshot['latest_message_id'],gmdate('Y-m-d H:i:s',$now-$seconds),gmdate('Y-m-d H:i:s',$now)]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        if(!$row||!self::draftId($row['draft_id'])||!is_string($row['proposal_json'])||strlen($row['proposal_json'])>self::MAX_PROPOSAL_BYTES)return null;
+        $created=self::timestamp($row['created_at']);
+        $proposal=json_decode($row['proposal_json'],true,16);
+        $ids=array_fill_keys(array_column($snapshot['context']['messages']??[],'id'),true);
+        if($created===null||!is_array($proposal)||!self::validProposal($proposal,$ids)
+            ||$proposal['history_incomplete']!==($snapshot['context']['history_incomplete']??null))return null;
+        return $proposal+['draft_id'=>$row['draft_id'],'revision'=>$snapshot['revision'],'latest_message_id'=>$snapshot['latest_message_id'],
+            'prepared_at'=>gmdate('Y-m-d H:i:s',$created),'expires_at'=>gmdate('Y-m-d H:i:s',$created+$seconds)];
+    }
+
     private static function preparedRecord(PDO $pdo,int $cid,int $actor,string $project,string $id,string $job,string $revision,int $latest,string $json): bool
     {
         $q=$pdo->prepare('SELECT preparation_job_id,proposal_json,context_revision,latest_message_id,created_at FROM manager_ai_drafts WHERE draft_id=? AND conversation_id=? AND manager_id=? AND project_key=?');
