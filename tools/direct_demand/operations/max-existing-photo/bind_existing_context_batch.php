@@ -119,6 +119,47 @@ function existingContextLegacyMerakiEquivalent(
         && hash_equals($fingerprint, ChannelPostIncomingAdapter::contentFingerprint($saved, $button, $botUrl));
 }
 
+function existingContextLegacyPapillonEquivalent(
+    array $plan, array $target, array $native, string $fingerprint, string $button, string $label, string $botUrl
+): bool {
+    if (($plan['hotel_id'] ?? null) !== 1422 || ($plan['target_publication'] ?? null) !== 1366
+        || ($plan['target_version'] ?? null) !== 4376 || ($plan['source_publication'] ?? null) !== 438
+        || ($plan['source_version'] ?? null) !== 19492
+        || ($plan['target_mid'] ?? '') !== 'mid.ffffc1752b045fed01a1d51e37477878'
+        || ($plan['source_mid'] ?? '') !== 'mid.ffffb6caf0606fed01a1a9bbc857077d'
+        || (int)($target['version_id'] ?? 0) !== 4376
+        || ($target['content_hash'] ?? '') !== '74b01efc063d6868a3857cb9d30dad20abda0d39ac8f099caa69b75558cd882f'
+        || $fingerprint !== '1140524f76edc5a6b8eea6e1b45cd68b293e4db38fec2e1ab31b86dd222ee66b') {
+        return false;
+    }
+    $stored = $target['snapshot'];
+    $live = $native['snapshot'];
+    $normalize = static function (array $nodes): array {
+        $quotes = $visible = [];
+        foreach ($nodes as $node) {
+            if (($node['type'] ?? '') === 'quote') {
+                $quotes[] = $node;
+                continue;
+            }
+            ksort($node);
+            $visible[] = maxEditJson($node);
+        }
+        sort($visible);
+        return [count($quotes), $visible];
+    };
+    [$oldQuotes, $oldMarkup] = $normalize($stored['markup'] ?? []);
+    [$newQuotes, $newMarkup] = $normalize($live['markup'] ?? []);
+    $photos = maxEditPhotos($stored);
+
+    return $oldQuotes === 1 && $newQuotes === 0 && $oldMarkup === $newMarkup
+        && count($photos) === 1 && $photos === maxEditPhotos($live)
+        && ($stored['text'] ?? null) === ($live['text'] ?? null)
+        && ($stored['raw_body']['body']['mid'] ?? null) === $plan['target_mid']
+        && ($stored['raw_body']['timestamp'] ?? null) === ($native['message']['timestamp'] ?? null)
+        && ChannelPostIncomingAdapter::containsOnlyButton($live, $button, $label)
+        && hash_equals($target['content_hash'], ChannelPostIncomingAdapter::contentFingerprint($stored, $button, $botUrl));
+}
+
 function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, array $map,
     array $plan, string $app, ?array $approved, $lease): array
 {
@@ -185,9 +226,10 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
             'existing_target_button_changed');
         $fingerprint = ChannelPostIncomingAdapter::contentFingerprint($native['snapshot'], $button, $botUrl);
         $nativeDate = $native['message']['timestamp'] ?? null;
+        $legacyPapillon = existingContextLegacyPapillonEquivalent($plan, $target, $native, $fingerprint, $button, $label, $botUrl);
         $legacyMeraki = existingContextLegacyMerakiEquivalent($plan, $target, $native, $fingerprint, $button, $label, $botUrl);
         maxEditNeed(is_int($nativeDate) && $nativeDate > 0 && is_string($target['content_hash'] ?? null)
-            && (hash_equals($target['content_hash'], $fingerprint) || $legacyMeraki), 'existing_target_native_snapshot_changed');
+            && (hash_equals($target['content_hash'], $fingerprint) || $legacyMeraki || $legacyPapillon), 'existing_target_native_snapshot_changed');
         maxEditNeed(existingContextTitle((string)$native['snapshot']['text'], $name)
             && existingContextTitle(mb_substr((string)$liveSource['snapshot']['text'], 0, 330, 'UTF-8'), $name),
             'same_hotel_title_unconfirmed');
@@ -220,19 +262,23 @@ function existingContextRow(PDO $pdo, ChannelPostRegistryService $registry, arra
         if (!$apply) {
             $pdo->rollBack();
             return ['state'=>'ready_read_only', 'checkpoint_sha256'=>$checkpoint, 'version_id'=>(int)$latest['id'],
-                'legacy_meraki_preimage_verified'=>$legacyMeraki] + $base;
+                'legacy_meraki_preimage_verified'=>$legacyMeraki, 'legacy_papillon_preimage_verified'=>$legacyPapillon] + $base;
         }
 
         existingContextApproval($plan, $approved, $checkpoint);
         maxEditAssertLeaseIdentity($lease, EXISTING_CONTEXT_LEASE);
         maxEditInstalled($app);
+        if ($legacyPapillon) {
+            $snapshot['markup'] = $native['snapshot']['markup'] ?? [];
+            $snapshot['raw_body'] = $native['snapshot']['raw_body'];
+        }
         $snapshot['metadata']['hotel_catalog_id'] = $hotel;
         $snapshot['metadata']['logical_id'] = $nameKey;
         $snapshot['post_url'] = $url;
         $receipt = ['completion_kind'=>EXISTING_CONTEXT_COMPLETION, 'prior_version_id'=>(int)$latest['id'],
             'hotel_id'=>$hotel, 'source_publication'=>$sourceId, 'source_version'=>(int)$source['version_id'],
             'native_content_verified'=>true, 'button_verified'=>true, 'provider_writes'=>0, 'write_attempts'=>0];
-        if ($legacyMeraki) {
+        if ($legacyMeraki || $legacyPapillon) {
             $receipt['legacy_stored_fingerprint'] = $target['content_hash'];
         }
         $startedWrite = true;
