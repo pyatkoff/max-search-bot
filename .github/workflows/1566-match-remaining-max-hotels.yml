@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'c70b2143108ac6f183fc162d829e682759d11b1a' &&
+      github.event.before == 'ef4b4ae21bdaa3bfa3fb13b2d7fcd3902c52a68f' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 27a26173f4bd61fc5e61bfdfba4473263aa7131a
+          ref: 0a948fdd8f25cd70cab2b5d80bdb61b8f06b3cea
           persist-credentials: false
       - name: Stage a SELECT and MAX-GET only matcher
         shell: bash
@@ -31,6 +31,7 @@ jobs:
           umask 077
           mkdir -p pub/packet
           cp tools/direct_demand/operations/max-existing-photo/new-max-photo-materials-next-50-20261206.json pub/packet/materials.json
+          cp tools/direct_demand/operations/max-existing-photo/editor.php pub/packet/editor.php
           cat > pub/packet/read.php <<'PHP'
           <?php
           declare(strict_types=1);
@@ -58,6 +59,7 @@ jobs:
               require_once $root.'/services/ChannelPostEntryService.php';
               require_once $root.'/services/ChannelPostButtonTransport.php';
               require_once $root.'/integrations/ChannelPostApiTransport.php';
+              require_once __DIR__.'/editor.php';
             } finally { ob_end_clean(); }
             if(ProjectConfig::projectId()!=='anytour'||count($targets)!==7) throw new RuntimeException('scope_changed');
             $db=ConversationDb::connection();
@@ -111,6 +113,9 @@ jobs:
               $resolved=$registry->resolveToken('anytour','max',$p['bot_key'],$p['start_payload']);
               if(!is_array($resolved)||($resolved['message_id']??'')!==$t['mid']) throw new RuntimeException('target_token_changed_'.$t['inventory']);
               $readyTargets[]=$t+[
+                'target_publication_id'=>(int)$p['publication_id'],
+                'target_version_id'=>(int)$p['version_id'],
+                'target_live_snapshot'=>$live,
                 'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($live),
                 'target_content_hash'=>$p['content_hash'],
                 'target_button_sha256'=>hash('sha256',$button),
@@ -148,10 +153,30 @@ jobs:
               ];
             }
             $pairs=[];
-            foreach(array_slice($readyTargets,0,count($candidates)) as $i=>$t) $pairs[]=$t+$candidates[$i];
+            foreach(array_slice($readyTargets,0,count($candidates)) as $i=>$t) {
+              $pair=$t+$candidates[$i];
+              $plan=[
+                'kind'=>'registered_unbound_photo_promotion','hotel'=>$pair['hotel_id'],'hotel_name'=>$pair['hotel_name'],
+                'target_mid'=>$pair['mid'],'target_ms'=>$pair['published_ms'],'target_url'=>$pair['url'],
+                'target_fingerprint'=>$pair['target_fingerprint'],'source_publication'=>$pair['source_publication'],
+                'source_version'=>$pair['source_version'],'source_content_hash'=>$pair['source_content_hash'],
+                'source_mid'=>$pair['source_mid'],'source_url'=>$pair['source_url'],'caption'=>$pair['caption_without_price'],
+                'source_aliases'=>$pair['aliases'],'target_publication_id'=>$pair['target_publication_id'],
+                'target_version_id'=>$pair['target_version_id'],'target_content_hash'=>$pair['target_content_hash'],
+                'target_button_sha256'=>$pair['target_button_sha256']
+              ];
+              $raw=maxEditJson($plan); $sha=hash('sha256',$raw); $path=__DIR__.'/plan-'.$pair['hotel_id'].'.json';
+              if(file_put_contents($path,$raw)!==strlen($raw)) throw new RuntimeException('plan_write_failed');
+              try { $loaded=maxEditPlan($path,$sha,['sha256'=>$sha,'plan'=>$plan]); } finally { @unlink($path); }
+              if(!maxEditRegisteredUnboundTarget($registry,$loaded,$pair['target_live_snapshot']))
+                throw new RuntimeException('registered_target_contract_failed_'.$pair['hotel_id']);
+              $pairs[]=['plan'=>$loaded,'sha256'=>$sha,'source_photo_sha256'=>$pair['source_photo_sha256'],
+                'source_receipt'=>$pair['source_receipt']];
+            }
             $db->rollBack();
-            $out+=['ok'=>true,'observed_at'=>gmdate(DATE_ATOM),'ready_targets'=>count($readyTargets),
-              'unused_prepared_hotels'=>count($candidates),'pairs'=>$pairs];
+            $out['ok']=count($pairs)===7;
+            $out['observed_at']=gmdate(DATE_ATOM); $out['ready_targets']=count($readyTargets);
+            $out['unused_prepared_hotels']=count($candidates); $out['pairs']=$pairs;
           } catch(Throwable $e) {
             if(isset($db)&&$db instanceof PDO&&$db->inTransaction())$db->rollBack();
             $out['reason']=$e instanceof RuntimeException?$e->getMessage():get_class($e);
@@ -203,15 +228,16 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - read.php materials.json |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; d=$(mktemp -d /tmp/anytour-max-next-prep-XXXXXXXX); trap "rm -f -- \"$d/read.php\" \"$d/materials.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/read.php"' > pub/registry.log || test -s pub/registry.log
+          tar -C pub/packet -cf - read.php materials.json editor.php |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; d=$(mktemp -d /tmp/anytour-max-next-prep-XXXXXXXX); trap "rm -f -- \"$d/read.php\" \"$d/materials.json\" \"$d/editor.php\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/read.php"' > pub/registry.log || test -s pub/registry.log
           python3 - <<'PY'
           import json
           line=open('pub/registry.log').read().strip()
           assert line.startswith('MAX_NEXT_EXISTING_COMMERCIAL_PREP ')
           r=json.loads(line.split(' ',1)[1])
           print('MAX_NEXT_EXISTING_COMMERCIAL_PREP '+json.dumps({k:v for k,v in r.items() if k!='pairs'},ensure_ascii=False))
-          for p in r.get('pairs',[]): print(json.dumps({'hotel_id':p['hotel_id'],'hotel_name':p['hotel_name'],'target_url':p['url'],'target_mid':p['mid'],'source_url':p['source_url']},ensure_ascii=False))
+          for p in r.get('pairs',[]):
+              q=p['plan']; print(json.dumps({'hotel_id':q['hotel'],'hotel_name':q['hotel_name'],'target_url':q['target_url'],'target_mid':q['target_mid'],'source_url':q['source_url'],'plan_sha256':p['sha256']},ensure_ascii=False))
           assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
           assert r['ready_targets']==7 and 0<=len(r['pairs'])<=r['ready_targets']
           PY
