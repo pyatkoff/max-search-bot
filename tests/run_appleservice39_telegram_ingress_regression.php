@@ -366,3 +366,19 @@ appleTgCheck('unclocked pending is unverified, never an eligible recovery instru
     $unverified['channels']['telegram']['pending_unverified']>$health['channels']['telegram']['pending_unverified']
     &&$unverified['channels']['telegram']['pending_current']===$health['channels']['telegram']['pending_current']-1
     &&count($sent)===$before);
+
+$pdo->exec("INSERT INTO conversations(project_key,source_id,channel,status,metadata_json) VALUES('appleservice39',21,'max','waiting_manager','{}')");
+$maxHealthId=(int)$pdo->lastInsertId();
+ConversationControlService::event($maxHealthId,'waiting_manager','system',null,['repair_greeting'=>['state'=>'pending','text'=>'MAX fixture only']]);
+ConversationControlService::event($maxHealthId,'bot_started','system',null,['repair_entry_reply'=>['state'=>'unknown','text'=>'MAX fixture only']]);
+$maxHealth=AppleService39FirstReplyHealth::collect($pdo,$healthNow);
+appleTgCheck('MAX pending and unknown are counted but no MAX recovery is authorized',
+    $maxHealth['channels']['max']['source_present']&&$maxHealth['channels']['max']['evidence_present']
+    &&$maxHealth['channels']['max']['pending_unverified']>=1&&$maxHealth['channels']['max']['unknown']>=1
+    &&$maxHealth['channels']['max']['pending_current']===0&&!$maxHealth['channels']['max']['ok']
+    &&!str_contains(json_encode($maxHealth),'MAX fixture only')&&count($sent)===$before);
+$pdo->exec("UPDATE conversation_sources SET is_active=0 WHERE id=21");
+$missingSource=AppleService39FirstReplyHealth::collect($pdo,$healthNow);
+appleTgCheck('missing active source is not reported healthy',
+    !$missingSource['channels']['max']['source_present']&&!$missingSource['channels']['max']['ok']);
+$pdo->exec("UPDATE conversation_sources SET is_active=1 WHERE id=21");

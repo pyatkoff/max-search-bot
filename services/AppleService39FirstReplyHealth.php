@@ -15,6 +15,10 @@ final class AppleService39FirstReplyHealth
         $report=['ok'=>true,'mode'=>'read_only','warning_after_seconds'=>$warningSeconds,'channels'=>[]];
         foreach(['telegram','max'] as $channel){
             $types=$channel==='telegram'?"'repair_telegram_reply'":"'bot_started','waiting_manager'";
+            $source=$pdo->prepare("SELECT COUNT(*) FROM conversation_sources s JOIN projects p ON p.id=s.project_id
+                WHERE p.project_key='appleservice39' AND p.is_active=1 AND s.channel=? AND s.source_key=? AND s.is_active=1");
+            $source->execute([$channel,$channel.':appleservice39-main']);
+            $sourceVerified=(int)$source->fetchColumn()===1;
             // Only open conversations in the dedicated active project/source.
             // Fetch one extra row so bounded coverage is explicit, never silently green.
             $sql="SELECT e.id,e.event_type,e.payload_json,c.id AS conversation_id,c.status,c.manager_id,c.metadata_json,
@@ -27,7 +31,8 @@ final class AppleService39FirstReplyHealth
             $q=$pdo->prepare($sql);
             $q->execute([$channel,$channel.':appleservice39-main']);
             $rows=$q->fetchAll(PDO::FETCH_ASSOC);
-            $summary=['scanned_events'=>min(count($rows),self::LIMIT),'truncated'=>count($rows)>self::LIMIT,
+            $summary=['source_present'=>$sourceVerified,'evidence_present'=>false,
+                'scanned_events'=>min(count($rows),self::LIMIT),'truncated'=>count($rows)>self::LIMIT,
                 'intents'=>0,'pending_current'=>0,'pending_overdue'=>0,'pending_blocked'=>0,'pending_unverified'=>0,
                 'attempted'=>0,'unknown'=>0,'rejected'=>0,'delivered'=>0,'suppressed'=>0,'invalid'=>0,
                 'oldest_current_pending_seconds'=>0,'ok'=>true];
@@ -84,7 +89,8 @@ final class AppleService39FirstReplyHealth
                 $summary['oldest_current_pending_seconds']=max($summary['oldest_current_pending_seconds'],$age);
                 if($age>=$warningSeconds)$summary['pending_overdue']++;
             }
-            $summary['ok']=!$summary['truncated']&&$summary['pending_overdue']===0&&$summary['pending_unverified']===0
+            $summary['evidence_present']=$summary['intents']>0;
+            $summary['ok']=$sourceVerified&&!$summary['truncated']&&$summary['pending_overdue']===0&&$summary['pending_unverified']===0
                 &&$summary['attempted']===0&&$summary['unknown']===0&&$summary['rejected']===0&&$summary['invalid']===0;
             $report['channels'][$channel]=$summary;
             $report['ok']=$report['ok']&&$summary['ok'];
