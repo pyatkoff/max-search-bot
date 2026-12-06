@@ -1,4 +1,4 @@
-name: "#1566 Audit earlier and later edits of existing hotel posts across the MAX archive"
+name: "#1566 Audit exceptional MAX hotel transfers and their current context"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '9f22eaec44014db45acf4ce63fc37d2afcc9f978' &&
+      github.event.before == '6af01990c651eede08cc004a3b98cfdaf3e80441' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -27,157 +27,60 @@ jobs:
           declare(strict_types=1);
           ini_set('display_errors','0');
           ini_set('log_errors','0');
-          const APP='abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
-          const APP_ROOT='/var/www/anytoour/data/www/app.anytoour.ru';
-          const OP_ROOT='/var/www/anytoour/data/channel-post-operations';
-          const CHANNEL='-68765999669267';
-          const BOT='id9704048781_1_bot';
-          $original=json_decode('[[1569,"mid.ffffc1752b045fed0199e43dd2a87d84","https://max.ru/anytour/AZnkPdKofYQ"],[4091,"mid.ffffc1752b045fed019a2f83f47b362c","https://max.ru/anytour/AZovg_R7Niw"],[7458,"mid.ffffc1752b045fed019a3004aae3460c","https://max.ru/anytour/AZowBKrjRgw"],[75100,"mid.ffffc1752b045fed019a39eeef461a1f","https://max.ru/anytour/AZo57u9GGh8"],[246,"mid.ffffc1752b045fed019a3f42c5d92375","https://max.ru/anytour/AZo_QsXZI3U"],[206,"mid.ffffc1752b045fed019a3f434fb813da","https://max.ru/anytour/AZo_Q0-4E9o"],[231,"mid.ffffc1752b045fed019a4893ab277409","https://max.ru/anytour/AZpIk6sndAk"],[266,"mid.ffffc1752b045fed019a4fe3bf3665b8","https://max.ru/anytour/AZpP4782Zbg"],[288,"mid.ffffc1752b045fed019a53f1bffc5448","https://max.ru/anytour/AZpT8b_8VEg"],[371,"mid.ffffc1752b045fed019a53f2052b273c","https://max.ru/anytour/AZpT8gUrJzw"],[483,"mid.ffffc1752b045fed019a5de3e17f5f12","https://max.ru/anytour/AZpd4-F_XxI"],[768,"mid.ffffc1752b045fed019a6320670f1e63","https://max.ru/anytour/AZpjIGcPHmM"],[1096,"mid.ffffc1752b045fed019a699aaaa76dae","https://max.ru/anytour/AZppmqqnba4"],[1257,"mid.ffffc1752b045fed019a77f119dd545a","https://max.ru/anytour/AZp38RndVFo"],[11791,"mid.ffffc1752b045fed019a77f2e870047e","https://max.ru/anytour/AZp38uhwBH4"],[14140,"mid.ffffc1752b045fed019a828a23063fe7","https://max.ru/anytour/AZqCiiMGP-c"],[26844,"mid.ffffc1752b045fed019a88412bc2554e","https://max.ru/anytour/AZqIQSvCVU4"],[28460,"mid.ffffc1752b045fed019a8da8958909e8","https://max.ru/anytour/AZqNqJWJCeg"],[54605,"mid.ffffc1752b045fed019a9190762c0d6c","https://max.ru/anytour/AZqRkHYsDWw"],[64914,"mid.ffffc1752b045fed019a967ea83c6cdb","https://max.ru/anytour/AZqWfqg8bNs"],[82106,"mid.ffffc1752b045fed019a9b9eadc056d8","https://max.ru/anytour/AZqbnq3AVtg"],[236,"mid.ffffc1752b045fed019aa1127b97255a","https://max.ru/anytour/AZqhEnuXJVo"],[381,"mid.ffffc1752b045fed019aa624a8c82841","https://max.ru/anytour/AZqmJKjIKEE"],[454,"mid.ffffc1752b045fed019aabedaef40a10","https://max.ru/anytour/AZqr7a70ChA"],[465,"mid.ffffc1752b045fed019ab0d60d935467","https://max.ru/anytour/AZqw1g2TVGc"],[1035,"mid.ffffc1752b045fed019ab0d7fe233f4b","https://max.ru/anytour/AZqw1_4jP0s"],[1105,"mid.ffffc1752b045fed019ab542b809409c","https://max.ru/anytour/AZq1QrgJQJw"],[1451,"mid.ffffc1752b045fed019abbdf2a1a3c48","https://max.ru/anytour/AZq73yoaPEg"],[1960,"mid.ffffc1752b045fed019abf870ea92d79","https://max.ru/anytour/AZq_hw6pLXk"],[3415,"mid.ffffc1752b045fed019ac4bb5057477c","https://max.ru/anytour/AZrEu1BXR3w"],[4270,"mid.ffffc1752b045fed019acaa272b82c7f","https://max.ru/anytour/AZrKonK4LH8"],[51238,"mid.ffffc1752b045fed019ad4bfe4125377","https://max.ru/anytour/AZrUv-QSU3c"],[79071,"mid.ffffc1752b045fed019ad4c0f0cc7ebe","https://max.ru/anytour/AZrUwPDMfr4"],[85417,"mid.ffffc1752b045fed019ad996d5d93676","https://max.ru/anytour/AZrZltXZNnY"],[109,"mid.ffffc1752b045fed019adeb47ad168e0","https://max.ru/anytour/AZretHrRaOA"],[125,"mid.ffffc1752b045fed019ae8fad6b7538a","https://max.ru/anytour/AZro-ta3U4o"],[133,"mid.ffffc1752b045fed019ae8fbf2e92e5f","https://max.ru/anytour/AZro-_LpLl8"],[195,"mid.ffffc1752b045fed019aee56fd27270f","https://max.ru/anytour/AZruVv0nJw8"],[263,"mid.ffffc1752b045fed019af8bf9fe07361","https://max.ru/anytour/AZr4v5_gc2E"],[268,"mid.ffffc1752b045fed019b0329eb4153ea","https://max.ru/anytour/AZsDKetBU-o"],[272,"mid.ffffc1752b045fed019b0d3efe3a53a6","https://max.ru/anytour/AZsNPv46U6Y"],[287,"mid.ffffc1752b045fed019b0d42f9162d50","https://max.ru/anytour/AZsNQvkWLVA"],[302,"mid.ffffc1752b045fed019b1ceafe2d3a08","https://max.ru/anytour/AZsc6v4tOgg"],[389,"mid.ffffc1752b045fed019b220d05567ba1","https://max.ru/anytour/AZsiDQVWe6E"],[393,"mid.ffffc1752b045fed019b2bb280517fab","https://max.ru/anytour/AZsrsoBRf6s"],[441,"mid.ffffc1752b045fed019b328a620403ed","https://max.ru/anytour/AZsyimIEA-0"],[497,"mid.ffffc1752b045fed019b367894ed53c3","https://max.ru/anytour/AZs2eJTtU8M"],[513,"mid.ffffc1752b045fed019b36b71a1322bc","https://max.ru/anytour/AZs2txoTIrw"],[599,"mid.ffffc1752b045fed019b40cbfb766d22","https://max.ru/anytour/AZtAy_t2bSI"],[632,"mid.ffffc1752b045fed019b45e7791857f7","https://max.ru/anytour/AZtF53kYV_c"],[706,"mid.ffffc1752b045fed019b4bd30b7f53d8","https://max.ru/anytour/AZtL0wt_U9g"],[932,"mid.ffffc1752b045fed019b4bd5512a63d6","https://max.ru/anytour/AZtL1VEqY9Y"],[948,"mid.ffffc1752b045fed019b554bd9ab4653","https://max.ru/anytour/AZtVS9mrRlM"],[955,"mid.ffffc1752b045fed019b5a54e5465e1e","https://max.ru/anytour/AZtaVOVGXh4"],[975,"mid.ffffc1752b045fed019b69c44ca42d14","https://max.ru/anytour/AZtpxEykLRQ"],[1032,"mid.ffffc1752b045fed019b70223a0d19c8","https://max.ru/anytour/AZtwIjoNGcg"],[1033,"mid.ffffc1752b045fed019b7487919a7d7c","https://max.ru/anytour/AZt0h5GafXw"],[1055,"mid.ffffc1752b045fed019b7a3369db5309","https://max.ru/anytour/AZt6M2nbUwk"],[1067,"mid.ffffc1752b045fed019b83cec57a06b1","https://max.ru/anytour/AZuDzsV6BrE"],[1100,"mid.ffffc1752b045fed019b8912034134b2","https://max.ru/anytour/AZuJEgNBNLI"],[1142,"mid.ffffc1752b045fed019b9351a62c2ff1","https://max.ru/anytour/AZuTUaYsL_E"],[1143,"mid.ffffc1752b045fed019b977c6a243c1f","https://max.ru/anytour/AZuXfGokPB8"],[1149,"mid.ffffc1752b045fed019b9de24b483a10","https://max.ru/anytour/AZud4ktIOhA"],[1151,"mid.ffffc1752b045fed019ba7a49010745c","https://max.ru/anytour/AZunpJAQdFw"],[1221,"mid.ffffc1752b045fed019bb191b6fb0a29","https://max.ru/anytour/AZuxkbb7Cik"],[1313,"mid.ffffc1752b045fed019bb6a26a9901be","https://max.ru/anytour/AZu2omqZAb4"],[1334,"mid.ffffc1752b045fed019bb6a2a7d6450a","https://max.ru/anytour/AZu2oqfWRQo"],[1336,"mid.ffffc1752b045fed019bbc92355d070f","https://max.ru/anytour/AZu8kjVdBw8"],[1402,"mid.ffffc1752b045fed019bc626978a37fd","https://max.ru/anytour/AZvGJpeKN_0"],[1420,"mid.ffffc1752b045fed019bd0faa38b535a","https://max.ru/anytour/AZvQ-qOLU1o"],[1421,"mid.ffffc1752b045fed019bd0ff375f1090","https://max.ru/anytour/AZvQ_zdfEJA"],[1429,"mid.ffffc1752b045fed019bd5cad9be1f04","https://max.ru/anytour/AZvVytm-HwQ"],[1439,"mid.ffffc1752b045fed019be0bf1a841f91","https://max.ru/anytour/AZvgvxqEH5E"],[1588,"mid.ffffc1752b045fed019beae380394932","https://max.ru/anytour/AZvq44A5STI"],[1589,"mid.ffffc1752b045fed019bef75ccdb600a","https://max.ru/anytour/AZvvdczbYAo"],[1647,"mid.ffffc1752b045fed019bf538dc4352cd","https://max.ru/anytour/AZv1ONxDUs0"],[1959,"mid.ffffc1752b045fed019bf983d4413c46","https://max.ru/anytour/AZv5g9RBPEY"],[1981,"mid.ffffc1752b045fed019bfef701880847","https://max.ru/anytour/AZv-9wGICEc"],[2435,"mid.ffffc1752b045fed019c09b0cb847a5a","https://max.ru/anytour/AZwJsMuEelo"],[2436,"mid.ffffc1752b045fed019c0e8904cf529c","https://max.ru/anytour/AZwOiQTPUpw"],[2457,"mid.ffffc1752b045fed019c0e8f162313bb","https://max.ru/anytour/AZwOjxYjE7s"],[2458,"mid.ffffc1752b045fed019c1429ac36789c","https://max.ru/anytour/AZwUKaw2eJw"],[2478,"mid.ffffc1752b045fed019c1def1c57215b","https://max.ru/anytour/AZwd7xxXIVs"],[2522,"mid.ffffc1752b045fed019c2d6b05c44cef","https://max.ru/anytour/AZwtawXETO8"],[2794,"mid.ffffc1752b045fed019c32995d460eb0","https://max.ru/anytour/AZwymV1GDrA"],[4054,"mid.ffffc1752b045fed019c3d227fd652d5","https://max.ru/anytour/AZw9In_WUtU"],[4060,"mid.ffffc1752b045fed019c3d251ce044cd","https://max.ru/anytour/AZw9JRzgRM0"],[4074,"mid.ffffc1752b045fed019c4275e8de19f0","https://max.ru/anytour/AZxCdejeGfA"],[8020,"mid.ffffc1752b045fed019c475a85cd4a3c","https://max.ru/anytour/AZxHWoXNSjw"],[8094,"mid.ffffc1752b045fed019c51b30fb55ff7","https://max.ru/anytour/AZxRsw-1X_c"],[9321,"mid.ffffc1752b045fed019c575d6d7202cb","https://max.ru/anytour/AZxXXW1yAss"],[9373,"mid.ffffc1752b045fed019c5ca20dca51fb","https://max.ru/anytour/AZxcog3KUfs"],[12114,"mid.ffffc1752b045fed019c669b83763340","https://max.ru/anytour/AZxmm4N2M0A"],[13870,"mid.ffffc1752b045fed019c6bff92fc577c","https://max.ru/anytour/AZxr_5L8V3w"],[14135,"mid.ffffc1752b045fed019c7014dc45769a","https://max.ru/anytour/AZxwFNxFdpo"],[15873,"mid.ffffc1752b045fed019c7554103139cc","https://max.ru/anytour/AZx1VBAxOcw"],[15879,"mid.ffffc1752b045fed019c7fc3e8a55232","https://max.ru/anytour/AZx_w-ilUjI"],[22791,"mid.ffffc1752b045fed019c7fc4cb510cb3","https://max.ru/anytour/AZx_xMtRDLM"],[23723,"mid.ffffc1752b045fed019c8558e6737a0c","https://max.ru/anytour/AZyFWOZzegw"],[27426,"mid.ffffc1752b045fed019c898faa786412","https://max.ru/anytour/AZyJj6p4ZBI"],[27652,"mid.ffffc1752b045fed019c8a7b4d1d01aa","https://max.ru/anytour/AZyKe00dAao"],[28272,"mid.ffffc1752b045fed019c8f35b45462b8","https://max.ru/anytour/AZyPNbRUYrg"],[28327,"mid.ffffc1752b045fed019c99bf3f337cbb","https://max.ru/anytour/AZyZvz8zfLs"],[28509,"mid.ffffc1752b045fed019c9f5dae410ae9","https://max.ru/anytour/AZyfXa5BCuk"],[28754,"mid.ffffc1752b045fed019caa6790895bd4","https://max.ru/anytour/AZyqZ5CJW9Q"],[30158,"mid.ffffc1752b045fed019cae1821961d2b","https://max.ru/anytour/AZyuGCGWHSs"],[32322,"mid.ffffc1752b045fed019cc81581ed7e25","https://max.ru/anytour/AZzIFYHtfiU"],[40222,"mid.ffffc1752b045fed019ccca9cab557ba","https://max.ru/anytour/AZzMqcq1V7o"],[41149,"mid.ffffc1752b045fed019cd368e188272e","https://max.ru/anytour/AZzTaOGIJy4"],[41495,"mid.ffffc1752b045fed019cdc5a78da2f39","https://max.ru/anytour/AZzcWnjaLzk"],[45496,"mid.ffffc1752b045fed019ce752070f786d","https://max.ru/anytour/AZznUgcPeG0"],[46670,"mid.ffffc1752b045fed019cf147283d75ce","https://max.ru/anytour/AZzxRyg9dc4"],[49084,"mid.ffffc1752b045fed019cf7102522571e","https://max.ru/anytour/AZz3ECUiVx4"],[54193,"mid.ffffc1752b045fed019cfbb84012065e","https://max.ru/anytour/AZz7uEASBl4"],[55511,"mid.ffffc1752b045fed019d10ff4955129b","https://max.ru/anytour/AZ0Q_0lVEps"],[57650,"mid.ffffc1752b045fed019d1a96678e38da","https://max.ru/anytour/AZ0almeOONo"],[58088,"mid.ffffc1752b045fed019d1fde95846aa6","https://max.ru/anytour/AZ0f3pWEaqY"],[435,"mid.ffffc1752b045fed019d2ed8a79c6355","https://max.ru/anytour/AZ0u2KecY1U"],[65108,"mid.ffffc1752b045fed019d3e45fa3c0aee","https://max.ru/anytour/AZ0-Rfo8Cu4"],[65164,"mid.ffffc1752b045fed019d43409f1a1c5b","https://max.ru/anytour/AZ1DQJ8aHFs"],[65712,"mid.ffffc1752b045fed019d53a38c143ee1","https://max.ru/anytour/AZ1To4wUPuE"],[66547,"mid.ffffc1752b045fed019d5dd0e7831750","https://max.ru/anytour/AZ1d0OeDF1A"],[66564,"mid.ffffc1752b045fed019d627edfc84db6","https://max.ru/anytour/AZ1ift_ITbY"],[69116,"mid.ffffc1752b045fed019d67ba52433fc3","https://max.ru/anytour/AZ1nulJDP8M"],[73082,"mid.ffffc1752b045fed019d81803bad7a37","https://max.ru/anytour/AZ2BgDutejc"],[73477,"mid.ffffc1752b045fed019d85a338ea1b27","https://max.ru/anytour/AZ2FozjqGyc"],[76318,"mid.ffffc1752b045fed019d8b7ae19959cd","https://max.ru/anytour/AZ2LeuGZWc0"],[80713,"mid.ffffc1752b045fed019d90dddeec7355","https://max.ru/anytour/AZ2Q3d7sc1U"],[82504,"mid.ffffc1752b045fed019d97340e5d3b52","https://max.ru/anytour/AZ2XNA5dO1I"],[91404,"mid.ffffc1752b045fed019da0f779396440","https://max.ru/anytour/AZ2g93k5ZEA"],[98723,"mid.ffffc1752b045fed019dab2238085f14","https://max.ru/anytour/AZ2rIjgIXxQ"],[126417,"mid.ffffc1752b045fed019dafc2bfd06b56","https://max.ru/anytour/AZ2vwr_Qa1Y"],[127988,"mid.ffffc1752b045fed019db5147edc22ca","https://max.ru/anytour/AZ21FH7cIso"],[131884,"mid.ffffc1752b045fed019dbfab201a6b9e","https://max.ru/anytour/AZ2_qyAaa54"],[12112,"mid.ffffc1752b045fed019dca21ecde5ba8","https://max.ru/anytour/AZ3KIezeW6g"],[111801,"mid.ffffc1752b045fed019dd46098e13b40","https://max.ru/anytour/AZ3UYJjhO0A"],[250,"mid.ffffc1752b045fed019dd92308137778","https://max.ru/anytour/AZ3ZIwgTd3g"],[310,"mid.ffffc1752b045fed019dde4a7cf24d00","https://max.ru/anytour/AZ3eSnzyTQA"],[129161,"mid.ffffc1752b045fed019de2999f1f21ce","https://max.ru/anytour/AZ3imZ8fIc4"],[21817,"mid.ffffc1752b045fed019deda50ad36b43","https://max.ru/anytour/AZ3tpQrTa0M"],[50624,"mid.ffffc1752b045fed019df33ab40533f5","https://max.ru/anytour/AZ3zOrQFM_U"],[2219,"mid.ffffc1752b045fed019dfcb7b6d4590a","https://max.ru/anytour/AZ38t7bUWQo"],[61760,"mid.ffffc1752b045fed019e070cb7e6429d","https://max.ru/anytour/AZ4HDLfmQp0"],[24898,"mid.ffffc1752b045fed019e1be1361f2e5d","https://max.ru/anytour/AZ4b4TYfLl0"],[113292,"mid.ffffc1752b045fed019e1be6e30439c5","https://max.ru/anytour/AZ4b5uMEOcU"],[28704,"mid.ffffc1752b045fed019e211511282a2d","https://max.ru/anytour/AZ4hFREoKi0"],[9434,"mid.ffffc1752b045fed019e2b4cd7832083","https://max.ru/anytour/AZ4rTNeDIIM"],[443,"mid.ffffc1752b045fed019e314dbc081d6e","https://max.ru/anytour/AZ4xTbwIHW4"],[20288,"mid.ffffc1752b045fed019e3a786f9f2f1b","https://max.ru/anytour/AZ46eG-fLxs"],[473,"mid.ffffc1752b045fed019e4a6c10843f00","https://max.ru/anytour/AZ5KbBCEPwA"],[2460,"mid.ffffc1752b045fed019e4f9d60f121d5","https://max.ru/anytour/AZ5PnWDxIdU"],[56236,"mid.ffffc1752b045fed019e5510474f73d2","https://max.ru/anytour/AZ5VEEdPc9I"],[2519,"mid.ffffc1752b045fed019e5f5d3e9a1c92","https://max.ru/anytour/AZ5fXT6aHJI"],[69260,"mid.ffffc1752b045fed019e64cd85d1114d","https://max.ru/anytour/AZ5kzYXREU0"],[61591,"mid.ffffc1752b045fed019e6e7f5a2431bb","https://max.ru/anytour/AZ5uf1okMbs"],[28666,"mid.ffffc1752b045fed019e82e6a18167c7","https://max.ru/anytour/AZ6C5qGBZ8c"],[46672,"mid.ffffc1752b045fed019e889feceb0e13","https://max.ru/anytour/AZ6In-zrDhM"],[109900,"mid.ffffc1752b045fed019e8e2537e07d60","https://max.ru/anytour/AZ6OJTfgfWA"],[111129,"mid.ffffc1752b045fed019e9320db922723","https://max.ru/anytour/AZ6TINuSJyM"],[111045,"mid.ffffc1752b045fed019ea2044a97156d","https://max.ru/anytour/AZ6iBEqXFW0"],[1077,"mid.ffffc1752b045fed019eab56076f3d40","https://max.ru/anytour/AZ6rVgdvPUA"],[1146,"mid.ffffc1752b045fed019ebaf0bbe8177e","https://max.ru/anytour/AZ668LvoF34"],[9374,"mid.ffffc1752b045fed019ebfd9ecb82551","https://max.ru/anytour/AZ6_2ey4JVE"],[498,"mid.ffffc1752b045fed019ee4406b3f4530","https://max.ru/anytour/AZ7kQGs_RTA"],[157359,"mid.ffffc1752b045fed019eee618646596d","https://max.ru/anytour/AZ7uYYZGWW0"],[109149,"mid.ffffc1752b045fed019ef394dadd0d39","https://max.ru/anytour/AZ7zlNrdDTk"],[476,"mid.ffffc1752b045fed019efe2453ab5cfe","https://max.ru/anytour/AZ7-JFOrXP4"],[4191,"mid.ffffc1752b045fed019f0d66825c5fd5","https://max.ru/anytour/AZ8NZoJcX9U"],[416,"mid.ffffc1752b045fed019f127ab59d1b13","https://max.ru/anytour/AZ8SerWdGxM"],[478,"mid.ffffc1752b045fed019f177ed8df1943","https://max.ru/anytour/AZ8XftjfGUM"],[237,"mid.ffffc1752b045fed019f1ca0532d1966","https://max.ru/anytour/AZ8coFMtGWY"],[32575,"mid.ffffc1752b045fed019f21eba96a41be","https://max.ru/anytour/AZ8h66lqQb4"],[262,"mid.ffffc1752b045fed019f45cb8a5460f6","https://max.ru/anytour/AZ9Fy4pUYPY"],[12117,"mid.ffffc1752b045fed019f4b34e8c351a4","https://max.ru/anytour/AZ9LNOjDUaQ"],[12119,"mid.ffffc1752b045fed019f5ab011cf675c","https://max.ru/anytour/AZ9asBHPZ1w"],[26044,"mid.ffffc1752b045fed019f5fb7403c2ce1","https://max.ru/anytour/AZ9ft0A8LOE"],[66150,"mid.ffffc1752b045fed019f6f1ed3b46d12","https://max.ru/anytour/AZ9vHtO0bRI"],[232,"mid.ffffc1752b045fed019f797f36fd3412","https://max.ru/anytour/AZ95fzb9NBI"],[233,"mid.ffffc1752b045fed019f7ef2b5a36e25","https://max.ru/anytour/AZ9-8rWjbiU"],[13872,"mid.ffffc1752b045fed019f88dabe0a43c4","https://max.ru/anytour/AZ-I2r4KQ8Q"],[13873,"mid.ffffc1752b045fed019fb768ca33593f","https://max.ru/anytour/AZ-3aMozWT8"],[280,"mid.ffffc1752b045fed019fc6b5b0852353","https://max.ru/anytour/AZ_GtbCFI1M"],[456,"mid.ffffc1752b045fed019fd1089e775ecc","https://max.ru/anytour/AZ_RCJ53Xsw"],[265,"mid.ffffc1752b045fed019ffa43c2db4f05","https://max.ru/anytour/AZ_6Q8LbTwU"],[21475,"mid.ffffc1752b045fed01a0004248d7106d","https://max.ru/anytour/AaAAQkjXEG0"],[79059,"mid.ffffc1752b045fed01a00a14f33d1197","https://max.ru/anytour/AaAKFPM9EZc"],[55574,"mid.ffffc1752b045fed01a013c8cf581536","https://max.ru/anytour/AaATyM9YFTY"],[383,"mid.ffffc1752b045fed01a0196c6f954334","https://max.ru/anytour/AaAZbG-VQzQ"],[108090,"mid.ffffc1752b045fed01a01f1442cd5959","https://max.ru/anytour/AaAfFELNWVk"],[172,"mid.ffffc1752b045fed01a038d11d861bf7","https://max.ru/anytour/AaA40R2GG_c"],[275,"mid.ffffc1752b045fed01a0436e70941072","https://max.ru/anytour/AaBDbnCUEHI"],[173,"mid.ffffc1752b045fed01a05c190f737852","https://max.ru/anytour/AaBcGQ9zeFI"],[110,"mid.ffffc1752b045fed01a07b1ca0190add","https://max.ru/anytour/AaB7HKAZCt0"],[107965,"mid.ffffc1752b045fed01a09ffb7e7877b1","https://max.ru/anytour/AaCf-354d7E"],[78898,"mid.ffffc1752b045fed01a0af80c55271ab","https://max.ru/anytour/AaCvgMVScas"],[83105,"mid.ffffc1752b045fed01a0b3e82d481ad9","https://max.ru/anytour/AaCz6C1IGtk"],[69155,"mid.ffffc1752b045fed01a0ce2c57ef1951","https://max.ru/anytour/AaDOLFfvGVE"],[69409,"mid.ffffc1752b045fed01a0e25556124d78","https://max.ru/anytour/AaDiVVYSTXg"],[43204,"mid.ffffc1752b045fed01a0f23cd1603d4a","https://max.ru/anytour/AaDyPNFgPUo"],[1983,"mid.ffffc1752b045fed01a110eaf65b0cae","https://max.ru/anytour/AaEQ6vZbDK4"]]',true,32,JSON_THROW_ON_ERROR);
-          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>APP];
-          $stage='installed_checkout';
-          $db=null;
-          function requireStage(bool $ok): void {
-              if(!$ok)throw new RuntimeException('requirement_failed');
-          }
-          function cleanCheckout(): bool {
-              return getcwd()===APP_ROOT && trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))===APP
-                  && trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))==='';
-          }
-          function publicUrl(string $mid): string {
-              if(!preg_match('/\Amid\.[0-9a-f]{32}\z/D',$mid))return '';
-              return 'https://max.ru/anytour/'.rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=');
-          }
-          function rowKeys(array $a): array {
-              $meta=$a['metadata']??[];
-              $event=(string)($meta['source_event_id']??'');
-              $logical=(string)($meta['logical_id']??'');
-              $kind=(string)($meta['observation_kind']??'');
-              return [
-                  'hotel_id'=>(int)($meta['hotel_catalog_id']??0),
-                  'kind'=>preg_match('/\A[a-z0-9_]{1,60}\z/D',$kind)?$kind:'',
-                  'edit_event'=>preg_match('/\Aanytour-1566-main-max-[0-9a-f]{36}:native-edit\z/D',$event)===1,
-                  'logical_kind'=>preg_replace('/[0-9]+/','N',$logical),
-                  'native_published_ms'=>(int)($a['raw_body']['timestamp']??0),
-              ];
+          $root='/var/www/anytoour/data/www/app.anytoour.ru';
+          $app='abf9f4ad6f920a49e6b10d150f898b2166cce1ac';
+          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app,'versions'=>[]];
+          $stage='checkout';$db=null;
+          function exact(string $root,string $app): bool{
+              return getcwd()===$root&&trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))===$app&&
+                  trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))==='';
           }
           try{
-              requireStage(cleanCheckout());
+              if(!exact($root,$app))throw new RuntimeException();
               ob_start();
               try{
-                  require APP_ROOT.'/config.php';
-                  require_once APP_ROOT.'/services/ChannelPostRuntime.php';
+                  require $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRuntime.php';
+                  require_once $root.'/services/ChannelPostEntryService.php';
               }finally{ob_end_clean();}
-              $stage='durable_receipts';
-              requireStage(realpath(OP_ROOT)===OP_ROOT);
-              $receiptRows=[];$receiptFileCount=0;$receiptEventCounts=[];$operationRoots=[];
-              foreach(new DirectoryIterator(OP_ROOT) as $entry){
-                  if($entry->isDot()||$entry->isLink()||!$entry->isDir())continue;
-                  $name=$entry->getFilename();
-                  if(!preg_match('/\Aanytour-1566-(?:main-max|old-max|historical-max)-[a-z0-9-]+\z/D',$name))continue;
-                  $operationRoots[]=$name;
-                  $dir=$entry->getPathname();
-                  foreach(['receipt.jsonl','reviewed-existing-photo.jsonl'] as $name){
-                      $file=$dir.'/'.$name;
-                      if(!is_file($file)||is_link($file)||filesize($file)>262144)continue;
-                      ++$receiptFileCount;
-                      foreach(file($file,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES)?:[] as $line){
-                          $j=json_decode($line,true,32);
-                          if(!is_array($j)||!is_string($j['state']??null))continue;
-                          $state=$j['state'];
-                          if(preg_match('/\A[a-z0-9_]{1,80}\z/D',$state))$receiptEventCounts[$state]=1+($receiptEventCounts[$state]??0);
-                          if($state!=='existing_max_message_updated_and_verified' ||
-                             ($j['new_posts']??null)!==0 || ($j['body_photo_button_verified']??null)!==true)continue;
-                          $mid=(string)($j['target_mid']??'');
-                          $url=publicUrl($mid);
-                          $hotel=(int)($j['hotel_id']??$j['hotel']??0);
-                          $version=(int)($j['version_id']??0);
-                          $publication=(int)($j['publication_id']??0);
-                          if($url===''||$url!==($j['target_url']??null)||$hotel<=0||$version<=0||$publication<=0)continue;
-                          $receiptRows[$mid.':'.$hotel]=['hotel_id'=>$hotel,'mid'=>$mid,'url'=>$url,
-                              'publication_id'=>$publication,'version_id'=>$version,'target_ms'=>(int)($j['target_ms']??0)];
-                      }
-                  }
-              }
-              $stage='registry';
+              $stage='read_only_history';
               $db=ConversationDb::connection();
-              requireStage($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')!==false && $db->beginTransaction());
+              if($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')===false||!$db->beginTransaction())throw new RuntimeException();
               $registry=new ChannelPostRegistryService($db);
-              $channel=$registry->channel('anytour','max',BOT,CHANNEL);
-              requireStage((int)($channel['id']??0)===4 && ($channel['bot_url']??'')!=='');
-              $sql='SELECT p.id,p.external_message_id,p.start_payload,p.created_at AS registered_at,p.current_version_id,
-                v.id AS version_id,v.version_number,v.state,v.write_attempts,v.content_hash,v.created_at AS version_created_at,v.snapshot_json
-                FROM post_publications p JOIN post_versions v ON v.publication_id=p.id
-                WHERE p.post_channel_id=4 ORDER BY p.id,v.version_number LIMIT 20000';
-              $statement=$db->query($sql);
-              $all=[];$current=[];$classCounts=[];$registered=[];
-              while($row=$statement->fetch(PDO::FETCH_ASSOC)){
-                  $mid=$row['external_message_id'];
-                  if(publicUrl($mid)==='')continue;
-                  $registered[$mid]=true;
-                  $snap=json_decode((string)$row['snapshot_json'],true,32);
-                  if(!is_array($snap))continue;
-                  $k=rowKeys($snap);$state=$row['state'];
-                  $feat=$k['kind'].'|'.$k['logical_kind'].'|'.$state.'|'.($k['edit_event']?'edit':'none');
-                  $classCounts[$feat]=($classCounts[$feat]??0)+1;
-                  if((int)$row['version_id']===(int)$row['current_version_id']){
-                      $current[$mid]=[
-                          'hotel_id'=>$k['hotel_id'],'publication_id'=>(int)$row['id'],'version_id'=>(int)$row['version_id'],
-                          'state'=>$state,'start_payload'=>$row['start_payload'],'content_hash'=>$row['content_hash'],
-                          'registered_at'=>$row['registered_at'],'kind'=>$k['kind'],'logical_kind'=>$k['logical_kind'],
-                      ];
+              $query=$db->query("SELECT p.id,p.current_version_id,p.external_message_id,p.created_at AS registered_at,
+                  v.id AS version_id,v.version_number,v.created_at,v.state,v.write_attempts,v.snapshot_json,v.receipt_json
+                  FROM post_publications p JOIN post_versions v ON v.publication_id=p.id
+                  WHERE p.post_channel_id=4 AND p.id IN (23,77,450,3574,3722,4104) ORDER BY p.id,v.version_number");
+              while($r=$query->fetch(PDO::FETCH_ASSOC)){
+                  $s=json_decode((string)$r['snapshot_json'],true,32)?:[];
+                  $meta=$s['metadata']??[];
+                  $receipt=json_decode((string)$r['receipt_json'],true,32)?:[];
+                  $event=(string)($meta['source_event_id']??'');
+                  $eventClass=$event===''?'none':(preg_match('/\Aanytour-1566-(?:main-max|old-max|historical-max)-[a-z0-9:-]+\z/D',$event)?'old_transfer':
+                      (preg_match('/\A[a-z0-9_]{2,40}:/i',$event,$m)?strtolower(rtrim($m[0],':')):'other'));
+                  $safeReceipt=[];
+                  foreach(['ok','verified','button_verified','photo_verified','content_preserved','provider_explicit_success','provider_http','provider_write_attempts',
+                    'new_posts','body_photo_button_verified','registry_hotel_id','original_media_preserved','original_caption_preserved','write_attempts','external_send','external_edit','dry_run'] as $name){
+                    if(is_bool($receipt[$name]??null)||is_int($receipt[$name]??null))$safeReceipt[$name]=$receipt[$name];
                   }
-                  if($k['hotel_id']>0&&($k['edit_event']||in_array($k['kind'],[
-                          'authorized_admin_content_edit','authorized_admin_album_button','authorized_admin_media_button',
-                      ],true))&&($k['edit_event']||(int)$row['version_number']===1)){
-                      $all[]=$k+['mid'=>$mid,'publication_id'=>(int)$row['id'],'version_id'=>(int)$row['version_id'],
-                          'state'=>$state,'write_attempts'=>(int)$row['write_attempts'],
-                          'registered_at'=>$row['registered_at'],'version_created_at'=>$row['version_created_at']];
-                  }
+                  $out['versions'][]=['publication_id'=>(int)$r['id'],'mid'=>$r['external_message_id'],'registered_at'=>$r['registered_at'],
+                    'version_id'=>(int)$r['version_id'],'version_number'=>(int)$r['version_number'],'time'=>$r['created_at'],
+                    'state'=>$r['state'],'write_attempts'=>(int)$r['write_attempts'],'current'=>(int)$r['version_id']===(int)$r['current_version_id'],
+                    'hotel_id'=>(int)($meta['hotel_catalog_id']??0),'kind'=>$meta['observation_kind']??null,'event'=>$eventClass,
+                    'native_timestamp'=>$s['raw_body']['timestamp']??null,'receipt'=>$safeReceipt,
+                    'receipt_keys'=>array_values(array_filter(array_keys($receipt),static fn($k)=>preg_match('/\A[a-z0-9_]{1,60}\z/D',(string)$k))),
+                    'metadata_keys'=>array_values(array_filter(array_keys($meta),static fn($k)=>preg_match('/\A[a-z0-9_]{1,60}\z/D',(string)$k)))];
               }
-              $statement->closeCursor();
+              $query->closeCursor();
+              foreach([23,77,450,3574,3722,4104] as $id){
+                  $p=$registry->publication($id);
+                  $resolved=is_array($p)?ChannelPostEntryService::resolve('max',$p['start_payload'],$registry):null;
+                  $out['context'][]=['publication_id'=>$id,'resolved_publication_id'=>$resolved['publication_id']??null,
+                    'resolved_version_id'=>$resolved['version_id']??null,'resolved_hotel_id'=>$resolved['snapshot']['metadata']['hotel_catalog_id']??null];
+              }
               $db->rollBack();$db=null;
-              $stage='native_archive';
-              $cursor=(int)floor(microtime(true)*1000);
-              $archive=[];$pages=0;$full=false;
-              for($page=0;$page<12;++$page){
-                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages',['chat_id'=>CHANNEL,'from'=>$cursor,'to'=>1,'count'=>100],null);
-                  $messages=$r['data']['messages']??null;
-                  requireStage(($r['http']??0)===200&&empty($r['transport_error'])&&is_array($messages)&&array_is_list($messages)&&count($messages)<=100);
-                  $next=$cursor;++$pages;
-                  foreach($messages as $m){
-                      $mid=$m['body']['mid']??'';
-                      $ts=$m['timestamp']??null;
-                      requireStage(($m['recipient']['chat_type']??'')==='channel' &&
-                          (string)($m['recipient']['chat_id']??'')===CHANNEL && is_int($ts)&&$ts>0&&$ts<=$cursor&&publicUrl($mid)!=='');
-                      $next=min($next,$ts);
-                      if(isset($archive[$mid]))continue;
-                      $snap=ChannelPostIncomingAdapter::maxSnapshot($m);
-                      $entry=$current[$mid]??null;
-                      $keyboards=$snap['keyboard']??[];
-                      $hasHotelButton=false;$exactSnapshot=false;$ctaLabel=null;
-                      if($entry&&is_array($snap)){
-                          $url=rtrim($channel['bot_url'],'/').'?start='.rawurlencode((string)($entry['start_payload']??''));
-                          foreach(['Рассчитать на мои даты','✈️ Рассчитать на мои даты','В этот отель'] as $label){
-                              if(ChannelPostIncomingAdapter::containsOnlyButton($snap,$url,$label)){
-                                  $hasHotelButton=true;$ctaLabel=$label;break;
-                              }
-                          }
-                          $exactSnapshot=is_string($entry['content_hash'])&&hash_equals($entry['content_hash'],ChannelPostIncomingAdapter::contentFingerprint($snap));
-                      }
-                      if($entry){unset($entry['start_payload'],$entry['content_hash']);}
-                      $archive[$mid]=['published_ms'=>$ts,'hotel_button'=>$hasHotelButton,'cta'=>$ctaLabel,'exact_snapshot'=>$exactSnapshot,
-                          'buttons'=>array_sum(array_map('count',$keyboards)),'registry'=>$entry];
-                  }
-                  if(count($messages)<100){$full=true;break;}
-                  requireStage($next<$cursor);$cursor=$next;
-              }
-              requireStage($full&&cleanCheckout());
-              $stage='assemble';
-              foreach($original as [$hotel,$mid,$url])requireStage(publicUrl($mid)===$url&&$hotel>0);
-              $out+=['observed_at'=>gmdate(DATE_ATOM),'archive_pages'=>$pages,'archive_posts'=>count($archive),'registered_mids'=>count($registered),
-                  'receipt_directories'=>count($operationRoots),'receipt_files'=>$receiptFileCount,'receipt_event_counts'=>$receiptEventCounts,
-                  'registry_event_counts'=>$classCounts,'baseline'=>$original,'durable'=>array_values($receiptRows),'registry_evidence'=>$all,'archive'=>$archive];
-              $out['ok']=true;
+              $stage='catalog';
+              $out['observed_at']=gmdate(DATE_ATOM);$out['ok']=exact($root,$app);
           }catch(Throwable $e){if($db&&$db->inTransaction())$db->rollBack();$out['failed_stage']=$stage;}
           echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
           exit($out['ok']?0:2);
@@ -215,7 +118,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Reconcile historical write receipts with the live MAX archive
+      - name: Read exact exceptional publication versions without edits
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -235,19 +138,16 @@ jobs:
           import json, pathlib
           p=pathlib.Path('pub/registry.json')
           d=json.loads(p.read_bytes())
-          if not d['ok']: print('MAX_TRANSFER_AUDIT_FAILED '+str(d.get('failed_stage')))
+          if not d['ok']: print('MAX_TRANSFER_EXCEPTION_FAILED '+str(d.get('failed_stage')))
           assert d['ok'] and d['provider_writes']==d['db_writes']==d['new_posts']==0
-          assert len(d['baseline'])==200
-          print('MAX_TRANSFER_AUDIT_SUMMARY '+json.dumps({k:v for k,v in d.items() if k not in ('baseline','durable','registry_evidence','archive')},ensure_ascii=False))
-          for key in ('durable','registry_evidence'):
-              for row in d[key]: print('MAX_TRANSFER_AUDIT_ROW '+key+' '+json.dumps(row,ensure_ascii=False))
-          for mid,row in d['archive'].items(): print('MAX_TRANSFER_AUDIT_CURRENT '+mid+' '+json.dumps(row,ensure_ascii=False))
+          for row in d['versions']: print('MAX_TRANSFER_EXCEPTION_VERSION '+json.dumps(row,ensure_ascii=False))
+          for row in d['context']: print('MAX_TRANSFER_EXCEPTION_CONTEXT '+json.dumps(row,ensure_ascii=False))
           PY
       - name: Save the ledger with no post bodies or button tokens
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-max-existing-post-transfer-audit
+          name: issue-1566-max-existing-transfer-exceptions
           path: pub/registry.json
           retention-days: 14
           if-no-files-found: warn
