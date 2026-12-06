@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '512e373c76714ffa3ee2b76e130e2b6178ca68fb' &&
+      github.event.before == 'f50caf726a05d0ea1779bd57dc2d14bf7fc80508' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -160,7 +160,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v tesseract >/dev/null; then sudo apt-get -qq update && sudo apt-get install -y -qq tesseract-ocr; fi
+          if ! command -v tesseract >/dev/null || ! command -v ffmpeg >/dev/null; then sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends tesseract-ocr ffmpeg > /dev/null; fi
           python3 - <<'PY'
           import base64,json,os,pathlib,re,subprocess,tempfile
           data=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'max-frames.json').read_text())
@@ -186,7 +186,7 @@ jobs:
                       for second in sorted({0,2,5,10,15,duration//2,max(0,duration-5)}):
                           if second and second>=duration: continue
                           frame=folder/f'frame-{second}.jpg'
-                          subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-threads','1',
+                          subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-threads','1','-filter_threads','1',
                               '-ss',str(second),'-i',str(path),'-an','-frames:v','1','-vf','scale=1080:-2',
                               '-q:v','4','-threads','1',str(frame)],capture_output=True,timeout=10)
                           if frame.exists(): photos.append(frame)
