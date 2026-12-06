@@ -59,7 +59,8 @@ function maxEditPlan(string $path, string $expected, ?array $approval = null): a
         && array_diff(array_keys($plan), [...$required, 'source_aliases', 'target_photo_count',
             'target_photo_order_sha256', 'target_caption_sha256', 'target_markup_sha256',
             'target_media', 'target_media_order_sha256', 'later_post_mid', 'later_post_timestamp',
-            'source_caption_sha256']) === [], 'reviewed_plan_scope_changed');
+            'source_caption_sha256', 'target_publication_id', 'target_version_id',
+            'target_content_hash', 'target_button_sha256']) === [], 'reviewed_plan_scope_changed');
     $ordered = $plan['kind'] === 'ordered_source_copy';
     $orderedFields = ['later_post_mid', 'later_post_timestamp', 'source_caption_sha256'];
     if ($ordered) {
@@ -78,7 +79,8 @@ function maxEditPlan(string $path, string $expected, ?array $approval = null): a
     }
     $preserveAlbum = $plan['kind'] === 'same_hotel_album_button';
     $preserveMedia = maxEditPreservesMedia($plan['kind']);
-    maxEditNeed(($plan['kind'] === 'expired_reviewed_photo_promotion' || (($preserveAlbum || $preserveMedia || $ordered) && $approval !== null))
+    $registeredUnbound = $plan['kind'] === 'registered_unbound_photo_promotion';
+    maxEditNeed(($plan['kind'] === 'expired_reviewed_photo_promotion' || $registeredUnbound || (($preserveAlbum || $preserveMedia || $ordered) && $approval !== null))
         && ($approval !== null || in_array($plan['hotel'], MAX_FIRST_GROUP, true))
         && ($ordered || !in_array($plan['hotel'], [174, 415], true))
         && is_int($plan['target_ms']) && $plan['target_ms'] > 0
@@ -87,6 +89,19 @@ function maxEditPlan(string $path, string $expected, ?array $approval = null): a
         && is_string($plan['source_content_hash']) && preg_match('/\A[a-f0-9]{64}\z/D', $plan['source_content_hash']) === 1
         && is_string($plan['hotel_name']) && trim($plan['hotel_name']) === $plan['hotel_name']
         && mb_strlen($plan['hotel_name']) >= ($ordered ? 1 : 5), 'reviewed_hotel_or_old_target_invalid');
+    $registeredFields = ['target_publication_id', 'target_version_id', 'target_content_hash', 'target_button_sha256'];
+    if ($registeredUnbound) {
+        maxEditNeed($approval !== null && !array_diff($registeredFields, array_keys($plan))
+            && is_int($plan['target_publication_id']) && $plan['target_publication_id'] > 0
+            && is_int($plan['target_version_id']) && $plan['target_version_id'] > 0,
+            'registered_target_scope_invalid');
+        foreach (['target_content_hash', 'target_button_sha256'] as $field) {
+            maxEditNeed(is_string($plan[$field]) && preg_match('/\A[a-f0-9]{64}\z/D', $plan[$field]) === 1,
+                'registered_target_scope_invalid');
+        }
+    } else {
+        maxEditNeed(array_intersect($registeredFields, array_keys($plan)) === [], 'registered_target_scope_invalid');
+    }
     maxEditNeed(is_string($plan['target_mid']) && is_string($plan['source_mid'])
         && $plan['target_mid'] !== $plan['source_mid']
         && $plan['target_url'] === maxEditUrl($plan['target_mid'], MAIN_MAX)
@@ -309,7 +324,27 @@ function maxEditOrderedPreimage(array $read, array $plan): array
     ];
 }
 
-function maxEditTarget(PDO $pdo, array $plan): array
+function maxEditRegisteredUnboundTarget(ChannelPostRegistryService $registry, array $plan, array $snapshot): bool
+{
+    $publication = $registry->publication($plan['target_publication_id']);
+    if (!is_array($publication)
+        || (int)($publication['publication_id'] ?? 0) !== $plan['target_publication_id']
+        || (int)($publication['version_id'] ?? 0) !== $plan['target_version_id']
+        || ($publication['state'] ?? '') !== 'sent'
+        || ($publication['external_message_id'] ?? $publication['message_id'] ?? '') !== $plan['target_mid']
+        || (int)($publication['snapshot']['metadata']['hotel_catalog_id'] ?? 0) !== 0
+        || ($publication['claim_token'] ?? null) !== null || ($publication['claimed_at'] ?? null) !== null
+        || !hash_equals($plan['target_content_hash'], (string)($publication['content_hash'] ?? ''))) {
+        return false;
+    }
+    $button = ChannelPostButtonTransport::buttonUrl($publication);
+    $label = ChannelPostButtonTransport::buttonLabel($publication);
+    return $button !== '' && $label !== ''
+        && hash_equals($plan['target_button_sha256'], hash('sha256', $button))
+        && ChannelPostIncomingAdapter::containsOnlyButton($snapshot, $button, $label);
+}
+
+function maxEditTarget(PDO $pdo, ChannelPostRegistryService $registry, array $plan): array
 {
     $target = maxEditRead($plan['target_mid'], MAIN_MAX);
     $snapshot = $target['snapshot'];
@@ -325,13 +360,19 @@ function maxEditTarget(PDO $pdo, array $plan): array
         maxEditNeed(maxEditExistingPublication($pdo, $plan['target_mid']) === null, 'target_already_registered');
         return maxEditOrderedPreimage($target, $plan);
     }
+    $registeredUnbound = $plan['kind'] === 'registered_unbound_photo_promotion';
+    $existingPublication = maxEditExistingPublication($pdo, $plan['target_mid']);
     maxEditNeed((string)($target['message']['timestamp'] ?? '') === (string)$plan['target_ms']
         && hash_equals($plan['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($snapshot))
-        && empty($snapshot['keyboard']) && empty($target['message']['link'])
+        && ($registeredUnbound
+            ? $existingPublication === $plan['target_publication_id']
+                && maxEditRegisteredUnboundTarget($registry, $plan, $snapshot)
+            : $existingPublication === null && empty($snapshot['keyboard']))
+        && empty($target['message']['link'])
         && !preg_match('/(?:видеокружок|кружок менеджера)/iu', (string)$snapshot['text'])
         && (maxEditPreservesApprovedReview($plan)
-            || !preg_match('/отзыв\s+(?:турист|гост|семь)/iu', (string)$snapshot['text']))
-        && maxEditExistingPublication($pdo, $plan['target_mid']) === null, 'old_promotion_changed_or_already_bound');
+            || !preg_match('/отзыв\s+(?:турист|гост|семь)/iu', (string)$snapshot['text'])),
+        'old_promotion_changed_or_already_bound');
     if (maxEditPreservesMedia($plan['kind'])) {
         return maxEditRequireMediaPreimage($target, $plan);
     }
@@ -352,7 +393,7 @@ function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $
     maxEditNeed(is_array($channel) && (int)$channel['id'] === MAIN_REGISTRY && $channel['source_key'] === MAX_MAIN_SOURCE
         && ($channel['post_mode'] ?? 'append_button') === 'append_button'
         && (new ChannelPostButtonTransport())->verifyChannel($channel)['state'] === 'ready', 'main_channel_edit_not_ready');
-    $targetMedia = maxEditTarget($pdo, $plan);
+    $targetMedia = maxEditTarget($pdo, $registry, $plan);
     $preserveMedia = maxEditPreservesMedia($plan['kind']);
     $sourceRow = $registry->publication($plan['source_publication']);
     $sourceHotel = (int)($sourceRow['snapshot']['metadata']['hotel_catalog_id'] ?? 0);
