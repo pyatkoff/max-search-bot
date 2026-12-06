@@ -179,7 +179,7 @@ function hook_prepare_feed(array $journal,string $installed):array {
     return ['schema_version'=>3,'operation'=>monitor_hook_feed_operation($journal['operation'],gmdate('Ymd')),'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$at),'price_updates'=>[$binding]];
 }
 /** Order publication work from the current combined feed. */
-function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today,int $now,?int &$priorityCount=null):array {
+function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today,int $now):array {
     $priority=[];
     hook_need(stripos($xml,'<!DOCTYPE')===false&&stripos($xml,'<!ENTITY')===false,'hook_publication_order_feed_invalid');
     $doc=new DOMDocument();$prior=libxml_use_internal_errors(true);
@@ -217,7 +217,6 @@ function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today
         $rank=min($priority[$offers['max']??'']??3,$priority[$offers['telegram']??'']??3);
         $groups[$rank][]=$row;
     }
-    $priorityCount=count($groups[0])+count($groups[1]);
     return array_merge(...$groups);
 }
 
@@ -559,9 +558,8 @@ try{
     hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
-    $priorityCount=0;
-    $roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today,&$priorityCount) {
-        return hook_publication_order($roster,hook_read(getcwd().'/feed/hotel-posts-all.xml',4000000),$today,time(),$priorityCount);
+    $roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today) {
+        return hook_publication_order($roster,hook_read(getcwd().'/feed/hotel-posts-all.xml',4000000),$today,time());
     });
     $policy=monitor_hook_pass_policy($nightly,count($roster),$nightly?$startedAt:time());
     if($native){
@@ -570,10 +568,12 @@ try{
     }
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
-    // Reserve delivery time only after the priority rows have had their turn.
-    // On a short handoff keep all available time for the primary cycle.
-    $promotedCutoff=$native && $policy['admit_until']-time()>=180 ? $policy['admit_until']-90 : null;
-    $pairPolicy=$policy;
+    // Keep at least 90 seconds for each stage when the native window allows it.
+    // Primary work keeps its urgency order and resumes from confirmed pairs next cycle.
+    $promotedCutoff = $native && $policy['admit_until'] - time() >= 180 ? $policy['admit_until'] - 90 : null;
+    $pairPolicy = $policy;
+    if ($promotedCutoff !== null) $pairPolicy['admit_until'] = $promotedCutoff;
+    if ($native) $out['promoted_reserved_seconds'] = $promotedCutoff === null ? 0 : $policy['admit_until'] - $promotedCutoff;
     $snapshotsFetchedAt=time();
     // Native admission is tied to the collector's deadline. Read each ordered
     // group when we reach it, and check the cutoff before every HTTP retry.
@@ -584,7 +584,6 @@ try{
         return hook_get($url);
     };
     foreach($roster as $rosterIndex=>$row){
-        if($promotedCutoff!==null && $rosterIndex===$priorityCount)$pairPolicy['admit_until']=$promotedCutoff;
         if(!$inspect&&!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
         $tv=$row['tourvisor_hotel_id'];
         if(($native && !array_key_exists($tv,$snapshots)) || ($nightly && monitor_hook_snapshot_refresh_due($snapshotsFetchedAt,time()))){
@@ -702,8 +701,7 @@ try{
         $out['installed_sha'] = $installed;
         $out['promoted_posts'] = ['status'=>'deferred_at_primary_cutoff'];
         $now = time();
-        $reservedTime = $promotedCutoff !== null && $pairPolicy['admit_until'] === $promotedCutoff
-            && $now >= $promotedCutoff && $now+30 < $policy['admit_until']
+        $reservedTime = $promotedCutoff !== null && $now >= $promotedCutoff && $now+30 < $policy['admit_until']
             && empty($out['admission_stop_reason']);
         if ($out['primary_cycle_completed'] || $reservedTime) {
             hook_need($state['pending'] === null, 'hook_pending_operation_requires_reconciliation');
