@@ -110,7 +110,8 @@ for(const width of [390,430,768,1440])test.describe('Source publication at '+wid
     reply:{state:'rejected',reason:'blocked',text:'Здравствуйте! Это AppleService39.'}}});
   await openLead(page);await openPostOverlay(page);
   const host=page.locator('#conversationPostContext');
-  await expect(host.getByRole('link',{name:'Открыть пост',exact:true})).toHaveAttribute('href',url);
+  await expect(host.locator('.postContextQuickLink')).toHaveAttribute('href',url);
+  await expect(host.locator('.postContextRepair .postContextOriginal')).toHaveAttribute('href',url);
   await expect(host.getByText('Клиент заблокировал бота. Связаться можно по другому каналу.')).toBeVisible();
   await bounded(page);clean(s);
  });

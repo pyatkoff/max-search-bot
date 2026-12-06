@@ -40,7 +40,7 @@
     const authGeneration=S.authGeneration,openGeneration=window.WorkspaceV2Conversation?.getOpenGeneration?.()??0;
     const repair=conversation.repair_context,entryCode=typeof repair?.entry_code==='string'?repair.entry_code:'';
     const lastMessageId=Array.isArray(S.detail?.messages)?S.detail.messages.reduce((last,message)=>Math.max(last,Number(message.id)||0),0):0;
-    return {id,managerId,authGeneration,openGeneration,channel:conversation.channel,key:[managerId,authGeneration,id,openGeneration,String(conversation.last_message_at||''),entryCode,lastMessageId].join(':')};
+    return {id,managerId,authGeneration,openGeneration,channel:conversation.channel==='telegram'?'telegram':'max',key:[managerId,authGeneration,id,openGeneration,String(conversation.last_message_at||''),entryCode,lastMessageId].join(':')};
   }
   function canonicalReadFailed(){
     return ['conversationLoadStatus','conversationRefreshStatus'].some(id=>{
