@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'd4cb0232ff5a3957a48ff4d9aa4610939df819fe' &&
+      github.event.before == 'da4ab999d1b7e47aa66b8d3590398b6b34661540' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -82,7 +82,7 @@ jobs:
               return true;
             };
             $targetIds=$db->query("SELECT p.id FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id
-              WHERE p.post_channel_id=4 AND p.state='sent' AND $hotel=0 ORDER BY p.id DESC")->fetchAll(PDO::FETCH_COLUMN);
+              WHERE p.post_channel_id=4 AND $hotel=0 ORDER BY p.id DESC")->fetchAll(PDO::FETCH_COLUMN);
             $targets=[]; $rejected=[]; $configVersions=[];
             foreach($targetIds as $publicationId) {
               $p=$registry->publication((int)$publicationId);
