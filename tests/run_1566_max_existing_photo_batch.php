@@ -442,4 +442,19 @@ check(maxEditPreservesApprovedReview($royalAtlantisReview), 'The exact Royal Atl
 check(!maxEditPreservesApprovedReview(array_replace($royalAtlantisReview, ['target_fingerprint'=>str_repeat('f',64)])),
     'A changed Royal Atlantis Icon review must be reviewed again');
 
+require_once __DIR__.'/../tools/direct_demand/operations/max-existing-photo/restore_sunny_days_context.php';
+$sunnyOriginal=['post_url'=>SUNNY_MAX_URL,'metadata'=>[
+    'hotel_catalog_id'=>473,'logical_id'=>'commercial-main-hotel-473-v1']];
+$sunnyCurrent=['post_url'=>'','text'=>'Current native caption','attachments'=>[['type'=>'image']],
+    'metadata'=>['source_revision_ms'=>'1779365056644']];
+$sunnyRestored=sunnyDaysContextSnapshot($sunnyOriginal,$sunnyCurrent);
+check($sunnyRestored['metadata']===['source_revision_ms'=>'1779365056644','hotel_catalog_id'=>473,
+    'logical_id'=>'commercial-main-hotel-473-v1'] && $sunnyRestored['post_url']===SUNNY_MAX_URL
+    && $sunnyRestored['text']===$sunnyCurrent['text'] && $sunnyRestored['attachments']===$sunnyCurrent['attachments'],
+    'restoring the Sunny Days hotel context retains the current MAX body and identity clock');
+$otherHotel=$sunnyCurrent;
+$otherHotel['metadata']['hotel_catalog_id']=475;
+check(refuses(fn()=>sunnyDaysContextSnapshot($sunnyOriginal,$otherHotel),'sunny_context_preimage_changed'),
+    'a current hotel binding is never overwritten by the exact Sunny Days repair');
+
 echo "MAX seven input, publisher lease and no-replay source regression passed\n";
