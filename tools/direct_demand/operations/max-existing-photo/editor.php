@@ -814,12 +814,18 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
             $proof['scoped_cta'] = $scopedCta;
         }
         if ($batchApproval !== null) {
-            require_once __DIR__ . '/batch_input.php';
-            require_once __DIR__ . '/observe_pair.php';
             require_once $root . '/tools/anytour_existing_post_max_transfer.php';
             \AnyTour\ExistingPostBatch\maxTransferNativeEditor($channel, ['channel_id'=>MAIN_MAX, 'config_version'=>$batchApproval['config_version']]);
-            $current = maxBatchObservePair($pdo, $registry, $channel, $batchApproval['approved_row']);
-            maxBatchVerifyCurrent($batchApproval, $current, $proof['target_config']);
+            if ($plan['kind'] === 'registered_unbound_photo_promotion') {
+                $liveTarget = maxEditRead($plan['target_mid'], MAIN_MAX);
+                maxEditNeed(maxEditRegisteredUnboundTarget($registry, $plan, $liveTarget['snapshot']),
+                    'registered_target_contract_changed');
+            } else {
+                require_once __DIR__ . '/batch_input.php';
+                require_once __DIR__ . '/observe_pair.php';
+                $current = maxBatchObservePair($pdo, $registry, $channel, $batchApproval['approved_row']);
+                maxBatchVerifyCurrent($batchApproval, $current, $proof['target_config']);
+            }
         }
         $sealed = hash('sha256', maxEditJson(['plan_sha256' => $planSha] + $proof));
         if ($checking) {
