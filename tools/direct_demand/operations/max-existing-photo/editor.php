@@ -202,6 +202,19 @@ function maxEditMediaMarkupMatches(array $markup, string $expected): bool
         || hash_equals($expected, hash('sha256', json_encode($markup, JSON_THROW_ON_ERROR)));
 }
 
+/**
+ * The channel owner approved this exact already-published review for a button
+ * only. Changing the post, its hotel, or the preimage keeps the ordinary hold.
+ */
+function maxEditPreservesApprovedReview(array $plan): bool
+{
+    return ($plan['kind'] ?? $plan['mode'] ?? '') === 'same_hotel_media_button'
+        && ($plan['hotel'] ?? $plan['hotel_id'] ?? null) === 129406
+        && ($plan['target_mid'] ?? '') === 'mid.ffffc1752b045fed01a0e7baac280aa0'
+        && ($plan['target_media'] ?? null) === ['video']
+        && ($plan['target_fingerprint'] ?? '') === '4eff4b2ed0b4cf72c4bf2afb90639291904bd408fb376ada891fcd6e2a33952a';
+}
+
 function maxEditRequireMediaPreimage(array $read, array $plan): array
 {
     $snapshot = $read['snapshot'];
@@ -213,7 +226,9 @@ function maxEditRequireMediaPreimage(array $read, array $plan): array
         && (int)($read['message']['timestamp'] ?? 0) === $plan['target_ms']
         && mb_stripos(mb_substr($text, 0, 300), $hotelName) !== false
         && preg_match('/(?:тур[ыа]?|предложени|отдых|брониров|вылет)/iu', $text) === 1
-        && !preg_match('/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|турист|гост|семь)|менеджер.{0,35}(?:видео|ролик|снял|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок|турагент.{0,15}для своего отдыха|доминикан|punta cana)/iu', $text)
+        && !preg_match('/(?:менеджер.{0,35}(?:видео|ролик|снял|рассказыв|показыва|инспекц)|отч[её]т менеджера|видеокружок|доминикан|punta cana)/iu', $text)
+        && (!preg_match('/(?:делимся.{0,30}отзыв|отзыв.{0,22}(?:от наших|турист|гост|семь)|турагент.{0,15}для своего отдыха)/iu', $text)
+            || (maxEditPreservesApprovedReview($plan) && !preg_match('/наш(?:а|и)? менеджер/iu', $text)))
         && array_column($media, 0) === $plan['target_media']
         && hash_equals($plan['target_media_order_sha256'], hash('sha256', maxEditJson($media)))
         && hash_equals($plan['target_caption_sha256'], hash('sha256', $text))
@@ -280,7 +295,9 @@ function maxEditTarget(PDO $pdo, array $plan): array
     maxEditNeed((string)($target['message']['timestamp'] ?? '') === (string)$plan['target_ms']
         && hash_equals($plan['target_fingerprint'], ChannelPostIncomingAdapter::contentFingerprint($snapshot))
         && empty($snapshot['keyboard']) && empty($target['message']['link'])
-        && !preg_match('/(?:отзыв\s+(?:турист|гост|семь)|видеокружок|кружок менеджера)/iu', (string)$snapshot['text'])
+        && !preg_match('/(?:видеокружок|кружок менеджера)/iu', (string)$snapshot['text'])
+        && (maxEditPreservesApprovedReview($plan)
+            || !preg_match('/отзыв\s+(?:турист|гост|семь)/iu', (string)$snapshot['text']))
         && maxEditExistingPublication($pdo, $plan['target_mid']) === null, 'old_promotion_changed_or_already_bound');
     if (maxEditPreservesMedia($plan['kind'])) {
         return maxEditRequireMediaPreimage($target, $plan);
