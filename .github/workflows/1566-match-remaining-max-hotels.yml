@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'ef4b4ae21bdaa3bfa3fb13b2d7fcd3902c52a68f' &&
+      github.event.before == 'aab97405de509b474878aca7c800532b4f6327ea' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 0a948fdd8f25cd70cab2b5d80bdb61b8f06b3cea
+          ref: 3db036f8f4caf61f8f7ac09d16de45fb843ff566
           persist-credentials: false
       - name: Stage a SELECT and MAX-GET only matcher
         shell: bash
@@ -89,7 +89,7 @@ jobs:
               if(!is_array($s)||($s['metadata']['capability']??'')!=='supported') throw new RuntimeException('native_snapshot_unsupported');
               return [$m,$s];
             };
-            $readyTargets=[]; $out['target_diagnostics']=[];
+            $readyTargets=[]; $configVersions=[]; $out['target_diagnostics']=[];
             foreach($targets as $t){
               $p=$registry->publication($t['publication']);
               if(!is_array($p)||$p['state']!=='sent'||$p['message_id']!==$t['mid']
@@ -98,6 +98,7 @@ jobs:
                   'actual_version'=>is_array($p)?$p['version_id']:null,'actual_hotel_id'=>is_array($p)?(int)($p['snapshot']['metadata']['hotel_catalog_id']??0):null];
                 continue;
               }
+              $configVersions[(int)$p['channel']['config_version']]=true;
               [$msg,$live]=$read($t['mid'],'-68765999669267');
               $button=ChannelPostButtonTransport::buttonUrl($p); $label=ChannelPostButtonTransport::buttonLabel($p);
               $checks=[
@@ -176,6 +177,8 @@ jobs:
             $db->rollBack();
             $out['ok']=count($pairs)===7;
             $out['observed_at']=gmdate(DATE_ATOM); $out['ready_targets']=count($readyTargets);
+            $out['channel_config_versions']=array_map('intval',array_keys($configVersions));
+            if(count($out['channel_config_versions'])!==1) throw new RuntimeException('channel_config_changed');
             $out['unused_prepared_hotels']=count($candidates); $out['pairs']=$pairs;
           } catch(Throwable $e) {
             if(isset($db)&&$db instanceof PDO&&$db->inTransaction())$db->rollBack();
