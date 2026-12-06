@@ -20,7 +20,7 @@ final class PreparedReplyStatement extends PDOStatement
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -150,7 +150,8 @@ CREATE INDEX idx_messages_conversation ON messages(conversation_id,id);
 CREATE TABLE manager_conversation_reads(manager_id INTEGER,conversation_id INTEGER,last_read_message_id INTEGER,updated_at TEXT,PRIMARY KEY(manager_id,conversation_id));
 CREATE TABLE lead_tasks(id INTEGER PRIMARY KEY,conversation_id INTEGER,assigned_manager_id INTEGER,status TEXT,due_at_utc TEXT);
 CREATE TABLE manager_preparation_cursors(project_key VARCHAR(64),lane VARCHAR(10),after_id INTEGER NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(project_key,lane));
-CREATE TABLE manager_prepared_replies(job_id CHAR(64) PRIMARY KEY,conversation_id INTEGER NOT NULL,manager_id INTEGER NOT NULL,project_key TEXT NOT NULL,context_revision CHAR(64) NOT NULL,instruction_revision CHAR(64) NOT NULL,latest_message_id INTEGER NOT NULL,status TEXT NOT NULL,proposal_json TEXT,proposal_sha256 CHAR(64),created_at TEXT NOT NULL,prepared_at TEXT,expires_at TEXT,customer_input_revision CHAR(64),purpose TEXT NOT NULL DEFAULT 'background',requested_by_manager_id INTEGER,viewer_access_revision CHAR(64));
+CREATE TABLE manager_ai_drafts(draft_id CHAR(32) PRIMARY KEY,conversation_id INTEGER,manager_id INTEGER,project_key VARCHAR(64),context_revision CHAR(64),instruction_revision CHAR(64),latest_message_id INTEGER,proposal_json BLOB,created_at VARCHAR(19),preparation_job_id CHAR(64));
+CREATE TABLE manager_prepared_replies(job_id CHAR(64) PRIMARY KEY,conversation_id INTEGER NOT NULL,manager_id INTEGER NOT NULL,project_key TEXT NOT NULL,context_revision CHAR(64) NOT NULL,instruction_revision CHAR(64) NOT NULL,latest_message_id INTEGER NOT NULL,status TEXT NOT NULL,proposal_json TEXT,proposal_sha256 CHAR(64),created_at TEXT NOT NULL,prepared_at TEXT,expires_at TEXT,customer_input_revision CHAR(64),purpose TEXT NOT NULL DEFAULT 'background',requested_by_manager_id INTEGER,viewer_access_revision CHAR(64),worker_started_at TEXT);
 INSERT INTO projects VALUES(1,'anytour','Synthetic project',1),(2,'other','Other project',1);
 INSERT INTO managers VALUES(1,'owner','PRIVATE manager','manager','PRIVATE@example.test',1,1),(2,'admin','PRIVATE admin','admin','',1,1),(3,'outside','Outside project','admin','',1,1);
 INSERT INTO manager_projects VALUES(1,1),(2,1),(3,2);
@@ -176,6 +177,7 @@ INSERT INTO messages VALUES(2,101,'inbound','customer','Подберите ту�
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/050_manager_preparation_cursors.sql'));
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/062_prepared_reply_customer_input.sql'));
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/069_prepared_reply_open_requests.sql'));
+        $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/114_manager_prepared_reply_worker_start.sql'));
     } else {
         $pdo->exec($schema);
     }
@@ -477,6 +479,27 @@ function preparedReplyOpenRequests(): void
     $history=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
     $check('pending request inventory is bounded metadata with canonical source visibility',count($pending['jobs'])===1&&$pending['jobs'][0]['job_id']===$job&&$history===[]&&!str_contains(json_encode($pending,JSON_THROW_ON_ERROR),'PRIVATE'));
     $context=ManagerPreparedReplyService::context($job);
+    $check('waiting job can be taken by an explicit click',
+        !ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true)&&ManagerPreparedReplyService::tryGeneration(101));
+    try {
+        if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
+            $check('the worker cannot receive context during foreground generation',
+                (ManagerPreparedReplyService::claimWorkerContext($context)['error']??null)==='job_unavailable'
+                &&!ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true));
+        }else{
+            $other=new PDO(getenv('PREPARED_REPLY_MYSQL_DSN'),getenv('PREPARED_REPLY_MYSQL_USER')?:null,getenv('PREPARED_REPLY_MYSQL_PASS')?:null,
+                [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            $connection=new ReflectionProperty(ConversationDb::class,'pdo');
+            $connection->setValue(null,$other);
+            try{
+                $check('a second MySQL connection cannot issue work for the held dialogue',
+                    (ManagerPreparedReplyService::claimWorkerContext($context)['error']??null)==='job_unavailable');
+            }finally{$connection->setValue(null,$pdo);}
+        }
+    } finally {ManagerPreparedReplyService::releaseGeneration(101);}
+    $check('released context prevents an overlapping manual provider call',
+        !empty(ManagerPreparedReplyService::claimWorkerContext($context)['ok'])
+        &&ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap,true));
     $check('worker receives opened-chat scope and canonical instructions',!empty($context['ok'])&&$context['preparation_scope']==='opened_chat'&&$context['instructions']===ManagerAiDraftService::instructions($context['context'])&&$context['revision']===$snap['revision']);
     $check('worker completion validates the exact source revision',!empty(ManagerPreparedReplyService::complete($job,$snap['revision'],preparedReplyProposal())['ok']));
     $check('completed open work no longer reports pending',!ManagerPreparedReplyService::hasPendingForViewer(101,1,$snap));

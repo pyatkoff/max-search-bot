@@ -136,7 +136,7 @@ try {
 
     $fallback=$body+['prefer_prepared'=>'explicit'];
     $waiting=['ok'=>true,'prepared'=>false,'preparation_state'=>'pending','revision'=>$baseState['revision'],'latest_message_id'=>10];
-    $writeState(['preparation_pending'=>true]);$clearEvents();
+    $writeState(['preparation_pending'=>true,'preparation_started'=>true]);$clearEvents();
     $joined=$request($fallback,$cookie);
     managerAiEndpointCheck('manual fallback joins exact connected preparation without calling API',
         $joined['status']===200&&$joined['json']===$waiting
@@ -145,6 +145,9 @@ try {
     $peek=$request(array_replace($prepared,['action'=>'prepared_preview','check_preparation'=>true]),$cookie);
     managerAiEndpointCheck('a manual recheck exposes only waiting metadata while the same job is pending',
         $peek['json']===$waiting&&!array_intersect(['provider','preparation_requested','preparation_event','feedback_record'],array_column($events(),'event')));
+    $writeState(['preparation_pending'=>true,'preparation_started'=>false]);$clearEvents();
+    managerAiEndpointCheck('a queued job with an active subscription yields to the explicit button',
+        $request($fallback,$cookie)['status']===200&&count(array_keys(array_column($events(),'event'),'provider'))===1);
     $writeState(['preparation_pending'=>true,'preparation_connected'=>false]);$clearEvents();
     managerAiEndpointCheck('a disconnected worker cannot hold an explicit manual request',
         $request($fallback,$cookie)['status']===200&&count(array_keys(array_column($events(),'event'),'provider'))===1);
