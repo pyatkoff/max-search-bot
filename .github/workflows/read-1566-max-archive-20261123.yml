@@ -1,4 +1,4 @@
-name: "#1566 Add one button to the existing Side Aluna review"
+name: "#1566 Find identifying previews for thirteen existing MAX videos"
 on:
   push:
     branches: [ops/1566-max-archive-inventory-20261123]
@@ -6,254 +6,92 @@ on:
 permissions:
   contents: read
   actions: read
-  issues: read
-concurrency:
-  group: anytour-authorized-channel-publication
-  cancel-in-progress: false
 jobs:
-  registry:
+  public_history:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
-      github.actor == 'pyatkoff' &&
-      github.event.before == '7c85184a3e46fd17c9b77dfe412273eedbb94ac4' &&
       github.event.sender.id == 226193297 &&
-      github.event.repository.id == 1342493152 &&
+      github.event.before == 'fe5d1d648ae2c8c864a38985e15e7903c40b657b' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 44b3035421f220c252aeeadcfe40d65f77127686
-          persist-credentials: false
-      - name: Authenticate the original one-post editor preflight and current route evidence
+      - name: Recover archive dispositions from the previous authenticated read
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p pub
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
-            jq -e '.user.id == 226193297 and .body == "PR1855: установлено, выпуск свободен"' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47590779837" |
-            jq -e '.conclusion == "success" and .head_sha == "7c85184a3e46fd17c9b77dfe412273eedbb94ac4" and .run_attempt == 1' > /dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15962781429/zip" > pub/original.zip
-          printf '%s  pub/original.zip\n' '82b2b144ad2850123993dfd3161ced0fb6468d36d627854411d083413c84e75c' | sha256sum --check
-          cat > pub/routes.json <<'JSON'
-          {"observed_at":"2026-12-06T00:59:49+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"rows":[{"hotel_id":1712,"offer_id":"max_1712","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","blockers":[]},{"hotel_id":1154,"offer_id":"max_1154","target_mid":"mid.ffffc1752b045fed019cbd888a39056f","blockers":[]}]}
-          JSON
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15961453147/zip" > "$RUNNER_TEMP/named.zip"
+          printf '%s  %s\n' '85b80b5ac39fa1e987f8650081f49d94e9f4ac6bec2eaaec7a2d3f7ae560e705' "$RUNNER_TEMP/named.zip" | sha256sum --check
           python3 - <<'PY'
-          import datetime as dt, json, pathlib, zipfile
-          with zipfile.ZipFile("pub/original.zip") as archive:
-              assert archive.namelist() == ["registry.json"]
-              lines=[json.loads(line) for line in archive.read("registry.json").splitlines() if line.strip()]
-          assert len(lines)==2
-          original=lines[1]
-          assert lines[0]["state"]=="sealed_read_only" and lines[0]["plan_sha256"]=="64b490067ecd5df175f58db98469ea9ef087d012138fec6352a513797e0a43c8"
-          assert original["state"]=="ready_read_only" and original["target_mid"]=="mid.ffffc1752b045fed019cbd888a39056f"
-          assert original["provider_writes"]==original["new_posts"]==original["ad_writes"]==0 and original["scoped_cta"]
-          assert original["checkpoint_sha256"]=="98d8def4a893c5eaeb04299a6478b5c5843ceabc22cfcc85b33a4cd91c52a030" and original["installed_sha"]=="fca56435f1979e81c810a728fd6b80880cbb54b5"
-          # Exact JSON from authenticated tour-max read-only run 47590713196, job 145896201735.
-          route=json.loads(pathlib.Path("pub/routes.json").read_text())
-          assert route["route_writes"]==route["post_writes"]==route["ad_clicks"]==0
-          assert route["observed_at"]=="2026-12-06T00:59:49+00:00"
-          assert [r for r in route["rows"] if r["hotel_id"]==1154] == [{"hotel_id":1154,"offer_id":"max_1154","target_mid":"mid.ffffc1752b045fed019cbd888a39056f","blockers":[]}]
-          assert 0<=(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(route["observed_at"])).total_seconds()<660
+          import json, os, zipfile
+          with zipfile.ZipFile(os.path.join(os.environ['RUNNER_TEMP'],'named.zip')) as source:
+              data=json.loads(source.read('registry.json'))
+          assert data['ok'] and data['provider_writes']==data['db_writes']==data['new_posts']==0
+          rows=[{k: row[k] for k in ('target_url','names','state','hotel_id','offer_id','source_url') if k in row}
+                for row in data['rows']]
+          print("OLDER_NAMED_TARGETS "+json.dumps(rows,ensure_ascii=False))
           PY
-      - name: Stage the existing scoped editor for one in-place review update
+      - name: Read public descriptions and video preview metadata
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          mkdir -p pub/packet
-          cat > pub/packet/prepare.php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          
-          require_once __DIR__.'/editor.php';
-          require_once __DIR__.'/batch_input.php';
-          require_once __DIR__.'/observe_pair.php';
-          ini_set('display_errors','0');
-          ini_set('log_errors','0');
-          
-          $app='fca56435f1979e81c810a728fd6b80880cbb54b5';
-          $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $targets=json_decode('[{"hotel":1712,"name":"Turunc Hotel","source_publication":1029,"source_version":12974,"source_mid":"mid.ffffb6caf0606fed01a1b7b0423f3689","source_url":"https://max.ru/channel_anytour/AaG3sEI_Nok","target_mid":"mid.ffffc1752b045fed019fa7b14aea5ee5","target_url":"https://max.ru/anytour/AZ-nsUrqXuU","target_ms":1785224841962,"target_fingerprint":"bf2c5db1520ff37300099576ee9882f21a9685194e1c7b308cbdad3a5843d3d2","target_media":["image"]},{"hotel":1154,"name":"Side Aluna","source_publication":940,"source_version":16133,"source_mid":"mid.ffffb6caf0606fed01a1b781c6db42cf","source_url":"https://max.ru/channel_anytour/AaG3gcbbQs8","target_mid":"mid.ffffc1752b045fed019cbd888a39056f","target_url":"https://max.ru/anytour/AZy9iIo5BW8","target_ms":1772706368057,"target_fingerprint":"8eb2daf3c8ed585da16bca579b1096ff54f861142c1541a1c2ddbe32595fca5c","target_media":["video"]}]',true,32,JSON_THROW_ON_ERROR);
-          $out=['state'=>'held_before_preparation','provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'application_sha'=>$app];
-          $db=null;
-          $selected=filter_var($argv[2]??null,FILTER_VALIDATE_INT);
-          try {
-              maxEditNeed(in_array($selected,[1712,1154],true),'outside_reviewed_existing_batch');
-              if (in_array($argv[1]??'', ['--prepare','--activate'], true)) {
-                  maxEditNeed($selected===1154,'outside_single_existing_review_write');
-                  $path=__DIR__.'/plan-'.$selected.'.json';
-                  $approval=json_decode(file_get_contents(__DIR__.'/approval-'.$selected.'.json'),true,32,JSON_THROW_ON_ERROR);
-                  maxEditNeed(is_array($approval) && ($approval['plan']['kind']??'')==='same_hotel_media_button'
-                      && ($approval['plan']['target_mid']??'')==='mid.ffffc1752b045fed019cbd888a39056f'
-                      && ($approval['plan']['target_media']??null)===['video']
-                      && ($approval['sha256']??'')==='64b490067ecd5df175f58db98469ea9ef087d012138fec6352a513797e0a43c8','exact_preparation_missing');
-                  $approval['route_observed_utc']='2026-12-06T00:59:49+00:00';
-                  $args=['reviewed-old-batch','--prepare-check',$path,$approval['sha256'],$app];
-                  if ($argv[1]==='--prepare') exit(maxEditRun($args,$approval));
-                  $proof=json_decode(file_get_contents(__DIR__.'/canonical-prep.json'),true,32,JSON_THROW_ON_ERROR);
-                  maxEditNeed(($proof['state']??'')==='ready_read_only' && ($proof['target_mid']??'')==='mid.ffffc1752b045fed019cbd888a39056f'
-                      && ($proof['provider_writes']??null)===0 && ($proof['new_posts']??null)===0
-                      && ($proof['checkpoint_sha256']??'')==='98d8def4a893c5eaeb04299a6478b5c5843ceabc22cfcc85b33a4cd91c52a030','canonical_preparation_changed');
-                  $args[1]='--apply';
-                  $args[]=$proof['checkpoint_sha256'];
-                  exit(maxEditRun($args,$approval));
-              }
-              maxEditNeed(($argv[1]??'')==='--seal','exact_read_only_mode_required');
-              maxEditInstalled($app);
-              ob_start();
-              try {
-                  require $root.'/config.php';
-                  require_once $root.'/services/ChannelPostRuntime.php';
-                  require_once $root.'/services/ChannelPostEntryService.php';
-                  require_once $root.'/services/ChannelPostAutomationService.php';
-                  require_once $root.'/services/MaxTransport.php';
-                  require_once $root.'/tools/anytour_existing_post_max_transfer.php';
-              } finally {ob_end_clean();}
-              $db=ConversationDb::connection();
-              maxEditNeed(ProjectConfig::projectId()==='anytour'
-                  && $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')!==false
-                  && $db->beginTransaction(),'read_only_snapshot_unavailable');
-              $registry=new ChannelPostRegistryService($db);
-              $map=json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,64,JSON_THROW_ON_ERROR);
-              $pair=array_column($targets,null,'hotel')[$selected];
-              $source=$registry->publication($pair['source_publication']);
-              $binding=$map['bindings_by_post_id'][(string)$pair['source_publication']]??[];
-              maxEditNeed(($binding['post_url']??'')===$pair['source_url']
-                  && ($binding['offer_id']??'')==='max_'.$selected
-                  && (int)($binding['hotel_id']??0)===$selected
-                  && ($source['external_message_id']??'')===$pair['source_mid']
-                  && (int)($source['version_id']??0)===$pair['source_version']
-                  && is_string($source['content_hash']??null),'canonical_review_source_changed');
-              $before=maxEditRead($pair['target_mid'], MAIN_MAX);
-              $snapshot=$before['snapshot'];
-              maxEditNeed(hash_equals($pair['target_fingerprint'],ChannelPostIncomingAdapter::contentFingerprint($snapshot)),
-                  'target_preimage_changed');
-              $plan=[
-                  'kind'=>'same_hotel_media_button','hotel'=>$selected,'hotel_name'=>$pair['name'],
-                  'target_mid'=>$pair['target_mid'],'target_url'=>$pair['target_url'],'target_ms'=>$pair['target_ms'],
-                  'target_fingerprint'=>$pair['target_fingerprint'],'target_media'=>$pair['target_media'],
-                  'source_publication'=>$pair['source_publication'],'source_version'=>$pair['source_version'],
-                  'source_content_hash'=>$source['content_hash'],'source_mid'=>$pair['source_mid'],'source_url'=>$pair['source_url'],'caption'=>'',
-                  'target_media_order_sha256'=>hash('sha256',maxEditJson(maxEditOrderedVideoMedia($snapshot,$pair['target_media']===['image']))),
-                  'target_caption_sha256'=>hash('sha256',(string)$snapshot['text']),
-                  'target_markup_sha256'=>hash('sha256',maxEditJson($snapshot['markup']??[])),
-              ];
-              maxEditNeed(maxEditPreservesApprovedReview($plan),'approval_not_bound_to_exact_review');
-              $row=[
-                  'mode'=>$plan['kind'],'hotel_id'=>$selected,'source_id'=>$plan['source_publication'],'name'=>$plan['hotel_name'],
-                  'source_mid'=>$plan['source_mid'],'source_url'=>$plan['source_url'],'target_mid'=>$plan['target_mid'],'target_url'=>$plan['target_url'],
-                  'target_ms'=>$plan['target_ms'],'target_fingerprint'=>$plan['target_fingerprint'],'target_media'=>$plan['target_media'],
-                  'target_media_order_sha256'=>$plan['target_media_order_sha256'],'target_caption_sha256'=>$plan['target_caption_sha256'],
-                  'target_markup_sha256'=>$plan['target_markup_sha256'],
-              ];
-              $body=maxEditJson($plan);
-              $planHash=hash('sha256',$body);
-              $plan['source_aliases']=[$plan['hotel_name']];
-              [$proof,$channel]=maxEditEvidence($db,$registry,$plan,$app);
-              \AnyTour\ExistingPostBatch\maxTransferNativeEditor($channel,['channel_id'=>MAIN_MAX,'config_version'=>$proof['target_config']]);
-              $observed=maxBatchObservePair($db,$registry,$channel,$row);
-              $legacy=[];
-              foreach (['hotel_id','source_id','source_mid','native_source_date_ms','source_version','source_content_sha256','source_photo_sha256','source_caption_sha256','target_mid'] as $key) {
-                  $legacy[]=$observed[$key]??null;
-              }
-              $row['original_legacy_identity_sha256']=hash('sha256',maxEditJson($legacy));
-              $approval=['plan'=>json_decode($body,true,16,JSON_THROW_ON_ERROR),'sha256'=>$planHash,
-                  'source_photo_sha256'=>$observed['source_photo_sha256'],'source_caption_sha256'=>$observed['source_caption_sha256'],
-                  'config_version'=>$proof['target_config'],'approved_row'=>$row];
-              maxBatchVerifyCurrent($approval,$observed,$proof['target_config']);
-              $db->rollBack();
-              maxEditInstalled($app);
-              $approvalBytes=maxEditJson($approval);
-              maxEditNeed(file_put_contents(__DIR__.'/plan-'.$selected.'.json',$body)===strlen($body)
-                  && file_put_contents(__DIR__.'/approval-'.$selected.'.json',$approvalBytes)===strlen($approvalBytes),'review_stage_failed');
-              $out['state']='sealed_read_only';
-              $out['hotel_id']=$selected;
-              $out['plan_sha256']=$planHash;
-          } catch (Throwable $e) {
-              if ($db && $db->inTransaction()) $db->rollBack();
-              $out['hotel_id']=$selected;
-              $out['reason']=preg_match('/\A[a-z_]{3,85}\z/D',$e->getMessage())?$e->getMessage():'read_unavailable';
-          }
-          echo maxEditJson($out),PHP_EOL;
-          exit($out['state']==='sealed_read_only'?0:2);
-          PHP
-          install -m600 tools/direct_demand/operations/max-existing-photo/{editor.php,batch_input.php,observe_pair.php} pub/packet/
-          for script in pub/packet/*.php; do php -l "$script"; done
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
           python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          import concurrent.futures, html.parser, json, pathlib, re, urllib.parse, urllib.request
+          urls=["https://max.ru/anytour/AaDtL6DyOng","https://max.ru/anytour/AZ_mlvAqKbc","https://max.ru/anytour/AZ-d9oISPVw","https://max.ru/anytour/AZ9aqJ2wEOg","https://max.ru/anytour/AZ877yseN8Y","https://max.ru/anytour/AZ8NXFwddzI","https://max.ru/anytour/AZ7esQWcFw8","https://max.ru/anytour/AZ663sYlMeg","https://max.ru/anytour/AZ6THjfJTvQ","https://max.ru/anytour/AZ5ufW12bac","https://max.ru/anytour/AZ5VDakVXQc","https://max.ru/anytour/AZ38t2ZLWBk","https://max.ru/anytour/AZ2LeSYMTgg"]
+          class Page(html.parser.HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.meta={}
+                  self.tags={}
+                  self.assets=[]
+              def handle_starttag(self, tag, raw):
+                  attrs=dict(raw)
+                  if tag=='meta':
+                      key=attrs.get('property',attrs.get('name',''))
+                      if key and attrs.get('content'):
+                          self.meta[key]=attrs['content']
+                  if tag in ('video','source','img','canvas'):
+                      self.tags[tag]=self.tags.get(tag,0)+1
+                      for attr in ('src','poster','data-src','itemprop'):
+                          if attrs.get(attr):
+                              self.assets.append((tag,attr,attrs[attr]))
+          def inspect(url):
+              try:
+                  request=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; AnyTour archive review)'})
+                  with urllib.request.urlopen(request,timeout=18) as response:
+                      assert urllib.parse.urlparse(response.geturl()).hostname=='max.ru'
+                      status=response.status
+                      content=response.read(1500001)
+                  assert len(content)<=1500000
+                  page=Page()
+                  raw=content.decode('utf-8')
+                  page.feed(raw)
+                  links=[urllib.parse.urlparse(value) for _,_,value in page.assets]
+                  video_fields=list(dict.fromkeys(re.findall(r'"([A-Za-z0-9_]{0,20}(?:video|poster|thumb|playback)[A-Za-z0-9_]{0,28})"\s*:',raw,re.I)))[:18]
+                  return {'url':url,'http':status,'tags':page.tags,'title':page.meta.get('og:title','')[:130],
+                          'description':page.meta.get('og:description','')[:360],
+                          'video_meta_keys':sorted(k for k in page.meta if 'video' in k),
+                          'asset_hosts':sorted({x.hostname for x in links if x.hostname}),
+                          'video_fields':video_fields,
+                          'external_image_meta':bool(page.meta.get('og:image','').startswith('https://'))}
+              except Exception as exc:
+                  return {'url':url,'read_error':type(exc).__name__}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              result=list(pool.map(inspect,urls))
+          summary={'posts':result,'provider_writes':0,'registry_writes':0,'new_posts':0}
+          pathlib.Path('pub/public-video-previews.json').write_text(json.dumps(summary,ensure_ascii=False)+'\n')
+          for row in result:
+              print('OLD_MAX_PREVIEW '+json.dumps(row,ensure_ascii=False))
+          assert len(result)==13 and all('http' in row for row in result)
           PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Edit only the existing Side Aluna MID and verify the same post
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
-                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - prepare.php editor.php batch_input.php observe_pair.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-old-max-batch-XXXXXXXX); trap "rm -f -- \"$d/prepare.php\" \"$d/editor.php\" \"$d/batch_input.php\" \"$d/observe_pair.php\" \"$d/plan-1712.json\" \"$d/plan-1154.json\" \"$d/approval-1712.json\" \"$d/approval-1154.json\" \"$d/canonical-prep.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/prepare.php" --seal 1154; php "$d/prepare.php" --prepare 1154 > "$d/canonical-prep.json"; php "$d/prepare.php" --activate 1154' > pub/registry.json || test -s pub/registry.json
-          python3 -c 'import json; d=json.loads(open("pub/registry.json").read().splitlines()[-1]); print("SIDE_ALUNA_EXISTING_EDIT "+json.dumps(d,ensure_ascii=False)); assert d["state"]=="existing_max_message_updated_and_verified" and d["hotel_id"]==1154 and d["new_posts"]==d["ad_writes"]==0 and d["original_media_preserved"] is True'
-      - name: Independently reread the same public Side Aluna post
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl --silent --show-error --fail --max-time 25 --max-filesize 1200000 \
-            'https://max.ru/anytour/AZy9iIo5BW8' > pub/side-aluna-public.html
-          python3 - <<'PY'
-          import html, re
-          from pathlib import Path
-          page=html.unescape(Path('pub/side-aluna-public.html').read_text())
-          assert re.search(r'Side[\s\u00a0]+Aluna',page,re.I)
-          print("SIDE_ALUNA_PUBLIC_ADDRESS_VERIFIED=true")
-          PY
-      - name: Save bounded match evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-side-aluna-existing-post-edit
-          path: pub/registry.json
+          name: issue-1566-existing-public-video-previews
+          path: pub/public-video-previews.json
           retention-days: 7
           if-no-files-found: warn
-      - name: Remove runner-only connection material
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
