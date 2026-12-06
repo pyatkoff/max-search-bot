@@ -335,12 +335,12 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
         proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
     return;
   }
-  if (context.baseSha === 'b3386d558f72e9eb80acefad9e87b1ab91b4426f') {
+  const failedVerification = require('./exhausted_verify_1664_forward').exhaustedVerificationRecovery(context.baseSha);
+  if (failedVerification) {
     const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
-    const {BRANCH, proveExhaustedVerify1664Forward} = require('./exhausted_verify_1664_forward');
-    if (target?.head?.ref === BRANCH) {
+    if (target?.head?.ref === failedVerification.BRANCH) {
       api.artifact = logReader.artifact;
-      const proof = await proveExhaustedVerify1664Forward({api,pr:context.prNumber,head:context.headSha,
+      const proof = await failedVerification.prove({api,pr:context.prNumber,head:context.headSha,
         phase:context.publisher ? 'after_handoff' : 'before_handoff'});
       if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
           proof.binding.owner_id !== context.publisher.owner_id ||
