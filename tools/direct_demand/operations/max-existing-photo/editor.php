@@ -387,6 +387,48 @@ function maxEditTarget(PDO $pdo, ChannelPostRegistryService $registry, array $pl
     return $photos;
 }
 
+/** The registered-target branch still requires the source fences from observe_pair. */
+function maxEditRegisteredSourceFence(
+    PDO $pdo, array $plan, array $source, ?array $resolved, string $buttonUrl, string $buttonLabel, array $binding
+): array {
+    $sourceId = $plan['source_publication'];
+    $hotel = $plan['hotel'];
+    $catalogId = (int)($source['snapshot']['metadata']['hotel_catalog_id'] ?? 0);
+    $resolvesCatalogId = (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0);
+    maxEditNeed(is_array($resolved) && (int)($resolved['publication_id'] ?? 0) === $sourceId
+        && (int)($resolved['version_id'] ?? 0) === $plan['source_version']
+        && ($resolved['message_id'] ?? null) === $plan['source_mid']
+        && $catalogId === $resolvesCatalogId && in_array($catalogId, [0, $hotel], true)
+        && (int)($binding['hotel_id'] ?? 0) === $hotel && ($binding['post_url'] ?? null) === $plan['source_url']
+        && ($binding['offer_id'] ?? null) === 'max_' . $hotel && $buttonUrl !== '' && $buttonLabel !== '',
+        'registered_source_button_or_binding_changed');
+
+    $hold = $pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND
+        (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
+    maxEditNeed($hold !== false && $hold->execute([$sourceId]), 'registered_source_hold_unverified');
+    $heldCount = $hold->fetchColumn();
+    $hold->closeCursor();
+    maxEditNeed($heldCount === 0 || $heldCount === '0', 'registered_source_held');
+
+    $conflicts = $pdo->prepare("SELECT COUNT(*) FROM post_publications p
+        JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
+        WHERE p.post_channel_id=? AND p.id<>? AND
+        (JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=?
+         OR p.external_message_id=?)");
+    maxEditNeed($conflicts !== false && $conflicts->execute([MAIN_REGISTRY, $plan['target_publication_id'],
+        (string)$hotel, $plan['target_mid']]), 'registered_conflicts_unverified');
+    $conflictCount = $conflicts->fetchColumn();
+    $conflicts->closeCursor();
+    maxEditNeed($conflictCount === 0 || $conflictCount === '0', 'registered_target_or_hotel_conflict');
+
+    return [
+        'registered_source_button_sha256' => hash('sha256', $buttonUrl),
+        'registered_source_button_label_sha256' => hash('sha256', $buttonLabel),
+        'registered_source_holds' => 0,
+        'registered_target_or_hotel_conflicts' => 0,
+    ];
+}
+
 function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $plan, string $sha): array
 {
     $channel = $registry->channel(MAX_PROJECT, 'max', MAX_BOT, MAIN_MAX);
@@ -420,6 +462,22 @@ function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $
     maxEditNeed(count($sourceIds) === 1 && is_string($sourceToken) && $sourceToken !== ''
         && strlen($sourceToken) <= 4096 && maxEditPhotos($sourceRow['snapshot']) === $sourceIds,
         'verified_source_photo_reuse_unavailable');
+    $registeredSourceProof = [];
+    if ($plan['kind'] === 'registered_unbound_photo_promotion') {
+        $buttonUrl = ChannelPostButtonTransport::buttonUrl($sourceRow);
+        $buttonLabel = ChannelPostButtonTransport::buttonLabel($sourceRow);
+        maxEditNeed($buttonUrl !== '' && $buttonLabel !== ''
+            && ChannelPostIncomingAdapter::containsOnlyButton($source['snapshot'], $buttonUrl, $buttonLabel),
+            'registered_source_native_button_changed');
+        $mapBytes = file_get_contents(getcwd() . '/resources/max2-common-v2/canonical-map-v1055.json');
+        maxEditNeed(is_string($mapBytes), 'registered_source_map_unavailable');
+        $map = json_decode($mapBytes, true, 32, JSON_THROW_ON_ERROR);
+        maxEditNeed(($map['binding_count'] ?? null) === 1055, 'registered_source_map_changed');
+        $binding = $map['bindings_by_post_id'][(string)$plan['source_publication']] ?? [];
+        $resolved = ChannelPostEntryService::resolve('max', (string)($sourceRow['start_payload'] ?? ''), $registry);
+        $registeredSourceProof = maxEditRegisteredSourceFence($pdo, $plan, $sourceRow, $resolved,
+            $buttonUrl, $buttonLabel, $binding);
+    }
     $sourceBody = null;
     $sourceText = null;
     $orderedProof = [];
@@ -456,7 +514,7 @@ function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $
         'target_config' => (int)$channel['config_version'],
         'caption_sha256' => $ordered ? $plan['source_caption_sha256'] : ($plan['caption'] === ''
             ? $plan['target_caption_sha256'] : hash('sha256', $plan['caption'])),
-    ] + $orderedProof;
+    ] + $orderedProof + $registeredSourceProof;
     return [$proof, $channel, $sourceToken, $sourceText, $sourceBody];
 }
 
