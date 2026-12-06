@@ -1229,7 +1229,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       PRIOR_WAVE_RECOVERY.job_id,PRIOR_WAVE_RECOVERY.previous.verify_job_id,PUBLISHER_BODY_RECOVERY.job_id,
       PUBLISHER_TIMESTAMP_RECOVERY.job_id,
       137646126584,137658227484,137707302320,137760498372,139299134637,139313325305,
-      141778904478,142256419699,RANKED_PREWRITE_REFUSAL.job].includes(job)
+      141778904478,142256419699,146038871459,146039427820,RANKED_PREWRITE_REFUSAL.job].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
@@ -1876,8 +1876,11 @@ async function admitForwardInstallation(api,c,event) {
       phase:'installation',source:c.sha,runId:c.id,event});
     return {expectedCheckout:partialBase};
   }
-  const failedVerifyBase='b3386d558f72e9eb80acefad9e87b1ab91b4426f';
-  if(commit.parents.some(parent=>parent.sha===failedVerifyBase)||event.before===failedVerifyBase){
+  const {exhaustedVerificationRecovery} = require('./exhausted_verify_1664_forward');
+  const failedVerification = exhaustedVerificationRecovery(event.before) ??
+    commit.parents.map(parent=>exhaustedVerificationRecovery(parent.sha)).find(Boolean);
+  if (failedVerification) {
+    const failedVerifyBase = failedVerification.BASE;
     requireValue(c.event==='push'&&c.attempt===1&&event.forced===false&&event.before===failedVerifyBase
       &&event.after===c.sha&&commit.parents.length===2&&commit.parents[0].sha===failedVerifyBase,
       'invalid_exhausted_verify_forward_source');
@@ -1885,8 +1888,7 @@ async function admitForwardInstallation(api,c,event) {
     requireValue(Array.isArray(pulls)&&pulls.length<100,'incomplete_pulls');
     const merged=pulls.filter(pr=>pr.merge_commit_sha===c.sha&&pr.state==='closed');
     requireValue(merged.length===1,'ambiguous_pull');
-    const {proveExhaustedVerify1664Forward}=require('./exhausted_verify_1664_forward');
-    return proveExhaustedVerify1664Forward({api,pr:merged[0].number,head:commit.parents[1].sha,
+    return failedVerification.prove({api,pr:merged[0].number,head:commit.parents[1].sha,
       phase:'installation',source:c.sha,runId:c.id,event});
   }
   const p = [UNSTARTED_FORWARD_1839, UNSTARTED_FORWARD_1692].find(pin =>

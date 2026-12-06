@@ -24,6 +24,23 @@ promotedPriceCheck(PromotedHotelPriceWriter::revision($first,$price,true) === $f
 $length = intdiv(strlen(mb_convert_encoding('✈️ Seagull & Sea','UTF-16LE','UTF-8')),2);
 $html = PromotedHotelPriceWriter::maxHtml($caption,$first,[['type'=>'strong','from'=>0,'length'=>$length]]);
 promotedPriceCheck(str_starts_with($html,"<b>✈️ Seagull &amp; Sea</b>\n\n") && str_ends_with($html,$price), 'max_markup_lost');
+$cta = 'Узнать стоимость тура';
+$withCta = $first."\n\n".$cta;
+$shorter = str_replace(['102 233','04:01'],['99 999','04:02'],$price);
+$expected = $caption."\n\n".$shorter."\n\n".$cta;
+foreach ([false, true] as $telegram) {
+    promotedPriceCheck(PromotedHotelPriceWriter::revision($withCta,$shorter,$telegram) === $expected, 'price_before_cta_not_updated');
+    promotedPriceCheck(PromotedHotelPriceWriter::revision($expected,$price,$telegram) === $expected, 'price_before_cta_downgraded');
+}
+$ctaOffset = intdiv(strlen(mb_convert_encoding($first."\n\n",'UTF-16LE','UTF-8')),2);
+$ctaLength = intdiv(strlen(mb_convert_encoding($cta,'UTF-16LE','UTF-8')),2);
+$link = 'https://example.test/booking';
+$html = PromotedHotelPriceWriter::maxHtml($withCta,$expected,[
+    ['type'=>'strong','from'=>0,'length'=>$length],
+    ['type'=>'link','from'=>$ctaOffset,'length'=>$ctaLength,'url'=>$link],
+]);
+promotedPriceCheck($html === "<b>✈️ Seagull &amp; Sea</b>\n\nХургада, Египет\n\n".$shorter
+    ."\n\n".'<a href="'.$link.'">'.$cta.'</a>', 'price_length_change_lost_markup');
 promotedPriceCheck(PromotedHotelPriceWriter::maxPublicCaption('message:{text:"JAZ Fanara &amp; Residence"}')
     === 'JAZ Fanara & Residence', 'max_public_html_entities_not_decoded');
 
@@ -49,6 +66,9 @@ foreach ([$foreignMax, $currentMax."\n".$currentMax] as $unsafeMaxPublic) {
 
 foreach ([
     fn()=>PromotedHotelPriceWriter::revision('Старая цена 100 000 ₽',$price,true),
+    fn()=>PromotedHotelPriceWriter::revision($withCta."\n\n".$price,$shorter,false),
+    fn()=>PromotedHotelPriceWriter::revision($withCta."\nСтарая цена 100 000 ₽",$shorter,false),
+    fn()=>PromotedHotelPriceWriter::maxHtml($withCta,$expected,[['type'=>'strong','from'=>$ctaOffset - 10,'length'=>20]]),
     fn()=>PromotedHotelPriceWriter::revision(str_repeat('😀',510),$price,true),
     fn()=>PromotedHotelPriceWriter::maxHtml('😀 open','😀 open tail',[['type'=>'strong','from'=>1,'length'=>1]]),
     fn()=>PromotedHotelPriceWriter::maxHtml('old','new',[['type'=>'strong','from'=>0,'length'=>3]]),
