@@ -336,3 +336,33 @@ appleTgCheck('a changed bot cannot retarget the existing private conversation',
     &&$count("SELECT COUNT(*) FROM messages WHERE conversation_id=".(int)$one(902)['id']." AND external_message_id='3'")===0);
 appleTgCheck('inactive dedicated source prevents all recorded effects',
     AppleService39TelegramIngress::handle(array_replace($binding,['source_id'=>21]),$update(904,1,'hello'),$factory,$notify)===503&&!$one(904));
+
+require_once dirname(__DIR__).'/services/AppleService39FirstReplyHealth.php';
+$before=count($sent);
+$initial=$update(920,1,'/start as39_device-ipad');
+appleTgCheck('health fixture captures an unsent reply without a provider call',
+    AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503);
+$healthId=ManagerConversationService::repairEntryContext($one(920))['event_id'];
+$q=$pdo->prepare('SELECT payload_json FROM conversation_events WHERE id=?');$q->execute([$healthId]);
+$healthPayload=json_decode((string)$q->fetchColumn(),true);
+$healthNow=time();
+$pdo->prepare('UPDATE conversation_events SET payload_json=? WHERE id=?')->execute([
+    json_encode(ConversationRecordClock::stamp($healthPayload,$healthNow-120),JSON_THROW_ON_ERROR),$healthId]);
+$health=AppleService39FirstReplyHealth::collect($pdo,$healthNow);
+appleTgCheck('health identifies current overdue pending and uncertain/rejected states without sending',
+    !$health['ok']&&$health['channels']['telegram']['pending_current']>=1
+    &&$health['channels']['telegram']['pending_overdue']>=1
+    &&$health['channels']['telegram']['oldest_current_pending_seconds']>=120
+    &&$health['channels']['telegram']['unknown']>=1&&$health['channels']['telegram']['rejected']>=1
+    &&$health['channels']['telegram']['pending_blocked']>=1&&count($sent)===$before);
+appleTgCheck('health contains only aggregate counters and no customer identity or saved reply',
+    !str_contains(json_encode($health),$healthPayload['delivery_key'])
+    &&!str_contains(json_encode($health),$healthPayload['text'])
+    &&!str_contains(json_encode($health),'external_chat_id'));
+$pdo->prepare('UPDATE conversation_events SET payload_json=? WHERE id=?')->execute([
+    json_encode(array_diff_key($healthPayload,['_recorded_clock'=>true]),JSON_THROW_ON_ERROR),$healthId]);
+$unverified=AppleService39FirstReplyHealth::collect($pdo,$healthNow);
+appleTgCheck('unclocked pending is unverified, never an eligible recovery instruction',
+    $unverified['channels']['telegram']['pending_unverified']>$health['channels']['telegram']['pending_unverified']
+    &&$unverified['channels']['telegram']['pending_current']===$health['channels']['telegram']['pending_current']-1
+    &&count($sent)===$before);
