@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-native-policy.php';
 $checks=0;
 function check(bool $ok,string $case):void {global $checks;if(!$ok)throw new RuntimeException($case);$checks++;}
 function rejects(callable $fn,string $reason):void {
@@ -269,6 +270,42 @@ rejects(fn()=>$dispatch($handoff,$content,$feed,$main,instant('2026-12-03T15:10:
 check($writes===0,'changed, revoked, misbound and expired leases call no editor');
 check($dispatch($handoff,$content,$feed,$main,$nativeNow)===instant('2026-12-03T15:10:00Z')&&$writes===1,
     'valid operation and versions reach the editor once in the fixture');
+
+$encodePolicy=static fn(array $p):string=>'PRICE_NATIVE_POLICY '.json_encode($p,JSON_THROW_ON_ERROR);
+$policy=['state'=>'active','scope'=>'price-1000-and-baseline-85','expires_at'=>'2026-12-04T15:10:00Z'];
+$line=$encodePolicy($policy);
+$owner=['login'=>'pyatkoff','id'=>226193297];
+$standing=['user'=>$owner,'body'=>"Earlier coordination\n".$line."\nA note added by the owner\n",
+    'updated_at'=>'2026-12-03T15:07:04Z'];
+$standingBinding=$binding+['standing_policy_sha256'=>hash('sha256',$line),'receipt_cutoff'=>$proof['deadline']-300];
+check(monitor_hook_native_standing_permit($standing,$feed,$main,$standingBinding,$nativeNow)===$proof['deadline']-300,
+    'unchanged owner policy survives notes; the exact server receipt imposes its own cutoff');
+$revoked=$standing;
+$revoked['body'].=$encodePolicy(array_replace($policy,['state'=>'revoked']))."\n";
+foreach ([$revoked,array_replace($standing,['user'=>['login'=>'pyatkoff','id'=>1]]),
+          array_replace($standing,['body'=>"Latest policy deleted\n"])] as $changed) {
+    rejects(fn()=>monitor_hook_native_standing_permit($changed,$feed,$main,$standingBinding,$nativeNow),
+        'hook_native_permit_changed_stop');
+}
+foreach ([$policy+['promoted_targets_blob'=>str_repeat('a',40)],array_replace($policy,['scope'=>'all-promoted']),
+          array_replace($policy,['state'=>'revoked'])] as $broader) {
+    $different=$encodePolicy($broader);
+    rejects(fn()=>monitor_hook_native_standing_permit(array_replace($standing,['body'=>$different]),$feed,$main,
+        array_replace($standingBinding,['standing_policy_sha256'=>hash('sha256',$different)]),$nativeNow),
+        'hook_native_permit_changed_stop');
+}
+rejects(fn()=>monitor_hook_native_standing_permit($standing,['body'=>'{"state":"HELD"}'],$main,$standingBinding,$nativeNow),
+    'hook_native_permit_changed_stop');
+rejects(fn()=>monitor_hook_native_standing_permit($standing,$feed,['object'=>['sha'=>str_repeat('0',40)]],$standingBinding,$nativeNow),
+    'hook_native_permit_changed_stop');
+rejects(fn()=>monitor_hook_native_standing_permit($standing,$feed,$main,$standingBinding,$standingBinding['receipt_cutoff']),
+    'hook_native_permit_expired_stop');
+$shortPolicy=$encodePolicy(array_replace($policy,['expires_at'=>gmdate('Y-m-d\TH:i:s\Z',$nativeNow+1)]));
+$shortBinding=array_replace($standingBinding,['standing_policy_sha256'=>hash('sha256',$shortPolicy)]);
+check(monitor_hook_native_standing_permit(array_replace($standing,['body'=>$shortPolicy]),$feed,$main,$shortBinding,$nativeNow)
+    ===$nativeNow+1,'owner expiry can close before the native cutoff');
+rejects(fn()=>monitor_hook_native_standing_permit(array_replace($standing,['body'=>$shortPolicy]),$feed,$main,$shortBinding,$nativeNow+1),
+    'hook_native_permit_expired_stop');
 echo json_encode(['ok'=>true,'nightly_policy_cases'=>$checks,'supplier_calls'=>0,'post_writes'=>0,'journal_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
 
 
