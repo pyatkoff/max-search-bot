@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '1a297a400f3e4fd062c04c9977af2aaf47f772b6' &&
+      github.event.before == 'ee7cb9042b2306ed2069302e70f4aebe02b554fe' &&
       github.event.sender.id == 226193297 &&
       github.event.repository.id == 1342493152 &&
       github.event.created == false && github.event.forced == false &&
@@ -77,7 +77,7 @@ jobs:
           require_once __DIR__.'/observe_pair.php';
           ini_set('display_errors','0');
           ini_set('log_errors','0');
-          $app='7ddce9215804eaa85cc744d31c9c90473063420b';
+          $app='6d6f7880806cce74da4a16569c01938793742543';
           $root='/var/www/anytoour/data/www/app.anytoour.ru';
           $targetMid='mid.ffffc1752b045fed019fa7b14aea5ee5';
           $targetUrl='https://max.ru/anytour/AZ-nsUrqXuU';
