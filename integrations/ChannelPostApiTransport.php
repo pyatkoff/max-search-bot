@@ -83,10 +83,18 @@ final class ChannelPostApiTransport
     }
 
     /** Exact saved-publisher media capability. File IDs and remote upload URLs are excluded. */
-    public static function publisherMediaPilotPayload(array $body): ?array
+    public static function publisherMediaPilotPayload(array $body, ?string $approvedWave = null): ?array
     {
         if (array_keys($body) !== ['chat_id', 'message_id', 'media', 'reply_markup', 'photo']
-            || $body['chat_id'] !== '-1001845835645' || $body['message_id'] !== '1058') return null;
+            || $body['chat_id'] !== '-1001845835645' || !is_string($body['message_id'])) return null;
+        $approvedRow = null;
+        if ($approvedWave === null) {
+            if ($body['message_id'] !== '1058') return null;
+        } else {
+            require_once __DIR__.'/../config/AnyTourPublisherLegacyPhotoWave.php';
+            $approvedRow = AnyTourPublisherLegacyPhotoWave::row($approvedWave, $body['message_id']);
+            if ($approvedRow === null) return null;
+        }
         $media = $body['media'];
         if (!is_array($media) || array_keys($media) !== ['type', 'media', 'caption', 'caption_entities']
             || $media['type'] !== 'photo' || $media['media'] !== 'attach://hotel_photo'
@@ -115,18 +123,22 @@ final class ChannelPostApiTransport
         $size = @getimagesizefromstring($bytes);
         if (!$size || ($size[2] ?? null) !== IMAGETYPE_JPEG || $size[0] < 1 || $size[1] < 1
             || $size[0] + $size[1] > 10000 || max($size[0], $size[1]) > 20 * min($size[0], $size[1])) return null;
+        if ($approvedRow !== null && ($media['caption'] !== $approvedRow['next_caption']
+            || !hash_equals($approvedRow['photo_sha256'], $photo['sha256'])
+            || strlen($bytes) !== $approvedRow['photo_bytes'])) return null;
         return $body;
     }
 
     /** One multipart edit through the same fixed-host transport and saved credential lease. */
-    public static function publisherMediaPilotRequest(#[\SensitiveParameter] string $token, string $method, string $path, array $query, ?array $body): array
+    public static function publisherMediaPilotRequest(#[\SensitiveParameter] string $token, string $method, string $path, array $query,
+        ?array $body, ?string $approvedWave = null): array
     {
         $denied = ['http' => 0, 'data' => null, 'transport_error' => true];
         if (in_array($path, ['getMe', 'getChat', 'getChatMember'], true))
             return self::publisherButtonRequest($token, $method, $path, $query, $body);
         if ($path !== 'editMessageMedia' || $method !== 'POST' || $query !== []
             || !preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)
-            || !is_array($body) || self::publisherMediaPilotPayload($body) === null) return $denied;
+            || !is_array($body) || self::publisherMediaPilotPayload($body, $approvedWave) === null) return $denied;
         $bytes = base64_decode($body['photo']['base64'], true);
         unset($body['photo']);
         return self::postRequest('telegram', $method, $path, $query, $body, false, $token, true, $bytes);
