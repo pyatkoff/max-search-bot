@@ -51,10 +51,33 @@ function hook_append($lock,array $state):void {
     hook_need(fseek($lock,0,SEEK_END)===0&&fwrite($lock,$raw)===strlen($raw)&&fflush($lock),'hook_journal_write_failed');
     if(function_exists('fsync'))hook_need(fsync($lock),'hook_journal_sync_failed');
 }
-function hook_get(string $url,int $max=4000000):string {
+function hook_get(string $url,int $max=4000000,int $timeout=40):string {
     $u=parse_url($url);hook_need(($u['scheme']??'')==='https'&&in_array($u['host']??'',['anytoour.ru','app.anytoour.ru'],true),'hook_read_host_invalid');
-    $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>40,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
+    $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>min(10,$timeout),CURLOPT_TIMEOUT=>$timeout,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
     $ok=curl_exec($c);$http=curl_getinfo($c,CURLINFO_HTTP_CODE);curl_close($c);hook_need($ok===true&&$http===200,'hook_http_read_failed');return $raw;
+}
+/** A transient public read may be retried without invoking the feed writer again. */
+function hook_verify_public_feed(string $url,string $expected,?int $deadline):void {
+    if($deadline===null){
+        hook_need(hash('sha256',hook_get($url))===$expected,'hook_public_feed_readback_pending');
+        return;
+    }
+    for($attempt=1;$attempt<=3;$attempt++){
+        $timeout=min(12,$deadline-time()-1);
+        hook_need($timeout>=1,'hook_public_feed_readback_pending');
+        try {
+            $contents=hook_get($url,4000000,$timeout);
+        } catch(RuntimeException $error){
+            if($error->getMessage()!=='hook_http_read_failed')throw $error;
+            if($attempt===3||time()+$attempt+1>=$deadline){
+                throw new RuntimeException('hook_public_feed_readback_pending',0,$error);
+            }
+            sleep($attempt);
+            continue;
+        }
+        hook_need(hash('sha256',$contents)===$expected,'hook_public_feed_readback_pending');
+        return;
+    }
 }
 /** Read the same retained minima locally, without public HTTPS or diagnostic queries. */
 function hook_retained_source(string $url):string {
@@ -311,10 +334,11 @@ function hook_finish_feed(array &$state,$lock,string $installed,array &$out):str
         catch(Throwable $e){if($failure!==null){$state['pending']['child_failure']=$failure;hook_append($lock,$state);}throw $e;}
     }
     // Unknown feed outcome is reconciled by exact local + public hashes only, never replayed.
-    hook_measure($out,'feed_readback',function()use($state):void{
+    $publicReadDeadline=$out['native_receipt']['deadline']??null;
+    hook_measure($out,'feed_readback',function()use($state,$publicReadDeadline):void{
         foreach($state['pending']['files'] as $file){
             hook_need(hash('sha256',hook_read(getcwd().'/feed/'.$file['name'],4000000))===$file['sha256'],'hook_feed_outcome_unresolved_stop');
-            hook_need(hash('sha256',hook_get('https://app.anytoour.ru/feed/'.$file['name']))===$file['sha256'],'hook_public_feed_readback_pending');
+            hook_verify_public_feed('https://app.anytoour.ru/feed/'.$file['name'],$file['sha256'],$publicReadDeadline);
         }
     });
     $state['completed'][$pending['tourvisor_hotel_id']]=['operation'=>$pending['operation'],'at'=>gmdate('c'),'feed_operation'=>$state['pending']['feed_operation']];
