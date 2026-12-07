@@ -1,7 +1,7 @@
 name: "#1566 Apply approved ranked Telegram hotel transfers"
 on:
   push:
-    branches: [ops/anytour-hotel-ranked-46-apply-20261123, ops/anytour-hotel-ranked-37-continue-20261123, ops/anytour-hotel-ranked-resume-20261124, "ops/anytour-hotel-ranked-after-*", "ops/anytour-hotel-ranked-plan-*", "ops/anytour-hotel-ranked-data-*", ops/anytour-publisher-keyboard-1047-20261125, ops/anytour-publisher-media-1058-20261126, ops/anytour-publisher-legacy-photo-wave-20261207, ops/anytour-publisher-legacy-photo-wave-next-20261207, ops/anytour-publisher-legacy-photo-wave-continue-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207]
+    branches: [ops/anytour-hotel-ranked-46-apply-20261123, ops/anytour-hotel-ranked-37-continue-20261123, ops/anytour-hotel-ranked-resume-20261124, "ops/anytour-hotel-ranked-after-*", "ops/anytour-hotel-ranked-plan-*", "ops/anytour-hotel-ranked-data-*", ops/anytour-publisher-keyboard-1047-20261125, ops/anytour-publisher-media-1058-20261126, ops/anytour-publisher-legacy-photo-wave-20261207, ops/anytour-publisher-legacy-photo-wave-next-20261207, ops/anytour-publisher-legacy-photo-wave-continue-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207]
 permissions:
   contents: read
   actions: read
@@ -76,7 +76,7 @@ jobs:
               check=--check-publisher-keyboard-pilot ;;
             refs/heads/ops/anytour-publisher-media-1058-20261126:hotel_publisher_media_pilot)
               check=--check-publisher-media-pilot ;;
-            refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207:hotel_publisher_legacy_photo_wave)
+            refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207:hotel_publisher_legacy_photo_wave)
               check=--check-publisher-legacy-wave ;;
             refs/heads/ops/anytour-hotel-ranked-46-apply-20261123:hotel_ranked_46_transfer|refs/heads/ops/anytour-hotel-ranked-plan-*:hotel_ranked_approved_input)
               check=--check-ranked-transfer-plan ;;
@@ -256,7 +256,7 @@ jobs:
             apply=--apply-publisher-keyboard-pilot
           elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-publisher-media-1058-20261126 ]]; then
             apply=--apply-publisher-media-pilot
-          elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207 ]]; then
+          elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207 ]]; then
             apply=--apply-publisher-legacy-wave
           elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-hotel-ranked-37-continue-20261123 ]]; then
             apply=--apply-ranked-continuation
@@ -362,7 +362,7 @@ jobs:
               else:
                   assert row.get('ok') is False
                   if i!=len(rows)-1:
-                      assert (os.environ['GITHUB_REF'] in {'refs/heads/ops/anytour-hotel-ranked-37-continue-20261123','refs/heads/ops/anytour-hotel-ranked-resume-20261124','refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207'}
+                      assert (os.environ['GITHUB_REF'] in {'refs/heads/ops/anytour-hotel-ranked-37-continue-20261123','refs/heads/ops/anytour-hotel-ranked-resume-20261124','refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207'}
                               or os.environ['GITHUB_REF'].startswith(('refs/heads/ops/anytour-hotel-ranked-after-', 'refs/heads/ops/anytour-hotel-ranked-plan-', 'refs/heads/ops/anytour-hotel-ranked-data-')))
                       rejected=row['state']=='provider_message_id_rejected' and row['provider_write_attempts']==1
                       stale=(row['state']=='held_before_provider' and row.get('reason')=='transfer_source_revision_advanced'

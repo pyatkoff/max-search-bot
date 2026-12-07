@@ -51,10 +51,10 @@
     "tests/max2_common_v2/worker/tests/support.php": "19c82e0f357fa67b362660497c6eedfeb3cf765a02901d458d0e3afa0a759f3e",
     "tests/max2_common_v2/worker/tests/worker.php": "6cf9476d2ed0ff5b969e7bda32ffc6803bcbc8ca48bbccd33925c305cbbd5e62",
     "tests/required_checks_manifest.php": "6f1c243d04d2f0b05ad8613ecc05e40285552fda7cc603a9123b7b49e9d054aa",
-    "tests/run_deployment_release_regression.js": "75ca292ddf8cded3cca0c5307257b01ae11a948aea572c2cc54dca6a3e22f848",
+    "tests/run_deployment_release_regression.js": "08bdc3a87757881969e4e5533913b770187b07f7457de824001cd0f57d863042",
     "tests/run_max2_common_value_state_operation_v2_regression.py": "f0354cc8c2df7961a0c3218359162a8b87453d7b3490a81ae7d220de95f4dc3e",
     "tests/run_max2_common_value_v2_regression.php": "d241826042456df3b036b7cb20f58b3a8856139a86fc144ca69c04800787c35d",
-    "tools/deployment_release.js": "d351a4ab75932adfa7ca5bcba500cca73abf6efdc49e91150e73cf5d3d3768ca",
+    "tools/deployment_release.js": "1ad17a9c6bed1d7de091f13de7c76ccdd5476261518ae8f52189569b13a484e3",
     "tools/max2_common_value_state_operation_v2.py": "51b05208e5e8902d8721e3f8674adc49beafd8841dfae7ab1cef706869c448fe",
     "tools/max2_common_value_state_v2.php": "c9fa5aef544d77a8c31e704d20dd5019c7bf0ddeb6ddbe639e0665dc27efa5ce",
     "webhook.php": "030073f0162f69f3956d92e860ad0dffd60ca257fa7775c3db842a70b704dd50"
@@ -86,14 +86,14 @@
       "sha256": "f71601abd77f7bca3149445a6267d7fb7bd3475c6887f481ffae4e7dc47acff3"
     },
     "tests/run_deployment_release_regression.js": {
-      "bytes": 305827,
-      "git_blob": "1e117e216c398a229e944a61b6951ebc47c3262d",
-      "sha256": "47dcfedd7017d9936cea3faa6a0668f56a60dba545945b0705f9d7965099aef7"
+      "bytes": 306037,
+      "git_blob": "20a5ea5b6d3faf57439ce12f0d8dbfff2898f362",
+      "sha256": "75ca292ddf8cded3cca0c5307257b01ae11a948aea572c2cc54dca6a3e22f848"
     },
     "tools/deployment_release.js": {
-      "bytes": 200388,
-      "git_blob": "7234d47f85998bb7109b3a183544951af4748b50",
-      "sha256": "7a795ede3fa55c1f120eaff9708eb1974afd79186d6df75eaff95a694ddabd34"
+      "bytes": 200620,
+      "git_blob": "48d9179223a8543aa0279198f1efb79c17d3c76e",
+      "sha256": "d351a4ab75932adfa7ca5bcba500cca73abf6efdc49e91150e73cf5d3d3768ca"
     },
     "webhook.php": {
       "bytes": 1170,

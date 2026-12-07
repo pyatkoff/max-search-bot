@@ -289,6 +289,7 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-continue');
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume', '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume2', '-priority-two');
     await hotelMaxTransferConsumer(f, a, a);
     await remainingTransferOriginalProof();
     const nextRun={...context,event:'push'};
@@ -362,6 +363,7 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-continue');
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume', '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume2', '-priority-two');
     await hotelMaxTransferConsumer(f, r, a);
     equal(f.calls.filter(c=>c.method==='PATCH'&&c.path.endsWith('/issues/comments/900')).length,2,
       'two independent waves each make exactly one terminal mutation');
