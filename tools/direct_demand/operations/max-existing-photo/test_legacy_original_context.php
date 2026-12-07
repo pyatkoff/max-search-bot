@@ -27,4 +27,20 @@ foreach ([
 maxEditNeed(existingContextLegacySourceUnmapped($plan, []), 'positive_missing_mapping_failed');
 maxEditNeed(!existingContextLegacySourceUnmapped($plan, [2527=>['hotel_id'=>496]]), 'source_mapping_accepted');
 maxEditNeed(!existingContextLegacySourceUnmapped($plan, [59=>['hotel_id'=>1111]]), 'hotel_mapping_accepted');
-echo "LEGACY_ORIGINAL_CONTEXT_FIXTURES_OK\n";
+$remal = existingContextJson(__DIR__ . '/legacy-remal-context-20261207.json')[0];
+$remalRoute = array_replace($route, [
+    'offer_id'=>'max_496', 'source_url'=>$remal['source_url'], 'target_url'=>$remal['target_url'],
+    'target_mid'=>$remal['target_mid'], 'static_matches'=>[['post_id'=>'59','post_url'=>$remal['source_url']]],
+]);
+maxEditNeed(existingContextLegacyRouteAbsent($remal, $remalRoute), 'exact_remal_source_route_refused');
+maxEditNeed(!existingContextLegacyRouteAbsent($remal, array_replace($remalRoute, ['static_matches'=>[]])),
+    'missing_remal_static_source_accepted');
+maxEditNeed(!existingContextLegacyRouteAbsent($remal, array_replace($remalRoute, [
+    'static_matches'=>[['post_id'=>'59','post_url'=>$remal['target_url']]],
+])), 'occupied_remal_target_accepted');
+maxEditNeed(!existingContextLegacyRouteAbsent($remal, array_replace($remalRoute, [
+    'route_history'=>[['post_id'=>'59','post_url'=>$remal['source_url']]],
+])), 'remal_route_history_accepted');
+maxEditNeed(!existingContextIsExactRemal(array_replace($remal, ['source_version'=>72])), 'other_source_version_accepted');
+maxEditNeed(!existingContextIsExactRemal(array_replace($remal, ['target_version'=>8])), 'other_target_version_accepted');
+echo "LEGACY_REMAL_EXACT_SCOPE_FIXTURES_OK\n";

@@ -332,7 +332,8 @@ function existingContextBatch(array $args): array
         && preg_match('/\A[a-f0-9]{40}\z/D', $app) === 1, 'exact_mode_and_app_required');
     $plan = existingContextJson($planPath);
     if ($legacy) {
-        maxEditNeed($plan === existingContextJson(__DIR__ . '/legacy-original-context-20261207.json'),
+        maxEditNeed($plan === existingContextJson(__DIR__ . '/legacy-original-context-20261207.json')
+            || (!$apply && $plan === existingContextJson(__DIR__ . '/legacy-remal-context-20261207.json')),
             'legacy_plan_outside_exact_reviewed_scope');
     } else {
         maxEditNeed(array_is_list($plan) && count($plan) === 8 && count(array_unique(array_column($plan,'target_mid'))) === 8

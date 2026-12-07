@@ -50,6 +50,43 @@ function existingContextVerifyOriginalForm(array $plan): void
     maxEditNeed(existingContextOriginalFormTvid($html) === $plan['hotel_id'], 'original_form_hotel_unconfirmed');
 }
 
+function existingContextIsExactRemal(array $plan): bool
+{
+    return ($plan['hotel_id'] ?? null) === 496
+        && ($plan['source_publication'] ?? null) === 59 && ($plan['source_version'] ?? null) === 71
+        && ($plan['target_publication'] ?? null) === 5 && ($plan['target_version'] ?? null) === 7
+        && ($plan['source_mid'] ?? '') === 'mid.ffffb6caf0606fed01a17501f67c595d'
+        && ($plan['target_mid'] ?? '') === 'mid.ffffc1752b045fed01a13f8dded1740d'
+        && ($plan['source_url'] ?? '') === 'https://max.ru/channel_anytour/AaF1AfZ8WV0'
+        && ($plan['target_url'] ?? '') === 'https://max.ru/anytour/AaE_jd7RdA0';
+}
+
+function existingContextLegacyStaticMatches(array $plan, array $route): bool
+{
+    $expected = existingContextIsExactRemal($plan)
+        ? [['post_id'=>'59', 'post_url'=>$plan['source_url']]]
+        : [];
+    return ($route['static_matches'] ?? null) === $expected;
+}
+
+function existingContextLegacySourceButtonMatches(array $plan, array $native, string $url, string $label): bool
+{
+    if ($url !== '' && $label !== '' && ChannelPostIncomingAdapter::containsOnlyButton($native, $url, $label)) {
+        return true;
+    }
+
+    if (!existingContextIsExactRemal($plan)) {
+        return false;
+    }
+
+    $liveLabel = $native['keyboard'][0][0]['text'] ?? null;
+    return is_string($liveLabel)
+        && hash('sha256', $url) === 'b8e4861cc4e25165f5545f5299006e22946fbb163469610732f2dec52ce93894'
+        && hash('sha256', $label) === '91ee70b5b97e25e33486ed1de2e9bf74dfd5491ea3c046034724ffaad8443a67'
+        && hash('sha256', $liveLabel) === '7694fb3ee9ddbb3870e20590a5bac7fab9eaed207e955a939da4e8d47f9de8cd'
+        && ChannelPostIncomingAdapter::containsOnlyButton($native, $url, $liveLabel);
+}
+
 function existingContextLegacyRouteAbsent(array $plan, array $route): bool
 {
     return ($route['offer_id'] ?? '') === 'max_' . $plan['hotel_id']
@@ -57,7 +94,7 @@ function existingContextLegacyRouteAbsent(array $plan, array $route): bool
         && ($route['target_url'] ?? '') === $plan['target_url']
         && ($route['target_mid'] ?? '') === $plan['target_mid']
         && ($route['feed_status'] ?? null) === ['hotel-posts-max.xml'=>'absent','hotel-posts-all.xml'=>'absent']
-        && ($route['static_matches'] ?? null) === [] && ($route['route_history'] ?? null) === []
+        && existingContextLegacyStaticMatches($plan, $route) && ($route['route_history'] ?? null) === []
         && ($route['current_by_region'] ?? null) === []
         && array_key_exists('canonical_origin', $route) && $route['canonical_origin'] === null;
 }
@@ -87,7 +124,8 @@ function existingContextVerifyLegacySource(PDO $pdo, ChannelPostRegistryService 
     $header = preg_split('/\R/u', trim((string)$native['text']), 2)[0] ?? '';
     $sourceHash = ChannelPostIncomingAdapter::contentFingerprint($native, $url, $botUrl);
     maxEditNeed($url !== '' && $label !== '' && $botUrl !== ''
-        && ChannelPostIncomingAdapter::containsOnlyButton($native, $url, $label)
+        && existingContextLegacySourceButtonMatches($plan, $native, $url, $label)
+        && (int)($resolved['publication_id'] ?? 0) === $plan['source_publication']
         && (int)$current['id'] === $plan['source_version']
         && (int)($resolved['version_id'] ?? 0) === $plan['source_version']
         && ($resolved['message_id'] ?? '') === $plan['source_mid']

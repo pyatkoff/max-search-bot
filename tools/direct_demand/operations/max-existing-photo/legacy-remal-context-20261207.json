@@ -1,0 +1,18 @@
+[
+  {
+    "hotel_id": 496,
+    "target_publication": 5,
+    "target_version": 7,
+    "target_mid": "mid.ffffc1752b045fed01a13f8dded1740d",
+    "target_url": "https://max.ru/anytour/AaE_jd7RdA0",
+    "source_publication": 59,
+    "source_version": 71,
+    "source_mid": "mid.ffffb6caf0606fed01a17501f67c595d",
+    "source_url": "https://max.ru/channel_anytour/AaF1AfZ8WV0",
+    "name": "Sunrise Remal Resort",
+    "source_title": "SUNRISE REMAL RESORT · ШАРМ-ЭЛЬ-ШЕЙХ",
+    "original_form_url": "https://anytour.online/poisk-turov-tg/c08jy8t9n7/",
+    "source_hash": "220ec3095b2067048265c1673b7daaef9b8904c548483904c3d86d10f8e423de",
+    "target_hash": "b7959d4635d0315fc348afaca408a489c96bf35e01dc82f6f544ce12713b83d2"
+  }
+]
