@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "operation": "hotel_publisher_legacy_photo_wave",
+  "rows": [
+    {
+      "hotel_id": 50261,
+      "source_publication_id": 1575,
+      "target_published_unixtime": 1790061812,
+      "target_caption_sha256": "e40c68f565cddcc9591d59d32f852bbaa926853622efd19a1587d4afd70ff55f",
+      "target_photo_marker_sha256": "6e6871c8723508f6ee53074ec7a67eb141148ac63068031138dd34c0f479b1e8",
+      "source_message_id": "713",
+      "target_message_id": "1725",
+      "next_caption": "✈️ Туры в Milaidhoo Island Maldives\n📍 Атолл Баа, Мальдивы.\n\nКамерный остров для спокойного отдыха среди бирюзовой воды. Пляжные и надводные виллы с бассейнами, домашний риф и ужины с видом на океан.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "46eb4b1f71fe7fcaaa1eef45f46a302ace7eb09d6c64ac483c0de3442af6fdc5",
+      "photo_from_current_source": true
+    },
+    {
+      "hotel_id": 54914,
+      "source_publication_id": 1903,
+      "target_published_unixtime": 1788608259,
+      "target_caption_sha256": "41bfbee618216338e87499bb823780e84ede516a849f679b7d89c6452d7581c1",
+      "target_photo_marker_sha256": "9a6ad8fddcdd463f0751138e436a8653861797678460f427baa0968c21f0077c",
+      "source_message_id": "879",
+      "target_message_id": "1706",
+      "next_caption": "✈️ Туры в The Anam Cam Ranh\n📍 Камрань, Вьетнам.\n\nКолониальная атмосфера, зелёные лужайки и песчаный Бай Дай. Три бассейна, рестораны и спа для неспешного отпуска в Камрани; для детей работает клуб.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "86943ce0332102764580345aadea9ec46f1e8ed885524edb727c85218d2a51f6",
+      "photo_from_current_source": true
+    }
+  ]
+}
