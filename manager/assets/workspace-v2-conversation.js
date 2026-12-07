@@ -524,6 +524,7 @@ async function refreshVisible(){
     if(choicesChanged)window.WorkspaceV2TourChoices?.enhanceCard(c);
     if(Number(c.manager_id)!==Number(S.manager.id)||c.status!=='manager')clearCurrentReply(target);
     acceptReadPage(d);
+    window.dispatchEvent?.(new Event('manager-conversation-refreshed'));
     window.WorkspaceV2RequestProfile?.refresh({background:true,messagesChanged:changed});
     void window.WorkspaceV2History?.recoverGap?.();accepted=true;return true;
   }catch(e){if(stillCurrent())setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
