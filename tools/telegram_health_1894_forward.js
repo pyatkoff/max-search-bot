@@ -15,6 +15,7 @@ const RECORD_BLOB = '8b069ac2440b245640e86f978fcd57e6e15f2ab6';
 const RECORD_DIGEST = 'bfe39566000e7a1db24d7690680e44d3360de67fa03732fcaacc8c10ccce4b4a';
 const HEALTH_FILE = '.github/workflows/telegram-production-health.yml';
 const SCOPE = new Map([
+  ['.github/workflows/deploy.yml', 'modified'],
   [HEALTH_FILE, 'modified'],
   ['config/AnyTourPublisherHotelButtonWave.php', 'modified'],
   ['config/anytour_publisher_hotel_button_wave_20261207.json', 'modified'],

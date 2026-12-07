@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const {BASE, verifyFailure, proveForward} = require('../tools/telegram_health_1894_forward');
 
@@ -51,4 +53,14 @@ test('a manual or forced installation is refused before reading GitHub', async (
   await assert.rejects(proveForward({api,head:'a'.repeat(40),phase:'installation',source:'b'.repeat(40),runId:1,
     event:{repository:{full_name:'pyatkoff/max-search-bot'}, sender:{id:226193297}, ref:'refs/heads/main',
       before:BASE, after:'b'.repeat(40), head_commit:{id:'b'.repeat(40)}, forced:true}}), /install_event/);
+});
+
+test('the sync checks the recovered checkout under the existing lock before fetch', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/deploy.yml'), 'utf8');
+  const pin = workflow.indexOf('test "$PREVIOUS_MAIN_SHA" = ' + BASE);
+  const remote = workflow.indexOf('cat <<\'PR1894_CHECKOUT\'');
+  const guard = workflow.indexOf('if [[ "$(git rev-parse HEAD)" != ' + BASE, remote);
+  const lock = workflow.indexOf('cat tools/deploy_monitor_lock.sh', pin);
+  const fetch = workflow.indexOf("git fetch '$remote_bundle'", guard);
+  assert.ok(pin >= 0 && lock > pin && remote > lock && guard > remote && fetch > guard);
 });
