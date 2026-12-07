@@ -21,6 +21,10 @@ test('unchanged My Inbox keeps task headings and all 100 rows in place',async()=
   const [today,upcoming]=box.querySelectorAll('.taskQueueSection');
   assert.equal(today.textContent,'Сегодня · 50');
   assert.equal(upcoming.textContent,'Запланировано · 50');
+  for(const heading of [today,upcoming]){
+    assert.equal(heading.role,'heading');
+    assert.equal(heading['aria-level'],'3');
+  }
   const before=box.children.slice(),insertBefore=box.insertBefore.bind(box);
   let moved=0,inserted=0;
   box.insertBefore=(node,reference)=>{
@@ -40,6 +44,14 @@ test('unchanged My Inbox keeps task headings and all 100 rows in place',async()=
   assert.equal(upcoming.textContent,'Запланировано · 51');
   assert.equal(upcoming.nextSibling.dataset.conversationId,'50');
   assert.deepEqual(renderedIds(h),leads.map(lead=>lead.id));
+
+  h.W.S.leadTaskFilter='today';
+  assert.equal(await inbox.load(),true);
+  assert.equal(box.querySelectorAll('.taskQueueSection').length,0);
+  h.W.S.leadTaskFilter='';
+  h.W.S.queue='waiting';
+  assert.equal(await inbox.load(),true);
+  assert.equal(box.querySelectorAll('.taskQueueSection').length,0);
 });
 
 test('ordinary Inbox click, Enter and Space preserve attachment on conversation re-entry',async()=>{
