@@ -30,6 +30,7 @@ function load_fixture_code(string $source):void {
 load_fixture_code(section($recovery,'function monitor_tv1582_saved_snapshot','function monitor_tv1582_feed_before'));
 load_fixture_code(section($recovery,'function monitor_tv1582_finish_pending',''));
 load_fixture_code(section($driver,'function hook_finish_feed', '$inspect=getenv('));
+load_fixture_code(section($driver,'function hook_verify_public_feed','/** Read the same retained minima'));
 load_fixture_code(section($driver,'function hook_append(', 'function hook_get('));
 load_fixture_code(section($driver,'function hook_measure(', 'function hook_read('));
 $gate=section($driver,'$attemptedRuns=$history[',"}\n    if(\$state['pending']!==null)");
