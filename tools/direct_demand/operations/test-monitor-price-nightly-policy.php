@@ -320,6 +320,42 @@ check(monitor_hook_native_standing_permit(array_replace($standing,['body'=>$shor
     ===$nativeNow+1,'owner expiry can close before the native cutoff');
 rejects(fn()=>monitor_hook_native_standing_permit(array_replace($standing,['body'=>$shortPolicy]),$feed,$main,$shortBinding,$nativeNow+1),
     'hook_native_permit_expired_stop');
+$tv109Proof=monitor_hook_tv109_recovery_proof();
+$tv109Original=['night_date'=>'2026-12-07','state'=>'started','collector_run_id'=>$tv109Proof['collector_run_id'],
+    'native_receipt_sha256'=>$tv109Proof['native_receipt_sha256'],'collection_started_at'=>$tv109Proof['collection_started_at'],
+    'started_at'=>'2026-12-07T12:38:04+00:00','budget_seconds'=>1800,'finish_reserve_seconds'=>300];
+$tv109Operation='commercial-monitor-price-h109-'.str_repeat('c',64);
+$tv109Feed=monitor_hook_feed_operation($tv109Operation,'20261207');
+$tv109Files=[];
+foreach ($tv109Proof['files'] as $name=>$hash) $tv109Files[]=['name'=>$name,'sha256'=>$hash,'bytes'=>4000];
+$tv109State=['schema'=>1,'nightly_cycle'=>$tv109Original,'completed'=>[111=>['operation'=>'retained']],
+    'holds'=>[1582=>['operation'=>'retained-hold']],'pending'=>['tourvisor_hotel_id'=>109,'operation'=>$tv109Operation,
+        'feed_operation'=>$tv109Feed,'at'=>'2026-12-07T12:59:32+00:00','phase'=>'feed_started',
+        'collector_cycle'=>monitor_hook_preflight_cycle_identity($tv109Original),'files'=>$tv109Files]];
+$tv109Time=instant('2026-12-07T14:09:16Z');
+check(monitor_hook_tv109_pending_files($tv109State,$tv109Proof['journal'])===$tv109Files,'only the frozen TV109 feed readback is selected');
+$tv109Closed=monitor_hook_close_tv109_feed($tv109State,$tv109Proof['journal'],array_reverse($tv109Proof['files'],true),$tv109Time);
+check($tv109Closed['pending']===null && $tv109Closed['completed'][109]===['operation'=>$tv109Operation,
+    'at'=>gmdate('c',$tv109Time),'feed_operation'=>$tv109Feed],'one terminal snapshot records TV109 without replay');
+check($tv109Closed['holds']===$tv109State['holds'] && $tv109Closed['completed'][111]===$tv109State['completed'][111]
+    && monitor_hook_tv109_recovered_cycle_valid($tv109Closed['nightly_cycle']),'the previous queue and holds survive closure');
+check(isset(monitor_hook_attempted_collector_runs([json_encode($tv109Closed,JSON_THROW_ON_ERROR)])['run:'.$tv109Proof['collector_run_id']]),
+    'original collector remains spent after recovery');
+check(monitor_hook_tv109_pending_files($tv109Closed,$tv109Proof['journal'])===null,'the terminal journal is not appended a second time');
+rejects(fn()=>monitor_hook_close_tv109_feed($tv109State,array_replace($tv109Proof['journal'],['lines'=>19977]),
+    $tv109Proof['files'],$tv109Time),'hook_tv109_pending_changed_stop');
+rejects(fn()=>monitor_hook_close_tv109_feed($tv109State,$tv109Proof['journal'],
+    array_diff_key($tv109Proof['files'],['hotel-posts-all.xml'=>true]),$tv109Time),'hook_tv109_feed_evidence_changed_stop');
+$tv109Edited=$tv109State;
+$tv109Edited['pending']['phase']='post_started';
+rejects(fn()=>monitor_hook_close_tv109_feed($tv109Edited,$tv109Proof['journal'],$tv109Proof['files'],$tv109Time),
+    'hook_tv109_pending_changed_stop');
+$tv109Edited=$tv109State;
+$tv109Edited['pending']['files'][1]=$tv109Edited['pending']['files'][0];
+rejects(fn()=>monitor_hook_tv109_pending_files($tv109Edited,$tv109Proof['journal']),'hook_tv109_feed_evidence_changed_stop');
+rejects(fn()=>monitor_hook_close_tv109_feed($tv109State,$tv109Proof['journal'],$tv109Proof['files'],$tv109Time-600),
+    'hook_tv109_recovery_clock_invalid');
+
 echo json_encode(['ok'=>true,'nightly_policy_cases'=>$checks,'supplier_calls'=>0,'post_writes'=>0,'journal_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
 
 

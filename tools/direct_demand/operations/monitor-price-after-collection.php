@@ -346,6 +346,54 @@ function hook_finish_feed(array &$state,$lock,string $installed,array &$out):str
     return 'feed_completed';
 }
 
+/** Close the original TV109 journal after rereading the existing publications' evidence. */
+function hook_reconcile_tv109_feed(array &$state,$lock,array $history,string $installed,array &$out,
+    callable $checkWindow,string $collectorRunId):void {
+    $files=monitor_hook_tv109_pending_files($state,$history['pin']);
+    if ($files===null) return;
+    $pending=$state['pending'];
+    $operation=$pending['operation'];
+    $proof=monitor_hook_tv109_recovery_proof();
+    hook_need($collectorRunId!==$proof['collector_run_id']
+        && !isset($history['attempted_runs']['run:'.$collectorRunId]),'hook_tv109_replay_stop');
+    $journal=hook_journal($operation);
+    $binding=$journal['feed_binding']??null;
+    hook_need(is_array($journal) && is_array($binding) && !isset($journal['terminal'])
+        && ($binding['tourvisor_hotel_id']??null)===109
+        && is_string($journal['manifest_hash']??null),'hook_tv109_posts_unresolved_stop');
+    $binding['operation']=$operation;
+    $binding['manifest_hash']=$journal['manifest_hash'];
+    // Evaluate the old receipt at its historical observation window. No offer is republished here.
+    monitor_price_confirmed_journal($journal,$binding,monitor_price_time($pending['at']));
+    $deadline=$out['native_receipt']['deadline']??null;
+    $hashes=hook_measure($out,'recovery_feed_readback',static function () use ($files,$deadline):array {
+        $hashes=[];
+        foreach ($files as $file) {
+            $name=$file['name'];
+            $local=hook_read(getcwd().'/feed/'.$name,4000000);
+            hook_need(strlen($local)===$file['bytes'] && hash('sha256',$local)===$file['sha256'],
+                'hook_tv109_feed_evidence_changed_stop');
+            hook_verify_public_feed('https://app.anytoour.ru/feed/'.$name,$file['sha256'],$deadline);
+            $hashes[$name]=$file['sha256'];
+        }
+        return $hashes;
+    });
+    hook_measure($out,'writer_permit',$checkWindow);
+    hook_need(hook_runtime()===$installed && hook_journal($operation)===$journal,'hook_tv109_pending_changed_stop');
+    foreach ($hashes as $name=>$hash) {
+        hook_need(hash('sha256',hook_read(getcwd().'/feed/'.$name,4000000))===$hash,
+            'hook_tv109_feed_evidence_changed_stop');
+    }
+    $closed=monitor_hook_close_tv109_feed($state,$history['pin'],$hashes,time());
+    hook_append($lock,$closed);
+    $state=$closed;
+    $out['reconciled_prior_collector']=[
+        'collector_run_id'=>$proof['collector_run_id'],'operation'=>$operation,
+        'feed_operation'=>$pending['feed_operation'],'state'=>'interrupted_reconciled',
+        'post_writes'=>0,'feed_writes'=>0,
+    ];
+}
+
 /** Claim the collector's existing advisory lock and read its private original receipt. */
 function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
@@ -593,6 +641,9 @@ try{
             $out['reconciled_prior_collector']=['collector_run_id'=>$proof['run_id'],
                 'original_job_id'=>$proof['job_id'],'original_result_sha256'=>$proof['result_sha256'],
                 'state'=>'interrupted_reconciled','post_writes'=>0,'feed_writes'=>0];
+        }
+        if ($native && $standing) {
+            hook_reconcile_tv109_feed($state,$lock,$history,$installed,$out,$checkWindow,$collectorRunId);
         }
         $attemptedRuns=$history['attempted_runs'];
         $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
