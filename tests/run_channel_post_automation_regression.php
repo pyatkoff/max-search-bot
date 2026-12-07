@@ -1825,6 +1825,11 @@ foreach ([
 }
 $usedUrl = 'https://t.me/anyru_bot?start=p_123456789';
 $usedArchive = str_replace($priorButton['url'], $usedUrl, $priorArchive);
+$usedKeyboard = [[array_replace($priorButton, ['url'=>$usedUrl])]];
+$afterWave = AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorHidden, $usedArchive,
+    $usedKeyboard, false, false, true);
+channelPostCheck('publisher wave readback verifies the exact new hotel button on the existing photo post',
+    $afterWave['prior_inline_keyboard'], $usedKeyboard);
 $reason = null;
 try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorHidden, $usedArchive,
     [[array_replace($priorButton, ['url'=>$usedUrl])]]); }
@@ -2729,6 +2734,24 @@ try {
     unset($GLOBALS['hotel_media_fixture_response'],$GLOBALS['hotel_media_fixture_http'],$GLOBALS['hotel_media_fixture_timeout']);
     foreach(glob($mediaTmp.'/*') as $dir){foreach(glob($dir.'/*') as $file)unlink($file);rmdir($dir);}rmdir($mediaTmp);
 }
+
+$waveDigest = AnyTourPublisherLegacyPhotoWave::DIGEST;
+$wavePlan = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), $waveDigest);
+$waveApproved = $wavePlan['rows'][0];
+$waveMedia = ['chat_id'=>'-1001845835645','message_id'=>$waveApproved['target_message_id'],
+    'media'=>['type'=>'photo','media'=>'attach://hotel_photo','caption'=>$waveApproved['next_caption'],'caption_entities'=>[]],
+    'reply_markup'=>['inline_keyboard'=>[[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('a',24)]]]],
+    'photo'=>['base64'=>base64_encode(file_get_contents(dirname(__DIR__).'/'.$waveApproved['photo_path'])),
+        'sha256'=>$waveApproved['photo_sha256']]];
+channelPostCheck('legacy wave validates the exact saved publisher media with an installed scope',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia, $waveDigest), $waveMedia);
+channelPostCheck('the separate media pilot remains limited to its original target',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia), null);
+channelPostCheck('the new scope denies altering another archived message',
+    ChannelPostApiTransport::publisherMediaPilotPayload(array_replace($waveMedia,['message_id'=>'1058']),$waveDigest), null);
+$waveMedia['media']['caption'] = 'Different caption';
+channelPostCheck('the new scope denies unapproved caption changes',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia,$waveDigest), null);
 
 echo 'Channel post automation: ' . $passed . ' passed, ' . $failed . ' failed' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

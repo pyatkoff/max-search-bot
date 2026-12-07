@@ -487,12 +487,13 @@ function hotelTransferFixture(int $hotel = 17595): array
     $service = new ChannelPostRegistryService($db);
     $config = ['project_key'=>'anytour','platform'=>'telegram','bot_key'=>'anyru_bot','channel_id'=>'-1001845835645',
         'source_key'=>'tg_anytour_msk','display_name'=>'Large channel','bot_url'=>'https://t.me/anyru_bot',
-        'button_text'=>'Рассчитать на мои даты','is_enabled'=>true];
+        'button_text'=>$hotel === 2435 ? AnyTourPublisherLegacyPhotoWave::BUTTON : 'Рассчитать на мои даты','is_enabled'=>true];
     $service->configureChannel($config);
     $service->configureChannel($config + ['expected_version'=>1]);
     $sourceChannel = $service->configureChannel(array_replace($config, ['channel_id'=>'-1002262666616','source_key'=>'tg_hotel_source','display_name'=>'Source channel']));
     $pairs = [17595=>['455',1003,'862',1726731731], 358=>['65',211,'328',1705145228],
-        393=>['85',247,'1083',1745392994],1260=>['548',1220,'288',1703918786]];
+        393=>['85',247,'1083',1745392994],1260=>['548',1220,'288',1703918786],
+        2435=>['710',1572,'1256',1762600648]];
     [$sourceMid,$sourceId,$targetMid,$published] = $pairs[$hotel];
     $token = 'p_' . str_pad('source' . $hotel, 24, 'x');
     $db->prepare('INSERT INTO post_publications (id,post_channel_id,source_id,external_message_id,start_payload) VALUES (?,?,?,?,?)')
@@ -538,6 +539,32 @@ function hotelTransferObserve(ChannelPostRegistryService $service, array $respon
     return $service->publication($post['publication_id']);
 }
 $approveTransfer = static fn(array $row, string $digest): bool => true;
+require_once dirname(__DIR__).'/config/AnyTourPublisherLegacyPhotoWave.php';
+[$waveDb,$waveRegistry,$waveRow,,$waveSource] = hotelTransferFixture(2435);
+$waveDigest = AnyTourPublisherLegacyPhotoWave::DIGEST;
+$waveApproved = AnyTourPublisherLegacyPhotoWave::row($waveDigest, '1256');
+$waveRow = array_replace($waveRow, array_intersect_key($waveApproved, $waveRow), ['price_record_id'=>null]);
+$waveWrong = array_replace($waveRow, ['next_caption'=>'Unapproved text','next_caption_sha256'=>hash('sha256','Unapproved text')]);
+postCheck('legacy publisher reservation rejects unapproved text for the same target',
+    manualPostThrows(fn()=>$waveRegistry->reserveTelegramHotelTransfer($waveWrong,$waveDigest,$approveTransfer),'hotel_transfer_scope_invalid'));
+$waveReservation = $waveRegistry->reserveTelegramHotelTransfer($waveRow,$waveDigest,$approveTransfer);
+$waveResponse = hotelTransferResponse($waveReservation,$waveRow,$waveSource);
+$waveResponse['data']['result']['photo'][0]['file_id'] = 'publisher_upload_blob';
+$waveResponse['data']['result']['photo'][0]['file_unique_id'] = 'publisher_stable_photo';
+postCheck('legacy publisher cannot register a foreign bot upload without the genuine target webhook',
+    manualPostThrows(fn()=>$waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse),
+        'publisher_media_native_observation_required'));
+$waveObserver = $waveResponse;
+$waveObserver['data']['result']['photo'][0]['file_id'] = 'entry_bot_upload_blob';
+hotelTransferObserve($waveRegistry,$waveObserver);
+$waveComplete = $waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse);
+postCheck('legacy publisher preserves the matching entry bot file ID, context, date and stable photo',
+    $waveComplete['state'] === 'sent' && $waveComplete['message_id'] === '1256'
+    && $waveComplete['snapshot']['attachments'][0]['telegram_file_id'] === 'entry_bot_upload_blob'
+    && $waveComplete['snapshot']['metadata']['hotel_catalog_id'] === 2435
+    && $waveComplete['snapshot']['metadata']['hotel_transfer']['kind'] === 'telegram_legacy_publisher_transfer_v1');
+postCheck('legacy publisher completion is idempotent on the identical saved response',
+    $waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse)['already_completed'] === true);
 [$transferDb,$transferRegistry,$transferRow,$transferPlan,$transferSource] = hotelTransferFixture();
 $beforeTransfer = $transferDb->query('SELECT * FROM post_publications')->fetchAll();
 postCheck('hotel identity reservation defaults denied without creating a native observation or identity',

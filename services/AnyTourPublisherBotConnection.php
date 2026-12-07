@@ -290,7 +290,23 @@ final class AnyTourPublisherBotConnection
     public function withPublisherMediaPilot(int $actor, int $version, array $exactBody, callable $operation,
         bool $allowWrite = false): array
     {
-        if (ChannelPostApiTransport::publisherMediaPilotPayload($exactBody) === null)
+        return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, $allowWrite, null,
+            $this->publisherMediaPilotRequest);
+    }
+
+    /** One exact edit from the installed wave. The existing editor owns its journal and reservation. */
+    public function withPublisherLegacyPhoto(int $actor, int $version, string $approvedWave, array $exactBody,
+        callable $operation): array
+    {
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query, ?array $body): array
+            => ChannelPostApiTransport::publisherMediaPilotRequest($token, $method, $path, $query, $body, $approvedWave);
+        return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, true, $approvedWave, $transport);
+    }
+
+    private function withExactPublisherPhoto(int $actor, int $version, array $exactBody, callable $operation,
+        bool $allowWrite, ?string $approvedWave, callable $transport): array
+    {
+        if (ChannelPostApiTransport::publisherMediaPilotPayload($exactBody, $approvedWave) === null)
             throw new RuntimeException('publisher_operation_forbidden');
         // This internal payload carries base64 photo bytes. Freeze nested
         // references as well as the caption, keyboard and attachment digest.
@@ -306,8 +322,7 @@ final class AnyTourPublisherBotConnection
                 throw new RuntimeException('publisher_operation_forbidden');
             return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
         };
-        return $this->publisherLease($actor, $version, $operation, $allowWrite, $check,
-            $this->publisherMediaPilotRequest);
+        return $this->publisherLease($actor, $version, $operation, $allowWrite, $check, $transport);
     }
 
     private function publisherLease(int $actor, int $version, callable $operation, bool $allowWrite,

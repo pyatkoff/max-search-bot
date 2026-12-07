@@ -424,16 +424,31 @@ final class ChannelPostRegistryService
      */
     public function completeTelegramHotelTransfer(array $reservation, array $row, string $planDigest, array $nativeResponse): array
     {
+        return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, false);
+    }
+
+    /** The saved publisher's file ID is usable only through the genuine entry-bot observation. */
+    public function completeLegacyPublisherHotelTransfer(array $reservation, array $row, string $planDigest, array $nativeResponse): array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherLegacyPhotoWave.php';
+        if ($planDigest !== AnyTourPublisherLegacyPhotoWave::DIGEST) throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+        return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, true);
+    }
+
+    private function completeHotelTransfer(array $reservation, array $row, string $planDigest, array $nativeResponse, bool $publisherPhoto): array
+    {
         $row = self::telegramHotelTransferRow($row, $planDigest);
-        $observed = self::telegramHotelTransferResponse($reservation, $row, $nativeResponse);
+        $observed = self::telegramHotelTransferResponse($reservation, $row, $nativeResponse, $publisherPhoto);
         $responseDigest = hash('sha256', self::json(self::canonicalArray($nativeResponse)));
-        return $this->transaction(function () use ($reservation, $row, $planDigest, $nativeResponse, $observed, $responseDigest): array {
+        return $this->transaction(function () use ($reservation, $row, $planDigest, $nativeResponse, $observed, $responseDigest, $publisherPhoto): array {
             $channel = $this->telegramHotelTransferChannel($row);
             $identity = $this->telegramHotelTransferIdentity($reservation, $channel, $row, $planDigest);
             $id = (int)$identity['id'];
             if ($identity['current_version_id'] === null && ($identity['observed_revision_ms'] !== null || $identity['telegram_sequence'] !== null)) throw new RuntimeException('hotel_transfer_target_changed');
             $previous = $identity['current_version_id'] === null ? null : $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?' . $this->lock(), [(int)$identity['current_version_id'], $id]);
-            $provenance = ['kind'=>'telegram_hotel_transfer_v1', 'plan_digest'=>$planDigest,
+            if ($publisherPhoto && !$previous) throw new RuntimeException('publisher_media_native_observation_required');
+            $kind = $publisherPhoto ? 'telegram_legacy_publisher_transfer_v1' : 'telegram_hotel_transfer_v1';
+            $provenance = ['kind'=>$kind, 'plan_digest'=>$planDigest,
                 'row_digest'=>$reservation['row_digest'], 'response_sha256'=>$responseDigest,
                 'publication_id'=>$id, 'source_publication_id'=>$row['source_publication_id'],
                 'source_version_id'=>$row['source_version_id'], 'source_content_hash'=>$row['source_content_hash'],
@@ -442,6 +457,9 @@ final class ChannelPostRegistryService
             $priorSnapshot = $previous ? (json_decode((string)$previous['snapshot_json'], true) ?: []) : null;
             $revision = (int)$nativeResponse['data']['result']['edit_date'] * 1000;
             if ((int)($identity['observed_revision_ms'] ?? 0) > $revision) throw new RuntimeException('hotel_transfer_target_changed');
+            if ($publisherPhoto && (int)($identity['observed_revision_ms'] ?? 0) !== $revision) {
+                throw new RuntimeException('hotel_transfer_target_changed');
+            }
             if ($previous) {
                 self::telegramHotelTransferObservedMatch($priorSnapshot, $observed, $row);
                 if (!hash_equals((string)$previous['content_hash'], ChannelPostIncomingAdapter::contentFingerprint($priorSnapshot))) throw new RuntimeException('hotel_transfer_target_changed');
@@ -452,6 +470,10 @@ final class ChannelPostRegistryService
                     if (!$nativeObservation || (int)$nativeObservation['version_id'] !== (int)$previous['id']
                         || ($priorSnapshot['metadata']['source_sequence_scope'] ?? '') !== 'telegram_update_id'
                         || self::validSequence($priorSnapshot['metadata']['source_sequence'] ?? null) === null) throw new RuntimeException('hotel_transfer_target_changed');
+                    if ($publisherPhoto && ((string)($priorSnapshot['metadata']['source_revision_ms'] ?? '') !== (string)$revision
+                        || (string)$identity['telegram_sequence'] !== (string)$priorSnapshot['metadata']['source_sequence'])) {
+                        throw new RuntimeException('hotel_transfer_target_changed');
+                    }
                 }
             }
             $held = $this->fetch("SELECT id,state,write_attempts,claim_token,claimed_at FROM post_versions WHERE publication_id=? AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL) ORDER BY id LIMIT 1" . $this->lock(), [$id]);
@@ -499,7 +521,7 @@ final class ChannelPostRegistryService
             $snapshot = self::snapshot($snapshot);
             $hash = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
             $receipt = ['verified'=>true, 'button_verified'=>true, 'media_verified'=>true, 'caption_verified'=>true,
-                'publication_date_verified'=>true, 'completion_kind'=>'telegram_hotel_transfer_v1',
+                'publication_date_verified'=>true, 'completion_kind'=>$kind,
                 'plan_digest'=>$planDigest, 'row_digest'=>$reservation['row_digest'],
                 'provider_response_sha256'=>$responseDigest, 'media_write_attempts'=>1,
                 'request_count'=>0, 'write_attempts'=>0, 'adopted_from_version_id'=>$previous ? (int)$previous['id'] : null];
@@ -750,6 +772,7 @@ final class ChannelPostRegistryService
     private static function telegramHotelTransferRow(array $row, string $planDigest): array
     {
         require_once __DIR__ . '/../config/anytour_ranked_transfer_scope_20261123.php';
+        require_once __DIR__ . '/../config/AnyTourPublisherLegacyPhotoWave.php';
         $keys = AnyTourRankedHotelTransfer46::REGISTRY_FIELDS;
         $actual = array_keys($row); sort($actual); $expected = $keys; sort($expected);
         if ($actual !== $expected || !preg_match('/\A[a-f0-9]{64}\z/D', $planDigest)) throw new InvalidArgumentException('hotel_transfer_plan_invalid');
@@ -757,7 +780,19 @@ final class ChannelPostRegistryService
             393=>['85',247,'1083',1745392994], 1260=>['548',1220,'288',1703918786]];
         $next = hash_equals('30f93518da51279979f7669538f7c09f6096733e9423f755dc21981af821b98d', $planDigest);
         $ranked = AnyTourRankedHotelTransfer46::profile($planDigest);
-        if ($ranked !== null) {
+        if ($planDigest === AnyTourPublisherLegacyPhotoWave::DIGEST) {
+            $approved = AnyTourPublisherLegacyPhotoWave::row($planDigest, (string)$row['target_message_id']);
+            if ($approved === null || $row['button_text'] !== AnyTourPublisherLegacyPhotoWave::BUTTON) {
+                throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+            }
+            foreach (['hotel_id','source_message_id','source_publication_id','target_message_id','target_published_unixtime',
+                'target_caption_sha256','target_photo_marker_sha256','next_caption','next_caption_sha256'] as $key) {
+                if ($row[$key] !== $approved[$key]) throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+            }
+            $next = true;
+            $pairs = [$approved['hotel_id']=>[$approved['source_message_id'],$approved['source_publication_id'],
+                $approved['target_message_id'],$approved['target_published_unixtime']]];
+        } elseif ($ranked !== null) {
             $next = true;
             $pairs = [];
             foreach ($ranked['pairs'] as $id => $pair) {
@@ -853,7 +888,7 @@ final class ChannelPostRegistryService
         return $identity;
     }
 
-    private static function telegramHotelTransferResponse(array $reservation, array $row, array $response): array
+    private static function telegramHotelTransferResponse(array $reservation, array $row, array $response, bool $publisherPhoto): array
     {
         $raw = $response['data']['result'] ?? null;
         if (($response['http'] ?? null) !== 200 || ($response['transport_error'] ?? null) !== false
@@ -871,8 +906,8 @@ final class ChannelPostRegistryService
         $photo = $snapshot['attachments'][0] ?? [];
         if (!$snapshot || ($snapshot['metadata']['capability'] ?? '') !== 'supported' || count($snapshot['attachments']) !== 1
             || ($photo['type'] ?? '') !== 'image' || ($photo['provider'] ?? '') !== 'telegram'
-            || !is_string($photo['file_unique_id'] ?? null)
-            || !hash_equals(hash('sha256', $photo['file_unique_id']), $row['source_file_unique_id_sha256'])
+            || !is_string($photo['file_unique_id'] ?? null) || $photo['file_unique_id'] === ''
+            || (!$publisherPhoto && !hash_equals(hash('sha256', $photo['file_unique_id']), $row['source_file_unique_id_sha256']))
             || $snapshot['post_url'] !== 'https://t.me/anytour/' . $row['target_message_id']) throw new RuntimeException('hotel_transfer_response_unconfirmed');
         return self::snapshot($snapshot);
     }
