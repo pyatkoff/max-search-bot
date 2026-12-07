@@ -1,7 +1,7 @@
 name: "#1566 Apply approved ranked Telegram hotel transfers"
 on:
   push:
-    branches: [ops/anytour-hotel-ranked-46-apply-20261123, ops/anytour-hotel-ranked-37-continue-20261123, ops/anytour-hotel-ranked-resume-20261124, "ops/anytour-hotel-ranked-after-*", "ops/anytour-hotel-ranked-plan-*", "ops/anytour-hotel-ranked-data-*", ops/anytour-publisher-keyboard-1047-20261125, ops/anytour-publisher-media-1058-20261126, ops/anytour-publisher-legacy-photo-wave-20261207, ops/anytour-publisher-legacy-photo-wave-next-20261207]
+    branches: [ops/anytour-hotel-ranked-46-apply-20261123, ops/anytour-hotel-ranked-37-continue-20261123, ops/anytour-hotel-ranked-resume-20261124, "ops/anytour-hotel-ranked-after-*", "ops/anytour-hotel-ranked-plan-*", "ops/anytour-hotel-ranked-data-*", ops/anytour-publisher-keyboard-1047-20261125, ops/anytour-publisher-media-1058-20261126, ops/anytour-publisher-legacy-photo-wave-20261207, ops/anytour-publisher-legacy-photo-wave-next-20261207, ops/anytour-publisher-legacy-photo-wave-continue-20261207]
 permissions:
   contents: read
   actions: read
@@ -76,7 +76,7 @@ jobs:
               check=--check-publisher-keyboard-pilot ;;
             refs/heads/ops/anytour-publisher-media-1058-20261126:hotel_publisher_media_pilot)
               check=--check-publisher-media-pilot ;;
-            refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207:hotel_publisher_legacy_photo_wave)
+            refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207:hotel_publisher_legacy_photo_wave|refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207:hotel_publisher_legacy_photo_wave)
               check=--check-publisher-legacy-wave ;;
             refs/heads/ops/anytour-hotel-ranked-46-apply-20261123:hotel_ranked_46_transfer|refs/heads/ops/anytour-hotel-ranked-plan-*:hotel_ranked_approved_input)
               check=--check-ranked-transfer-plan ;;
@@ -256,7 +256,7 @@ jobs:
             apply=--apply-publisher-keyboard-pilot
           elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-publisher-media-1058-20261126 ]]; then
             apply=--apply-publisher-media-pilot
-          elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207 ]]; then
+          elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207 || "$GITHUB_REF" == refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207 ]]; then
             apply=--apply-publisher-legacy-wave
           elif [[ "$GITHUB_REF" == refs/heads/ops/anytour-hotel-ranked-37-continue-20261123 ]]; then
             apply=--apply-ranked-continuation
@@ -343,6 +343,7 @@ jobs:
           assert d.get('supplier_requests')==d.get('bot_starts')==0
           confirmed=[]
           held=[]
+          public_readback_pending=[]
           isolated_transport_loss=False
           public_holds={
               'public_post_missing','public_identity_changed',
@@ -355,10 +356,13 @@ jobs:
                   assert row['state']=='native_and_registry_verified' and row['provider_write_attempts']==1
                   assert row['hotel_id_verified'] and row['photo_caption_button_verified'] and row['original_message_id_and_date_preserved']
                   confirmed.append(row['hotel_id'])
+                  if item['operation']=='hotel_publisher_legacy_photo_wave' and row.get('public_readback_verified') is False:
+                      assert row.get('public_readback_reason')=='transfer_target_keyboard_changed'
+                      public_readback_pending.append(row['message_id'])
               else:
                   assert row.get('ok') is False
                   if i!=len(rows)-1:
-                      assert (os.environ['GITHUB_REF'] in {'refs/heads/ops/anytour-hotel-ranked-37-continue-20261123','refs/heads/ops/anytour-hotel-ranked-resume-20261124','refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207'}
+                      assert (os.environ['GITHUB_REF'] in {'refs/heads/ops/anytour-hotel-ranked-37-continue-20261123','refs/heads/ops/anytour-hotel-ranked-resume-20261124','refs/heads/ops/anytour-publisher-legacy-photo-wave-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-next-20261207','refs/heads/ops/anytour-publisher-legacy-photo-wave-continue-20261207'}
                               or os.environ['GITHUB_REF'].startswith(('refs/heads/ops/anytour-hotel-ranked-after-', 'refs/heads/ops/anytour-hotel-ranked-plan-', 'refs/heads/ops/anytour-hotel-ranked-data-')))
                       rejected=row['state']=='provider_message_id_rejected' and row['provider_write_attempts']==1
                       stale=(row['state']=='held_before_provider' and row.get('reason')=='transfer_source_revision_advanced'
@@ -400,10 +404,13 @@ jobs:
           ok=status==0 and d.get('ok') is True and confirmed==item['hotels'] and not held
           state.update(state='complete' if ok else 'partial_requires_readback',confirmed=confirmed,held=held,unreached=item['hotels'][len(rows):])
           if item['operation']=='hotel_publisher_legacy_photo_wave':
+              if ok and public_readback_pending:
+                  state['state']='complete_with_public_readback_pending'
               readbacks=d.get('readbacks',[])
               assert isinstance(readbacks,list) and len(readbacks)<=1
               assert all(r['message_id']=='1256' and r['provider_write_attempts']==0 for r in readbacks)
               state['readbacks']=readbacks
+              state['public_readback_pending']=public_readback_pending
           if d.get('state')=='not_started_editor_busy':
               assert (os.environ['GITHUB_REF'].startswith(('refs/heads/ops/anytour-hotel-ranked-plan-', 'refs/heads/ops/anytour-hotel-ranked-data-'))
                       or item['operation']=='hotel_publisher_legacy_photo_wave') and status==2

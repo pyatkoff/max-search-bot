@@ -2756,6 +2756,15 @@ channelPostCheck('the new scope denies unapproved caption changes',
 $nextWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::NEXT_DIGEST);
 channelPostCheck('the next installed wave has six different exact destinations and excludes the edited post',
     array_column($nextWave['rows'], 'target_message_id'), ['1265','1272','1280','1288','1317','1350']);
+$continuedWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::CONTINUATION_DIGEST);
+channelPostCheck('continuation has only the five destinations the original publisher never reached',
+    $continuedWave['rows'], array_slice($nextWave['rows'], 1));
+channelPostCheck('the native completion survives an independent stale public keyboard read',
+    AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static function (): void {
+        throw new RuntimeException('transfer_target_keyboard_changed');
+    }), ['public_readback_verified'=>false,'public_readback_reason'=>'transfer_target_keyboard_changed']);
+channelPostCheck('the independently confirmed public keyboard is recorded',
+    AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static fn() => null), ['public_readback_verified'=>true]);
 $waveMedia['media']['caption'] = $waveApproved['next_caption'];
 $responseTarget = 'https://t.me/anyru_bot?start=p_'.str_repeat('a',24);
 $request = $waveMedia;

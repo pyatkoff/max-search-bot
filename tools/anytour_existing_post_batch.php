@@ -1754,6 +1754,7 @@ function transferExecuteRow(array $row, string $planDigest, array $effects, stri
             'button_url'=>ChannelPostButtonTransport::buttonUrl($saved),
             'hotel_id_verified'=>true,'photo_caption_button_verified'=>true,
             'original_message_id_and_date_preserved'=>true];
+        if ($publisherWave) $result += array_intersect_key($saved, array_flip(['public_readback_verified','public_readback_reason']));
         transferJournal($record, $result);
         return $result;
     } catch (Throwable $error) {
@@ -3013,17 +3014,27 @@ function publisherLegacyWaveSavedResponse(string $raw, array $entry, string $dig
     return [$row, $reservation, $observed['response']];
 }
 
+/** A public widget mismatch remains open after the provider and current native version agree. */
+function publisherLegacyWavePublicReadback(callable $read): array
+{
+    try { $read(); }
+    catch (RuntimeException $error) {
+        if ($error->getMessage() !== 'transfer_target_keyboard_changed') throw $error;
+        return ['public_readback_verified'=>false,'public_readback_reason'=>'transfer_target_keyboard_changed'];
+    }
+    return ['public_readback_verified'=>true];
+}
+
 function completePublisherLegacyWaveRow(ChannelPostRegistryService $registry, array $entry, array $row,
     string $digest, array $reservation, array $response): array
 {
     $saved = $registry->completeLegacyPublisherHotelTransfer($reservation, $row, $digest, $response);
-    publisherLegacyWaveTarget($entry, $reservation['button_url']);
     $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $saved['start_payload']);
     requirePost(($resolved['version_id'] ?? null) === $saved['version_id']
         && ($resolved['publication_id'] ?? null) === $saved['publication_id']
         && ($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? null) === $entry['hotel_id'],
         'transfer_target_context_unconfirmed');
-    return $saved;
+    return $saved + publisherLegacyWavePublicReadback(static fn() => publisherLegacyWaveTarget($entry, $reservation['button_url']));
 }
 
 function recoverPublisherLegacyWaveRow(PDO $pdo, ChannelPostRegistryService $registry, array $entry, string $digest,
@@ -3042,7 +3053,8 @@ function recoverPublisherLegacyWaveRow(PDO $pdo, ChannelPostRegistryService $reg
         [$row, $reservation, $response] = publisherLegacyWaveSavedResponse($raw, $entry, $digest, $applicationSha, $originalRun);
         $saved = completePublisherLegacyWaveRow($registry, $entry, $row, $digest, $reservation, $response);
         return ['ok'=>true,'message_id'=>$mid,'hotel_id'=>$entry['hotel_id'],'publication_id'=>$saved['publication_id'],
-            'version_id'=>$saved['version_id'],'provider_write_attempts'=>0,'original_run_id'=>$originalRun];
+            'version_id'=>$saved['version_id'],'provider_write_attempts'=>0,'original_run_id'=>$originalRun]
+            + array_intersect_key($saved, array_flip(['public_readback_verified','public_readback_reason']));
     } finally { $lock = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $lock->execute([$key]); $lock->closeCursor(); }
 }
 
@@ -3181,7 +3193,9 @@ function applyPublisherLegacyWave(string $root, string $digest, string $applicat
                 $readback = recoverPublisherLegacyWaveRow($pdo, $registry, $plan['rows'][$i], $digest, $applicationSha, $runId);
                 $base['results'][$i] = ['ok'=>true,'state'=>'native_and_registry_verified','publication_id'=>$readback['publication_id'],
                     'version_id'=>$readback['version_id'],'hotel_id_verified'=>true,'photo_caption_button_verified'=>true,
-                    'original_message_id_and_date_preserved'=>true] + array_diff_key($result, ['reason'=>true]);
+                    'original_message_id_and_date_preserved'=>true]
+                    + array_intersect_key($readback, array_flip(['public_readback_verified','public_readback_reason']))
+                    + array_diff_key($result, ['reason'=>true]);
             } catch (Throwable $error) { /* Original result is durable; the provider is never retried. */ }
         }
         $base['ok'] = count($base['results']) === count($plan['rows']) && !in_array(false, array_column($base['results'], 'ok'), true);

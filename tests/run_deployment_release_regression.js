@@ -285,7 +285,8 @@ async function gitBridge(){
     await hotelPublisherKeyboardConsumer(f, a, a);
     await hotelPublisherMediaConsumer(f, a, a);
     await hotelPublisherLegacyWaveConsumer(f, a, a);
-    await hotelPublisherLegacyWaveConsumer(f, a, a, true);
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-next');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-continue');
     await hotelMaxTransferConsumer(f, a, a);
     await remainingTransferOriginalProof();
     const nextRun={...context,event:'push'};
@@ -355,7 +356,8 @@ async function gitBridge(){
     await hotelPublisherKeyboardConsumer(f, r, a);
     await hotelPublisherMediaConsumer(f, r, a);
     await hotelPublisherLegacyWaveConsumer(f, r, a);
-    await hotelPublisherLegacyWaveConsumer(f, r, a, true);
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-next');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-continue');
     await hotelMaxTransferConsumer(f, r, a);
     equal(f.calls.filter(c=>c.method==='PATCH'&&c.path.endsWith('/issues/comments/900')).length,2,
       'two independent waves each make exactly one terminal mutation');
@@ -1150,8 +1152,7 @@ async function hotelPublisherMediaConsumer(f,repositorySha,applicationSha){
     closer.status=oldStatus;closer.conclusion=oldConclusion;
   }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
 }
-async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,next=false){
-  const suffix=next?'-next':'';
+async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,suffix=''){
   const branch='ops/anytour-publisher-legacy-photo-wave'+suffix+'-20261207',ref='refs/heads/'+branch;
   const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
   const run={...copy(f.wave.parent),id:47785000001,path:workflow,event:'push',head_branch:branch,
