@@ -51,10 +51,10 @@
     "tests/max2_common_v2/worker/tests/support.php": "19c82e0f357fa67b362660497c6eedfeb3cf765a02901d458d0e3afa0a759f3e",
     "tests/max2_common_v2/worker/tests/worker.php": "6cf9476d2ed0ff5b969e7bda32ffc6803bcbc8ca48bbccd33925c305cbbd5e62",
     "tests/required_checks_manifest.php": "6f1c243d04d2f0b05ad8613ecc05e40285552fda7cc603a9123b7b49e9d054aa",
-    "tests/run_deployment_release_regression.js": "b85f75e7fe75c674717e13aa2766ae9e434d49b2beb6473e95f1b6b968422804",
+    "tests/run_deployment_release_regression.js": "6a61fe0fa7c7d61155189aae58cd41085b9031dcd65903a1e7c4f09dd6a6c84f",
     "tests/run_max2_common_value_state_operation_v2_regression.py": "f0354cc8c2df7961a0c3218359162a8b87453d7b3490a81ae7d220de95f4dc3e",
     "tests/run_max2_common_value_v2_regression.php": "d241826042456df3b036b7cb20f58b3a8856139a86fc144ca69c04800787c35d",
-    "tools/deployment_release.js": "2f0548f79c05ef00fd37e4c40e0e34ac910f309dac49c8b13592407f06b42a9f",
+    "tools/deployment_release.js": "8000a4ba9ade302e6237c1b6e5006adaf12423a2012f646bac9e50a3edf85b8e",
     "tools/max2_common_value_state_operation_v2.py": "51b05208e5e8902d8721e3f8674adc49beafd8841dfae7ab1cef706869c448fe",
     "tools/max2_common_value_state_v2.php": "c9fa5aef544d77a8c31e704d20dd5019c7bf0ddeb6ddbe639e0665dc27efa5ce",
     "webhook.php": "030073f0162f69f3956d92e860ad0dffd60ca257fa7775c3db842a70b704dd50"

@@ -135,8 +135,8 @@ const HOTEL_PUBLISHER_BUTTON_WAVE = Object.freeze({...HOTEL_FOUR_TRANSFER,
   branch:'ops/anytour-publisher-hotel-button-wave-20261207',
   workflow:HOTEL_RANKED_46.workflow,operation:'hotel_publisher_button_wave',
   plan_path:'config/anytour_publisher_hotel_button_wave_20261207.json',plan_size:3852,
-  plan_blob:'e4c27e83b0161c69857a671b78473fdf3620c713',
-  plan_digest:'f727cc1a21c4d1601ae6ea45424084020fa2eab08f38f4047d5800f26ad212e2'});
+  plan_blob:'be8dc732a992cdfd46a6be79eae2e306ce8e4e2e',
+  plan_digest:'14e41502a9d93138ff1c8917faf933df985c031f2ff2874cabfdd310331b1753'});
 const HOTEL_PUBLISHER_BUTTON_WAVE_RETRY = Object.freeze({...HOTEL_PUBLISHER_BUTTON_WAVE,
   branch:'ops/anytour-publisher-hotel-button-wave-retry-20261207'});
 const HOTEL_PUBLISHER_BUTTON_WAVES = [HOTEL_PUBLISHER_BUTTON_WAVE,HOTEL_PUBLISHER_BUTTON_WAVE_RETRY];
@@ -1265,6 +1265,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       PUBLISHER_TIMESTAMP_RECOVERY.job_id,
       137646126584,137658227484,137707302320,137760498372,139299134637,139313325305,
       141778904478,142256419699,146038871459,146039427820,RANKED_PREWRITE_REFUSAL.job].includes(job)
+      || [require('./telegram_health_1894_forward').HEALTH_JOB,require('./telegram_health_1894_forward').CLOSER_JOB].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
@@ -1845,6 +1846,13 @@ async function admitForwardInstallation(api,c,event) {
   const commit=await get('/commits/'+c.sha);
   requireValue(commit?.sha===c.sha&&Array.isArray(commit.parents)&&commit.parents.length>=1&&commit.parents.length<=2
     &&commit.parents.every(parent=>sha(parent.sha)),'forward_source_unconfirmed');
+  const telegramHealth = require('./telegram_health_1894_forward');
+  if (event.before === telegramHealth.BASE || commit.parents.some(parent => parent.sha === telegramHealth.BASE)) {
+    requireValue(c.event === 'push' && c.attempt === 1 && commit.parents.length === 2
+      && commit.parents[0].sha === telegramHealth.BASE, 'invalid_telegram_health_successor');
+    return telegramHealth.proveForward({api,head:commit.parents[1].sha,
+      phase:'installation',source:c.sha,runId:c.id,event});
+  }
   const hotelPartial = '33ea8a0e2cb5df0313c5580753106250df57637b';
   if (event.before === hotelPartial || commit.parents.some(parent => parent.sha === hotelPartial)) {
     requireValue(c.event === 'push' && c.attempt === 1 && event.forced === false &&

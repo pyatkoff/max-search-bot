@@ -3274,7 +3274,7 @@ function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService
     $directory = POST_OPS.'/'.$key;
     $record = null; $reservation = null; $attempts = 0; $responseSaved = false;
     $base = ['hotel_id'=>$entry['hotel_id'], 'message_id'=>$mid, 'url'=>'https://t.me/anytour/'.$mid,
-        'operation'=>$key, 'provider_write_attempts'=>0];
+        'operation'=>$key];
     $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
     $q->execute([$key]); $locked = transferTargetLockAcquired($q->fetchColumn()); $q->closeCursor();
     try {
