@@ -19,9 +19,11 @@ final class AnyTourPublisherBotConnection
     private $publisherRequest;
     private $publisherKeyboardPilotRequest;
     private $publisherMediaPilotRequest;
+    private $publisherHotelButtonRequest;
 
     public function __construct(?string $root = null, ?callable $request = null, ?callable $publisherRequest = null,
-        ?callable $publisherKeyboardPilotRequest = null, ?callable $publisherMediaPilotRequest = null)
+        ?callable $publisherKeyboardPilotRequest = null, ?callable $publisherMediaPilotRequest = null,
+        ?callable $publisherHotelButtonRequest = null)
     {
         $checkout = realpath(dirname(__DIR__));
         if ($checkout === false) throw new RuntimeException('storage_unavailable');
@@ -35,6 +37,8 @@ final class AnyTourPublisherBotConnection
             ?? [ChannelPostApiTransport::class, 'publisherKeyboardPilotRequest'];
         $this->publisherMediaPilotRequest = $publisherMediaPilotRequest
             ?? [ChannelPostApiTransport::class, 'publisherMediaPilotRequest'];
+        $this->publisherHotelButtonRequest = $publisherHotelButtonRequest
+            ?? [ChannelPostApiTransport::class, 'publisherHotelButtonRequest'];
     }
 
     public function mayConfigure(int $actor, bool $locked = false): bool
@@ -280,6 +284,28 @@ final class AnyTourPublisherBotConnection
         };
         return $this->publisherLease($actor, $version, $operation, $allowWrite, $check,
             $this->publisherKeyboardPilotRequest);
+    }
+
+    /** One exact reply-markup edit from the installed hotel button wave. */
+    public function withPublisherHotelButton(int $actor, int $version, string $approvedWave, array $exactBody,
+        callable $operation): array
+    {
+        if (ChannelPostApiTransport::publisherHotelButtonPayload($exactBody, $approvedWave) === null)
+            throw new RuntimeException('publisher_operation_forbidden');
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageReplyMarkup') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody)
+                    throw new RuntimeException('publisher_operation_forbidden');
+                return true;
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $base = $this->publisherHotelButtonRequest;
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query,
+            ?array $body): array => $base($token, $method, $path, $query, $body, $approvedWave);
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
     }
 
     /**
