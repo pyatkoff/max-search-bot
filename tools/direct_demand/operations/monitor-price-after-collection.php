@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-// Bundled by build-monitor-price-hook.py and invoked once by the existing collector.
+// Bundled by build-monitor-price-hook.py for the existing receipt-bound publisher.
 // No public handler, scheduler, supplier client, new publication or Site write.
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
@@ -55,6 +55,34 @@ function hook_get(string $url,int $max=4000000):string {
     $u=parse_url($url);hook_need(($u['scheme']??'')==='https'&&in_array($u['host']??'',['anytoour.ru','app.anytoour.ru'],true),'hook_read_host_invalid');
     $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>40,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
     $ok=curl_exec($c);$http=curl_getinfo($c,CURLINFO_HTTP_CODE);curl_close($c);hook_need($ok===true&&$http===200,'hook_http_read_failed');return $raw;
+}
+/** Read the same bounded retained-price endpoint locally, without a public HTTPS round trip. */
+function hook_retained_source(string $url):string {
+    $directory='/var/www/anytoour/data/www/anytoour.ru/data';
+    $script=$directory.'/hotel-monitor-prices-read-v1.php';
+    foreach([$script,$directory.'/hotel-monitor-prices-v1.php',$directory.'/db-v1.php'] as $path){
+        clearstatcache(true,$path);
+        hook_need(realpath($path)===$path&&!is_link($path)&&is_file($path),'hook_retained_source_path_invalid');
+    }
+    $prefix='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?';
+    hook_need(str_starts_with($url,$prefix),'hook_retained_source_url_invalid');
+    $query=substr($url,strlen($prefix));
+    $code='parse_str($argv[1],$_GET);$_SERVER["REQUEST_METHOD"]="GET";require $argv[2];';
+    $process=proc_open(
+        ['/usr/bin/timeout','--kill-after=1','12',PHP_BINARY,'-d','display_errors=0','-d','log_errors=0',
+            '-r',$code,$query,$script],
+        [['file','/dev/null','r'],['pipe','w'],['file','/dev/null','w']],$pipes,$directory
+    );
+    hook_need(is_resource($process),'hook_http_read_failed');
+    $raw=stream_get_contents($pipes[1],4000001);
+    fclose($pipes[1]);
+    $exit=proc_close($process);
+    hook_need($exit===0&&is_string($raw)&&$raw!==''&&strlen($raw)<=4000000,'hook_http_read_failed');
+    $response=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+    // CLI does not propagate the endpoint's HTTP status. Keep its temporary
+    // failures eligible for the same bounded, smaller-batch retry.
+    hook_need(($response['ok']??null)===true,'hook_http_read_failed');
+    return $raw;
 }
 function hook_child(string $source,array $constants,?array &$failure=null):array {
     $failure=null;
@@ -577,12 +605,12 @@ try{
     if ($promotedCutoff !== null) $pairPolicy['admit_until'] = $promotedCutoff;
     if ($native) $out['promoted_reserved_seconds'] = $promotedCutoff === null ? 0 : $policy['admit_until'] - $promotedCutoff;
     $snapshotsFetchedAt=time();
-    // Read each ordered group when we reach it and check the cutoff before every HTTP retry.
+    // Read each ordered group when we reach it and check the cutoff before every retry.
     $snapshots=$native ? [] : hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));
     $out['snapshot_reads']=$native ? 0 : 1;
     $nativeRead=static function(string $url)use(&$pairPolicy):string {
         hook_need(time()<$pairPolicy['admit_until'],'hook_native_deadline_elapsed');
-        return hook_get($url);
+        return hook_retained_source($url);
     };
     foreach($roster as $rosterIndex=>$row){
         if(!$inspect&&!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
