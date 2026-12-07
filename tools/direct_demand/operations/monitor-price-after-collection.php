@@ -287,7 +287,7 @@ function hook_finish_feed(array &$state,$lock,string $installed,array &$out):str
 }
 
 /** Claim the collector's existing advisory lock and read its private original receipt. */
-function hook_native_receipt(string $expectedSha,int $now):array {
+function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
     $path=$dir.'/last-collection.json';
     hook_need(realpath($dir)===$dir&&(fileperms($dir)&077)===0,'hook_native_receipt_path_invalid');
@@ -311,7 +311,9 @@ function hook_native_receipt(string $expectedSha,int $now):array {
     hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
     // Keep this PDO session alive through the publisher. Process exit releases the lock.
     $raw=hook_read($path,262144);
-    return monitor_hook_native_receipt($raw,$expectedSha,$now);
+    return $standing
+        ? monitor_hook_standalone_receipt($raw,$expectedSha,$now)
+        : monitor_hook_native_receipt($raw,$expectedSha,$now);
 }
 
 /** Read authority over the existing SSH session. GitHub credentials stay on its runner. */
@@ -450,7 +452,7 @@ try{
         hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1 && ($standing
             || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1),
             'hook_native_permit_input_invalid');
-        $nativeReceipt=hook_native_receipt($argv[2],$startedAt);
+        $nativeReceipt=hook_native_receipt($argv[2],$startedAt,$standing);
         $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
         $out['native_receipt']=$nativeReceipt;
     }
@@ -575,8 +577,7 @@ try{
     if ($promotedCutoff !== null) $pairPolicy['admit_until'] = $promotedCutoff;
     if ($native) $out['promoted_reserved_seconds'] = $promotedCutoff === null ? 0 : $policy['admit_until'] - $promotedCutoff;
     $snapshotsFetchedAt=time();
-    // Native admission is tied to the collector's deadline. Read each ordered
-    // group when we reach it, and check the cutoff before every HTTP retry.
+    // Read each ordered group when we reach it and check the cutoff before every HTTP retry.
     $snapshots=$native ? [] : hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));
     $out['snapshot_reads']=$native ? 0 : 1;
     $nativeRead=static function(string $url)use(&$pairPolicy):string {

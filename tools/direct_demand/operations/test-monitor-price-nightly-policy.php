@@ -243,6 +243,20 @@ $partialNative=$nativeRow;$partialNative['state']='partial';$partialNative['exit
 check($parseNative($partialNative,$nativeNow)['collector_run_id']===$nativeRun,'same original retains its identity when its receipt digest differs');
 $slowNative=$nativeRow;$slowNative['finished_at']='2026-12-03T15:10:04+00:00';
 rejects(fn()=>$parseNative($slowNative,instant('2026-12-03T15:10:04Z')),'hook_native_deadline_elapsed');
+$writerStart = instant('2026-12-03T15:12:00Z');
+$nativeRaw = $encodeNative($nativeRow);
+$nativeDigest = hash('sha256', $nativeRaw);
+$separate = monitor_hook_standalone_receipt($nativeRaw, $nativeDigest, $writerStart);
+check($separate['deadline'] === $writerStart + 1800 && $separate['collection_deadline'] === $proof['deadline']
+    && $separate['collector_run_id'] === $nativeRun && $separate['receipt_sha256'] === $nativeDigest,
+    'separate writer gets a new budget but retains the original replay identity');
+check(monitor_hook_nightly_gate([], $writerStart, $nativeStart, $nativeRun, [], $separate)['due'],
+    'a recently completed source remains admissible after the combined cycle cutoff');
+check(!monitor_hook_nightly_gate(['nightly_cycle'=>$nativeDone], $writerStart, $nativeStart, $nativeRun, $used, $separate)['due'],
+    'separate writer cannot replay a journaled source');
+rejects(fn()=>monitor_hook_standalone_receipt($nativeRaw, $nativeDigest, instant($nativeFinish)+600), 'hook_native_writer_start_elapsed');
+rejects(fn()=>monitor_hook_standalone_receipt($nativeRaw, $nativeDigest, instant($nativeFinish)-1), 'hook_native_time_invalid');
+rejects(fn()=>monitor_hook_standalone_receipt($nativeRaw, str_repeat('0',64), $writerStart), 'hook_native_receipt_changed');
 $binding=['receipt_sha256'=>$proof['receipt_sha256'],'workflow_sha'=>str_repeat('a',40),
     'bundle_sha256'=>str_repeat('b',64),'app_sha'=>str_repeat('c',40),'handoff_updated_at'=>'2026-12-03T15:07:01Z'];
 $content=['updated_at'=>'2026-12-03T15:07:00Z'];$feed=['body'=>'{"state":"FEED55_PERMIT_NONE"}'];

@@ -1,6 +1,25 @@
 <?php
 declare(strict_types=1);
-/** A revocable owner grant for the baseline roster, bound to one original timer cutoff at runtime. */
+/** Start a separate writer window using an original, recently completed collection. */
+function monitor_hook_standalone_receipt(string $raw, string $expectedSha, int $writerStart): array {
+    monitor_price_require(strlen($raw) <= 262144, 'hook_native_receipt_changed');
+    try {
+        $terminal = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+    } catch (JsonException) {
+        throw new RuntimeException('hook_native_receipt_invalid');
+    }
+    $finishedAt = monitor_hook_preflight_utc_time($terminal['finished_at'] ?? null);
+    monitor_price_require($finishedAt !== null && $finishedAt <= $writerStart, 'hook_native_time_invalid');
+    monitor_price_require($writerStart < $finishedAt + 600, 'hook_native_writer_start_elapsed');
+    // Validate the immutable source receipt at its completion. Its historical
+    // collection deadline does not spend the new writer's time budget.
+    $receipt = monitor_hook_native_receipt($raw, $expectedSha, $finishedAt);
+    $receipt['collection_deadline'] = $receipt['deadline'];
+    $receipt['deadline'] = $writerStart + 1800;
+    return $receipt;
+}
+
+/** A revocable grant for the baseline roster within the current writer cutoff. */
 function monitor_hook_native_standing_permit(array $handoff, array $feed, array $main, array $binding, int $now): int {
     monitor_price_require(($handoff['user']['login'] ?? null) === 'pyatkoff'
         && ($handoff['user']['id'] ?? null) === 226193297
