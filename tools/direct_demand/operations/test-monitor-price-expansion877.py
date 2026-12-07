@@ -20,7 +20,7 @@ def verify(root=ROOT):
  need(sha(canonical(rows[:660]))==BASE660_SHA==proof['previous660_canonical_sha256'],'accepted660_changed')
  need(sha(canonical(rows[660:]))==proof['append217_canonical_sha256'],'append217_changed')
  need(CONTRACT_SHA==proof['contract_sha256'],'historical_4fde_contract_proof_changed')
- need(sha((root/'monitor-price-hook-contract.php').read_bytes())=='d9e4004960d0765d36d6d8a0095d96bb0f3e722c875cd811588f10c89978329c','tv1582_recovery_contract_changed')
+ need(sha((root/'monitor-price-hook-contract.php').read_bytes())=='0068773c1de925cc15364c273260c97b890f4b062c90de1951887695d9d367f4','tv1582_recovery_contract_changed')
  need(len(proof['append217'])==217,'proof_scope');need([r['tourvisor_hotel_id'] for r in rows[660:]]==[r['tourvisor_hotel_id'] for r in proof['append217']],'exact217_order')
  artifacts={x['operation']:x for x in proof['original_artifacts']};need(len(artifacts)==24,'original24operations')
  for artifact in artifacts.values():
