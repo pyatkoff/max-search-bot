@@ -1,51 +1,50 @@
 {
     "ok": true,
-    "generated_at": "2026-12-07T08:41:29+00:00",
+    "generated_at": "2026-12-07T10:21:10+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 6,
-        "raw_sessions": 6,
+        "sessions": 13,
+        "raw_sessions": 13,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 6,
+            "resolved": 13,
             "unresolved": 0
         },
-        "started": 6,
-        "needs_collected": 1,
-        "tours_opened": 1,
+        "started": 13,
+        "needs_collected": 2,
+        "tours_opened": 2,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 3,
-        "manager_replied": 0,
-        "customer_replied_after_manager": 0,
+        "manager_requested": 10,
+        "manager_replied": 10,
+        "customer_replied_after_manager": 5,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 0,
-            "still_unanswered": 3,
-            "measured_responses": 0,
-            "avg_seconds": null,
-            "max_seconds": null
+            "answered_after_90s": 10,
+            "still_unanswered": 0,
+            "measured_responses": 10,
+            "avg_seconds": 28277,
+            "max_seconds": 54710
         },
         "drop_points": {
-            "manager_requested": 3,
+            "customer_replied_after_manager": 5,
+            "manager_replied": 5,
             "collecting_needs": 3
         },
-        "flags": {
-            "manager_requested_no_reply": 3
-        }
+        "flags": []
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-07T08:41:29Z",
+        "sampled_at": "2026-12-07T10:21:10Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 71,
+            "pending": 70,
             "ready": 2,
             "uploading": 0,
             "accepted": 0,
@@ -53,11 +52,11 @@
             "unknown": 0,
             "unmatched": 0,
             "failed": 0,
-            "expired": 47,
+            "expired": 48,
             "retired": 0
         },
         "queue_total": 140
     },
-    "since_utc": "2026-12-07 07:41:29",
+    "since_utc": "2026-12-07 09:21:10",
     "public_redacted": true
 }
