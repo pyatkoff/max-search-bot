@@ -1,4 +1,4 @@
-name: "#1566 Prepare 13 owner-approved existing MAX commercial photos"
+name: "#1566 Read twelve exact prepared old MAX pairs on installed APP #1893"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'f60d0267f7783179e2a44ddbe61fc71d3f74ab46' &&
+      github.event.before == '51419f417765f7f6d51ee9521937e779067518c2' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -36,7 +36,7 @@ jobs:
           <?php
           declare(strict_types=1);
           ini_set('display_errors','0'); ini_set('log_errors','0');
-          const EXPECTED_APP='f7ffe2b1a6505a5783f57b0cc0ae569662c1fb61';
+          const EXPECTED_APP='28d26cb69bf0994903c4848483b5d895e58f23d2';
           $out=['ok'=>false,'state'=>'read_only','application_sha'=>EXPECTED_APP,'provider_writes'=>0,'db_writes'=>0,
             'new_posts'=>0,'ad_clicks'=>0];
           try {
@@ -82,7 +82,8 @@ jobs:
               foreach(['text','attachments','markup','keyboard'] as $k) if(($a[$k]??null)!==($b[$k]??null)) return false;
               return true;
             };
-            $approvedTargets=json_decode('[{"id":4175,"mid":"mid.ffffc1752b045fed01a23c05bf9e4bd8","url":"https://max.ru/anytour/AaI8Bb-eS9g"},{"id":4171,"mid":"mid.ffffc1752b045fed01a236eaab2876e6","url":"https://max.ru/anytour/AaI26qsoduY"},{"id":4158,"mid":"mid.ffffc1752b045fed01a22cc516411081","url":"https://max.ru/anytour/AaIsxRZBEIE"},{"id":3749,"mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","url":"https://max.ru/anytour/AaINjejRDNQ"},{"id":3708,"mid":"mid.ffffc1752b045fed01a2088530b23b30","url":"https://max.ru/anytour/AaIIhTCyOzA"},{"id":3698,"mid":"mid.ffffc1752b045fed01a1fe56784d7997","url":"https://max.ru/anytour/AaH-VnhNeZc"},{"id":3638,"mid":"mid.ffffc1752b045fed01a1f44fc171501c","url":"https://max.ru/anytour/AaH0T8FxUBw"},{"id":332,"mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","url":"https://max.ru/anytour/AaGhmzvvDxE"},{"id":86,"mid":"mid.ffffc1752b045fed01a186f75b4c5d6b","url":"https://max.ru/anytour/AaGG91tMXWs"},{"id":84,"mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","url":"https://max.ru/anytour/AaGCnl6Maj4"},{"id":64,"mid":"mid.ffffc1752b045fed01a17763803462fe","url":"https://max.ru/anytour/AaF3Y4A0Yv4"},{"id":54,"mid":"mid.ffffc1752b045fed01a172aaccdc0caa","url":"https://max.ru/anytour/AaFyqszcDKo"},{"id":17,"mid":"mid.ffffc1752b045fed01a14f252c090523","url":"https://max.ru/anytour/AaFPJSwJBSM"}]',true,32,JSON_THROW_ON_ERROR);
+            $approvedTargets=json_decode('[{"id":4175,"mid":"mid.ffffc1752b045fed01a23c05bf9e4bd8","url":"https://max.ru/anytour/AaI8Bb-eS9g","hotel":15872,"source_url":"https://max.ru/channel_anytour/AaG3GHDVRYI","plan_sha256":"4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"},{"id":4171,"mid":"mid.ffffc1752b045fed01a236eaab2876e6","url":"https://max.ru/anytour/AaI26qsoduY","hotel":15871,"source_url":"https://max.ru/channel_anytour/AaG2IoR8C5g","plan_sha256":"03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"},{"id":3749,"mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","url":"https://max.ru/anytour/AaINjejRDNQ","hotel":1141,"source_url":"https://max.ru/channel_anytour/AaG3GHnoT_M","plan_sha256":"81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"},{"id":3708,"mid":"mid.ffffc1752b045fed01a2088530b23b30","url":"https://max.ru/anytour/AaIIhTCyOzA","hotel":64371,"source_url":"https://max.ru/channel_anytour/AaG3fregTnc","plan_sha256":"37d58231294d3de82a507a66e4cd83f59f529392257b4b0c86a408d014a2ed08"},{"id":3698,"mid":"mid.ffffc1752b045fed01a1fe56784d7997","url":"https://max.ru/anytour/AaH-VnhNeZc","hotel":1029,"source_url":"https://max.ru/channel_anytour/AaG3R8y9MrE","plan_sha256":"e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"},{"id":3638,"mid":"mid.ffffc1752b045fed01a1f44fc171501c","url":"https://max.ru/anytour/AaH0T8FxUBw","hotel":1331,"source_url":"https://max.ru/channel_anytour/AaG3R9WhIGA","plan_sha256":"5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"},{"id":332,"mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","url":"https://max.ru/anytour/AaGhmzvvDxE","hotel":1293,"source_url":"https://max.ru/channel_anytour/AaG3EIr9LT8","plan_sha256":"60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"},{"id":86,"mid":"mid.ffffc1752b045fed01a186f75b4c5d6b","url":"https://max.ru/anytour/AaGG91tMXWs","hotel":1585,"source_url":"https://max.ru/channel_anytour/AaG3SAvcEDI","plan_sha256":"1fa71f36540e99a14be13dc7875bbd63fe666f148757f9323b24f9c879890ae9"},{"id":84,"mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","url":"https://max.ru/anytour/AaGCnl6Maj4","hotel":969,"source_url":"https://max.ru/channel_anytour/AaG10xu2ENI","plan_sha256":"d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"},{"id":64,"mid":"mid.ffffc1752b045fed01a17763803462fe","url":"https://max.ru/anytour/AaF3Y4A0Yv4","hotel":1145,"source_url":"https://max.ru/channel_anytour/AaG2_BAhBYc","plan_sha256":"748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"},{"id":54,"mid":"mid.ffffc1752b045fed01a172aaccdc0caa","url":"https://max.ru/anytour/AaFyqszcDKo","hotel":990,"source_url":"https://max.ru/channel_anytour/AaG3NY7MVQ4","plan_sha256":"f93bb56cadaadd8ac8a1ff29888e0f2a3929e4cf87ee32c2b27872f7d016a4be"},{"id":17,"mid":"mid.ffffc1752b045fed01a14f252c090523","url":"https://max.ru/anytour/AaFPJSwJBSM","hotel":81578,"source_url":"https://max.ru/channel_anytour/AaG3R969dm0","plan_sha256":"819d2943246b458420d97e980eac5bfa6de04983cf73ef64793e40324dd8f61e"}]',true,32,JSON_THROW_ON_ERROR);
+            $approvedByHotel=array_column($approvedTargets,null,'hotel');
             $targets=[]; $rejected=[]; $configVersions=[];
             foreach($approvedTargets as $approvedTarget) {
               $publicationId=$approvedTarget['id']; $mid=$approvedTarget['mid'];
@@ -112,7 +113,7 @@ jobs:
                 if($differences!==[])
                   throw new RuntimeException('target_diff_'.implode('__',$differences));
                 $configVersions[(int)$p['channel']['config_version']]=true;
-                $targets[]=['publication_id'=>$publicationId,'version_id'=>(int)$p['version_id'],
+                $targets[$approvedTarget['hotel']]=['publication_id'=>$publicationId,'version_id'=>(int)$p['version_id'],
                   'content_hash'=>$p['content_hash'],'mid'=>$mid,'url'=>$url,'published_ms'=>(int)($msg['timestamp']??0),
                   'live'=>$live,'fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($live),
                   'button_sha256'=>hash('sha256',$button)];
@@ -123,6 +124,7 @@ jobs:
             $candidates=[];
             foreach($materials['rows'] as $m) {
               $id=(int)($m['hotel_id']??0); $sourceId=(int)($m['source_max_publication_id']??0);
+              if(!isset($approvedByHotel[$id],$targets[$id])||($m['source_max_url']??null)!==$approvedByHotel[$id]['source_url']) continue;
               if($id<=0||isset($used[$id])||preg_match('/доминикан|dominican|punta\s*cana|bavaro|la\s*romana/iu',
                 ($m['hotel_name']??'').' '.($m['caption_without_price']??''))) continue;
               $binding=$map['bindings_by_post_id'][(string)$sourceId]??null;
@@ -142,14 +144,20 @@ jobs:
                 ||mb_strlen($caption)<60||mb_strlen($caption)>1300
                 ||preg_match('/(?:https?:\/\/|₽|\$|€|\b(?:RUB|USD|EUR)\b|\bруб(?:\.|лей|ля)?\b)/iu',$caption)
                 ||!str_contains(mb_strtolower(explode("\n",$caption,2)[0]),mb_strtolower((string)$m['hotel_name']))) continue;
-              $candidates[]=['hotel_id'=>$id,'hotel_name'=>$m['hotel_name'],'aliases'=>$m['aliases'],'offer_id'=>$m['offer_id'],
+              $candidates[$id]=['hotel_id'=>$id,'hotel_name'=>$m['hotel_name'],'aliases'=>$m['aliases'],'offer_id'=>$m['offer_id'],
                 'caption'=>$caption,'source_publication'=>$sourceId,'source_version'=>(int)$p['version_id'],
                 'source_content_hash'=>$p['content_hash'],'source_mid'=>$p['message_id'],'source_url'=>$m['source_max_url'],
                 'source_photo_sha256'=>hash('sha256',$livePhoto),'source_receipt'=>$m['original_source_receipt']];
             }
-            $pairs=[]; $take=min(13,count($targets),count($candidates));
-            for($i=0;$i<$take;$i++) {
-              $t=$targets[$i]; $c=$candidates[$i];
+            $pairs=[];
+            foreach($targets as $hotelId=>$t) {
+              $approved=$approvedByHotel[$hotelId];
+              if(!isset($candidates[$hotelId])) {
+                $rejected[]=['publication_id'=>$t['publication_id'],'mid'=>$t['mid'],
+                  'hotel_id'=>$hotelId,'reason'=>'exact_source_not_reconfirmed'];
+                continue;
+              }
+              $c=$candidates[$hotelId];
               $plan=['kind'=>'registered_unbound_photo_promotion','hotel'=>$c['hotel_id'],'hotel_name'=>$c['hotel_name'],
                 'target_mid'=>$t['mid'],'target_ms'=>$t['published_ms'],'target_url'=>$t['url'],
                 'target_fingerprint'=>$t['fingerprint'],'source_publication'=>$c['source_publication'],
@@ -159,6 +167,11 @@ jobs:
                 'target_version_id'=>$t['version_id'],'target_content_hash'=>$t['content_hash'],
                 'target_button_sha256'=>$t['button_sha256']];
               $raw=maxEditJson($plan); $sha=hash('sha256',$raw); $path=__DIR__.'/plan-'.$c['hotel_id'].'.json';
+              if(!hash_equals($approved['plan_sha256'],$sha)) {
+                $rejected[]=['publication_id'=>$t['publication_id'],'mid'=>$t['mid'],
+                  'hotel_id'=>$hotelId,'reason'=>'approved_plan_sha256_changed'];
+                continue;
+              }
               if(file_put_contents($path,$raw)!==strlen($raw)) throw new RuntimeException('plan_write_failed');
               try{$loaded=maxEditPlan($path,$sha,['sha256'=>$sha,'plan'=>$plan]);}finally{@unlink($path);}
               try {
@@ -175,7 +188,7 @@ jobs:
             $db->rollBack();
             $out['ok']=count($pairs)>0; $out['observed_at']=gmdate(DATE_ATOM);
             $out['registry_unbound_total']=count($approvedTargets); $out['safe_targets']=count($targets);
-            $out['rejected_scanned']=count($rejected); $out['rejected']=$rejected; $out['unused_prepared_hotels']=count($candidates);
+            $out['rejected_scanned']=count($rejected); $out['rejected']=$rejected; $out['exact_sources_reconfirmed']=count($candidates);
             $out['channel_config_versions']=array_map('intval',array_keys($configVersions));
             $out['pairs']=$pairs;
           } catch(Throwable $e) {
@@ -211,7 +224,7 @@ jobs:
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           PY
-      - name: Match unused exact hotel sources to safe free old posts without writes
+      - name: Revalidate the twelve exact hotel and old post pairs without writes
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -232,7 +245,7 @@ jobs:
               q=p['plan']; print(json.dumps({'hotel_id':q['hotel'],'hotel_name':q['hotel_name'],'target_url':q['target_url'],
                 'target_mid':q['target_mid'],'source_url':q['source_url'],'plan_sha256':p['sha256']},ensure_ascii=False))
           assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
-          assert 1<=len(r['pairs'])<=13 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
+          assert 1<=len(r['pairs'])<=12 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
           PY
       - name: Save the exact preparation receipt
         if: always()
