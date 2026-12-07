@@ -5,7 +5,7 @@ declare(strict_types=1);
 final class AnyTourPublisherHotelButtonWave
 {
     public const PATH = 'config/anytour_publisher_hotel_button_wave_20261207.json';
-    public const DIGEST = 'f727cc1a21c4d1601ae6ea45424084020fa2eab08f38f4047d5800f26ad212e2';
+    public const DIGEST = '14e41502a9d93138ff1c8917faf933df985c031f2ff2874cabfdd310331b1753';
     public const OPERATION = 'hotel_publisher_button_wave';
     public const BUTTON = '✈️ Рассчитать на мои даты';
 
