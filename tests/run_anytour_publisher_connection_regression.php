@@ -4,6 +4,7 @@ if (PHP_SAPI !== 'cli') exit(1);
 ob_start();
 require_once __DIR__.'/fixtures/client_onboarding_fixture.php';
 require_once dirname(__DIR__).'/services/AnyTourPublisherBotConnection.php';
+require_once dirname(__DIR__).'/config/AnyTourPublisherHotelButtonWave.php';
 
 function publisherCheck(string $label, bool $ok): void
 {
@@ -447,6 +448,52 @@ try {
     publisherCheck('pilot leaves stored credentials and the registry transaction state unchanged',
         (string)file_get_contents($tmp.'/vault/connection.json') === $registryPreimage
         && $connection->status(1)['version'] === 1 && !$pdo->inTransaction());
+
+    // The hotel continuation admits only one reply-markup call for one of the
+    // four installed targets. Caption and media fields have no transport path.
+    $buttonWaveDigest = AnyTourPublisherHotelButtonWave::DIGEST;
+    $hotelButtonBody = ['chat_id'=>'-1001845835645', 'message_id'=>'1056',
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>'✈️ Рассчитать на мои даты',
+            'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('H', 24)]]]]];
+    publisherCheck('button wave accepts only its installed target and one hotel CTA',
+        ChannelPostApiTransport::publisherHotelButtonPayload($hotelButtonBody, $buttonWaveDigest) === $hotelButtonBody
+        && ChannelPostApiTransport::publisherHotelButtonPayload(array_replace($hotelButtonBody,
+            ['message_id'=>'1058']), $buttonWaveDigest) === null
+        && ChannelPostApiTransport::publisherHotelButtonPayload($hotelButtonBody +
+            ['media'=>['type'=>'photo']], $buttonWaveDigest) === null);
+    $hotelButtonCalls = [];
+    $hotelButtonNative = static function ($candidate, $method, $path, $query, $body, $wave)
+        use ($token, &$hotelButtonCalls, $buttonWaveDigest): array {
+        if ($candidate !== $token || $wave !== $buttonWaveDigest) throw new LogicException('wrong_button_wave_scope');
+        $hotelButtonCalls[] = [$method, $path, $query, $body];
+        $result = match ($path) {
+            'getMe'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true],
+            'getChatMember'=>['user'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true],
+                'status'=>'administrator', 'can_edit_messages'=>true],
+            'getChat'=>['id'=>-1001845835645, 'type'=>'channel', 'username'=>'anytour'],
+            'editMessageReplyMarkup'=>['message_id'=>1056, 'chat'=>['id'=>-1001845835645, 'type'=>'channel'],
+                'reply_markup'=>$body['reply_markup']],
+            default=>throw new LogicException('unexpected_button_wave_method'),
+        };
+        return ['http'=>200, 'data'=>['ok'=>true, 'result'=>$result], 'transport_error'=>false];
+    };
+    $hotelButton = new AnyTourPublisherBotConnection($tmp.'/vault', $reader, $native, null, null, $hotelButtonNative);
+    $hotelButtonResult = $hotelButton->withPublisherHotelButton(1, 1, $buttonWaveDigest, $hotelButtonBody,
+        static function ($binding, $request) use ($readPublisher, $hotelButtonBody): array {
+            $readPublisher($binding, $request);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST',
+                'editMessageMedia', [], $hotelButtonBody));
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST',
+                'editMessageReplyMarkup', [], array_replace($hotelButtonBody, ['message_id'=>'1077'])));
+            $response = $request('telegram', 'POST', 'editMessageReplyMarkup', [], $hotelButtonBody);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST',
+                'editMessageReplyMarkup', [], $hotelButtonBody));
+            return $response;
+        });
+    publisherCheck('button wave performs one frozen markup edit and no media request',
+        array_column($hotelButtonCalls, 1) === ['getMe','getChatMember','getChat','editMessageReplyMarkup']
+        && $hotelButtonCalls[3][3] === $hotelButtonBody
+        && $hotelButtonResult['data']['result']['message_id'] === 1056);
 
     // The separately authorized media pilot retains the same credential lease.
     // Both ordinary markup capabilities remain outside this exact media scope.

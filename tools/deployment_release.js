@@ -105,6 +105,41 @@ const HOTEL_PUBLISHER_MEDIA_PILOT = Object.freeze({...HOTEL_FOUR_TRANSFER,
   plan_path:'config/anytour_publisher_media_pilot_20261126.json',plan_size:1694,
   plan_blob:'132f0a237b36f955a6558e932596dd4cc2de410b',
   plan_digest:'9369f02e77625e5e37308861980694f835d383f473cf7a6ea38dc23a31951feb'});
+const HOTEL_PUBLISHER_LEGACY_WAVE = Object.freeze({...HOTEL_FOUR_TRANSFER,
+  branch:'ops/anytour-publisher-legacy-photo-wave-20261207',
+  workflow:HOTEL_RANKED_46.workflow,operation:'hotel_publisher_legacy_photo_wave',
+  plan_path:'config/anytour_publisher_legacy_photo_wave_20261207.json',plan_size:1241,
+  plan_blob:'b44650ecebb757d91552d48a44eee661bda3c7d1',
+  plan_digest:'ef66a13cc404131c79b0dd57fc7c8e5bc8479b0883182cf9225e3276de743654'});
+const HOTEL_PUBLISHER_LEGACY_NEXT = Object.freeze({...HOTEL_PUBLISHER_LEGACY_WAVE,
+  branch:'ops/anytour-publisher-legacy-photo-wave-next-20261207',
+  plan_path:'config/anytour_publisher_legacy_photo_wave_next_20261207.json',plan_size:6252,
+  plan_blob:'06695d20142050309331df549fc44a1c8d1d83c9',
+  plan_digest:'8e8ef7b799fa0fe102c346f3466f3f2a0eedc06bbd894fa1e250a94747f6a592'});
+const HOTEL_PUBLISHER_LEGACY_CONTINUATION = Object.freeze({...HOTEL_PUBLISHER_LEGACY_WAVE,
+  branch:'ops/anytour-publisher-legacy-photo-wave-continue-20261207',
+  plan_path:'config/anytour_publisher_legacy_photo_wave_continue_20261207.json',plan_size:5278,
+  plan_blob:'b4be58de60ef58c79a4ea32786fcfb86f8e9a20b',
+  plan_digest:'f5430d92dd4cf3cd7f9f776088193172674435b67de39c147a38eab73019157e'});
+const HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO = Object.freeze({...HOTEL_PUBLISHER_LEGACY_WAVE,
+  branch:'ops/anytour-publisher-legacy-photo-wave-priority-two-20261207',
+  plan_path:'config/anytour_publisher_legacy_photo_wave_priority_two_20261207.json',plan_size:1993,
+  plan_blob:'8be7494718294c07fddc3a00bea17ce09c255e33',
+  plan_digest:'b5344897de085eca814a8e94f5a9a4bb26e81e62fde0d9633b08bd927d8f398d'});
+const HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME = Object.freeze({...HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO,
+  branch:'ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207'});
+const HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME2 = Object.freeze({...HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO,
+  branch:'ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207'});
+const HOTEL_PUBLISHER_LEGACY_PLANS = [HOTEL_PUBLISHER_LEGACY_WAVE,HOTEL_PUBLISHER_LEGACY_NEXT,HOTEL_PUBLISHER_LEGACY_CONTINUATION,HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO,HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME,HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME2];
+const HOTEL_PUBLISHER_BUTTON_WAVE = Object.freeze({...HOTEL_FOUR_TRANSFER,
+  branch:'ops/anytour-publisher-hotel-button-wave-20261207',
+  workflow:HOTEL_RANKED_46.workflow,operation:'hotel_publisher_button_wave',
+  plan_path:'config/anytour_publisher_hotel_button_wave_20261207.json',plan_size:3852,
+  plan_blob:'be8dc732a992cdfd46a6be79eae2e306ce8e4e2e',
+  plan_digest:'14e41502a9d93138ff1c8917faf933df985c031f2ff2874cabfdd310331b1753'});
+const HOTEL_PUBLISHER_BUTTON_WAVE_RETRY = Object.freeze({...HOTEL_PUBLISHER_BUTTON_WAVE,
+  branch:'ops/anytour-publisher-hotel-button-wave-retry-20261207'});
+const HOTEL_PUBLISHER_BUTTON_WAVES = [HOTEL_PUBLISHER_BUTTON_WAVE,HOTEL_PUBLISHER_BUTTON_WAVE_RETRY];
 const PUBLISHER_MEDIA_ORIGINALS = Object.freeze([
   {kind:'original_final_refusal',run:45567178733,job:139044728610,
     sha:'878c680627d54297c364254687577a03ac5aef6b',workflow:HOTEL_RANKED_46.workflow,
@@ -1230,6 +1265,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       PUBLISHER_TIMESTAMP_RECOVERY.job_id,
       137646126584,137658227484,137707302320,137760498372,139299134637,139313325305,
       141778904478,142256419699,146038871459,146039427820,RANKED_PREWRITE_REFUSAL.job].includes(job)
+      || [require('./telegram_health_1894_forward').HEALTH_JOB,require('./telegram_health_1894_forward').CLOSER_JOB].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
@@ -1810,6 +1846,13 @@ async function admitForwardInstallation(api,c,event) {
   const commit=await get('/commits/'+c.sha);
   requireValue(commit?.sha===c.sha&&Array.isArray(commit.parents)&&commit.parents.length>=1&&commit.parents.length<=2
     &&commit.parents.every(parent=>sha(parent.sha)),'forward_source_unconfirmed');
+  const telegramHealth = require('./telegram_health_1894_forward');
+  if (event.before === telegramHealth.BASE || commit.parents.some(parent => parent.sha === telegramHealth.BASE)) {
+    requireValue(c.event === 'push' && c.attempt === 1 && commit.parents.length === 2
+      && commit.parents[0].sha === telegramHealth.BASE, 'invalid_telegram_health_successor');
+    return telegramHealth.proveForward({api,head:commit.parents[1].sha,
+      phase:'installation',source:c.sha,runId:c.id,event});
+  }
   const hotelPartial = '33ea8a0e2cb5df0313c5580753106250df57637b';
   if (event.before === hotelPartial || commit.parents.some(parent => parent.sha === hotelPartial)) {
     requireValue(c.event === 'push' && c.attempt === 1 && event.forced === false &&
@@ -2546,13 +2589,15 @@ async function resolveHotelTransfer({env,event,api},p=HOTEL_FOUR_TRANSFER) {
   }
   if(p===HOTEL_PUBLISHER_KEYBOARD_PILOT)
     requireValue(result.application_sha===c.sha,'publisher_keyboard_editor_not_installed');
-  if(p===HOTEL_PUBLISHER_MEDIA_PILOT)
+  if((p===HOTEL_PUBLISHER_MEDIA_PILOT||HOTEL_PUBLISHER_BUTTON_WAVES.includes(p)||HOTEL_PUBLISHER_LEGACY_PLANS.includes(p)))
     requireValue(result.application_sha===c.sha,'publisher_media_editor_not_installed');
   const parent = p===HOTEL_PUBLISHER_MEDIA_PILOT ? await provePublisherMediaEvidence(api,c)
     : p.parent_run_id ? await rankedParentEvidence(api, p.parent_run_id, c) : null;
   requireValue((await api('GET',branchPath))?.object?.sha===c.sha,'hotel_transfer_branch_changed');
   return {...await finalResolution(api,c,location,result),write_operation:p.operation,
     ...([HOTEL_PUBLISHER_KEYBOARD_PILOT,HOTEL_PUBLISHER_MEDIA_PILOT].includes(p) ? {publisher_pilot_digest:p.plan_digest} : {}),
+    ...(HOTEL_PUBLISHER_BUTTON_WAVES.includes(p) ? {publisher_button_wave_digest:p.plan_digest} : {}),
+    ...(HOTEL_PUBLISHER_LEGACY_PLANS.includes(p) ? {publisher_legacy_wave_digest:p.plan_digest} : {}),
     ...(parent ? {parent_evidence:JSON.stringify(parent)} : {})};
 }
 async function approvedRankedInput(api, head, digest, branch) {
@@ -2634,6 +2679,12 @@ async function resolveConsumer({env,event,api,sleep=ms=>new Promise(resolve=>set
     return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_KEYBOARD_PILOT);
   if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_MEDIA_PILOT.branch)
     return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_MEDIA_PILOT);
+  if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_BUTTON_WAVE.branch)
+    return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_BUTTON_WAVE);
+  if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_BUTTON_WAVE_RETRY.branch)
+    return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_BUTTON_WAVE_RETRY);
+  const legacyPhotoPlan=HOTEL_PUBLISHER_LEGACY_PLANS.find(plan=>env.GITHUB_REF==='refs/heads/'+plan.branch);
+  if(legacyPhotoPlan)return resolveHotelTransfer({env,event,api},legacyPhotoPlan);
   const rankedBranch = (env.GITHUB_REF || '').replace(/^refs\/heads\//, '');
   const rankedInput = RANKED_INPUT_BRANCH.exec(rankedBranch);
   if (rankedInput) return resolveRankedHotelTransfer({env,event,api}, await approvedRankedInput(api,env.GITHUB_SHA,rankedInput[1],rankedBranch));

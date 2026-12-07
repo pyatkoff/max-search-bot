@@ -1825,6 +1825,11 @@ foreach ([
 }
 $usedUrl = 'https://t.me/anyru_bot?start=p_123456789';
 $usedArchive = str_replace($priorButton['url'], $usedUrl, $priorArchive);
+$usedKeyboard = [[array_replace($priorButton, ['url'=>$usedUrl])]];
+$afterWave = AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorHidden, $usedArchive,
+    $usedKeyboard, false, false, true);
+channelPostCheck('publisher wave readback verifies the exact new hotel button on the existing photo post',
+    $afterWave['prior_inline_keyboard'], $usedKeyboard);
 $reason = null;
 try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorHidden, $usedArchive,
     [[array_replace($priorButton, ['url'=>$usedUrl])]]); }
@@ -2729,6 +2734,64 @@ try {
     unset($GLOBALS['hotel_media_fixture_response'],$GLOBALS['hotel_media_fixture_http'],$GLOBALS['hotel_media_fixture_timeout']);
     foreach(glob($mediaTmp.'/*') as $dir){foreach(glob($dir.'/*') as $file)unlink($file);rmdir($dir);}rmdir($mediaTmp);
 }
+
+$waveDigest = AnyTourPublisherLegacyPhotoWave::DIGEST;
+$wavePlan = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), $waveDigest);
+$waveApproved = $wavePlan['rows'][0];
+$waveMedia = ['chat_id'=>'-1001845835645','message_id'=>$waveApproved['target_message_id'],
+    'media'=>['type'=>'photo','media'=>'attach://hotel_photo','caption'=>$waveApproved['next_caption'],'caption_entities'=>[]],
+    'reply_markup'=>['inline_keyboard'=>[[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('a',24)]]]],
+    'photo'=>['base64'=>base64_encode(file_get_contents(dirname(__DIR__).'/'.$waveApproved['photo_path'])),
+        'sha256'=>$waveApproved['photo_sha256']]];
+channelPostCheck('legacy wave validates the exact saved publisher media with an installed scope',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia, $waveDigest), $waveMedia);
+channelPostCheck('the separate media pilot remains limited to its original target',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia), null);
+channelPostCheck('the new scope denies altering another archived message',
+    ChannelPostApiTransport::publisherMediaPilotPayload(array_replace($waveMedia,['message_id'=>'1058']),$waveDigest), null);
+$waveMedia['media']['caption'] = 'Different caption';
+channelPostCheck('the new scope denies unapproved caption changes',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia,$waveDigest), null);
+
+$nextWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::NEXT_DIGEST);
+channelPostCheck('the next installed wave has six different exact destinations and excludes the edited post',
+    array_column($nextWave['rows'], 'target_message_id'), ['1265','1272','1280','1288','1317','1350']);
+$continuedWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::CONTINUATION_DIGEST);
+channelPostCheck('continuation has only the five destinations the original publisher never reached',
+    $continuedWave['rows'], array_slice($nextWave['rows'], 1));
+$priorityTwo = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::PRIORITY_TWO_DIGEST);
+channelPostCheck('priority pair keeps only the two exact agreed destinations',
+    array_column($priorityTwo['rows'], 'target_message_id'), ['1725','1706']);
+channelPostCheck('priority pair keeps the two exact agreed hotels',
+    array_column($priorityTwo['rows'], 'hotel_id'), [50261,54914]);
+channelPostCheck('the native completion survives an independent stale public keyboard read',
+    AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static function (): void {
+        throw new RuntimeException('transfer_target_keyboard_changed');
+    }), ['public_readback_verified'=>false,'public_readback_reason'=>'transfer_target_keyboard_changed']);
+channelPostCheck('the independently confirmed public keyboard is recorded',
+    AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static fn() => null), ['public_readback_verified'=>true]);
+$waveMedia['media']['caption'] = $waveApproved['next_caption'];
+$responseTarget = 'https://t.me/anyru_bot?start=p_'.str_repeat('a',24);
+$request = $waveMedia;
+unset($request['photo']['base64']);
+$journal = [
+    ['state'=>'intent_saved','operation'=>AnyTourPublisherLegacyPhotoWave::OPERATION,'plan_sha256'=>$waveDigest,
+        'execution'=>['application_sha'=>str_repeat('f',40),'native_run_id'=>'42'],'row'=>$waveApproved],
+    ['state'=>'identity_reserved','plan_sha256'=>$waveDigest,'reservation'=>['publication_id'=>4240,'target_message_id'=>'1256','button_url'=>$responseTarget]],
+    ['state'=>'request_prepared','request'=>$request,'request_sha256'=>hash('sha256',json_encode($request,JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))],
+    ['state'=>'provider_edit_started','provider_write_attempts'=>1],
+    ['state'=>'provider_response_saved','response'=>['http'=>200]],
+    ['state'=>'response_saved_completion_requires_readback','reason'=>'publisher_media_native_observation_required',
+        'message_id'=>'1256','reserved_publication_id'=>4240,'provider_write_attempts'=>1],
+];
+$serializeWaveJournal = static fn(array $events): string => implode("\n",array_map('json_encode',$events))."\n";
+$originalWaveReply = AnyTour\ExistingPostBatch\publisherLegacyWaveSavedResponse($serializeWaveJournal($journal),$waveApproved,$waveDigest,str_repeat('f',40),'42');
+channelPostCheck('completion reuses only the exact saved reply and reservation', $originalWaveReply[1]['publication_id'],4240);
+$journal[4]['state'] = 'provider_outcome_unknown';
+$waveReadbackRefusal = null;
+try { AnyTour\ExistingPostBatch\publisherLegacyWaveSavedResponse($serializeWaveJournal($journal),$waveApproved,$waveDigest,str_repeat('f',40),'42'); }
+catch (RuntimeException $error) { $waveReadbackRefusal = $error->getMessage(); }
+channelPostCheck('completion rejects an uncertain original without attempting another edit',$waveReadbackRefusal,'publisher_wave_saved_response_unconfirmed');
 
 echo 'Channel post automation: ' . $passed . ' passed, ' . $failed . ' failed' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

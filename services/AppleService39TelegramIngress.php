@@ -40,7 +40,7 @@ final class AppleService39TelegramIngress
         $start=!isset($message['forward_origin'])&&!isset($message['via_bot'])
             &&preg_match('~\A/start(?:@([A-Za-z0-9_]+))?(?:\s+(\S+))?\s*\z~u',$text,$parts)===1
             &&(($parts[1]??'')===''||strcasecmp($parts[1],$binding['bot_username'])===0);
-        $entry=null;
+        $entry=null;$code='';
         if($start){
             $incoming['text']='/start'; // Opaque or mistyped starts never become a CRM attribution.
             $code=$parts[2]??'';
@@ -53,6 +53,7 @@ final class AppleService39TelegramIngress
         $incoming['source_key']=self::SOURCE;$incoming['bot_key']=$binding['bot_id'];$incoming['delivery_key']=$key;
         $pdo=ConversationDb::connection();if($pdo->inTransaction())return 503;
         $lock='repair-tg:'.substr(hash('sha256',self::PROJECT."\0".$user),0,48);$locked=false;
+        $pendingEntryId=0;$pendingEntryCode='';
         try{
             if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
                 $q=$pdo->prepare('SELECT GET_LOCK(?,3)');$q->execute([$lock]);$locked=(string)$q->fetchColumn()==='1';
@@ -95,6 +96,10 @@ final class AppleService39TelegramIngress
                         'entry_code'=>$entry['start_payload']??'','post_id'=>$entry['post_id']??'','model'=>$entry['model']??'','service'=>$entry['service']??'',
                         'text'=>$reply,'state'=>'pending']);
                     if($entry)$meta['repair_telegram_entry_id']=(int)$pdo->lastInsertId();
+                }elseif($start&&($entry!==null||$code==='')){
+                    // A fresh start may resume the current contextual reply before its first send.
+                    $pendingEntryId=(int)($meta['repair_telegram_entry_id']??0);
+                    $pendingEntryCode=(string)($meta['repair_context']['entry_code']??'');
                 }
                 if($entry && is_int($message['date']??null)){
                     AppleService39TelegramFunnel::recordAttribution($pdo,$binding,$id,$user,$entry,$message['date'],$mid);
@@ -106,7 +111,7 @@ final class AppleService39TelegramIngress
             if(!$prior&&($created||!$start)){
                 try{($notify??[ManagerPushService::class,'notifyConversation'])($id,$created?'Новая заявка ждёт менеджера':'Клиент написал в диалог',$mid);}catch(Throwable $ignored){}
             }
-            self::deliver($pdo,$id,$binding['bot_id'],$key,$factory);
+            self::deliver($pdo,$id,$binding['bot_id'],$key,$factory,$pendingEntryId,$pendingEntryCode);
             return 200;
         }catch(Throwable $ignored){
             if($pdo->inTransaction())$pdo->rollBack();
@@ -126,17 +131,34 @@ final class AppleService39TelegramIngress
         $q->execute([$id,self::PROJECT,self::SOURCE]);$row=$q->fetch(PDO::FETCH_ASSOC);return $row?:null;
     }
 
-    private static function deliver(PDO $pdo,int $id,string $bot,string $key,?callable $factory):void
+    private static function deliver(PDO $pdo,int $id,string $bot,string $key,?callable $factory,int $pendingEntryId,string $pendingEntryCode):void
     {
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $keyExpr=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.delivery_key'))":"json_extract(payload_json,'$.delivery_key')";
         $stateExpr=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.state'))":"json_extract(payload_json,'$.state')";
-        $q=$pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type=? AND $keyExpr=? ORDER BY id DESC LIMIT 2");
-        $q->execute([$id,self::EVENT,$key]);$matches=$q->fetchAll(PDO::FETCH_ASSOC);
+        $resume=$pendingEntryId>0&&$pendingEntryCode!=='';
+        $noManagerReply="NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=conversation_events.conversation_id AND m.direction='outbound' AND m.sender_type='manager')";
+        $entryExpr=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(conversation_events.payload_json,'$.entry_code'))":"json_extract(conversation_events.payload_json,'$.entry_code')";
+        $currentId=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(c.metadata_json,'$.repair_telegram_entry_id'))":"json_extract(c.metadata_json,'$.repair_telegram_entry_id')";
+        $currentCode=$mysql?"JSON_UNQUOTE(JSON_EXTRACT(c.metadata_json,'$.repair_context.entry_code'))":"json_extract(c.metadata_json,'$.repair_context.entry_code')";
+        // Both an original webhook replay and a fresh start must still own the current reply.
+        // Match the event ID as well as the code: a customer may switch A -> B -> A.
+        $currentReply="EXISTS(SELECT 1 FROM conversations c WHERE c.id=conversation_events.conversation_id AND
+            (($entryExpr='' AND COALESCE($currentId,0)=0)
+             OR ($entryExpr<>'' AND $currentId=conversation_events.id AND $currentCode=$entryExpr)))";
+        $safeReply="$noManagerReply AND $currentReply";
+        $lookup=$resume?"id=? AND $stateExpr='pending'":"$keyExpr=?";
+        $q=$pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type=? AND $lookup AND $safeReply ORDER BY id DESC LIMIT 2");
+        $q->execute([$id,self::EVENT,$resume?$pendingEntryId:$key]);$matches=$q->fetchAll(PDO::FETCH_ASSOC);
         if(!$matches)return;
         if(count($matches)!==1)throw new RuntimeException('reply_ambiguous');
-        $row=$matches[0];$raw=$row['payload_json'];$data=json_decode($raw,true);
-        if(($data['delivery_key']??null)!==$key||($data['bot_id']??null)!==$bot)throw new RuntimeException('binding_mismatch');
+        $row=$matches[0];$data=json_decode($row['payload_json'],true);
+        if($resume){
+            if(($data['entry_code']??null)!==$pendingEntryCode)throw new RuntimeException('binding_mismatch');
+            $key=(string)($data['delivery_key']??'');
+            if(!preg_match('/\A[a-f0-9]{64}\z/D',$key))throw new RuntimeException('binding_mismatch');
+        }
+        if(($data['delivery_key']??null)!==$key||($data['bot_id']??null)!==$bot||($data['source_key']??null)!==self::SOURCE)throw new RuntimeException('binding_mismatch');
         if(($data['state']??'')!=='pending')return;
         $owner=self::owner($pdo,$id);
         if(!$owner||(json_decode($owner['metadata_json'],true)['telegram_bot_id']??null)!==$bot)throw new RuntimeException('binding_mismatch');
@@ -145,7 +167,8 @@ final class AppleService39TelegramIngress
         if($active&&!$adapter)throw new RuntimeException('connection_unavailable');
         $change="UPDATE conversation_events SET payload_json=? WHERE id=? AND conversation_id=? AND event_type=? AND $keyExpr=? AND $stateExpr=?";
         $eligible=$data['entry_code']!==''?"c.status IN ('waiting_manager','manager')":"c.status='waiting_manager' AND c.manager_id IS NULL";
-        $claim=$pdo->prepare($change.($active?" AND EXISTS(SELECT 1 FROM conversations c WHERE c.id=conversation_events.conversation_id AND $eligible)":''));
+        $claim=$pdo->prepare($change.($active?" AND EXISTS(SELECT 1 FROM conversations c WHERE c.id=conversation_events.conversation_id AND $eligible)":'')
+            ." AND $safeReply");
         $data['state']=$active?'attempted':'suppressed';
         $claim->execute([json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$row['id'],$id,self::EVENT,$key,'pending']);
         if($claim->rowCount()!==1||!$active)return;
@@ -154,6 +177,15 @@ final class AppleService39TelegramIngress
         $pdo->beginTransaction();
         if($ok&&$native!==''&&!ConversationRecorder::outboundForConversation($id,'telegram',$data['text'],'system',null,['source'=>'repair_telegram','bot_key'=>$bot],$native))throw new RuntimeException('reply_not_persisted');
         $data['state']=$ok&&$native!==''?'delivered':'unknown';
+        if(!$ok){
+            $failure=$adapter->lastFailure();
+            $category=$failure['category']??null;$http=$failure['http_code']??0;
+            if(is_int($http)&&$http>=400&&$http<500&&!in_array($http,[408,409,429],true)
+                &&in_array($category,['provider_rejected','connection_unavailable','blocked'],true)){
+                $data['state']='rejected';
+                $data['failure']=['category'=>$category,'http_code'=>$http];
+            }
+        }
         $cas=$pdo->prepare($change);
         $cas->execute([json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$row['id'],$id,self::EVENT,$key,'attempted']);
         if($cas->rowCount()!==1)throw new RuntimeException('reply_not_persisted');
@@ -195,10 +227,14 @@ final class AppleService39TelegramIngress
         if(!is_array($data)||($data['bot_id']??null)!==$meta['telegram_bot_id']||($data['source_key']??null)!==self::SOURCE)return null;
         $entry=AppleService39PilotCatalog::landingEntryForPost((string)($data['post_id']??''));
         if($entry===null||$entry['start_payload']!==($data['entry_code']??null)||$entry['model']!==($data['model']??null)
-            ||$entry['service']!==($data['service']??null)||!in_array($data['state']??'',['pending','attempted','suppressed','delivered','unknown'],true)||!is_string($data['text']??null))return null;
+            ||$entry['service']!==($data['service']??null)||!in_array($data['state']??'',['pending','attempted','suppressed','delivered','unknown','rejected'],true)||!is_string($data['text']??null))return null;
         $postUrl=self::publishedPost($pdo,$entry,$owner,$meta['telegram_bot_id']);
         if(($entry['scope']??null)!=='device'&&$postUrl==='')return null;
-        return ['event_id'=>(int)$row['id'],'model'=>$entry['model'],'service'=>$entry['service'],'post_url'=>$postUrl,
-            'reply'=>['state'=>$data['state'],'text'=>$data['text']]];
+        $reply=['state'=>$data['state'],'text'=>$data['text']];
+        $reason=$data['failure']['category']??null;
+        if($data['state']==='rejected'&&in_array($reason,['provider_rejected','connection_unavailable','blocked'],true)){
+            $reply['reason']=$reason;
+        }
+        return ['event_id'=>(int)$row['id'],'model'=>$entry['model'],'service'=>$entry['service'],'post_url'=>$postUrl,'reply'=>$reply];
     }
 }

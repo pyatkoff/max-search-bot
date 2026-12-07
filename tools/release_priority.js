@@ -263,6 +263,15 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
   const logReader = R.makeReadApi(token, fetchImpl);
   logReader.transientReads = false;
   api.jobLog = logReader.jobLog;
+  const telegramHealth = require('./telegram_health_1894_forward');
+  if (context.baseSha === telegramHealth.BASE && context.prNumber === telegramHealth.PR) {
+    const result = await telegramHealth.proveForward({api,head:context.headSha,
+      phase:context.publisher ? 'after_handoff' : 'before_handoff'});
+    if (context.publisher && (result.binding.comment_id !== context.publisher.comment_id ||
+      result.binding.owner_id !== context.publisher.owner_id ||
+      result.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+    return;
+  }
   if (context.baseSha === '33ea8a0e2cb5df0313c5580753106250df57637b') {
     const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
     const recovery = require('./partial_install_1818_forward');

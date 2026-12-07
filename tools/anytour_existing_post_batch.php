@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace AnyTour\ExistingPostBatch;
 
 use AnyTourRankedHotelTransfer46;
+use AnyTourPublisherLegacyPhotoWave;
+use AnyTourPublisherHotelButtonWave;
 use ChannelPostApiTransport;
 use ChannelPostButtonTransport;
 use ChannelPostEntryService;
@@ -19,6 +21,8 @@ use PromotedHotelPriceWriter;
 use RuntimeException;
 use Throwable;
 require_once __DIR__ . '/../config/anytour_ranked_transfer_scope_20261123.php';
+require_once __DIR__ . '/../config/AnyTourPublisherLegacyPhotoWave.php';
+require_once __DIR__ . '/../config/AnyTourPublisherHotelButtonWave.php';
 
 const POST_OPS = '/var/www/anytoour/data/channel-post-operations';
 
@@ -819,7 +823,8 @@ function transferRequireKeyboardReview(array $row, array $expected, ?array $revi
     }
 }
 
-function transferGuardTargetKeyboard(array $embedded, array $archive, ?array $expected = null, bool $video = false): void
+function transferGuardTargetKeyboard(array $embedded, array $archive, ?array $expected = null, bool $video = false,
+    bool $afterHotel = false): void
 {
     requirePost($embedded['url'] === $archive['url']
         && $embedded['published_unixtime'] === $archive['published_unixtime']
@@ -838,7 +843,7 @@ function transferGuardTargetKeyboard(array $embedded, array $archive, ?array $ex
     }
     requirePost($archive['inline_keyboard'] === $expected
         && ($embedded['inline_keyboard'] === [] || $embedded['inline_keyboard'] === $expected)
-        && array_filter(array_column($archive['buttons'], 'hotel_url')) === [], 'transfer_target_keyboard_changed');
+        && ($afterHotel || array_filter(array_column($archive['buttons'], 'hotel_url')) === []), 'transfer_target_keyboard_changed');
 }
 
 /** Type the exact historical text preimage without giving it a fabricated photo identifier. */
@@ -956,7 +961,7 @@ function transferPlainTextPreimage(string $message, string $embedHtml, string $a
 }
 
 function transferTargetPublicViews(string $message, string $embedBody, string $archiveBody, ?array $expected, bool $plainText = false,
-    bool $video = false): array
+    bool $video = false, bool $afterHotel = false): array
 {
     requirePost(!$plainText || !$video, 'transfer_target_public_changed');
     $embedded = parseTransferPublicWidget($embedBody, 'anytour', $message, $plainText, true, $video);
@@ -971,7 +976,7 @@ function transferTargetPublicViews(string $message, string $embedBody, string $a
         $archive['inline_keyboard'] = transferPublicUrlKeyboard($archiveBody, $message, $video && $expected === [],
             'transfer_target_keyboard_changed');
     }
-    transferGuardTargetKeyboard($embedded, $archive, $expected, $video);
+    transferGuardTargetKeyboard($embedded, $archive, $expected, $video, $afterHotel);
     if ($expected !== null) $embedded['prior_inline_keyboard'] = $archive['inline_keyboard'];
     return $embedded + ['archive_keyboard_verified'=>true, 'archive_html_sha256'=>$archive['html_sha256']];
 }
@@ -1589,6 +1594,7 @@ function transferLocalPublicHold(string $reason): bool
         'public_identity_changed',
         'transfer_source_public_changed',
         'transfer_target_public_changed',
+        'publisher_button_wave_public_changed',
         'transfer_target_keyboard_changed', 'transfer_target_keyboard_review_unconfirmed', 'transfer_target_latest_post',
     ], true);
 }
@@ -1662,14 +1668,16 @@ function transferCheckSharedAccess($record, array $row, string $digest, array $e
  */
 function transferExecuteRow(array $row, string $planDigest, array $effects, string $operations = POST_OPS, bool|string $next = false): array
 {
-    $pairs = transferProfilePairs($next);
+    $publisherWave = AnyTourPublisherLegacyPhotoWave::supports($planDigest);
+    $approved = $publisherWave ? AnyTourPublisherLegacyPhotoWave::row($planDigest, $row['target_message_id']) : null;
+    $pairs = $publisherWave ? [] : transferProfilePairs($next);
     if (is_string($next)) requirePost(hash_equals($next, $planDigest), 'transfer_ranked_digest_changed');
     foreach (['reserve','prepare','assert','request','complete','runtime'] as $name) {
         requirePost(isset($effects[$name]) && is_callable($effects[$name]), 'transfer_effects_invalid');
     }
-    requirePost(isset($pairs[$row['hotel_id']])
-        && $pairs[$row['hotel_id']]['target'] === $row['target_message_id']
-        && realpath($operations) === $operations, 'transfer_operation_scope_invalid');
+    $scopeMatches = $publisherWave ? ($approved['hotel_id'] ?? null) === $row['hotel_id']
+        : ($pairs[$row['hotel_id']]['target'] ?? null) === $row['target_message_id'];
+    requirePost($scopeMatches && realpath($operations) === $operations, 'transfer_operation_scope_invalid');
     $independentRow = ($effects['context']['continuation_of_ranked_run_id'] ?? null) === RANKED_ORIGINAL_RUN
         || transferIndependentRankedExecution($planDigest, $effects['context'] ?? []);
     $operation = 'anytour-issue1566-historical-tg-media-'.$row['target_message_id'].'-v1';
@@ -1682,7 +1690,8 @@ function transferExecuteRow(array $row, string $planDigest, array $effects, stri
         requirePost(mkdir($directory, 0700), 'transfer_operation_creation_failed');
         $record = fopen($directory.'/receipt.jsonl', 'x+b');
         requirePost(is_resource($record) && flock($record, LOCK_EX | LOCK_NB), 'transfer_journal_unavailable');
-        transferJournal($record, ['state'=>'intent_saved','operation'=>transferProfileOperation($next),
+        $profileOperation = $publisherWave ? AnyTourPublisherLegacyPhotoWave::OPERATION : transferProfileOperation($next);
+        transferJournal($record, ['state'=>'intent_saved','operation'=>$profileOperation,
             'plan_sha256'=>$planDigest,'row'=>$row,'execution'=>$effects['context'] ?? []]);
         $reservation = $effects['reserve']();
         transferJournal($record, ['state'=>'identity_reserved','plan_sha256'=>$planDigest,
@@ -1691,22 +1700,33 @@ function transferExecuteRow(array $row, string $planDigest, array $effects, stri
         requirePost(is_array($prepared) && array_keys($prepared) === ['body','evidence']
             && is_array($prepared['body']) && is_array($prepared['evidence']), 'transfer_prepared_evidence_invalid');
         $body = $prepared['body'];
-        $payload = ChannelPostApiTransport::hotelMediaPayload('-1001845835645', $row['target_message_id'], $body, $next);
+        $payload = $publisherWave ? ChannelPostApiTransport::publisherMediaPilotPayload($body, $planDigest)
+            : ChannelPostApiTransport::hotelMediaPayload('-1001845835645', $row['target_message_id'], $body, $next);
         requirePost(is_array($payload), 'transfer_media_payload_invalid');
+        if ($publisherWave) unset($payload['photo']['base64']);
         transferJournal($record, ['state'=>'request_prepared','request'=>$payload,'evidence'=>$prepared['evidence'],
             'request_sha256'=>hash('sha256', json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))]);
         $effects['runtime']();
         $effects['assert']($reservation);
-        transferJournal($record, ['state'=>'provider_edit_started','provider_write_attempts'=>1]);
-        $attempts = 1;
+        $markStarted = static function () use ($record, &$attempts): void {
+            requirePost($attempts === 0, 'transfer_previous_operation_do_not_replay');
+            transferJournal($record, ['state'=>'provider_edit_started','provider_write_attempts'=>1]);
+            $attempts = 1;
+        };
         // Exactly one call. No retry, alternate method, button worker or fallback.
-        $response = $effects['request']($body);
+        if ($publisherWave) {
+            $response = $effects['request']($body, $markStarted);
+        } else {
+            $markStarted();
+            $response = $effects['request']($body);
+        }
+        requirePost($attempts === 1, 'transfer_provider_attempt_unconfirmed');
         requirePost(is_array($response), 'transfer_provider_response_invalid');
         transferJournal($record, ['state'=>'provider_response_saved','response'=>$response]);
         $responseSaved = true;
         $effects['runtime']();
         $maySkipRejection = ($effects['context']['continuation_of_native_run_id'] ?? null) === ORIGINAL_NEXT_TRANSFER_RUN
-            || $independentRow;
+            || $independentRow || $publisherWave;
         if ($maySkipRejection
             && transferMessageIdRejected($response)) {
             $result = $base + ['ok'=>false,'state'=>'provider_message_id_rejected','provider_write_attempts'=>1,
@@ -1737,6 +1757,7 @@ function transferExecuteRow(array $row, string $planDigest, array $effects, stri
             'button_url'=>ChannelPostButtonTransport::buttonUrl($saved),
             'hotel_id_verified'=>true,'photo_caption_button_verified'=>true,
             'original_message_id_and_date_preserved'=>true];
+        if ($publisherWave) $result += array_intersect_key($saved, array_flip(['public_readback_verified','public_readback_reason']));
         transferJournal($record, $result);
         return $result;
     } catch (Throwable $error) {
@@ -2903,6 +2924,504 @@ function applyTransferPlan(string $root, string $approvedDigest, string $applica
     }
 }
 
+function publisherLegacyWavePlan(string $root, string $digest): array
+{
+    $plan = AnyTourPublisherLegacyPhotoWave::plan($digest);
+    foreach ($plan['rows'] as $entry) {
+        requirePost(hash_equals($entry['next_caption_sha256'], hash('sha256', $entry['next_caption']))
+            && transferCaptionOmitsMonitorPrice($entry['next_caption']), 'publisher_wave_plan_invalid');
+        if (($entry['photo_from_current_source'] ?? false) === true) continue;
+        requirePost(preg_match('~\Aassets/anytour-publisher/source-[1-9][0-9]*-[0-9]{8}\.jpg\z~D', $entry['photo_path']) === 1
+            && $entry['photo_bytes'] > 0 && $entry['photo_bytes'] <= 10485760, 'publisher_wave_plan_invalid');
+        $path = $root.'/'.$entry['photo_path'];
+        $photo = realpath($path) === $path ? file_get_contents($path, false, null, 0, $entry['photo_bytes'] + 1) : false;
+        requirePost(is_string($photo) && strlen($photo) === $entry['photo_bytes']
+            && hash_equals($entry['photo_sha256'], hash('sha256', $photo))
+            && (@getimagesizefromstring($photo)[2] ?? null) === IMAGETYPE_JPEG, 'publisher_wave_photo_changed');
+    }
+    return $plan;
+}
+
+function publisherLegacyWaveTarget(array $entry, ?string $buttonUrl = null): array
+{
+    $mid = $entry['target_message_id'];
+    requirePost(preg_match('/\A[1-9][0-9]{0,9}\z/D', $mid) === 1, 'publisher_wave_plan_invalid');
+    $before = $buttonUrl === null;
+    $old = [['text'=>'СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱','url'=>'https://t.me/AnyTour_MSK']];
+    if ($before) {
+        $review = transferRankedPriorKeyboard($entry);
+        requirePost($review === [$old], 'publisher_wave_prior_keyboard_unapproved');
+    }
+    $expected = $before ? [$old] : [[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>$buttonUrl]]];
+    $result = transferTargetPublicViews($mid, readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme'),
+        readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1)), $expected, false, false, !$before);
+    requirePost($result['single_photo'] && $result['published_unixtime'] === $entry['target_published_unixtime']
+        && $result['caption_sha256'] === $entry[$before ? 'target_caption_sha256' : 'next_caption_sha256']
+        && (($result['photo_marker_sha256'] === $entry['target_photo_marker_sha256']) === $before),
+        'transfer_target_public_changed');
+    return $result;
+}
+
+function publisherLegacyWaveSource(PDO $pdo, ChannelPostRegistryService $registry, array $entry): array
+{
+    $source = $registry->publication($entry['source_publication_id']);
+    $media = $source['snapshot']['attachments'][0] ?? [];
+    requirePost(is_string($media['telegram_file_id'] ?? null) && is_string($media['file_unique_id'] ?? null)
+        && is_string($source['snapshot']['text'] ?? null), 'transfer_source_photo_changed');
+    $row = array_intersect_key($entry, array_flip(AnyTourRankedHotelTransfer46::REGISTRY_FIELDS)) + [
+        'source_version_id'=>$source['version_id'], 'source_content_hash'=>$source['content_hash'],
+        'source_caption_sha256'=>hash('sha256', $source['snapshot']['text']),
+        'source_file_id_sha256'=>hash('sha256', $media['telegram_file_id']),
+        'source_file_unique_id_sha256'=>hash('sha256', $media['file_unique_id']),
+        'target_config_version'=>2, 'button_text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,
+        'bot_url'=>'https://t.me/anyru_bot', 'price_record_id'=>null,
+    ];
+    $row = transferRegistryRow($row);
+    transferSource($pdo, $registry, $row);
+    $mid = $entry['source_message_id'];
+    requirePost(preg_match('/\A[1-9][0-9]{0,9}\z/D', $mid) === 1, 'publisher_wave_plan_invalid');
+    $public = parseTransferPublicWidget(readTransferPublicUrl('https://t.me/any_toour/'.$mid.'?embed=1&mode=tme'), 'any_toour', $mid);
+    requirePost($public['single_photo'] && $public['caption_sha256'] === $row['source_caption_sha256'], 'transfer_source_public_changed');
+    return $row;
+}
+
+/** Recover only a completed API response; an unknown or refused edit has no completion path. */
+function publisherLegacyWaveSavedResponse(string $raw, array $entry, string $digest, string $applicationSha, string $runId): array
+{
+    $reason = 'publisher_wave_saved_response_unconfirmed';
+    requirePost(strlen($raw) <= 3_000_000 && str_ends_with($raw, "\n"), $reason);
+    $events = array_map(static fn(string $line): array => json_decode($line, true, 64, JSON_THROW_ON_ERROR),
+        explode("\n", substr($raw, 0, -1)));
+    requirePost(array_column($events, 'state') === ['intent_saved','identity_reserved','request_prepared',
+        'provider_edit_started','provider_response_saved','response_saved_completion_requires_readback'], $reason);
+    [$intent, $reserved, $prepared, $started, $observed, $terminal] = $events;
+    $row = $intent['row'] ?? []; $reservation = $reserved['reservation'] ?? []; $request = $prepared['request'] ?? [];
+    $mid = $entry['target_message_id'];
+    $expectedMarkup = ['inline_keyboard'=>[[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>$reservation['button_url'] ?? null]]]];
+    requirePost(($intent['operation'] ?? null) === AnyTourPublisherLegacyPhotoWave::OPERATION
+        && ($intent['plan_sha256'] ?? null) === $digest && ($reserved['plan_sha256'] ?? null) === $digest
+        && ($intent['execution']['application_sha'] ?? null) === $applicationSha
+        && ($intent['execution']['native_run_id'] ?? null) === $runId
+        && ($row['hotel_id'] ?? null) === $entry['hotel_id'] && ($row['target_message_id'] ?? null) === $mid
+        && ($reservation['target_message_id'] ?? null) === $mid && ($terminal['message_id'] ?? null) === $mid
+        && ($terminal['reserved_publication_id'] ?? null) === ($reservation['publication_id'] ?? null)
+        && ($started['provider_write_attempts'] ?? null) === 1 && ($terminal['provider_write_attempts'] ?? null) === 1
+        && ($terminal['reason'] ?? null) === 'publisher_media_native_observation_required'
+        && ($request['message_id'] ?? null) === $mid && ($request['chat_id'] ?? null) === '-1001845835645'
+        && ($request['media'] ?? null) === ['type'=>'photo','media'=>'attach://hotel_photo','caption'=>$entry['next_caption'],'caption_entities'=>[]]
+        && ($request['reply_markup'] ?? null) === $expectedMarkup && is_array($observed['response'] ?? null)
+        && preg_match('/\A[a-f0-9]{64}\z/D', $request['photo']['sha256'] ?? '') === 1
+        && ($entry['photo_sha256'] ?? $request['photo']['sha256']) === $request['photo']['sha256']
+        && hash('sha256', json_encode($request, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))
+            === ($prepared['request_sha256'] ?? null), $reason);
+    return [$row, $reservation, $observed['response']];
+}
+
+/** A public widget mismatch remains open after the provider and current native version agree. */
+function publisherLegacyWavePublicReadback(callable $read): array
+{
+    try { $read(); }
+    catch (RuntimeException $error) {
+        if ($error->getMessage() !== 'transfer_target_keyboard_changed') throw $error;
+        return ['public_readback_verified'=>false,'public_readback_reason'=>'transfer_target_keyboard_changed'];
+    }
+    return ['public_readback_verified'=>true];
+}
+
+function completePublisherLegacyWaveRow(ChannelPostRegistryService $registry, array $entry, array $row,
+    string $digest, array $reservation, array $response): array
+{
+    $saved = $registry->completeLegacyPublisherHotelTransfer($reservation, $row, $digest, $response);
+    $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $saved['start_payload']);
+    requirePost(($resolved['version_id'] ?? null) === $saved['version_id']
+        && ($resolved['publication_id'] ?? null) === $saved['publication_id']
+        && ($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? null) === $entry['hotel_id'],
+        'transfer_target_context_unconfirmed');
+    return $saved + publisherLegacyWavePublicReadback(static fn() => publisherLegacyWaveTarget($entry, $reservation['button_url']));
+}
+
+function recoverPublisherLegacyWaveRow(PDO $pdo, ChannelPostRegistryService $registry, array $entry, string $digest,
+    string $applicationSha, string $originalRun): array
+{
+    $mid = $entry['target_message_id'];
+    $key = 'anytour-issue1566-historical-tg-media-'.$mid.'-v1';
+    $lock = $pdo->prepare('SELECT GET_LOCK(?,0)');
+    $lock->execute([$key]); $acquired = transferTargetLockAcquired($lock->fetchColumn()); $lock->closeCursor();
+    requirePost($acquired, 'transfer_target_editor_busy');
+    try {
+        $path = POST_OPS.'/'.$key.'/receipt.jsonl';
+        requirePost(realpath($path) === $path && is_file($path), 'publisher_wave_saved_response_unconfirmed');
+        $raw = file_get_contents($path, false, null, 0, 3_000_001);
+        requirePost(is_string($raw), 'publisher_wave_saved_response_unconfirmed');
+        [$row, $reservation, $response] = publisherLegacyWaveSavedResponse($raw, $entry, $digest, $applicationSha, $originalRun);
+        $saved = completePublisherLegacyWaveRow($registry, $entry, $row, $digest, $reservation, $response);
+        return ['ok'=>true,'message_id'=>$mid,'hotel_id'=>$entry['hotel_id'],'publication_id'=>$saved['publication_id'],
+            'version_id'=>$saved['version_id'],'provider_write_attempts'=>0,'original_run_id'=>$originalRun]
+            + array_intersect_key($saved, array_flip(['public_readback_verified','public_readback_reason']));
+    } finally { $lock = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $lock->execute([$key]); $lock->closeCursor(); }
+}
+
+function applyPublisherLegacyWave(string $root, string $digest, string $applicationSha, string $runId): array
+{
+    $plan = publisherLegacyWavePlan($root, $digest);
+    transferRuntime($root, $applicationSha);
+    requirePost(preg_match('/\A[1-9][0-9]{0,19}\z/D', $runId) === 1 && realpath(POST_OPS) === POST_OPS,
+        'publisher_wave_runtime_changed');
+    ob_start();
+    try {
+        require_once $root.'/config.php';
+        require_once $root.'/services/AnyTourPublisherBotConnection.php';
+        require_once $root.'/services/ChannelPostRegistryService.php';
+        require_once $root.'/services/ChannelPostButtonTransport.php';
+        require_once $root.'/services/ChannelPostMediaService.php';
+    } finally { ob_end_clean(); }
+    requirePost(ProjectConfig::projectId() === 'anytour', 'publisher_wave_runtime_changed');
+    $base = ['ok'=>false,'schema'=>1,'operation'=>AnyTourPublisherLegacyPhotoWave::OPERATION,
+        'application_sha'=>$applicationSha,'native_run_id'=>$runId,'plan_sha256'=>$digest,
+        'supplier_requests'=>0,'bot_starts'=>0,'provider_write_attempts'=>0,'results'=>[],'readbacks'=>[]];
+    $path = POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+    $lease = realpath($path) === $path && is_file($path) ? fopen($path, 'rb') : false;
+    requirePost(is_resource($lease), 'transfer_price_lease_unknown');
+    try {
+        if (!acquireRankedPriceLease($lease, $path, 240_000)) {
+            return $base + ['state'=>'not_started_editor_busy','reason'=>'transfer_content_editor_busy'];
+        }
+        $pdo = ConversationDb::connection();
+        requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
+        $registry = new ChannelPostRegistryService($pdo);
+        $channel = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+        requirePost(is_array($channel) && (int)$channel['id'] === 6 && (int)$channel['config_version'] === 2, 'publisher_wave_channel_changed');
+        if ($digest === AnyTourPublisherLegacyPhotoWave::NEXT_DIGEST) {
+            $original = AnyTourPublisherLegacyPhotoWave::row(AnyTourPublisherLegacyPhotoWave::DIGEST, '1256');
+            try {
+                $base['readbacks'][] = recoverPublisherLegacyWaveRow($pdo, $registry, $original, AnyTourPublisherLegacyPhotoWave::DIGEST,
+                    'a1e073dfe1587fd0f4ad88d8998b163286cbfa68', '47799548656');
+            } catch (Throwable $error) {
+                $base['readbacks'][] = ['ok'=>false,'message_id'=>'1256','reason'=>transferReason($error),'provider_write_attempts'=>0];
+            }
+        }
+        $mediaService = new \ChannelPostMediaService($registry);
+        $connection = new \AnyTourPublisherBotConnection();
+        $actor = publisherKeyboardActor($pdo, static fn(int $id): bool => $connection->mayConfigure($id));
+        $status = $connection->status($actor);
+        requirePost($status['configured'] === true && $status['username'] === \AnyTourPublisherBotConnection::USERNAME,
+            'publisher_wave_not_configured');
+        $version = (int)$status['version'];
+        $verify = static function (array $binding, callable $request) use ($channel): array {
+            $proof = (new ChannelPostButtonTransport($request))->verifyPublisher($channel, $binding);
+            requirePost(($proof['state'] ?? '') === 'ready' && ($proof['receipt']['write_attempts'] ?? null) === 0,
+                'publisher_media_rights_unconfirmed');
+            return $binding;
+        };
+        $connection->withPublisher($actor, $version, $verify);
+        $latest = transferLatestVisibleMid(readTransferPublicUrl('https://t.me/s/anytour'));
+        foreach ($plan['rows'] as $entry) {
+            $mid = $entry['target_message_id'];
+            $key = 'anytour-issue1566-historical-tg-media-'.$mid.'-v1';
+            $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
+            $q->execute([$key]); $locked = transferTargetLockAcquired($q->fetchColumn()); $q->closeCursor();
+            try {
+                requirePost($locked, 'transfer_target_editor_busy');
+                requirePost(!file_exists(POST_OPS.'/'.$key) && !is_link(POST_OPS.'/'.$key),
+                    'transfer_previous_operation_do_not_replay');
+                transferRequireOlderTarget($mid, $latest);
+                transferRankedOfferScope([$entry]);
+                transferNoTarget($pdo, $entry);
+                $row = publisherLegacyWaveSource($pdo, $registry, $entry);
+                $before = publisherLegacyWaveTarget($entry);
+                $photo = null;
+                if (($entry['photo_from_current_source'] ?? false) === true) {
+                    $image = $mediaService->openTelegramHotelSourcePhoto($row['source_publication_id'], $row['source_version_id'], $row['hotel_id']);
+                    requirePost(is_array($image), 'publisher_wave_source_image_unavailable');
+                    try { $photo = stream_get_contents($image['stream'], \ChannelPostMediaService::MAX_IMAGE_BYTES + 1); }
+                    finally { fclose($image['stream']); }
+                    requirePost(is_string($photo) && strlen($photo) <= \ChannelPostMediaService::MAX_IMAGE_BYTES
+                        && (@getimagesizefromstring($photo)[2] ?? null) === IMAGETYPE_JPEG, 'publisher_wave_source_image_unavailable');
+                }
+                $assert = static function (array $reservation) use ($registry, $row, $digest, $entry): void {
+                    transferRankedOfferScope([$entry]);
+                    $registry->assertTelegramHotelTransferReservation($reservation, $row, $digest);
+                };
+                $runtime = static fn() => transferRuntime($root, $applicationSha);
+                $effects = [
+                    'reserve'=>static fn(): array => $registry->reserveTelegramHotelTransfer($row, $digest,
+                        static fn(array $validated, string $actual): bool => $row === $validated && $digest === $actual),
+                    'prepare'=>static function (array $reservation) use ($entry, $root, $before, $mid, $photo): array {
+                        $bytes = $photo ?? file_get_contents($root.'/'.$entry['photo_path']);
+                        requirePost(is_string($bytes) && ($photo !== null || hash_equals($entry['photo_sha256'], hash('sha256', $bytes))),
+                            'publisher_wave_photo_changed');
+                        return ['body'=>['chat_id'=>'-1001845835645','message_id'=>$mid,
+                            'media'=>['type'=>'photo','media'=>'attach://hotel_photo','caption'=>$entry['next_caption'],'caption_entities'=>[]],
+                            'reply_markup'=>['inline_keyboard'=>[[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>$reservation['button_url']]]]],
+                            'photo'=>['base64'=>base64_encode($bytes),'sha256'=>hash('sha256', $bytes)]],
+                            'evidence'=>['target_before'=>$before]];
+                    },
+                    'assert'=>$assert,
+                    'request'=>static fn(array $body, callable $markStarted): array => $connection->withPublisherLegacyPhoto($actor, $version, $digest, $body,
+                        static function (array $binding, callable $request) use ($body, $markStarted, $verify, $entry): array {
+                            $verify($binding, $request);
+                            publisherLegacyWaveTarget($entry);
+                            $markStarted();
+                            return $request('telegram','POST','editMessageMedia',[],$body);
+                        }),
+                    'complete'=>static function (array $reservation, array $response) use ($registry, $row, $digest, $entry): array {
+                        for ($attempt = 0; ; ++$attempt) {
+                            try { return completePublisherLegacyWaveRow($registry, $entry, $row, $digest, $reservation, $response); }
+                            catch (RuntimeException $error) {
+                                if ($attempt >= 5 || $error->getMessage() !== 'publisher_media_native_observation_required') throw $error;
+                                usleep(2_000_000);
+                            }
+                        }
+                    },
+                    'runtime'=>$runtime, 'context'=>['application_sha'=>$applicationSha,'native_run_id'=>$runId],
+                ];
+                $result = transferExecuteRow($row, $digest, $effects);
+            } catch (RuntimeException $error) {
+                $result = ['ok'=>false,'state'=>'held_before_provider','reason'=>transferReason($error),
+                    'hotel_id'=>$entry['hotel_id'],'message_id'=>$mid,'url'=>'https://t.me/anytour/'.$mid,'provider_write_attempts'=>0];
+            } finally {
+                if ($locked) { $q = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $q->execute([$key]); $q->closeCursor(); }
+            }
+            $base['results'][] = $result;
+            $base['provider_write_attempts'] += $result['provider_write_attempts'];
+            $confirmedPending = $result['state'] === 'response_saved_completion_requires_readback'
+                && ($result['reason'] ?? null) === 'publisher_media_native_observation_required';
+            if (!$result['ok'] && $result['provider_write_attempts'] > 0 && !$confirmedPending
+                && $result['state'] !== 'provider_message_id_rejected') break;
+        }
+        foreach ($base['results'] as $i=>$result) {
+            if ($result['state'] !== 'response_saved_completion_requires_readback'
+                || ($result['reason'] ?? null) !== 'publisher_media_native_observation_required') continue;
+            try {
+                $readback = recoverPublisherLegacyWaveRow($pdo, $registry, $plan['rows'][$i], $digest, $applicationSha, $runId);
+                $base['results'][$i] = ['ok'=>true,'state'=>'native_and_registry_verified','publication_id'=>$readback['publication_id'],
+                    'version_id'=>$readback['version_id'],'hotel_id_verified'=>true,'photo_caption_button_verified'=>true,
+                    'original_message_id_and_date_preserved'=>true]
+                    + array_intersect_key($readback, array_flip(['public_readback_verified','public_readback_reason']))
+                    + array_diff_key($result, ['reason'=>true]);
+            } catch (Throwable $error) { /* Original result is durable; the provider is never retried. */ }
+        }
+        $base['ok'] = count($base['results']) === count($plan['rows']) && !in_array(false, array_column($base['results'], 'ok'), true);
+        return $base;
+    } finally { fclose($lease); }
+}
+
+function publisherHotelButtonWavePlan(string $root, string $digest): array
+{
+    $plan = AnyTourPublisherHotelButtonWave::plan($digest);
+    foreach ($plan['rows'] as $entry) {
+        requirePost(hash_equals($entry['next_caption_sha256'], hash('sha256', $entry['next_caption']))
+            && transferCaptionOmitsMonitorPrice($entry['next_caption'])
+            && transferRankedPriorKeyboard($entry) === $entry['prior_keyboard'],
+            'publisher_button_wave_plan_invalid');
+    }
+    return $plan;
+}
+
+/** Public preimage/readback for a markup-only edit. Photo and caption are frozen, not rewritten. */
+function publisherHotelButtonWaveTarget(array $entry, ?string $buttonUrl = null): array
+{
+    $mid = $entry['target_message_id'];
+    $expected = $buttonUrl === null ? $entry['prior_keyboard']
+        : [[['text'=>AnyTourPublisherHotelButtonWave::BUTTON, 'url'=>$buttonUrl]]];
+    $result = transferTargetPublicViews($mid,
+        readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme'),
+        readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1)),
+        $expected, false, false, $buttonUrl !== null);
+    requirePost($result['single_photo'] && $result['published_unixtime'] === $entry['target_published_unixtime']
+        && $result['caption_sha256'] === $entry['next_caption_sha256'], 'publisher_button_wave_public_changed');
+    return $result;
+}
+
+function publisherHotelButtonWaveSource(PDO $pdo, ChannelPostRegistryService $registry, array $entry,
+    array $before): array
+{
+    $source = $registry->publication($entry['source_publication_id']);
+    $media = $source['snapshot']['attachments'][0] ?? [];
+    requirePost(is_string($media['telegram_file_id'] ?? null) && is_string($media['file_unique_id'] ?? null)
+        && is_string($source['snapshot']['text'] ?? null)
+        && is_string($before['photo_marker_sha256'] ?? null), 'transfer_source_photo_changed');
+    $row = transferRegistryRow([
+        'hotel_id'=>$entry['hotel_id'], 'source_message_id'=>$entry['source_message_id'],
+        'source_publication_id'=>$entry['source_publication_id'], 'source_version_id'=>$source['version_id'],
+        'source_content_hash'=>$source['content_hash'],
+        'source_caption_sha256'=>hash('sha256', $source['snapshot']['text']),
+        'source_file_id_sha256'=>hash('sha256', $media['telegram_file_id']),
+        'source_file_unique_id_sha256'=>hash('sha256', $media['file_unique_id']),
+        'target_message_id'=>$entry['target_message_id'],
+        'target_published_unixtime'=>$entry['target_published_unixtime'],
+        'target_caption_sha256'=>$entry['next_caption_sha256'],
+        'target_photo_marker_sha256'=>$before['photo_marker_sha256'], 'target_config_version'=>2,
+        'next_caption'=>$entry['next_caption'], 'next_caption_sha256'=>$entry['next_caption_sha256'],
+        'button_text'=>AnyTourPublisherHotelButtonWave::BUTTON, 'bot_url'=>'https://t.me/anyru_bot',
+        'price_record_id'=>null,
+    ]);
+    transferSource($pdo, $registry, $row);
+    $public = parseTransferPublicWidget(readTransferPublicUrl(
+        'https://t.me/any_toour/'.$entry['source_message_id'].'?embed=1&mode=tme'),
+        'any_toour', $entry['source_message_id']);
+    requirePost($public['single_photo'] && $public['caption_sha256'] === $row['source_caption_sha256'],
+        'transfer_source_public_changed');
+    return $row;
+}
+
+function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService $registry,
+    \AnyTourPublisherBotConnection $connection, int $actor, int $version, array $channel, array $entry,
+    string $digest, string $applicationSha, string $runId, int $latest): array
+{
+    $mid = $entry['target_message_id'];
+    $key = 'anytour-issue1566-historical-tg-button-'.$mid.'-v1';
+    $directory = POST_OPS.'/'.$key;
+    $record = null; $reservation = null; $attempts = 0; $responseSaved = false;
+    $base = ['hotel_id'=>$entry['hotel_id'], 'message_id'=>$mid, 'url'=>'https://t.me/anytour/'.$mid,
+        'operation'=>$key];
+    $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
+    $q->execute([$key]); $locked = transferTargetLockAcquired($q->fetchColumn()); $q->closeCursor();
+    try {
+        requirePost($locked, 'transfer_target_editor_busy');
+        requirePost(!file_exists($directory) && !is_link($directory), 'transfer_previous_operation_do_not_replay');
+        transferRequireOlderTarget($mid, $latest);
+        transferRankedOfferScope([$entry]);
+        transferNoTarget($pdo, $entry);
+        $before = publisherHotelButtonWaveTarget($entry);
+        $row = publisherHotelButtonWaveSource($pdo, $registry, $entry, $before);
+        $runtime = static fn() => transferRuntime(dirname(__DIR__), $applicationSha);
+        $runtime();
+        requirePost(mkdir($directory, 0700), 'transfer_operation_creation_failed');
+        $record = fopen($directory.'/receipt.jsonl', 'x+b');
+        requirePost(is_resource($record) && flock($record, LOCK_EX | LOCK_NB), 'transfer_journal_unavailable');
+        transferJournal($record, ['state'=>'intent_saved','operation'=>AnyTourPublisherHotelButtonWave::OPERATION,
+            'plan_sha256'=>$digest,'row'=>$row,'execution'=>['application_sha'=>$applicationSha,'native_run_id'=>$runId],
+            'target_before'=>$before]);
+        $reservation = $registry->reserveTelegramHotelTransfer($row, $digest,
+            static fn(array $validated, string $actual): bool => $row === $validated && $digest === $actual);
+        transferJournal($record, ['state'=>'identity_reserved','plan_sha256'=>$digest,'reservation'=>$reservation]);
+        $body = ['chat_id'=>'-1001845835645','message_id'=>$mid,
+            'reply_markup'=>['inline_keyboard'=>[[['text'=>AnyTourPublisherHotelButtonWave::BUTTON,
+                'url'=>$reservation['button_url']]]]]];
+        requirePost(ChannelPostApiTransport::publisherHotelButtonPayload($body, $digest) === $body,
+            'publisher_button_wave_payload_invalid');
+        transferJournal($record, ['state'=>'request_prepared','request'=>$body,'evidence'=>[
+            'caption_sha256'=>$before['caption_sha256'],'photo_marker_sha256'=>$before['photo_marker_sha256'],
+            'published_unixtime'=>$before['published_unixtime'],'prior_keyboard'=>$entry['prior_keyboard']],
+            'request_sha256'=>hash('sha256', json_encode($body,
+                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))]);
+        $runtime();
+        $registry->assertTelegramHotelTransferReservation($reservation, $row, $digest);
+        $response = $connection->withPublisherHotelButton($actor, $version, $digest, $body,
+            static function (array $binding, callable $request) use ($channel, $body, $entry, $before, $record, &$attempts): array {
+                $proof = (new ChannelPostButtonTransport($request))->verifyPublisher($channel, $binding);
+                requirePost(($proof['state'] ?? '') === 'ready' && ($proof['receipt']['write_attempts'] ?? null) === 0,
+                    'publisher_button_rights_unconfirmed');
+                $fresh = publisherHotelButtonWaveTarget($entry);
+                requirePost($fresh['caption_sha256'] === $before['caption_sha256']
+                    && $fresh['photo_marker_sha256'] === $before['photo_marker_sha256']
+                    && $fresh['published_unixtime'] === $before['published_unixtime'],
+                    'publisher_button_wave_public_changed');
+                transferJournal($record, ['state'=>'provider_edit_started','provider_write_attempts'=>1]);
+                $attempts = 1;
+                return $request('telegram', 'POST', 'editMessageReplyMarkup', [], $body);
+            });
+        requirePost($attempts === 1 && is_array($response), 'transfer_provider_response_invalid');
+        transferJournal($record, ['state'=>'provider_response_saved','response'=>$response]);
+        $responseSaved = true;
+        $runtime();
+        $saved = $registry->completePublisherHotelButtonTransfer($reservation, $row, $digest, $response);
+        $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $saved['start_payload']);
+        requirePost(is_array($resolved) && ($resolved['publication_id'] ?? null) === $saved['publication_id']
+            && ($resolved['version_id'] ?? null) === $saved['version_id']
+            && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $entry['hotel_id'],
+            'transfer_target_context_unconfirmed');
+        $after = null;
+        for ($read = 0; $read < 5; ++$read) {
+            try { $after = publisherHotelButtonWaveTarget($entry, $reservation['button_url']); break; }
+            catch (RuntimeException $error) {
+                if ($read === 4) throw $error;
+                usleep(1_000_000);
+            }
+        }
+        requirePost($after['caption_sha256'] === $before['caption_sha256']
+            && $after['photo_marker_sha256'] === $before['photo_marker_sha256']
+            && $after['published_unixtime'] === $before['published_unixtime'],
+            'publisher_button_wave_content_changed');
+        $result = $base + ['ok'=>true,'state'=>'native_and_registry_verified',
+            'provider_write_attempts'=>1,'publication_id'=>$saved['publication_id'],'version_id'=>$saved['version_id'],
+            'button_url'=>$reservation['button_url'],'hotel_id_verified'=>true,'button_verified'=>true,
+            'photo_caption_button_verified'=>true,'public_readback_verified'=>true,
+            'photo_preserved'=>true,'caption_preserved'=>true,'original_message_id_and_date_preserved'=>true];
+        transferJournal($record, $result);
+        return $result;
+    } catch (Throwable $error) {
+        $result = $base + ['ok'=>false,'state'=>$attempts
+            ? ($responseSaved ? 'response_saved_completion_requires_readback' : 'provider_outcome_unknown')
+            : 'held_before_provider','reason'=>transferReason($error),'provider_write_attempts'=>$attempts];
+        if (is_array($reservation)) $result['reserved_publication_id'] = $reservation['publication_id'] ?? null;
+        if (is_resource($record)) { try { transferJournal($record, $result); } catch (Throwable $ignored) {} }
+        return $result;
+    } finally {
+        if (is_resource($record)) fclose($record);
+        if ($locked) { $q = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $q->execute([$key]); $q->closeCursor(); }
+    }
+}
+
+function applyPublisherHotelButtonWave(string $root, string $digest, string $applicationSha, string $runId): array
+{
+    $plan = publisherHotelButtonWavePlan($root, $digest);
+    transferRuntime($root, $applicationSha);
+    requirePost(preg_match('/\A[1-9][0-9]{0,19}\z/D', $runId) === 1 && realpath(POST_OPS) === POST_OPS,
+        'publisher_button_wave_runtime_changed');
+    ob_start();
+    try {
+        require_once $root.'/config.php';
+        require_once $root.'/services/AnyTourPublisherBotConnection.php';
+        require_once $root.'/services/ChannelPostRegistryService.php';
+        require_once $root.'/services/ChannelPostButtonTransport.php';
+    } finally { ob_end_clean(); }
+    requirePost(ProjectConfig::projectId() === 'anytour', 'publisher_button_wave_runtime_changed');
+    $base = ['ok'=>false,'schema'=>1,'operation'=>AnyTourPublisherHotelButtonWave::OPERATION,
+        'application_sha'=>$applicationSha,'native_run_id'=>$runId,'plan_sha256'=>$digest,
+        'supplier_requests'=>0,'bot_starts'=>0,'provider_write_attempts'=>0,'results'=>[]];
+    $path = POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+    $lease = realpath($path) === $path && is_file($path) ? fopen($path, 'rb') : false;
+    requirePost(is_resource($lease), 'transfer_price_lease_unknown');
+    try {
+        if (!acquireRankedPriceLease($lease, $path, 240_000)) {
+            return $base + ['state'=>'not_started_editor_busy','reason'=>'transfer_content_editor_busy'];
+        }
+        $pdo = ConversationDb::connection();
+        requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(),
+            'transfer_native_database_required');
+        $registry = new ChannelPostRegistryService($pdo);
+        $channel = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+        requirePost(is_array($channel) && (int)$channel['id'] === 6 && (int)$channel['config_version'] === 2,
+            'publisher_button_wave_channel_changed');
+        $connection = new \AnyTourPublisherBotConnection();
+        $actor = publisherKeyboardActor($pdo, static fn(int $id): bool => $connection->mayConfigure($id));
+        $status = $connection->status($actor);
+        requirePost($status['configured'] === true && $status['username'] === \AnyTourPublisherBotConnection::USERNAME,
+            'publisher_button_wave_not_configured');
+        $version = (int)$status['version'];
+        $connection->withPublisher($actor, $version,
+            static function (array $binding, callable $request) use ($channel): array {
+                $proof = (new ChannelPostButtonTransport($request))->verifyPublisher($channel, $binding);
+                requirePost(($proof['state'] ?? '') === 'ready' && ($proof['receipt']['write_attempts'] ?? null) === 0,
+                    'publisher_button_rights_unconfirmed');
+                return $binding;
+            });
+        $latest = transferLatestVisibleMid(readTransferPublicUrl('https://t.me/s/anytour'));
+        foreach ($plan['rows'] as $entry) {
+            $result = publisherHotelButtonWaveExecuteRow($pdo, $registry, $connection, $actor, $version,
+                $channel, $entry, $digest, $applicationSha, $runId, $latest);
+            $base['results'][] = $result;
+            $base['provider_write_attempts'] += $result['provider_write_attempts'];
+            if (!$result['ok'] && $result['provider_write_attempts'] > 0) break;
+        }
+        $base['ok'] = count($base['results']) === count($plan['rows'])
+            && !in_array(false, array_column($base['results'], 'ok'), true);
+        return $base;
+    } finally { fclose($lease); }
+}
+
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     ini_set('display_errors', '0'); ini_set('log_errors', '0');
     $exitCode = 2;
@@ -2910,6 +3429,8 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     $packetCheck = $command === '--check-ranked-transfer-data' && count($argv) === 4;
     $packetApply = $command === '--apply-ranked-transfer-data' && count($argv) === 6;
     $sourceBindings = $command === '--check-telegram-source-bindings';
+    $publisherLegacyWave = in_array($command, ['--check-publisher-legacy-wave','--apply-publisher-legacy-wave'], true);
+    $publisherButtonWave = in_array($command, ['--check-publisher-hotel-button-wave','--apply-publisher-hotel-button-wave'], true);
     $packetPlan = null;
     $publisherPilot = in_array($command, ['--check-publisher-keyboard-pilot','--apply-publisher-keyboard-pilot'], true);
     $publisherMediaPilot = in_array($command, ['--check-publisher-media-pilot','--apply-publisher-media-pilot'], true);
@@ -2933,7 +3454,22 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
             $next = $argv[2];
         }
         $parent = $rankedUnreached ? rankedUnreachedEvidence() : null;
-        if ($sourceBindings && count($argv) === 4) {
+        if ($publisherButtonWave && $command === '--check-publisher-hotel-button-wave' && count($argv) === 3) {
+            $plan = publisherHotelButtonWavePlan($root, $argv[2]);
+            $result = ['ok'=>true,'mode'=>'offline_plan_check','operation'=>$plan['operation'],'plan_sha256'=>$argv[2],
+                'production_writes'=>0,'provider_writes'=>0,'media_writes'=>0,
+                'hotel_ids'=>array_column($plan['rows'],'hotel_id'),
+                'message_ids'=>array_column($plan['rows'],'target_message_id')];
+        } elseif ($publisherButtonWave && $command === '--apply-publisher-hotel-button-wave' && count($argv) === 5) {
+            $result = applyPublisherHotelButtonWave($root, $argv[2], $argv[3], $argv[4]);
+        } elseif ($publisherLegacyWave && $command === '--check-publisher-legacy-wave' && count($argv) === 3) {
+            $plan = publisherLegacyWavePlan($root, $argv[2]);
+            $result = ['ok'=>true,'mode'=>'offline_plan_check','operation'=>$plan['operation'],'plan_sha256'=>$argv[2],
+                'production_writes'=>0,'provider_writes'=>0,'hotel_ids'=>array_column($plan['rows'],'hotel_id'),
+                'message_ids'=>array_column($plan['rows'],'target_message_id')];
+        } elseif ($publisherLegacyWave && $command === '--apply-publisher-legacy-wave' && count($argv) === 5) {
+            $result = applyPublisherLegacyWave($root, $argv[2], $argv[3], $argv[4]);
+        } elseif ($sourceBindings && count($argv) === 4) {
             $result = checkTelegramSourceBindings($root, $argv[2], $argv[3]);
         } elseif ($publisherMediaPilot && count($argv) === 3 && $command === '--check-publisher-media-pilot') {
             $plan = publisherMediaPlan($root, $argv[2]);
@@ -2975,6 +3511,10 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         $result = ['ok'=>false,'operation'=>$rankedUnreached ? RANKED_UNREACHED_OPERATION : ($rankedResume ? RANKED_RESUME_OPERATION : ($rankedContinuation ? RANKED_CONTINUATION_OPERATION
             : ($remaining ? REMAINING_TRANSFER_OPERATION : transferProfileOperation($next)))),'state'=>'requires_readback',
             'reason'=>transferReason($error)];
+        if ($publisherLegacyWave) $result = ['ok'=>false,'operation'=>AnyTourPublisherLegacyPhotoWave::OPERATION,
+            'state'=>'requires_readback','reason'=>transferReason($error)];
+        if ($publisherButtonWave) $result = ['ok'=>false,'operation'=>AnyTourPublisherHotelButtonWave::OPERATION,
+            'state'=>'requires_readback','reason'=>transferReason($error)];
         if ($sourceBindings) $result = ['ok'=>false, 'operation'=>'telegram_hotel_source_binding_v1',
             'state'=>'requires_readback'] + sourceBindingDiagnosticFailure($error);
         if ($publisherPilot) $result = ['ok'=>false, 'operation'=>'hotel_publisher_keyboard_pilot',

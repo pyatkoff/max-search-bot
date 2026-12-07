@@ -19,9 +19,11 @@ final class AnyTourPublisherBotConnection
     private $publisherRequest;
     private $publisherKeyboardPilotRequest;
     private $publisherMediaPilotRequest;
+    private $publisherHotelButtonRequest;
 
     public function __construct(?string $root = null, ?callable $request = null, ?callable $publisherRequest = null,
-        ?callable $publisherKeyboardPilotRequest = null, ?callable $publisherMediaPilotRequest = null)
+        ?callable $publisherKeyboardPilotRequest = null, ?callable $publisherMediaPilotRequest = null,
+        ?callable $publisherHotelButtonRequest = null)
     {
         $checkout = realpath(dirname(__DIR__));
         if ($checkout === false) throw new RuntimeException('storage_unavailable');
@@ -35,6 +37,8 @@ final class AnyTourPublisherBotConnection
             ?? [ChannelPostApiTransport::class, 'publisherKeyboardPilotRequest'];
         $this->publisherMediaPilotRequest = $publisherMediaPilotRequest
             ?? [ChannelPostApiTransport::class, 'publisherMediaPilotRequest'];
+        $this->publisherHotelButtonRequest = $publisherHotelButtonRequest
+            ?? [ChannelPostApiTransport::class, 'publisherHotelButtonRequest'];
     }
 
     public function mayConfigure(int $actor, bool $locked = false): bool
@@ -282,6 +286,28 @@ final class AnyTourPublisherBotConnection
             $this->publisherKeyboardPilotRequest);
     }
 
+    /** One exact reply-markup edit from the installed hotel button wave. */
+    public function withPublisherHotelButton(int $actor, int $version, string $approvedWave, array $exactBody,
+        callable $operation): array
+    {
+        if (ChannelPostApiTransport::publisherHotelButtonPayload($exactBody, $approvedWave) === null)
+            throw new RuntimeException('publisher_operation_forbidden');
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageReplyMarkup') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody)
+                    throw new RuntimeException('publisher_operation_forbidden');
+                return true;
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $base = $this->publisherHotelButtonRequest;
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query,
+            ?array $body): array => $base($token, $method, $path, $query, $body, $approvedWave);
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
     /**
      * One exact 1058 photo edit through the saved publisher. The existing editor
      * owns approval, original refusal lineage, reservation and durable journal.
@@ -290,7 +316,23 @@ final class AnyTourPublisherBotConnection
     public function withPublisherMediaPilot(int $actor, int $version, array $exactBody, callable $operation,
         bool $allowWrite = false): array
     {
-        if (ChannelPostApiTransport::publisherMediaPilotPayload($exactBody) === null)
+        return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, $allowWrite, null,
+            $this->publisherMediaPilotRequest);
+    }
+
+    /** One exact edit from the installed wave. The existing editor owns its journal and reservation. */
+    public function withPublisherLegacyPhoto(int $actor, int $version, string $approvedWave, array $exactBody,
+        callable $operation): array
+    {
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query, ?array $body): array
+            => ChannelPostApiTransport::publisherMediaPilotRequest($token, $method, $path, $query, $body, $approvedWave);
+        return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, true, $approvedWave, $transport);
+    }
+
+    private function withExactPublisherPhoto(int $actor, int $version, array $exactBody, callable $operation,
+        bool $allowWrite, ?string $approvedWave, callable $transport): array
+    {
+        if (ChannelPostApiTransport::publisherMediaPilotPayload($exactBody, $approvedWave) === null)
             throw new RuntimeException('publisher_operation_forbidden');
         // This internal payload carries base64 photo bytes. Freeze nested
         // references as well as the caption, keyboard and attachment digest.
@@ -306,8 +348,7 @@ final class AnyTourPublisherBotConnection
                 throw new RuntimeException('publisher_operation_forbidden');
             return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
         };
-        return $this->publisherLease($actor, $version, $operation, $allowWrite, $check,
-            $this->publisherMediaPilotRequest);
+        return $this->publisherLease($actor, $version, $operation, $allowWrite, $check, $transport);
     }
 
     private function publisherLease(int $actor, int $version, callable $operation, bool $allowWrite,
