@@ -523,7 +523,9 @@ async function refreshVisible(){
     if(actionsChanged)renderActions(c);
     if(choicesChanged)window.WorkspaceV2TourChoices?.enhanceCard(c);
     if(Number(c.manager_id)!==Number(S.manager.id)||c.status!=='manager')clearCurrentReply(target);
-    acceptReadPage(d);window.WorkspaceV2RequestProfile?.refresh();void window.WorkspaceV2History?.recoverGap?.();accepted=true;return true;
+    acceptReadPage(d);
+    window.WorkspaceV2RequestProfile?.refresh({background:true,messagesChanged:changed});
+    void window.WorkspaceV2History?.recoverGap?.();accepted=true;return true;
   }catch(e){if(stillCurrent())setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
   finally{
     if(refreshPending===flight){

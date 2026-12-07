@@ -32,6 +32,16 @@ test('opening a long owned chat positions the latest message after the composer 
  assertNoMutations(h);
 });
 
+test('visible transcript identifies changed messages for the background profile refresh',async()=>{
+ const h=await setup(),refreshes=[];
+ h.window.WorkspaceV2RequestProfile={refresh:options=>refreshes.push({...options})};
+ assert.equal(await h.C.refreshVisible(),true);
+ h.arrive();
+ assert.equal(await h.C.refreshVisible(),true);
+ assert.deepEqual(refreshes,[{background:true,messagesChanged:false},{background:true,messagesChanged:true}]);
+ assertNoMutations(h);
+});
+
 test('canonical 15-second Inbox timer displays an arriving message without reopening or touching edits',async()=>{
  const h=await setup();await h.draft('Synthetic unsent reply');const file={name:'synthetic.png'};h.setFile(file);
  const lead=h.W.S.detail.lead;let leadRenders=0;h.window.WorkspaceV2LeadCard.render=()=>leadRenders++;
