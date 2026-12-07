@@ -565,6 +565,12 @@ postCheck('legacy publisher preserves the matching entry bot file ID, context, d
     && $waveComplete['snapshot']['metadata']['hotel_transfer']['kind'] === 'telegram_legacy_publisher_transfer_v1');
 postCheck('legacy publisher completion is idempotent on the identical saved response',
     $waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse)['already_completed'] === true);
+require_once dirname(__DIR__).'/config/AnyTourPublisherHotelButtonWave.php';
+$registeredButtonPlan = AnyTourPublisherHotelButtonWave::plan(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST);
+postCheck('registered buttons bind precisely the reviewed two existing publication versions',
+    array_column($registeredButtonPlan['rows'], 'target_message_id') === ['1725','1706']
+    && array_column(array_column($registeredButtonPlan['rows'], 'registered_target'), 'version_id') === [20416,20417]
+    && AnyTourPublisherHotelButtonWave::row(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST, '1056') === null);
 [$transferDb,$transferRegistry,$transferRow,$transferPlan,$transferSource] = hotelTransferFixture();
 $beforeTransfer = $transferDb->query('SELECT * FROM post_publications')->fetchAll();
 postCheck('hotel identity reservation defaults denied without creating a native observation or identity',

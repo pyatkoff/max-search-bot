@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "operation": "hotel_publisher_button_wave",
+  "rows": [
+    {
+      "hotel_id": 50261,
+      "source_publication_id": 1575,
+      "source_message_id": "713",
+      "target_message_id": "1725",
+      "target_published_unixtime": 1790061812,
+      "next_caption": "✈️ Туры в Milaidhoo Island Maldives\n📍 Атолл Баа, Мальдивы.\n\nКамерный остров для спокойного отдыха среди бирюзовой воды. Пляжные и надводные виллы с бассейнами, домашний риф и ужины с видом на океан.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "46eb4b1f71fe7fcaaa1eef45f46a302ace7eb09d6c64ac483c0de3442af6fdc5",
+      "prior_keyboard": [
+        [
+          {
+            "text": "ПОДОБРАТЬ ТУР 🔎",
+            "url": "https://t.me/anyru_bot?start=tg_anytour_msk"
+          }
+        ]
+      ],
+      "button_url": "https://t.me/anyru_bot?start=p_svLPYTW3JuJeGS13d_1abL7N",
+      "registered_target": {
+        "publication_id": 4255,
+        "version_id": 20416,
+        "content_hash": "85ddd4f68a01a4368c3d953e8d02346929da2287ffdb25a7b679d6e01e6dfe8d",
+        "rejection_sha256": "10a1c4b79572aca01dd531eca6a1598e95410673bf518b721845b70b79bd8438",
+        "photo_unique_id_sha256": "ca85e5869604379930c4a6789ccd146884f25f695f6cdcfe83d99de5c7c300d4",
+        "public_photo_marker_sha256": "2aa1e4e8c8a1a0ad5b413969c58f6ce6da9301cb6fc0c37446e3b49900387bc7",
+        "edit_time": 1796650725
+      }
+    },
+    {
+      "hotel_id": 54914,
+      "source_publication_id": 1903,
+      "source_message_id": "879",
+      "target_message_id": "1706",
+      "target_published_unixtime": 1788608259,
+      "next_caption": "✈️ Туры в The Anam Cam Ranh\n📍 Камрань, Вьетнам.\n\nКолониальная атмосфера, зелёные лужайки и песчаный Бай Дай. Три бассейна, рестораны и спа для неспешного отпуска в Камрани; для детей работает клуб.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "86943ce0332102764580345aadea9ec46f1e8ed885524edb727c85218d2a51f6",
+      "prior_keyboard": [
+        [
+          {
+            "text": "ПОДОБРАТЬ ТУР 🔎",
+            "url": "https://t.me/anyru_bot?start=tg_anytour_msk"
+          }
+        ]
+      ],
+      "button_url": "https://t.me/anyru_bot?start=p_H38-8ysH5aAnADEAdw4LM7A1",
+      "registered_target": {
+        "publication_id": 4256,
+        "version_id": 20417,
+        "content_hash": "87aeba45ea2f73c130e4cf38917bcf7b27e2cc5b32f6c7adc31d480276603958",
+        "rejection_sha256": "10a1c4b79572aca01dd531eca6a1598e95410673bf518b721845b70b79bd8438",
+        "photo_unique_id_sha256": "120728d240cb2b1c22c4a579a1559653c7fc8a31893903efa5c79b937a66bc2e",
+        "public_photo_marker_sha256": "4a0090a75ac64c2bd50dc16195455db35e3551a40adbfda764a3c5ef8d10858c",
+        "edit_time": 1796650767
+      }
+    }
+  ]
+}

@@ -74,8 +74,8 @@
       "sha256": "946925db31dfa8a90459cbf8c7ef52e211f4113779cdf34ee12d8a62690490a5"
     },
     "services/ChannelPostRegistryService.php": {
-      "bytes": 84512,
-      "sha256": "590fcda66c13b5c0d89b021dc25e761ef316b8cfdb4b28fedf833f8593d5da0f"
+      "bytes": 190822,
+      "sha256": "51b0bfae77d9c805d09a62cac7fb1850dbcac68453f31ea578949a69390fac27"
     },
     "services/ModeledConversionPriceContinuity.php": {
       "bytes": 12801,
