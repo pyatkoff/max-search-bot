@@ -431,7 +431,7 @@ final class ChannelPostRegistryService
     public function completeLegacyPublisherHotelTransfer(array $reservation, array $row, string $planDigest, array $nativeResponse): array
     {
         require_once __DIR__.'/../config/AnyTourPublisherLegacyPhotoWave.php';
-        if ($planDigest !== AnyTourPublisherLegacyPhotoWave::DIGEST) throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+        if (!AnyTourPublisherLegacyPhotoWave::supports($planDigest)) throw new InvalidArgumentException('hotel_transfer_scope_invalid');
         return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, true);
     }
 
@@ -780,7 +780,7 @@ final class ChannelPostRegistryService
             393=>['85',247,'1083',1745392994], 1260=>['548',1220,'288',1703918786]];
         $next = hash_equals('30f93518da51279979f7669538f7c09f6096733e9423f755dc21981af821b98d', $planDigest);
         $ranked = AnyTourRankedHotelTransfer46::profile($planDigest);
-        if ($planDigest === AnyTourPublisherLegacyPhotoWave::DIGEST) {
+        if (AnyTourPublisherLegacyPhotoWave::supports($planDigest)) {
             $approved = AnyTourPublisherLegacyPhotoWave::row($planDigest, (string)$row['target_message_id']);
             if ($approved === null || $row['button_text'] !== AnyTourPublisherLegacyPhotoWave::BUTTON) {
                 throw new InvalidArgumentException('hotel_transfer_scope_invalid');
