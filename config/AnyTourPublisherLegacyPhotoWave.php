@@ -10,6 +10,8 @@ final class AnyTourPublisherLegacyPhotoWave
     public const NEXT_DIGEST = '8e8ef7b799fa0fe102c346f3466f3f2a0eedc06bbd894fa1e250a94747f6a592';
     public const CONTINUATION_PATH = 'config/anytour_publisher_legacy_photo_wave_continue_20261207.json';
     public const CONTINUATION_DIGEST = 'f5430d92dd4cf3cd7f9f776088193172674435b67de39c147a38eab73019157e';
+    public const PRIORITY_TWO_PATH = 'config/anytour_publisher_legacy_photo_wave_priority_two_20261207.json';
+    public const PRIORITY_TWO_DIGEST = 'b5344897de085eca814a8e94f5a9a4bb26e81e62fde0d9633b08bd927d8f398d';
     public const OPERATION = 'hotel_publisher_legacy_photo_wave';
     public const BUTTON = '✈️ Рассчитать на мои даты';
 
@@ -24,6 +26,7 @@ final class AnyTourPublisherLegacyPhotoWave
             self::DIGEST => self::PATH,
             self::NEXT_DIGEST => self::NEXT_PATH,
             self::CONTINUATION_DIGEST => self::CONTINUATION_PATH,
+            self::PRIORITY_TWO_DIGEST => self::PRIORITY_TWO_PATH,
             default => null,
         };
     }

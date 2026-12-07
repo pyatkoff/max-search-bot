@@ -121,7 +121,12 @@ const HOTEL_PUBLISHER_LEGACY_CONTINUATION = Object.freeze({...HOTEL_PUBLISHER_LE
   plan_path:'config/anytour_publisher_legacy_photo_wave_continue_20261207.json',plan_size:5278,
   plan_blob:'b4be58de60ef58c79a4ea32786fcfb86f8e9a20b',
   plan_digest:'f5430d92dd4cf3cd7f9f776088193172674435b67de39c147a38eab73019157e'});
-const HOTEL_PUBLISHER_LEGACY_PLANS = [HOTEL_PUBLISHER_LEGACY_WAVE,HOTEL_PUBLISHER_LEGACY_NEXT,HOTEL_PUBLISHER_LEGACY_CONTINUATION];
+const HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO = Object.freeze({...HOTEL_PUBLISHER_LEGACY_WAVE,
+  branch:'ops/anytour-publisher-legacy-photo-wave-priority-two-20261207',
+  plan_path:'config/anytour_publisher_legacy_photo_wave_priority_two_20261207.json',plan_size:1993,
+  plan_blob:'8be7494718294c07fddc3a00bea17ce09c255e33',
+  plan_digest:'b5344897de085eca814a8e94f5a9a4bb26e81e62fde0d9633b08bd927d8f398d'});
+const HOTEL_PUBLISHER_LEGACY_PLANS = [HOTEL_PUBLISHER_LEGACY_WAVE,HOTEL_PUBLISHER_LEGACY_NEXT,HOTEL_PUBLISHER_LEGACY_CONTINUATION,HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO];
 const PUBLISHER_MEDIA_ORIGINALS = Object.freeze([
   {kind:'original_final_refusal',run:45567178733,job:139044728610,
     sha:'878c680627d54297c364254687577a03ac5aef6b',workflow:HOTEL_RANKED_46.workflow,
