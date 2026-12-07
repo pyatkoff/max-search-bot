@@ -7,7 +7,7 @@ final class AnyTourPublisherHotelButtonWave
     public const PATH = 'config/anytour_publisher_hotel_button_wave_20261207.json';
     public const DIGEST = '14e41502a9d93138ff1c8917faf933df985c031f2ff2874cabfdd310331b1753';
     public const REGISTERED_PATH = 'config/anytour_publisher_hotel_registered_buttons_20261208.json';
-    public const REGISTERED_DIGEST = 'f869a7b88ebabf7464228533019c7ea8f48938be618abe12728c2eb305d519b1';
+    public const REGISTERED_DIGEST = 'ddcc25cc73072ab64d639ae8c6b5e841c331c2a72aec413d570b87d793524588';
     public const OPERATION = 'hotel_publisher_button_wave';
     public const BUTTON = '✈️ Рассчитать на мои даты';
 
@@ -25,7 +25,6 @@ final class AnyTourPublisherHotelButtonWave
     {
         if (!self::supports($digest)) throw new RuntimeException('publisher_button_wave_not_approved');
         $registered = self::registered($digest);
-        $count = $registered ? 2 : 4;
         $raw = file_get_contents(dirname(__DIR__).'/'.($registered ? self::REGISTERED_PATH : self::PATH), false, null, 0, 64_001);
         if (!is_string($raw) || !hash_equals($digest, hash('sha256', $raw))) {
             throw new RuntimeException('publisher_button_wave_plan_changed');
@@ -33,9 +32,9 @@ final class AnyTourPublisherHotelButtonWave
         $plan = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
         if (($plan['schema'] ?? null) !== 1 || ($plan['operation'] ?? null) !== self::OPERATION
             || !is_array($plan['rows'] ?? null) || !array_is_list($plan['rows'])
-            || count($plan['rows']) !== $count
-            || count(array_unique(array_column($plan['rows'], 'hotel_id'))) !== $count
-            || count(array_unique(array_column($plan['rows'], 'target_message_id'))) !== $count) {
+            || count($plan['rows']) !== 4
+            || count(array_unique(array_column($plan['rows'], 'hotel_id'))) !== 4
+            || count(array_unique(array_column($plan['rows'], 'target_message_id'))) !== 4) {
             throw new RuntimeException('publisher_button_wave_plan_invalid');
         }
         foreach ($plan['rows'] as $row) {

@@ -55,6 +55,60 @@
         "public_photo_marker_sha256": "4a0090a75ac64c2bd50dc16195455db35e3551a40adbfda764a3c5ef8d10858c",
         "edit_time": 1796650767
       }
+    },
+    {
+      "hotel_id": 1313,
+      "source_publication_id": 759,
+      "source_message_id": "329",
+      "target_message_id": "1056",
+      "target_published_unixtime": 1742803506,
+      "next_caption": "✈️ Туры в LOCEANICA BEACH RESORT HOTEL\n📍 Турция · Кемер\n\nВ основном корпусе мини клуб для детей от 4 до 12 лет.\n\n• Пляж примерно в 100 м через дорогу.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "9654c0c87f8c2dd83f514459727074d86e2d46c9e207fcb3a8420a9b6b46f4fc",
+      "prior_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ],
+      "button_url": "https://t.me/anyru_bot?start=p_lQMvEAjPdiw-u-N9me_7A-d9",
+      "registered_target": {
+        "publication_id": 4257,
+        "version_id": 20418,
+        "content_hash": "a6bb4a77c3a8e9e52c14b7be2104de0b76dd1fa4e4497ff312deca4dfb5c5cc3",
+        "rejection_sha256": "10a1c4b79572aca01dd531eca6a1598e95410673bf518b721845b70b79bd8438",
+        "photo_unique_id_sha256": "1bc6e8da6b289845a256e8aaf46e3fbe59d5eaa86b85f046fdb1188563993664",
+        "public_photo_marker_sha256": "83bd6748e9e41399700b8f1161f388d31456cd4c173084670f7e6090a73058e9",
+        "edit_time": 1796650823
+      }
+    },
+    {
+      "hotel_id": 28509,
+      "source_publication_id": 1069,
+      "source_message_id": "485",
+      "target_message_id": "1077",
+      "target_published_unixtime": 1744788143,
+      "next_caption": "✈️ Туры в Green World Hotel Nha Trang\n📍 Нячанг, Вьетнам.\n\nОтель в центре Нячанга для тех, кто хочет сочетать прогулки по городу, пляж и отдых у бассейна.\n\n• Бассейн в отеле.\n• Фитнес-центр и спа.\n• Рестораны и кафе для завтрака или ужина.\n• Общественный песчаный пляж в пешей доступности.\n\nДо пляжа нужно перейти дорогу.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "b8fb9496aeb38205181c9c09001e5d6edcb4ffbbcf24ee12a42e70e0af18e805",
+      "prior_keyboard": [
+        [
+          {
+            "text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱",
+            "url": "https://t.me/AnyTour_MSK"
+          }
+        ]
+      ],
+      "button_url": "https://t.me/anyru_bot?start=p_KtI0e1dOwS50H5Nqj04kzXCo",
+      "registered_target": {
+        "publication_id": 4254,
+        "version_id": 20415,
+        "content_hash": "9414fd5e09300c56f666f094db2357848143eab4cb7ae2149a523a2a50b77b48",
+        "rejection_sha256": "10a1c4b79572aca01dd531eca6a1598e95410673bf518b721845b70b79bd8438",
+        "photo_unique_id_sha256": "1576658cb232ba597eb7fc2f4ccad637f0c70f95de9ed7bd69391f341b4686e9",
+        "public_photo_marker_sha256": "0d17191ac5d3ece5cb23aa791f30e5f75cd48cae997ae62edb33aa9d3e75e5b0",
+        "edit_time": 1796650527
+      }
     }
   ]
 }
