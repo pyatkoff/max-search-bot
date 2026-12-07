@@ -23,6 +23,7 @@ const SCOPE = new Map([
   ['tests/check_ci_workflow_scopes.py', 'modified'],
   ['tests/run_deployment_release_regression.js', 'modified'],
   ['tests/run_telegram_health_1894_forward_regression.js', 'added'],
+  ['tools/anytour_existing_post_batch.php', 'modified'],
   ['tools/deployment_release.js', 'modified'],
   ['tools/release_priority.js', 'modified'],
   ['tools/telegram_health_1894_forward.js', 'added'],

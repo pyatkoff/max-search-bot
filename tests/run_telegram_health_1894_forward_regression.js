@@ -64,3 +64,14 @@ test('the sync checks the recovered checkout under the existing lock before fetc
   const fetch = workflow.indexOf("git fetch '$remote_bundle'", guard);
   assert.ok(pin >= 0 && lock > pin && remote > lock && guard > remote && fetch > guard);
 });
+
+test('the button journal reports started provider writes and stops on an uncertain response', () => {
+  const php = fs.readFileSync(path.join(__dirname, '../tools/anytour_existing_post_batch.php'), 'utf8');
+  const row = php.split('function publisherHotelButtonWaveExecuteRow(')[1]
+    .split('function applyPublisherHotelButtonWave(')[0];
+  assert.match(row, /\$base = \[[\s\S]*?'operation'=>\$key\];/);
+  assert.match(row, /'provider_write_attempts'=>1,'publication_id'=>\$saved/);
+  assert.match(row, /'provider_write_attempts'=>\$attempts\]/);
+  const wave = php.split('function applyPublisherHotelButtonWave(')[1];
+  assert.ok(wave.includes("if (!$result['ok'] && $result['provider_write_attempts'] > 0) break;"));
+});
