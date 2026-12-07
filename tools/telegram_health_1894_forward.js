@@ -19,6 +19,7 @@ const SCOPE = new Map([
   [HEALTH_FILE, 'modified'],
   ['config/AnyTourPublisherHotelButtonWave.php', 'modified'],
   ['config/anytour_publisher_hotel_button_wave_20261207.json', 'modified'],
+  ['resources/max2-common-v2/release-manifest.json', 'modified'],
   ['tests/check_ci_workflow_scopes.py', 'modified'],
   ['tests/run_deployment_release_regression.js', 'modified'],
   ['tests/run_telegram_health_1894_forward_regression.js', 'added'],
