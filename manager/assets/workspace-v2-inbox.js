@@ -213,8 +213,15 @@ function renderList(rows,{preserveScroll=true}={}){
    anchor=existingRows.find(node=>node.getBoundingClientRect().bottom>top+1)||null;
    if(anchor)anchorTop=anchor.getBoundingClientRect().top;
  }
- const nodes=[],changedNodes=new Set(),claimed=new Set(),showTaskSections=S.queue==='mine'&&!String(S.leadTaskFilter||'').trim(),counts={};
- if(showTaskSections)rows.forEach(c=>{const key=taskSectionMeta(c).key;counts[key]=(counts[key]||0)+1;});
+ const nodes=[],changedNodes=new Set(),claimed=new Set(),showTaskSections=S.queue==='mine'&&!String(S.leadTaskFilter||'').trim();
+ const counts={},previousHeadings=new Map(),sections=showTaskSections?rows.map(taskSectionMeta):[];
+ for(const {key} of sections)counts[key]=(counts[key]||0)+1;
+ if(showTaskSections)for(const heading of box.querySelectorAll('.taskQueueSection[data-task-section]')){
+   const key=heading.dataset.taskSection;
+   const matches=previousHeadings.get(key)||[];
+   matches.push(heading);
+   previousHeadings.set(key,matches);
+ }
  let lastSection='';
  if(!rows.length){
    const empty=document.createElement('div');empty.className='empty';empty.textContent='Диалогов по выбранным условиям нет';
@@ -223,14 +230,21 @@ function renderList(rows,{preserveScroll=true}={}){
      'Нет доступных диалогов группы по текущим условиям.':'В группе пока нет доступных диалогов. Откройте диалог и выберите «В группу».';
    const previous=box.querySelector('.empty');nodes.push(previous&&previous.textContent===empty.textContent?previous:empty);
  }
- for(const c of rows){
-   if(showTaskSections){
-     const section=taskSectionMeta(c);
-     if(section.key!==lastSection){
-       const header=document.createElement('div');header.className='taskQueueSection '+section.key;
-       header.setAttribute('role','heading');header.setAttribute('aria-level','3');header.textContent=section.label+' · '+Number(counts[section.key]||0);
-       nodes.push(header);lastSection=section.key;
+ for(const [index,c] of rows.entries()){
+   const section=sections[index];
+   if(section&&section.key!==lastSection){
+     // Keep the reconciliation cursor on a retained heading before its rows.
+     let heading=previousHeadings.get(section.key)?.shift();
+     if(!heading){
+       heading=document.createElement('div');
+       heading.className='taskQueueSection '+section.key;
+       heading.dataset.taskSection=section.key;
+       heading.setAttribute('role','heading');
+       heading.setAttribute('aria-level','3');
      }
+     const title=section.label+' · '+counts[section.key];
+     if(heading.textContent!==title)heading.textContent=title;
+     nodes.push(heading);lastSection=section.key;
    }
    const key=String(c.id),previous=claimed.has(key)?null:existing.get(key),record=previous&&rowViews.get(previous),
      signature=rowSignature(c),avatarKey=JSON.stringify([account,key,c.customer_id,c.channel]);

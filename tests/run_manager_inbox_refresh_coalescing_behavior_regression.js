@@ -10,6 +10,38 @@ const rows=id=>[{id,status:'manager',manager_id:7,display_name:'Synthetic lead '
 const renderedIds=h=>h.ids.get('inboxList').querySelectorAll('.leadItem').map(n=>Number(n.dataset.conversationId));
 async function setup(){const h=createHarness({inbox:true});await h.start({open:false});return h;}
 
+test('unchanged My Inbox keeps task headings and all 100 rows in place',async()=>{
+  const h=await setup(),inbox=h.window.WorkspaceV2Inbox,box=h.ids.get('inboxList');
+  const leads=Array.from({length:100},(_,index)=>({
+    ...rows(index+1)[0],next_task_due_state:index<50?'today':'upcoming',
+  }));
+  h.W.S.queue='mine';
+  h.setHook((url,request)=>request.action==='list'?response({ok:true,conversations:leads}):null);
+  assert.equal(await inbox.load(),true);
+  const [today,upcoming]=box.querySelectorAll('.taskQueueSection');
+  assert.equal(today.textContent,'Сегодня · 50');
+  assert.equal(upcoming.textContent,'Запланировано · 50');
+  const before=box.children.slice(),insertBefore=box.insertBefore.bind(box);
+  let moved=0,inserted=0;
+  box.insertBefore=(node,reference)=>{
+    if(node.parentNode===box)moved++;else inserted++;
+    return insertBefore(node,reference);
+  };
+  assert.equal(await inbox.load(),true);
+  assert.deepEqual({moved,inserted},{moved:0,inserted:0});
+  assert.equal(box.children.length,before.length);
+  assert.ok(box.children.every((node,index)=>node===before[index]));
+
+  leads[49].next_task_due_state='upcoming';
+  assert.equal(await inbox.load(),true);
+  assert.equal(box.querySelectorAll('.taskQueueSection')[0],today);
+  assert.equal(box.querySelectorAll('.taskQueueSection')[1],upcoming);
+  assert.equal(today.textContent,'Сегодня · 49');
+  assert.equal(upcoming.textContent,'Запланировано · 51');
+  assert.equal(upcoming.nextSibling.dataset.conversationId,'50');
+  assert.deepEqual(renderedIds(h),leads.map(lead=>lead.id));
+});
+
 test('ordinary Inbox click, Enter and Space preserve attachment on conversation re-entry',async()=>{
   const h=await setup(),opened=[];
   h.C.open=(id,options)=>opened.push({id,options});

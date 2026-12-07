@@ -281,6 +281,33 @@ test('removing the last favorite keeps the open conversation and header focus',a
 // The retained synthetic portrait is also used by the canonical avatar suites.
 const portrait=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABM0lEQVR4nO2YzQ3CMAxGU8S4nDpIT+zABszAWBy4IIHAP89xovg7VpX9vdhp42y3x73NrFO2Aa8KIFsFkK0CyFYBZOscFPc4rp8P9/2CJ9rwo8RX6+9iMeAW+ute+I5cJIDcGciAAWg9UQwMgM0NwjD9ZxQA8CykvwhVgWwVQLYKIFsAgOdw5j/YVQVaa9aFRM7VWAW0bqipgGwhuSdwpoH3gMQZO5HxI+VLE8/EnVWf0WyF3Av9GFPwbUDuAdV4RZEwAObJ0I/hBUBuFjwYrk1M3e144tgB2BtCczQjAOveE9MCEOHeHFkNEOfeFn/6P7EOIHr5DVkUAH3ca3Mt1kIDSgrQs39UGZepwLASAfTvH3neNSowsgogWwWQrQLIlggg4laZyrtGBUaWFKB/FwkzPgFzBmYhb17hEQAAAABJRU5ErkJggg==','base64');
 function refreshRows(){return Array.from({length:200},(_,i)=>({...rows()[0],id:11+i,customer_id:101+i,display_name:'Синтетический клиент '+i,original_display_name:'Синтетический клиент '+i,channel:i?'website':'telegram',unread_count:i===0?3:0,awaiting_manager_reply:0}))}
+for(const width of [390,1440])test(`unchanged My Inbox retains task headings and rows ${width}`,async({page})=>{
+  await page.setViewportSize({width,height:700});
+  const data=refreshRows().slice(0,100).map((lead,index)=>({...lead,next_task_due_state:index<50?'today':'upcoming'}));
+  const s=await setup(page,{state:stateFor(),rows:data});await settled(page,s);
+  await page.locator('.m2TabRow [data-q="mine"]').click();await settled(page,s);
+  await expect(page.locator('#inboxList .taskQueueSection')).toHaveText(['Сегодня · 50','Запланировано · 50']);
+  const result=await page.evaluate(async()=>{
+    const list=document.getElementById('inboxList'),children=[...list.children],opener=children[30].querySelector('.m2RowOpen');
+    const item=opener.closest('.leadItem');
+    list.scrollTop=item.offsetTop-list.offsetTop-20;
+    opener.focus({preventScroll:true});
+    const top=item.getBoundingClientRect().top,mutations=[];
+    let blurs=0;
+    opener.addEventListener('blur',()=>blurs++);
+    const observer=new MutationObserver(records=>mutations.push(...records));
+    observer.observe(list,{childList:true});
+    try{
+      const loaded=await WorkspaceV2Inbox.load({preserveScroll:true});
+      return {loaded,mutations:mutations.length+observer.takeRecords().length,
+        sameChildren:list.children.length===children.length&&children.every((node,index)=>node===list.children[index]),
+        focused:document.activeElement===opener,blurs,sameTop:Math.abs(item.getBoundingClientRect().top-top)<1};
+    }finally{observer.disconnect()}
+  });
+  expect(result).toEqual({loaded:true,mutations:0,sameChildren:true,focused:true,blurs:0,sameTop:true});
+  clean(s);
+});
+
 for(const width of [390,430,768,1440])test(`incremental Inbox refresh preserves selection focus anchors and reply ${width}`,async({page,browserName},testInfo)=>{
  await page.setViewportSize({width,height:420});const data=refreshRows(),s=await setup(page,{state:stateFor(),rows:data,avatarImage:portrait});await settled(page,s);
  await expect(row(page).locator('.customerAvatarOpen')).toBeVisible();
