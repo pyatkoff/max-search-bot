@@ -290,6 +290,7 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume', '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume2', '-priority-two');
+    await hotelPublisherButtonWaveConsumer(f, a, a);
     await hotelMaxTransferConsumer(f, a, a);
     await remainingTransferOriginalProof();
     const nextRun={...context,event:'push'};
@@ -364,6 +365,7 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume', '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume2', '-priority-two');
+    await hotelPublisherButtonWaveConsumer(f, r, a);
     await hotelMaxTransferConsumer(f, r, a);
     equal(f.calls.filter(c=>c.method==='PATCH'&&c.path.endsWith('/issues/comments/900')).length,2,
       'two independent waves each make exactly one terminal mutation');
@@ -1157,6 +1159,41 @@ async function hotelPublisherMediaConsumer(f,repositorySha,applicationSha){
     closer.status='in_progress';closer.conclusion=null;await refuses(resolve,'release_pending');
     closer.status=oldStatus;closer.conclusion=oldConclusion;
   }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
+}
+async function hotelPublisherButtonWaveConsumer(f,repositorySha,applicationSha){
+  const branch='ops/anytour-publisher-hotel-button-wave-20261207',ref='refs/heads/'+branch;
+  const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
+  const run={...copy(f.wave.parent),id:47850000001,path:workflow,event:'push',head_branch:branch,
+    repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
+    status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
+  const own={...job('transfer',run,[],null),status:'in_progress'};
+  f.runs.set(run.id,run);f.jobs.set(run.id,[own]);
+  const env={...consumerEnv(run,workflow,'push','transfer'),GITHUB_REF:ref,
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
+  const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
+    after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
+  const planPath='config/anytour_publisher_hotel_button_wave_20261207.json';
+  const bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
+  const plan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
+  let inventory=[run],review=plan;
+  f.hook=({path:route})=>{
+    if(route===R.API_ROOT+'/actions/workflows/'+path.basename(workflow)+'/runs?branch='+encodeURIComponent(branch)+'&per_page=100')
+      return {total_count:inventory.length,workflow_runs:inventory};
+    if(route===R.API_ROOT+'/contents/'+planPath+'?ref='+repositorySha)return review;
+    if(route===R.API_ROOT+'/git/ref/heads/'+branch)return {object:{sha:repositorySha}};
+  };
+  const resolve=()=>R.resolveConsumer({env,event,api:f.api});
+  try{
+    if(repositorySha!==applicationSha){await refuses(resolve,'publisher_media_editor_not_installed');return;}
+    const result=await resolve();
+    equal([result.application_sha,result.perform_actions,result.write_operation,result.publisher_button_wave_digest],
+      [repositorySha,true,'hotel_publisher_button_wave',D(bytes)],
+      'the hotel button wave admits only the installed reply-markup plan');
+    review={...plan,sha:H('different reviewed button wave')};
+    await refuses(resolve,'hotel_transfer_plan_changed');review=plan;
+    inventory=[run,{...copy(run),id:run.id-1,status:'completed',conclusion:'failure'}];
+    await refuses(resolve,'hotel_transfer_replay_forbidden');
+  }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);}
 }
 async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,suffix='',planSuffix=suffix){
   const branch='ops/anytour-publisher-legacy-photo-wave'+suffix+'-20261207',ref='refs/heads/'+branch;

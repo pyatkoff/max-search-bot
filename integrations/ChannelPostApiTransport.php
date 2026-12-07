@@ -82,6 +82,42 @@ final class ChannelPostApiTransport
         return self::postRequest('telegram', $method, $path, $query, $body, false, $token);
     }
 
+    /** Exact reply-markup-only continuation for an installed hotel button wave. */
+    public static function publisherHotelButtonPayload(array $body, string $approvedWave): ?array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherHotelButtonWave.php';
+        if (!AnyTourPublisherHotelButtonWave::supports($approvedWave)
+            || array_keys($body) !== ['chat_id', 'message_id', 'reply_markup']
+            || $body['chat_id'] !== '-1001845835645' || !is_string($body['message_id'])
+            || AnyTourPublisherHotelButtonWave::row($approvedWave, $body['message_id']) === null) return null;
+        $markup = $body['reply_markup'];
+        $rows = is_array($markup) ? ($markup['inline_keyboard'] ?? null) : null;
+        $button = is_array($rows) ? ($rows[0][0] ?? null) : null;
+        if (!is_array($markup) || array_keys($markup) !== ['inline_keyboard']
+            || !is_array($rows) || array_keys($rows) !== [0]
+            || !is_array($rows[0]) || array_keys($rows[0]) !== [0]
+            || !is_array($button) || array_keys($button) !== ['text', 'url']
+            || $button['text'] !== AnyTourPublisherHotelButtonWave::BUTTON
+            || !is_string($button['url'])
+            || preg_match('~\Ahttps://t\.me/anyru_bot\?start=p_[A-Za-z0-9_-]{24}\z~D', $button['url']) !== 1) return null;
+        return $body;
+    }
+
+    /** Rights reads plus one exact button-only Telegram edit; media is never admitted. */
+    public static function publisherHotelButtonRequest(#[\SensitiveParameter] string $token, string $method,
+        string $path, array $query, ?array $body, string $approvedWave): array
+    {
+        $denied = ['http' => 0, 'data' => null, 'transport_error' => true];
+        if ($path !== 'editMessageReplyMarkup') {
+            return in_array($path, ['getMe', 'getChat', 'getChatMember'], true)
+                ? self::publisherButtonRequest($token, $method, $path, $query, $body) : $denied;
+        }
+        if (!preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)
+            || $method !== 'POST' || $query !== [] || !is_array($body)
+            || self::publisherHotelButtonPayload($body, $approvedWave) === null) return $denied;
+        return self::postRequest('telegram', $method, $path, $query, $body, false, $token);
+    }
+
     /** Exact saved-publisher media capability. File IDs and remote upload URLs are excluded. */
     public static function publisherMediaPilotPayload(array $body, ?string $approvedWave = null): ?array
     {

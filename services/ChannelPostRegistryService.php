@@ -424,7 +424,7 @@ final class ChannelPostRegistryService
      */
     public function completeTelegramHotelTransfer(array $reservation, array $row, string $planDigest, array $nativeResponse): array
     {
-        return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, false);
+        return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, false, false);
     }
 
     /** The saved publisher's file ID is usable only through the genuine entry-bot observation. */
@@ -432,22 +432,36 @@ final class ChannelPostRegistryService
     {
         require_once __DIR__.'/../config/AnyTourPublisherLegacyPhotoWave.php';
         if (!AnyTourPublisherLegacyPhotoWave::supports($planDigest)) throw new InvalidArgumentException('hotel_transfer_scope_invalid');
-        return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, true);
+        return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, true, false);
     }
 
-    private function completeHotelTransfer(array $reservation, array $row, string $planDigest, array $nativeResponse, bool $publisherPhoto): array
+    /** Adopt one exact saved-publisher reply-markup response; media and caption remain unchanged. */
+    public function completePublisherHotelButtonTransfer(array $reservation, array $row, string $planDigest,
+        array $nativeResponse): array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherHotelButtonWave.php';
+        if (!AnyTourPublisherHotelButtonWave::supports($planDigest)) {
+            throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+        }
+        return $this->completeHotelTransfer($reservation, $row, $planDigest, $nativeResponse, false, true);
+    }
+
+    private function completeHotelTransfer(array $reservation, array $row, string $planDigest, array $nativeResponse,
+        bool $publisherPhoto, bool $publisherButton): array
     {
         $row = self::telegramHotelTransferRow($row, $planDigest);
         $observed = self::telegramHotelTransferResponse($reservation, $row, $nativeResponse, $publisherPhoto);
         $responseDigest = hash('sha256', self::json(self::canonicalArray($nativeResponse)));
-        return $this->transaction(function () use ($reservation, $row, $planDigest, $nativeResponse, $observed, $responseDigest, $publisherPhoto): array {
+        return $this->transaction(function () use ($reservation, $row, $planDigest, $nativeResponse, $observed,
+            $responseDigest, $publisherPhoto, $publisherButton): array {
             $channel = $this->telegramHotelTransferChannel($row);
             $identity = $this->telegramHotelTransferIdentity($reservation, $channel, $row, $planDigest);
             $id = (int)$identity['id'];
             if ($identity['current_version_id'] === null && ($identity['observed_revision_ms'] !== null || $identity['telegram_sequence'] !== null)) throw new RuntimeException('hotel_transfer_target_changed');
             $previous = $identity['current_version_id'] === null ? null : $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?' . $this->lock(), [(int)$identity['current_version_id'], $id]);
             if ($publisherPhoto && !$previous) throw new RuntimeException('publisher_media_native_observation_required');
-            $kind = $publisherPhoto ? 'telegram_legacy_publisher_transfer_v1' : 'telegram_hotel_transfer_v1';
+            $kind = $publisherButton ? 'telegram_publisher_button_transfer_v1'
+                : ($publisherPhoto ? 'telegram_legacy_publisher_transfer_v1' : 'telegram_hotel_transfer_v1');
             $provenance = ['kind'=>$kind, 'plan_digest'=>$planDigest,
                 'row_digest'=>$reservation['row_digest'], 'response_sha256'=>$responseDigest,
                 'publication_id'=>$id, 'source_publication_id'=>$row['source_publication_id'],
@@ -506,10 +520,12 @@ final class ChannelPostRegistryService
                 || (int)$previous['write_attempts'] !== 0
                 || isset($priorSnapshot['metadata']['hotel_transfer'])
                 || (isset($priorSnapshot['metadata']['hotel_catalog_id']) && (int)$priorSnapshot['metadata']['hotel_catalog_id'] !== $row['hotel_id']))) throw new RuntimeException('hotel_transfer_target_changed');
-            $event = 'authorized-hotel-media:' . $planDigest . ':' . $row['target_message_id'] . ':' . $responseDigest;
+            $event = ($publisherButton ? 'authorized-hotel-button:' : 'authorized-hotel-media:')
+                . $planDigest . ':' . $row['target_message_id'] . ':' . $responseDigest;
             $snapshot = $priorSnapshot ?? $observed;
             if (!$previous) {
-                $snapshot['metadata']['observation_kind'] = 'authorized_admin_media_edit';
+                $snapshot['metadata']['observation_kind'] = $publisherButton
+                    ? 'authorized_admin_button_edit' : 'authorized_admin_media_edit';
                 $snapshot['metadata']['source_event_id'] = $event;
                 $snapshot['metadata']['source_revision_ms'] = (string)$revision;
             }
@@ -523,7 +539,8 @@ final class ChannelPostRegistryService
             $receipt = ['verified'=>true, 'button_verified'=>true, 'media_verified'=>true, 'caption_verified'=>true,
                 'publication_date_verified'=>true, 'completion_kind'=>$kind,
                 'plan_digest'=>$planDigest, 'row_digest'=>$reservation['row_digest'],
-                'provider_response_sha256'=>$responseDigest, 'media_write_attempts'=>1,
+                'provider_response_sha256'=>$responseDigest, 'media_write_attempts'=>$publisherButton ? 0 : 1,
+                'button_write_attempts'=>$publisherButton ? 1 : 0,
                 'request_count'=>0, 'write_attempts'=>0, 'adopted_from_version_id'=>$previous ? (int)$previous['id'] : null];
             $now = self::now();
             $this->execute("INSERT INTO post_versions (publication_id,version_number,content_hash,snapshot_json,state,write_attempts,error_reason,receipt_json,created_at,updated_at) VALUES (?,?,?,?,'sent',0,'',?,?,?)", [$id, $previous ? (int)$previous['version_number'] + 1 : 1, $hash, self::json($snapshot), self::json($receipt), $now, $now]);
@@ -773,6 +790,7 @@ final class ChannelPostRegistryService
     {
         require_once __DIR__ . '/../config/anytour_ranked_transfer_scope_20261123.php';
         require_once __DIR__ . '/../config/AnyTourPublisherLegacyPhotoWave.php';
+        require_once __DIR__ . '/../config/AnyTourPublisherHotelButtonWave.php';
         $keys = AnyTourRankedHotelTransfer46::REGISTRY_FIELDS;
         $actual = array_keys($row); sort($actual); $expected = $keys; sort($expected);
         if ($actual !== $expected || !preg_match('/\A[a-f0-9]{64}\z/D', $planDigest)) throw new InvalidArgumentException('hotel_transfer_plan_invalid');
@@ -780,7 +798,19 @@ final class ChannelPostRegistryService
             393=>['85',247,'1083',1745392994], 1260=>['548',1220,'288',1703918786]];
         $next = hash_equals('30f93518da51279979f7669538f7c09f6096733e9423f755dc21981af821b98d', $planDigest);
         $ranked = AnyTourRankedHotelTransfer46::profile($planDigest);
-        if (AnyTourPublisherLegacyPhotoWave::supports($planDigest)) {
+        if (AnyTourPublisherHotelButtonWave::supports($planDigest)) {
+            $approved = AnyTourPublisherHotelButtonWave::row($planDigest, (string)$row['target_message_id']);
+            if ($approved === null || $row['button_text'] !== AnyTourPublisherHotelButtonWave::BUTTON) {
+                throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+            }
+            foreach (['hotel_id','source_message_id','source_publication_id','target_message_id',
+                'target_published_unixtime','next_caption','next_caption_sha256'] as $key) {
+                if ($row[$key] !== $approved[$key]) throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+            }
+            $next = true;
+            $pairs = [$approved['hotel_id']=>[$approved['source_message_id'],$approved['source_publication_id'],
+                $approved['target_message_id'],$approved['target_published_unixtime']]];
+        } elseif (AnyTourPublisherLegacyPhotoWave::supports($planDigest)) {
             $approved = AnyTourPublisherLegacyPhotoWave::row($planDigest, (string)$row['target_message_id']);
             if ($approved === null || $row['button_text'] !== AnyTourPublisherLegacyPhotoWave::BUTTON) {
                 throw new InvalidArgumentException('hotel_transfer_scope_invalid');

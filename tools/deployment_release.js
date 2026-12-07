@@ -131,6 +131,12 @@ const HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME = Object.freeze({...HOTEL_PUBLI
 const HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME2 = Object.freeze({...HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO,
   branch:'ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207'});
 const HOTEL_PUBLISHER_LEGACY_PLANS = [HOTEL_PUBLISHER_LEGACY_WAVE,HOTEL_PUBLISHER_LEGACY_NEXT,HOTEL_PUBLISHER_LEGACY_CONTINUATION,HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO,HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME,HOTEL_PUBLISHER_LEGACY_PRIORITY_TWO_RESUME2];
+const HOTEL_PUBLISHER_BUTTON_WAVE = Object.freeze({...HOTEL_FOUR_TRANSFER,
+  branch:'ops/anytour-publisher-hotel-button-wave-20261207',
+  workflow:HOTEL_RANKED_46.workflow,operation:'hotel_publisher_button_wave',
+  plan_path:'config/anytour_publisher_hotel_button_wave_20261207.json',plan_size:3852,
+  plan_blob:'e4c27e83b0161c69857a671b78473fdf3620c713',
+  plan_digest:'f727cc1a21c4d1601ae6ea45424084020fa2eab08f38f4047d5800f26ad212e2'});
 const PUBLISHER_MEDIA_ORIGINALS = Object.freeze([
   {kind:'original_final_refusal',run:45567178733,job:139044728610,
     sha:'878c680627d54297c364254687577a03ac5aef6b',workflow:HOTEL_RANKED_46.workflow,
@@ -2572,13 +2578,14 @@ async function resolveHotelTransfer({env,event,api},p=HOTEL_FOUR_TRANSFER) {
   }
   if(p===HOTEL_PUBLISHER_KEYBOARD_PILOT)
     requireValue(result.application_sha===c.sha,'publisher_keyboard_editor_not_installed');
-  if((p===HOTEL_PUBLISHER_MEDIA_PILOT||HOTEL_PUBLISHER_LEGACY_PLANS.includes(p)))
+  if((p===HOTEL_PUBLISHER_MEDIA_PILOT||p===HOTEL_PUBLISHER_BUTTON_WAVE||HOTEL_PUBLISHER_LEGACY_PLANS.includes(p)))
     requireValue(result.application_sha===c.sha,'publisher_media_editor_not_installed');
   const parent = p===HOTEL_PUBLISHER_MEDIA_PILOT ? await provePublisherMediaEvidence(api,c)
     : p.parent_run_id ? await rankedParentEvidence(api, p.parent_run_id, c) : null;
   requireValue((await api('GET',branchPath))?.object?.sha===c.sha,'hotel_transfer_branch_changed');
   return {...await finalResolution(api,c,location,result),write_operation:p.operation,
     ...([HOTEL_PUBLISHER_KEYBOARD_PILOT,HOTEL_PUBLISHER_MEDIA_PILOT].includes(p) ? {publisher_pilot_digest:p.plan_digest} : {}),
+    ...(p===HOTEL_PUBLISHER_BUTTON_WAVE ? {publisher_button_wave_digest:p.plan_digest} : {}),
     ...(HOTEL_PUBLISHER_LEGACY_PLANS.includes(p) ? {publisher_legacy_wave_digest:p.plan_digest} : {}),
     ...(parent ? {parent_evidence:JSON.stringify(parent)} : {})};
 }
@@ -2661,6 +2668,8 @@ async function resolveConsumer({env,event,api,sleep=ms=>new Promise(resolve=>set
     return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_KEYBOARD_PILOT);
   if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_MEDIA_PILOT.branch)
     return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_MEDIA_PILOT);
+  if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_BUTTON_WAVE.branch)
+    return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_BUTTON_WAVE);
   const legacyPhotoPlan=HOTEL_PUBLISHER_LEGACY_PLANS.find(plan=>env.GITHUB_REF==='refs/heads/'+plan.branch);
   if(legacyPhotoPlan)return resolveHotelTransfer({env,event,api},legacyPhotoPlan);
   const rankedBranch = (env.GITHUB_REF || '').replace(/^refs\/heads\//, '');
