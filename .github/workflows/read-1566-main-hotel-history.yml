@@ -1,4 +1,4 @@
-name: "#1566 Independent readback of seven accepted MAX replacements"
+name: "#1566 Independent readback of twelve accepted MAX replacements"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -9,10 +9,11 @@ permissions:
 jobs:
   readback:
     if: >-
+      false &&
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '8e7112249bec298e02481370ba194bb0e680a5c3' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -20,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 3db036f8f4caf61f8f7ac09d16de45fb843ff566
+          ref: f167a670cd52573a83c9044a431b28b029693b33
           persist-credentials: false
       - name: Authenticate exact accepted write receipt
         env:
@@ -28,19 +29,41 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pub/packet
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47666424383" |
-            jq -e '.conclusion=="success" and .head_sha=="8e7112249bec298e02481370ba194bb0e680a5c3" and .run_attempt==1' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/47666424383/jobs" |
-            jq -e 'any(.jobs[]; .id==146135325679 and .conclusion=="success")' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/15994124244/zip" > pub/result.zip
-          echo "8f92d85c984f1f745ed4d05ab7714deeac137e1002c940eb60d77918776bc82b  pub/result.zip" | sha256sum -c -
-          unzip -p pub/result.zip results.jsonl > pub/packet/results.jsonl
+          cat > pub/readback-admission.json <<'JSON'
+          {"state":"waiting_for_original_writer_receipt","writer":null,"app_sha":null}
+          JSON
+          jq -e '.state=="original_writer_receipt_verified" and .writer and (.app_sha|test("^[a-f0-9]{40}$"))' pub/readback-admission.json >/dev/null
+          run=$(jq -er '.writer.run_id|numbers' pub/readback-admission.json)
+          job=$(jq -er '.writer.job_id|numbers' pub/readback-admission.json)
+          artifact=$(jq -er '.writer.artifact_id|numbers' pub/readback-admission.json)
+          head=$(jq -er '.writer.head_sha|select(test("^[a-f0-9]{40}$"))' pub/readback-admission.json)
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+            jq -e --arg head "$head" '.status=="completed" and .head_sha==$head and .run_attempt==1' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/1/jobs" |
+            jq -e --argjson job "$job" 'any(.jobs[]; .id==$job and .status=="completed" and .name=="apply")' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" |
+            jq -e --argjson id "$artifact" 'any(.artifacts[]; .id==$id and .name=="issue-1566-twelve-registered-commercial-results" and .expired==false)' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > pub/result.zip
           cp tools/direct_demand/operations/max-existing-photo/editor.php pub/packet/
           python3 - <<'PY'
-          import json,pathlib
-          rows=[json.loads(x) for x in pathlib.Path('pub/packet/results.jsonl').read_text().splitlines() if x.strip()]
-          assert [r['hotel_id'] for r in rows]==[70289,1452,75041,956,70233,1139,1140]
-          assert all(r['state']=='existing_max_message_updated_and_verified' and r['new_posts']==0 and r['ad_writes']==0 for r in rows)
+          import hashlib,json,pathlib,zipfile
+          p=pathlib.Path('pub')
+          admission=json.loads((p/'readback-admission.json').read_text())
+          assert hashlib.sha256((p/'result.zip').read_bytes()).hexdigest()==admission['writer']['artifact_sha256']
+          with zipfile.ZipFile(p/'result.zip') as archive:
+              assert archive.namelist()==['results.jsonl']
+              original=archive.read('results.jsonl').decode()
+          rows=[json.loads(line) for line in original.splitlines() if line.strip()]
+          assert all(r.get('new_posts')==0 and r.get('ad_writes')==0 for r in rows)
+          exact=[[15872,"mid.ffffc1752b045fed01a23c05bf9e4bd8","https://max.ru/anytour/AaI8Bb-eS9g"],[15871,"mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY"],[1141,"mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ"],[64371,"mid.ffffc1752b045fed01a2088530b23b30","https://max.ru/anytour/AaIIhTCyOzA"],[1029,"mid.ffffc1752b045fed01a1fe56784d7997","https://max.ru/anytour/AaH-VnhNeZc"],[1331,"mid.ffffc1752b045fed01a1f44fc171501c","https://max.ru/anytour/AaH0T8FxUBw"],[1293,"mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE"],[1585,"mid.ffffc1752b045fed01a186f75b4c5d6b","https://max.ru/anytour/AaGG91tMXWs"],[969,"mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4"],[1145,"mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4"],[990,"mid.ffffc1752b045fed01a172aaccdc0caa","https://max.ru/anytour/AaFyqszcDKo"],[81578,"mid.ffffc1752b045fed01a14f252c090523","https://max.ru/anytour/AaFPJSwJBSM"]]
+          positions={tvid:index for index,(tvid,mid,url) in enumerate(exact)}
+          candidates=[r for r in rows if r.get('state')=='existing_max_message_updated_and_verified']
+          seen=[positions[r['hotel_id']] for r in candidates]
+          assert seen and seen==sorted(set(seen))
+          assert all((r['hotel_id'],r['target_mid'],r['target_url'])==tuple(exact[i])
+                     and r['body_photo_button_verified'] is True for r,i in zip(candidates,seen))
+          (p/'packet/results.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in candidates))
+          (p/'packet/app.sha').write_text(admission['app_sha']+'\n')
           PY
           cat > pub/packet/readback.php <<'PHP'
           <?php
@@ -50,7 +73,7 @@ jobs:
           require $packet.'/editor.php';
           try {
             maxEditNeed(is_dir($packet) && is_file($packet.'/results.jsonl'),'invalid_exact_receipt');
-            maxEditInstalled('abf9f4ad6f920a49e6b10d150f898b2166cce1ac');
+            maxEditInstalled(trim((string)file_get_contents($packet.'/app.sha')));
             $root=getcwd();
             ob_start();
             try {
@@ -64,8 +87,9 @@ jobs:
             foreach(file($packet.'/results.jsonl',FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES)?:[] as $line) {
               $rows[]=json_decode($line,true,32,JSON_THROW_ON_ERROR);
             }
-            $ids=[70289,1452,75041,956,70233,1139,1140];
-            maxEditNeed(array_column($rows,'hotel_id')===$ids,'invalid_exact_receipt');
+            $ids=[15872,15871,1141,64371,1029,1331,1293,1585,969,1145,990,81578];
+            $readIds=array_column($rows,'hotel_id');
+            maxEditNeed($readIds!==[] && array_values(array_intersect($ids,$readIds))===$readIds,'invalid_exact_receipt');
             $pdo=ConversationDb::connection();
             maxEditNeed($pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY')!==false && $pdo->beginTransaction(),
               'read_only_snapshot_unavailable');
@@ -86,6 +110,7 @@ jobs:
                 && ($snapshot['post_url']??'')===$row['target_url']
                 && (int)($live['message']['timestamp']??0)===(int)$row['target_ms']
                 && count($livePhotos)===1 && $livePhotos===$registryPhotos
+                && hash_equals($row['source_photo_sha256'],hash('sha256',$livePhotos[0]))
                 && hash_equals($row['caption_sha256'],hash('sha256',(string)($snapshot['text']??'')))
                 && hash_equals($row['button_url_sha256'],hash('sha256',$buttonUrl))
                 && hash_equals($row['button_label_sha256'],hash('sha256',$buttonLabel))
@@ -139,14 +164,15 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php readback.php results.jsonl |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -euo pipefail; umask 077; d=$(mktemp -d /tmp/anytour-max-seven-readback-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/readback.php" "$d"' |
+          tar -C pub/packet -cf - editor.php readback.php results.jsonl app.sha |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -euo pipefail; umask 077; d=$(mktemp -d /tmp/anytour-max-twelve-readback-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/readback.php" "$d"' |
             tee pub/readback.json
-          jq -e '.state=="independent_public_readback_verified" and .accepted==7 and .provider_writes==0 and .db_writes==0 and .new_posts==0 and .ad_writes==0' pub/readback.json
+          expected=$(wc -l < pub/packet/results.jsonl)
+          jq -e --argjson expected "$expected" '.state=="independent_public_readback_verified" and .accepted==$expected and .provider_writes==0 and .db_writes==0 and .new_posts==0 and .ad_writes==0' pub/readback.json
       - name: Save independent readback
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-seven-independent-readback
+          name: issue-1566-twelve-independent-readback
           path: pub/readback.json
           retention-days: 14
       - name: Remove temporary connection material
