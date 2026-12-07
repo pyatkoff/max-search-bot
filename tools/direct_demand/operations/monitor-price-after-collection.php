@@ -56,21 +56,33 @@ function hook_get(string $url,int $max=4000000):string {
     $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>40,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
     $ok=curl_exec($c);$http=curl_getinfo($c,CURLINFO_HTTP_CODE);curl_close($c);hook_need($ok===true&&$http===200,'hook_http_read_failed');return $raw;
 }
-/** Read the same bounded retained-price endpoint locally, without a public HTTPS round trip. */
+/** Read the same retained minima locally, without public HTTPS or diagnostic queries. */
 function hook_retained_source(string $url):string {
     $directory='/var/www/anytoour/data/www/anytoour.ru/data';
-    $script=$directory.'/hotel-monitor-prices-read-v1.php';
-    foreach([$script,$directory.'/hotel-monitor-prices-v1.php',$directory.'/db-v1.php'] as $path){
+    foreach([$directory.'/hotel-monitor-prices-v1.php',$directory.'/db-v1.php'] as $path){
         clearstatcache(true,$path);
         hook_need(realpath($path)===$path&&!is_link($path)&&is_file($path),'hook_retained_source_path_invalid');
     }
     $prefix='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?';
     hook_need(str_starts_with($url,$prefix),'hook_retained_source_url_invalid');
     $query=substr($url,strlen($prefix));
-    $code='parse_str($argv[1],$_GET);$_SERVER["REQUEST_METHOD"]="GET";require $argv[2];';
+    $code=<<<'PHP'
+        require $argv[2].'/db-v1.php';
+        require $argv[2].'/hotel-monitor-prices-v1.php';
+        parse_str($argv[1],$request);
+        $pdo=v2_data_db();
+        $now=(string)$pdo->query('SELECT NOW()')->fetchColumn();
+        $scope=v2_hmp_request($request,substr($now,0,10));
+        $statement=$pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));
+        $statement->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);
+        $result=v2_hmp_payload($scope,$statement->fetchAll(PDO::FETCH_ASSOC),[],$now,gmdate('Y-m-d\TH:i:s\Z'),true);
+        foreach($result['items'] as &$item) unset($item['coverage'],$item['diagnostic']);
+        unset($item);
+        echo json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        PHP;
     $process=proc_open(
         ['/usr/bin/timeout','--kill-after=1','12',PHP_BINARY,'-d','display_errors=0','-d','log_errors=0',
-            '-r',$code,$query,$script],
+            '-r',$code,$query,$directory],
         [['file','/dev/null','r'],['pipe','w'],['file','/dev/null','w']],$pipes,$directory
     );
     hook_need(is_resource($process),'hook_http_read_failed');
@@ -78,10 +90,6 @@ function hook_retained_source(string $url):string {
     fclose($pipes[1]);
     $exit=proc_close($process);
     hook_need($exit===0&&is_string($raw)&&$raw!==''&&strlen($raw)<=4000000,'hook_http_read_failed');
-    $response=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
-    // CLI does not propagate the endpoint's HTTP status. Keep its temporary
-    // failures eligible for the same bounded, smaller-batch retry.
-    hook_need(($response['ok']??null)===true,'hook_http_read_failed');
     return $raw;
 }
 function hook_child(string $source,array $constants,?array &$failure=null):array {
