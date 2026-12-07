@@ -164,7 +164,21 @@ async function sourceChecks(get, head, R) {
     const matches = runs.filter(run => run.path === path && run.event === 'pull_request');
     proof(matches.length === 1, 'successor_checks_missing');
     const run = matches[0];
-    R.runIdentity(run, {id:run.id,attempt:1,head,workflow:path,event:'pull_request',branch:BRANCH});
+    const visualRetry = file === 'workspace-v2-visual-qa.yml' && run.run_attempt === 2;
+    R.runIdentity(run, {id:run.id,attempt:visualRetry ? 2 : 1,head,workflow:path,event:'pull_request',branch:BRANCH});
+    if (visualRetry) {
+      // The final workflow job already authenticates all browser receipts
+      // against github.run_attempt. Require that completed aggregate itself.
+      const current = await get('/actions/runs/' + run.id + '/attempts/2');
+      R.runIdentity(current, {id:run.id,attempt:2,head,workflow:path,event:'pull_request',branch:BRANCH});
+      const jobs = R.boundedList(await get('/actions/runs/' + run.id + '/attempts/2/jobs?per_page=100'),
+        'jobs', 'successor_visual_jobs_incomplete');
+      const final = jobs.filter(job => job.name === 'screenshots');
+      proof(final.length === 1 && final[0].run_id === run.id && final[0].run_attempt === 2
+        && final[0].head_sha === head && final[0].status === 'completed'
+        && final[0].conclusion === 'success', 'successor_visual_attempt_unconfirmed');
+      exactStep(final[0], 'Require the selected current-run evidence', 'success');
+    }
   }
 }
 
