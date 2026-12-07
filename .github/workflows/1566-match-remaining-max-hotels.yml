@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '546fbd7e22dc90915cfc2f9ffc3c3cb7eb4f5c45' &&
+      github.event.before == 'f60d0267f7783179e2a44ddbe61fc71d3f74ab46' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -103,8 +103,11 @@ jobs:
                   'self_token'=>is_array($resolved)&&($resolved['message_id']??'')===$mid,
                   'no_link_stub'=>empty($msg['link']), 'substantive'=>mb_strlen(trim($text))>=60,
                 ];
-                foreach(['text','attachments','markup','keyboard'] as $field)
+                foreach(['text','markup'] as $field)
                   $checks['snapshot_'.$field]=($live[$field]??null)===($p['snapshot'][$field]??null);
+                $checks['stable_photo']=maxEditPhotos($live)===maxEditPhotos($p['snapshot']);
+                $checks['stored_keyboard']=empty($p['snapshot']['keyboard'])
+                  ||ChannelPostIncomingAdapter::containsOnlyButton($p['snapshot'],$button,$label);
                 $differences=array_keys(array_filter($checks,static fn(bool $ok):bool=>!$ok));
                 if($differences!==[])
                   throw new RuntimeException('target_diff_'.implode('__',$differences));
