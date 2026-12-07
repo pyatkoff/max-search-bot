@@ -602,6 +602,13 @@ for filename in ['max-tls-preflight.yml','max-production-health.yml','telegram-p
     w = load(filename)
     check("format('deploy-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt)" in w['run-name'],
           'exact upstream attempt metadata: '+filename)
+telegram_health = load('telegram-production-health.yml')
+telegram_health_run = next(s for s in telegram_health['jobs']['inspect']['steps']
+                           if s.get('name') == 'Inspect Telegram webhook and exercise real controller smoke')['run']
+check('for attempt in 1 2 3' in telegram_health_run and 'sleep 10' in telegram_health_run
+      and telegram_health_run.count('telegram_webhook_status.php') == 1
+      and 'pending_update_count": 0' in telegram_health_run,
+      'Telegram health permits only three bounded read-only backlog observations')
 tls_continuation = load('max-tls-preflight.yml')
 tls_events = tls_continuation.get('on',tls_continuation.get(True))
 check(set(tls_events) == {'push','workflow_run','workflow_dispatch'}, 'TLS continuation adds no timer or new workflow')
