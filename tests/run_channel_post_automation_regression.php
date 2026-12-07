@@ -2759,6 +2759,11 @@ channelPostCheck('the next installed wave has six different exact destinations a
 $continuedWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::CONTINUATION_DIGEST);
 channelPostCheck('continuation has only the five destinations the original publisher never reached',
     $continuedWave['rows'], array_slice($nextWave['rows'], 1));
+$priorityTwo = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::PRIORITY_TWO_DIGEST);
+channelPostCheck('priority pair keeps only the two exact agreed destinations',
+    array_column($priorityTwo['rows'], 'target_message_id'), ['1725','1706']);
+channelPostCheck('priority pair keeps the two exact agreed hotels',
+    array_column($priorityTwo['rows'], 'hotel_id'), [50261,54914]);
 channelPostCheck('the native completion survives an independent stale public keyboard read',
     AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static function (): void {
         throw new RuntimeException('transfer_target_keyboard_changed');
