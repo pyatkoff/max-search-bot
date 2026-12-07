@@ -124,8 +124,9 @@ final class ChannelPostApiTransport
         if (!$size || ($size[2] ?? null) !== IMAGETYPE_JPEG || $size[0] < 1 || $size[1] < 1
             || $size[0] + $size[1] > 10000 || max($size[0], $size[1]) > 20 * min($size[0], $size[1])) return null;
         if ($approvedRow !== null && ($media['caption'] !== $approvedRow['next_caption']
-            || !hash_equals($approvedRow['photo_sha256'], $photo['sha256'])
-            || strlen($bytes) !== $approvedRow['photo_bytes'])) return null;
+            || (($approvedRow['photo_from_current_source'] ?? false) !== true
+                && (!hash_equals($approvedRow['photo_sha256'], $photo['sha256'])
+                    || strlen($bytes) !== $approvedRow['photo_bytes'])))) return null;
         return $body;
     }
 
