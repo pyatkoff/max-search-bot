@@ -1,47 +1,48 @@
 {
     "ok": true,
-    "generated_at": "2026-12-07T11:24:50+00:00",
+    "generated_at": "2026-12-07T12:23:38+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 19,
-        "raw_sessions": 19,
+        "sessions": 23,
+        "raw_sessions": 23,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 19,
+            "resolved": 23,
             "unresolved": 0
         },
-        "started": 18,
+        "started": 22,
         "needs_collected": 3,
         "tours_opened": 3,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 14,
-        "manager_replied": 14,
-        "customer_replied_after_manager": 8,
+        "manager_requested": 18,
+        "manager_replied": 18,
+        "customer_replied_after_manager": 11,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 13,
+            "answered_after_90s": 17,
             "still_unanswered": 0,
-            "measured_responses": 13,
-            "avg_seconds": 28789,
-            "max_seconds": 54710
+            "measured_responses": 17,
+            "avg_seconds": 28300,
+            "max_seconds": 61676
         },
         "drop_points": {
-            "customer_replied_after_manager": 8,
-            "manager_replied": 6,
+            "customer_replied_after_manager": 11,
+            "manager_replied": 7,
             "collecting_needs": 4,
             "started_only": 1
         },
         "flags": {
-            "repeated_same_input": 1
+            "repeated_same_input": 3,
+            "repeated_callback_input": 1
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-07T11:24:50Z",
+        "sampled_at": "2026-12-07T12:23:38Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -60,6 +61,6 @@
         },
         "queue_total": 141
     },
-    "since_utc": "2026-12-07 10:24:50",
+    "since_utc": "2026-12-07 11:23:38",
     "public_redacted": true
 }
