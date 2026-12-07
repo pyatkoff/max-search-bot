@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '0e6a1e95d5cd82d838a3b8d1e599241e4f411458' &&
+      github.event.before == '546fbd7e22dc90915cfc2f9ffc3c3cb7eb4f5c45' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -97,11 +97,17 @@ jobs:
                 $button=ChannelPostButtonTransport::buttonUrl($p); $label=ChannelPostButtonTransport::buttonLabel($p);
                 $url=maxEditUrl($mid,'-68765999669267');
                 $resolved=$registry->resolveToken('anytour','max',$p['bot_key'],$p['start_payload']);
-                if($url!==$approvedTarget['url']||!$same($live,$p['snapshot'])||$types!==['image']
-                  ||$button===''||$label===''||!ChannelPostIncomingAdapter::containsOnlyButton($live,$button,$label)
-                  ||!is_array($resolved)||($resolved['message_id']??'')!==$mid||!empty($msg['link'])
-                  ||mb_strlen(trim($text))<60)
-                  throw new RuntimeException('exact_target_preimage_or_button_changed');
+                $checks=[
+                  'exact_url'=>$url===$approvedTarget['url'], 'one_image'=>$types===['image'],
+                  'known_button'=>$button!==''&&$label!==''&&ChannelPostIncomingAdapter::containsOnlyButton($live,$button,$label),
+                  'self_token'=>is_array($resolved)&&($resolved['message_id']??'')===$mid,
+                  'no_link_stub'=>empty($msg['link']), 'substantive'=>mb_strlen(trim($text))>=60,
+                ];
+                foreach(['text','attachments','markup','keyboard'] as $field)
+                  $checks['snapshot_'.$field]=($live[$field]??null)===($p['snapshot'][$field]??null);
+                $differences=array_keys(array_filter($checks,static fn(bool $ok):bool=>!$ok));
+                if($differences!==[])
+                  throw new RuntimeException('target_diff_'.implode('__',$differences));
                 $configVersions[(int)$p['channel']['config_version']]=true;
                 $targets[]=['publication_id'=>$publicationId,'version_id'=>(int)$p['version_id'],
                   'content_hash'=>$p['content_hash'],'mid'=>$mid,'url'=>$url,'published_ms'=>(int)($msg['timestamp']??0),
