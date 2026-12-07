@@ -285,6 +285,7 @@ async function gitBridge(){
     await hotelPublisherKeyboardConsumer(f, a, a);
     await hotelPublisherMediaConsumer(f, a, a);
     await hotelPublisherLegacyWaveConsumer(f, a, a);
+    await hotelPublisherLegacyWaveConsumer(f, a, a, true);
     await hotelMaxTransferConsumer(f, a, a);
     await remainingTransferOriginalProof();
     const nextRun={...context,event:'push'};
@@ -354,6 +355,7 @@ async function gitBridge(){
     await hotelPublisherKeyboardConsumer(f, r, a);
     await hotelPublisherMediaConsumer(f, r, a);
     await hotelPublisherLegacyWaveConsumer(f, r, a);
+    await hotelPublisherLegacyWaveConsumer(f, r, a, true);
     await hotelMaxTransferConsumer(f, r, a);
     equal(f.calls.filter(c=>c.method==='PATCH'&&c.path.endsWith('/issues/comments/900')).length,2,
       'two independent waves each make exactly one terminal mutation');
@@ -1148,8 +1150,9 @@ async function hotelPublisherMediaConsumer(f,repositorySha,applicationSha){
     closer.status=oldStatus;closer.conclusion=oldConclusion;
   }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
 }
-async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha){
-  const branch='ops/anytour-publisher-legacy-photo-wave-20261207',ref='refs/heads/'+branch;
+async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,next=false){
+  const suffix=next?'-next':'';
+  const branch='ops/anytour-publisher-legacy-photo-wave'+suffix+'-20261207',ref='refs/heads/'+branch;
   const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
   const run={...copy(f.wave.parent),id:47785000001,path:workflow,event:'push',head_branch:branch,
     repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
@@ -1160,7 +1163,7 @@ async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha){
     GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
   const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
     after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
-  const planPath='config/anytour_publisher_legacy_photo_wave_20261207.json';
+  const planPath='config/anytour_publisher_legacy_photo_wave'+suffix.replace('-','_')+'_20261207.json';
   const bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
   const plan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
   let inventory=[run],review=plan;
