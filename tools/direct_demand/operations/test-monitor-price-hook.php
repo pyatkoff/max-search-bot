@@ -885,10 +885,11 @@ $monitorMode=true;eval($pinSelection);$monitorPins=$accepted;
 hook_test_check($legacyPins['services/ChannelPostAutomationService.php']==='f5975ab95de5f45e087eb7a0f768f566c5bca648'
     &&$legacyPins['services/ChannelPostRegistryService.php']==='a407757b9ac54a9e286900d34385d519d22b8c84','legacy_manual_pin_scope_changed');
 hook_test_check(count($monitorPins)===23
-    &&$monitorPins['integrations/ChannelPostApiTransport.php']==='8c6d048f6167828f17b8b38779050f6b7eb37c78'
+    &&$monitorPins['integrations/ChannelPostApiTransport.php']==='54f404ba965392bdb8c6df8468436531b0204235'
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
     &&$monitorPins['services/ChannelPostButtonTransport.php']==='96732057da765a833df339e41a2c470eaedcec0a'
-    &&$monitorPins['services/ChannelPostRegistryService.php']==='e193efd41e3eb253d0973876f7f28c990c6832cc'
+    &&$monitorPins['services/ChannelPostMediaService.php']==='31b49594a7cc59ca4ccbef54d920e32860fbbe15'
+    &&$monitorPins['services/ChannelPostRegistryService.php']==='ae946aa72986193b91e5389c2608f5d49bec358c'
     &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
     &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_monitor_pins_missing');
 $bundlePath=tempnam(sys_get_temp_dir(),'monitor-pin-test-');

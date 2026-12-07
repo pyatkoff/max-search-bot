@@ -65,6 +65,7 @@ function clearstatcache(bool $clear=false,string $path=''):void {}
 function fstat($handle):array { global $fixture;return ++$fixture['fstat_calls']===1?$fixture['opened']:$fixture['after']; }
 function lstat(string $path):array { global $fixture;return ++$fixture['lstat_calls']===1?$fixture['named']:$fixture['named_after']; }
 function time():int { global $fixture;return $fixture['clock']; }
+function sleep(int $seconds):int { global $fixture;$fixture['clock']+=$seconds;return 0; }
 function hrtime(bool $number=false):int|array { global $fixture;return ++$fixture['ticks']*1000000; }
 function monitor_hook_read_history($handle):array { global $fixture;$fixture['events'][]='history';return $fixture['history']; }
 function hook_append($handle,array $state):void { global $fixture;$fixture['events'][]='append';$fixture['appends'][]=$state; }
@@ -83,6 +84,14 @@ function hook_snapshots(array $rows,DateTimeImmutable $today,?callable $callback
     return $snapshots;
 }
 function hook_journal(string $operation):array { return ['operation'=>$operation,'complete'=>true]; }
+function hook_get(string $url,int $max=4000000,int $timeout=40):string {
+    global $fixture;
+    check($url==='https://app.anytoour.ru/feed/hotel-posts-all.xml'&&$max===4000000,'unexpected_fixture_public_read');
+    $fixture['public_timeouts'][]=$timeout;
+    $body=array_shift($fixture['public_responses']);
+    if($body===null){$fixture['clock']+=$timeout;throw new RuntimeException('hook_http_read_failed');}
+    return $body;
+}
 function monitor_hook_apply_abandonment(array $state,array $journal):?array { return null; }
 function hook_prepare_feed(array $journal,string $installed):array {
     return ['operation'=>'fixture-feed','files'=>[['name'=>'fixture.xml','sha256'=>str_repeat('b',64),'bytes'=>1,'rows'=>1,'expected_previous_sha256'=>str_repeat('c',64)]]];
@@ -96,7 +105,7 @@ $pins=[];foreach(range(1,23) as $id)$pins['fixture-'.$id.'.php']=sha1('fixture-'
 define(__NAMESPACE__.'\HOOK_ACCEPTED_BASE',str_repeat('a',40));
 define(__NAMESPACE__.'\HOOK_RUNTIME_PINS_B64',base64_encode(json_encode($pins,JSON_THROW_ON_ERROR)));
 define(__NAMESPACE__.'\HOOK_WRITER_B64',base64_encode('fixture-writer'));
-foreach(['hook_need','hook_git','hook_runtime','hook_measure','hook_finish_feed'] as $name)define_source(source_function($driver,$name));
+foreach(['hook_need','hook_git','hook_runtime','hook_measure','hook_finish_feed','hook_verify_public_feed'] as $name)define_source(source_function($driver,$name));
 foreach(['need','read_git'] as $name)define_source(source_function($inspector,$name));
 foreach(['monitor_hook_order','monitor_hook_can_start_pair','monitor_hook_snapshot_refresh_due'] as $name)define_source(source_function($contract,$name));
 function runtime_replies(string $head):array {
@@ -106,6 +115,22 @@ function runtime_replies(string $head):array {
         ['command'=>"'merge-base' '--is-ancestor'",'lines'=>[],'status'=>0],
         ['command'=>"'hash-object' '--'",'lines'=>array_values($pins),'status'=>0]];
 }
+// Public retry can reconcile a transient timeout. It never invokes a write or
+// accepts a different hash, and the original writer's cutoff stays binding.
+$feedUrl='https://app.anytoour.ru/feed/hotel-posts-all.xml';
+$feedHash=hash('sha256','confirmed bytes');
+reset_fixture();$fixture['public_responses']=[null,'confirmed bytes'];
+hook_verify_public_feed($feedUrl,$feedHash,1060);
+check($fixture['public_timeouts']===[12,12]&&time()===1013,'transient_public_read_not_retried');
+reset_fixture();$fixture['public_responses']=['different bytes','confirmed bytes'];
+reject(fn()=>hook_verify_public_feed($feedUrl,$feedHash,1060),'hook_public_feed_readback_pending');
+check($fixture['public_timeouts']===[12],'mismatched_public_hash_retried');
+reset_fixture();$fixture['public_responses']=[null,'confirmed bytes'];
+reject(fn()=>hook_verify_public_feed($feedUrl,$feedHash,1004),'hook_public_feed_readback_pending');
+check($fixture['public_timeouts']===[3]&&time()===1003,'public_read_crossed_writer_cutoff');
+reset_fixture();$fixture['public_responses']=[null,null,null,'confirmed bytes'];
+reject(fn()=>hook_verify_public_feed($feedUrl,$feedHash,1060),'hook_public_feed_readback_pending');
+check($fixture['public_timeouts']===[12,12,12]&&time()===1039,'public_read_exceeded_three_attempts');
 
 // Git failure with empty output cannot become a clean runtime. Batch comparison
 // must retain all 23 pins in their original order and propagate process errors.

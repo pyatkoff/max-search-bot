@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-// Bundled by build-monitor-price-hook.py and invoked once by the existing collector.
+// Bundled by build-monitor-price-hook.py for the existing receipt-bound publisher.
 // No public handler, scheduler, supplier client, new publication or Site write.
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
@@ -51,10 +51,69 @@ function hook_append($lock,array $state):void {
     hook_need(fseek($lock,0,SEEK_END)===0&&fwrite($lock,$raw)===strlen($raw)&&fflush($lock),'hook_journal_write_failed');
     if(function_exists('fsync'))hook_need(fsync($lock),'hook_journal_sync_failed');
 }
-function hook_get(string $url,int $max=4000000):string {
+function hook_get(string $url,int $max=4000000,int $timeout=40):string {
     $u=parse_url($url);hook_need(($u['scheme']??'')==='https'&&in_array($u['host']??'',['anytoour.ru','app.anytoour.ru'],true),'hook_read_host_invalid');
-    $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>40,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
+    $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>min(10,$timeout),CURLOPT_TIMEOUT=>$timeout,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
     $ok=curl_exec($c);$http=curl_getinfo($c,CURLINFO_HTTP_CODE);curl_close($c);hook_need($ok===true&&$http===200,'hook_http_read_failed');return $raw;
+}
+/** A transient public read may be retried without invoking the feed writer again. */
+function hook_verify_public_feed(string $url,string $expected,?int $deadline):void {
+    if($deadline===null){
+        hook_need(hash('sha256',hook_get($url))===$expected,'hook_public_feed_readback_pending');
+        return;
+    }
+    for($attempt=1;$attempt<=3;$attempt++){
+        $timeout=min(12,$deadline-time()-1);
+        hook_need($timeout>=1,'hook_public_feed_readback_pending');
+        try {
+            $contents=hook_get($url,4000000,$timeout);
+        } catch(RuntimeException $error){
+            if($error->getMessage()!=='hook_http_read_failed')throw $error;
+            if($attempt===3||time()+$attempt+1>=$deadline){
+                throw new RuntimeException('hook_public_feed_readback_pending',0,$error);
+            }
+            sleep($attempt);
+            continue;
+        }
+        hook_need(hash('sha256',$contents)===$expected,'hook_public_feed_readback_pending');
+        return;
+    }
+}
+/** Read the same retained minima locally, without public HTTPS or diagnostic queries. */
+function hook_retained_source(string $url):string {
+    $directory='/var/www/anytoour/data/www/anytoour.ru/data';
+    foreach([$directory.'/hotel-monitor-prices-v1.php',$directory.'/db-v1.php'] as $path){
+        clearstatcache(true,$path);
+        hook_need(realpath($path)===$path&&!is_link($path)&&is_file($path),'hook_retained_source_path_invalid');
+    }
+    $prefix='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?';
+    hook_need(str_starts_with($url,$prefix),'hook_retained_source_url_invalid');
+    $query=substr($url,strlen($prefix));
+    $code=<<<'PHP'
+        require $argv[2].'/db-v1.php';
+        require $argv[2].'/hotel-monitor-prices-v1.php';
+        parse_str($argv[1],$request);
+        $pdo=v2_data_db();
+        $now=(string)$pdo->query('SELECT NOW()')->fetchColumn();
+        $scope=v2_hmp_request($request,substr($now,0,10));
+        $statement=$pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));
+        $statement->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);
+        $result=v2_hmp_payload($scope,$statement->fetchAll(PDO::FETCH_ASSOC),[],$now,gmdate('Y-m-d\TH:i:s\Z'),true);
+        foreach($result['items'] as &$item) unset($item['coverage'],$item['diagnostic']);
+        unset($item);
+        echo json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        PHP;
+    $process=proc_open(
+        ['/usr/bin/timeout','--kill-after=1','12',PHP_BINARY,'-d','display_errors=0','-d','log_errors=0',
+            '-r',$code,$query,$directory],
+        [['file','/dev/null','r'],['pipe','w'],['file','/dev/null','w']],$pipes,$directory
+    );
+    hook_need(is_resource($process),'hook_http_read_failed');
+    $raw=stream_get_contents($pipes[1],4000001);
+    fclose($pipes[1]);
+    $exit=proc_close($process);
+    hook_need($exit===0&&is_string($raw)&&$raw!==''&&strlen($raw)<=4000000,'hook_http_read_failed');
+    return $raw;
 }
 function hook_child(string $source,array $constants,?array &$failure=null):array {
     $failure=null;
@@ -275,10 +334,11 @@ function hook_finish_feed(array &$state,$lock,string $installed,array &$out):str
         catch(Throwable $e){if($failure!==null){$state['pending']['child_failure']=$failure;hook_append($lock,$state);}throw $e;}
     }
     // Unknown feed outcome is reconciled by exact local + public hashes only, never replayed.
-    hook_measure($out,'feed_readback',function()use($state):void{
+    $publicReadDeadline=$out['native_receipt']['deadline']??null;
+    hook_measure($out,'feed_readback',function()use($state,$publicReadDeadline):void{
         foreach($state['pending']['files'] as $file){
             hook_need(hash('sha256',hook_read(getcwd().'/feed/'.$file['name'],4000000))===$file['sha256'],'hook_feed_outcome_unresolved_stop');
-            hook_need(hash('sha256',hook_get('https://app.anytoour.ru/feed/'.$file['name']))===$file['sha256'],'hook_public_feed_readback_pending');
+            hook_verify_public_feed('https://app.anytoour.ru/feed/'.$file['name'],$file['sha256'],$publicReadDeadline);
         }
     });
     $state['completed'][$pending['tourvisor_hotel_id']]=['operation'=>$pending['operation'],'at'=>gmdate('c'),'feed_operation'=>$state['pending']['feed_operation']];
@@ -287,7 +347,7 @@ function hook_finish_feed(array &$state,$lock,string $installed,array &$out):str
 }
 
 /** Claim the collector's existing advisory lock and read its private original receipt. */
-function hook_native_receipt(string $expectedSha,int $now):array {
+function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
     $path=$dir.'/last-collection.json';
     hook_need(realpath($dir)===$dir&&(fileperms($dir)&077)===0,'hook_native_receipt_path_invalid');
@@ -311,7 +371,9 @@ function hook_native_receipt(string $expectedSha,int $now):array {
     hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
     // Keep this PDO session alive through the publisher. Process exit releases the lock.
     $raw=hook_read($path,262144);
-    return monitor_hook_native_receipt($raw,$expectedSha,$now);
+    return $standing
+        ? monitor_hook_standalone_receipt($raw,$expectedSha,$now)
+        : monitor_hook_native_receipt($raw,$expectedSha,$now);
 }
 
 /** Read authority over the existing SSH session. GitHub credentials stay on its runner. */
@@ -450,7 +512,7 @@ try{
         hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1 && ($standing
             || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1),
             'hook_native_permit_input_invalid');
-        $nativeReceipt=hook_native_receipt($argv[2],$startedAt);
+        $nativeReceipt=hook_native_receipt($argv[2],$startedAt,$standing);
         $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
         $out['native_receipt']=$nativeReceipt;
     }
@@ -575,13 +637,12 @@ try{
     if ($promotedCutoff !== null) $pairPolicy['admit_until'] = $promotedCutoff;
     if ($native) $out['promoted_reserved_seconds'] = $promotedCutoff === null ? 0 : $policy['admit_until'] - $promotedCutoff;
     $snapshotsFetchedAt=time();
-    // Native admission is tied to the collector's deadline. Read each ordered
-    // group when we reach it, and check the cutoff before every HTTP retry.
+    // Read each ordered group when we reach it and check the cutoff before every retry.
     $snapshots=$native ? [] : hook_measure($out,'monitor_read',fn()=>hook_snapshots($roster,$today));
     $out['snapshot_reads']=$native ? 0 : 1;
     $nativeRead=static function(string $url)use(&$pairPolicy):string {
         hook_need(time()<$pairPolicy['admit_until'],'hook_native_deadline_elapsed');
-        return hook_get($url);
+        return hook_retained_source($url);
     };
     foreach($roster as $rosterIndex=>$row){
         if(!$inspect&&!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
