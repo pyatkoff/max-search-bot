@@ -131,11 +131,21 @@ jobs:
           remote="${DEPLOY_USER}@${DEPLOY_HOST}"
           health_file="$RUNNER_TEMP/telegram-active-health.json"
           smoke_file="$RUNNER_TEMP/telegram-start-smoke.txt"
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=no -i "$RUNNER_TEMP/deploy_key" "$remote" \
-            'cd /var/www/anytoour/data/www/app.anytoour.ru && php tools/telegram_webhook_status.php' > "$health_file"
-          cat "$health_file"
-          grep -Fq '"url": "https://app.anytoour.ru/telegram_webhook.php"' "$health_file"
-          grep -Fq '"pending_update_count": 0' "$health_file"
+          for attempt in 1 2 3; do
+            ssh -o BatchMode=yes -o StrictHostKeyChecking=no -i "$RUNNER_TEMP/deploy_key" "$remote" \
+              'cd /var/www/anytoour/data/www/app.anytoour.ru && php tools/telegram_webhook_status.php' > "$health_file"
+            cat "$health_file"
+            grep -Fq '"url": "https://app.anytoour.ru/telegram_webhook.php"' "$health_file"
+            if grep -Fq '"pending_update_count": 0' "$health_file"; then
+              break
+            fi
+            if test "$attempt" = 3; then
+              echo 'Telegram webhook backlog remained nonzero after three read-only observations' >&2
+              exit 1
+            fi
+            echo "Telegram webhook backlog is nonzero; waiting for natural delivery (attempt $attempt/3)"
+            sleep 10
+          done
           ssh -o BatchMode=yes -o StrictHostKeyChecking=no -i "$RUNNER_TEMP/deploy_key" "$remote" \
             'cd /var/www/anytoour/data/www/app.anytoour.ru && php tools/telegram_start_smoke.php' > "$smoke_file"
           cat "$smoke_file"
