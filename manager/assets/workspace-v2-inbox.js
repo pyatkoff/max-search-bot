@@ -213,7 +213,8 @@ function renderList(rows,{preserveScroll=true}={}){
    anchor=existingRows.find(node=>node.getBoundingClientRect().bottom>top+1)||null;
    if(anchor)anchorTop=anchor.getBoundingClientRect().top;
  }
- const nodes=[],changedNodes=new Set(),claimed=new Set(),showTaskSections=S.queue==='mine'&&!String(S.leadTaskFilter||'').trim();
+ const nodes=[],changedNodes=new Set(),claimed=new Set();
+ const showTaskSections=S.queue==='mine'&&!String(S.leadTaskFilter||'').trim()&&window.Manager2Presentation?.showInboxTaskSections?.()!==false;
  const counts={},previousHeadings=new Map(),sections=showTaskSections?rows.map(taskSectionMeta):[];
  for(const {key} of sections)counts[key]=(counts[key]||0)+1;
  if(showTaskSections)for(const heading of box.querySelectorAll('.taskQueueSection[data-task-section]')){

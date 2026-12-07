@@ -368,9 +368,6 @@
     }
     const byId=new Map(rows.map(row=>[Number(row.id),row])),now=new Date(),day=window.ManagerTime?.wallDate(now)?.toISOString().slice(0,10)||'',activityChanged=day!==inboxActivityDay;inboxActivityDay=day;
     // Render from the authorized canonical list; this hook only compacts its nodes.
-    document.querySelectorAll('#inboxList .taskQueueSection').forEach(el=>{
-      if(section!=='tasks')el.remove();
-    });
     document.querySelectorAll('#inboxList .leadItem').forEach(el=>{
       const c=byId.get(Number(el.dataset.conversationId));if(!c)return;
       const plan=el.querySelector('.m2PlanAction');if(plan)plan.hidden=section!=='tasks';
@@ -766,6 +763,6 @@
     updateClock();setInterval(updateClock,60000);syncNavigation();
   }
   installSelectionLoader();
-  window.Manager2Presentation={enhanceLeadCard,enhanceTasks,enhanceConversationActions,focusConversationTool,registerConversationTool,conversationHistoryTarget,revealTaskDraft,revealTaskPlanner,budgetFact,navigate,syncNavigation,listFilters,salesCoverage,enhanceInbox,enhanceInboxMarkers,ownershipSignal,formatInboxActivity,openClientCard,closeClientCard,syncClientCard,syncSelectionLauncher,openPromiseSelectionForTask,revealInboxSearch,syncPersonalChrome};
+  window.Manager2Presentation={enhanceLeadCard,enhanceTasks,enhanceConversationActions,focusConversationTool,registerConversationTool,conversationHistoryTarget,revealTaskDraft,revealTaskPlanner,budgetFact,navigate,syncNavigation,listFilters,salesCoverage,showInboxTaskSections:()=>section==='tasks',enhanceInbox,enhanceInboxMarkers,ownershipSignal,formatInboxActivity,openClientCard,closeClientCard,syncClientCard,syncSelectionLauncher,openPromiseSelectionForTask,revealInboxSearch,syncPersonalChrome};
   init();
 })();
