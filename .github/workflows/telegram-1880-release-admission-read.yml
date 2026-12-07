@@ -1,0 +1,27 @@
+name: Telegram 1880 bound release admission
+on:
+  push:
+    branches: [audit/telegram-1880-bound-release-admission-20261207]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Read current release ownership and exact candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 5ae56a24c21a4e2a60838611d6bf8b598fd9f2cc
+          node tools/release_priority.js --admit 1880 5ae56a24c21a4e2a60838611d6bf8b598fd9f2cc bdd5cb023bf0c6252bf40506ffbb8d62359c2d8f --publisher 6930365076 226193297 2026-12-07T10:08:50Z
