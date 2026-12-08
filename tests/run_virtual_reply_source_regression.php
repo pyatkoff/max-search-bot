@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../services/ProjectConfig.php';
 require_once __DIR__.'/../services/VirtualReplySourceReader.php';
-require_once __DIR__.'/../services/AnyTourArchiveBenchmarkPilot.php';
+require_once __DIR__.'/../services/AnyTourArchiveBenchmarkCheckpoint.php';
 
 $passed = 0; $failed = 0;
 function sourceCheck(string $name, bool $ok): void {
@@ -570,6 +570,131 @@ sourceCheck('serialized rows hide original identifiers and isolate the actual an
     && !str_contains($line, 'Анна') && str_contains($restored['human_manager_reply'], '[имя скрыто]')
     && !str_contains(ManagerQwenShadowLedger::json($restored['frozen_payload']), 'Подберу варианты'));
 echo 'ARCHIVE_BENCHMARK_SYNTHETIC ' . ManagerQwenShadowLedger::json($pilot['summary']) . "\n";
+
+// A synthetic scan makes the time boundary deterministic while exercising the same checkpoint as APP.
+$resumeRows = [];
+$fixturePeers = [];
+for ($number = 1; count($fixturePeers) < 52; $number++) {
+    $fixturePeer = hash('sha256', 'archive-resume-fixture-' . $number);
+    if (AnyTourArchiveBenchmarkPilot::evalPeer($fixturePeer, $secret)) $fixturePeers[] = $fixturePeer;
+}
+$fixture = static function (int $id, string $peer, string $category, string $text) use ($first): array {
+    $source = $first;
+    $source['source_id'] = $id;
+    $source['sampling']['identity_keys'] = [$peer];
+    $source['sampling']['kind'] = $category === 'no_contact' ? 'social' : 'question';
+    $source['payload']['cutoff']['native_message_id'] = (string) $id;
+    $source['payload']['history_incomplete'] = $category === 'incomplete';
+    $focal = &$source['payload']['messages'][0];
+    $focal['id'] = $id;
+    $focal['text'] = $text;
+    return $source;
+};
+$resumeRows[1] = $fixture(1, $fixturePeers[0], 'details', 'Сколько стоит трансфер?');
+$resumeRows[2] = $fixture(2, $fixturePeers[1], 'details', 'Входит питание?');
+// Different source step in the same canonical dialogue.
+$resumeRows[3] = $fixture(3, $fixturePeers[0], 'details', 'Ещё вопрос?');
+$topics = [
+    'details' => 'У моря, пожалуйста.',
+    'initial_request' => 'Хочу тур',
+    'changed_requirements' => 'Теперь хотим другие даты',
+    'incomplete' => 'Посмотрите описание',
+    'no_contact' => 'Спасибо',
+];
+$id = 4;
+foreach ($topics as $category => $text) {
+    for ($i = 0; $i < 9; $i++, $id++) {
+        $resumeRows[$id] = $fixture($id, $fixturePeers[$id - 2], $category, $text);
+    }
+}
+$scanCursors = [];
+$scanFixture = static function (int $after, int $limit) use ($resumeRows, &$scanCursors): array {
+    $scanCursors[] = $after;
+    $ids = array_values(array_filter(array_keys($resumeRows), static fn(int $id): bool => $id > $after));
+    return ['source_ids' => array_slice($ids, 0, $limit), 'has_more' => count($ids) > $limit];
+};
+$readFixture = static fn(int $id): array => $resumeRows[$id];
+$clockCalls = 0;
+$clock = static function () use (&$clockCalls): int {
+    return ++$clockCalls >= 5 ? 30_000_000_000 : 0;
+};
+$firstTick = AnyTourArchiveBenchmarkPilot::collect($scanFixture, $readFixture, $secret, 40, 0, [], $clock);
+sourceCheck('first tick pauses after two cases at the 30 second boundary',
+    $firstTick['after'] === 2 && $firstTick['summary']['accepted'] === 2
+    && $firstTick['summary']['stop'] === 'scan_budget');
+
+$fixtureDir = realpath(sys_get_temp_dir()) . '/benchmark-resume-' . bin2hex(random_bytes(6));
+$legacyDir = $fixtureDir . '/legacy';
+$oldUmask = umask(0077);
+mkdir($fixtureDir, 0700);
+mkdir($legacyDir, 0700);
+try {
+    $contract = AnyTourArchiveBenchmarkCheckpoint::contract($secret);
+    $checkpoint = new AnyTourArchiveBenchmarkCheckpoint($fixtureDir, $contract, 40);
+    $checkpoint->commit($checkpoint->load(false), $firstTick);
+    $firstState = file_get_contents($fixtureDir . '/state.json');
+    $checkpointRefuses = static function (callable $action, string $reason): bool {
+        try {
+            $action();
+        } catch (RuntimeException $error) {
+            return $error->getMessage() === $reason;
+        }
+        return false;
+    };
+    sourceCheck('starting without resume refuses existing JSONL',
+        $checkpointRefuses(static fn() => $checkpoint->load(false), 'benchmark_output_exists'));
+    $incompatible = new AnyTourArchiveBenchmarkCheckpoint($fixtureDir, str_repeat('f', 64), 40);
+    sourceCheck('resume refuses a changed selection or redaction contract',
+        $checkpointRefuses(static fn() => $incompatible->load(true), 'benchmark_contract_changed'));
+    $saved = $checkpoint->load(true);
+    $scanCursors = [];
+    $finished = AnyTourArchiveBenchmarkPilot::collect(
+        $scanFixture, $readFixture, $secret, 40, $saved['state']['last_scanned_id'], $saved['state']['cases']
+    );
+    sourceCheck('resume starts strictly after the checkpoint and fills all five quotas',
+        $scanCursors[0] === 2 && $finished['summary']['accepted'] === 38
+        && $finished['summary']['total_accepted'] === 40 && $finished['summary']['stop'] === 'quota_reached'
+        && array_values($finished['summary']['total_categories']) === [8, 8, 8, 8, 8]
+        && $finished['summary']['rejected']['duplicate_peer'] === 1);
+    sourceCheck('fallback details are counted within the quota of eight',
+        $finished['summary']['total_details_fallback'] === 6 && $finished['summary']['rejected']['quota_full'] > 0);
+
+    $checkpoint->commit($saved, $finished);
+    // Recreate the precise persistent state of an interruption after JSONL replacement.
+    $nextState = file_get_contents($fixtureDir . '/state.json');
+    file_put_contents($fixtureDir . '/state.pending.json', $nextState);
+    file_put_contents($fixtureDir . '/state.json', $firstState);
+    $recovered = $checkpoint->load(true);
+    sourceCheck('resume reconciles JSONL already written before interruption',
+        count($recovered['state']['cases']) === 40 && $recovered['state']['last_scanned_id'] === $finished['after']
+        && str_starts_with($recovered['bytes'], $saved['bytes']) && !is_file($fixtureDir . '/state.pending.json'));
+
+    $legacy = new AnyTourArchiveBenchmarkCheckpoint($legacyDir, $contract, 40);
+    $legacyPath = $legacyDir . '/' . $saved['state']['filename'];
+    file_put_contents($legacyPath, $saved['bytes']);
+    $unbound = $legacy->load(true);
+    $bound = AnyTourArchiveBenchmarkPilot::collect(
+        $scanFixture, $readFixture, $secret, 40, $unbound['state']['legacy_after'], $unbound['state']['cases']
+    );
+    $legacy->commit($unbound, $bound);
+    $migrated = $legacy->load(true);
+    $replayed = AnyTourArchiveBenchmarkPilot::collect(
+        $scanFixture, $readFixture, $secret, 40, $migrated['state']['last_scanned_id'], $migrated['state']['cases']
+    );
+    $legacy->commit($migrated, $replayed);
+    $finalLegacy = $legacy->load(true);
+    sourceCheck('legacy resume preserves both original rows and binds peers before accepting new rows',
+        $bound['summary']['stop'] === 'legacy_reconciled' && $bound['rows'] === []
+        && $migrated['bytes'] === $saved['bytes'] && $migrated['state']['last_scanned_id'] === 0
+        && $replayed['summary']['rejected']['duplicate_peer'] === 3 && $replayed['summary']['total_accepted'] === 40
+        && str_starts_with($finalLegacy['bytes'], $saved['bytes']));
+} finally {
+    foreach ([$legacyDir, $fixtureDir] as $directory) {
+        foreach (glob($directory . '/*') as $path) unlink($path);
+        rmdir($directory);
+    }
+    umask($oldUmask);
+}
 
 $currentQuestion = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур в Анталью', $caseAt, $history, 'anytour', 100, 8001);
 sourceArchive($benchmarkDb, 2, 'customer', 'Поменялись даты', $caseAt + 1, $history, 'anytour', 100, 8001);
