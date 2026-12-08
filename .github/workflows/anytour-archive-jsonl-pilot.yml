@@ -108,7 +108,7 @@ jobs:
               data = json.loads(path.read_text())
               counts = ('initial_request', 'changed_requirements', 'details', 'incomplete', 'no_contact')
               rejections = ('ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
-                            'redaction', 'quota_full', 'source_changed', 'legacy_lookup', 'greeting_only_reply')
+                            'redaction', 'quota_full', 'source_changed', 'legacy_lookup', 'greeting_only_reply', 'hidden_offer_reply')
               ineligible_details = (
                   'ineligible_snapshot',
                   'ineligible_missing_or_deleted',
