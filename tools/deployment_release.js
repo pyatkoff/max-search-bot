@@ -139,7 +139,14 @@ const HOTEL_PUBLISHER_BUTTON_WAVE = Object.freeze({...HOTEL_FOUR_TRANSFER,
   plan_digest:'14e41502a9d93138ff1c8917faf933df985c031f2ff2874cabfdd310331b1753'});
 const HOTEL_PUBLISHER_BUTTON_WAVE_RETRY = Object.freeze({...HOTEL_PUBLISHER_BUTTON_WAVE,
   branch:'ops/anytour-publisher-hotel-button-wave-retry-20261207'});
-const HOTEL_PUBLISHER_BUTTON_WAVES = [HOTEL_PUBLISHER_BUTTON_WAVE,HOTEL_PUBLISHER_BUTTON_WAVE_RETRY];
+const HOTEL_PUBLISHER_REGISTERED_BUTTONS = Object.freeze({...HOTEL_PUBLISHER_BUTTON_WAVE,
+  branch:'ops/anytour-publisher-registered-buttons-20261208',
+  plan_path:'config/anytour_publisher_hotel_registered_buttons_20261208.json',plan_size:6248,
+  plan_blob:'1ceaf4cb7edaab6412e54ff1e1b56215705d41aa',
+  plan_digest:'ddcc25cc73072ab64d639ae8c6b5e841c331c2a72aec413d570b87d793524588'});
+const HOTEL_PUBLISHER_BUTTON_WAVES = [
+  HOTEL_PUBLISHER_BUTTON_WAVE,HOTEL_PUBLISHER_BUTTON_WAVE_RETRY,HOTEL_PUBLISHER_REGISTERED_BUTTONS
+];
 const PUBLISHER_MEDIA_ORIGINALS = Object.freeze([
   {kind:'original_final_refusal',run:45567178733,job:139044728610,
     sha:'878c680627d54297c364254687577a03ac5aef6b',workflow:HOTEL_RANKED_46.workflow,
@@ -2679,10 +2686,8 @@ async function resolveConsumer({env,event,api,sleep=ms=>new Promise(resolve=>set
     return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_KEYBOARD_PILOT);
   if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_MEDIA_PILOT.branch)
     return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_MEDIA_PILOT);
-  if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_BUTTON_WAVE.branch)
-    return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_BUTTON_WAVE);
-  if(env.GITHUB_REF==='refs/heads/'+HOTEL_PUBLISHER_BUTTON_WAVE_RETRY.branch)
-    return resolveHotelTransfer({env,event,api},HOTEL_PUBLISHER_BUTTON_WAVE_RETRY);
+  const buttonWave=HOTEL_PUBLISHER_BUTTON_WAVES.find(plan=>env.GITHUB_REF==='refs/heads/'+plan.branch);
+  if(buttonWave)return resolveHotelTransfer({env,event,api},buttonWave);
   const legacyPhotoPlan=HOTEL_PUBLISHER_LEGACY_PLANS.find(plan=>env.GITHUB_REF==='refs/heads/'+plan.branch);
   if(legacyPhotoPlan)return resolveHotelTransfer({env,event,api},legacyPhotoPlan);
   const rankedBranch = (env.GITHUB_REF || '').replace(/^refs\/heads\//, '');

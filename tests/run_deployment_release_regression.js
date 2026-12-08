@@ -291,7 +291,8 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume', '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume2', '-priority-two');
     await hotelPublisherButtonWaveConsumer(f, a, a);
-    await hotelPublisherButtonWaveConsumer(f, a, a, true);
+    await hotelPublisherButtonWaveConsumer(f, a, a, 'retry');
+    await hotelPublisherButtonWaveConsumer(f, a, a, 'registered');
     await hotelMaxTransferConsumer(f, a, a);
     await remainingTransferOriginalProof();
     const nextRun={...context,event:'push'};
@@ -367,7 +368,8 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume', '-priority-two');
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume2', '-priority-two');
     await hotelPublisherButtonWaveConsumer(f, r, a);
-    await hotelPublisherButtonWaveConsumer(f, r, a, true);
+    await hotelPublisherButtonWaveConsumer(f, r, a, 'retry');
+    await hotelPublisherButtonWaveConsumer(f, r, a, 'registered');
     await hotelMaxTransferConsumer(f, r, a);
     equal(f.calls.filter(c=>c.method==='PATCH'&&c.path.endsWith('/issues/comments/900')).length,2,
       'two independent waves each make exactly one terminal mutation');
@@ -1162,8 +1164,12 @@ async function hotelPublisherMediaConsumer(f,repositorySha,applicationSha){
     closer.status=oldStatus;closer.conclusion=oldConclusion;
   }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
 }
-async function hotelPublisherButtonWaveConsumer(f,repositorySha,applicationSha,retry=false){
-  const branch='ops/anytour-publisher-hotel-button-wave'+(retry?'-retry':'')+'-20261207',ref='refs/heads/'+branch;
+async function hotelPublisherButtonWaveConsumer(f,repositorySha,applicationSha,variant='original'){
+  const branch={
+    original:'ops/anytour-publisher-hotel-button-wave-20261207',
+    retry:'ops/anytour-publisher-hotel-button-wave-retry-20261207',
+    registered:'ops/anytour-publisher-registered-buttons-20261208'
+  }[variant],ref='refs/heads/'+branch;
   const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
   const run={...copy(f.wave.parent),id:47850000001,path:workflow,event:'push',head_branch:branch,
     repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
@@ -1174,7 +1180,9 @@ async function hotelPublisherButtonWaveConsumer(f,repositorySha,applicationSha,r
     GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
   const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
     after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
-  const planPath='config/anytour_publisher_hotel_button_wave_20261207.json';
+  const planPath=variant==='registered'
+    ? 'config/anytour_publisher_hotel_registered_buttons_20261208.json'
+    : 'config/anytour_publisher_hotel_button_wave_20261207.json';
   const bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
   const plan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
   let inventory=[run],review=plan;
@@ -1191,6 +1199,12 @@ async function hotelPublisherButtonWaveConsumer(f,repositorySha,applicationSha,r
     equal([result.application_sha,result.perform_actions,result.write_operation,result.publisher_button_wave_digest],
       [repositorySha,true,'hotel_publisher_button_wave',D(bytes)],
       'the hotel button wave admits only the installed reply-markup plan');
+    if(variant==='registered') {
+      equal(JSON.parse(bytes).rows.map(row=>[row.target_message_id,row.hotel_id]),
+        [['1725',50261],['1706',54914],['1056',1313],['1077',28509]],'registered plan stays within the approved four posts');
+      await refuses(()=>R.resolveConsumer({env:{...env,GITHUB_RUN_ATTEMPT:'2'},event,api:f.api}),
+        'untrusted_hotel_four_transfer','the registered button wave cannot be rerun');
+    }
     review={...plan,sha:H('different reviewed button wave')};
     await refuses(resolve,'hotel_transfer_plan_changed');review=plan;
     inventory=[run,{...copy(run),id:run.id-1,status:'completed',conclusion:'failure'}];
