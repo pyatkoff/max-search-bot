@@ -1,4 +1,4 @@
-name: Prove the exact PR1921 recovery before and after the shared publisher handoff
+name: Check PR1923 release admission after the original APP is accepted
 on:
   push:
     branches: [audit/pr1921-release-admission-c9c18b2-restored-20261208]
@@ -8,19 +8,19 @@ permissions:
   issues: read
   pull-requests: read
 env:
-  RELEASE_HEAD: c9c18b2c3f0bcb9f2f2f0c2c1010f86a4de7635d
-  RELEASE_BASE: 59e30626a95fb2ec03a2bffa1c426d3211237b98
+  RELEASE_HEAD: 939a9d5f22f2154a3e4f2ba2a8c9e74d01e9cbe9
+  RELEASE_BASE: 597ba988608322f5cb73ea878af5f1cc96f87019
   GH_TOKEN: ${{ github.token }}
   GITHUB_TOKEN: ${{ github.token }}
 jobs:
   before:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created == false && github.event.forced == false && github.event.before == 'aaccfaa12eb61cd59a3e738706aef5cf8c40fb37' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c9c18b2c3f0bcb9f2f2f0c2c1010f86a4de7635d
+          ref: 939a9d5f22f2154a3e4f2ba2a8c9e74d01e9cbe9
           persist-credentials: false
       - name: Observe public HTTPS before release admission
         run: bash tools/check_public_runtime_log_fence.sh structured_events.log
@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          target='repos/pyatkoff/max-search-bot/pulls/1921'
+          target='repos/pyatkoff/max-search-bot/pulls/1923'
           for i in {1..52}; do
             pr=$(gh api "$target")
             jq -e --arg head "$RELEASE_HEAD" --arg base "$RELEASE_BASE" '.head.sha==$head and .base.sha==$base and .state=="open"' <<< "$pr" >/dev/null
@@ -41,7 +41,7 @@ jobs:
       - name: Check that the public log is still contained
         run: bash tools/check_public_runtime_log_fence.sh structured_events.log
       - name: Verify the original active publisher and source checks
-        run: node tools/release_priority.js --admit 1921 "$RELEASE_HEAD" "$RELEASE_BASE"
+        run: node tools/release_priority.js --admit 1923 "$RELEASE_HEAD" "$RELEASE_BASE"
   after:
     needs: before
     runs-on: ubuntu-latest
@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c9c18b2c3f0bcb9f2f2f0c2c1010f86a4de7635d
+          ref: 939a9d5f22f2154a3e4f2ba2a8c9e74d01e9cbe9
           persist-credentials: false
       - name: Wait for the same publisher to be bound to the exact successor
         id: bind
@@ -58,11 +58,11 @@ jobs:
           set -euo pipefail
           repo='repos/pyatkoff/max-search-bot'
           for i in {1..52}; do
-            pr=$(gh api "$repo/pulls/1921")
+            pr=$(gh api "$repo/pulls/1923")
             jq -e --arg head "$RELEASE_HEAD" --arg base "$RELEASE_BASE" '.head.sha==$head and .base.sha==$base and .state=="open" and .draft==false' <<< "$pr" >/dev/null
             comment=$(gh api "$repo/issues/comments/6930365076")
-            jq -e '.user.id==226193297 and (.body=="PR1919: выпуск занят" or .body=="PR1921: выпуск занят")' <<< "$comment" >/dev/null
-            if jq -e '.body=="PR1921: выпуск занят"' <<< "$comment" >/dev/null; then
+            jq -e '.user.id==226193297 and (.body=="PR1921: установлено, выпуск свободен" or .body=="PR1923: выпуск занят")' <<< "$comment" >/dev/null
+            if jq -e '.body=="PR1923: выпуск занят"' <<< "$comment" >/dev/null; then
               at=$(jq -er '.updated_at | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<< "$comment")
               marker=$(jq -cn --arg sha "$RELEASE_HEAD" --arg at "$at" '{comment_id:6930365076,head_sha:$sha,owner_id:226193297,updated_at:$at}')
               if jq -e --arg marker "<!-- release-slot-close:v1 $marker -->" '.body | contains($marker)' <<< "$pr" >/dev/null; then
@@ -78,4 +78,4 @@ jobs:
       - name: Verify admission for the bound publisher
         env:
           ACQUIRED_AT: ${{ steps.bind.outputs.acquired_at }}
-        run: node tools/release_priority.js --admit 1921 "$RELEASE_HEAD" "$RELEASE_BASE" --publisher 6930365076 226193297 "$ACQUIRED_AT"
+        run: node tools/release_priority.js --admit 1923 "$RELEASE_HEAD" "$RELEASE_BASE" --publisher 6930365076 226193297 "$ACQUIRED_AT"
