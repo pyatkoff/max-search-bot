@@ -66,8 +66,8 @@ def direct_account(client):
     return {"scope": "account_not_project", "rows": rows}
 
 
-def invoke(name, **params):
-    return {"jsonrpc": "2.0", "id": 1, "method": name, "params": params}
+def invoke(method, **params):
+    return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
 
 
 def probe():
