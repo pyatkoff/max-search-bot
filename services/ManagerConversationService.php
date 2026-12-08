@@ -42,9 +42,9 @@ class ManagerConversationService
         return "(SELECT MAX(er.created_at) FROM conversation_events er WHERE er.conversation_id={$conversationAlias}.id AND er.event_type='waiting_manager')";
     }
 
-    private static function awaitingFirstReplySql(string $conversationAlias='c'): string
+    private static function awaitingFirstReplySql(string $conversationAlias='c',?string $request=null): string
     {
-        $request=self::latestManagerRequestSql($conversationAlias);
+        $request??=self::latestManagerRequestSql($conversationAlias);
         return "({$conversationAlias}.status='manager' AND {$request} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages mr WHERE mr.conversation_id={$conversationAlias}.id AND mr.direction='outbound' AND mr.sender_type='manager' AND mr.created_at>={$request}))";
     }
 
@@ -203,7 +203,16 @@ class ManagerConversationService
         if($queue==='mine'){
             // Rank every eligible assignment before the cap, then annotate only
             // that page. Reuse its exact reply rank rather than evaluating it again.
-            $fromSql='FROM (SELECT c.id,'.$replyProjection.' AS awaiting_manager_reply FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE '.$whereSql.' ORDER BY '.$orderSql.' LIMIT 200) inbox_page JOIN conversations c ON c.id=inbox_page.id JOIN customers cu ON cu.id=c.customer_id';
+            $rankedSql='SELECT c.id,'.$replyProjection.' AS awaiting_manager_reply FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE '.$whereSql.' ORDER BY '.$orderSql.' LIMIT 200';
+            if($mysql&&$deferSalesProjection&&!$countsOnly){
+                // Native paired evidence: compute the legacy request clock once
+                // after the unchanged cap. Preserve the current reply policy.
+                $rankedSql='SELECT ranked.id,ranked.awaiting_manager_reply,'.self::latestManagerRequestSql('ranked')
+                    .' AS manager_request_at FROM ('.$rankedSql.') ranked LIMIT 200';
+                $requestSql='inbox_page.manager_request_at';
+                $awaitingSql=self::awaitingFirstReplySql('c',$requestSql);
+            }
+            $fromSql='FROM ('.$rankedSql.') inbox_page JOIN conversations c ON c.id=inbox_page.id JOIN customers cu ON cu.id=c.customer_id';
             $predicateSql='';
             $replyProjection='inbox_page.awaiting_manager_reply';
         }elseif($queue==='all'||$queue==='closed'||$queue==='personal'){

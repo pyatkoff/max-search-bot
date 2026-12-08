@@ -463,7 +463,8 @@ try {
     // Experiment only: the full Mine query repeats the same legacy request
     // timestamp in its projection, first-reply check (twice) and wait age.
     // Materialize it once AFTER the original reply-ranked 200-candidate cap.
-    // Do not change runtime SQL until native equality and cost are known.
+    // Keep an independent reconstruction of the measured SQL and assert that
+    // the actual pipeline candidate loader uses precisely that variant.
     $requestExpr="(SELECT MAX(er.created_at) FROM conversation_events er WHERE er.conversation_id=c.id AND er.event_type='waiting_manager')";
     $innerStart='FROM (SELECT c.id,';
     $innerEnd=') inbox_page JOIN conversations c ON c.id=inbox_page.id';
@@ -478,7 +479,12 @@ try {
     $projected='SELECT ranked.id,ranked.awaiting_manager_reply,'.str_replace('er.conversation_id=c.id','er.conversation_id=ranked.id',$requestExpr)
         .' AS manager_request_at FROM ('.$ranked.') ranked LIMIT 200';
     $requestOnce=substr_replace($requestOnce,$projected,$start,$end-$start);
-    $requestSqls=['before'=>$requestBaseline,'once'=>$requestOnce];
+    $pdo->resetEvidence();
+    $pipelineRows=ManagerConversationService::listPipelineCandidates(7,'mine','*');
+    $runtimeSql=str_replace('NOW()',$fixedNow,$pdo->listSql??'');
+    inboxNativeCheck('pipeline Mine executes the exact measured materialized request SQL',$runtimeSql===$requestOnce&&$pdo->listArgs===$after['args']);
+    inboxNativeCheck('pipeline Mine retains exact visible candidate IDs',array_column($pipelineRows,'id')===array_column($after['rows'],'id'));
+    $requestSqls=['before'=>$requestBaseline,'once'=>$runtimeSql];
     $requestEvidence=[];$requestExpected=null;
     foreach($requestSqls as $variant=>$sql){
         $reads=inboxNativeKeyReads($pdo,$sql,$after['args']);
@@ -502,6 +508,26 @@ try {
     }unset($entry);
     echo 'MINE_REQUEST_TIMESTAMP_EXPERIMENT '.json_encode(['candidates'=>count($requestExpected),'exact_raw_rows'=>true,'baseline_expressions'=>4,'candidate_expressions'=>1,'variants'=>$requestEvidence,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
     inboxNativeCheck('request timestamp experiment preserves all manager state',inboxNativeReadState($pdo)===$initialReads&&$pdo->query('SELECT id,status,manager_id FROM conversations ORDER BY id')->fetchAll()===$businessBefore);
+
+    // Exercise NULL and multiple request timestamps, including a request after
+    // a manager response. Compare the entire raw projection, not only rank.
+    $pdo->beginTransaction();
+    try {
+        $rawIds=array_map('intval',array_column($requestExpected,'id'));
+        $pdo->prepare("DELETE FROM conversation_events WHERE conversation_id=? AND event_type='waiting_manager'")->execute([$rawIds[0]]);
+        $event->execute([$rawIds[1],'2026-10-13 00:00:00']);
+        $event->execute([$rawIds[1],'2026-10-14 00:00:00']);
+        foreach([['','',0],['','quote',1]] as [$managerFilter,$stage,$tagId]){
+            ManagerConversationService::list(7,'mine',200,'*',$managerFilter,$stage,$tagId);
+            $oldSql=str_replace('NOW()',$fixedNow,$pdo->listSql??'');$oldArgs=$pdo->listArgs;
+            ManagerConversationService::listPipelineCandidates(7,'mine','*',$managerFilter,$stage,$tagId);
+            $newSql=str_replace('NOW()',$fixedNow,$pdo->listSql??'');$newArgs=$pdo->listArgs;
+            $old=inboxNativeKeyReads($pdo,$oldSql,$oldArgs)['rows'];
+            $new=inboxNativeKeyReads($pdo,$newSql,$newArgs)['rows'];
+            inboxNativeCheck('materialized request preserves complete raw page with missing/repeated events and stage/tag scope '.$stage,$old===$new);
+        }
+    } finally { $pdo->rollBack(); }
+    inboxNativeCheck('pipeline request experiment leaves stored ownership and reads unchanged',inboxNativeReadState($pdo)===$initialReads&&$pdo->query('SELECT id,status,manager_id FROM conversations ORDER BY id')->fetchAll()===$businessBefore);
 
     // Two warmups each, then alternating order against exactly the same rows.
     for ($warm = 0; $warm < 2; ++$warm) foreach ([BaselineManagerConversationService::class,ManagerConversationService::class] as $class) inboxNativeRun($pdo,$class,$arguments);
