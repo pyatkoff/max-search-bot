@@ -1,0 +1,176 @@
+name: Reconcile Telegram TV2457 against its saved write and public post
+on:
+  push:
+    branches: [audit/anytour-telegram-v37-20261208]
+    paths: [.github/workflows/anytour-telegram-v37-1265-readback.yml, audit/telegram-v37-direct-runner.py]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  native-audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Await the verified predecessor of this native observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/48129511018"
+          test "$(gh api "$run" --jq .head_sha)" = '736b7f73ff3c0a1e271716463fe1a781338cd832'
+          for attempt in {1..100}; do
+            metadata=$(gh api "$run")
+            state=$(jq -er .status <<< "$metadata")
+            if [[ "$state" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '736b7f73ff3c0a1e271716463fe1a781338cd832'
+              exit 0
+            fi
+            sleep 7
+          done
+          exit 2
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Compare exact Telegram identities and current public preimages without a write
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee v37-tv2457-readback.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = '736b7f73ff3c0a1e271716463fe1a781338cd832';
+          $digest = '8e8ef7b799fa0fe102c346f3466f3f2a0eedc06bbd894fa1e250a94747f6a592';
+          $sourceRun = '47806010338';
+          $sourceApp = '3c6174687c26368d57a6d6da22520a7e1e3efd9a';
+          Reader\transferRuntime($root, $app);
+          ob_start();
+          try {
+              require_once $root.'/config.php';
+              require_once $root.'/services/ChannelPostRegistryService.php';
+              require_once $root.'/config/AnyTourPublisherLegacyPhotoWave.php';
+          } finally { ob_end_clean(); }
+          $receipt = ['schema'=>1,'scope'=>'tg1265-reconciliation','original_run_id'=>$sourceRun,
+              'application_sha'=>$app,'message_id'=>'1265','hotel_id'=>2457,'provider_writes'=>0,
+              'production_writes'=>0,'public_readback_verified'=>false,'asof'=>gmdate('c')];
+          try {
+              Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'project_changed');
+              $entry = AnyTourPublisherLegacyPhotoWave::row($digest, '1265');
+              Reader\requirePost(is_array($entry) && $entry['hotel_id'] === 2457, 'original_plan_changed');
+              $pdo = ConversationDb::connection();
+              $registry = new ChannelPostRegistryService($pdo);
+              $publication = $registry->publication(4242);
+              Reader\requirePost(is_array($publication) && $publication['version_id'] === 20083
+                  && $publication['state'] === 'sent' && $publication['message_id'] === '1265'
+                  && $publication['channel_id'] === '-1001845835645'
+                  && (int)($publication['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === 2457,
+                  'native_current_version_changed');
+              $path=Reader\POST_OPS.'/anytour-issue1566-historical-tg-media-1265-v1/receipt.jsonl';
+              Reader\requirePost(realpath($path) === $path && is_file($path), 'original_journal_unavailable');
+              $journal = file_get_contents($path, false, null, 0, 3_000_001);
+              Reader\requirePost(is_string($journal) && strlen($journal) <= 3_000_000
+                  && str_ends_with($journal, "\n"), 'original_journal_unavailable');
+              $events = array_map(static fn(string $line): array => json_decode($line, true, 64, JSON_THROW_ON_ERROR),
+                  explode("\n", substr($journal, 0, -1)));
+              $states = array_column($events, 'state');
+              $expected = ['intent_saved','identity_reserved','request_prepared','provider_edit_started','provider_response_saved'];
+              Reader\requirePost(array_slice($states, 0, 5) === $expected
+                  && array_count_values($states)['provider_edit_started'] === 1
+                  && array_count_values($states)['provider_response_saved'] === 1, 'original_provider_result_unavailable');
+              [$intent,$reserved,$prepared,$started,$answered] = $events;
+              $native = $answered['response']['data']['result'] ?? null;
+              $url = $reserved['reservation']['button_url'] ?? null;
+              $request = $prepared['request'] ?? [];
+              Reader\requirePost(($intent['plan_sha256'] ?? null) === $digest
+                  && ($intent['execution']['application_sha'] ?? null) === $sourceApp
+                  && ($intent['execution']['native_run_id'] ?? null) === $sourceRun
+                  && ($intent['row']['hotel_id'] ?? null) === 2457
+                  && ($intent['row']['target_message_id'] ?? null) === '1265'
+                  && ($reserved['reservation']['publication_id'] ?? null) === 4242
+                  && (string)($request['message_id'] ?? '') === '1265'
+                  && ($started['provider_write_attempts'] ?? null) === 1
+                  && is_string($url) && preg_match('~\Ahttps://t\.me/anyru_bot\?start=p_[A-Za-z0-9_-]{24}\z~D', $url) === 1
+                  && is_array($native) && (string)($native['message_id'] ?? '') === '1265'
+                  && (string)($native['chat']['id'] ?? '') === '-1001845835645'
+                  && ($native['date'] ?? null) === $entry['target_published_unixtime']
+                  && is_array($native['photo'] ?? null) && $native['photo'] !== []
+                  && empty($native['media_group_id']) && !isset($native['video'])
+                  && ($native['caption'] ?? null) === $entry['next_caption']
+                  && ($native['reply_markup']['inline_keyboard'] ?? null) ===
+                     [[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>$url]]], 'original_provider_result_mismatch');
+              $slug = substr($url, strlen('https://t.me/anyru_bot?start='));
+              $bound = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $slug);
+              Reader\requirePost(($bound['version_id'] ?? null) === 20083 && ($bound['publication_id'] ?? null) === 4242,
+                  'native_button_destination_mismatch');
+              $receipt += ['native_verified'=>true,'publication_id'=>4242,'version_id'=>20083,
+                  'original_terminal_state'=>end($states),'original_journal_sha256'=>hash('sha256',$journal)];
+              $post = Reader\publisherLegacyWaveTarget($entry, $url);
+              $receipt['public_readback_verified'] = true;
+              $receipt['archive_keyboard_verified'] = $post['archive_keyboard_verified'];
+              $receipt['caption_sha256'] = $post['caption_sha256'];
+              Reader\transferRuntime($root, $app);
+              Reader\requirePost(($registry->publication(4242)['version_id'] ?? null) === 20083,
+                  'native_current_version_changed');
+          } catch (Throwable $e) {
+              $receipt['public_readback_verified'] = false;
+              $reason = $e->getMessage();
+              $receipt['reason'] = preg_match('/^[a-z0-9_]{1,90}$/D', $reason) ? $reason : 'readback_unconfirmed';
+          }
+          echo json_encode($receipt, JSON_THROW_ON_ERROR), PHP_EOL;
+          PHP
+          jq -c '{message_id, hotel_id, public_readback_verified, provider_writes, reason}' v37-tv2457-readback.json
+      - name: Retain the checked positional data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v37-tv2457-readback
+          path: v37-tv2457-readback.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
