@@ -89,6 +89,18 @@ checkSplit('replies cannot call the hotel collector',
 $badCollector=rpcSplit('tools/call',['name'=>'hotel_work_collector_status','arguments'=>['command'=>'id']]);
 checkSplit('collector status permits no caller-selected operation',
     ($services['hotels']->handle($badCollector,1,$h['connection_id'],$h['scopes'])['error']['code']??0)===-32602);
+$legacyCollectorRpc=rpcSplit('tools/call',['name'=>'hotel_work_status','arguments'=>['queue_id'=>'collector/status']]);
+$collectorThroughStatus=$services['hotels']->handle($legacyCollectorRpc,1,$h['connection_id'],$h['scopes']);
+checkSplit('registered hotel status reads collector health without requiring a queue',
+    count($calls)===$beforeCollectorCalls
+    && ($collectorThroughStatus['result']['structuredContent']['collector']['state']??null)
+        ===$collector['result']['structuredContent']['collector']['state']);
+checkSplit('registered collector status remains outside reply authority',
+    ($services['replies']->handle($legacyCollectorRpc,1,$r['connection_id'],$r['scopes'])['error']['code']??0)===-32601);
+$ownedStatus=rpcSplit('tools/call',['name'=>'hotel_work_status','arguments'=>['queue_id'=>'SYNTHETIC']]);
+$ordinaryStatus=$services['hotels']->handle($ownedStatus,1,$h['connection_id'],$h['scopes']);
+checkSplit('ordinary hotel status retains its queue lookup',
+    !isset($ordinaryStatus['error']) && count($calls)===$beforeCollectorCalls+1 && end($calls)==='status');
 // Delivery repair stays on the same hotel OAuth owner and never gains a host capability.
 $repairCalls=[];
 $repairStore=static function(string $operation,array $arguments)use(&$repairCalls):array {
