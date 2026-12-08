@@ -1,0 +1,31 @@
+name: Read-only release admission for linked APP 1896 and PRICE 5445
+
+on:
+  push:
+    branches: [ops/price-auto-hold-source-20261208]
+    paths: [.github/workflows/price-app1896-admission.yml]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor_id == '226193297' && github.event.before == '61c3209689d9143fbf413684c0409d877397ef2f' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the installed APP release policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: b3100aeae175165e9189e74f8fde5489865c1822
+          persist-credentials: false
+      - name: Read canonical final APP admission
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'b3100aeae175165e9189e74f8fde5489865c1822'
+          node tools/release_priority.js --admit 1896 '3632498511de04feda6d7ed6509ebd9dfab04207' 'b3100aeae175165e9189e74f8fde5489865c1822'
