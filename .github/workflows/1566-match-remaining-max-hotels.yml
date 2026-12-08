@@ -1,4 +1,4 @@
-name: "#1566 Read-only review of the last seven MAX publication candidates"
+name: "#1566 Prepare the exact seven MAX candidates with the current read-only publisher guard"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,130 +10,29 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '1c9c4074068b5d17f38a3494b037393d9e379072' &&
+      github.event.before == 'be2568382d69b5d47f94613051b6a679500c6cf6' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - name: Prepare exact old-post and catalog reads
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 6b6f9c3484e1da6a2e564384b134033435191809
+          persist-credentials: false
+          sparse-checkout: tools/direct_demand/operations/max-existing-photo
+      - name: Pin the seven-row input and validate shape
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          mkdir pub
-          cat > pub/read-only.php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          
-          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha = '7e8725f2cdadebcf90570cdda687563e6027df49';
-          $reserve = json_decode('[[15917,"Tac Premier Hotel & Spa",938,"https://max.ru/channel_anytour/AaG3gbTuHlg"],[1493,"MC Beach Resort",939,"https://max.ru/channel_anytour/AaG3gb3UWPg"],[37168,"Litore Resort Hotel & Spa",771,"https://max.ru/channel_anytour/AaG3EJPaCaY"],[37364,"Water Side Resort & Spa",730,"https://max.ru/channel_anytour/AaG2_BkRQ18"],[970,"Ali Bey Resort Sorgun",941,"https://max.ru/channel_anytour/AaG3gdAhS-Y"],[75040,"Grand Kolibri Prestige & Spa",943,"https://max.ru/channel_anytour/AaG3geKbJzs"],[17669,"Ramada Resort By Wyndham Side",731,"https://max.ru/channel_anytour/AaG2_CH5Xco"],[37527,"Kimeros Park Holiday Village",714,"https://max.ru/channel_anytour/AaG2zigHLzM"],[1380,"Mirada Del Mar",985,"https://max.ru/channel_anytour/AaG3oYGfVHM"],[1483,"Seher Resort & Spa",987,"https://max.ru/channel_anytour/AaG3oZO-Yqw"],[69184,"Lonicera Premium",772,"https://max.ru/channel_anytour/AaG3EJzVd24"],[1051,"Blue Fish Hotel",989,"https://max.ru/channel_anytour/AaG3oaW-MPo"],[1070,"Cesars Side",810,"https://max.ru/channel_anytour/AaG3Mj8UNo0"],[53514,"Royal Seginus",990,"https://max.ru/channel_anytour/AaG3oa6FOpM"],[45199,"Side Star Park",476,"https://max.ru/channel_anytour/AaG1rrR-DFE"],[1183,"Fame Residence Kemer & Spa",736,"https://max.ru/channel_anytour/AaG2_E8DOuw"],[1287,"Kemer Dream Hotel",757,"https://max.ru/channel_anytour/AaG3AFF_e9Y"],[1189,"Flora Garden Beach",993,"https://max.ru/channel_anytour/AaG3ocnWfBg"],[123757,"Seher Side Quality Resort & Spa",882,"https://max.ru/channel_anytour/AaG3WZNSBGM"],[1410,"Ozkaymak Marina",994,"https://max.ru/channel_anytour/AaG3odK-HZs"],[1339,"Limak Limra",1004,"https://max.ru/channel_anytour/AaG3o82NB0U"],[1586,"White City Beach",1005,"https://max.ru/channel_anytour/AaG3o9ayEyo"],[55925,"Villa Sunflower",1006,"https://max.ru/channel_anytour/AaG3o9-xTb0"],[1436,"Porto Bello Hotel Resort & Spa",1008,"https://max.ru/channel_anytour/AaG3o_FYBiA"],[53578,"Kahya Hotel",1009,"https://max.ru/channel_anytour/AaG3o_pIVEI"],[1004,"Sealife Buket Resort & Beach",1011,"https://max.ru/channel_anytour/AaG3pAxRYIY"],[15905,"Royal Garden Beach Hotel",677,"https://max.ru/channel_anytour/AaG2uSoXDfs"],[54621,"Green Garden Resort & Spa",1023,"https://max.ru/channel_anytour/AaG3r_LKHY0"],[3434,"Diamond Excellence Resort & Spa",832,"https://max.ru/channel_anytour/AaG3NZg2BQw"],[1579,"Orange County Alanya",1024,"https://max.ru/channel_anytour/AaG3sASuY_8"]]', true, 16, JSON_THROW_ON_ERROR);
-          $content43 = json_decode('[[12120,"Anantara Kihavah Maldives Villas",5371],[64957,"Kudadoo Maldives Private Island",6014],[76029,"The Ritz-Carlton Maldives, Fari Islands",6202],[66198,"Waldorf Astoria Maldives Ithaafushi",5160],[49750,"Soneva Jani",5794],[123247,"Jumeirah Marsa Al Arab",7218],[48184,"Jumeirah Al Naseem",12008],[32322,"Four Seasons Resort Dubai at Jumeirah Beach",5598],[28272,"Anantara Layan Phuket Resort",10771],[7458,"Four Seasons Resort The Nam Hai, Hoi An",8689],[2490,"Vilamendhoo Maldives Resort Island",4511],[7831,"Anantara Riverside Bangkok Resort",8751],[4283,"Anantara Siam Bangkok Hotel",4679],[97001,"Four Seasons Hotel Alexandria at San Stefano",14397],[74509,"Four Seasons Hotel Cairo at Nile Plaza",13766],[2458,"Komandoo Island Resort & Spa",7599],[113544,"Anantara Santorini Abu Dhabi Retreat",14932],[52337,"Four Seasons Hotel Abu Dhabi at Al Maryah Island",12248],[2948,"Anantara Hua Hin Resort",4609],[57536,"Al Baleed Resort Salalah by Anantara",12520],[61241,"Anantara Al Jabal Al Akhdar Resort",12839],[73477,"Siyam World Maldives",13686],[64648,"Four Seasons Hotel Dubai International Financial Centre",13066],[2588,"Jumeirah Beach Hotel",4533],[2611,"Jumeirah Al Qasr",7619],[17424,"Four Seasons Hotel Istanbul at the Bosphorus",9843],[17423,"Four Seasons Hotel Istanbul at Sultanahmet",9842],[23718,"Anantara Hoi An Resort",10377],[108165,"Soneva Secret",3704],[2612,"Jumeirah Mina Al Salam",4539],[2610,"Jumeirah Dar Al Masyaf",4538],[2931,"Jumeirah Zabeel Saray",4601],[78669,"Four Seasons Hotel Bangkok at Chao Phraya River",14029],[60788,"Four Seasons Hotel Cairo at The First Residence",12816],[78456,"Jumeirah Muscat Bay",14013],[22940,"Anantara Sir Bani Yas Island Al Yamm Villa Resort",10334]]', true, 16, JSON_THROW_ON_ERROR);
-          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0];
-          $db = null;
-          try {
-              if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha
-                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
-                  throw new RuntimeException('installed_app_changed');
-              }
-              ob_start();
-              try {
-                  require $root . '/config.php';
-                  require_once $root . '/services/ChannelPostRuntime.php';
-              } finally {
-                  ob_end_clean();
-              }
-              $db = ConversationDb::connection();
-              if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
-                  throw new RuntimeException('read_only_registry_unavailable');
-              }
-              $ids = array_fill_keys(array_merge(array_column($reserve, 0), array_column($content43, 0)), true);
-              $counts = [];
-              $byPub = [];
-              $cursor = $db->query("SELECT p.post_channel_id AS channel, p.id, p.external_message_id AS mid, v.id AS version_id, v.state, v.snapshot_json
-                  FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id
-                  WHERE p.post_channel_id IN (4,6,9,10)");
-              while ($row = $cursor->fetch(PDO::FETCH_ASSOC)) {
-                  $snapshot = json_decode((string)($row['snapshot_json'] ?? ''), true);
-                  $meta = $snapshot['metadata'] ?? [];
-                  $tv = (int)($meta['hotel_catalog_id'] ?? 0);
-                  if ($tv <= 0 && preg_match('~(?:commercial-(?:main-)?hotel|max|tg)[_:-](\d+)(?:-v\d+)?\z~D', (string)($meta['logical_id'] ?? ''), $matches)) {
-                      $tv = (int)$matches[1];
-                  }
-                  if (isset($ids[$tv]) && ($row['mid'] !== null || in_array($row['state'], ['claimed', 'write_started', 'unknown'], true))) {
-                      $ch = (int)$row['channel'];
-                      $counts[$tv][$ch] = ($counts[$tv][$ch] ?? 0) + 1;
-                  }
-                  if (in_array((int)$row['id'], array_column($reserve, 2), true)) {
-                      $byPub[(int)$row['id']] = ['channel' => (int)$row['channel'], 'version' => (int)$row['version_id'],
-                          'state' => $row['state'], 'mid_confirmed' => is_string($row['mid']) && $row['mid'] !== ''];
-                  }
-              }
-              $cursor->closeCursor();
-              $db->rollBack();
-              $map = json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'), true, 32, JSON_THROW_ON_ERROR);
-              $feeds = ['hotel-posts-max.xml', 'hotel-posts-telegram.xml', 'hotel-posts-all.xml'];
-              $offerStats = [];
-              $out['feeds'] = [];
-              foreach ($feeds as $file) {
-                  $body = file_get_contents('https://app.anytoour.ru/feed/'.$file, false, stream_context_create(
-                      ['http' => ['timeout' => 20, 'follow_location' => 0]]
-                  ), 0, 8000001);
-                  if (!is_string($body) || strlen($body) >= 8000001) {
-                      throw new RuntimeException('feed_read_unavailable');
-                  }
-                  $xml = simplexml_load_string($body, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
-                  if ($xml === false) {
-                      throw new RuntimeException('feed_xml_invalid');
-                  }
-                  $offers = $xml->xpath('//offer') ?: [];
-                  if (count($offers) < 500) {
-                      throw new RuntimeException('feed_offer_count_incomplete');
-                  }
-                  $out['feeds'][$file] = ['count' => count($offers), 'sha256' => hash('sha256', $body)];
-                  foreach ($offers as $offer) {
-                      $key = (string)($offer['id'] ?? '');
-                      if (preg_match('/\A(max|tg)_([0-9]+)\z/D', $key, $matches) && isset($ids[(int)$matches[2]])) {
-                          $offerStats[(int)$matches[2]][$file][$key] = ($offerStats[(int)$matches[2]][$file][$key] ?? 0) + 1;
-                      }
-                  }
-              }
-          
-              $out['reserve'] = [];
-              foreach ($reserve as [$tv, $name, $id, $url]) {
-                  $b = $map['bindings_by_post_id'][(string)$id] ?? [];
-                  $source = $byPub[$id] ?? [];
-                  $out['reserve'][] = ['tv'=>$tv, 'name'=>$name, 'source'=>$id, 'source_url'=>$url,
-                      'exact_source' => (int)($b['hotel_id'] ?? 0) === $tv && ($b['post_url'] ?? '') === $url
-                          && ($b['offer_id'] ?? '') === 'max_'.$tv && ($source['state'] ?? '') === 'sent' && ($source['mid_confirmed'] ?? false),
-                      'channel_counts' => $counts[$tv] ?? [], 'offers' => $offerStats[$tv] ?? []];
-              }
-              $out['content43'] = [];
-              foreach ($content43 as [$tv,$name,$canonical]) {
-                  $out['content43'][] = ['tv'=>$tv, 'name'=>$name, 'catalog_native_id'=>$canonical,
-                      'channel_counts'=>$counts[$tv] ?? [], 'offers'=>$offerStats[$tv] ?? []];
-              }
-              if (trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha) {
-                  throw new RuntimeException('installed_app_changed');
-              }
-              $out['application_sha'] = $sha;
-              $out['observed_at'] = gmdate(DATE_ATOM);
-              $out['ok'] = true;
-          } catch (Throwable $e) {
-              $out['error_type'] = get_class($e);
-              if ($e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D', $e->getMessage())) {
-                  $out['stop_reason'] = $e->getMessage();
-              }
-          } finally {
-              if ($db !== null && $db->inTransaction()) {
-                  $db->rollBack();
-              }
-          }
-          echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
-          exit($out['ok'] ? 0 : 2);
-          PHP
-          php -l pub/read-only.php
+          mkdir -p pub
+          cp tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php pub/preparation.php
+          cat > pub/input.json <<'JSON'
+          {"issue":1566,"destination":"https://max.ru/anytour","state":"read_only_final_seven_candidates","rows":[{"hotel_id":15917,"hotel_name":"Tac Premier Hotel & Spa","aliases":["Tac Premier Hotel","TAC PREMIER HOTEL & SPA"],"offer_id":"max_15917","source_max_url":"https://max.ru/channel_anytour/AaG3gbTuHlg","source_max_publication_id":938,"source_tg_url":"https://t.me/any_toour/415","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/15917.png","photo_sha256":"16f4b236c9e85bb3ebf2e09eb89a32975e0221b84f626954ca43154a7ff61e52","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-tac-premier-15917-v1","caption_without_price":"✈️ Tac Premier Hotel & Spa\n📍 Аланья, Турция\n\nПуть к пляжу через дорогу. Шезлонги, зонты и пляжный бар оплачиваются отдельно.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":1493,"hotel_name":"MC Beach Resort","aliases":["Mc Beach Park Resort","MC BEACH RESORT"],"offer_id":"max_1493","source_max_url":"https://max.ru/channel_anytour/AaG3gb3UWPg","source_max_publication_id":939,"source_tg_url":"https://t.me/any_toour/416","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/1493.png","photo_sha256":"763ecea8e293e7f3d6c77ba7dbe22f5419723821128f210249261a79cd5c4fbe","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-mc-beach-1493-v1","caption_without_price":"✈️ MC Beach Resort\n📍 Аланья, Турция\n\nСемейный отдых на первой линии в Конаклы: пляж, занятия на территории и вечерние шоу.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":37168,"hotel_name":"Litore Resort Hotel & Spa","aliases":["Litore Resort Hotel & Spa"],"offer_id":"max_37168","source_max_url":"https://max.ru/channel_anytour/AaG3EJPaCaY","source_max_publication_id":771,"source_tg_url":"https://t.me/any_toour/331","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/f9982557533b6c1dbe983f85d2aa28ffaa671fbf/.github/traffic-publish/commercial-batch-20261107-23/37168.png","photo_sha256":"714aefd4348c235a30a4728c4dc5899a50e1ba5b005cc4a59778b4d2c548ea5f","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-23-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42396580643/job/128475171852","source_logical_id":"commercial-litore-37168-v1","caption_without_price":"✈️ Litore Resort Hotel & Spa\n📍 Окурджалар\n\nСобственный пляж с песком и галькой, пляжный шаттл.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":37364,"hotel_name":"Water Side Resort & Spa","aliases":["Water Side Resort & Spa"],"offer_id":"max_37364","source_max_url":"https://max.ru/channel_anytour/AaG2_BkRQ18","source_max_publication_id":730,"source_tg_url":"https://t.me/any_toour/310","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-21/37364.png","photo_sha256":"4b47e4981d2506e516738ad804c2c03a5e368d6859491d8097a15d2c33dbc5f7","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-21-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42394732750/job/128469555652","source_logical_id":"commercial-water-side-37364-v1","caption_without_price":"✈️ Water Side Resort & Spa\n📍 Сиде\n\nЧастный песчаный пляж и шаттл к нему.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":970,"hotel_name":"Ali Bey Resort Sorgun","aliases":["Ali Bey Resort","ALI BEY RESORT SORGUN"],"offer_id":"max_970","source_max_url":"https://max.ru/channel_anytour/AaG3gdAhS-Y","source_max_publication_id":941,"source_tg_url":"https://t.me/any_toour/418","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/970.png","photo_sha256":"34def1de2686bb3c0c8a8cddd91a8f09211d94381fb40de7492ad2b9d54196eb","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-ali-bey-sorgun-970-v1","caption_without_price":"✈️ Ali Bey Resort Sorgun\n📍 Сиде, Турция\n\nСобственный песчаный пляж на первой линии.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":75040,"hotel_name":"Grand Kolibri Prestige & Spa","aliases":["Grand Kolibri Prestige Hotel","GRAND KOLIBRI PRESTIGE & SPA"],"offer_id":"max_75040","source_max_url":"https://max.ru/channel_anytour/AaG3geKbJzs","source_max_publication_id":943,"source_tg_url":"https://t.me/any_toour/420","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/75040.png","photo_sha256":"f7ff58c8ed3951687dc1c88df3d40782c495e4b1d1157ed18e7765fc02fe4b13","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-grand-kolibri-75040-v1","caption_without_price":"✈️ Grand Kolibri Prestige & Spa\n📍 Аланья, Турция\n\nНа берегу есть галька и каменистые участки.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":17669,"hotel_name":"Ramada Resort By Wyndham Side","aliases":["Ramada Resort By Wyndham Side","RAMADA RESORT BY WYNDHAM SIDE (EX. RAMADA RESORT SIDE)","RAMADA RESORT SIDE"],"offer_id":"max_17669","source_max_url":"https://max.ru/channel_anytour/AaG2_CH5Xco","source_max_publication_id":731,"source_tg_url":"https://t.me/any_toour/311","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-21/17669.png","photo_sha256":"6da9d4e57720ed7f7907d069ae0c9983154903f44dd99748bf1381ab667b600f","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-21-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42394732750/job/128469555652","source_logical_id":"commercial-ramada-side-17669-v1","caption_without_price":"✈️ Ramada Resort By Wyndham Side\n📍 Сиде\n\nБесплатный шаттл к пляжу по расписанию.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"}]}
+          JSON
+          php -l pub/preparation.php
+          MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$(sha256sum pub/input.json | cut -d' ' -f1)" MAX_PREPARE_PACKET="$(base64 -w0 pub/input.json)" php pub/preparation.php | jq -e '.ok and .rows==7 and .production_writes==0'
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -166,7 +65,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Classify the remaining addressable targets
+      - name: Verify the seven original sources and target eligibility
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -177,17 +76,28 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); print("MAX_FINAL_SEVEN_RESERVE_INVENTORY " + json.dumps(d,ensure_ascii=False)); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0'
+          packet=$(base64 -w0 pub/input.json)
+          digest=$(sha256sum pub/input.json | cut -d' ' -f1)
+          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=7e8725f2cdadebcf90570cdda687563e6027df49 MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote" < pub/preparation.php > pub/native.json || test -s pub/native.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('pub/native.json'))
+          print('MAX_FINAL_SEVEN_NATIVE_PREPARATION '+json.dumps(d,ensure_ascii=False))
+          assert d['ok'] and d['production_writes']==0
+          assert [r['hotel_id'] for r in d['rows']]==[15917,1493,37168,37364,970,75040,17669]
+          PY
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-final-seven-reserve-inventory
-          path: pub/registry.json
+          name: issue-1566-final-seven-read-only-packet
+          path: |
+            pub/input.json
+            pub/native.json
           retention-days: 7
           if-no-files-found: warn
       - name: Remove transient connection files
         if: always()
         shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/preparation.php
