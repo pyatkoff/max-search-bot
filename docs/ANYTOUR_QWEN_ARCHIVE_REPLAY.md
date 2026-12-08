@@ -18,24 +18,14 @@ messages and keep the focal question. Links, media and missing context are
 explicitly marked. The runner omits sensitive rows and checks source revision and
 scope before inference and before storing the response.
 
-Run the APP entry point as the ordinary app owner on the installed version.
-The private directory `data/private/anytour-archive-qwen-replay` must be owner
-0700 and the existing Qwen bridge must be available to that same user.
-Use an owner umask of 077 and a process timeout of 105 seconds. Configure the
-normal server cron for minutes divisible by two, 22:00–03:00 UTC
-(01:00–06:00 Moscow time). The PHP entry point enforces the UTC window and one
-attempt per two-minute slot. Allow the preloaded VPS replay batches to drain
-before activating the APP entry point so only one archive workload is active.
-The running VPS cron uses a separate queue and ledger.
-
-Example cron command inside the standard app checkout:
-
-```sh
-umask 077
-/usr/bin/timeout 105 php tools/anytour_archive_qwen_replay.php
-```
-
-Append only aggregate state to a private log. Observing `ready` confirms model
+The standard APP deployment reconciles one owned app-user cron entry and
+creates its mode-0700 state directory under `data/private`. That cron invokes
+the worker every two minutes with a 105-second limit. The worker only starts
+archive scans in the 22:00–03:00 UTC window (01:00–06:00 Moscow time).
+The existing Qwen bridge must be available to the app owner. Let the preloaded
+VPS replay batch drain before releasing the APP entry point. The VPS and APP
+entries keep separate state. The APP entry records aggregate states only in
+its private cron log. Observing `ready` confirms model
 completion and response schema. Use the private source revision and reply record
 for independent quality review. A receipt is not a quality score or a
 fine-tuning run. The ledger records a claim before model invocation, leaves

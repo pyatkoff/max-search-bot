@@ -17,10 +17,7 @@ require_once dirname(__DIR__) . '/services/ManagerQwenSshTransport.php';
 try {
     umask(0077);
     $now = time();
-    if (!AnyTourArchiveQwenReplay::nightWindow($now)) {
-        echo "{\"state\":\"outside_window\"}\n";
-        exit;
-    }
+    if (!AnyTourArchiveQwenReplay::nightWindow($now)) exit;
     $root = dirname(__DIR__);
     $private = dirname($root, 2) . '/private';
     $ledger = $private . '/anytour-archive-qwen-replay';

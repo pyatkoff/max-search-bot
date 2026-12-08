@@ -470,6 +470,28 @@ jobs:
             trap - ERR
             rm -f "$before" "$after"
             echo "MANAGER_PREPARATION_CRON_COUNT=1"
+            archive_state="$(dirname "$(dirname "$root")")/private/anytour-archive-qwen-replay"
+            if [[ ! -e "$archive_state" && ! -L "$archive_state" ]]; then
+              mkdir -m 700 "$archive_state"
+            fi
+            [[ -d "$archive_state" && ! -L "$archive_state" && -O "$archive_state" && "$(stat -c %a "$archive_state")" == "700" ]]
+            before="$(mktemp)"
+            after="$(mktemp)"
+            crontab -l >"$before"
+            sed "/^# max-search-bot anytour archive qwen replay$/d" "$before" >"$after"
+            grep -F -v "$root/tools/anytour_archive_qwen_replay.php" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
+            mv "$after.filtered" "$after"
+            {
+              echo "# max-search-bot anytour archive qwen replay"
+              echo "*/2 * * * * umask 077; /usr/bin/timeout 105 /usr/bin/php -d display_errors=0 -d log_errors=0 $root/tools/anytour_archive_qwen_replay.php >>$archive_state/cron.log 2>/dev/null"
+            } >>"$after"
+            trap rollback ERR
+            crontab "$after"
+            count="$(crontab -l | grep -F "$root/tools/anytour_archive_qwen_replay.php" | wc -l | tr -d " ")"
+            [[ "$count" == "1" ]]
+            trap - ERR
+            rm -f "$before" "$after"
+            echo "ANYTOUR_ARCHIVE_QWEN_CRON_COUNT=1"
             qwen_probe="$(/usr/bin/php "$root/tools/manager_qwen_shadow.php" probe 2>/dev/null)" || qwen_probe=unavailable
             case "$qwen_probe" in ready|model_mismatch) ;; *) qwen_probe=unavailable ;; esac
             echo "MANAGER_QWEN_LOOPBACK=$qwen_probe"
