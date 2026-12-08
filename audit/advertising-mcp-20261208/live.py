@@ -66,12 +66,49 @@ def direct_account(client):
     return {"scope": "account_not_project", "rows": rows}
 
 
-def pilot_campaign(sources):
-    campaign = {"client_login": "anytour2024tp", "campaign_ids": [714260445]}
+def active_campaigns(sources):
+    account = {"client_login": "anytour2024tp"}
+    criteria = {"SelectionCriteria": {"States": ["ON"]}, "FieldNames": ["Id", "State", "Name"],
+                "TextCampaignFieldNames": ["CounterIds"],
+                "UnifiedCampaignFieldNames": ["CounterIds"], "Page": {"Limit": 100}}
+    records, partial = sources.direct_get(account, "campaigns", criteria, "Campaigns")
+    if partial or len(records) >= 100:
+        raise Unavailable("active_campaign_inventory_partial")
+    verified = {}
+    for row in records:
+        branch = row.get("TextCampaign") or row.get("UnifiedCampaign") or {}
+        if 98615635 in (branch.get("CounterIds") or {}).get("Items", []):
+            verified[row["Id"]] = row.get("Name", "")[:120]
+    stats, partial = sources.direct_report(
+        {**account, "campaign_ids": sorted(verified)}, "campaigns", START, END)
+    if partial:
+        raise Unavailable("campaign_spend_report_partial")
+    candidates = {}
+    for row in stats:
+        cost = Decimal(row["Cost"])
+        segment = row["AdNetworkType"]
+        previous = candidates.get(segment)
+        if cost > 0 and (previous is None or cost > previous[0]):
+            candidates[segment] = (cost, int(row["CampaignId"]))
+    result = {"active_returned": len(records), "counter_matched": len(verified), "segments": {}}
+    for segment in ("SEARCH", "AD_NETWORK"):
+        if segment not in candidates:
+            continue
+        cost, campaign_id = candidates[segment]
+        result["segments"][segment] = {
+            "id": campaign_id, "name": verified[campaign_id], "segment_cost_including_vat_rub": str(cost),
+            "report": pilot_campaign(sources, campaign_id,
+                                     "search_queries" if segment == "SEARCH" else "network_placements"),
+        }
+    return result
+
+
+def pilot_campaign(sources, campaign_id=714260445, only=None):
+    campaign = {"client_login": "anytour2024tp", "campaign_ids": [campaign_id]}
     sections = {}
     try:
         settings, incomplete = sources.campaigns(campaign)
-        if incomplete or len(settings) != 1 or settings[0].get("Id") != 714260445:
+        if incomplete or len(settings) != 1 or settings[0].get("Id") != campaign_id:
             raise Unavailable("pilot_campaign_scope_unverified")
         account_row = settings[0]
         specific = account_row.get("TextCampaign") or account_row.get("UnifiedCampaign") or {}
@@ -87,7 +124,7 @@ def pilot_campaign(sources):
         }
     except (Unavailable, ValueError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:
         return {"error": str(exc) if isinstance(exc, Unavailable) else "pilot_configuration_invalid"}
-    for kind in ("search_queries", "network_placements"):
+    for kind in (only,) if only else ("search_queries", "network_placements"):
         try:
             rows, partial = sources.direct_report(campaign, kind, START, END)
             grouped = {}
@@ -138,8 +175,13 @@ def probe():
         result["reason"] = "configured_account_changed"
         return result
     sources = ExistingReadPath(config["YANDEX_OAUTH_TOKEN"])
-    result["pilot"] = pilot_campaign(sources)
-    result["status"] = "PARTIAL" if "error" in result["pilot"] else "COLLECTED"
+    try:
+        result["active_campaigns"] = active_campaigns(sources)
+    except Unavailable as exc:
+        result["active_campaigns"] = {"error": str(exc)}
+    except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+        result["active_campaigns"] = {"error": "campaign_discovery_invalid"}
+    result["status"] = "PARTIAL" if "error" in result["active_campaigns"] else "COLLECTED"
     return result
 
 
