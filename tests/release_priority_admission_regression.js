@@ -110,7 +110,41 @@ function priorWaveFixture(){
     oldPr,oldComment,originalHook,options:()=>({env,event,api:f.api}),writes:()=>f.calls.filter(c=>c.method==='PATCH'&&c.path.includes('/issues/comments/'))};
 }
 
+async function archivePilotRunVisibilityCases(check) {
+  const refuses = async (call, code) => {
+    await assert.rejects(call, {code});
+    check(true, true, code);
+  };
+  const {verifyOriginalRun} = require('../tools/anytour_archive_benchmark_launch');
+  const sha = H('archive resume');
+  const branch = 'ops/anytour-archive-jsonl-pilot-' + sha;
+  const run = {id: 771, workflow_id: 552, head_sha: sha, head_branch: branch, event: 'create', run_attempt: 1};
+  const inventory = (...workflow_runs) => ({total_count: workflow_runs.length, workflow_runs});
+  const other = {...run, id: 772, workflow_id: 553};
+  const expectedPath = '/actions/runs?branch=' + encodeURIComponent(branch) + '&event=create&per_page=100';
+  const responses = [inventory(), inventory(other), inventory(other, run)];
+  const waits = [];
+  await verifyOriginalRun(async path => {
+    check(path, expectedPath);
+    return responses.shift();
+  }, branch, run, async ms => { waits.push(ms); });
+  check(waits.join(','), '2000,2000', 'wait for indexing only while the matching workflow is absent');
+  await refuses(() => verifyOriginalRun(async () => inventory({...run, id: 773}), branch, run),
+    'archive_pilot_repeat_forbidden');
+  await refuses(() => verifyOriginalRun(async () => inventory(run, {...run, id: 773}), branch, run),
+    'archive_pilot_repeat_forbidden');
+  await refuses(() => verifyOriginalRun(async () => inventory({...run, run_attempt: 2}), branch, run),
+    'archive_pilot_repeat_forbidden');
+  await refuses(() => verifyOriginalRun(async () => ({total_count: 2, workflow_runs: [run]}), branch, run),
+    'archive_pilot_run_inventory_incomplete');
+  let reads = 0;
+  await refuses(() => verifyOriginalRun(async () => { reads++; return inventory(); }, branch, run, async () => {}),
+    'archive_pilot_run_not_indexed');
+  check(reads, 8, 'the branch listing must appear within the fixed read budget');
+}
+
 module.exports = async function verifyPublisherAdmission(check = assert.equal) {
+  await archivePilotRunVisibilityCases(check);
   const repository = 'pyatkoff/max-search-bot';
   const head = 'a'.repeat(40), base = 'b'.repeat(40);
   const acquired = '2026-11-10T10:26:27Z';
