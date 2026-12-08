@@ -5,6 +5,10 @@ Synthetic API baseline: python3 tools/manager_qwen_benchmark.py api
 Private paired replay: python3 tools/manager_qwen_benchmark.py compare-archive WORKER ROOT
 Context and cache replay: python3 tools/manager_qwen_benchmark.py compare-context WORKER ROOT
 Run with --save-review for private case fingerprints and draft review.
+On APP, add --transport app-ssh and run under the existing APP worker account.
+Use its authorized private replay input. This transport reports end-to-end
+latency and available provider metrics with default caching. The direct VPS
+transport measures first content and controls cache reuse.
 Optional --use-focus reads the private archive ROOT/context-focus.json. Its
 keys are those case fingerprints, with records of selected zero-based keep indices
 and conditions such as {"dates":{"turn":4,"quote":"15 июня"}}.
@@ -134,14 +138,19 @@ def archive_cases(worker, root):
     raise ValueError("insufficient archive steps")
 
 
-def stream_sample(port, system, prompt, thinking, max_tokens, *, cache_prompt=None):
-    payload = {
-        "model": MODEL, "stream": True, "temperature": 0, "max_tokens": max_tokens,
+def completion_payload(system, prompt, thinking, max_tokens, stream):
+    return {
+        "model": MODEL, "stream": stream, "temperature": 0, "max_tokens": max_tokens,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         "response_format": {"type": "json_object"},
         "chat_template_kwargs": {"enable_thinking": thinking},
-        "stream_options": {"include_usage": True}, "timings_per_token": True,
     }
+
+
+def stream_sample(port, system, prompt, thinking, max_tokens, *, cache_prompt=None):
+    payload = completion_payload(system, prompt, thinking, max_tokens, True)
+    payload["stream_options"] = {"include_usage": True}
+    payload["timings_per_token"] = True
     if cache_prompt is not None:
         payload["cache_prompt"] = cache_prompt
     started_at = time.time()
@@ -189,33 +198,73 @@ def stream_sample(port, system, prompt, thinking, max_tokens, *, cache_prompt=No
     if not ended or finish is None:
         raise ValueError("incomplete stream")
 
-    proposal = None
-    if finish == "stop":
-        try:
-            candidate = json.loads("".join(content))
-        except ValueError:
-            candidate = None
-        if isinstance(candidate, dict) and set(candidate) == {"next_action", "draft", "rationale"}:
-            action, draft, rationale = (candidate[field] for field in ("next_action", "draft", "rationale"))
-            if (action in ("clarify", "answer_question", "check_offer", "prepare_selection", "no_contact")
-                    and isinstance(rationale, str) and rationale.strip()
-                    and (draft is None or isinstance(draft, str))
-                    and (action != "no_contact" or draft is None)
-                    and (action not in ("clarify", "answer_question") or (draft or "").strip())):
-                proposal = candidate
-    cached_tokens = timings.get("cache_n")
-    if type(cached_tokens) is not int or cached_tokens < 0:
-        details = usage.get("prompt_tokens_details") or {}
-        cached_tokens = details.get("cached_tokens") if isinstance(details, dict) else None
-    if type(cached_tokens) is not int or cached_tokens < 0:
-        cached_tokens = None
+    proposal = accepted_proposal("".join(content), finish)
     return {
-        "cached_prompt_tokens": cached_tokens,
+        "cached_prompt_tokens": cache_tokens(timings, usage),
         "prompt_ms": timings.get("prompt_ms"),
         "started_at": round(started_at, 3),
         "elapsed_ms": round((time.monotonic() - started) * 1000),
         "first_generated_ms": first_generated, "first_visible_ms": first_visible,
         "completion_tokens": usage.get("completion_tokens"), "prompt_tokens": usage.get("prompt_tokens"),
+        "generation_tok_per_s": timings.get("predicted_per_second"), "finish": finish,
+        "valid": proposal is not None,
+    }, proposal
+
+
+def accepted_proposal(content, finish):
+    if finish != "stop" or not isinstance(content, str):
+        return None
+    try:
+        candidate = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(candidate, dict) or set(candidate) != {"next_action", "draft", "rationale"}:
+        return None
+    action, draft, rationale = (candidate[field] for field in ("next_action", "draft", "rationale"))
+    if (action in ("clarify", "answer_question", "check_offer", "prepare_selection", "no_contact")
+            and isinstance(rationale, str) and rationale.strip()
+            and (draft is None or isinstance(draft, str))
+            and (action != "no_contact" or draft is None)
+            and (action not in ("clarify", "answer_question") or (draft or "").strip())):
+        return candidate
+    return None
+
+
+def cache_tokens(timings, usage):
+    count = timings.get("cache_n")
+    if type(count) is int and count >= 0:
+        return count
+    details = usage.get("prompt_tokens_details")
+    count = details.get("cached_tokens") if isinstance(details, dict) else None
+    return count if type(count) is int and count >= 0 else None
+
+
+def app_ssh_sample(system, prompt):
+    payload = completion_payload(system, prompt, False, 420, False)
+    request = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    if len(request) > 10000:
+        raise ValueError("benchmark payload exceeds the APP bridge limit")
+    relay = Path(__file__).with_name("manager_qwen_benchmark_bridge.php")
+    started = time.monotonic()
+    process = subprocess.run(
+        ["/usr/bin/php", str(relay)], input=request, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, check=True, timeout=85,
+    )
+    elapsed_ms = round((time.monotonic() - started) * 1000)
+    if len(process.stdout) > 24576:
+        raise ValueError("APP bridge response exceeds size limit")
+    response = json.loads(process.stdout)
+    choice, = response["choices"]
+    if response["model"] != MODEL:
+        raise ValueError("unexpected model")
+    finish = choice["finish_reason"]
+    proposal = accepted_proposal(choice["message"].get("content"), finish)
+    usage = response.get("usage") or {}
+    timings = response.get("timings") or {}
+    return {
+        "elapsed_ms": elapsed_ms, "first_generated_ms": None, "first_visible_ms": None,
+        "completion_tokens": usage.get("completion_tokens"), "prompt_tokens": usage.get("prompt_tokens"),
+        "cached_prompt_tokens": cache_tokens(timings, usage), "prompt_ms": timings.get("prompt_ms"),
         "generation_tok_per_s": timings.get("predicted_per_second"), "finish": finish,
         "valid": proposal is not None,
     }, proposal
@@ -382,10 +431,13 @@ def context_cases(worker, root, focus, limit):
     return [candidates[index] for index in selected[:limit]]
 
 
-def context_sample(port, system, prompt, cache_prompt):
+def context_sample(port, system, prompt, cache_prompt, app_ssh=False):
     try:
+        if app_ssh:
+            return app_ssh_sample(system, prompt)
         return stream_sample(port, system, prompt, False, 420, cache_prompt=cache_prompt)
-    except (OSError, http.client.HTTPException, TypeError, ValueError, KeyError) as error:
+    except (OSError, http.client.HTTPException, subprocess.SubprocessError,
+            TypeError, ValueError, KeyError) as error:
         return {"error": type(error).__name__, "valid": False}, None
 
 
@@ -400,12 +452,18 @@ def write_private_review(root, records):
     return target.name
 
 
-def compare_context(port, worker, root, save_review=False, use_focus=False, limit=5):
+def compare_context(port, worker, root, save_review=False, use_focus=False, limit=5, app_ssh=False):
     if save_review:
         require_private_root(root)
     focus = read_context_focus(root) if use_focus else {}
     cases = context_cases(worker, root, focus, limit)
-    measure_api(port, 'Клиент: «Есть ли туры с вылетом из Санкт-Петербурга?»')
+    warmup = 'Клиент: «Есть ли туры с вылетом из Санкт-Петербурга?»'
+    if app_ssh:
+        # Fail before archive generation when the pinned APP route is unavailable.
+        app_ssh_sample(SYSTEM, warmup)
+    else:
+        measure_api(port, warmup)
+    samples_key = "default_cache" if app_ssh else "cold"
     results, private_review = [], []
     warm = None
     for index, (system, prompt, prior, cues) in enumerate(cases):
@@ -425,26 +483,28 @@ def compare_context(port, worker, root, save_review=False, use_focus=False, limi
         offset = index % len(variants)
         samples, proposals = {}, {}
         for name, instructions, user in variants[offset:] + variants[:offset]:
-            samples[name], proposals[name] = context_sample(port, instructions, user, False)
+            samples[name], proposals[name] = context_sample(port, instructions, user, False, app_ssh)
             samples[name]["input_bytes"] = len(instructions.encode()) + len(user.encode())
         current = proposals["current"]
         for name in ("compact", "compact_short"):
             other = proposals[name]
             samples[name]["same_action"] = bool(current and other and current["next_action"] == other["next_action"])
             samples[name]["same_draft"] = bool(current and other and current["draft"] == other["draft"])
-        results.append({"case": index + 1, "change_cues": cues, "cold": samples})
+        results.append({"case": index + 1, "change_cues": cues, samples_key: samples})
         if save_review:
             private_review.append({"case": index + 1, "fingerprint": case_id, "change_cues": cues,
                                    "original_context": json.loads(prompt), "compact_context": json.loads(compact),
                                    "proposals": proposals})
-        if not focus and warm is None and prior is not None and prior[0] == system:
+        if not app_ssh and not focus and warm is None and prior is not None and prior[0] == system:
             seed, _ = context_sample(port, system + COMPACT_SCHEMA, compact_context(prior[1]), True)
             if "error" not in seed:
                 warmed, _ = context_sample(port, system + COMPACT_SCHEMA, compact, True)
                 warm = {"case": index + 1, "cold": samples["compact"], "warm": warmed}
     status = "incomplete" if any("error" in sample for case in results
-                                 for sample in case["cold"].values()) else "complete"
+                                 for sample in case[samples_key].values()) else "complete"
     report = {"mode": "compare-context", "status": status, "cases": results, "next_step_cache": warm,
+              "transport": "app_ssh" if app_ssh else "local_stream",
+              "cache_control": "provider_default" if app_ssh else "explicit",
               "context_profile": "annotated" if focus else "compact_encoding",
               "quality_review": "pending", "change_cues_are_unverified": True}
     if save_review:
@@ -508,6 +568,7 @@ def main():
     context.add_argument("worker", type=Path)
     context.add_argument("root", type=Path)
     context.add_argument("--port", type=int, default=8088)
+    context.add_argument("--transport", choices=("local", "app-ssh"), default="local")
     context.add_argument("--use-focus", action="store_true", help="use privately annotated conditions and source turns")
     context.add_argument("--cases", type=int, choices=range(5, 31), default=5, metavar="5–30")
     context.add_argument("--save-review", action="store_true", help="write private comparison cases inside the archive root")
@@ -524,7 +585,8 @@ def main():
         elif args.mode == "compare-archive":
             report = compare_archive(args.port, args.worker, args.root)
         elif args.mode == "compare-context":
-            report = compare_context(args.port, args.worker, args.root, args.save_review, args.use_focus, args.cases)
+            report = compare_context(args.port, args.worker, args.root, args.save_review,
+                                     args.use_focus, args.cases, args.transport == "app-ssh")
         else:
             report = cpu_benchmark(args.binary, args.model, args.quick)
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, TypeError, ValueError, KeyError) as error:
