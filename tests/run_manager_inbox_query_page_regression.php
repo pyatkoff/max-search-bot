@@ -15,6 +15,7 @@ final class InboxQueryPdo extends PDO
     public array $lastListArgs=[];
     public int $executions=0;
     public array $listWork=[];
+    public array $salesReads=[];
     public function __construct()
     {
         $this->database=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
@@ -27,6 +28,8 @@ final class InboxQueryPdo extends PDO
     public function inTransaction():bool{return $this->database->inTransaction();}
     public function prepare(string $query,array $options=[]):PDOStatement|false
     {
+        if(str_contains($query,'FROM conversation_lead_tags ct JOIN lead_tags')||str_contains($query,'FROM lead_stage_history h JOIN'))
+            $this->salesReads[]=substr_count($query,'?');
         $isList=str_starts_with($query,'SELECT c.id,c.project_key');
         $sqliteSql=str_replace('TIMESTAMPDIFF(SECOND,',"TIMESTAMPDIFF('SECOND',",$query);
         return new InboxQueryStatement($this->database->prepare($sqliteSql),$this,$isList?$query:null);
@@ -198,6 +201,42 @@ $db->exec("UPDATE managers SET role='manager' WHERE id=7");
 $visibleMine=ManagerConversationService::list(7,'mine',200,'*');
 queryPageCheck('Mine keeps post-page routing visibility without backfill',count($visibleMine)===188&&array_column($visibleMine,'id')===queryPageExpected($fixtures,'mine',200,'','',0,false,true));
 queryPageCheck('Mine ranking and list reads never advance read markers',$db->query('SELECT * FROM manager_conversation_reads ORDER BY manager_id,conversation_id')->fetchAll()===$readsBeforeMine);
+$db->exec("UPDATE managers SET role='admin' WHERE id=7");
+
+// Only sales display fields can be deferred; keep all candidate predicates,
+// ownership, unread and operational facts intact, even beyond position 100.
+foreach($mineRows as $row){
+    $id=(int)$row['id'];
+    $db->prepare('INSERT INTO lead_stage_history VALUES(?,?,?),(?,?,?)')->execute([$id*2,$id,'2026-10-12 00:00:00',$id*2+1,$id,'2026-10-13 00:00:00']);
+}
+foreach(['admin','manager'] as $role){
+    $db->prepare('UPDATE managers SET role=? WHERE id=7')->execute([$role]);
+    foreach([['mine','',0],['mine','quote',1],['waiting','',0]] as [$queue,$stage,$tagId]){
+        $pdo->salesReads=[];
+        $full=ManagerConversationService::list(7,$queue,200,'anytour','',$stage,$tagId);
+        $fullSalesReads=$pdo->salesReads;$pdo->salesReads=[];
+        $candidates=ManagerConversationService::listPipelineCandidates(7,$queue,'anytour','',$stage,$tagId);
+        $label=$role.'/'.$queue.'/'.$stage.'/'.$tagId;
+        queryPageCheck($label.' deferred sales read retains exact candidate IDs and no sales queries',
+            array_column($full,'id')===array_column($candidates,'id')&&$pdo->salesReads===[]);
+        queryPageCheck($label.' queue count and unread remain exact',
+            ManagerQueueProjectionService::summarize($queue,ManagerQueueProjectionService::actionableRows($queue,$full))===
+            ManagerQueueProjectionService::summarize($queue,ManagerQueueProjectionService::actionableRows($queue,$candidates)));
+        // Simulate final sorting selecting late candidates as well as early ones.
+        $page=array_slice(array_reverse($candidates),0,100);
+        $actual=SalesPipelineService::decorateConversationRows($page);
+        $byId=array_column($full,null,'id');$same=true;
+        foreach($actual as $row){
+            $old=$byId[$row['id']];
+            foreach(['lead_stage','lead_tags','lead_stage_since_at','awaiting_manager_reply','unread_count','can_edit_customer_name','source_id','status','manager_id','lead_stage_key'] as $field)
+                if($row[$field]!==$old[$field])$same=false;
+        }
+        queryPageCheck($label.' selected page retains exact stage/tag/history and operational data',$same&&array_column($actual,'id')===array_column($page,'id'));
+        queryPageCheck($label.' only returned IDs enter sales queries',
+            $pdo->salesReads===($page?[count($page),count($page)]:[])&&$fullSalesReads===($full?[count($full),count($full)]:[]));
+        echo 'SALES_PAGE_WORK '.json_encode(['scope'=>$label,'candidates'=>count($candidates),'page'=>count($page),'before_binds'=>$fullSalesReads,'after_binds'=>$pdo->salesReads])."\n";
+    }
+}
 $db->exec("UPDATE managers SET role='admin' WHERE id=7");
 
 // Compare both projections against the same real SQL, data and routing owner.

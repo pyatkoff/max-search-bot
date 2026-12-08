@@ -9,9 +9,15 @@ final class InboxDecorationStatement extends PDOStatement
 {
     public static array $rows=[];
     public static int $taskQueries=0;
+    public static array $captured=[];
     public function execute(?array $params=null): bool
     {
         if(str_starts_with($this->queryString,'SELECT')&&str_contains($this->queryString,'lead_tasks'))++self::$taskQueries;
+        if(str_starts_with($this->queryString,'SELECT')){
+            $kind=str_contains($this->queryString,'FROM messages m')&&str_contains($this->queryString,'MAX(id)')?'latest_summary':
+                (str_contains($this->queryString,'lead_tasks')?'tasks':null);
+            if($kind!==null&&!isset(self::$captured[$kind]))self::$captured[$kind]=[$this->queryString,$params??[]];
+        }
         return parent::execute($params);
     }
     public function fetchAll(int $mode=PDO::FETCH_DEFAULT,mixed ...$args): array
@@ -108,11 +114,56 @@ $page=ManagerLeadInboxService::decoratePageCandidates($candidates,7,'waiting',''
 $pageWork=InboxDecorationStatement::$rows;
 decorationCheck('ordinary queue returns the same complete 100 authorized rows',$page===array_slice($unlimited,0,100));
 decorationCheck('off-page task and summary data stay in storage',$pageWork['tasks']===100 && $fullWork['tasks']===200 && $pageWork['summaries']<$fullWork['summaries']);
-foreach ([['mine','','',''],['waiting','','trip-200',''],['waiting','won','',''],['waiting','','','overdue']] as [$queue,$outcome,$search,$taskFilter]) {
+// The last candidate needs an answer; other rows still compete by urgency.
+$candidates[199]['awaiting_manager_reply']=1;
+$candidates[198]['awaiting_manager_reply']=1;
+$unlimited=ManagerLeadInboxService::decorate($candidates,7);
+$expectedPage=static function(array $full,string $queue,string $outcome,string $search,string $taskFilter):array{
+    $full=ManagerLeadInboxService::filter($full,$outcome,$search,$taskFilter);
+    if($queue==='mine')$full=ManagerLeadInboxService::sortMine($full);
+    return array_slice($full,0,100);
+};
+foreach ([['mine','','',''],['waiting','','trip-200',''],['waiting','won','',''],['waiting','','','overdue'],
+          ['mine','','','overdue'],['mine','won','','pinned'],['mine','','trip-200','overdue'],
+          ['mine','','','pinned'],['mine','','','none'],['mine','','  ',''],['waiting','invalid','','invalid'],
+          ['waiting','','phone-200',''],['mine','','pinned-200',''],['mine','','New legacy','']] as [$queue,$outcome,$search,$taskFilter]) {
+    InboxDecorationStatement::$rows=[];
     $eligible=ManagerLeadInboxService::decoratePageCandidates($candidates,7,$queue,$outcome,$search,$taskFilter,100);
-    decorationCheck('late candidates stay eligible for '.implode('/',[$queue,$outcome,$search,$taskFilter]),$eligible===$unlimited);
+    decorationCheck('full page equivalence for '.implode('/',[$queue,$outcome,$search,$taskFilter]),$eligible===$expectedPage($unlimited,$queue,$outcome,$search,$taskFilter));
 }
+InboxDecorationStatement::$rows=[];InboxDecorationStatement::$taskQueries=0;
+$mine=ManagerLeadInboxService::decoratePageCandidates($candidates,7,'mine','','','',100);
+$mineWork=InboxDecorationStatement::$rows;
+decorationCheck('unanswered candidates after position100 retain priority',array_slice(array_column($mine,'id'),0,2)===[199,200]);
+decorationCheck('Mine keeps one ranking query and avoids off-page summary transfer',InboxDecorationStatement::$taskQueries===1&&$mineWork['tasks']===200&&$mineWork['summaries']<$fullWork['summaries']);
+InboxDecorationStatement::$rows=[];
+$won=ManagerLeadInboxService::decoratePageCandidates($candidates,7,'waiting','won','','',100);
+decorationCheck('outcome filtering avoids all unrelated summary reads',array_column($won,'id')===[3]&&InboxDecorationStatement::$rows['summaries']===1);
+decorationCheck('empty input and zero limit read no summaries',ManagerLeadInboxService::decoratePageCandidates([],7,'mine','','','',100)===[]&&ManagerLeadInboxService::decoratePageCandidates($candidates,7,'mine','','','',0)===[]);
+echo 'MINE_PAGE_FIXTURE '.json_encode(['candidates'=>count($candidates),'page'=>count($mine),'before'=>$fullWork,'after'=>$mineWork])."\n";
 echo 'QUEUE_PAGE_FIXTURE '.json_encode(['candidates'=>count($candidates),'page'=>count($page),'before'=>$fullWork,'after'=>$pageWork])."\n";
+
+// Compare the previous Mine path against the new page selection, alternating
+// order to limit warm-cache bias. Timing is evidence, not a flaky CI gate.
+$beforeMs=[];$afterMs=[];
+$oldMine=static fn()=>array_slice(ManagerLeadInboxService::sortMine(
+    ManagerLeadInboxService::filter(ManagerLeadInboxService::decorate($candidates,7))),0,100);
+$newMine=static fn()=>ManagerLeadInboxService::decoratePageCandidates($candidates,7,'mine','','','',100);
+for($i=0;$i<9;++$i){
+    foreach($i%2===0?['before','after']:['after','before'] as $variant){
+        $started=hrtime(true);
+        $result=$variant==='before'?$oldMine():$newMine();
+        $elapsed=(hrtime(true)-$started)/1e6;
+        if($result!==$mine)throw new RuntimeException('paired_mine_page_mismatch');
+        if($variant==='before')$beforeMs[]=$elapsed;else$afterMs[]=$elapsed;
+    }
+}
+sort($beforeMs);sort($afterMs);
+echo 'MINE_PAIRED_FIXTURE '.json_encode(['driver'=>$pdo->getAttribute(PDO::ATTR_DRIVER_NAME),
+    'samples'=>count($beforeMs),'before_median_ms'=>round($beforeMs[4],3),'after_median_ms'=>round($afterMs[4],3),
+    'before_max_ms'=>round(max($beforeMs),3),'after_max_ms'=>round(max($afterMs),3),'production_speedup'=>null])."\n";
+decorationCheck('nine paired Mine runs preserve the exact page',count($beforeMs)===9&&count($afterMs)===9);
+
 
 // Native CI and local paired runs load the exact pinned pre-change source.
 $baselinePath=getenv('MANAGER_INBOX_DECORATION_BASELINE_FILE');
@@ -129,5 +180,105 @@ if(is_string($baselinePath)&&$baselinePath!==''){
     decorationCheck('task transfer falls by at least99percent on this exact fixture',$work['tasks']<$baselineWork['tasks']/100);
     echo 'PAIRED_FIXTURE '.json_encode(['driver'=>$pdo->getAttribute(PDO::ATTR_DRIVER_NAME),'leads'=>count($input),'baseline_rows'=>$baselineWork,'candidate_rows'=>$work,'baseline_ms'=>round($baselineMs,3),'candidate_ms'=>round($milliseconds,3),'sample_count'=>1,'production_speedup'=>null])."\n";
 }elseif($native)throw new RuntimeException('native_paired_baseline_required');
+
+// Isolated index experiment: realistic mixed histories, no runtime DDL.
+// Capture the actual service's SQL and binds without logging conversation data.
+if($native){
+    $pdo->beginTransaction();
+    for($revision=0;$revision<120;++$revision)for($id=1;$id<=200;++$id){
+        $sender=$revision%2===0?'customer':'manager';
+        $insertMessage->execute([++$mid,$id,$sender,$sender==='customer'?'inbound':'outbound',str_repeat('synthetic ordinary message ',10),null]);
+    }
+    $pdo->commit();
+    $measure=static function()use($pdo,$newMine,$mine):array{
+        InboxDecorationStatement::$captured=[];
+        $times=[];
+        for($i=0;$i<9;++$i){
+            $started=hrtime(true);
+            $result=$newMine();
+            $times[]=(hrtime(true)-$started)/1e6;
+            if($result!==$mine)throw new RuntimeException('index_experiment_page_mismatch');
+        }
+        sort($times);
+        $queries=InboxDecorationStatement::$captured;
+        $plans=[];
+        foreach($queries as $kind=>[$sql,$params]){
+            $q=$pdo->prepare('EXPLAIN FORMAT=JSON '.$sql);
+            $q->execute($params);
+            $plan=json_decode((string)$q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+            $q->closeCursor();
+            $nodes=[];
+            $walk=static function(array $node)use(&$walk,&$nodes):void{
+                if(isset($node['table_name']))$nodes[]=array_intersect_key($node,array_flip(['table_name','access_type','key','used_key_parts','rows_examined_per_scan','rows_produced_per_join','filtered']));
+                foreach($node as $value)if(is_array($value))$walk($value);
+            };
+            $walk($plan);
+            $plans[$kind]=$nodes;
+        }
+        return ['median_ms'=>round($times[4],3),'max_ms'=>round(max($times),3),'plans'=>$plans];
+    };
+    $beforeIndex=$measure();
+    $pdo->exec('CREATE INDEX decoration_messages_sender ON messages(conversation_id,sender_type,direction,id)');
+    $withIndex=$measure();
+    $pdo->exec('DROP INDEX decoration_messages_sender ON messages');
+    $restored=$measure();
+
+    // Compare the actual GROUP BY query to one reverse seek per lead.
+    // The seek is deliberately experimental: no live service or migration
+    // changes until the native paired evidence supports it.
+    [$groupSql,$groupIds]=InboxDecorationStatement::$captured['latest_summary'];
+    $customer->execute([203,'phone-203','email-203']);
+    $conversation->execute([203,203,'open',null,null,null,null]);
+    $candidate="sender_type='ai' AND direction='outbound' AND (text LIKE '%Готово! Проверьте параметры%' OR metadata_json LIKE '%\"trip_summary\"%')";
+    $compareSummary=static function(array $ids)use($pdo,$groupSql,$groupIds,$candidate):array{
+        $in=implode(',',array_fill(0,count($ids),'?'));
+        $groupIn=implode(',',array_fill(0,count($groupIds),'?'));
+        $group=str_replace('conversation_id IN ('.$groupIn.')','conversation_id IN ('.$in.')',$groupSql,$replacements);
+        if($replacements!==1)throw new RuntimeException('summary_query_shape_changed');
+        $seek="SELECT m.id,m.conversation_id,m.text,m.metadata_json FROM conversations c
+            JOIN messages m ON m.id=(SELECT id FROM messages WHERE conversation_id=c.id AND ".$candidate." ORDER BY id DESC LIMIT 1)
+            AND m.conversation_id=c.id WHERE c.id IN (".$in.")";
+        $queries=['group'=>$group,'seek'=>$seek];$times=['group'=>[],'seek'=>[]];$expected=null;
+        foreach(range(0,8) as $i){
+            foreach($i%2===0?['group','seek']:['seek','group'] as $variant){
+                $started=hrtime(true);
+                $q=$pdo->prepare($queries[$variant]);$q->execute($ids);$result=$q->fetchAll();$q->closeCursor();
+                $times[$variant][]=(hrtime(true)-$started)/1e6;
+                usort($result,static fn($a,$b)=>(int)$a['conversation_id']<=>(int)$b['conversation_id']);
+                if($expected===null)$expected=$result;
+                if($result!==$expected)throw new RuntimeException('summary_seek_candidate_mismatch');
+            }
+        }
+        $out=['leads'=>count($ids),'matched'=>count($expected??[]),'samples_per_variant'=>9];
+        foreach($times as $key=>$values){sort($values);$out[$key]=['median_ms'=>round($values[4],3),'max_ms'=>round(max($values),3)];}
+        $plans=[];
+        foreach($queries as $variant=>$sql){
+            $q=$pdo->prepare('EXPLAIN FORMAT=JSON '.$sql);$q->execute($ids);
+            $plan=json_decode((string)$q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);$q->closeCursor();
+            $nodes=[];$walk=static function(array $node)use(&$walk,&$nodes):void{
+                if(isset($node['table_name']))$nodes[]=array_intersect_key($node,array_flip(['table_name','access_type','key','used_key_parts','rows_examined_per_scan','rows_produced_per_join','filtered']));
+                foreach($node as $value)if(is_array($value))$walk($value);
+            };$walk($plan);$plans[$variant]=$nodes;
+        }
+        return $out+['plans'=>$plans];
+    };
+    $edgeIds=array_values(array_unique(array_merge($groupIds,[1,2,202,203])));
+    $seekWithout=$compareSummary($edgeIds);
+    $pdo->exec('CREATE INDEX decoration_messages_sender ON messages(conversation_id,sender_type,direction,id)');
+    $seekWith=$compareSummary($edgeIds);
+    $pdo->exec('DROP INDEX decoration_messages_sender ON messages');
+    decorationCheck('reverse seek selects exactly the same raw summary candidates including empty, malformed and absent history',$seekWithout['matched']===count($edgeIds)-1&&$seekWith['matched']===$seekWithout['matched']);
+    echo 'MINE_SUMMARY_SEEK_EXPERIMENT '.json_encode(['mixed_history'=>$seekWithout,'sender_index'=>$seekWith,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+
+    // The existing pinned index does not order deadline directly after status.
+    // Measure a separate covering candidate for MIN(due_at_utc)/COUNT(*).
+    $pdo->exec('CREATE INDEX decoration_tasks_deadline ON lead_tasks(conversation_id,status,due_at_utc)');
+    $deadlineIndex=$measure();
+    $pdo->exec('DROP INDEX decoration_tasks_deadline ON lead_tasks');
+    decorationCheck('deadline index experiment preserves Mine result and captures task plan',isset($deadlineIndex['plans']['tasks']));
+    echo 'MINE_TASK_DEADLINE_INDEX_EXPERIMENT '.json_encode(['baseline'=>$restored,'candidate'=>$deadlineIndex,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+    decorationCheck('native index experiment preserves Mine result and covers summary/task plans',isset($beforeIndex['plans']['latest_summary'],$beforeIndex['plans']['tasks'],$withIndex['plans']['latest_summary'],$withIndex['plans']['tasks']));
+    echo 'MINE_INDEX_EXPERIMENT '.json_encode(['mixed_messages_added'=>24000,'samples_per_variant'=>9,'baseline'=>$beforeIndex,'candidate'=>$withIndex,'restored'=>$restored,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+}
 
 echo 'TOTAL '.$passed.' | PASS '.$passed.' | FAIL 0'."\n";
