@@ -77,7 +77,14 @@ jobs:
         id: release
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = 'create' ]; then
+            node tools/qwen_archive_diagnostics_release.js >> "$GITHUB_OUTPUT"
+          else
+            node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Prepare evidence encryption
         if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
