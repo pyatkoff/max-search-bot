@@ -106,7 +106,7 @@ if($action==='list'){
     session_write_close();
     $projectKey=(string)($data['project_key']??'*');
     $stageKey=(string)($data['lead_stage_key']??'');$tagId=(int)($data['lead_tag_id']??0);
-    $rows=ManagerConversationService::list((int)$m['id'],$queue,200,$projectKey,$managerFilter,$stageKey,$tagId);
+    $rows=ManagerConversationService::listPipelineCandidates((int)$m['id'],$queue,$projectKey,$managerFilter,$stageKey,$tagId);
     $rows=ManagerQueueProjectionService::actionableRows($queue,$rows);
     $extra=[];
     if(($data['include_queue_count']??false)===true&&in_array($queue,['waiting','mine'],true)
@@ -120,6 +120,7 @@ if($action==='list'){
     $outcome=(string)($data['lead_outcome']??'');$search=(string)($data['search']??'');
     $taskFilter=(string)($data['lead_task_filter']??'');
     $rows=ManagerLeadInboxService::decoratePageCandidates($rows,(int)$m['id'],$queue,$outcome,$search,$taskFilter,100);
+    $rows=SalesPipelineService::decorateConversationRows($rows);
     foreach($rows as &$row)$row['can_edit_pipeline']=ManagerHttp::canEditConversation($row,$m);
     unset($row);
     ManagerHttp::respond(['ok'=>true,'conversations'=>ManagerConversationService::displayRows($rows)]+$extra);

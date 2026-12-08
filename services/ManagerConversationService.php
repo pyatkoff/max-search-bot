@@ -90,6 +90,13 @@ class ManagerConversationService
         return self::listRows($managerId,$queue,$limit,$projectKey,$managerFilter,$leadStageKey,$leadTagId,$personalFilters,$pageMetadata,false);
     }
 
+    /** Pipeline candidates retain access, ordering and search facts; sales presentation is page-only. */
+    public static function listPipelineCandidates(int $managerId,string $queue,string $projectKey='*',string $managerFilter='',string $leadStageKey='',int $leadTagId=0): array
+    {
+        $pageMetadata=null;
+        return self::listRows($managerId,$queue,200,$projectKey,$managerFilter,$leadStageKey,$leadTagId,[],$pageMetadata,false,false,true);
+    }
+
     /** Internal queue counters retain the list's candidate/routing rules, without display data. */
     public static function queueCountRows(int $managerId,string $queue,string $projectKey='*'): array
     {
@@ -104,7 +111,7 @@ class ManagerConversationService
         return self::listRows($managerId,'waiting',200,$projectKey,'','',0,[],$pageMetadata,true,true);
     }
 
-    private static function listRows(int $managerId,string $queue,int $limit,string $projectKey,string $managerFilter,string $leadStageKey,int $leadTagId,array $personalFilters,?array &$pageMetadata,bool $countsOnly,bool $rawWaiting=false): array
+    private static function listRows(int $managerId,string $queue,int $limit,string $projectKey,string $managerFilter,string $leadStageKey,int $leadTagId,array $personalFilters,?array &$pageMetadata,bool $countsOnly,bool $rawWaiting=false,bool $deferSalesProjection=false): array
     {
         RoutingAccessService::ensureSchema();ManagerReadService::ensureSchema();
         $manager=ManagerAuthService::byId($managerId);if(!$manager)return[];$isAdmin=ManagerAuthService::isAdmin($manager);
@@ -246,7 +253,7 @@ class ManagerConversationService
         }
         foreach($rows as &$row)$row['can_edit_customer_name']=ManagerConversationAccessPolicy::canEditVisibleConversation($row,$manager);
         unset($row);
-        $rows=SalesPipelineService::decorateConversationRows($rows);
+        if(!$deferSalesProjection)$rows=SalesPipelineService::decorateConversationRows($rows);
         $failures=ManagerDeliveryStateService::activeFailures(array_map(static function($row){return(int)($row['id']??0);},$rows));
         $rows=ManagerReplyQueueService::decorate($rows);
         $rows=self::decorateLastMessagePreviews($rows,$failures);
