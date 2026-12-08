@@ -34,6 +34,11 @@ MONITOR_RELEASE_SELECTOR = (
     "github.event_name == 'workflow_run' && "
     "!contains(github.event.workflow_run.head_commit.message, '[modeled-pipeline-monitor-activation-v1]')"
 )
+RECOVERY_1921_BRANCH = 'ops/recover-pr1921-terminal-20261208'
+RECOVERY_1921_WORKFLOWS = {
+    'max-tls-preflight.yml', 'max-production-health.yml', 'telegram-production-health.yml',
+    'modeled-conversion-monitor.yml',
+}
 MONITOR_NOTIFICATION = "env.MONITOR_MODE == 'notification'"
 MONITOR_RELEASE_HEALTH_STEP = 'Verify installed monitor health without notification'
 DEPLOY_SHA = 'a' * 40
@@ -116,10 +121,15 @@ def source_step(source, filename, job_name=None):
     expected = {'workflow_run', 'workflow_dispatch'}
     timed = filename in TIMED_WORKFLOWS
     tls_continuation = filename == 'max-tls-preflight.yml'
-    if tls_continuation:
+    has_continuation = filename in RECOVERY_1921_WORKFLOWS
+    if has_continuation:
         expected.add('push')
-        check('  push:\n    branches: [ops/recover-pr1505-terminal-20261112]' in events,
-              label + 'only the fixed source-checked unstarted TLS continuation may push')
+        branches = [RECOVERY_1921_BRANCH]
+        if tls_continuation:
+            branches.insert(0, 'ops/recover-pr1505-terminal-20261112')
+        declared = re.search(r'^  push:\n    branches: \[([^\n]+)\]$', events, re.MULTILINE)
+        check(declared is not None and declared.group(1).split(', ') == branches,
+              label + 'only fixed source-checked continuations may push')
     if timed:
         expected.add('schedule')
     check(set(keys) == expected and len(keys) == len(expected), label + 'only deploy-completion and retained explicit triggers')
@@ -140,9 +150,10 @@ def source_step(source, filename, job_name=None):
             group = ("${{ " + MONITOR_RELEASE_SELECTOR
                      + " && format('anytour-release-monitor-{0}', github.event.workflow_run.id) || '"
                      + group + "' }}")
-            check(("      MONITOR_MODE: ${{ " + MONITOR_RELEASE_SELECTOR
+            recovery_mode = "github.event_name == 'push' && github.ref == 'refs/heads/" + RECOVERY_1921_BRANCH + "' && 'release'"
+            check(("      MONITOR_MODE: ${{ " + recovery_mode + " || " + MONITOR_RELEASE_SELECTOR
                    + " && 'release' || 'notification' }}") in source.splitlines(),
-                  label + 'only original ordinary deploy observations leave the notification group')
+                  label + 'the exact original deploy and admitted recovery use health-only mode')
         check('      group: ' + group in source.splitlines()
               and '      cancel-in-progress: false' in source.splitlines(), label + 'independent active jobs must not cancel each other')
 
@@ -160,10 +171,10 @@ def source_step(source, filename, job_name=None):
     check(secret_steps and min(secret_steps) > provenance[0]
           and '${{ secrets.' not in source[:source.index('    steps:')], label + 'provenance must finish before credentials are introduced')
     for step in (steps[0], steps[checkout[0]], steps[provenance[0]]):
-        expected_if = "github.event_name != 'push'" if tls_continuation and step == steps[provenance[0]] else None
+        expected_if = "github.event_name != 'push'" if has_continuation and step == steps[provenance[0]] else None
         check(field(step, 'if') == expected_if and field(step, 'continue-on-error') is None,
               label + 'source checkout and provenance cannot be optional or continue on error')
-    if tls_continuation:
+    if has_continuation:
         release = [i for i, step in enumerate(steps) if field(step, 'id') == 'release']
         check(len(release) == 1 and provenance[0] < release[0] < min(secret_steps)
               and field(steps[release[0]], 'if') is None
@@ -575,6 +586,14 @@ def execute(resolver, filename, label, payload, event='workflow_run', ref='refs/
 
 def behavior_cases(resolver, filename):
     valid = event_payload()
+    if filename in RECOVERY_1921_WORKFLOWS:
+        ref = 'refs/heads/' + RECOVERY_1921_BRANCH
+        execute(resolver, filename, 'PR1921 continuation selects checked source before shared admission', {},
+                event='push', ref=ref, expected_sha=DOWNSTREAM_SHA)
+        execute(resolver, filename, 'PR1921 continuation never accepts a malformed source', {},
+                event='push', ref=ref, runner_sha='short')
+        execute(resolver, filename, 'another ops branch cannot select PR1921 continuation', {},
+                event='push', ref='refs/heads/ops/foreign')
     if filename == 'max-tls-preflight.yml':
         execute(resolver, filename, 'fixed native continuation selects checked source before shared admission', {},
                 event='push', ref='refs/heads/ops/recover-pr1505-terminal-20261112', expected_sha=DOWNSTREAM_SHA)
