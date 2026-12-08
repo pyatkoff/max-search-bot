@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Forced SSH command for the AnyTour Qwen4 HTTP subset.
+"""Forced SSH command for the AnyTour local Qwen HTTP subset.
 
 The caller sends one ASCII JSON line followed by EOF. The bridge's 75-second
 POSIX alarm covers input, loopback HTTP, and output. No request or response data
@@ -17,7 +17,12 @@ import sys
 COMMAND = "anytour-qwen-model-v1"
 GET_PATHS = ("/health", "/v1/models")
 POST_PATH = "/v1/chat/completions"
-MODEL = "qwen4-anytour"
+DEFAULT_PORT = 8088
+MODEL_PORTS = {
+    "qwen4-anytour": DEFAULT_PORT,
+    "qwen35-4B": 8089,
+    "qwen35-9B": 8090,
+}
 MAX_TOKENS = 420
 POST_FIELDS = {
     "model", "messages", "temperature", "max_tokens", "stream",
@@ -53,10 +58,12 @@ def validate_completion(payload):
     if not isinstance(payload, dict) or set(payload) - POST_FIELDS:
         raise ValueError("unexpected completion fields")
 
+    model = payload.get("model")
     tokens = payload.get("max_tokens")
     temperature = payload.get("temperature")
     if (
-        payload.get("model") != MODEL
+        not isinstance(model, str)
+        or model not in MODEL_PORTS
         or payload.get("stream") is not False
         or type(tokens) is not int
         or not 1 <= tokens <= MAX_TOKENS
@@ -89,6 +96,7 @@ def validate_completion(payload):
             or not isinstance(message["content"], str)
         ):
             raise ValueError("invalid text message")
+    return MODEL_PORTS[model]
 
 
 def parse_request(source):
@@ -103,20 +111,20 @@ def parse_request(source):
     path = message["path"]
     payload = message["payload"]
     if path in GET_PATHS and payload is None:
-        return "GET", path, None
+        return "GET", path, None, DEFAULT_PORT
     if path != POST_PATH or not isinstance(payload, str):
         raise ValueError("invalid path or body")
 
     encoded = payload.encode("utf-8")
     if len(encoded) > MAX_PAYLOAD_BYTES:
         raise ValueError("invalid completion body")
-    validate_completion(decode_json(payload))
-    return "POST", path, encoded
+    port = validate_completion(decode_json(payload))
+    return "POST", path, encoded, port
 
 
-def request_local(method, path, payload):
+def request_local(method, path, payload, port):
     connection = http.client.HTTPConnection(
-        "127.0.0.1", 8088, timeout=CONNECT_TIMEOUT_SECONDS
+        "127.0.0.1", port, timeout=CONNECT_TIMEOUT_SECONDS
     )
     try:
         connection.connect()
