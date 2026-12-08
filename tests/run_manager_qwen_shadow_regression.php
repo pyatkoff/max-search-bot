@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/services/ManagerQwenShadowService.php';
+require_once dirname(__DIR__) . '/services/ManagerExternalBenchmarkTextRedactor.php';
 
 final class QwenShadowFixtureReader
 {
@@ -375,9 +376,9 @@ $externalRedactionCases = [
     ],
 ];
 foreach ($externalRedactionCases as [$raw, $expected]) {
-    $projected = ManagerAiTextRedactor::redactForExternalBenchmark($raw);
+    $projected = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($raw);
     qwenShadowAssert($projected === $expected, 'benchmark text masks personal data and preserves trip facts');
-    qwenShadowAssert(ManagerAiTextRedactor::redactForExternalBenchmark($projected) === $projected, 'benchmark projection is idempotent');
+    qwenShadowAssert(ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($projected) === $projected, 'benchmark projection is idempotent');
 }
 foreach ([
     'Контакт @ab',
@@ -387,12 +388,12 @@ foreach ([
     'Иванов Иван Иванович 12.04.1988',
 ] as $unresolved) {
     qwenShadowAssert(
-        ManagerAiTextRedactor::redactForExternalBenchmark($unresolved) === null,
+        ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($unresolved) === null,
         'benchmark candidate with unresolved identifying patterns must stay for review'
     );
 }
 try {
-    ManagerAiTextRedactor::redactForExternalBenchmark("\xff");
+    ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark("\xff");
     throw new RuntimeException('benchmark projection accepted invalid UTF-8');
 } catch (InvalidArgumentException $expected) {
     // Invalid text has no exportable projection.
