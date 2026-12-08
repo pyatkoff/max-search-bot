@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'da72214587ebcb592a7b6965b0d4c26f45e0c0d7' &&
+      github.event.before == 'afdd213992f9ce8127f5e722577a8d8f6f1ae53f' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -136,7 +136,9 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
-          python3 - <<'PY'
+          python3 -m venv "$RUNNER_TEMP/max-preview-venv"
+          "$RUNNER_TEMP/max-preview-venv/bin/python" -m pip --disable-pip-version-check install --quiet Pillow==11.3.0
+          "$RUNNER_TEMP/max-preview-venv/bin/python" - <<'PY'
           import base64, io, json
           from PIL import Image,ImageDraw,ImageOps
           d=json.load(open('pub/registry.json'))
