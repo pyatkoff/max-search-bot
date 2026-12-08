@@ -1,4 +1,4 @@
-name: "#1566 Find exact small-channel sources for four named old MAX videos"
+name: "#1566 Read-only review of the last seven MAX publication candidates"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'b9ee6796014131e946701b3e4282a530d059dee4' &&
+      github.event.before == '1c9c4074068b5d17f38a3494b037393d9e379072' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -27,15 +27,10 @@ jobs:
           declare(strict_types=1);
           
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha = '6f7553d86d696b6ea4514fb8dceece2b61c808c0';
-          $aliases = [
-              117405 => ['rove al marjan', 'rove marjan'],
-              139765 => ['cenger blue collection', 'cenger blue'],
-              148779 => ['nova life', 'nova-life', 'novalife', 'club hotel anjeliq', 'anjeliq club'],
-              1522 => ['lurea beach', 'larissa sultans beach', 'larissa sultan beach', 'sultans beach']
-          ];
-          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0,
-              'native_matches' => [], 'registry_history_matches' => [], 'native_observed' => 0, 'native_pages' => 0];
+          $sha = '7e8725f2cdadebcf90570cdda687563e6027df49';
+          $reserve = json_decode('[[15917,"Tac Premier Hotel & Spa",938,"https://max.ru/channel_anytour/AaG3gbTuHlg"],[1493,"MC Beach Resort",939,"https://max.ru/channel_anytour/AaG3gb3UWPg"],[37168,"Litore Resort Hotel & Spa",771,"https://max.ru/channel_anytour/AaG3EJPaCaY"],[37364,"Water Side Resort & Spa",730,"https://max.ru/channel_anytour/AaG2_BkRQ18"],[970,"Ali Bey Resort Sorgun",941,"https://max.ru/channel_anytour/AaG3gdAhS-Y"],[75040,"Grand Kolibri Prestige & Spa",943,"https://max.ru/channel_anytour/AaG3geKbJzs"],[17669,"Ramada Resort By Wyndham Side",731,"https://max.ru/channel_anytour/AaG2_CH5Xco"],[37527,"Kimeros Park Holiday Village",714,"https://max.ru/channel_anytour/AaG2zigHLzM"],[1380,"Mirada Del Mar",985,"https://max.ru/channel_anytour/AaG3oYGfVHM"],[1483,"Seher Resort & Spa",987,"https://max.ru/channel_anytour/AaG3oZO-Yqw"],[69184,"Lonicera Premium",772,"https://max.ru/channel_anytour/AaG3EJzVd24"],[1051,"Blue Fish Hotel",989,"https://max.ru/channel_anytour/AaG3oaW-MPo"],[1070,"Cesars Side",810,"https://max.ru/channel_anytour/AaG3Mj8UNo0"],[53514,"Royal Seginus",990,"https://max.ru/channel_anytour/AaG3oa6FOpM"],[45199,"Side Star Park",476,"https://max.ru/channel_anytour/AaG1rrR-DFE"],[1183,"Fame Residence Kemer & Spa",736,"https://max.ru/channel_anytour/AaG2_E8DOuw"],[1287,"Kemer Dream Hotel",757,"https://max.ru/channel_anytour/AaG3AFF_e9Y"],[1189,"Flora Garden Beach",993,"https://max.ru/channel_anytour/AaG3ocnWfBg"],[123757,"Seher Side Quality Resort & Spa",882,"https://max.ru/channel_anytour/AaG3WZNSBGM"],[1410,"Ozkaymak Marina",994,"https://max.ru/channel_anytour/AaG3odK-HZs"],[1339,"Limak Limra",1004,"https://max.ru/channel_anytour/AaG3o82NB0U"],[1586,"White City Beach",1005,"https://max.ru/channel_anytour/AaG3o9ayEyo"],[55925,"Villa Sunflower",1006,"https://max.ru/channel_anytour/AaG3o9-xTb0"],[1436,"Porto Bello Hotel Resort & Spa",1008,"https://max.ru/channel_anytour/AaG3o_FYBiA"],[53578,"Kahya Hotel",1009,"https://max.ru/channel_anytour/AaG3o_pIVEI"],[1004,"Sealife Buket Resort & Beach",1011,"https://max.ru/channel_anytour/AaG3pAxRYIY"],[15905,"Royal Garden Beach Hotel",677,"https://max.ru/channel_anytour/AaG2uSoXDfs"],[54621,"Green Garden Resort & Spa",1023,"https://max.ru/channel_anytour/AaG3r_LKHY0"],[3434,"Diamond Excellence Resort & Spa",832,"https://max.ru/channel_anytour/AaG3NZg2BQw"],[1579,"Orange County Alanya",1024,"https://max.ru/channel_anytour/AaG3sASuY_8"]]', true, 16, JSON_THROW_ON_ERROR);
+          $content43 = json_decode('[[12120,"Anantara Kihavah Maldives Villas",5371],[64957,"Kudadoo Maldives Private Island",6014],[76029,"The Ritz-Carlton Maldives, Fari Islands",6202],[66198,"Waldorf Astoria Maldives Ithaafushi",5160],[49750,"Soneva Jani",5794],[123247,"Jumeirah Marsa Al Arab",7218],[48184,"Jumeirah Al Naseem",12008],[32322,"Four Seasons Resort Dubai at Jumeirah Beach",5598],[28272,"Anantara Layan Phuket Resort",10771],[7458,"Four Seasons Resort The Nam Hai, Hoi An",8689],[2490,"Vilamendhoo Maldives Resort Island",4511],[7831,"Anantara Riverside Bangkok Resort",8751],[4283,"Anantara Siam Bangkok Hotel",4679],[97001,"Four Seasons Hotel Alexandria at San Stefano",14397],[74509,"Four Seasons Hotel Cairo at Nile Plaza",13766],[2458,"Komandoo Island Resort & Spa",7599],[113544,"Anantara Santorini Abu Dhabi Retreat",14932],[52337,"Four Seasons Hotel Abu Dhabi at Al Maryah Island",12248],[2948,"Anantara Hua Hin Resort",4609],[57536,"Al Baleed Resort Salalah by Anantara",12520],[61241,"Anantara Al Jabal Al Akhdar Resort",12839],[73477,"Siyam World Maldives",13686],[64648,"Four Seasons Hotel Dubai International Financial Centre",13066],[2588,"Jumeirah Beach Hotel",4533],[2611,"Jumeirah Al Qasr",7619],[17424,"Four Seasons Hotel Istanbul at the Bosphorus",9843],[17423,"Four Seasons Hotel Istanbul at Sultanahmet",9842],[23718,"Anantara Hoi An Resort",10377],[108165,"Soneva Secret",3704],[2612,"Jumeirah Mina Al Salam",4539],[2610,"Jumeirah Dar Al Masyaf",4538],[2931,"Jumeirah Zabeel Saray",4601],[78669,"Four Seasons Hotel Bangkok at Chao Phraya River",14029],[60788,"Four Seasons Hotel Cairo at The First Residence",12816],[78456,"Jumeirah Muscat Bay",14013],[22940,"Anantara Sir Bani Yas Island Al Yamm Villa Resort",10334]]', true, 16, JSON_THROW_ON_ERROR);
+          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0];
           $db = null;
           try {
               if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha
@@ -53,76 +48,71 @@ jobs:
               if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
                   throw new RuntimeException('read_only_registry_unavailable');
               }
-              $query = $db->prepare("SELECT p.id, p.external_message_id AS mid, v.id AS matched_version, p.current_version_id
-                  FROM post_publications p JOIN post_versions v ON v.publication_id=p.id
-                  WHERE p.post_channel_id=9 AND (LOWER(CONVERT(v.snapshot_json USING utf8mb4)) LIKE ?
-                  OR CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) AS UNSIGNED)=?)
-                  ORDER BY v.id DESC LIMIT 25");
-              foreach ($aliases as $tv => $names) {
-                  $matches = [];
-                  foreach ($names as $name) {
-                      $query->execute(['%' . $name . '%', $tv]);
-                      foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                          $matches[$row['matched_version']] = $row;
-                      }
-                      $query->closeCursor();
+              $ids = array_fill_keys(array_merge(array_column($reserve, 0), array_column($content43, 0)), true);
+              $counts = [];
+              $byPub = [];
+              $cursor = $db->query("SELECT p.post_channel_id AS channel, p.id, p.external_message_id AS mid, v.id AS version_id, v.state, v.snapshot_json
+                  FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id
+                  WHERE p.post_channel_id IN (4,6,9,10)");
+              while ($row = $cursor->fetch(PDO::FETCH_ASSOC)) {
+                  $snapshot = json_decode((string)($row['snapshot_json'] ?? ''), true);
+                  $meta = $snapshot['metadata'] ?? [];
+                  $tv = (int)($meta['hotel_catalog_id'] ?? 0);
+                  if ($tv <= 0 && preg_match('~(?:commercial-(?:main-)?hotel|max|tg)[_:-](\d+)(?:-v\d+)?\z~D', (string)($meta['logical_id'] ?? ''), $matches)) {
+                      $tv = (int)$matches[1];
                   }
-                  $out['registry_history_matches'][$tv] = array_values($matches);
+                  if (isset($ids[$tv]) && ($row['mid'] !== null || in_array($row['state'], ['claimed', 'write_started', 'unknown'], true))) {
+                      $ch = (int)$row['channel'];
+                      $counts[$tv][$ch] = ($counts[$tv][$ch] ?? 0) + 1;
+                  }
+                  if (in_array((int)$row['id'], array_column($reserve, 2), true)) {
+                      $byPub[(int)$row['id']] = ['channel' => (int)$row['channel'], 'version' => (int)$row['version_id'],
+                          'state' => $row['state'], 'mid_confirmed' => is_string($row['mid']) && $row['mid'] !== ''];
+                  }
               }
+              $cursor->closeCursor();
               $db->rollBack();
-              $cursor = (int)floor(microtime(true) * 1000);
-              $complete = false;
-              $seen = [];
-              for ($page = 1; $page <= 25; $page++) {
-                  $reply = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages',
-                      ['chat_id' => '-80492244209683', 'from' => $cursor, 'to' => 1, 'count' => 100], null);
-                  $messages = $reply['data']['messages'] ?? null;
-                  if (($reply['http'] ?? 0) === 429) {
-                      throw new RuntimeException('native_rate_limited');
+              $map = json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'), true, 32, JSON_THROW_ON_ERROR);
+              $feeds = ['hotel-posts-max.xml', 'hotel-posts-telegram.xml', 'hotel-posts-all.xml'];
+              $offerStats = [];
+              $out['feeds'] = [];
+              foreach ($feeds as $file) {
+                  $body = file_get_contents('https://app.anytoour.ru/feed/'.$file, false, stream_context_create(
+                      ['http' => ['timeout' => 20, 'follow_location' => 0]]
+                  ), 0, 8000001);
+                  if (!is_string($body) || strlen($body) >= 8000001) {
+                      throw new RuntimeException('feed_read_unavailable');
                   }
-                  if (($reply['http'] ?? 0) !== 200 || !empty($reply['transport_error'])
-                      || !is_array($messages) || !array_is_list($messages) || count($messages) > 100) {
-                      throw new RuntimeException('archive_unavailable');
+                  $xml = simplexml_load_string($body, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+                  if ($xml === false) {
+                      throw new RuntimeException('feed_xml_invalid');
                   }
-                  $out['native_pages'] = $page;
-                  $oldest = $cursor;
-                  foreach ($messages as $m) {
-                      $mid = $m['body']['mid'] ?? '';
-                      $ts = $m['timestamp'] ?? null;
-                      if (!is_int($ts) || $ts <= 0 || $ts > $cursor || !preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid)) {
-                          throw new RuntimeException('malformed_archive');
-                      }
-                      $oldest = min($oldest, $ts);
-                      if (isset($seen[$mid])) {
-                          continue;
-                      }
-                      $seen[$mid] = true;
-                      $out['native_observed']++;
-                      $caption = trim(preg_replace('/\s+/u', ' ', strip_tags((string)($m['body']['text'] ?? ''))));
-                      foreach ($aliases as $tv => $names) {
-                          foreach ($names as $name) {
-                              if (mb_stripos($caption, $name) !== false) {
-                                  $snapshot = ChannelPostIncomingAdapter::maxSnapshot($m);
-                                  $out['native_matches'][$tv][] = ['mid' => $mid, 'url' => $m['url'] ?? null,
-                                      'published_ms' => $ts, 'heading' => mb_substr($caption, 0, 360),
-                                      'media' => array_column($snapshot['attachments'] ?? [], 'type'),
-                                      'keyboard_rows' => count($snapshot['keyboard'] ?? [])];
-                                  break;
-                              }
-                          }
+                  $offers = $xml->xpath('//offer') ?: [];
+                  if (count($offers) < 500) {
+                      throw new RuntimeException('feed_offer_count_incomplete');
+                  }
+                  $out['feeds'][$file] = ['count' => count($offers), 'sha256' => hash('sha256', $body)];
+                  foreach ($offers as $offer) {
+                      $key = (string)($offer['id'] ?? '');
+                      if (preg_match('/\A(max|tg)_([0-9]+)\z/D', $key, $matches) && isset($ids[(int)$matches[2]])) {
+                          $offerStats[(int)$matches[2]][$file][$key] = ($offerStats[(int)$matches[2]][$file][$key] ?? 0) + 1;
                       }
                   }
-                  if (count($messages) < 100) {
-                      $complete = true;
-                      break;
-                  }
-                  if ($oldest >= $cursor) {
-                      throw new RuntimeException('stalled_archive');
-                  }
-                  $cursor = $oldest;
               }
-              if (!$complete) {
-                  throw new RuntimeException('incomplete_archive');
+          
+              $out['reserve'] = [];
+              foreach ($reserve as [$tv, $name, $id, $url]) {
+                  $b = $map['bindings_by_post_id'][(string)$id] ?? [];
+                  $source = $byPub[$id] ?? [];
+                  $out['reserve'][] = ['tv'=>$tv, 'name'=>$name, 'source'=>$id, 'source_url'=>$url,
+                      'exact_source' => (int)($b['hotel_id'] ?? 0) === $tv && ($b['post_url'] ?? '') === $url
+                          && ($b['offer_id'] ?? '') === 'max_'.$tv && ($source['state'] ?? '') === 'sent' && ($source['mid_confirmed'] ?? false),
+                      'channel_counts' => $counts[$tv] ?? [], 'offers' => $offerStats[$tv] ?? []];
+              }
+              $out['content43'] = [];
+              foreach ($content43 as [$tv,$name,$canonical]) {
+                  $out['content43'][] = ['tv'=>$tv, 'name'=>$name, 'catalog_native_id'=>$canonical,
+                      'channel_counts'=>$counts[$tv] ?? [], 'offers'=>$offerStats[$tv] ?? []];
               }
               if (trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha) {
                   throw new RuntimeException('installed_app_changed');
@@ -188,12 +178,12 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); print("MAX_FOUR_VIDEO_NATIVE_SOURCE_AUDIT " + json.dumps(d,ensure_ascii=False)); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0'
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); print("MAX_FINAL_SEVEN_RESERVE_INVENTORY " + json.dumps(d,ensure_ascii=False)); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0'
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-four-video-native-sources
+          name: issue-1566-final-seven-reserve-inventory
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
