@@ -75,11 +75,91 @@
   }
   // This presentation owns Manager2 sizing. The original cabinet retains its
   // canonical sizing path; there is no second draft, textarea or submit owner.
-  function ghostSuggestion(){return reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
-  function positionGhost(){const ghost=ghostSuggestion();if(ghost)ghost.style.height=reply.getBoundingClientRect().height+'px'}
+  const narrow=window.matchMedia('(max-width:740px)');
+  const dismissedSuggestions=new Set();
+  const ghost=document.createElement('div');
+  ghost.className='m2ReplyGhost';ghost.hidden=true;
+  const ghostText=document.createElement('span');
+  ghostText.className='m2ReplyGhostText';ghostText.setAttribute('aria-hidden','true');
+  const ghostTap=document.createElement('button');
+  ghostTap.className='m2ReplyGhostTap';ghostTap.type='button';ghostTap.tabIndex=-1;
+  ghostTap.setAttribute('aria-label','Принять тусклый текст');
+  const ghostAccept=document.createElement('button');
+  ghostAccept.className='m2ReplyGhostAccept';ghostAccept.type='button';ghostAccept.textContent='Принять подсказку';
+  ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
+
+  let ghostExpiry=0,ghostTimer=0,composing=false;
+  function currentSuggestion(){
+    const detail=S.detail,draft=detail?.draft_suggestion;
+    if(unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+      ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
+      ||$('replyFile')?.files?.length||draft?.state!=='ready'||draft.next_action==='no_contact'
+      ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
+    const latest=detail.messages?.at(-1),id=Number(latest?.id);
+    if(!Number.isSafeInteger(id)||id<1||latest.sender_type!=='customer'||draft.last_tourist_message_id!==id)return null;
+    const key=JSON.stringify([S.manager.id,S.current,id]);
+    const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
+    if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
+    return {text:draft.draft,key,expires};
+  }
+  function renderGhost(){
+    const suggestion=currentSuggestion(),text=suggestion?.text||'';
+    const changed=ghost.hidden===!!suggestion||ghostText.textContent!==text;
+    if(ghostText.textContent!==text)ghostText.textContent=text;
+    ghost.hidden=!suggestion;
+    const expires=suggestion?.expires||0;
+    if(expires!==ghostExpiry){
+      clearTimeout(ghostTimer);ghostExpiry=expires;
+      if(expires)ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
+    }
+    return changed;
+  }
+  function syncGhost(){if(renderGhost())schedule()}
+  function acceptGhost({focus=true}={}){
+    const suggestion=currentSuggestion();if(!suggestion)return false;
+    reply.value=suggestion.text;
+    reply.dispatchEvent(new Event('input',{bubbles:true}));
+    if(focus)reply.focus({preventScroll:true});
+    reply.setSelectionRange(reply.value.length,reply.value.length,'none');
+    if(focus)revealCaret();
+    return true;
+  }
+  ghostAccept.addEventListener('click',()=>acceptGhost());
+  ghostTap.addEventListener('mousedown',event=>event.preventDefault());
+  ghostTap.addEventListener('click',()=>acceptGhost({focus:false}));
+  reply.addEventListener('compositionstart',()=>{composing=true;syncGhost()});
+  reply.addEventListener('compositionend',()=>{composing=false;syncGhost()});
+  reply.addEventListener('beforeinput',event=>{
+    if(narrow.matches&&event.cancelable&&!event.isComposing&&event.inputType==='insertText'&&event.data===' '&&acceptGhost())event.preventDefault();
+  });
+  reply.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.isComposing||event.repeat||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
+    const suggestion=currentSuggestion();if(!suggestion)return;
+    if(event.key==='Escape'){
+      dismissedSuggestions.add(suggestion.key);
+      if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
+      syncGhost();
+    }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key))acceptGhost();
+    else return;
+    event.preventDefault();event.stopImmediatePropagation();
+  },true);
+  document.addEventListener('visibilitychange',syncGhost);
+  const media=$('mediaSelection');
+  if(media&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(media,{attributes:true,childList:true});
+  function ghostSuggestion(){return !ghost.hidden?ghost:reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
+  function positionGhost(){
+    const overlay=ghostSuggestion();if(!overlay)return;
+    overlay.style.height=reply.getBoundingClientRect().height+'px';
+    if(overlay===ghost){
+      ghost.style.top=reply.offsetTop+'px';ghost.style.left=reply.offsetLeft+'px';ghost.style.width=reply.offsetWidth+'px';
+      const style=getComputedStyle(reply);
+      for(const key of measureProperties)ghostText.style[key]=style[key];
+      ghostText.style.borderWidth=style.borderWidth;
+    }
+  }
   function resize(){
     const transcript=window.WorkspaceV2Jump,position=transcript?.capture();
-    fitViewport();
+    fitViewport();renderGhost();
     if(view){sizeDialog();reply.style.height='';positionGhost();preserveVisibleCaret();transcript?.restore(position,{preserveScroll:true});return true}
     if(form.classList.contains('hidden')){form.classList.remove('m2ReplyAnimate');sizingContext=null;return true}
     const current=context(),same=sizingContext&&Object.keys(current).every(key=>current[key]===sizingContext[key]);
@@ -107,9 +187,9 @@
     // Measure plain text outside layout, never collapse the live textarea to
     // zero. This preserves native selection and avoids clamping the transcript.
     styleMeasure(style);
-    const ghost=ghostSuggestion(),suggested=ghost?.querySelector('.aiSuggestionText')?.textContent||'';
-    const ghostFooter=suggested?(ghost.querySelector('.aiSuggestionActions')?.getBoundingClientRect().height||0)+10:0;
-    const details=[...main.children].filter(el=>el!==reply&&!el.classList.contains('aiSuggestionGhost'));
+    const overlay=ghostSuggestion(),suggested=overlay===ghost?ghostText.textContent:overlay?.querySelector('.aiSuggestionText')?.textContent||'';
+    const ghostFooter=suggested?((overlay===ghost?ghostAccept:overlay.querySelector('.aiSuggestionActions'))?.getBoundingClientRect().height||0)+10:0;
+    const details=[...main.children].filter(el=>el!==reply&&el!==ghost&&!el.classList.contains('aiSuggestionGhost'));
     let multiline,desired;
     try{
       // Suggested text is presentation only. The native draft remains empty
@@ -168,7 +248,7 @@
   }
   function sync(){
     if(view&&(!sameContext(view.context)||unavailable()))close(false);
-    expand.disabled=!!reply.disabled||!!unavailable();
+    expand.disabled=!!reply.disabled||!!unavailable();syncGhost();
     if(view)$('m2ReplyEditorRecipient').textContent=[S.detail.conversation.display_name||'Клиент',String(S.detail.conversation.channel||'').toUpperCase()].filter(Boolean).join(' · ');
     if(!view)schedule();
   }
@@ -201,6 +281,6 @@
     // unchanged until the draft is resized against the new available space.
     if($('messages'))observer.observe($('messages'));
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close};
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost};
   sync();
 })();
