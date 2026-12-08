@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 85117fcdfafbc5648570ca451339247fa33ac224
+          ref: 810819087910655c7649ad22f9913ba7e6acf97c
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -214,9 +214,9 @@ jobs:
           const branch = "ops/qwen-archive-context-" + source;
           const repository = {full_name: "pyatkoff/max-search-bot", id: 1342493152};
           const actor = {login: "pyatkoff", id: 226193297};
-          const workflow = ".github/workflows/publish-conversation-diagnostics.yml";
+          const workflow = ".github/workflows/qwen-archive-context.yml";
           const env = {GITHUB_REPOSITORY: repository.full_name, GITHUB_EVENT_NAME: "create",
-              GITHUB_REF: "refs/heads/" + branch, GITHUB_JOB: "publish", GITHUB_RUN_ATTEMPT: "1",
+              GITHUB_REF: "refs/heads/" + branch, GITHUB_JOB: "benchmark", GITHUB_RUN_ATTEMPT: "1",
               GITHUB_WORKFLOW_REF: repository.full_name + "/" + workflow + "@refs/heads/" + branch,
               GITHUB_ACTOR: actor.login, GITHUB_TRIGGERING_ACTOR: actor.login, GITHUB_SHA: source,
               GITHUB_RUN_ID: "12345"};
@@ -224,7 +224,7 @@ jobs:
           const run = {id: 12345, run_attempt: 1, path: workflow, head_sha: source, head_branch: branch,
               head_repository: repository, repository, event: "create", created_at: "2026-12-08T02:05:00Z",
               status: "in_progress", conclusion: null, actor, triggering_actor: actor};
-          const job = {name: "publish", run_id: 12345, run_attempt: 1, head_sha: source,
+          const job = {name: "benchmark", run_id: 12345, run_attempt: 1, head_sha: source,
               status: "in_progress", conclusion: null, runner_id: 314};
           function apiFor(replayed = false) {
               return async (method, url) => {
@@ -268,4 +268,4 @@ jobs:
       - name: Read canonical production admission for PR 1904
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/release_priority.js --admit 1904 85117fcdfafbc5648570ca451339247fa33ac224 f848a1e6d0c9ebccec85b18cf8585b46a662e19e
+        run: node tools/release_priority.js --admit 1904 810819087910655c7649ad22f9913ba7e6acf97c f848a1e6d0c9ebccec85b18cf8585b46a662e19e
