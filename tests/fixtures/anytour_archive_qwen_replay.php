@@ -148,6 +148,20 @@ try {
     $compareDirectory = $directory . '/local-comparison';
     mkdir($compareDirectory, 0700);
     $compareLedger = new ManagerQwenShadowLedger($compareDirectory);
+    $modeFile = $compareDirectory . '/local-comparison.json';
+    archiveReplayExpect(!AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory), 'comparison off by default');
+    file_put_contents($modeFile, '{"enabled":true}');
+    archiveReplayExpect(AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory), 'private comparison opt-in');
+    file_put_contents($modeFile, '{"enabled":false}');
+    archiveReplayExpect(!AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory), 'comparison switch off');
+    chmod($modeFile, 0644);
+    try {
+        AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory);
+        throw new LogicException('non-private comparison configuration was accepted');
+    } catch (RuntimeException $error) {
+        archiveReplayExpect($error->getMessage() === 'shadow_file_invalid', 'comparison flag must be private');
+    }
+    unlink($modeFile);
     $cases = [1=>archiveReplayFixture(1, '31'), 2=>archiveReplayFixture(2, '31'), 3=>archiveReplayFixture(3, '32')];
     $compareScan = static fn(int $after, int $limit): array => [
         'source_ids'=>array_values(array_filter(array_keys($cases), static fn(int $id): bool => $id > $after)),
