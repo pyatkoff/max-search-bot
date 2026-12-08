@@ -1,4 +1,4 @@
-name: "#1566 Prepare six old second-channel hotel pairs and classify its full archive"
+name: "#1566 Read full target captions and canonical source cards"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '33ca086d683e1c8758455e8774d871ceedf498a2' &&
+      github.event.before == '6f5c2d689c28208aa60ae75262998b8015e7a89b' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -282,6 +282,11 @@ jobs:
           $out['named_candidate_scan'] = ['feed_titles'=>count($maxNames),'distinct_full_names'=>count($catalog),
               'multi_hotel_posts_excluded'=>$multi,'duplicate_old_channel_tv_excluded'=>count($protectedDuplicate),
               'unique_candidates'=>count($shortlist),'candidates'=>array_map(static fn(array $entries)=>$entries[0],array_slice($shortlist,0,45))];
+          $sourceByTv = [];
+          foreach ($sourceUrls as $sourceUrl=>$tv) {
+              if (isset($sourceByTv[$tv])) continue;
+              $sourceByTv[$tv] = $sourceUrl;
+          }
           $out['first_six_pair_checks'] = [];
           foreach ($six as $row) {
               $tv = $row['tv']; $proof = $targetVerified[$tv]??null; $src = $exactNativeSources[$tv]??null;
@@ -306,7 +311,22 @@ jobs:
                   'first_wave'=>isset($targetExpected[$row['url']])];
           }
           $out['remaining_archive_class_counts'] = $classCounts;
-          echo 'SECOND_MAX_ARCHIVE_ROWS ',json_encode($inventory,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
+          $detailRows = [];
+          foreach ($archiveRows as $url=>$target) {
+              $tvHits = $captionHits[$url]??[];
+              $first = isset($targetExpected[$url]);
+              if (!$first && (count($tvHits)!==1 || isset($tvSets['anytour'][$tvHits[0]]))) continue;
+              $tv = $tvHits[0]??null;
+              $index = $targetPosts[$url]??[];
+              $detailRows[] = [
+                  'tv'=>$tv,'target'=>$url,'mid'=>$index['mid']??'', 'first_wave'=>$first,'media'=>$target['media'],
+                  'caption'=>mb_substr($target['caption'],0,1800),
+                  'source_url_on_app'=>$sourceByTv[$tv]??null,
+                  'runtime_source_live'=>isset($seenSourceUrls[$sourceByTv[$tv]??'']),
+                  'source_url_in_github'=>$first ? ($exactSourceRows[array_search($tv,array_column($exactSourceRows,'tv'),true)]['source']??null) : null,
+              ];
+          }
+          $out['isolated_candidates'] = $detailRows;
           $out['observed_at'] = gmdate(DATE_ATOM);
               $out['ok'] = true;
           } catch (Throwable $e) {
