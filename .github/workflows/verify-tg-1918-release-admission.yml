@@ -29,4 +29,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = 'adbaf1bcf96efefd8e7b1068592f9c04870cdabb'
+          export GH_TOKEN="$GITHUB_TOKEN"
+          for check in {1..22}; do
+            slot=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)
+            terminal=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48066310596" --jq '.conclusion // ""')
+            if [[ "$terminal" == success && "$slot" == 'PR1916: установлено, выпуск свободен' ]]; then break; fi
+            if [[ -n "$terminal" && "$terminal" != success ]]; then exit 2; fi
+            sleep 7
+          done
+          test "$terminal" = success
+          test "$slot" = 'PR1916: установлено, выпуск свободен'
           node tools/release_priority.js --admit 1918 '4865305c0f1541909acaa48564715b12f51e9375' 'adbaf1bcf96efefd8e7b1068592f9c04870cdabb'
