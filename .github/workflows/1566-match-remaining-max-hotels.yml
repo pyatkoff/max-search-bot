@@ -1,4 +1,4 @@
-name: "#1566 Identify captionless existing MAX videos without editing"
+name: "#1566 Inventory two existing MAX channel archives"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,13 +10,13 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'afdd213992f9ce8127f5e722577a8d8f6f1ae53f' &&
+      github.event.before == 'f9e5e48a138c0cf47820c1c7411068d466611e7c' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - name: Prepare exact old-post and catalog reads
+      - name: Prepare read-only MAX and registry inventory
         shell: bash
         run: |
           set -euo pipefail
@@ -25,71 +25,148 @@ jobs:
           cat > pub/read-only.php <<'PHP'
           <?php
           declare(strict_types=1);
+          
+          $out = ['provider_writes'=>0, 'db_writes'=>0, 'channels'=>[]];
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
           $sha = '349604d708c18125dd338900eb12aefe9d020bb3';
-          $list = json_decode('[["mid.ffffc1752b045fed01a0ed2fa0f23a78","https://max.ru/anytour/AaDtL6DyOng"],["mid.ffffc1752b045fed019fe696f02a29b7","https://max.ru/anytour/AZ_mlvAqKbc"],["mid.ffffc1752b045fed019f9df682123d5c","https://max.ru/anytour/AZ-d9oISPVw"],["mid.ffffc1752b045fed019f5aa89db010e8","https://max.ru/anytour/AZ9aqJ2wEOg"],["mid.ffffc1752b045fed019f3bef2b1e37c6","https://max.ru/anytour/AZ877yseN8Y"],["mid.ffffc1752b045fed019f0d5c5c1d7732","https://max.ru/anytour/AZ8NXFwddzI"],["mid.ffffc1752b045fed019edeb1059c170f","https://max.ru/anytour/AZ7esQWcFw8"],["mid.ffffc1752b045fed019ebadec62531e8","https://max.ru/anytour/AZ663sYlMeg"],["mid.ffffc1752b045fed019e931e37c94ef4","https://max.ru/anytour/AZ6THjfJTvQ"],["mid.ffffc1752b045fed019e6e7d6d766da7","https://max.ru/anytour/AZ5ufW12bac"],["mid.ffffc1752b045fed019e550da9155d07","https://max.ru/anytour/AZ5VDakVXQc"],["mid.ffffc1752b045fed019dfcb7664b5819","https://max.ru/anytour/AZ38t2ZLWBk"],["mid.ffffc1752b045fed019d8b79260c4e08","https://max.ru/anytour/AZ2LeSYMTgg"]]',true,8,JSON_THROW_ON_ERROR);
-          $out=['ok'=>false,'provider_writes'=>0,'rows'=>[]];
           try {
-              if(getcwd()!==$root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))!==$sha) {
+              if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha) {
                   throw new RuntimeException('installed_app_changed');
               }
+              $out['application_sha'] = $sha;
               ob_start();
               try {
                   require $root.'/config.php';
                   require_once $root.'/services/ChannelPostRuntime.php';
               } finally { ob_end_clean(); }
-              foreach($list as [$mid,$url]) {
-                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
-                  $m=$r['data']??[];
-                  $b=$m['body']??[];
-                  $videos=array_values(array_filter($b['attachments']??[],static fn($x)=>($x['type']??'')==='video'));
-                  $row=['mid'=>$mid,'url'=>$url,'message_http'=>(int)($r['http']??0),'status'=>'unconfirmed'];
-                  if(($r['http']??0)!==200 || ($b['mid']??null)!==$mid || (string)($m['recipient']['chat_id']??'')!=='-68765999669267'
-                      || trim((string)($b['text']??''))!=='' || count($videos)!==1 || count($b['attachments']??[])!==1) {
-                      $row['status']='target_changed_or_inaccessible';
-                      $out['rows'][]=$row;
+              $db = ConversationDb::connection();
+              $db->exec('START TRANSACTION READ ONLY');
+              $registered = $db->prepare("SELECT pp.external_message_id, v.snapshot_json, v.receipt_json, v.state FROM post_channels pc
+                  JOIN projects p ON p.id=pc.project_id JOIN post_publications pp ON pp.post_channel_id=pc.id
+                  JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+                  WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id=?");
+              $config = $db->prepare("SELECT pc.id,pc.is_enabled FROM post_channels pc JOIN projects p ON p.id=pc.project_id
+                  WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id=?");
+              $lists = [];
+              foreach (['anytour'=>'-68765999669267', 'channel_anytoour'=>'-72182945320979'] as $name=>$id) {
+                  $summary = ['native_channel_id'=>$id,'complete'=>false,'pages'=>0,'posts'=>0,'old_posts'=>0,'media'=>[],'readback_tv'=>0,'readback_tv_total'=>0,'registry_tv'=>0,'direct_button_tv'=>0];
+                  $chat = ChannelPostApiTransport::buttonRequest('max','GET','/chats/'.$id,[],null);
+                  $c = $chat['data'] ?? [];
+                  $summary['chat_http'] = (int)($chat['http'] ?? 0);
+                  $summary['chat_type'] = in_array($c['type'] ?? null,['channel','chat','dialog'],true) ? $c['type'] : null;
+                  $summary['native_id_confirmed'] = (string)($c['chat_id'] ?? '') === $id;
+                  $summary['native_handle_confirmed'] = rtrim((string)($c['link'] ?? ''),'/') === 'https://max.ru/'.$name;
+                  $summary['subscribers'] = is_int($c['participants_count'] ?? null) ? $c['participants_count'] : null;
+                  if ($summary['chat_http'] === 200 && (!$summary['native_id_confirmed'] || $summary['chat_type'] !== 'channel')) {
+                      $out['channels'][$name] = $summary;
                       continue;
                   }
-                  $row['published_ms']=$m['timestamp']??null;
-                  $token=$videos[0]['payload']['token']??'';
-                  if(!is_string($token)||!preg_match('/\A[a-zA-Z0-9_-]{1,2048}\z/D',$token)) {
-                      $row['status']='video_token_unconfirmed';
-                      $out['rows'][]=$row;
-                      continue;
+                  if ($summary['chat_http'] !== 200 && preg_match('~\A[a-z_.-]{1,60}\z~D',(string)($c['code']??''))) {
+                      $summary['chat_code'] = $c['code'];
                   }
-                  $v=ChannelPostApiTransport::buttonRequest('max','GET','/videos/'.rawurlencode($token),[],null);
-                  $d=$v['data']??[];
-                  $row['video_http']=(int)($v['http']??0);
-                  $row['duration']=$d['duration']??null;
-                  $row['video_id']=(string)($d['video_id']??$videos[0]['payload']['video_id']??'');
-                  $row['title']=mb_substr(trim((string)($d['title']??$videos[0]['payload']['title']??'')),0,160);
-                  $thumb=$d['thumbnail']['url']??$videos[0]['payload']['thumbnail']['url']??'';
-                  $parsed=parse_url((string)$thumb);
-                  $host=is_array($parsed)?strtolower((string)($parsed['host']??'')):'';
-                  $row['thumbnail_host']=$host;
-                  $row['status']='metadata_read';
-                  if(is_array($parsed)&&($parsed['scheme']??'')==='https'&&!isset($parsed['user'],$parsed['pass'])
-                      && !isset($parsed['port']) && preg_match('~(?:\A|\.)(?:max\.ru|max-cdn\.ru|userapi\.com|vk\.com|vk\.ru|vkcdn\.ru|okcdn\.ru|mycdn\.me|vkuservideo\.net|vkvideo\.ru)\z~D',$host)) {
-                      $h=curl_init((string)$thumb);
-                      curl_setopt_array($h,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_TIMEOUT=>5,
-                          CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_MAXFILESIZE=>450000,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS]);
-                      $bytes=curl_exec($h);
-                      $result=curl_getinfo($h,CURLINFO_RESPONSE_CODE);
-                      curl_close($h);
-                      if($result===200&&is_string($bytes)&&strlen($bytes)<=450000&&@getimagesizefromstring($bytes)!==false) {
-                          $row['preview_base64']=base64_encode($bytes);
+                  $member = ChannelPostApiTransport::buttonRequest('max','GET','/chats/'.$id.'/members/me',[],null);
+                  $m = $member['data'] ?? [];
+                  $perms = (array)($m['permissions'] ?? []);
+                  $summary['member_http'] = (int)($member['http'] ?? 0);
+                  $summary['can_read_all'] = in_array('read_all_messages',$perms,true);
+                  $summary['can_edit'] = ($m['is_admin'] ?? false) === true && (in_array('edit',$perms,true) || in_array('edit_message',$perms,true));
+                  $config->execute([$id]);
+                  $summary['app_channels'] = array_map(static fn(array $r)=>['id'=>(int)$r['id'],'enabled'=>(bool)$r['is_enabled']], $config->fetchAll(PDO::FETCH_ASSOC));
+                  $registered->execute([$id]);
+                  $byMid = [];
+                  foreach ($registered->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                      $mid = $row['external_message_id'];
+                      $s = json_decode((string)$row['snapshot_json'],true) ?: [];
+                      $r = json_decode((string)$row['receipt_json'],true) ?: [];
+                      $tv = (int)($s['metadata']['hotel_catalog_id'] ?? $r['hotel_id'] ?? 0);
+                      if ($tv <= 0) continue;
+                      $byMid[$mid]['ids'][$tv] = true;
+                      if (($r['public_readback_verified'] ?? false) === true || ($r['public_readback_verified'] ?? null) === 1) {
+                          $byMid[$mid]['verified'][$tv] = true;
                       }
                   }
-                  $out['rows'][]=$row;
+                  $cursor = (int)floor(microtime(true)*1000);
+                  $posts = []; $registryIds = []; $verifiedIds = []; $buttonIds = [];
+                  for ($page = 0; $page < 15; $page++) {
+                      $result = ChannelPostApiTransport::buttonRequest('max','GET','/messages',['chat_id'=>$id,'from'=>$cursor,'to'=>1,'count'=>100],null);
+                      $summary['messages_http'] = (int)($result['http'] ?? 0);
+                      $messages = $result['data']['messages'] ?? null;
+                      if ($summary['messages_http'] !== 200 || !is_array($messages)) break;
+                      $summary['pages']++;
+                      $min = $cursor;
+                      foreach ($messages as $message) {
+                          $stamp = (int)($message['timestamp'] ?? 0);
+                          if ($stamp > 1) $min = min($min,$stamp);
+                          $mid = $message['body']['mid'] ?? '';
+                          if (!is_string($mid) || !preg_match('/\Amid\.[a-z0-9]+\z/D',$mid) ||
+                              (string)($message['recipient']['chat_id'] ?? '') !== $id ||
+                              ($message['recipient']['chat_type'] ?? '') !== 'channel' || isset($posts[$mid])) continue;
+                          $posts[$mid] = true;
+                          $summary['posts']++;
+                          $old = $stamp > 0 && $stamp < 1796680800000;
+                          if ($old) $summary['old_posts']++;
+                          $url = (string)($message['url'] ?? '');
+                          if (str_starts_with($url,'https://max.ru/'.$name.'/')) $summary['native_handle_confirmed'] = true;
+                          $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message) ?? [];
+                          $caption = trim((string)($snapshot['text'] ?? ''));
+                          $attachments = (array)($snapshot['attachments'] ?? []);
+                          $group = count($attachments) > 1 ? 'multi_media' : (string)($attachments[0]['type'] ?? 'text');
+                          $summary['media'][$group] = ($summary['media'][$group] ?? 0)+1;
+                          if ($caption === '' && $group === 'video') $summary['captionless_video'] = ($summary['captionless_video'] ?? 0)+1;
+                          $direct = [];
+                          foreach ((array)($snapshot['keyboard'] ?? []) as $buttons) {
+                              if (!is_array($buttons)) continue;
+                              foreach ($buttons as $button) {
+                                  $buttonUrl = (string)($button['url'] ?? '');
+                                  if (preg_match('~\Ahttps://max\.ru/[A-Za-z0-9_]+[?]start=(?:max_|hotel_)([1-9][0-9]{0,8})\z~D',$buttonUrl,$match)) {
+                                      $direct[(int)$match[1]] = true;
+                                  }
+                              }
+                          }
+                          $reg = $byMid[$mid]['ids'] ?? [];
+                          $ver = $byMid[$mid]['verified'] ?? [];
+                          if (count($reg)===1) $registryIds += $reg;
+                          if (count($ver)===1 && count($reg)===1) $verifiedIds += $ver;
+                          if (count($direct)===1) $buttonIds += $direct;
+                          $media = [];
+                          foreach ($attachments as $a) {
+                              $stable = $a['photo_id'] ?? $a['video_id'] ?? '';
+                              if ($stable !== '') $media[] = [(string)($a['type'] ?? ''),(string)$stable];
+                          }
+                          $same = $caption !== '' && $media !== [] && count($media)===count($attachments)
+                              ? hash('sha256',json_encode([$caption,$media],JSON_THROW_ON_ERROR)) : '';
+                          if ($same !== '') $lists[$name][$same][] = [count($reg)===1 ? array_key_first($reg) : null, count($ver)===1 ? array_key_first($ver) : null];
+                      }
+                      if (count($messages)<100) { $summary['complete'] = true; break; }
+                      if ($min >= $cursor || $min <= 1) break;
+                      $cursor = $min - 1;
+                  }
+                  $summary['registry_tv'] = count($registryIds);
+                  $summary['readback_tv'] = count($verifiedIds);
+                  $summary['direct_button_tv'] = count($buttonIds);
+                  $tvSets[$name] = $registryIds;
+                  $out['channels'][$name] = $summary;
               }
-              $out['ok']=true;
-              $out['application_sha']=$sha;
-              $out['observed_at']=gmdate(DATE_ATOM);
-          } catch(Throwable $e) {
-              $out['reason']=$e instanceof RuntimeException&&preg_match('/\A[a-z_]{3,48}\z/D',$e->getMessage())?$e->getMessage():'evidence_unavailable';
+              $db->rollBack();
+              $same = array_intersect_key($lists['anytour'] ?? [],$lists['channel_anytoour'] ?? []);
+              $copied = [];
+              $unambiguous = 0;
+              foreach ($same as $hash=>$originals) {
+                  if (count($originals)!==1 || count($lists['channel_anytoour'][$hash])!==1) continue;
+                  $unambiguous++;
+                  if ($originals[0][0] !== null) $copied[$originals[0][0]] = true;
+              }
+              $out['exact_caption_media_pairs'] = $unambiguous;
+              $out['copied_candidates_with_old_registry_tv'] = count($copied);
+              $out['shared_registered_tv'] = count(array_intersect_key($tvSets['anytour']??[], $tvSets['channel_anytoour']??[]));
+              $out['observed_at'] = gmdate(DATE_ATOM);
+              $out['ok'] = true;
+          } catch (Throwable $e) {
+              $out['ok'] = false;
+              $out['reason'] = $e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D',$e->getMessage()) ? $e->getMessage() : get_class($e);
           }
-          echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
-          exit($out['ok']?0:2);
+          echo 'TWO_MAX_CHANNELS ',json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
+          exit(($out['ok'] ?? false) ? 0 : 2);
           PHP
           php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
@@ -124,7 +201,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Classify the remaining addressable targets
+      - name: Read native channel archives and registry
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -136,39 +213,5 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
-          python3 -m venv "$RUNNER_TEMP/max-preview-venv"
-          "$RUNNER_TEMP/max-preview-venv/bin/python" -m pip --disable-pip-version-check install --quiet Pillow==11.3.0
-          "$RUNNER_TEMP/max-preview-venv/bin/python" - <<'PY'
-          import base64, io, json
-          from PIL import Image,ImageDraw,ImageOps
-          d=json.load(open('pub/registry.json'))
-          sheet=Image.new('RGB',(960,210*5),'#161c24')
-          draw=ImageDraw.Draw(sheet)
-          for i,row in enumerate(d.get('rows',[])):
-              col=i%3
-              x=col*320
-              y=(i//3)*210
-              data=row.pop('preview_base64',None)
-              if data:
-                  with Image.open(io.BytesIO(base64.b64decode(data,validate=True))) as raw:
-                      thumb=ImageOps.contain(raw.convert('RGB'),(310,180))
-                      sheet.paste(thumb,(x+(320-thumb.width)//2,y))
-              row['preview_available']=bool(data)
-              draw.text((x+10,y+184),f"{i+1}: {row['url'].rsplit('/',1)[-1]}",fill='white')
-          sheet.save('pub/contact.jpg',quality=78)
-          print('MAX_EMPTY_VIDEO_METADATA '+json.dumps(d,ensure_ascii=False))
-          print('MAX_EMPTY_VIDEO_CONTACT '+base64.b64encode(open('pub/contact.jpg','rb').read()).decode())
-          assert d['ok'] and d['provider_writes']==0
-          PY
-      - name: Save the bounded source matches
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1566-captionless-video-previews
-          path: pub/contact.jpg
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Remove transient connection files
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
+          cat pub/registry.json
+          grep -q '^TWO_MAX_CHANNELS .*"ok":true' pub/registry.json
