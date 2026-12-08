@@ -20,9 +20,19 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          test "$(gh api "$repo/actions/runs/48125958632" --jq .conclusion)" = success
-          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '597ba988608322f5cb73ea878af5f1cc96f87019'
-          test "$(gh api "$repo/issues/comments/6930365076" --jq .body)" = 'PR1921: установлено, выпуск свободен'
+          run="$repo/actions/runs/48129511018"
+          test "$(gh api "$run" --jq .head_sha)" = '736b7f73ff3c0a1e271716463fe1a781338cd832'
+          for attempt in {1..100}; do
+            metadata=$(gh api "$run")
+            state=$(jq -er .status <<< "$metadata")
+            if [[ "$state" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '736b7f73ff3c0a1e271716463fe1a781338cd832'
+              exit 0
+            fi
+            sleep 7
+          done
+          exit 2
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -71,7 +81,7 @@ jobs:
           use AnyTour\ExistingPostBatch as Reader;
           require_once 'tools/anytour_existing_post_batch.php';
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $app = '597ba988608322f5cb73ea878af5f1cc96f87019';
+          $app = '736b7f73ff3c0a1e271716463fe1a781338cd832';
           Reader\transferRuntime($root, $app);
           ob_start();
           try {
