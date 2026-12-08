@@ -1,0 +1,78 @@
+name: Verify partial Telegram deployment 1918
+on:
+  push:
+    branches: [audit/pr1918-partial-install-preflight-recovered-20261208]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  preflight:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify exact source, original job history and active publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          root = 'https://api.github.com/repos/pyatkoff/max-search-bot/'
+          headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'X-GitHub-Api-Version': '2022-11-28'}
+          def api(path):
+              with urllib.request.urlopen(urllib.request.Request(root+path, headers=headers), timeout=12) as response:
+                  return json.load(response)
+          source = os.environ['SOURCE']
+          assert api('git/ref/heads/main')['object']['sha'] == source
+          parents = api('git/commits/' + os.environ['GITHUB_SHA'])['parents']
+          assert [p['sha'] for p in parents] == [source]
+          pr = api('pulls/1918')
+          assert pr['merged'] and pr['merge_commit_sha'] == source
+          assert pr['head']['sha'] == '4865305c0f1541909acaa48564715b12f51e9375'
+          publisher = api('issues/comments/6930365076')
+          assert (publisher['user']['id'],publisher['body'],publisher['updated_at']) == (226193297,'PR1918: выпуск занят','2026-12-08T13:08:53Z')
+          run = api('actions/runs/48067060882')
+          assert (run['event'],run['head_branch'],run['head_sha'],run['run_attempt'],run['path'],run['status'],run['conclusion']) == ('push','main',source,1,'.github/workflows/deploy.yml','completed','failure')
+          result = api('actions/runs/48067060882/attempts/1/jobs?per_page=100')
+          jobs = {j['name']: j for j in result['jobs']}
+          assert result['total_count'] == len(jobs) == 6
+          for j in ['verify-syntax','verify-inventory','verify / diagnostics','verify / application']:
+              assert jobs[j]['conclusion'] == 'success'
+          assert (jobs['deploy']['id'],jobs['deploy']['conclusion'])==(147482651270,'failure')
+          assert (jobs['verify']['id'],jobs['verify']['conclusion'])==(147484358608,'skipped')
+          steps={s['name']:s['conclusion'] for s in jobs['deploy']['steps']}
+          assert steps['Build exact deployment bundle']=='success' and steps['Fail failed installation']=='failure'
+          assert steps['Sync canonical production checkout']=='success'
+          artifacts=api('actions/runs/48067060882/artifacts?per_page=100')
+          assert artifacts['total_count']==0 and not artifacts['artifacts']
+          for step in ['Apply database migrations and fence the old hotel contour','Reconcile canonical MAX webhook ownership','Ensure Metrika offline uploader cron','Apply profile and retain exact diagnostic snapshot']:
+              assert steps[step]=='skipped',step
+          print('SOURCE='+source+' ORIGINAL=48067060882/1 INSTALLER=147482651270 FINAL_VERIFY=147484358608/skipped PUBLISHER=6930365076/held')
+          PY
+      - name: Check the original public containment header without reading content
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..15}; do
+            result=0
+            timings="$(curl --head --silent --show-error --proto '=https' --max-redirs 0 --max-time 15 --output /dev/null --write-out '%{http_code} %{time_connect} %{time_appconnect} %{time_starttransfer}' 'https://app.anytoour.ru/structured_events.log')" || result=$?
+            read -r status connect tls first_byte <<< "$timings"
+            if [[ "$result" == 0 ]]; then
+              case "$status" in 403|404) break;; *) exit 1;; esac
+            fi
+            if [[ "$result" != 7 && "$result" != 28 ]]; then exit "$result"; fi
+            printf 'public_head_wait attempt=%s transport_code=%s\n' "$attempt" "$result"
+            sleep 7
+          done
+          test "$result" -eq 0
+          printf 'original_guard_current_http=%s\n' "$status"
+          printf 'curl_exit=%s connect_s=%s tls_s=%s first_byte_s=%s\n' "$result" "$connect" "$tls" "$first_byte"
+      - name: Acknowledge preflight scope
+        shell: bash
+        run: |
+          echo 'Read-only preflight finished. The original failed installation, skipped stages and held publisher still require their own completion evidence.'
