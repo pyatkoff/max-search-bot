@@ -95,7 +95,13 @@ function hook_retained_source(string $url):string {
         parse_str($argv[1],$request);
         $pdo=v2_data_db();
         $now=(string)$pdo->query('SELECT NOW()')->fetchColumn();
-        $scope=v2_hmp_request($request,substr($now,0,10));
+        $dbDay=substr($now,0,10);
+        // The pass keeps its end date. If midnight overtook its start date,
+        // move the lower bound using the same database day that validates it.
+        if(($request['dateFrom']??null)===$dbDay){
+            $request['dateFrom']=(new DateTimeImmutable($dbDay,new DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d');
+        }
+        $scope=v2_hmp_request($request,$dbDay);
         $statement=$pdo->prepare(v2_hmp_offer_sql(count($scope['tourvisorHotelIds'])));
         $statement->execute([...$scope['tourvisorHotelIds'],$scope['departureId'],$scope['dateFrom'],$scope['dateTo']]);
         $result=v2_hmp_payload($scope,$statement->fetchAll(PDO::FETCH_ASSOC),[],$now,gmdate('Y-m-d\TH:i:s\Z'),true);
@@ -282,7 +288,8 @@ function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today
 /** Same saved monitor reader and identity checks for ordinary and smaller requests. */
 function hook_snapshot_batch(array $ids,DateTimeImmutable $today,callable $read,bool $deferUnavailable=false):array {
     $query=['tourvisorHotelIds'=>$ids,'departureId'=>1,'dateFrom'=>$today->modify('+1 day')->format('Y-m-d'),'dateTo'=>$today->modify('first day of this month')->modify('+12 months')->modify('-1 day')->format('Y-m-d')];
-    $url='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+    $prefix='https://anytoour.ru/data/hotel-monitor-prices-read-v1.php?';
+    $url=$prefix.http_build_query($query,'','&',PHP_QUERY_RFC3986);
     try {
         $raw=$read($url);
     } catch (RuntimeException $error) {
@@ -290,6 +297,13 @@ function hook_snapshot_batch(array $ids,DateTimeImmutable $today,callable $read,
         return array_fill_keys($ids,null);
     }
     $payload=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+    $dateFrom=$payload['scope']['dateFrom']??$query['dateFrom'];
+    if($dateFrom!==$query['dateFrom']){
+        hook_need($dateFrom===$today->modify('+2 days')->format('Y-m-d')
+            &&($payload['scope']['dateTo']??null)===$query['dateTo'],'hook_saved_source_date_scope_changed');
+        $query['dateFrom']=$dateFrom;
+        $url=$prefix.http_build_query($query,'','&',PHP_QUERY_RFC3986);
+    }
     $snapshots=[];
     foreach($ids as $tv)$snapshots[$tv]=monitor_hook_source($payload,$tv,$url);
     return $snapshots;
