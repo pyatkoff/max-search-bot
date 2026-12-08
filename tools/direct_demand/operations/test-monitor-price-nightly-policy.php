@@ -411,7 +411,7 @@ check(isset($tv630Runs['run:'.$tv630Proof['collector_run_id']]),'held address ke
 $tv630NextAt=instant('2026-12-08T06:35:00Z');
 $tv630NextStart='2026-12-08T06:15:01+00:00';
 $tv630NextId=monitor_hook_native_cycle_id($tv630NextStart);
-$tv630NextReceipt=['collector_run_id'=>$tv630NextId,'collection_started_at'=>$tv630NextStart,'deadline'=>$tv630NextAt+1801];
+$tv630NextReceipt=['collector_run_id'=>$tv630NextId,'collection_started_at'=>$tv630NextStart,'deadline'=>$tv630NextAt+1801,'receipt_sha256'=>str_repeat('b',64)];
 check(monitor_hook_nightly_gate($tv630State,$tv630NextAt,$tv630NextStart,$tv630NextId,$tv630Runs,$tv630NextReceipt)['due'],
     'the next fresh collector may continue independent addresses');
 $tv630Invalid=$tv630Closed;
