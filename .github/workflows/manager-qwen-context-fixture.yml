@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4362e582ab518d7aec062c1b95b69a554c1d9c85
+          ref: 8cb9d08ce7a61b6e06be67dcea9240af8d9d33e5
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -206,3 +206,65 @@ jobs:
           set -e
           test "$status" -eq 2
           php -l services/AnyTourArchiveQwenReplayReader.php
+          node - <<'JS'
+          const assert = require("node:assert/strict");
+          const {API_ROOT, qwenArchiveRunContext} = require("./tools/deployment_release.js");
+          const source = "a".repeat(40);
+          const branch = "ops/qwen-archive-context-" + source;
+          const repository = {full_name: "pyatkoff/max-search-bot", id: 1342493152};
+          const actor = {login: "pyatkoff", id: 226193297};
+          const workflow = ".github/workflows/publish-conversation-diagnostics.yml";
+          const env = {GITHUB_REPOSITORY: repository.full_name, GITHUB_EVENT_NAME: "create",
+              GITHUB_REF: "refs/heads/" + branch, GITHUB_JOB: "publish", GITHUB_RUN_ATTEMPT: "1",
+              GITHUB_WORKFLOW_REF: repository.full_name + "/" + workflow + "@refs/heads/" + branch,
+              GITHUB_ACTOR: actor.login, GITHUB_TRIGGERING_ACTOR: actor.login, GITHUB_SHA: source,
+              GITHUB_RUN_ID: "12345"};
+          const event = {repository, ref_type: "branch", ref: branch, sender: actor};
+          const run = {id: 12345, run_attempt: 1, path: workflow, head_sha: source, head_branch: branch,
+              head_repository: repository, repository, event: "create", created_at: "2026-12-08T02:05:00Z",
+              status: "in_progress", conclusion: null, actor, triggering_actor: actor};
+          const job = {name: "publish", run_id: 12345, run_attempt: 1, head_sha: source,
+              status: "in_progress", conclusion: null, runner_id: 314};
+          function apiFor(replayed = false) {
+              return async (method, url) => {
+                  assert.equal(method, "GET");
+                  if ([API_ROOT + "/git/ref/heads/main", API_ROOT + "/git/ref/heads/" + branch].includes(url)) {
+                      return {object: {sha: source}};
+                  }
+                  if (url === API_ROOT + "/actions/runs/12345") return run;
+                  if (url.includes("/attempts/1/jobs?")) return {total_count: 1, jobs: [job]};
+                  if (url.includes("/runs?branch=")) {
+                      return replayed ? {total_count: 2, workflow_runs: [run, {...run, id: 12344}]} :
+                          {total_count: 1, workflow_runs: [run]};
+                  }
+                  throw new Error("unexpected request");
+              };
+          }
+          (async () => {
+              const accepted = await qwenArchiveRunContext({env, event, api: apiFor()});
+              assert.equal(accepted.sha, source);
+              await assert.rejects(qwenArchiveRunContext({env: {...env, GITHUB_RUN_ATTEMPT: "2"},
+                  event, api: apiFor()}), /untrusted_qwen_archive_launch/);
+              await assert.rejects(qwenArchiveRunContext({env, event: {...event, sender: {login: "other", id: 9}},
+                  api: apiFor()}), /untrusted_qwen_archive_launch/);
+              await assert.rejects(qwenArchiveRunContext({env, event, api: apiFor(true)}), /qwen_archive_replay_forbidden/);
+              console.log("MANAGER_QWEN_ARCHIVE_LAUNCH_GATE_OK");
+          })().catch(err => { console.error(err); process.exitCode = 1; });
+          JS
+  release-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f848a1e6d0c9ebccec85b18cf8585b46a662e19e
+          persist-credentials: false
+      - name: Read canonical production admission for PR 1904
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/release_priority.js --admit 1904 8cb9d08ce7a61b6e06be67dcea9240af8d9d33e5 f848a1e6d0c9ebccec85b18cf8585b46a662e19e
