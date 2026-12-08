@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__);
 $production = (string)file_get_contents($root . '/.github/workflows/deploy.yml');
+$lockedMigrations = (string)file_get_contents($root . '/tools/deploy_locked_migrations.sh');
 $diagnostics = (string)file_get_contents($root . '/.github/workflows/publish-conversation-diagnostics.yml');
 $standby = (string)file_get_contents($root . '/.github/workflows/deploy-standby.yml');
 
@@ -15,13 +16,16 @@ function deploymentOwnershipAssert(bool $condition, string $message): void
     }
 }
 
-deploymentOwnershipAssert(substr_count($production, 'php tools/conversation_db.php migrate') === 1, 'production deploy must be the single automatic migration owner');
+deploymentOwnershipAssert(substr_count($production, 'cat tools/deploy_locked_migrations.sh') === 1
+    && !str_contains($production, 'php tools/conversation_db.php migrate')
+    && substr_count($lockedMigrations, 'php tools/conversation_db.php migrate') === 1, 'production deploy must be the single automatic migration owner');
 deploymentOwnershipAssert(str_contains($production, "push:\n    branches: [main]"), 'production deploy must remain automatic on main');
 deploymentOwnershipAssert(str_contains($production, 'Ensure Metrika offline uploader cron'), 'production deploy must own the Metrika uploader cron');
 deploymentOwnershipAssert(str_contains($production, 'cron_metrika.php'), 'production deploy must install the existing Metrika uploader');
 deploymentOwnershipAssert(str_contains($production, 'METRIKA_CRON_OUTCOME'), 'deploy telemetry must report the Metrika uploader result');
 
-deploymentOwnershipAssert(!str_contains($diagnostics, 'php tools/conversation_db.php migrate'), 'diagnostics must remain read-only');
+deploymentOwnershipAssert(!str_contains($diagnostics, 'php tools/conversation_db.php migrate')
+    && !str_contains($diagnostics, 'deploy_locked_migrations.sh'), 'diagnostics must remain read-only');
 deploymentOwnershipAssert(str_contains($diagnostics, 'workflow_run:'), 'production diagnostics must follow deploy completion');
 deploymentOwnershipAssert(str_contains($diagnostics, 'workflows: [Deploy production]'), 'production diagnostics must follow the canonical deploy workflow');
 deploymentOwnershipAssert(str_contains($diagnostics, "github.event.workflow_run.conclusion == 'success'"), 'production diagnostics must require successful deploy');
