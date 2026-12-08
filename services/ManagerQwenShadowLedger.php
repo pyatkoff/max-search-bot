@@ -59,10 +59,11 @@ final class ManagerQwenShadowLedger
         $this->write($this->casePath($key, 'claim'), $metadata);
     }
 
-    public function recover(?string $key, int $now): void
+    public function recover(?string $key, int $now): bool
     {
-        if ($key === null || !$this->seen($key) || self::present($this->casePath($key, 'receipt'))) return;
+        if ($key === null || !$this->seen($key) || self::present($this->casePath($key, 'receipt'))) return false;
         $this->finish($key, 'unknown', $now, null);
+        return true;
     }
 
     public function finish(string $key, string $state, int $now, ?int $elapsedMs, ?array $proposal = null, ?string $baselineAction = null): void

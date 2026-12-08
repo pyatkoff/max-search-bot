@@ -5,8 +5,14 @@ on:
   workflow_run:
     workflows: [Deploy production]
     types: [completed]
+  create:
   workflow_dispatch:
     inputs:
+      qwen_archive_context:
+        description: 'Compare compact prompts on authorized APP archive replay cases'
+        type: boolean
+        required: false
+        default: false
       profile_manager_lists:
         description: 'Opt-in bounded PDO list attribution (requires scope authorization)'
         type: boolean
@@ -23,15 +29,21 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'production-qwen-ssh-smoke' || 'production-diagnostics' }}
-  cancel-in-progress: true
+  group: ${{ (github.event_name == 'create' || (github.event_name == 'workflow_dispatch' && inputs.qwen_archive_context == true)) && 'production-qwen-archive-context' || github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'production-qwen-ssh-smoke' || 'production-diagnostics' }}
+  cancel-in-progress: ${{ github.event_name != 'create' && inputs.qwen_archive_context != true }}
 
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success' ||
+      (github.event_name == 'create' && github.event.ref_type == 'branch' &&
+        github.event.sender.id == 226193297 &&
+        github.event.ref == format('ops/qwen-archive-context-{0}', github.sha))
     runs-on: ubuntu-latest
     env:
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      QWEN_ARCHIVE_CONTEXT: ${{ (github.event_name == 'create' || (github.event_name == 'workflow_dispatch' && inputs.qwen_archive_context == true)) && 'true' || 'false' }}
       QWEN_SSH_SMOKE: ${{ github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'true' || 'false' }}
     steps:
       - name: Checkout
@@ -49,7 +61,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse refs/remotes/origin/main)" = "$TARGET_SHA"
-          printf 'manual=%s\n' "$QWEN_SSH_SMOKE" >> "$GITHUB_OUTPUT"
+          manual="$QWEN_SSH_SMOKE"
+          if [ "$QWEN_ARCHIVE_CONTEXT" = 'true' ]; then manual=true; fi
+          printf 'manual=%s\n' "$manual" >> "$GITHUB_OUTPUT"
 
       - name: Resolve accepted repository and application
         id: release
@@ -105,6 +119,18 @@ jobs:
             sleep 5
           done
           test "$deployed" = "$TARGET_SHA"
+
+          if [ "$QWEN_ARCHIVE_CONTEXT" = 'true' ]; then
+            if [ "$GITHUB_EVENT_NAME" = 'create' ]; then
+              test "$GITHUB_REF" = "refs/heads/ops/qwen-archive-context-$GITHUB_SHA"
+            else
+              test "$GITHUB_REF" = 'refs/heads/main'
+            fi
+            test "$PROFILE_MANAGER_LISTS" = 'false'
+            test "$QWEN_SSH_SMOKE" = 'false'
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/timeout 1250s /usr/bin/python3 -B tools/manager_qwen_benchmark.py compare-installed-archive --save-review"
+            exit
+          fi
 
           if [ "$QWEN_SSH_SMOKE" = 'true' ]; then
             test "$GITHUB_REF" = 'refs/heads/main'

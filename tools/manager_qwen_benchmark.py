@@ -9,6 +9,8 @@ On APP, add --transport app-ssh and run under the existing APP worker account.
 Use its authorized private replay input. This transport reports end-to-end
 latency and available provider metrics with default caching. The direct VPS
 transport measures first content and controls cache reuse.
+Run compare-installed-archive on APP to use its existing authorized replay
+receipts directly, with no copy of archive messages between machines.
 Optional --use-focus reads the private archive ROOT/context-focus.json. Its
 keys are those case fingerprints, with records of selected zero-based keep indices
 and conditions such as {"dates":{"turn":4,"quote":"15 июня"}}.
@@ -239,15 +241,22 @@ def cache_tokens(timings, usage):
     return count if type(count) is int and count >= 0 else None
 
 
-def app_ssh_sample(system, prompt):
+def app_bridge_command():
+    return ["/usr/bin/php", str(Path(__file__).with_name("manager_qwen_benchmark_bridge.php"))]
+
+
+def app_ssh_sample(system, prompt, reference=None):
     payload = completion_payload(system, prompt, False, 420, False)
     request = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     if len(request) > 10000:
         raise ValueError("benchmark payload exceeds the APP bridge limit")
-    relay = Path(__file__).with_name("manager_qwen_benchmark_bridge.php")
+    command = app_bridge_command()
+    if reference is not None:
+        command.append("archive-sample")
+        request = reference.encode("ascii") + b"\n" + request
     started = time.monotonic()
     process = subprocess.run(
-        ["/usr/bin/php", str(relay)], input=request, stdout=subprocess.PIPE,
+        command, input=request, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, check=True, timeout=85,
     )
     elapsed_ms = round((time.monotonic() - started) * 1000)
@@ -317,9 +326,9 @@ SHORT_STYLE = (
 def source_change_cues(prompt):
     messages = json.loads(prompt)["messages"]
     last = messages[-1]
-    if last["role"] != "customer" or not CHANGE_CUE.search(last["text"]):
+    if last["role"] not in ("customer", "tourist") or not CHANGE_CUE.search(last["text"]):
         return []
-    prior = " ".join(row["text"] for row in messages[:-1] if row["role"] == "customer")
+    prior = " ".join(row["text"] for row in messages[:-1] if row["role"] in ("customer", "tourist"))
     return [label for label, pattern in CHANGE_FIELDS.items()
             if pattern.search(last["text"]) and pattern.search(prior)]
 
@@ -370,7 +379,7 @@ def focused_context(prompt, focus):
             raise ValueError("invalid condition evidence")
         index, quote = evidence["turn"], evidence["quote"]
         if (type(index) is not int or not 0 <= index < len(messages)
-                or messages[index]["role"] != "customer"
+                or messages[index]["role"] not in ("customer", "tourist")
                 or not isinstance(quote, str) or not quote.strip() or len(quote) > 160
                 or quote not in messages[index]["text"]):
             raise ValueError("condition not quoted from an admitted customer turn")
@@ -412,6 +421,10 @@ def context_cases(worker, root, focus, limit):
         for name, _, system, prompt in jobs:
             candidates.append((system, prompt, latest.get(name), source_change_cues(prompt)))
             latest[name] = (system, prompt)
+    return choose_context_cases(candidates, focus, limit)
+
+
+def choose_context_cases(candidates, focus, limit):
     if focus:
         chosen = [item for item in candidates if context_case_id(*item[:2]) in focus]
         if len(chosen) != len(focus) or {context_case_id(*item[:2]) for item in chosen} != focus.keys():
@@ -431,10 +444,10 @@ def context_cases(worker, root, focus, limit):
     return [candidates[index] for index in selected[:limit]]
 
 
-def context_sample(port, system, prompt, cache_prompt, app_ssh=False):
+def context_sample(port, system, prompt, cache_prompt, app_ssh=False, reference=None):
     try:
         if app_ssh:
-            return app_ssh_sample(system, prompt)
+            return app_ssh_sample(system, prompt, reference)
         return stream_sample(port, system, prompt, False, 420, cache_prompt=cache_prompt)
     except (OSError, http.client.HTTPException, subprocess.SubprocessError,
             TypeError, ValueError, KeyError) as error:
@@ -452,11 +465,12 @@ def write_private_review(root, records):
     return target.name
 
 
-def compare_context(port, worker, root, save_review=False, use_focus=False, limit=5, app_ssh=False):
+def compare_context(port, worker, root, save_review=False, use_focus=False, limit=5, app_ssh=False, installed=None):
     if save_review or app_ssh:
         require_private_root(root)
     focus = read_context_focus(root) if use_focus else {}
-    cases = context_cases(worker, root, focus, limit)
+    selected = context_cases(worker, root, focus, limit) if installed is None else installed
+    cases = [(system, prompt, prior, cues, None) for system, prompt, prior, cues in selected] if installed is None else selected
     warmup = 'Клиент: «Есть ли туры с вылетом из Санкт-Петербурга?»'
     if app_ssh:
         # Fail before archive generation when the pinned APP route is unavailable.
@@ -466,7 +480,7 @@ def compare_context(port, worker, root, save_review=False, use_focus=False, limi
     samples_key = "default_cache" if app_ssh else "cold"
     results, private_review = [], []
     warm = None
-    for index, (system, prompt, prior, cues) in enumerate(cases):
+    for index, (system, prompt, prior, cues, reference) in enumerate(cases):
         case_id = context_case_id(system, prompt)
         compact = focused_context(prompt, focus[case_id]) if focus else compact_context(prompt)
         schema = COMPACT_SCHEMA
@@ -483,7 +497,7 @@ def compare_context(port, worker, root, save_review=False, use_focus=False, limi
         offset = index % len(variants)
         samples, proposals = {}, {}
         for name, instructions, user in variants[offset:] + variants[:offset]:
-            samples[name], proposals[name] = context_sample(port, instructions, user, False, app_ssh)
+            samples[name], proposals[name] = context_sample(port, instructions, user, False, app_ssh, reference)
             samples[name]["input_bytes"] = len(instructions.encode()) + len(user.encode())
         current = proposals["current"]
         for name in ("compact", "compact_short"):
@@ -510,6 +524,30 @@ def compare_context(port, worker, root, save_review=False, use_focus=False, limi
     if save_review:
         report["private_review_file"] = write_private_review(root, private_review)
     return report
+
+
+def compare_installed_archive(save_review, limit):
+    root = Path(__file__).resolve().parents[3] / "private" / "anytour-archive-qwen-replay"
+    require_private_root(root)
+    result = subprocess.run(
+        app_bridge_command() + ["archive-list"], stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, check=True, timeout=30,
+    )
+    if len(result.stdout) > 150000:
+        raise ValueError("archive inputs exceed size limit")
+    cases = []
+    for reference, messages in json.loads(result.stdout):
+        if not re.fullmatch(r"[0-9a-f]{64}\.[0-9a-f]{64}", reference):
+            raise ValueError("unexpected archive reference")
+        system, user = messages
+        if system["role"] != "system" or user["role"] != "user":
+            raise ValueError("unexpected archive request")
+        prompt = user["content"]
+        cases.append((system["content"], prompt, None, source_change_cues(prompt), reference))
+    if not cases:
+        return {"mode": "compare-installed-archive", "status": "archive_cases_unavailable", "cases": []}
+    selected = choose_context_cases(cases, {}, limit)
+    return compare_context(None, None, root, save_review, app_ssh=True, installed=selected)
 
 
 def cpu_benchmark(binary, model, quick=False):
@@ -572,6 +610,9 @@ def main():
     context.add_argument("--use-focus", action="store_true", help="use privately annotated conditions and source turns")
     context.add_argument("--cases", type=int, choices=range(5, 31), default=5, metavar="5–30")
     context.add_argument("--save-review", action="store_true", help="write private comparison cases inside the archive root")
+    installed = modes.add_parser("compare-installed-archive", help="use private APP archive replay receipts")
+    installed.add_argument("--cases", type=int, choices=range(1, 13), default=5, metavar="1–12")
+    installed.add_argument("--save-review", action="store_true", help="retain the comparison in the private archive root")
     cpu = modes.add_parser("cpu", help="run the CPU thread matrix with llama-bench")
     cpu.add_argument("binary")
     cpu.add_argument("model")
@@ -587,6 +628,8 @@ def main():
         elif args.mode == "compare-context":
             report = compare_context(args.port, args.worker, args.root, args.save_review,
                                      args.use_focus, args.cases, args.transport == "app-ssh")
+        elif args.mode == "compare-installed-archive":
+            report = compare_installed_archive(args.save_review, args.cases)
         else:
             report = cpu_benchmark(args.binary, args.model, args.quick)
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, TypeError, ValueError, KeyError) as error:
@@ -594,7 +637,7 @@ def main():
         print(f"benchmark_failed: {type(error).__name__}", file=sys.stderr)
         return 1
     print(json.dumps(report, allow_nan=False))
-    return 1 if args.mode in ("cpu", "compare-context") and report["status"] != "complete" else 0
+    return 1 if args.mode in ("cpu", "compare-context", "compare-installed-archive") and report["status"] != "complete" else 0
 
 
 if __name__ == "__main__":
