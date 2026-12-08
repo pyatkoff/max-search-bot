@@ -122,6 +122,13 @@ jobs:
                   $binding[$surface] = ['error'=>preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed'];
               }
           }
+          try {
+              Reader\publisherHotelButtonWaveTarget($configured, $url);
+              $binding['strict_readback'] = 'verified';
+          } catch (RuntimeException $error) {
+              $reason = $error->getMessage();
+              $binding['strict_readback'] = preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed';
+          }
           echo json_encode($binding, JSON_THROW_ON_ERROR), PHP_EOL;
           PHP
       - name: Remove runner connection material
