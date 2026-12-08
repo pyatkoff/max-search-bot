@@ -1,4 +1,4 @@
-name: "#1566 Prepare three previously diagnosed MAX plans on APP #1910"
+name: "#1566 Read the exact TV969 preparation on installed APP #1896"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'e242f8f29217b7397328dfeb0b17d9a7fc8c7fe5' &&
+      github.event.before == '8ac90bc792ab588623b7f70236b82c9779780ce6' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -36,7 +36,7 @@ jobs:
           <?php
           declare(strict_types=1);
           ini_set('display_errors','0'); ini_set('log_errors','0');
-          const EXPECTED_APP='94cad533a93598ea17b0fcdbaf2063f95d1c9f2b';
+          const EXPECTED_APP='b89282dac723177cc56848477a38af305e78a397';
           $out=['ok'=>false,'state'=>'read_only','application_sha'=>EXPECTED_APP,'provider_writes'=>0,'db_writes'=>0,
             'new_posts'=>0,'ad_clicks'=>0];
           try {
@@ -83,7 +83,7 @@ jobs:
               foreach(['text','attachments','markup','keyboard'] as $k) if(($a[$k]??null)!==($b[$k]??null)) return false;
               return true;
             };
-            $approvedTargets=json_decode('[{"id":86,"mid":"mid.ffffc1752b045fed01a186f75b4c5d6b","url":"https://max.ru/anytour/AaGG91tMXWs","hotel":1585,"source_url":"https://max.ru/channel_anytour/AaG3SAvcEDI","plan_sha256":"f772edb884717f6c36566c16dedf1db3902b7f9c0d479d8e505aed0dd9be0977"},{"id":54,"mid":"mid.ffffc1752b045fed01a172aaccdc0caa","url":"https://max.ru/anytour/AaFyqszcDKo","hotel":990,"source_url":"https://max.ru/channel_anytour/AaG3NY7MVQ4","plan_sha256":"51f199fe7545639341616e1c91dcf686af47145ef1db2f44a452736d5a55bce9"},{"id":3708,"mid":"mid.ffffc1752b045fed01a2088530b23b30","url":"https://max.ru/anytour/AaIIhTCyOzA","hotel":64371,"source_url":"https://max.ru/channel_anytour/AaG3fregTnc","plan_sha256":"82e6d5d9d83bf85a65a4eb605ea89c8a072fc2fc0383b2baef013d5da2c490cc"}]',true,32,JSON_THROW_ON_ERROR);
+            $approvedTargets=json_decode('[{"id":84,"mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","url":"https://max.ru/anytour/AaGCnl6Maj4","hotel":969,"source_url":"https://max.ru/channel_anytour/AaG10xu2ENI","plan_sha256":"d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"}]',true,32,JSON_THROW_ON_ERROR);
             $approvedByHotel=array_column($approvedTargets,null,'hotel');
             $targets=[]; $rejected=[]; $configVersions=[];
             foreach($approvedTargets as $approvedTarget) {
@@ -226,7 +226,7 @@ jobs:
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           PY
-      - name: Read the three previously diagnosed old post pairs without writes
+      - name: Read the one exact old post pair without writes
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -247,17 +247,17 @@ jobs:
               q=p['plan']; print(json.dumps({'hotel_id':q['hotel'],'hotel_name':q['hotel_name'],'target_url':q['target_url'],
                 'target_mid':q['target_mid'],'source_url':q['source_url'],'plan_sha256':p['sha256']},ensure_ascii=False))
           assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
-          assert len(r['pairs'])==3 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
+          assert len(r['pairs'])==1 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
           PY
       - name: Validate the preparation against the exact data scope without admission
         run: |
           set -euo pipefail
           cat > pub/registered-scope.json <<'SCOPE'
-          {"application_sha":"94cad533a93598ea17b0fcdbaf2063f95d1c9f2b","rows":[[1585,"max_1585","https://max.ru/channel_anytour/AaG3SAvcEDI","mid.ffffc1752b045fed01a186f75b4c5d6b","https://max.ru/anytour/AaGG91tMXWs","f772edb884717f6c36566c16dedf1db3902b7f9c0d479d8e505aed0dd9be0977"],[990,"max_990","https://max.ru/channel_anytour/AaG3NY7MVQ4","mid.ffffc1752b045fed01a172aaccdc0caa","https://max.ru/anytour/AaFyqszcDKo","51f199fe7545639341616e1c91dcf686af47145ef1db2f44a452736d5a55bce9"],[64371,"max_64371","https://max.ru/channel_anytour/AaG3fregTnc","mid.ffffc1752b045fed01a2088530b23b30","https://max.ru/anytour/AaIIhTCyOzA","82e6d5d9d83bf85a65a4eb605ea89c8a072fc2fc0383b2baef013d5da2c490cc"]]}
+          {"application_sha":"b89282dac723177cc56848477a38af305e78a397","rows":[[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"]]}
           SCOPE
           php tools/direct_demand/operations/max-existing-photo/editor.php --check-registered-preparation \
             pub/registry.log "$(sha256sum pub/registry.log | cut -d' ' -f1)" \
-            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" 94cad533a93598ea17b0fcdbaf2063f95d1c9f2b
+            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" b89282dac723177cc56848477a38af305e78a397
       - name: Save the exact preparation receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
