@@ -222,6 +222,61 @@ if($native){
     $withIndex=$measure();
     $pdo->exec('DROP INDEX decoration_messages_sender ON messages');
     $restored=$measure();
+
+    // Compare the actual GROUP BY query to one reverse seek per lead.
+    // The seek is deliberately experimental: no live service or migration
+    // changes until the native paired evidence supports it.
+    [$groupSql,$groupIds]=InboxDecorationStatement::$captured['latest_summary'];
+    $customer->execute([203,'phone-203','email-203']);
+    $conversation->execute([203,203,'open',null,null,null,null]);
+    $candidate="sender_type='ai' AND direction='outbound' AND (text LIKE '%Готово! Проверьте параметры%' OR metadata_json LIKE '%\"trip_summary\"%')";
+    $compareSummary=static function(array $ids)use($pdo,$groupSql,$groupIds,$candidate):array{
+        $in=implode(',',array_fill(0,count($ids),'?'));
+        $groupIn=implode(',',array_fill(0,count($groupIds),'?'));
+        $group=str_replace('conversation_id IN ('.$groupIn.')','conversation_id IN ('.$in.')',$groupSql,$replacements);
+        if($replacements!==1)throw new RuntimeException('summary_query_shape_changed');
+        $seek="SELECT m.id,m.conversation_id,m.text,m.metadata_json FROM conversations c
+            JOIN messages m ON m.id=(SELECT id FROM messages WHERE conversation_id=c.id AND ".$candidate." ORDER BY id DESC LIMIT 1)
+            AND m.conversation_id=c.id WHERE c.id IN (".$in.")";
+        $queries=['group'=>$group,'seek'=>$seek];$times=['group'=>[],'seek'=>[]];$expected=null;
+        foreach(range(0,8) as $i){
+            foreach($i%2===0?['group','seek']:['seek','group'] as $variant){
+                $started=hrtime(true);
+                $q=$pdo->prepare($queries[$variant]);$q->execute($ids);$result=$q->fetchAll();$q->closeCursor();
+                $times[$variant][]=(hrtime(true)-$started)/1e6;
+                usort($result,static fn($a,$b)=>(int)$a['conversation_id']<=>(int)$b['conversation_id']);
+                if($expected===null)$expected=$result;
+                if($result!==$expected)throw new RuntimeException('summary_seek_candidate_mismatch');
+            }
+        }
+        $out=['leads'=>count($ids),'matched'=>count($expected??[]),'samples_per_variant'=>9];
+        foreach($times as $key=>$values){sort($values);$out[$key]=['median_ms'=>round($values[4],3),'max_ms'=>round(max($values),3)];}
+        $plans=[];
+        foreach($queries as $variant=>$sql){
+            $q=$pdo->prepare('EXPLAIN FORMAT=JSON '.$sql);$q->execute($ids);
+            $plan=json_decode((string)$q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);$q->closeCursor();
+            $nodes=[];$walk=static function(array $node)use(&$walk,&$nodes):void{
+                if(isset($node['table_name']))$nodes[]=array_intersect_key($node,array_flip(['table_name','access_type','key','used_key_parts','rows_examined_per_scan','rows_produced_per_join','filtered']));
+                foreach($node as $value)if(is_array($value))$walk($value);
+            };$walk($plan);$plans[$variant]=$nodes;
+        }
+        return $out+['plans'=>$plans];
+    };
+    $edgeIds=array_values(array_unique(array_merge($groupIds,[1,2,202,203])));
+    $seekWithout=$compareSummary($edgeIds);
+    $pdo->exec('CREATE INDEX decoration_messages_sender ON messages(conversation_id,sender_type,direction,id)');
+    $seekWith=$compareSummary($edgeIds);
+    $pdo->exec('DROP INDEX decoration_messages_sender ON messages');
+    decorationCheck('reverse seek selects exactly the same raw summary candidates including empty, malformed and absent history',$seekWithout['matched']===count($edgeIds)-1&&$seekWith['matched']===$seekWithout['matched']);
+    echo 'MINE_SUMMARY_SEEK_EXPERIMENT '.json_encode(['mixed_history'=>$seekWithout,'sender_index'=>$seekWith,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+
+    // The existing pinned index does not order deadline directly after status.
+    // Measure a separate covering candidate for MIN(due_at_utc)/COUNT(*).
+    $pdo->exec('CREATE INDEX decoration_tasks_deadline ON lead_tasks(conversation_id,status,due_at_utc)');
+    $deadlineIndex=$measure();
+    $pdo->exec('DROP INDEX decoration_tasks_deadline ON lead_tasks');
+    decorationCheck('deadline index experiment preserves Mine result and captures task plan',isset($deadlineIndex['plans']['tasks']));
+    echo 'MINE_TASK_DEADLINE_INDEX_EXPERIMENT '.json_encode(['baseline'=>$restored,'candidate'=>$deadlineIndex,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
     decorationCheck('native index experiment preserves Mine result and covers summary/task plans',isset($beforeIndex['plans']['latest_summary'],$beforeIndex['plans']['tasks'],$withIndex['plans']['latest_summary'],$withIndex['plans']['tasks']));
     echo 'MINE_INDEX_EXPERIMENT '.json_encode(['mixed_messages_added'=>24000,'samples_per_variant'=>9,'baseline'=>$beforeIndex,'candidate'=>$withIndex,'restored'=>$restored,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
 }
