@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {requireCheckoutTimeout, requireRecoveredHttps} = require('../tools/partial_install_1721_forward');
+const {makeReadApi} = require('../tools/deployment_release');
+const {requireUnstartedLog} = require('../tools/partial_install_1918_forward');
 
 const original = [
   "{\"ok\":true,\"check_only\":false,\"containment_ok\":true,\"write_checked\":true,\"write_ok\":true,\"outside_document_root\":true,\"legacy_fenced\":true,\"directory_private\":true,\"file_private\":true}",
@@ -40,4 +42,28 @@ test('the independent proof requires a positive containment status and no transp
   }
   assert.throws(() => requireRecoveredHttps([recovered[0],recovered[1].replace('curl_exit=0','curl_exit=28')]));
   assert.throws(() => requireRecoveredHttps([...recovered,recovered[0]]));
+});
+
+test('the native reader admits only the pinned PR1918 and PR1919 recovery logs', async () => {
+  const reads = [];
+  const api = makeReadApi('fixture-token', async (url, opts) => {
+    assert.equal(opts.method, 'GET');
+    reads.push(new URL(url).pathname);
+    return new Response('fixture log');
+  });
+  const logs = [147482651270, 147534640461, 147542978525];
+  for (const id of logs) assert.equal((await api.jobLog(id)).toString(), 'fixture log');
+  for (const id of [...logs.map(id => id + 1), 147488086518]) {
+    await assert.rejects(api.jobLog(id), /untrusted_terminal_log/);
+  }
+  assert.deepEqual(reads, logs.map(id => '/repos/pyatkoff/max-search-bot/actions/jobs/' + id + '/logs'));
+});
+
+test('the PR1919 refusal preserves an unstarted installation', () => {
+  const phase = ['deployment_release=refused reason=untrusted_terminal_log','  PLAN_OUTCOME: failure'];
+  assert.doesNotThrow(() => requireUnstartedLog(phase));
+  for (const lines of [phase.slice(1), [...phase, phase[0]], phase.toReversed(),
+    [...phase, 'production_sha=' + 'a'.repeat(40)]]) {
+    assert.throws(() => requireUnstartedLog(lines), /read-only refusal changed/);
+  }
 });
