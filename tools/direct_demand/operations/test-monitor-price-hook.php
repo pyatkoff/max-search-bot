@@ -284,11 +284,13 @@ hook_test_check(!monitor_hook_local_preflight_failure(['exit_code'=>-1,'error'=>
 final class ChannelPostButtonTransport {
     public static array $preflightResult=[];
     public static int $preflightCalls=0;
-    public function verifyChannel(array $channel):array { self::$preflightCalls++;return self::$preflightResult; }
+    public static ?array $secondPreflightResult=null;
+    public function verifyChannel(array $channel):array { self::$preflightCalls++;return self::$preflightCalls===2 && self::$secondPreflightResult!==null ? self::$secondPreflightResult : self::$preflightResult; }
 }
 function need(bool $ok,string $reason):void { monitor_price_require($ok,$reason); }
-function hook_test_editor_preflight(array $verification,string $platform,string $source):array {
+function hook_test_editor_preflight(array $verification,string $platform,string $source,?array $secondVerification=null):array {
     ChannelPostButtonTransport::$preflightResult=$verification;ChannelPostButtonTransport::$preflightCalls=0;
+    ChannelPostButtonTransport::$secondPreflightResult=$secondVerification;
     $channel=['platform'=>$platform];$channels=[];$out=['post_write_attempts'=>0];$error=null;
     try{eval($source);}catch(Throwable $e){$error=$e->getMessage();}
     return ['error'=>$error,'out'=>$out,'admitted'=>isset($channels[$platform]),'calls'=>ChannelPostButtonTransport::$preflightCalls];
@@ -323,6 +325,25 @@ foreach($preflightCases as [$platform,$stateCode,$reason,$http,$expectedError]){
             ['preflight_error'=>$expectedError,'child_exit_code'=>2]),'preflight_failure_auto_abandoned_'.$reason);
     }
 }
+$transientHttp=$preflightHttp;
+$transientHttp[2]=['operation'=>'channel_type','http'=>0,'transport_error'=>true];
+$transportFailure=['state'=>'unknown','reason'=>'provider_read_failed','receipt'=>['request_count'=>3,'write_attempts'=>0,'http_results'=>$transientHttp]];
+$retrySource=str_replace("defined('APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL') ? APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL : null", '$fixtureRetryDeadline', $preflightSource);
+foreach ([['telegram',40,true],['telegram',19,false],['max',40,false]] as [$platform,$seconds,$canRetry]) {
+    $fixtureRetryDeadline=time()+$seconds;
+    $deadlineSource=str_replace('$fixtureRetryDeadline', (string)$fixtureRetryDeadline, $retrySource);
+    $checked=hook_test_editor_preflight($transportFailure,$platform,$deadlineSource);
+    hook_test_check($checked['calls']===($canRetry?2:1)&&!$checked['admitted']
+        &&$checked['error']==='provider_channel_preflight_unavailable','transient_channel_read_retry_changed');
+}
+$telegramReady=['state'=>'ready','reason'=>'capability_verified','receipt'=>['request_count'=>3,'write_attempts'=>0,'http_results'=>$preflightHttp]];
+$fixtureRetryDeadline=time()+40;
+$checked=hook_test_editor_preflight($transportFailure,'telegram',str_replace('$fixtureRetryDeadline',(string)$fixtureRetryDeadline,$retrySource),$telegramReady);
+hook_test_check($checked['calls']===2&&$checked['admitted']&&$checked['out']['post_write_attempts']===0
+    &&$checked['out']['channel_preflight_initial']['http_results']===$transientHttp,'transient_telegram_read_recovery_not_admitted');
+$transportFailure['receipt']['http_results'][2]=['operation'=>'channel_type','http'=>429,'transport_error'=>false];
+$checked=hook_test_editor_preflight($transportFailure,'telegram',str_replace('$fixtureRetryDeadline',(string)$fixtureRetryDeadline,$retrySource),$telegramReady);
+hook_test_check($checked['calls']===1&&!$checked['admitted'],'telegram_provider_rejection_retried');
 $unsafePreflight=['state'=>'requires_attention','reason'=>'LEAK_SECRET','token'=>'LEAK_SECRET','raw_response'=>'LEAK_SECRET',
     'receipt'=>['request_count'=>5,'write_attempts'=>0,'http_results'=>array_fill(0,6,
         ['operation'=>'https://example.test/LEAK_SECRET','http'=>'LEAK_SECRET','transport_error'=>'LEAK_SECRET','data'=>['token'=>'LEAK_SECRET']])]];

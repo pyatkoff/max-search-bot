@@ -44,6 +44,22 @@ function monitor_price_channel_preflight(string $platform,array $verification):a
     elseif($state==='ready'&&$reason==='capability_verified'&&$valid)$error=null;
     $out['receipt_valid']=$valid;$out['error']=$error;return $out;
 }
+/** Retry only the proved transient getChat failure, within the original admission window. */
+function monitor_price_telegram_preflight_can_retry(array $preflight, ?int $deadline, int $now): bool
+{
+    // At most three read requests at six seconds each, plus one second of margin.
+    return $deadline !== null && $now + 19 < $deadline
+        && $preflight['platform'] === 'telegram'
+        && $preflight['state'] === 'unknown'
+        && $preflight['reason'] === 'provider_read_failed'
+        && $preflight['receipt_valid'] === true
+        && $preflight['write_attempts'] === 0
+        && $preflight['http_results'] === [
+            ['operation'=>'bot_identity','http'=>200,'transport_error'=>false],
+            ['operation'=>'channel_rights','http'=>200,'transport_error'=>false],
+            ['operation'=>'channel_type','http'=>0,'transport_error'=>true],
+        ];
+}
 /** Exact compatibility for five accepted pre-batch publications; publisher null is a real role. */
 function monitor_price_legacy_binding(array $row):array {
     $roles=[310=>null,469=>null,498=>228,1971=>null,1981=>877];

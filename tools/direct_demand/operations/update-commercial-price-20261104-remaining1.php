@@ -247,6 +247,11 @@ try {
         $channel=$registry->channel('anytour',$platform,$t['bot'],$t['channel']);need(is_array($channel)&&(int)$channel['id']===$t['id']&&$channel['source_key']===$t['source']&&$channel['button_text']===$payload['button_text']&&(int)$channel['config_version']===2,'channel_configuration_changed');
         $channelVerification=(new ChannelPostButtonTransport())->verifyChannel($channel);
         $out['channel_preflight']=monitor_price_channel_preflight($platform,$channelVerification);
+        $preflightRetryUntil = defined('APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL') ? APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL : null;
+        if (monitor_price_telegram_preflight_can_retry($out['channel_preflight'], $preflightRetryUntil, time())) {
+            $out['channel_preflight_initial'] = $out['channel_preflight'];
+            $out['channel_preflight'] = monitor_price_channel_preflight($platform, (new ChannelPostButtonTransport())->verifyChannel($channel));
+        }
         need($out['channel_preflight']['error']===null,$out['channel_preflight']['error']??'provider_channel_verification_failed');$channels[$platform]=$channel;
         foreach($rows as $r){
             if($monitorMode){$r=array_replace($r,$r['channel_texts'][$platform]);$r['update_text']=$r['new_text']!==$r['old_text'];}
