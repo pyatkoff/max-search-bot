@@ -62,6 +62,8 @@ jobs:
           ob_start();
           try {
               require_once $root.'/config.php';
+              require_once $root.'/services/AnyTourPublisherBotConnection.php';
+              require_once $root.'/services/ChannelPostButtonTransport.php';
               require_once $root.'/services/ChannelPostRegistryService.php';
           } finally {
               ob_end_clean();
@@ -115,6 +117,7 @@ jobs:
           echo json_encode(['app'=>$app,'asof'=>gmdate('c'),'native'=>$rows,'production_writes'=>0],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR), PHP_EOL;
           PHP
       - name: Read the public resolver for each accepted handoff
+        if: always()
         run: |
           python3 - <<'PY' | tee telegram-v40-routes.json
           import datetime, hashlib, http.client, json
@@ -147,6 +150,7 @@ jobs:
           print(json.dumps({'routes':rows,'writes':0},ensure_ascii=False))
           PY
       - name: Retain the sanitized readback
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: telegram-v40-registry-route
