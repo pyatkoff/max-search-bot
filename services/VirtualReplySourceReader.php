@@ -275,7 +275,8 @@ final class VirtualReplySourceReader
             ['source_id'=>$id, 'source_order'=>'telegram_native_message_id', 'native_message_id'=>(string)$question['message_id']]);
         if ($result!==null) $result['sampling']=VirtualReplySamplingIdentity::archive((string)$question['chat_id'],(string)$record['text']);
         if ($allowsBenchmarkPeer !== null && $result !== null && $result['mode'] === 'historical_replay'
-            && $version === $created && $result['sampling']['identity_complete']
+            && $version === $created && (string)($record['sender_id'] ?? '') === (string)$question['chat_id']
+            && $result['sampling']['identity_complete']
             && $allowsBenchmarkPeer($result['sampling']['identity_keys'][0])) {
             $result['human_manager_reply'] = $this->archiveBenchmarkReply($question, $reference);
         }
@@ -310,7 +311,8 @@ final class VirtualReplySourceReader
             $role = $record['sender_type'] ?? null;
             if (in_array($role, ['ai', 'bot', 'system'], true)) continue;
             $text = $record['text'] ?? null;
-            if ($role !== 'manager' || !is_string($text) || !$this->hasText($text)
+            if ($role !== 'manager' || (string)($record['sender_id'] ?? '') !== (string)$row['account_id']
+                || !is_string($text) || !$this->hasText($text)
                 || $this->time($record['version_at'] ?? null) !== $created
                 || !empty($record['attachments']) || !empty($record['linked_message'])) return null;
             return $text;
