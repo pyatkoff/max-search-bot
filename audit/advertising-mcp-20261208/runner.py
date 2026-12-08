@@ -77,7 +77,28 @@ def execute(work):
            "-o", "ConnectTimeout=12", f"{user}@{host}", f"cd {ROOT} && .venv/bin/python -I -B -"]
     process = subprocess.run(ssh, input=payload, capture_output=True, timeout=240)
     if process.returncode:
-        raise Stop("ESTABLISHED_SERVER_COMMAND_FAILED")
+        detail = process.stderr[:16000].decode(errors="replace")
+        causes = (
+            ("Permission denied", "SSH_AUTHENTICATION_OR_PERMISSION_FAILED"),
+            ("Host key verification failed", "SSH_HOST_VERIFICATION_FAILED"),
+            ("No such file or directory", "SERVER_DIRECTORY_OR_PYTHON_MISSING"),
+            ("Could not resolve", "SSH_DNS_FAILED"),
+            ("Connection timed out", "SSH_CONNECTION_TIMEOUT"),
+            ("Connection refused", "SSH_CONNECTION_REFUSED"),
+            ("ModuleNotFoundError", "SERVER_PYTHON_IMPORT_UNAVAILABLE"),
+            ("ImportError", "SERVER_PYTHON_IMPORT_FAILED"),
+            ("AttributeError", "SERVER_PYTHON_ATTRIBUTE_ERROR"),
+            ("TypeError", "SERVER_PYTHON_TYPE_ERROR"),
+            ("SyntaxError", "SERVER_PYTHON_SYNTAX_ERROR"),
+            ("OSError", "SERVER_PYTHON_OS_ERROR"),
+            ("ValueError", "SERVER_PYTHON_VALUE_ERROR"),
+            ("KeyError", "SERVER_PYTHON_KEY_ERROR"),
+            ("Traceback", "SERVER_PYTHON_TRACEBACK"),
+        )
+        for marker, category in causes:
+            if marker in detail:
+                raise Stop(category)
+        raise Stop(f"ESTABLISHED_SERVER_COMMAND_FAILED_{process.returncode}")
     if len(process.stdout) > 24000:
         raise Stop("AGGREGATE_SIZE_BOUND")
     report = json.loads(process.stdout)

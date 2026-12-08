@@ -2,7 +2,7 @@ name: One server read for advertising MCP acceptance
 on:
   push:
     branches: [audit/advertising-mcp-live-20261208]
-    paths: ['.github/workflows/advertising-mcp-acceptance.yml']
+    paths: ['.github/workflows/advertising-mcp-acceptance.yml', 'audit/advertising-mcp-20261208/runner.py']
 permissions:
   contents: read
 jobs:
