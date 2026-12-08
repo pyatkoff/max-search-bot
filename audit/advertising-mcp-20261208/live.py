@@ -66,6 +66,47 @@ def direct_account(client):
     return {"scope": "account_not_project", "rows": rows}
 
 
+def pilot_campaign(sources):
+    campaign = {"client_login": "anytour2024tp", "campaign_ids": [714260445]}
+    sections = {}
+    try:
+        settings, incomplete = sources.campaigns(campaign)
+        if incomplete or len(settings) != 1 or settings[0].get("Id") != 714260445:
+            raise Unavailable("pilot_campaign_scope_unverified")
+        account_row = settings[0]
+        specific = account_row.get("TextCampaign") or account_row.get("UnifiedCampaign") or {}
+        if 98615635 not in specific.get("CounterIds", {}).get("Items", []):
+            raise Unavailable("pilot_counter_binding_unverified")
+        sections["settings"] = {
+            "id": account_row["Id"], "state": account_row.get("State"),
+            "attribution": specific.get("AttributionModel"),
+            "priority_goals": [it.get("GoalId") for it in
+                               (specific.get("PriorityGoals") or {}).get("Items", [])],
+            "campaign_negatives": len((account_row.get("NegativeKeywords") or {}).get("Items", [])),
+            "excluded_sites": len((account_row.get("ExcludedSites") or {}).get("Items", [])),
+        }
+    except (Unavailable, ValueError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:
+        return {"error": str(exc) if isinstance(exc, Unavailable) else "pilot_configuration_invalid"}
+    for kind in ("search_queries", "network_placements"):
+        try:
+            rows, partial = sources.direct_report(campaign, kind, START, END)
+            grouped = {}
+            dimension = "Query" if kind == "search_queries" else "Placement"
+            for row in rows:
+                value = row[dimension][:180]
+                clicks, cost = grouped.get(value, (0, Decimal(0)))
+                grouped[value] = clicks + int(row["Clicks"]), cost + Decimal(row["Cost"])
+            rank = sorted(grouped.items(), key=lambda item: (-item[1][1], item[0]))[:5]
+            sections[kind] = {"partial": partial, "rows": len(rows),
+                              "clicks": sum(c for c, _ in grouped.values()),
+                              "cost_rub_vat": str(sum((v for _, v in grouped.values()), Decimal(0))),
+                              "top": [{"name": value, "clicks": clicks, "cost_rub_vat": str(cost)}
+                                      for value, (clicks, cost) in rank]}
+        except (Unavailable, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+            sections[kind] = {"error": str(exc) if isinstance(exc, Unavailable) else "pilot_report_invalid"}
+    return sections
+
+
 def invoke(method, **params):
     return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
 
@@ -97,38 +138,8 @@ def probe():
         result["reason"] = "configured_account_changed"
         return result
     sources = ExistingReadPath(config["YANDEX_OAUTH_TOKEN"])
-    try:
-        result["direct_account"] = direct_account(sources)
-    except Unavailable as exc:
-        result["direct_account"] = {"error": str(exc)}
-    except (ValueError, KeyError, TypeError, ArithmeticError):
-        result["direct_account"] = {"error": "response_invalid"}
-    with tempfile.TemporaryDirectory(prefix="advertising-mcp-smoke-") as work:
-        directory = Path(work)
-        for key in COUNTERS:
-            entry = {"project": key, "report": "metrika", "start": START, "end": END}
-            try:
-                rows, partial, missing = sources.metrics(COUNTERS[key], START, END)
-                snapshot = {**entry, "schema": 1, "coverage": "partial" if partial else "complete",
-                            "collected_at": result["as_of"], "summary": {"missing_goals": missing},
-                            "rows": rows}
-            except Unavailable as exc:
-                result["projects"][key] = {"error": str(exc)}
-                continue
-            except (ValueError, KeyError, TypeError, ArithmeticError):
-                result["projects"][key] = {"error": "response_invalid"}
-                continue
-            save_report(directory, snapshot)
-            read = dispatch(invoke("tools/call", name="read_advertising_report",
-                                   arguments=entry), directory)
-            result["projects"][key] = read.get("result", {}).get("structuredContent", {"error": "mcp_invalid"})
-        result["tool_list"] = [t["name"] for t in
-                               dispatch(invoke("tools/list"), directory)["result"]["tools"]]
-        result["write_call_rejected"] = dispatch(
-            invoke("tools/call", name="set_bids"), directory
-        )["error"]["code"] == -32602
-    if all(v.get("status") == "complete" for v in result["projects"].values()) and "error" not in result["direct_account"]:
-        result["status"] = "COLLECTED"
+    result["pilot"] = pilot_campaign(sources)
+    result["status"] = "PARTIAL" if "error" in result["pilot"] else "COLLECTED"
     return result
 
 

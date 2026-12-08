@@ -120,7 +120,8 @@ class Sources:
         if (service, key) not in {("campaigns", "Campaigns"), ("keywordbids", "KeywordBids")}:
             raise ValueError("invalid_service")
         request_data = json.dumps({"method": "get", "params": params}).encode()
-        raw = request(self.opener, "POST", f"{DIRECT}/json/v5/{service}",
+        version = "v501" if service == "campaigns" else "v5"
+        raw = request(self.opener, "POST", f"{DIRECT}/json/{version}/{service}",
                       self.direct_headers(project["client_login"]), request_data)
         data = strict_json(raw)
         if "error" in data:
