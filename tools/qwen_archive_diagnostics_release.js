@@ -4,19 +4,19 @@ const {REPOSITORY, API_ROOT, PREFIX, requireValue, sha, positive, runIdentity, b
   readRecord, resolveCurrent, makeReadApi, readJson, outputs} = require('./deployment_release');
 
 async function qwenArchiveRunContext({env,event,api}) {
-  const workflow=PREFIX+'publish-conversation-diagnostics.yml', source=env.GITHUB_SHA;
+  const workflow=PREFIX+'qwen-archive-context.yml', source=env.GITHUB_SHA;
   const branch='ops/qwen-archive-context-'+source, ref='refs/heads/'+branch;
   const owner='pyatkoff', ownerId=226193297, repositoryId=1342493152;
   const workflowRef=REPOSITORY+'/'+workflow+'@';
   requireValue(env.GITHUB_REPOSITORY===REPOSITORY&&env.GITHUB_EVENT_NAME==='create'
-    &&env.GITHUB_REF===ref&&env.GITHUB_JOB==='publish'&&env.GITHUB_RUN_ATTEMPT==='1'
+    &&env.GITHUB_REF===ref&&env.GITHUB_JOB==='benchmark'&&env.GITHUB_RUN_ATTEMPT==='1'
     &&[workflowRef+ref,workflowRef+'refs/heads/main'].includes(env.GITHUB_WORKFLOW_REF)
     &&env.GITHUB_ACTOR===owner&&env.GITHUB_TRIGGERING_ACTOR===owner
     &&sha(source)&&positive(env.GITHUB_RUN_ID)
     &&event?.repository?.full_name===REPOSITORY&&event.repository.id===repositoryId
     &&event.ref_type==='branch'&&event.ref===branch
     &&event.sender?.id===ownerId&&event.sender.login===owner,'untrusted_qwen_archive_launch');
-  const c={sha:source,id:String(env.GITHUB_RUN_ID),attempt:1,event:'create',workflow,job:'publish'};
+  const c={sha:source,id:String(env.GITHUB_RUN_ID),attempt:1,event:'create',workflow,job:'benchmark'};
   const branchPath=API_ROOT+'/git/ref/heads/'+branch;
   requireValue((await api('GET',API_ROOT+'/git/ref/heads/main'))?.object?.sha===source
     &&(await api('GET',branchPath))?.object?.sha===source,'qwen_archive_source_changed');
