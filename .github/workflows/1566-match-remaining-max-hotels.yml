@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'b1d96a89436240cbadb9e136cc09a8fbf91ae2c1' &&
+      github.event.before == '51fb317f442ea94e2bf7cab0e7dfc87fa7796c37' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: f167a670cd52573a83c9044a431b28b029693b33
+          ref: a4ae5c4bad7f6ea61f20137fc763be24891ebc4f
           persist-credentials: false
       - name: Stage bounded SELECT and MAX-GET matcher
         run: |
@@ -247,6 +247,15 @@ jobs:
           assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
           assert 1<=len(r['pairs'])<=12 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
           PY
+      - name: Validate the preparation against the exact data scope without admission
+        run: |
+          set -euo pipefail
+          cat > pub/registered-scope.json <<'SCOPE'
+          {"application_sha":"faaa5fed9025eeb952c633d66414be8ffdfbe71d","rows":[[15872,"max_15872","https://max.ru/channel_anytour/AaG3GHDVRYI","mid.ffffc1752b045fed01a23c05bf9e4bd8","https://max.ru/anytour/AaI8Bb-eS9g","4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"],[15871,"max_15871","https://max.ru/channel_anytour/AaG2IoR8C5g","mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY","03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"],[1141,"max_1141","https://max.ru/channel_anytour/AaG3GHnoT_M","mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ","81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"],[64371,"max_64371","https://max.ru/channel_anytour/AaG3fregTnc","mid.ffffc1752b045fed01a2088530b23b30","https://max.ru/anytour/AaIIhTCyOzA","37d58231294d3de82a507a66e4cd83f59f529392257b4b0c86a408d014a2ed08"],[1029,"max_1029","https://max.ru/channel_anytour/AaG3R8y9MrE","mid.ffffc1752b045fed01a1fe56784d7997","https://max.ru/anytour/AaH-VnhNeZc","e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"],[1331,"max_1331","https://max.ru/channel_anytour/AaG3R9WhIGA","mid.ffffc1752b045fed01a1f44fc171501c","https://max.ru/anytour/AaH0T8FxUBw","5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"],[1293,"max_1293","https://max.ru/channel_anytour/AaG3EIr9LT8","mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE","60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"],[1585,"max_1585","https://max.ru/channel_anytour/AaG3SAvcEDI","mid.ffffc1752b045fed01a186f75b4c5d6b","https://max.ru/anytour/AaGG91tMXWs","1fa71f36540e99a14be13dc7875bbd63fe666f148757f9323b24f9c879890ae9"],[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"],[1145,"max_1145","https://max.ru/channel_anytour/AaG2_BAhBYc","mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4","748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"],[990,"max_990","https://max.ru/channel_anytour/AaG3NY7MVQ4","mid.ffffc1752b045fed01a172aaccdc0caa","https://max.ru/anytour/AaFyqszcDKo","f93bb56cadaadd8ac8a1ff29888e0f2a3929e4cf87ee32c2b27872f7d016a4be"],[81578,"max_81578","https://max.ru/channel_anytour/AaG3R969dm0","mid.ffffc1752b045fed01a14f252c090523","https://max.ru/anytour/AaFPJSwJBSM","819d2943246b458420d97e980eac5bfa6de04983cf73ef64793e40324dd8f61e"]]}
+          SCOPE
+          php tools/direct_demand/operations/max-existing-photo/editor.php --check-registered-preparation \
+            pub/registry.log "$(sha256sum pub/registry.log | cut -d' ' -f1)" \
+            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" faaa5fed9025eeb952c633d66414be8ffdfbe71d
       - name: Save the exact preparation receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
