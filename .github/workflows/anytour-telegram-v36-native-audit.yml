@@ -1,4 +1,4 @@
-name: Read the v36 tail and the reserve on the installed APP
+name: Refresh the three admitted v36 tail candidates on APP PR1923
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261208-15510064]
