@@ -284,6 +284,23 @@ ordered as before; failed/UNKNOWN writes hold without replay. After actual FREE,
 the protocol source is installed through ordinary fresh admission.
 
 
+## PR1921 post-install gate continuation
+
+The existing TLS, MAX, Telegram and release-health Monitor jobs admit one
+checked fast-forward of `ops/recover-pr1921-terminal-20261208` from the exact installed
+`597ba988608322f5cb73ea878af5f1cc96f87019`. Admission requires the same publisher
+and current main, exact-head CI on #1923, the successful original Deploy and
+its digest-bound publication, and the original pre-SSH failures. The classifier
+keeps the canonical zero-step activation. The Monitor continuation is health
+only. The original notifications, schedules and installation remain outside it.
+
+The existing metadata-only terminal job binds the four new native producers and
+the unchanged original successful gates to the original installation. It
+publishes the digest-bound terminal proof before the single slot update. Missing
+or ambiguous evidence, source changes and an unknown write outcome retain the
+existing ownership. The original failed checks and closer remain failed in
+GitHub history.
+
 ## Automatic terminal update
 
 PR1529 has a separately owner-authorised, fixed metadata-only continuation after

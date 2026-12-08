@@ -2,6 +2,8 @@ name: Inspect production Telegram webhook
 run-name: "${{ github.event_name == 'workflow_run' && format('deploy-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || 'Inspect production Telegram webhook' }}"
 
 on:
+  push:
+    branches: [ops/recover-pr1921-terminal-20261208]
   workflow_run:
     workflows: [Deploy production]
     types: [completed]
@@ -11,6 +13,8 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: read
+  pull-requests: read
 
 jobs:
   inspect:
@@ -26,6 +30,10 @@ jobs:
           upstream_run_id=none
           upstream_run_attempt=none
           case "$GITHUB_EVENT_NAME" in
+            push)
+              test "$GITHUB_REF" = 'refs/heads/ops/recover-pr1921-terminal-20261208'
+              target_sha="$GITHUB_SHA"
+              ;;
             workflow_run)
               metadata="$(jq -er '
                 if .action == "completed"
@@ -64,6 +72,7 @@ jobs:
 
       - name: Verify exact source is current main
         id: provenance
+        if: github.event_name != 'push'
         env:
           EXPECTED_SHA: ${{ steps.source.outputs.sha }}
         shell: bash

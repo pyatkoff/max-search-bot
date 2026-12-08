@@ -3,7 +3,7 @@ run-name: "${{ github.event_name == 'workflow_run' && format('deploy-proof:v1:{0
 
 on:
   push:
-    branches: [ops/recover-pr1505-terminal-20261112]
+    branches: [ops/recover-pr1505-terminal-20261112, ops/recover-pr1921-terminal-20261208]
   workflow_run:
     workflows: [Deploy production]
     types: [completed]
@@ -13,6 +13,8 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: read
+  pull-requests: read
 
 jobs:
   strict-tls-preflight:
@@ -31,7 +33,10 @@ jobs:
             push)
               # The checked helper below authenticates this one genuine
               # fast-forward, original unstarted gate and unchanged owner.
-              test "$GITHUB_REF" = 'refs/heads/ops/recover-pr1505-terminal-20261112'
+              case "$GITHUB_REF" in
+                refs/heads/ops/recover-pr1505-terminal-20261112|refs/heads/ops/recover-pr1921-terminal-20261208) ;;
+                *) exit 1 ;;
+              esac
               target_sha="$GITHUB_SHA"
               ;;
             workflow_run)

@@ -577,6 +577,7 @@ function unpublishedTerminalRecovery(r){
       owner_id:p.owner_id,updated_at:p.updated_at}),'invalid_unpublished_terminal_recovery');return x;
 }
 function recoveryBranch(r){
+  if(r.closure?.recovery?.kind==='pr1921_unstarted_gates_v1')return require('./release_slot_1921_recovery').branch;
   if(r.closure?.recovery?.kind==='pr1751_heartbeat_v1')return require('./release_slot_1751_terminal').branch;
   const publisher=publisherRecoveryProfile(r.closure?.recovery?.kind);
   if(publisher)return publisher.branch;
@@ -596,6 +597,7 @@ function gateRecovery(r){
       owner_id:p.owner_id,updated_at:p.updated_at}),'invalid_gate_recovery');return x;
 }
 function terminalRecovery(r){
+  if(r.closure?.recovery?.kind==='pr1921_unstarted_gates_v1')return require('./release_slot_1921_recovery').validateLineage(r);
   if(r.closure?.recovery?.kind==='pr1751_heartbeat_v1')return require('./release_slot_1751_terminal').validateLineage(r);
   if(publisherRecoveryProfile(r.closure?.recovery?.kind))return publisherBodyRecovery(r);
   if(r.closure?.recovery?.kind==='prior_failed_wave_v1')return priorWaveRecovery(r);
@@ -666,7 +668,8 @@ function validateRelease(record, success = true) {
       &&typeof g.path==='string'&&g.path.startsWith(PREFIX)&&positive(g.run_id)&&[1,2].includes(g.run_attempt)
       &&(g.head_sha===r.repository_sha||(c.recovery?.kind==='unstarted_tls_v1'
         &&g.path===GATE_RECOVERY.tls_workflow&&g.run_id===c.recovery.tls_run_id
-        &&g.head_sha===c.recovery.source_sha&&g.run_attempt===1&&g.conclusion==='success'))
+        &&g.head_sha===c.recovery.source_sha&&g.run_attempt===1&&g.conclusion==='success')
+        ||(c.recovery?.kind==='pr1921_unstarted_gates_v1'&&require('./release_slot_1921_recovery').provesGate(g,c.recovery)))
       &&(['success','skipped'].includes(g.conclusion)||(c.recovery?.kind==='pr1751_heartbeat_v1'
         &&require('./release_slot_1751_terminal').isOriginalMonitor(g))),'invalid_gate_reference');
     if(recovered)terminalRecovery(r);
@@ -853,6 +856,8 @@ async function authenticatePublication(api,location,{closed=false,diagnosticsHea
     producer_run_id:producer.run_id,producer_run_attempt:producer.run_attempt};
 }
 async function authenticateFailedTerminal(api,record,{closed=false}={}){
+  if(record.repository_release?.closure?.recovery?.kind==='pr1921_unstarted_gates_v1')
+    return require('./release_slot_1921_recovery').authenticate(api,record,{closed});
   if(record.repository_release?.closure?.recovery?.kind==='pr1751_heartbeat_v1')
     return require('./release_slot_1751_terminal').authenticate(api,record,{closed});
   const publisherProfile=publisherRecoveryProfile(record.repository_release?.closure?.recovery?.kind);
@@ -1275,6 +1280,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       || [require('./telegram_health_1894_forward').HEALTH_JOB,require('./telegram_health_1894_forward').CLOSER_JOB].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
       || require('./partial_install_1918_forward').allowedLog(job)
+      || require('./release_slot_1921_recovery').allowedLog(job)
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
     const response=await request('https://api.github.com'+API_ROOT+'/actions/jobs/'+job+'/logs',headers(false),'manual',2*1024*1024);
@@ -2681,6 +2687,8 @@ async function resolveRankedHotelTransfer(inputs,p=HOTEL_RANKED_46) {
   return {...await resolveHotelTransfer(inputs,p), ranked_index_digest:p.plan_digest, ranked_artifact_id:String(p.native_artifact)};
 }
 async function resolveConsumer({env,event,api,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>performance.now()}) {
+  if(env.GITHUB_REF==='refs/heads/ops/recover-pr1921-terminal-20261208')
+    return require('./release_slot_1921_recovery').resolveGate({env,event,api});
   if(env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_REF==='refs/heads/'+GATE_RECOVERY.branch){
     const x=await gateContinuationContext({env,event,api,workflow:GATE_RECOVERY.tls_workflow,job:'strict-tls-preflight'});
     const current=await readRecord(api);
