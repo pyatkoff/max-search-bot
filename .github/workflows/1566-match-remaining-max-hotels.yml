@@ -1,11 +1,10 @@
-name: "#1566 Prepare TV969 and compare four changed MAX source revisions"
+name: "#1566 Prepare four refreshed MAX source pairs for owner review"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
     paths: ['.github/workflows/1566-match-remaining-max-hotels.yml']
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: anytour-issue-1566-registry-read
   cancel-in-progress: false
@@ -15,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '89c65c73c1b5620d7e649a22326d112710314a78' &&
+      github.event.before == '99cda75d8d05e68251c57f93fffde4604488aa58' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -84,13 +83,10 @@ jobs:
               foreach(['text','attachments','markup','keyboard'] as $k) if(($a[$k]??null)!==($b[$k]??null)) return false;
               return true;
             };
-            $approvedTargets=json_decode('[{"id":84,"mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","url":"https://max.ru/anytour/AaGCnl6Maj4","hotel":969,"source_url":"https://max.ru/channel_anytour/AaG10xu2ENI","plan_sha256":"d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"}]',true,32,JSON_THROW_ON_ERROR);
-            $diagnosticTargets=json_decode('[{"id":4171,"mid":"mid.ffffc1752b045fed01a236eaab2876e6","url":"https://max.ru/anytour/AaI26qsoduY","hotel":15871,"source_url":"https://max.ru/channel_anytour/AaG2IoR8C5g","plan_sha256":"03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"},{"id":3749,"mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","url":"https://max.ru/anytour/AaINjejRDNQ","hotel":1141,"source_url":"https://max.ru/channel_anytour/AaG3GHnoT_M","plan_sha256":"81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"},{"id":332,"mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","url":"https://max.ru/anytour/AaGhmzvvDxE","hotel":1293,"source_url":"https://max.ru/channel_anytour/AaG3EIr9LT8","plan_sha256":"60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"},{"id":64,"mid":"mid.ffffc1752b045fed01a17763803462fe","url":"https://max.ru/anytour/AaF3Y4A0Yv4","hotel":1145,"source_url":"https://max.ru/channel_anytour/AaG2_BAhBYc","plan_sha256":"748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"}]',true,32,JSON_THROW_ON_ERROR);
-            $diagnosticHotels=array_fill_keys(array_column($diagnosticTargets,'hotel'),true);
-            $diagnosticPublications=array_fill_keys(array_column($diagnosticTargets,'id'),true);
-            $approvedByHotel=array_column(array_merge($approvedTargets,$diagnosticTargets),null,'hotel');
+            $approvedTargets=json_decode('[{"id":4171,"mid":"mid.ffffc1752b045fed01a236eaab2876e6","url":"https://max.ru/anytour/AaI26qsoduY","hotel":15871,"source_url":"https://max.ru/channel_anytour/AaG2IoR8C5g","plan_sha256":"9c6a02e73231fc412ef93f6f38c1b421156dea8d850da88c7880ac687e10a14b"},{"id":3749,"mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","url":"https://max.ru/anytour/AaINjejRDNQ","hotel":1141,"source_url":"https://max.ru/channel_anytour/AaG3GHnoT_M","plan_sha256":"f687d6ffff663345e732fd651e866b7060036e1a2cf451576466d3b2dd6fbc1b"},{"id":332,"mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","url":"https://max.ru/anytour/AaGhmzvvDxE","hotel":1293,"source_url":"https://max.ru/channel_anytour/AaG3EIr9LT8","plan_sha256":"e275545e9a84e2222a60e6b0aacfce4fa51557b3381f87f37226921242ae90a5"},{"id":64,"mid":"mid.ffffc1752b045fed01a17763803462fe","url":"https://max.ru/anytour/AaF3Y4A0Yv4","hotel":1145,"source_url":"https://max.ru/channel_anytour/AaG2_BAhBYc","plan_sha256":"c1ee4cd0a4b089481b7773ebfc6ff5f5afc2bcafd5c40345f96a7f334d10935f"}]',true,32,JSON_THROW_ON_ERROR);
+            $approvedByHotel=array_column($approvedTargets,null,'hotel');
             $targets=[]; $rejected=[]; $configVersions=[];
-            foreach($approvedByHotel as $approvedTarget) {
+            foreach($approvedTargets as $approvedTarget) {
               $publicationId=$approvedTarget['id']; $mid=$approvedTarget['mid'];
               try {
                 $p=$registry->publication($publicationId);
@@ -154,7 +150,7 @@ jobs:
                 'source_content_hash'=>$p['content_hash'],'source_mid'=>$p['message_id'],'source_url'=>$m['source_max_url'],
                 'source_photo_sha256'=>hash('sha256',$livePhoto),'source_receipt'=>$m['original_source_receipt']];
             }
-            $pairs=[]; $planDrift=[];
+            $pairs=[];
             foreach($targets as $hotelId=>$t) {
               $approved=$approvedByHotel[$hotelId];
               if(!isset($candidates[$hotelId])) {
@@ -172,13 +168,6 @@ jobs:
                 'target_version_id'=>$t['version_id'],'target_content_hash'=>$t['content_hash'],
                 'target_button_sha256'=>$t['button_sha256']];
               $raw=maxEditJson($plan); $sha=hash('sha256',$raw); $path=__DIR__.'/plan-'.$c['hotel_id'].'.json';
-              if(isset($diagnosticHotels[$hotelId])) {
-                $planDrift[]=['hotel_id'=>$hotelId,'publication_id'=>$t['publication_id'],'mid'=>$t['mid'],
-                  'approved_sha256'=>$approved['plan_sha256'],'current_sha256'=>$sha,
-                  'source_publication'=>$c['source_publication'],'source_version'=>$c['source_version'],
-                  'field_sha256'=>array_map(static fn($v):string=>hash('sha256',maxEditJson([$v])),$plan)];
-                continue;
-              }
               if(!hash_equals($approved['plan_sha256'],$sha)) {
                 $rejected[]=['publication_id'=>$t['publication_id'],'mid'=>$t['mid'],
                   'hotel_id'=>$hotelId,'reason'=>'approved_plan_sha256_changed'];
@@ -199,11 +188,8 @@ jobs:
             }
             $db->rollBack();
             $out['ok']=count($pairs)>0; $out['observed_at']=gmdate(DATE_ATOM);
-            $diagnosticRejected=array_values(array_filter($rejected,static fn($row)=>isset($diagnosticPublications[$row['publication_id']])));
-            $rejected=array_values(array_filter($rejected,static fn($row)=>!isset($diagnosticPublications[$row['publication_id']])));
-            $out['registry_unbound_total']=count($approvedTargets); $out['safe_targets']=count(array_diff_key($targets,$diagnosticHotels));
-            $out['rejected_scanned']=count($rejected); $out['rejected']=$rejected;
-            $out['exact_sources_reconfirmed']=count(array_diff_key($candidates,$diagnosticHotels));
+            $out['registry_unbound_total']=count($approvedTargets); $out['safe_targets']=count($targets);
+            $out['rejected_scanned']=count($rejected); $out['rejected']=$rejected; $out['exact_sources_reconfirmed']=count($candidates);
             $out['channel_config_versions']=array_map('intval',array_keys($configVersions));
             $out['pairs']=$pairs;
           } catch(Throwable $e) {
@@ -212,7 +198,6 @@ jobs:
               ? 'native_rate_limited' : ($e instanceof RuntimeException?$e->getMessage():get_class($e));
           }
           echo 'MAX_NEXT_SAFE_EXISTING_PREP '.json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
-          echo 'MAX_HELD_PLAN_DRIFT '.json_encode(['rows'=>$planDrift??[],'rejected'=>$diagnosticRejected??[]],JSON_THROW_ON_ERROR),PHP_EOL;
           exit(($out['ok']??false)?0:2);
           PHP
           php -l pub/packet/read.php
@@ -241,7 +226,7 @@ jobs:
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           PY
-      - name: Revalidate the exact TV969 and old post without writes
+      - name: Prepare the four changed-source pairs without writes
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -251,14 +236,10 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - read.php materials.json editor.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; d=$(mktemp -d /tmp/anytour-max-next-safe-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/read.php"' > pub/native.log || test -s pub/native.log
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; d=$(mktemp -d /tmp/anytour-max-next-safe-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/read.php"' > pub/registry.log || test -s pub/registry.log
           python3 - <<'PY'
-          import json,pathlib
-          lines=pathlib.Path('pub/native.log').read_text().splitlines()
-          assert len(lines)==2 and lines[1].startswith('MAX_HELD_PLAN_DRIFT ')
-          line=lines[0]
-          pathlib.Path('pub/registry.log').write_text(line+'\n')
-          pathlib.Path('pub/held-field-hashes.json').write_text(lines[1].split(' ',1)[1]+'\n')
+          import json
+          line=open('pub/registry.log').read().strip()
           assert line.startswith('MAX_NEXT_SAFE_EXISTING_PREP ')
           r=json.loads(line.split(' ',1)[1])
           print('MAX_NEXT_SAFE_EXISTING_PREP '+json.dumps({k:v for k,v in r.items() if k!='pairs'},ensure_ascii=False))
@@ -266,72 +247,17 @@ jobs:
               q=p['plan']; print(json.dumps({'hotel_id':q['hotel'],'hotel_name':q['hotel_name'],'target_url':q['target_url'],
                 'target_mid':q['target_mid'],'source_url':q['source_url'],'plan_sha256':p['sha256']},ensure_ascii=False))
           assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
-          assert len(r['pairs'])==1 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
+          assert len(r['pairs'])==4 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
           PY
       - name: Validate the preparation against the exact data scope without admission
         run: |
           set -euo pipefail
           cat > pub/registered-scope.json <<'SCOPE'
-          {"application_sha":"c4d72b4168ed6249cd335cb70f646fba383da9a6","rows":[[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"]]}
+          {"application_sha":"c4d72b4168ed6249cd335cb70f646fba383da9a6","rows":[[15871,"max_15871","https://max.ru/channel_anytour/AaG2IoR8C5g","mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY","9c6a02e73231fc412ef93f6f38c1b421156dea8d850da88c7880ac687e10a14b"],[1141,"max_1141","https://max.ru/channel_anytour/AaG3GHnoT_M","mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ","f687d6ffff663345e732fd651e866b7060036e1a2cf451576466d3b2dd6fbc1b"],[1293,"max_1293","https://max.ru/channel_anytour/AaG3EIr9LT8","mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE","e275545e9a84e2222a60e6b0aacfce4fa51557b3381f87f37226921242ae90a5"],[1145,"max_1145","https://max.ru/channel_anytour/AaG2_BAhBYc","mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4","c1ee4cd0a4b089481b7773ebfc6ff5f5afc2bcafd5c40345f96a7f334d10935f"]]}
           SCOPE
           php tools/direct_demand/operations/max-existing-photo/editor.php --check-registered-preparation \
             pub/registry.log "$(sha256sum pub/registry.log | cut -d' ' -f1)" \
             pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" c4d72b4168ed6249cd335cb70f646fba383da9a6
-      - name: Read the pinned prior native preparation for comparison
-        if: ${{ !cancelled() && hashFiles('pub/held-field-hashes.json') != '' }}
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          github-token: ${{ github.token }}
-          repository: pyatkoff/max-search-bot
-          run-id: 48013647875
-          name: issue-1566-next-safe-existing-commercial-preparation
-          path: ${{ runner.temp }}/approved-registered-input
-      - name: Compare the four changed source plans and save only the technical delta
-        if: ${{ !cancelled() && hashFiles('pub/held-field-hashes.json') != '' }}
-        run: |
-          set -euo pipefail
-          php <<'PHP' > pub/held-plan-delta.json
-          <?php
-          $expected=[15871=>'03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655',1141=>'81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618',1293=>'60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930',1145=>'748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504'];
-          $oldLine=trim(file_get_contents(getenv('RUNNER_TEMP').'/approved-registered-input/registry.log'));
-          $prefix='MAX_NEXT_SAFE_EXISTING_PREP ';
-          if(!str_starts_with($oldLine,$prefix)) throw new RuntimeException('prior_receipt_marker_changed');
-          $old=json_decode(substr($oldLine,strlen($prefix)),true,32,JSON_THROW_ON_ERROR);
-          if(($old['application_sha']??'')!=='c4d72b4168ed6249cd335cb70f646fba383da9a6'||count($old['pairs']??[])!==5)
-            throw new RuntimeException('prior_receipt_scope_changed');
-          $current=json_decode(file_get_contents('pub/held-field-hashes.json'),true,32,JSON_THROW_ON_ERROR);
-          $encode=static fn(array $v):string=>json_encode($v,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-          $baseline=[];
-          foreach($old['pairs'] as $row) {
-            $id=$row['plan']['hotel']??0;
-            if(!isset($expected[$id])) continue;
-            if(isset($baseline[$id])||($row['sha256']??'')!==$expected[$id]||hash('sha256',$encode($row['plan']))!==$expected[$id])
-              throw new RuntimeException('prior_plan_hash_changed');
-            $baseline[$id]=$row['plan'];
-          }
-          if(count($baseline)!==4) throw new RuntimeException('prior_plan_missing');
-          $diff=[];
-          foreach($current['rows'] as $row) {
-            $id=$row['hotel_id'];
-            if(!isset($baseline[$id])||isset($diff[$id])||$row['approved_sha256']!==$expected[$id]
-              ||$row['mid']!==$baseline[$id]['target_mid']||$row['publication_id']!==$baseline[$id]['target_publication_id'])
-              throw new RuntimeException('current_plan_scope_changed');
-            $previous=array_map(static fn($v):string=>hash('sha256',$encode([$v])),$baseline[$id]);
-            $fields=array_keys(array_merge(array_diff_assoc($previous,$row['field_sha256']),array_diff_assoc($row['field_sha256'],$previous)));
-            unset($row['field_sha256']);
-            $diff[$id]=$row+['changed_fields'=>$fields];
-          }
-          echo json_encode(['application_sha'=>'c4d72b4168ed6249cd335cb70f646fba383da9a6','state'=>'read_only','write_admission'=>false,
-            'rows'=>array_values($diff),'rejected'=>$current['rejected']],JSON_THROW_ON_ERROR),PHP_EOL;
-          PHP
-          cat pub/held-plan-delta.json
-      - name: Save the separate held plan diagnostic
-        if: ${{ !cancelled() && hashFiles('pub/held-plan-delta.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1566-held-plan-delta
-          path: pub/held-plan-delta.json
-          retention-days: 7
       - name: Save the exact preparation receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
