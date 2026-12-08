@@ -92,6 +92,7 @@
   function currentSuggestion(){
     const detail=S.detail,draft=detail?.draft_suggestion;
     if(unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+      ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length||draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;

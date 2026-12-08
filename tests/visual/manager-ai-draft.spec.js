@@ -274,6 +274,9 @@ for(const width of [390,1440])test('Native Ghost Text gates transcript freshness
   const state=await setup(page,{nativeGhost:true,readiness:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
   await expect.poll(()=>state.previewCalls().length).toBe(1);
   await expect(ghost).toBeHidden();await expect(reply).toHaveValue('');
+  state.messages.get(11).push({id:36,sender_type:'customer',text:'Новый вопрос туриста'});
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());await expect(ghost).toBeHidden();
+  // The result can arrive on a later refresh with the same transcript.
   await refreshGhost(page,state,36);await expect(ghost).toBeVisible();await expect(ghost.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
   await expect(reply).toHaveValue('');
   await reply.fill('Пишу свой ответ');await expect(ghost).toBeHidden();
