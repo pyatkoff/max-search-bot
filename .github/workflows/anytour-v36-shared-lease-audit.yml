@@ -61,6 +61,10 @@ jobs:
           journal='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'
           test -f "$journal"
           date -u '+observed_at=%FT%TZ'
+          ops_dir=$(dirname "$journal")
+          if [ "$(id -u)" = "$(stat -Lc '%u' "$ops_dir")" ]; then echo lease_directory_owned_by_writer=true; else echo lease_directory_owned_by_writer=false; fi
+          if [ "$(id -u)" = "$(stat -Lc '%u' /var/www/anytoour/data)" ]; then echo app_data_owned_by_writer=true; else echo app_data_owned_by_writer=false; fi
+          if [ "$(id -u)" = "$(stat -Lc '%u' ./telegram_webhook.php)" ]; then echo webhook_checkout_owned_by_writer=true; else echo webhook_checkout_owned_by_writer=false; fi
           python3 - "$journal" <<'PY'
           import datetime, os, pathlib, sys
           journal = os.stat(sys.argv[1])
