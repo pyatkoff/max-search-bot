@@ -1,5 +1,6 @@
 <?php
 $workflow = (string)file_get_contents(__DIR__ . '/../.github/workflows/deploy.yml');
+$sshHost = (string)file_get_contents(__DIR__ . '/../tools/prepare_deploy_ssh_host.sh');
 $exporter = (string)file_get_contents(__DIR__ . '/../export_debug_logs.php');
 $publisher = (string)file_get_contents(__DIR__ . '/../tools/release_slot_close.js');
 $syncStart=strpos($workflow,'      - name: Sync canonical production checkout');
@@ -30,7 +31,13 @@ foreach (['export_debug_logs.php'=>2,'tools/production_snapshot.php'=>3,'tools/e
 $checks = [
     'diagnostics download uses the canonical channel and exact retained archive' =>
         !str_contains($workflow, 'appleboy/scp-action@')
-        && str_contains($workflow, 'scp -i "$RUNNER_TEMP/deploy_key"')
+        && str_contains($workflow, 'scp -F "$RUNNER_TEMP/deploy_ssh_config"')
+        && substr_count($workflow, 'bash tools/prepare_deploy_ssh_host.sh') === 2
+        && str_contains($sshHost, 'IdentityFile "$RUNNER_TEMP/deploy_key"')
+        && str_contains($sshHost, 'StrictHostKeyChecking yes')
+        && str_contains($sshHost, 'UserKnownHostsFile "$pin_file"')
+        && str_contains($sshHost, 'GlobalKnownHostsFile /dev/null')
+        && !str_contains($workflow, 'StrictHostKeyChecking=no')
         && str_contains($workflow, '$DEPLOY_USER@$DEPLOY_HOST:$snapshot/snapshot.tar')
         && str_contains($workflow, 'sha256sum -c snapshot.sha256'),
     'diagnostics are generated outside document root once per install' =>
