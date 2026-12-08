@@ -1,4 +1,4 @@
-name: "#1566 Match the second MAX archive to accepted hotel sources"
+name: "#1566 Shortlist named hotel posts in the second MAX archive"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '8138a665cda3ee808c524a6be6200244011b299e' &&
+      github.event.before == '3675f31ca1b9665d0b234b5f09bbd627e5da5f48' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -49,6 +49,7 @@ jobs:
                   WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id=?");
               $lists = [];
           $archiveRows = [];
+          $maxNames = [];
           $sourceMap = json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
           if (($sourceMap['channel_id'] ?? null) !== '-80492244209683') throw new RuntimeException('source_channel_changed');
           $sourceUrls = [];
@@ -120,6 +121,9 @@ jobs:
                           $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message) ?? [];
                           $caption = trim((string)($snapshot['text'] ?? ''));
                           $attachments = (array)($snapshot['attachments'] ?? []);
+                  if ($name === 'channel_anytoour' && $caption !== '' && str_starts_with($url,'https://max.ru/'.$name.'/')) {
+                      $archiveRows[$url] = ['caption'=>$caption,'media'=>array_column($attachments,'type')];
+                  }
                           $group = count($attachments) > 1 ? 'multi_media' : (string)($attachments[0]['type'] ?? 'text');
                           $summary['media'][$group] = ($summary['media'][$group] ?? 0)+1;
                           if ($caption === '' && $group === 'video') $summary['captionless_video'] = ($summary['captionless_video'] ?? 0)+1;
@@ -207,6 +211,16 @@ jobs:
                   $ids[$key]=true;
                   if (preg_match('/\Amax_([1-9][0-9]*)\z/D',$key,$hit)) {
                       $maxCount++;
+                      if ($feed === 'hotel-posts-max.xml') {
+                          $title = trim((string)$offer->name);
+                          foreach ($offer->param as $param) {
+                              if (in_array(mb_strtolower(trim((string)$param['name']),'UTF-8'),['отель','название отеля','hotel','hotel name'],true)) {
+                                  $title = trim((string)$param);
+                                  break;
+                              }
+                          }
+                          if ($title !== '') $maxNames[(int)$hit[1]] = $title;
+                      }
                       if (isset($tvSets['anytour'][(int)$hit[1]])) $knownOld[$hit[1]]=true;
                   }
                   $url=(string)$offer->url;
@@ -215,6 +229,36 @@ jobs:
               $out['feeds'][$feed]=['read'=>true,'offers'=>count($offers),'distinct_keys'=>count($ids),'max_keys'=>$maxCount,
                   'max_keys_with_live_anytour_tv'=>count($knownOld),'direct_new_channel_urls'=>$newCount];
           }
+          $normalize = static function(string $value): string {
+              $value = mb_strtolower($value,'UTF-8');
+              $value = str_replace('ё','е',$value);
+              $value = preg_replace('/(?:^|\s)[1-5]\s*(?:\*|★)(?=\s|$)/u',' ',$value) ?? $value;
+              return trim(preg_replace('/[^\p{L}\p{N}]+/u',' ',$value) ?? '');
+          };
+          $catalog = [];
+          foreach ($maxNames as $tv=>$title) {
+              $core = preg_replace('/^(?:(?:горящие )?туры (?:в отель|в|на)\s+|отель\s+)/ui','',$title);
+              $core = preg_split('/\s+(?:—|–|\|)\s+|\s*,\s*/u',(string)$core,2)[0] ?? $core;
+              $name = $normalize($core);
+              if (mb_strlen($name,'UTF-8') >= 10 && str_contains($name,' ')) $catalog[$name][$tv] = (string)$core;
+          }
+          $hits = []; $multi = 0; $protectedDuplicate = [];
+          foreach ($archiveRows as $url=>$post) {
+              $caption = $normalize($post['caption']);
+              $matched = [];
+              foreach ($catalog as $name=>$hotelIds) {
+                  if (str_contains(' '.$caption.' ',' '.$name.' ')) $matched += $hotelIds;
+              }
+              if (count($matched) > 1) { $multi++; continue; }
+              if (count($matched) !== 1) continue;
+              $tv = array_key_first($matched);
+              if (isset($tvSets['anytour'][$tv])) { $protectedDuplicate[$tv]=true; continue; }
+              $hits[$tv][] = ['tv'=>$tv,'name'=>$matched[$tv],'target_url'=>$url,'media'=>$post['media']];
+          }
+          $shortlist = array_values(array_filter($hits,static fn(array $entries)=>count($entries)===1));
+          $out['named_candidate_scan'] = ['feed_titles'=>count($maxNames),'distinct_full_names'=>count($catalog),
+              'multi_hotel_posts_excluded'=>$multi,'duplicate_old_channel_tv_excluded'=>count($protectedDuplicate),
+              'unique_candidates'=>count($shortlist),'candidates'=>array_map(static fn(array $entries)=>$entries[0],array_slice($shortlist,0,45))];
           $out['observed_at'] = gmdate(DATE_ATOM);
               $out['ok'] = true;
           } catch (Throwable $e) {
