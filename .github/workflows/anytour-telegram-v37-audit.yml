@@ -1,0 +1,300 @@
+name: Audit Telegram v37 candidates and Direct source 3978204
+on:
+  push:
+    branches: [audit/anytour-telegram-v37-20261208]
+    paths: [.github/workflows/anytour-telegram-v37-audit.yml, audit/telegram-v37-direct-runner.py]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  direct-source:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read source binding and active ads without writes
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: e22136bbd876a36f850cbda7521881d85e92d725de091b5a97eed49207f99464
+          TARGET_LIST_SHA256: f0ea34161f71161fc25f60cb56f2a1da21c2d254bd7f21693f38b7b572f9760a
+          TARGET_COUNT: "59"
+          TARGET_SCOPE: v37-addressed
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v37-targets.json' | sha256sum --check
+          python3 audit/telegram-v37-direct-runner.py
+      - name: Retain the sanitized target evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v37-direct-source
+          path: telegram-v37-direct-source.json
+          retention-days: 7
+          if-no-files-found: error
+  native-audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Await the verified predecessor of this native observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/48129511018"
+          test "$(gh api "$run" --jq .head_sha)" = '736b7f73ff3c0a1e271716463fe1a781338cd832'
+          for attempt in {1..100}; do
+            metadata=$(gh api "$run")
+            state=$(jq -er .status <<< "$metadata")
+            if [[ "$state" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '736b7f73ff3c0a1e271716463fe1a781338cd832'
+              exit 0
+            fi
+            sleep 7
+          done
+          exit 2
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Compare exact Telegram identities and current public preimages without a write
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee v37-native-preflight.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = '736b7f73ff3c0a1e271716463fe1a781338cd832';
+          Reader\transferRuntime($root, $app);
+          ob_start();
+          try {
+              require_once $root.'/config.php';
+              require_once $root.'/services/AnyTourPublisherBotConnection.php';
+              require_once $root.'/services/ChannelPostRegistryService.php';
+              require_once $root.'/services/ChannelPostButtonTransport.php';
+          } finally {
+              ob_end_clean();
+          }
+          Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'transfer_project_changed');
+          $pdo = ConversationDb::connection();
+          Reader\requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
+          $registry = new ChannelPostRegistryService($pdo);
+          $source = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1002262666616');
+          $target = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+          Reader\requirePost((int)($source['id'] ?? 0) === 10 && (int)($target['id'] ?? 0) === 6
+              && (int)($target['config_version'] ?? 0) === 2, 'transfer_channel_config_changed');
+          $publisher = new AnyTourPublisherBotConnection();
+          $actor = Reader\publisherKeyboardActor($pdo, static fn(int $id): bool => $publisher->mayConfigure($id));
+          $state = $publisher->status($actor);
+          Reader\requirePost($state['configured'] === true && $state['username'] === AnyTourPublisherBotConnection::USERNAME,
+              'publisher_button_wave_not_configured');
+          $rights = $publisher->withPublisher($actor, (int)$state['version'], static function (array $binding, callable $request) use ($target): array {
+              return (new ChannelPostButtonTransport($request))->verifyPublisher($target, $binding);
+          });
+          Reader\requirePost(($rights['state'] ?? null) === 'ready' && ($rights['receipt']['write_attempts'] ?? null) === 0,
+              'publisher_button_rights_unconfirmed');
+          $rows = json_decode('[{"position":11,"mid":"1700","tvid":82716,"source_mid":"433"},{"position":12,"mid":"1696","tvid":63674,"source_mid":"270"},{"position":13,"mid":"1665","tvid":119046,"source_mid":"507"},{"position":14,"mid":"1653","tvid":443,"source_mid":"614"},{"position":15,"mid":"1723","tvid":61591,"source_mid":"390"},{"position":16,"mid":"1679","tvid":1647,"source_mid":"463"},{"position":17,"mid":"1585","tvid":9373,"source_mid":"39"},{"position":20,"mid":"1584","tvid":41495,"source_mid":"236"},{"position":22,"mid":"1586","tvid":57650,"source_mid":"491"},{"position":25,"mid":"1571","tvid":21817,"source_mid":"262"},{"position":27,"mid":"1654","tvid":703,"source_mid":"193"},{"position":28,"mid":"1620","tvid":2050,"source_mid":"196"},{"position":30,"mid":"1705","tvid":55721,"source_mid":"295"},{"position":32,"mid":"1484","tvid":800,"source_mid":"219"},{"position":33,"mid":"1316","tvid":1971,"source_mid":"15"},{"position":34,"mid":"1219","tvid":1981,"source_mid":"25"},{"position":35,"mid":"1319","tvid":115918,"source_mid":"100","mode":"video"},{"position":36,"mid":"1541","tvid":81173,"source_mid":"38","mode":"video"},{"position":39,"mid":"1342","tvid":67910,"source_mid":"10"},{"position":50,"mid":"1601","tvid":157359,"source_mid":"35"},{"position":52,"mid":"931","tvid":82567,"source_mid":"252"},{"position":55,"mid":"1451","tvid":32356,"source_mid":"616"},{"position":56,"mid":"220","tvid":241,"source_mid":"21"},{"position":57,"mid":"805","tvid":4079,"source_mid":"498"},{"position":58,"mid":"612","tvid":253,"source_mid":"144"},{"position":59,"mid":"1042","tvid":381,"source_mid":"13"},{"position":60,"mid":"1012","tvid":268,"source_mid":"23"},{"position":61,"mid":"277","tvid":341,"source_mid":"298"},{"position":65,"mid":"1760","tvid":3405,"source_mid":"158"},{"position":66,"mid":"594","tvid":32342,"source_mid":"239"},{"position":68,"mid":"716","tvid":73343,"source_mid":"562"},{"position":69,"mid":"325","tvid":132016,"source_mid":"550"},{"position":70,"mid":"237","tvid":547,"source_mid":"624"},{"position":72,"mid":"1016","tvid":310,"source_mid":"11"},{"position":79,"mid":"1058","tvid":2514,"source_mid":"429"},{"position":84,"mid":"1256","tvid":2435,"source_mid":"710"},{"position":85,"mid":"1265","tvid":2457,"source_mid":"719","mode":"registered_keyboard"},{"position":86,"mid":"1272","tvid":2458,"source_mid":"686"},{"position":87,"mid":"1280","tvid":12117,"source_mid":"51"},{"position":88,"mid":"1288","tvid":264,"source_mid":"103"},{"position":91,"mid":"1317","tvid":267,"source_mid":"109"},{"position":92,"mid":"1350","tvid":1659,"source_mid":"165"},{"position":93,"mid":"1002","tvid":233,"source_mid":"56"},{"position":102,"mid":"1583","tvid":57066,"source_mid":"260"},{"position":104,"mid":"1734","tvid":65020,"source_mid":"292"},{"position":106,"mid":"1033","tvid":340,"source_mid":"299"},{"position":108,"mid":"1588","tvid":37396,"source_mid":"358"},{"position":109,"mid":"1590","tvid":9419,"source_mid":"359"},{"position":110,"mid":"1612","tvid":365,"source_mid":"360"},{"position":111,"mid":"1634","tvid":1474,"source_mid":"365"},{"position":112,"mid":"1651","tvid":1292,"source_mid":"366"},{"position":113,"mid":"1677","tvid":7985,"source_mid":"372"},{"position":114,"mid":"1701","tvid":77625,"source_mid":"382"},{"position":115,"mid":"1702","tvid":2810,"source_mid":"383"},{"position":116,"mid":"1710","tvid":2478,"source_mid":"817"},{"position":117,"mid":"1712","tvid":23723,"source_mid":"951"},{"position":120,"mid":"1783","tvid":1428,"source_mid":"1134"},{"position":118,"mid":"1727","tvid":58088,"source_mid":"924"},{"position":119,"mid":"1750","tvid":131884,"source_mid":"965"}]', true, 32, JSON_THROW_ON_ERROR);
+          $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
+          $lookup = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=? LIMIT 2');
+          $result = [];
+          foreach ($rows as $item) {
+              $mid = $item['mid'];
+              $native = null;
+              $mode = $item['mode'] ?? 'photo';
+              try {
+                  if (isset($item['hold'])) throw new RuntimeException($item['hold']);
+                  Reader\requirePost($item['tvid'] !== null && $item['source_mid'] !== null, 'pair_missing_from_current_cards');
+                  $entry = ['hotel_id'=>$item['tvid'], 'target_message_id'=>$mid];
+                  $registered = null;
+                  if ($mode === 'registered_keyboard') {
+                      $lookup->execute([6,$mid]);
+                      $targetIds = $lookup->fetchAll(PDO::FETCH_COLUMN);
+                      $lookup->closeCursor();
+                      Reader\requirePost(count($targetIds) <= 1, 'target_identity_ambiguous');
+                      if ($targetIds) {
+                          $registered = $registry->publication((int)$targetIds[0]);
+                          Reader\requirePost(is_array($registered)
+                              && $registered['project_key'] === 'anytour' && $registered['platform'] === 'telegram'
+                              && $registered['bot_key'] === 'anyru_bot' && $registered['channel_id'] === '-1001845835645'
+                              && $registered['message_id'] === $mid && $registered['state'] === 'sent'
+                              && (int)($registered['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $item['tvid'],
+                              'registered_target_identity_differs');
+                          Reader\transferNoDuplicateHotel($pdo, $entry, (int)$targetIds[0]);
+                      } else {
+                          Reader\transferNoTarget($pdo, $entry);
+                      }
+                  } else {
+                      Reader\transferNoTarget($pdo, $entry);
+                  }
+                  Reader\transferRequireOlderTarget($mid, $latest);
+                  $lookup->execute([10,$item['source_mid']]);
+                  $ids = $lookup->fetchAll(PDO::FETCH_COLUMN);
+                  $lookup->closeCursor();
+                  Reader\requirePost(count($ids) === 1, 'source_identity_unconfirmed');
+                  $publication = $registry->publication((int)$ids[0]);
+                  $media = $publication['snapshot']['attachments'] ?? [];
+                  $caption = $publication['snapshot']['text'] ?? null;
+                  Reader\requirePost(is_string($caption) && count($media) === 1 &&
+                      is_string($media[0]['telegram_file_id'] ?? null) && is_string($media[0]['file_unique_id'] ?? null), 'transfer_source_photo_changed');
+                  $native = [
+                      'hotel_id'=>$item['tvid'],'source_message_id'=>$item['source_mid'],
+                      'source_publication_id'=>(int)$ids[0],'source_version_id'=>$publication['version_id'] ?? null,
+                      'source_content_hash'=>$publication['content_hash'] ?? null,'source_caption_sha256'=>hash('sha256',$caption),
+                      'source_file_id_sha256'=>hash('sha256',$media[0]['telegram_file_id']),
+                      'source_file_unique_id_sha256'=>hash('sha256',$media[0]['file_unique_id']),
+                  ];
+                  Reader\transferSource($pdo, $registry, $native);
+                  $sourceWidget = Reader\parseTransferPublicWidget(
+                      Reader\readTransferPublicUrl('https://t.me/any_toour/'.$item['source_mid'].'?embed=1&mode=tme'),
+                      'any_toour', $item['source_mid']);
+                  Reader\requirePost($sourceWidget['single_photo'] === true && $sourceWidget['caption_sha256'] === $native['source_caption_sha256'],
+                      'transfer_source_public_changed');
+                  // Drop only the known PRICE offer block; retain the public hotel description.
+                  $next = preg_replace('/^💰 От [^\r\n]* ₽ за двоих\R✈️ Вылет[^\r\n]*\R👥 [^\r\n]*\R🛏 [^\r\n]*\R🍽 [^\r\n]*(?:\R|$)/mu', '', $caption);
+                  $next = preg_replace('/^Цена найдена мониторингом [^\r\n]*(?:\R|$)/mu', '', $next ?? '');
+                  $next = trim(preg_replace('/\R{3,}/u', "\n\n", $next ?? '') ?? '');
+                  Reader\requirePost($next !== '' && Reader\transferCaptionOmitsMonitorPrice($next)
+                      && strlen(mb_convert_encoding($next,'UTF-16LE','UTF-8')) <= 2048,
+                      'source_caption_needs_current_price_free_version');
+                  $before = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1));
+                  if ($mode === 'video' || $mode === 'registered_keyboard') {
+                      $embed = Reader\readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme');
+                      $video = $mode === 'video';
+                      $left = Reader\parseTransferPublicWidget($embed, 'anytour', $mid, false, true, $video);
+                      $right = Reader\parseTransferPublicWidget($before, 'anytour', $mid, false, false, $video);
+                      $oldKeyboard = Reader\transferPublicUrlKeyboard($before, $mid, $video, 'target_keyboard_unverified');
+                      $companionKeyboard = Reader\transferPublicUrlKeyboard($embed, $mid, $video, 'target_keyboard_unverified');
+                      Reader\requirePost($oldKeyboard === $companionKeyboard, 'target_keyboard_unverified');
+                      Reader\transferGuardTargetKeyboard($left + ['inline_keyboard'=>$oldKeyboard],
+                          $right + ['inline_keyboard'=>$oldKeyboard], $oldKeyboard, $video, true);
+                      $pin = Reader\transferRankedKeyboardConfig()['rows'][$mid] ?? null;
+                      $pinMatches = is_array($pin) && $pin['inline_keyboard'] === $oldKeyboard;
+                      $result[] = $item + [
+                          'state'=>$video ? 'video_preimage_observed' : 'registered_keyboard_observed',
+                          'source'=>$native, 'target_published_unixtime'=>$right['published_unixtime'],
+                          'target_caption_sha256'=>$right['caption_sha256'],
+                          'video_duration'=>$right['video_duration'] ?? null,
+                          'video_preimage_sha256'=>$right['video_preimage_sha256'] ?? null,
+                          'target_publication_id'=>$targetIds[0] ?? null,
+                          'target_version_id'=>$registered['version_id'] ?? null,
+                          'target_native_current'=>$registered === null ? null : $registered['state'],
+                          'target_keyboard_rows'=>count($oldKeyboard),
+                          'target_old_keyboard_matches_installed_pin'=>$pinMatches,
+                          'target_caption_matches_native'=>$registered === null ? null :
+                              hash_equals(hash('sha256', (string)($registered['snapshot']['text'] ?? '')), $right['caption_sha256']),
+                          'target_prior_links_checked_in_both_views'=>$video,
+                      ];
+                      continue;
+                  }
+                  $post = Reader\parseTransferPublicWidget($before, 'anytour', $mid);
+                  Reader\requirePost($post['single_photo'] === true, 'target_is_not_a_single_photo');
+                  $offeredHotels = [];
+                  preg_match_all('~^(?:[^\p{L}\d\r\n]{0,8})[\p{L}\d][^\r\n]{3,110}\b[1-5]\h*[*★]~mu',
+                      $post['caption'], $hotelOfferLines);
+                  foreach ($hotelOfferLines[0] ?? [] as $line) $offeredHotels[mb_strtolower(trim($line),'UTF-8')] = true;
+                  Reader\requirePost(count($offeredHotels) < 2, 'target_is_multi_hotel_selection');
+                  // Published archive caption lists at least Arena Beach and Araamu Holidays.
+                  Reader\requirePost($mid !== '1713' || !str_contains($post['caption'],'Arena Beach')
+                      || !str_contains($post['caption'],'Araamu Holidays'), 'target_is_multi_hotel_selection');
+                  $keyboard = Reader\transferPublicUrlKeyboard($before, $mid, true, 'target_keyboard_unverified');
+                  $result[] = $item + [
+                      'state'=>'native_preimage_observed',
+                      'source'=>$native,'target_published_unixtime'=>$post['published_unixtime'],
+                      'prior_keyboard'=>$keyboard,'next_caption'=>$next,'next_caption_sha256'=>hash('sha256',$next),
+                      'target_caption_sha256'=>$post['caption_sha256'],'target_photo_marker_sha256'=>$post['photo_marker_sha256'],
+                      'target_caption_excerpt'=>mb_substr($post['caption'],0,800,'UTF-8'),
+                      'target_keyboard_rows'=>count($keyboard),'target_keyboard_sha256'=>hash('sha256',json_encode($keyboard,JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+                  ];
+              } catch (RuntimeException $error) {
+                  $code = $error->getMessage();
+                  $diagnostic = null;
+                  if ($code === 'transfer_source_version_changed' && is_array($native)) {
+                      $again = $registry->publication((int)$native['source_publication_id']);
+                      $diagnostic = [
+                          'expected_version'=>$native['source_version_id'],
+                          'actual_version'=>$again['version_id'] ?? null,
+                          'project_match'=>($again['project_key'] ?? null) === 'anytour',
+                          'platform_match'=>($again['platform'] ?? null) === 'telegram',
+                          'bot_match'=>($again['bot_key'] ?? null) === 'anyru_bot',
+                          'channel_match'=>($again['channel_id'] ?? null) === '-1002262666616',
+                          'message_match'=>($again['message_id'] ?? null) === $native['source_message_id'],
+                          'state'=>($again['state'] ?? null),
+                          'version_match'=>($again['version_id'] ?? null) === $native['source_version_id'],
+                          'content_match'=>is_string($again['content_hash'] ?? null) && is_string($native['source_content_hash'])
+                              && hash_equals($native['source_content_hash'],$again['content_hash']),
+                          'caption_match'=>is_string($again['snapshot']['text'] ?? null)
+                              && hash_equals($native['source_caption_sha256'],hash('sha256',$again['snapshot']['text'])),
+                          'hotel'=>(int)($again['snapshot']['metadata']['hotel_catalog_id'] ?? 0),
+                      ];
+                  }
+                  $held = $item + ['state'=>'held_before_provider',
+                      'reason'=>preg_match('/^[a-z0-9_]{1,90}$/D',$code) ? $code : 'preflight_unconfirmed'];
+                  if ($diagnostic !== null) $held['source_diagnostic'] = $diagnostic;
+                  $result[] = $held;
+              }
+          }
+          Reader\transferRuntime($root, $app);
+          echo json_encode(['schema'=>1,'scope'=>'v37-addressed and candidates','application_sha'=>$app,'asof'=>gmdate('c'),
+              'target_list_sha256'=>'f0ea34161f71161fc25f60cb56f2a1da21c2d254bd7f21693f38b7b572f9760a',
+              'provider_writes'=>0,'production_writes'=>0,'rows'=>$result],JSON_THROW_ON_ERROR), PHP_EOL;
+          PHP
+          jq -c '{scope,application_sha,asof,provider_writes,production_writes,n:(.rows|length),status_counts:(.rows | group_by(.reason // .state) | map({status:(.[0].reason // .[0].state),count:length}))}' v37-native-preflight.json
+      - name: Retain the checked positional data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v37-native-preflight
+          path: v37-native-preflight.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
