@@ -49,7 +49,10 @@ try {
     if (archiveBenchmarkOutputState($private) === 'unknown') throw new RuntimeException('benchmark_output_unknown');
     $stage = 'app_configuration';
     require_once $root . '/config.php';
+    require_once $root . '/services/ProjectAccessService.php';
+    $stage = 'app_project';
     if (ProjectConfig::projectId() !== 'anytour') throw new RuntimeException('benchmark_project_invalid');
+    $stage = 'app_access';
     ProjectAccessService::initializeReadOnly();
     $stage = 'database_scope';
     $pdo = ConversationDb::connection();
