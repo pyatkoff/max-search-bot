@@ -1,0 +1,43 @@
+name: Read the installed Telegram route for TV2457
+on:
+  push:
+    branches: [audit/route2457-live-read-20261208]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+jobs:
+  public-readback:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Await the normal release slot terminal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          for _attempt in {1..84}; do
+            test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '7e8725f2cdadebcf90570cdda687563e6027df49'
+            value=$(gh api "$repo/issues/comments/6930365076" --jq .body)
+            if [[ "$value" == 'PR1924: установлено, выпуск свободен' ]]; then
+              exit 0
+            fi
+            test "$value" = 'PR1924: выпуск занят'
+            sleep 10
+          done
+          exit 2
+      - name: Confirm the live resolver and original XML offer
+        run: python3 audit/tg-2457-live-route.py
+      - name: Retain the public readback
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tg-2457-live-route
+          path: tg-2457-live-route.json
+          if-no-files-found: ignore
