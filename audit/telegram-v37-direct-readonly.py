@@ -190,12 +190,10 @@ def source_snapshot(client):
     if len(rows) != 1 or rows[0]['Id'] != source_id:
         raise ValueError('source_inventory_unavailable')
     feed = rows[0]
-    if 'CampaignIds' not in feed:
-        raise ValueError('source_campaigns_unavailable')
-    link = feed['CampaignIds']
-    if link is not None and (not isinstance(link, dict) or not isinstance(link.get('Items'), list)):
-        raise ValueError('source_campaigns_unavailable')
-    declared = sorted({identity(value) for value in (link['Items'] if link else [])})
+    raw_link = feed.get('CampaignIds')
+    link = raw_link.get('Items') if isinstance(raw_link, dict) else raw_link
+    declaration_known = isinstance(link, list) or ('CampaignIds' in feed and raw_link is None)
+    declared = sorted({identity(value) for value in link}) if isinstance(link, list) else []
     if len(declared) > 40:
         raise ValueError('source_campaign_limit')
     active_campaigns = list(pages(client, 'campaigns', 'Campaigns', {
@@ -234,10 +232,9 @@ def source_snapshot(client):
             active_ads[aid] = {k: ad[k] for k in ('CampaignId', 'AdGroupId', 'Type', 'State', 'Status')}
             if any((ad.get(name) or {}).get('FeedId') == source_id for name in ad_fields):
                 explicit.add(aid)
-    related = {gid: group for gid, group in bound_groups.items()}
-    linked_ads = {aid: ad for aid, ad in active_ads.items() if aid in explicit or ad['AdGroupId'] in related}
+    linked_ads = {aid: ad for aid, ad in active_ads.items() if aid in explicit or ad['AdGroupId'] in bound_groups}
     declared_active = sorted(set(declared) & set(active))
-    identified_campaigns = {g['CampaignId'] for g in related.values()} | {a['CampaignId'] for a in linked_ads.values()}
+    identified_campaigns = {g['CampaignId'] for g in bound_groups.values()} | {a['CampaignId'] for a in linked_ads.values()}
     # Treat any ON ad or an unexplained association to an ON campaign as open.
     # A processing error on the feed does not answer what an existing ad can serve.
     unresolved = sorted(set(declared_active) - identified_campaigns)
@@ -245,10 +242,11 @@ def source_snapshot(client):
             'items': feed.get('NumberOfItems'), 'updated_at': feed.get('UpdatedAt'),
             'publisher': PUBLIC_SOURCES.get((feed.get('UrlFeed') or {}).get('Url')),
             'declared_campaigns': declared, 'declared_on_campaigns': declared_active,
-            'related_groups': related, 'related_on_ads': linked_ads,
+            'provider_declaration_known': declaration_known,
+            'related_groups': bound_groups, 'related_on_ads': linked_ads,
             'unresolved_on_campaigns': unresolved, 'inspected_on_campaigns': len(active),
             'serving_cache_read': False,
-            'no_active_binding': not linked_ads and not unresolved}
+            'no_active_binding': declaration_known and not linked_ads and not unresolved}
 
 
 def run_addressed_read():
