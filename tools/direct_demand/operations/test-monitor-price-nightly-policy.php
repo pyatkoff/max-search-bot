@@ -392,6 +392,35 @@ rejects(fn()=>monitor_hook_tv95159_pending_files($tv95159Edited,$tv95159Proof['j
 rejects(fn()=>monitor_hook_close_tv95159_feed($tv95159State,$tv95159Proof['journal_tail'],$tv95159Proof['files'],$tv95159Time-600),
     'hook_tv95159_recovery_clock_invalid');
 
+$tv630Proof=monitor_hook_tv630_proof();
+$tv630Original=['state'=>'started','night_date'=>'2026-12-08','started_at'=>'2026-12-08T05:05:39+00:00',
+    'collector_run_id'=>$tv630Proof['collector_run_id'],'collection_started_at'=>$tv630Proof['collection_started_at'],
+    'native_receipt_sha256'=>$tv630Proof['native_receipt_sha256']];
+check(monitor_hook_tv630_original_cycle($tv630Original),'TV630 source receipt is recognized exactly');
+$tv630Wrong=$tv630Original;
+$tv630Wrong['native_receipt_sha256']=str_repeat('0',64);
+check(!monitor_hook_tv630_original_cycle($tv630Wrong),'other source receipt cannot install hold');
+$tv630Closed=$tv630Original;
+$tv630Closed['state']='interrupted_address_held';
+$tv630Closed['address_hold']=$tv630Proof;
+$tv630Closed['reconciled_at']='2026-12-08T06:34:50+00:00';
+$tv630State=['schema'=>1,'pending'=>null,'completed'=>[800=>['operation'=>'retained']],
+    'nightly_cycle'=>$tv630Closed,'tv630_hold'=>$tv630Proof];
+$tv630Runs=monitor_hook_attempted_collector_runs([json_encode($tv630State,JSON_THROW_ON_ERROR)]);
+check(isset($tv630Runs['run:'.$tv630Proof['collector_run_id']]),'held address keeps original collector replay protection');
+$tv630NextAt=instant('2026-12-08T06:35:00Z');
+$tv630NextStart='2026-12-08T06:15:01+00:00';
+$tv630NextId=monitor_hook_native_cycle_id($tv630NextStart);
+$tv630NextReceipt=['collector_run_id'=>$tv630NextId,'collection_started_at'=>$tv630NextStart,'deadline'=>$tv630NextAt+1801];
+check(monitor_hook_nightly_gate($tv630State,$tv630NextAt,$tv630NextStart,$tv630NextId,$tv630Runs,$tv630NextReceipt)['due'],
+    'the next fresh collector may continue independent addresses');
+$tv630Invalid=$tv630Closed;
+$tv630Invalid['address_hold']['readback_run_id']=0;
+check(!monitor_hook_tv630_held_cycle_valid($tv630Invalid),'other readback cannot validate address hold');
+check(!monitor_hook_tv630_original_child(['operation'=>$tv630Proof['operation'],'posts'=>[], 'configs'=>[]]),
+    'child with missing MAX attempt cannot be moved into address hold');
+
+
 echo json_encode(['ok'=>true,'nightly_policy_cases'=>$checks,'supplier_calls'=>0,'post_writes'=>0,'journal_writes'=>0],JSON_THROW_ON_ERROR),PHP_EOL;
 
 

@@ -451,6 +451,70 @@ function hook_reconcile_tv95159_feed(array &$state,$lock,array $history,string $
     ];
 }
 
+/** An unconfirmed MAX attempt requires a persistent address hold before the next collection. */
+function hook_reconcile_tv630_hold(array &$state,$lock,array $history,string $installed,array &$out,
+    callable $checkWindow,string $collectorRunId):void {
+    if (!is_array($state['nightly_cycle']??null) || !monitor_hook_tv630_original_cycle($state['nightly_cycle'])) return;
+    $proof=monitor_hook_tv630_proof();
+    hook_need($collectorRunId!==$proof['collector_run_id']
+        && !isset($history['attempted_runs']['run:'.$collectorRunId]),'hook_tv630_replay_stop');
+    $size=fstat($lock)['size'];
+    $start=max(0,$size-4194304);
+    hook_need(fseek($lock,$start)===0,'hook_tv630_original_evidence_changed');
+    $tail=stream_get_contents($lock,4194304);
+    hook_need(is_string($tail) && strlen($tail)===$size-$start && str_ends_with($tail,"\n"),'hook_tv630_original_evidence_changed');
+    $last=strrpos(substr($tail,0,-1),"\n");
+    hook_need($start===0 || $last!==false,'hook_tv630_original_evidence_changed');
+    $tailHash=hash('sha256',substr($tail,$last===false?0:$last+1));
+    $child=hook_journal($proof['operation']);
+    hook_need(is_array($child),'hook_tv630_original_evidence_changed');
+    monitor_hook_close_tv630_with_hold($state,$tailHash,$child,time());
+
+    $root=getcwd();
+    ob_start();
+    try {
+        foreach (['config.php','services/ChannelPostRuntime.php','services/ChannelPostAdminService.php',
+            'services/ChannelPostEntryService.php','integrations/ChannelPostApiTransport.php',
+            'services/ChannelPostButtonTransport.php','services/PromotedHotelPriceWriter.php'] as $file) require_once $root.'/'.$file;
+    } finally { ob_end_clean(); }
+    $registry=new ChannelPostRegistryService(ConversationDb::connection());
+    $publication=$registry->publication($proof['max_publication_id']);
+    hook_need(($publication['project_key']??null)==='anytour' && ($publication['platform']??null)==='max'
+        && ($publication['state']??null)==='sent' && ($publication['snapshot']['post_url']??null)===$proof['max_url']
+        && ($publication['external_message_id']??null)===$proof['max_mid'], 'hook_tv630_max_identity_changed');
+    $read=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$proof['max_mid'],[],null);
+    hook_need(empty($read['transport_error']) && ($read['http']??0)===200 && is_array($read['data']??null),'hook_tv630_max_read_failed');
+    $snapshot=ChannelPostIncomingAdapter::maxSnapshot($read['data']);
+    hook_need(($snapshot['post_url']??null)===$proof['max_url'] && is_string($snapshot['text']??null)
+        && hash('sha256',$snapshot['text'])===$proof['prior_caption'], 'hook_tv630_max_caption_changed');
+    $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/any_toour/917');
+    $dom=new DOMDocument();
+    hook_need(@$dom->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING), 'hook_tv630_telegram_read_failed');
+    $xpath=new DOMXPath($dom);
+    $posts=$xpath->query('//*[@data-post="any_toour/917"]');
+    hook_need($posts!==false && $posts->length===1,'hook_tv630_telegram_identity_changed');
+    $texts=$xpath->query('.//*[contains(concat(" ", normalize-space(@class), " "), " tgme_widget_message_text ")]', $posts->item(0));
+    hook_need($texts!==false && $texts->length===1,'hook_tv630_telegram_caption_missing');
+    $caption='';
+    foreach ($texts->item(0)->childNodes as $node) $caption.=$dom->saveHTML($node);
+    $caption=html_entity_decode(strip_tags(preg_replace('~<br\s*/?>~i',"\n",$caption)),ENT_QUOTES | ENT_HTML5,'UTF-8');
+    hook_need(hash('sha256',$caption)===$proof['prior_caption'],'hook_tv630_telegram_caption_changed');
+    foreach ($proof['files'] as $name=>$hash) {
+        hook_need(hash('sha256',hook_read($root.'/feed/'.$name,4000000))===$hash,'hook_tv630_feed_changed');
+        hook_verify_public_feed('https://app.anytoour.ru/feed/'.$name,$hash,$out['native_receipt']['deadline']??null);
+    }
+    hook_measure($out,'writer_permit',$checkWindow);
+    hook_need(hook_runtime()===$installed && hook_journal($proof['operation'])===$child,'hook_tv630_original_evidence_changed');
+    foreach ($proof['files'] as $name=>$hash) {
+        hook_need(hash('sha256',hook_read($root.'/feed/'.$name,4000000))===$hash,'hook_tv630_feed_changed');
+    }
+    $state=monitor_hook_close_tv630_with_hold($state,$tailHash,$child,time());
+    hook_append($lock,$state);
+    $out['reconciled_prior_collector']=['collector_run_id'=>$proof['collector_run_id'],'operation'=>$proof['operation'],
+        'state'=>'interrupted_address_held','held_hotel_id'=>630,'post_writes'=>0,'feed_writes'=>0];
+}
+
+
 /** Claim the collector's existing advisory lock and read its private original receipt. */
 function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
@@ -702,6 +766,7 @@ try{
         if ($native && $standing) {
             hook_reconcile_tv109_feed($state,$lock,$history,$installed,$out,$checkWindow,$collectorRunId);
             hook_reconcile_tv95159_feed($state,$lock,$history,$installed,$out,$checkWindow,$collectorRunId);
+            hook_reconcile_tv630_hold($state,$lock,$history,$installed,$out,$checkWindow,$collectorRunId);
         }
         $attemptedRuns=$history['attempted_runs'];
         $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
@@ -771,6 +836,16 @@ try{
         }
         $out['scanned_pairs']++;
         if ($native && $snapshots[$tv]===null) $out['source_unread_ids'][]=$tv;
+        if ($tv===630 && isset($state['tv630_hold'])) {
+            $proof=monitor_hook_tv630_proof();
+            $child=hook_journal($proof['operation']);
+            hook_need($state['tv630_hold']===$proof && is_array($child) && monitor_hook_tv630_original_child($child),
+                'hook_tv630_hold_evidence_changed');
+            $out['held_pairs']++;
+            $out['held_ids'][]=$tv;
+            $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'tv630_unconfirmed_provider_attempt'];
+            continue;
+        }
         if($tv===1582 && isset($state['tv1582_hold'])){
             $out['held_pairs']++;$out['held_ids'][]=$tv;
             $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'tv1582_partial_operation_superseded'];continue;
