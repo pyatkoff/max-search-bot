@@ -352,8 +352,12 @@ and skipped the protected operations. No new live probe or acceptance is run.
 A same-source scheduled monitor may independently create a skipped activation
 while the original deployment tail is running. The closer classifies that child
 separately: the exact origin ID must identify a completed original scheduled
-monitor with a `success` or `failure` conclusion in this repository, on main and
-at the same source; the child must retain that exact origin. Only a completed
+monitor with a `success` or `failure` conclusion in this repository and on main.
+The child must retain that exact origin and the current source. If GitHub
+attributed the child to main after a push, the monitor source must be the current
+deploy commit's first parent. The monitor must have started before the current
+deploy was created, and the child must have been created at or after the deploy.
+Only a completed
 child with one original `activate` job,
 explicitly skipped and with zero steps, is excluded from release candidates.
 The original deployment monitor's activation remains mandatory and is the only
@@ -364,7 +368,7 @@ refusing a still-pending release cannot make its harmless child a new closure
 gate. Cancelled, pending and unknown parent outcomes still refuse. A pending
 independent child shares the existing finite metadata wait; it cannot silently
 permit closure. Duplicate
-origins, wrong repository/source/attempt, failed or executed jobs, incomplete
+origins, unproved source transitions, wrong repository or attempt, failed or executed jobs, incomplete
 metadata and API failures retain the publisher. This classification starts no
 monitor, activation, installation or retry and changes no workflow or schedule.
 

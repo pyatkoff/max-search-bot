@@ -1852,10 +1852,41 @@ async function scheduledActivationCases(){
   equal(clock,18*60*1000,'missing original proof does not extend the wait or dispatch another run');
   equal(f.calls.some(c=>c.method!=='GET'),false,'late original activation retains the untouched publisher');
 
+  function previousScheduledActivation() {
+    const f=fixture(a),e=scheduledActivation(f),previous='b'.repeat(40);
+    e.parent.head_sha=previous;
+    e.parent.head_commit.id=previous;
+    e.parent.created_at='2026-11-06T05:59:59Z';
+    e.parent.conclusion='failure';
+    f.runs.delete(e.parent.id); // Old source is visible by exact run ID, not in the current head's list.
+    const commit={sha:a,parents:[{sha:previous}]};
+    f.hook=({path:p})=>p.endsWith('/actions/runs/5000')?e.parent:
+      p.endsWith('/git/commits/'+a)?commit:undefined;
+    return {f,e,commit};
+  }
+  const previous=previousScheduledActivation();
+  const previousPrepared=await C.closeRelease({...previous.f.options(),prepare:true});
+  previous.f.bindTerminal(previousPrepared.record_digest);
+  equal(await C.closeRelease(previous.f.options()),'released','previous-main zero-step child preserves the canonical tail');
+  equal(previous.f.record.repository_release.closure.gates.some(r=>['5000','5001'].includes(r.run_id)),false,
+    'only the canonical deployment activation is recorded');
+
+  for(const [label,change,reason] of [
+    ['non-first parent',x=>x.commit.parents.unshift({sha:'c'.repeat(40)}),'untrusted_previous_scheduled_monitor'],
+    ['late previous-source parent',x=>x.e.parent.created_at=x.f.wave.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['child attributed before main moved',x=>x.e.child.created_at=x.e.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['previous-source child with executed step',x=>x.e.job.steps.push(step('Protected operation')),'independent_activation_executed']
+  ]){
+    const x=previousScheduledActivation();
+    change(x);
+    await refuses(()=>C.closeRelease({...x.f.options(),prepare:true}),reason,label);
+    equal(x.f.calls.some(c=>c.method!=='GET'),false,label+' retains diagnostics and publisher');
+  }
+
   const invalid=[
     ['parent fork',x=>x.parent.head_repository.full_name='other/repository','untrusted_run'],
     ['child fork',x=>x.child.head_repository.full_name='other/repository','untrusted_run'],
-    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'untrusted_run'],
+    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'independent_monitor_unconfirmed'],
     ['child rerun',x=>x.child.run_attempt=2,'untrusted_run'],
     ['parent rerun',x=>x.parent.run_attempt=2,'untrusted_run'],
     ['parent commit',x=>x.parent.head_commit.id='b'.repeat(40),'independent_monitor_unconfirmed'],
