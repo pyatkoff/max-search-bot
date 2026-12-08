@@ -11,7 +11,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '72c06861148cfcbcf5a621976889bedfc5661c02' &&
+      github.event.before == '268b5034da2c14273d7bde1a657d5ae60a59ce19' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: e7314885398a9707ec7b36048b2619a0cdaaf387
+          ref: 7cfaf24e59a919bc062d66914fb6125468e5be34
           persist-credentials: false
           sparse-checkout: tools/direct_demand/operations/max-existing-photo
       - name: Verify the original artifact and exercise the preparer without a network send
@@ -61,6 +61,14 @@ jobs:
             if validate pub/reject.json > pub/rejected.json; then exit 2; fi
             jq -e '.reason=="invalid_packet" and .production_writes==0' pub/rejected.json
           done
+          app=6b4d132d3b7198537b33f9b734bb0aa32b179ec9
+          digest="$(sha256sum pub/input.json | cut -d' ' -f1)"
+          jq -n --arg app "$app" --arg digest "$digest" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile input pub/input.json \
+            '{ok:true,production_writes:0,application_sha:$app,input_sha256:$digest,observed_at:$time,rows:[$input[0].rows[]|{hotel_id}]}' > pub/receipt.json
+          if MAX_APPLY_RECEIPT="$(base64 -w0 pub/receipt.json)" MAX_NATIVE_SHA="$(sha256sum pub/receipt.json | cut -d' ' -f1)" \
+            MAX_APPLICATION_SHA="$app" MAX_PREPARE_SHA="$digest" MAX_PREPARE_PACKET="$(base64 -w0 pub/input.json)" \
+            php pub/preparation.php > pub/rejected.json; then exit 2; fi
+          jq -e '.reason=="max_batch_publication_disabled" and .production_writes==0' pub/rejected.json
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -117,63 +125,6 @@ jobs:
               assert [r['hotel_id'] for r in d['rows']]==[15917,1493,37168,37364,970,75040,17669]
               assert d['destination']=='https://max.ru/anytour'
           PY
-      - name: Read the seven historical publication receipts and their original MIDs
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
-                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee pub/prior-attempts.json
-          <?php
-          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $opRoot = '/var/www/anytoour/data/channel-post-operations';
-          $before = trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'));
-          if (getcwd() !== $root || realpath($opRoot) !== $opRoot || !preg_match('/\A[a-f0-9]{40}\z/D', $before)) exit(2);
-          ob_start();
-          try {
-              require_once $root.'/config.php';
-              require_once $root.'/services/ChannelPostRuntime.php';
-              require_once $root.'/integrations/ChannelPostApiTransport.php';
-          } finally {
-              ob_end_clean();
-          }
-          if (ProjectConfig::projectId() !== 'anytour') exit(2);
-          $channel = '-68765999669267';
-          $chat = ChannelPostApiTransport::buttonRequest('max', 'GET', '/chats/'.$channel, [], null);
-          if (($chat['http'] ?? 0) !== 200 || (string)($chat['data']['chat_id'] ?? '') !== $channel) exit(3);
-          $results = [];
-          foreach ([15917,1493,37168,37364,970,75040,17669] as $tv) {
-              $path = $opRoot.'/issue1566-main-max-hotel-'.$tv.'-v1/publication.json';
-              if (realpath($path) !== $path || !is_file($path) || filesize($path) > 65536) {
-                  $results[] = ['hotel_id'=>$tv, 'reason'=>'receipt_missing_or_unconfirmed'];
-                  continue;
-              }
-              $record = json_decode(file_get_contents($path), true, 32, JSON_THROW_ON_ERROR);
-              $mid = $record['mid'] ?? null;
-              $reason = $record['reason'] ?? '';
-              $row = ['hotel_id'=>$tv, 'prior_state'=>$record['state'] ?? null,
-                  'prior_post_write_attempts'=>$record['post_write_attempts'] ?? null,
-                  'prior_reason'=>preg_match('/\A[a-z_]{3,75}\z/D', $reason) ? $reason : null,
-                  'receipt_hotel_matches'=>($record['hotel_id'] ?? null) === $tv];
-              if (is_string($mid) && preg_match('/\Amid[.]ffffc1752b045fed[a-f0-9]{16}\z/D', $mid)) {
-                  $response = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/'.$mid, [], null);
-                  $row['prior_mid'] = $mid;
-                  $row['provider_http'] = (int)($response['http'] ?? 0);
-                  $row['live_exact_mid'] = ($response['data']['body']['mid'] ?? '') === $mid
-                      && (string)($response['data']['recipient']['chat_id'] ?? '') === $channel;
-              }
-              $results[] = $row;
-          }
-          if (trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $before) exit(3);
-          echo json_encode(['application_sha'=>$before, 'provider_writes'=>0, 'db_writes'=>0, 'prior_attempts'=>$results],
-              JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
-          PHP
-          jq -e '.provider_writes == 0 and .db_writes == 0 and (.prior_attempts | length == 7)' pub/prior-attempts.json
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -182,7 +133,6 @@ jobs:
           path: |
             pub/input.json
             pub/native.json
-            pub/prior-attempts.json
           retention-days: 7
           if-no-files-found: warn
       - name: Remove transient connection files
