@@ -62,6 +62,17 @@ final class VirtualReplySourceReader
     /** Every recheck owns a fresh transaction, never a caller's stale snapshot. */
     public function snapshot(string $source, int $sourceId): ?array
     {
+        return $this->readSnapshot($source, $sourceId, null);
+    }
+
+    /** Read a historical prefix and its immediate human reply in one source transaction. */
+    public function archiveBenchmarkPair(int $sourceId, callable $allowsPeer): ?array
+    {
+        return $this->readSnapshot('telegram_archive', $sourceId, $allowsPeer);
+    }
+
+    private function readSnapshot(string $source, int $sourceId, ?callable $allowsBenchmarkPeer): ?array
+    {
         if (!$this->validSource($source) || $sourceId < 1 || !$this->currentProject() || $this->pdo->inTransaction()) return null;
         $started = false;
         try {
@@ -72,7 +83,7 @@ final class VirtualReplySourceReader
             } elseif ($driver !== 'sqlite') return null;
             $this->pdo->beginTransaction();
             $started = true;
-            $snapshot = $source === 'conversation' ? $this->conversation($sourceId) : $this->archive($sourceId);
+            $snapshot = $source === 'conversation' ? $this->conversation($sourceId) : $this->archive($sourceId, $allowsBenchmarkPeer);
             $this->pdo->commit();
             $started = false;
             return $snapshot;
@@ -213,7 +224,7 @@ final class VirtualReplySourceReader
         return $result;
     }
 
-    private function archive(int $id): ?array
+    private function archive(int $id, ?callable $allowsBenchmarkPeer): ?array
     {
         $q = $this->pdo->prepare('SELECT m.* FROM telegram_dialogue_messages m JOIN projects p ON p.project_key=m.project_key WHERE m.id=? AND m.project_key=? AND p.is_active=1 AND NOT '.InternalOwnerDialogueScope::archiveSql('m'));
         $q->execute([$id, 'anytour']);
@@ -263,7 +274,50 @@ final class VirtualReplySourceReader
             $messages, $incomplete, $reconstructed, $version > $created,
             ['source_id'=>$id, 'source_order'=>'telegram_native_message_id', 'native_message_id'=>(string)$question['message_id']]);
         if ($result!==null) $result['sampling']=VirtualReplySamplingIdentity::archive((string)$question['chat_id'],(string)$record['text']);
+        if ($allowsBenchmarkPeer !== null && $result !== null && $result['mode'] === 'historical_replay'
+            && $version === $created && (string)($record['sender_id'] ?? '') === (string)$question['chat_id']
+            && $result['sampling']['identity_complete']
+            && $allowsBenchmarkPeer($result['sampling']['identity_keys'][0])) {
+            $result['human_manager_reply'] = $this->archiveBenchmarkReply($question, $reference);
+        }
         return $result;
+    }
+
+    private function archiveBenchmarkReply(array $question, int $reference): ?string
+    {
+        $scope = ['anytour', (string)$question['account_id'], (string)$question['chat_id'], (string)$question['message_id']];
+        $where = 'project_key=? AND account_id=? AND chat_id=? AND message_id>?';
+        $query = $this->pdo->prepare(
+            'SELECT id, LENGTH(record_json) AS raw_units FROM telegram_dialogue_messages WHERE ' . $where
+            . ' ORDER BY message_id LIMIT 12'
+        );
+        $query->execute($scope);
+        $bytes = 0;
+        $fetch = $this->pdo->prepare('SELECT * FROM telegram_dialogue_messages WHERE id=? AND ' . $where);
+        foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $position) {
+            $bytes += (int)$position['raw_units'];
+            if ($bytes > self::MAX_RAW_UNITS) return null;
+            $fetch->execute([(int)$position['id'], ...$scope]);
+            $row = $fetch->fetch(PDO::FETCH_ASSOC);
+            if (!$row || (int)$row['is_deleted'] !== 0) return null;
+            $record = $this->archiveRecord($row);
+            if ($record === null || ($record['direction'] ?? null) !== 'outbound') return null;
+            $created = $this->time($record['created_at'] ?? null);
+            if ($created === null || $created < $reference || $created - $reference > 259200) return null;
+            $bot = $record['bot_key'] ?? null;
+            if (($bot !== null && (!is_string($bot) || $bot === ''))
+                || !$this->archivePermissions((string)$row['account_id'], $bot)) return null;
+
+            $role = $record['sender_type'] ?? null;
+            if (in_array($role, ['ai', 'bot', 'system'], true)) continue;
+            $text = $record['text'] ?? null;
+            if ($role !== 'manager' || (string)($record['sender_id'] ?? '') !== (string)$row['account_id']
+                || !is_string($text) || !$this->hasText($text)
+                || $this->time($record['version_at'] ?? null) !== $created
+                || !empty($record['attachments']) || !empty($record['linked_message'])) return null;
+            return $text;
+        }
+        return null;
     }
 
     private function archivePermissions(string $account,?string $botKey): array
