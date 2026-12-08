@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../services/ProjectConfig.php';
 require_once __DIR__.'/../services/VirtualReplySourceReader.php';
+require_once __DIR__.'/../services/AnyTourArchiveBenchmarkPilot.php';
 
 $passed = 0; $failed = 0;
 function sourceCheck(string $name, bool $ok): void {
@@ -477,6 +478,84 @@ sourceCheck('technical archive permission failures stay sanitized and close the 
 require_once __DIR__.'/fixtures/virtual_reply_exposure.php';
 $sharedExposure=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 virtualReplyExposureAssertions($sharedExposure,'sourceCheck');
+
+
+$benchmarkDb = sourceDb();
+$benchmarkDb->exec('INSERT INTO telegram_archive_accounts VALUES ("anytour","archive",101,"second",1,1,7);
+    INSERT INTO telegram_dialogue_connections VALUES ("anytour","archive","second",101,1)');
+$benchmarkReader = new VirtualReplySourceReader($benchmarkDb);
+$secret = str_repeat('k', 32);
+$evalChats = [];
+$trainChat = 0;
+for ($peer = 2000; count($evalChats) < 21 || $trainChat === 0; $peer++) {
+    $alias = VirtualReplySamplingIdentity::archive((string)$peer, 'Тур')['identity_keys'][0];
+    if (AnyTourArchiveBenchmarkPilot::evalPeer($alias, $secret)) {
+        $evalChats[] = $peer;
+    } else {
+        $trainChat = $peer;
+    }
+}
+$history = ['source_kind' => 'desktop_import', 'bot_key' => null, 'connection_id' => null];
+$caseAt = 1792490400;
+$unsafe = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур в "@ab"', $caseAt, $history, 'anytour', 100, $evalChats[0]);
+sourceArchive($benchmarkDb, 2, 'manager', 'Подберу варианты.', $caseAt + 1, $history, 'anytour', 100, $evalChats[0]);
+$withheld = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур на следующие выходные', $caseAt, $history, 'anytour', 100, $trainChat);
+sourceArchive($benchmarkDb, 2, 'manager', 'Посмотрю варианты.', $caseAt + 1, $history, 'anytour', 100, $trainChat);
+$scenario = [
+    ['Хочу тур в Египет', []],
+    ['Поменялись даты на 15 июня', []],
+    ['Трансфер входит?', []],
+    ['Посмотрите подборку https://qui-quo.ru/s/example', []],
+    ['Спасибо!', []],
+];
+$questionIds = [];
+foreach (range(0, 3) as $round) {
+    foreach ($scenario as $i => [$question, $extra]) {
+        $chat = $evalChats[1 + $round * count($scenario) + $i];
+        $id = sourceArchive($benchmarkDb, 10, 'customer', $question, $caseAt, $history + $extra, 'anytour', 100, $chat);
+        $questionIds[] = $id;
+        sourceArchive($benchmarkDb, 11, 'bot', 'Вижу ваше сообщение.', $caseAt + 1, $history, 'anytour', 100, $chat);
+        sourceArchive($benchmarkDb, 12, 'manager', "Подберу варианты.\nС уважением, Анна", $caseAt + 2, $history, 'anytour', 100, $chat);
+        if ($round === 0 && $i === 0) {
+            sourceArchive($benchmarkDb, 10, 'customer', $question, $caseAt, $history, 'anytour', 101, $chat);
+            sourceArchive($benchmarkDb, 12, 'manager', 'Дубликат архивной пары.', $caseAt + 2, $history, 'anytour', 101, $chat);
+        }
+    }
+}
+$allowedPeer = static fn(string $peer): bool => AnyTourArchiveBenchmarkPilot::evalPeer($peer, $secret);
+$first = $benchmarkReader->archiveBenchmarkPair($questionIds[0], $allowedPeer);
+sourceCheck('benchmark pair stops the frozen prefix before the observed manager answer',
+    $first['human_manager_reply'] === "Подберу варианты.\nС уважением, Анна"
+    && count($first['payload']['messages']) === 1
+    && !isset($benchmarkReader->snapshot('telegram_archive', $questionIds[0])['human_manager_reply']));
+sourceCheck('benchmark pair does not retrieve the answer outside the eval peer split',
+    !isset($benchmarkReader->archiveBenchmarkPair($withheld, $allowedPeer)['human_manager_reply']));
+
+$pilot = AnyTourArchiveBenchmarkPilot::collect(
+    static fn(int $after, int $limit): array => $benchmarkReader->scan('telegram_archive', $after, $limit),
+    static fn(int $id): ?array => $benchmarkReader->archiveBenchmarkPair($id, $allowedPeer),
+    $secret, 20
+);
+sourceCheck('synthetic pilot meets all five quotas with disjoint peers',
+    $pilot['summary']['accepted'] === 20 && $pilot['summary']['stop'] === 'quota_reached'
+    && array_values($pilot['summary']['categories']) === [4,4,4,4,4]
+    && $pilot['summary']['rejected']['redaction'] === 1 && $pilot['summary']['rejected']['duplicate_peer'] === 1
+    && $pilot['summary']['rejected']['future_train'] === 1);
+$line = ManagerQwenShadowLedger::json($pilot['rows'][0]);
+$restored = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+sourceCheck('serialized rows hide original identifiers and isolate the actual answer from the model',
+    array_keys($restored) === ['case_id','category','frozen_payload','human_manager_reply']
+    && preg_match('/\A[a-f0-9]{64}\z/D', $restored['case_id']) === 1
+    && !str_contains($line, 'message_id') && !str_contains($line, 'chat_id') && !str_contains($line, 'account_id')
+    && !str_contains($line, 'Анна') && str_contains($restored['human_manager_reply'], '[имя скрыто]')
+    && !str_contains(ManagerQwenShadowLedger::json($restored['frozen_payload']), 'Подберу варианты'));
+echo 'ARCHIVE_BENCHMARK_SYNTHETIC ' . ManagerQwenShadowLedger::json($pilot['summary']) . "\n";
+
+$currentQuestion = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур в Анталью', $caseAt, $history, 'anytour', 100, 8001);
+sourceArchive($benchmarkDb, 2, 'customer', 'Поменялись даты', $caseAt + 1, $history, 'anytour', 100, 8001);
+sourceArchive($benchmarkDb, 3, 'manager', 'Ответ уже на новые даты.', $caseAt + 2, $history, 'anytour', 100, 8001);
+sourceCheck('a later customer turn prevents assignment of the later manager answer',
+    !isset($benchmarkReader->archiveBenchmarkPair($currentQuestion, static fn(): bool => true)['human_manager_reply']));
 
 echo "Virtual reply source regression: {$passed} passed, {$failed} failed\n";
 exit($failed ? 1 : 0);
