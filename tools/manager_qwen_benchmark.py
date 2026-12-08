@@ -3,6 +3,11 @@
 
 Synthetic API baseline: python3 tools/manager_qwen_benchmark.py api
 Private paired replay: python3 tools/manager_qwen_benchmark.py compare-archive WORKER ROOT
+Context and cache replay: python3 tools/manager_qwen_benchmark.py compare-context WORKER ROOT
+Run with --save-review for private case fingerprints and draft review.
+Optional --use-focus reads the private archive ROOT/context-focus.json. Its
+keys are those case fingerprints, with records of selected zero-based keep indices
+and conditions such as {"dates":{"turn":4,"quote":"15 июня"}}.
 CPU comparison: python3 tools/manager_qwen_benchmark.py cpu /path/to/llama-bench /path/to/model.gguf
 Add --quick for a short screening run. Incomplete CPU runs report validated rows
 and return a nonzero exit status.
@@ -12,13 +17,18 @@ Private replay inputs and responses are never included in the output.
 """
 
 import argparse
+import hashlib
 import http.client
 import json
 import math
+import os
+import re
 import runpy
+import stat
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -100,13 +110,17 @@ def api_benchmark(port):
     }
 
 
-def archive_cases(worker, root):
+def archive_case_bank(worker, root):
     # Reuse the same input permissions, shape checks and chronological prefixes as the replay.
     prepare_batch = runpy.run_path(str(worker))["prepare_batch"]
+    return [(path.name, prepare_batch(path)[0])
+            for path in sorted((root / "queue").glob("*.json"), reverse=True)]
+
+
+def archive_cases(worker, root):
     cases = []
     seen = set()
-    batches = [(path.name, prepare_batch(path)[0])
-               for path in sorted((root / "queue").glob("*.json"), reverse=True)]
+    batches = archive_case_bank(worker, root)
     for terminal_step in (True, False):
         for batch, jobs in batches:
             candidates = list({job[0]: job for job in jobs}.values()) if terminal_step else jobs
@@ -120,7 +134,7 @@ def archive_cases(worker, root):
     raise ValueError("insufficient archive steps")
 
 
-def stream_sample(port, system, prompt, thinking, max_tokens):
+def stream_sample(port, system, prompt, thinking, max_tokens, *, cache_prompt=None):
     payload = {
         "model": MODEL, "stream": True, "temperature": 0, "max_tokens": max_tokens,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
@@ -128,6 +142,8 @@ def stream_sample(port, system, prompt, thinking, max_tokens):
         "chat_template_kwargs": {"enable_thinking": thinking},
         "stream_options": {"include_usage": True}, "timings_per_token": True,
     }
+    if cache_prompt is not None:
+        payload["cache_prompt"] = cache_prompt
     started_at = time.time()
     started = time.monotonic()
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=75)
@@ -187,7 +203,15 @@ def stream_sample(port, system, prompt, thinking, max_tokens):
                     and (action != "no_contact" or draft is None)
                     and (action not in ("clarify", "answer_question") or (draft or "").strip())):
                 proposal = candidate
+    cached_tokens = timings.get("cache_n")
+    if type(cached_tokens) is not int or cached_tokens < 0:
+        details = usage.get("prompt_tokens_details") or {}
+        cached_tokens = details.get("cached_tokens") if isinstance(details, dict) else None
+    if type(cached_tokens) is not int or cached_tokens < 0:
+        cached_tokens = None
     return {
+        "cached_prompt_tokens": cached_tokens,
+        "prompt_ms": timings.get("prompt_ms"),
         "started_at": round(started_at, 3),
         "elapsed_ms": round((time.monotonic() - started) * 1000),
         "first_generated_ms": first_generated, "first_visible_ms": first_visible,
@@ -217,6 +241,208 @@ def compare_archive(port, worker, root):
                 current[key] == other[key] for key in ("draft", "next_action")))
         rows.append(samples)
     return {"mode": "compare-archive", "cases": rows}
+
+
+
+# These labels select cases for review. They do not prove that a request changed.
+CHANGE_FIELDS = {
+    "dates": re.compile(r"\b(?:дат[уы]|вылет\w*|\d{1,2}[./]\d{1,2}|\d{1,2}\s+(?:январ\w*|феврал\w*|март\w*|апрел\w*|ма[йяе]|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*))\b", re.I),
+    "budget": re.compile(r"\b(?:бюджет\w*|тыс\w*|руб\w*|дороже|дешевле)\b|₽", re.I),
+    "destination": re.compile(r"\b(?:направлени\w*|стран[ауые]|турци\w*|егип\w*|таиланд\w*|оаэ|вьетнам\w*|мальдив\w*|шри[ -]ланк\w*)\b", re.I),
+}
+CHANGE_CUE = re.compile(r"\b(?:вместо|друг\w*|лучше|тогда|поменя\w*|передум\w*|перенес\w*|исправ\w*|теперь|всё-таки|все-таки|не)\b", re.I)
+BOT_GREETINGS = {"здравствуйте", "добрый день", "добрый вечер", "доброе утро", "привет"}
+COMPACT_SCHEMA = (
+    "\n\nmessages: [роль, текст] или [роль, текст, метаданные] в исходном порядке."
+)
+SHORT_STYLE = (
+    "\nЕсли запрос простой, ответь одной-двумя короткими фразами. "
+    "Оставь rationale одной фразой. Сохрани существенные условия и нужное уточнение."
+)
+
+
+def source_change_cues(prompt):
+    messages = json.loads(prompt)["messages"]
+    last = messages[-1]
+    if last["role"] != "customer" or not CHANGE_CUE.search(last["text"]):
+        return []
+    prior = " ".join(row["text"] for row in messages[:-1] if row["role"] == "customer")
+    return [label for label, pattern in CHANGE_FIELDS.items()
+            if pattern.search(last["text"]) and pattern.search(prior)]
+
+
+def compact_turn(row):
+    turn = [row["role"], row["text"]]
+    metadata = {key: value for key, value in row.items() if key not in {"role", "text"}}
+    if metadata:
+        turn.append(metadata)
+    return turn
+
+
+def compact_context(prompt):
+    source = json.loads(prompt)
+    messages = source["messages"]
+    # Preserve all distinct conditions and explanations. Only a fixed phrase
+    # from the bot can be omitted, and the most recent four turns stay intact.
+    retained = [
+        compact_turn(row) for index, row in enumerate(messages)
+        if index >= len(messages) - 4 or row["role"] != "bot"
+        or set(row) != {"role", "text"}
+        or row["text"].strip().rstrip("!. ").casefold() not in BOT_GREETINGS
+    ]
+    compact = {**source, "messages": retained}
+    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+
+
+def context_case_id(system, prompt):
+    return hashlib.sha256((system + "\n" + prompt).encode()).hexdigest()
+
+
+def focused_context(prompt, focus):
+    source = json.loads(prompt)
+    messages = source["messages"]
+    if (not isinstance(focus, dict) or set(focus) != {"keep", "conditions"}
+            or not isinstance(focus["keep"], list)
+            or not isinstance(focus["conditions"], dict)
+            or not focus["conditions"] or focus["conditions"].keys() - CHANGE_FIELDS.keys()):
+        raise ValueError("invalid focused context")
+    keep = set(range(max(0, len(messages) - 4), len(messages)))
+    for index in focus["keep"]:
+        if type(index) is not int or not 0 <= index < len(messages):
+            raise ValueError("focused turn outside admitted prefix")
+        keep.add(index)
+    conditions = {}
+    for field, evidence in focus["conditions"].items():
+        if not isinstance(evidence, dict) or set(evidence) != {"turn", "quote"}:
+            raise ValueError("invalid condition evidence")
+        index, quote = evidence["turn"], evidence["quote"]
+        if (type(index) is not int or not 0 <= index < len(messages)
+                or messages[index]["role"] != "customer"
+                or not isinstance(quote, str) or not quote.strip() or len(quote) > 160
+                or quote not in messages[index]["text"]):
+            raise ValueError("condition not quoted from an admitted customer turn")
+        keep.add(index)
+        conditions[field] = quote
+    compact = {**source, "messages": [compact_turn(messages[i]) for i in sorted(keep)],
+               "current_conditions": conditions}
+    if len(keep) < len(messages):
+        compact["history_incomplete"] = True
+    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+
+
+def require_private_root(root):
+    mode = root.stat()
+    if not root.is_dir() or root.resolve() != root or mode.st_uid != os.getuid() or mode.st_mode & 0o077:
+        raise ValueError("archive root must be a private canonical directory")
+
+
+def read_context_focus(root):
+    require_private_root(root)
+    with os.fdopen(os.open(root / "context-focus.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        mode = os.fstat(handle.fileno())
+        if not stat.S_ISREG(mode.st_mode) or mode.st_uid != os.getuid() or mode.st_mode & 0o077:
+            raise ValueError("focus annotations must be private")
+        raw = handle.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("focus annotations exceed size limit")
+    focus = json.loads(raw)
+    if not isinstance(focus, dict) or not 1 <= len(focus) <= 5 or any(
+            not re.fullmatch(r"[0-9a-f]{64}", key) for key in focus):
+        raise ValueError("invalid focus annotations")
+    return focus
+
+
+def context_cases(worker, root, focus, limit):
+    candidates = []
+    for _, jobs in archive_case_bank(worker, root):
+        latest = {}
+        for name, _, system, prompt in jobs:
+            candidates.append((system, prompt, latest.get(name), source_change_cues(prompt)))
+            latest[name] = (system, prompt)
+    if focus:
+        chosen = [item for item in candidates if context_case_id(*item[:2]) in focus]
+        if len(chosen) != len(focus) or {context_case_id(*item[:2]) for item in chosen} != focus.keys():
+            raise ValueError("focus annotations do not match unique current archive steps")
+        return chosen
+    # Select a candidate in each requested category first, then fill up to the
+    # requested case budget.
+    selected = []
+    for label in CHANGE_FIELDS:
+        match = next((index for index in reversed(range(len(candidates)))
+                      if label in candidates[index][3] and index not in selected), None)
+        if match is not None:
+            selected.append(match)
+    selected.extend(index for index in reversed(range(len(candidates))) if index not in selected)
+    if not selected:
+        raise ValueError("insufficient archive steps")
+    return [candidates[index] for index in selected[:limit]]
+
+
+def context_sample(port, system, prompt, cache_prompt):
+    try:
+        return stream_sample(port, system, prompt, False, 420, cache_prompt=cache_prompt)
+    except (OSError, http.client.HTTPException, TypeError, ValueError, KeyError) as error:
+        return {"error": type(error).__name__, "valid": False}, None
+
+
+def write_private_review(root, records):
+    require_private_root(root)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root) as handle:
+        json.dump(records, handle, ensure_ascii=False, allow_nan=False)
+        handle.flush()
+        os.fsync(handle.fileno())
+        target = root / ("context-review-" + Path(handle.name).name + ".json")
+        os.link(handle.name, target)
+    return target.name
+
+
+def compare_context(port, worker, root, save_review=False, use_focus=False, limit=5):
+    if save_review:
+        require_private_root(root)
+    focus = read_context_focus(root) if use_focus else {}
+    cases = context_cases(worker, root, focus, limit)
+    measure_api(port, 'Клиент: «Есть ли туры с вылетом из Санкт-Петербурга?»')
+    results, private_review = [], []
+    warm = None
+    for index, (system, prompt, prior, cues) in enumerate(cases):
+        case_id = context_case_id(system, prompt)
+        compact = focused_context(prompt, focus[case_id]) if focus else compact_context(prompt)
+        schema = COMPACT_SCHEMA
+        if focus:
+            schema += "\ncurrent_conditions — указанные клиентом действующие условия. Учитывай последнее изменение."
+        variants = [
+            ("current", system, prompt),
+            ("compact", system + schema, compact),
+            ("compact_short", system + schema + SHORT_STYLE, compact),
+        ]
+        offset = index % len(variants)
+        samples, proposals = {}, {}
+        for name, instructions, user in variants[offset:] + variants[:offset]:
+            samples[name], proposals[name] = context_sample(port, instructions, user, False)
+            samples[name]["input_bytes"] = len(instructions.encode()) + len(user.encode())
+        current = proposals["current"]
+        for name in ("compact", "compact_short"):
+            other = proposals[name]
+            samples[name]["same_action"] = bool(current and other and current["next_action"] == other["next_action"])
+            samples[name]["same_draft"] = bool(current and other and current["draft"] == other["draft"])
+        results.append({"case": index + 1, "change_cues": cues, "cold": samples})
+        if save_review:
+            private_review.append({"case": index + 1, "fingerprint": case_id, "change_cues": cues,
+                                   "original_context": json.loads(prompt), "compact_context": json.loads(compact),
+                                   "proposals": proposals})
+        if not focus and warm is None and prior is not None and prior[0] == system:
+            seed, _ = context_sample(port, system + COMPACT_SCHEMA, compact_context(prior[1]), True)
+            if "error" not in seed:
+                warmed, _ = context_sample(port, system + COMPACT_SCHEMA, compact, True)
+                warm = {"case": index + 1, "cold": samples["compact"], "warm": warmed}
+    status = "incomplete" if any("error" in sample for case in results
+                                 for sample in case["cold"].values()) else "complete"
+    report = {"mode": "compare-context", "status": status, "cases": results, "next_step_cache": warm,
+              "context_profile": "annotated" if focus else "compact_encoding",
+              "quality_review": "pending", "change_cues_are_unverified": True}
+    if save_review:
+        report["private_review_file"] = write_private_review(root, private_review)
+    return report
 
 
 def cpu_benchmark(binary, model, quick=False):
@@ -271,18 +497,27 @@ def main():
     compare.add_argument("worker", type=Path)
     compare.add_argument("root", type=Path)
     compare.add_argument("--port", type=int, default=8088)
+    context = modes.add_parser("compare-context", help="compare compact context and shorter responses on private archive steps")
+    context.add_argument("worker", type=Path)
+    context.add_argument("root", type=Path)
+    context.add_argument("--port", type=int, default=8088)
+    context.add_argument("--use-focus", action="store_true", help="use privately annotated conditions and source turns")
+    context.add_argument("--cases", type=int, choices=range(5, 31), default=5, metavar="5–30")
+    context.add_argument("--save-review", action="store_true", help="write private comparison cases inside the archive root")
     cpu = modes.add_parser("cpu", help="run the CPU thread matrix with llama-bench")
     cpu.add_argument("binary")
     cpu.add_argument("model")
     cpu.add_argument("--quick", action="store_true", help="screen threads on 384 prompt and 48 generation tokens")
     args = parser.parse_args()
-    if args.mode in ("api", "compare-archive") and not 1 <= args.port <= 65535:
+    if args.mode in ("api", "compare-archive", "compare-context") and not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     try:
         if args.mode == "api":
             report = api_benchmark(args.port)
         elif args.mode == "compare-archive":
             report = compare_archive(args.port, args.worker, args.root)
+        elif args.mode == "compare-context":
+            report = compare_context(args.port, args.worker, args.root, args.save_review, args.use_focus, args.cases)
         else:
             report = cpu_benchmark(args.binary, args.model, args.quick)
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, TypeError, ValueError, KeyError) as error:
@@ -290,7 +525,7 @@ def main():
         print(f"benchmark_failed: {type(error).__name__}", file=sys.stderr)
         return 1
     print(json.dumps(report, allow_nan=False))
-    return 1 if args.mode == "cpu" and report["status"] != "complete" else 0
+    return 1 if args.mode in ("cpu", "compare-context") and report["status"] != "complete" else 0
 
 
 if __name__ == "__main__":
