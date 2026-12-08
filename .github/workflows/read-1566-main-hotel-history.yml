@@ -1,4 +1,4 @@
-name: "#1566 Apply the three MAX rows stopped before edit on APP #1921"
+name: "#1566 Independent readback of eleven accepted MAX replacements"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -6,172 +6,112 @@ on:
 permissions:
   contents: read
   actions: read
-  issues: read
-concurrency:
-  group: anytour-authorized-channel-publication
-  cancel-in-progress: false
 jobs:
-  apply:
+  readback:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'fc9daa5be58518bb8d79ef411efe7632f9c858b3' &&
+      github.event.before == '7b8f47b6d2e439b9a0686d5c15dc89fe5129561c' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: a4ae5c4bad7f6ea61f20137fc763be24891ebc4f
           persist-credentials: false
-      - name: Authenticate the fresh eleven-row preparation and current publisher
+      - name: Authenticate exact accepted write receipt
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          mkdir -p pub/prep pub/packet
+          mkdir -p pub/packet
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48128031457" |
             jq -e '.conclusion=="failure" and .head_sha=="fc9daa5be58518bb8d79ef411efe7632f9c858b3" and .run_attempt==1' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16197873810/zip" > pub/previous.zip
-          printf '%s  pub/previous.zip\n' 'c9931a373381f460c29b8cd3c230329935fd9812de0d7e5f649f54202e243d2d' | sha256sum --check
-          unzip -p pub/previous.zip results.jsonl > pub/previous.jsonl
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48127062286" |
-            jq -e '.conclusion=="success" and .head_sha=="bcff3838895ff25588120f50b5c36e89bcafcdd6" and .run_attempt==1' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48127062286/jobs" |
-            jq -e 'any(.jobs[]; .id==147692821147 and .conclusion=="success")' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16199075174/zip" > pub/prep.zip
-          printf '%s  pub/prep.zip\n' '736191c06c097a9c6350e1b6985d01af8148e0a47c0baad47536f3f0da6f2846' | sha256sum --check
-          unzip -q pub/prep.zip -d pub/prep
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48125958632" | jq -e '.conclusion=="success"' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" | jq -e '.object.sha=="597ba988608322f5cb73ea878af5f1cc96f87019"' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/7526298969" > pub/handoff.json
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
-            jq -e '.user.id==226193297 and .body=="PR1921: установлено, выпуск свободен"' >/dev/null
-          python3 - <<'PY'
-          import datetime as dt, hashlib, json, pathlib
-          p=pathlib.Path('pub')
-          h=json.loads((p/'handoff.json').read_text())
-          assert h['id']==7526298969 and h['user']['id']==226193297
-          assert h['updated_at']=='2026-12-08T18:07:15Z'
-          assert '48125958632' in h['body'] and '1+10 MAX' in h['body']
-          line=(p/'prep/registry.log').read_text().strip()
-          assert line.startswith('MAX_NEXT_SAFE_EXISTING_PREP ')
-          r=json.loads(line.split(' ',1)[1])
-          ids=[969,1585,990]
-          assert r['ok'] and r['state']=='read_only' and r['application_sha']=='597ba988608322f5cb73ea878af5f1cc96f87019'
-          assert r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
-          assert r['safe_targets']==11 and r['channel_config_versions']==[2]
-          assert [x['plan']['hotel'] for x in r['pairs']]==[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331]
-          prior=[json.loads(line) for line in (p/'previous.jsonl').read_text().splitlines()]
-          assert len(prior)==11 and all(x['state']=='stopped_before_edit' and x['reason']=='editor_busy' and x['new_posts']==x['ad_writes']==0 for x in prior[:3])
-          assert [x['hotel_id'] for x in prior[3:]]==[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331][3:]
-          assert all(x['state']=='existing_max_message_updated_and_verified' and x['body_photo_button_verified'] for x in prior[3:])
-          assert all(x['plan']['kind']=='registered_unbound_photo_promotion' for x in r['pairs'])
-          observed=dt.datetime.fromisoformat(r['observed_at'])
-          assert dt.datetime.now(dt.timezone.utc)-observed < dt.timedelta(minutes=10)
-          route=json.loads('{"observed_at":"2026-12-08T18:13:22+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"rows":[{"hotel_id":969,"offer_id":"max_969","target_mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1585,"offer_id":"max_1585","target_mid":"mid.ffffc1752b045fed01a186f75b4c5d6b","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":990,"offer_id":"max_990","target_mid":"mid.ffffc1752b045fed01a172aaccdc0caa","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":64371,"offer_id":"max_64371","target_mid":"mid.ffffc1752b045fed01a2088530b23b30","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":15871,"offer_id":"max_15871","target_mid":"mid.ffffc1752b045fed01a236eaab2876e6","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1141,"offer_id":"max_1141","target_mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1293,"offer_id":"max_1293","target_mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1145,"offer_id":"max_1145","target_mid":"mid.ffffc1752b045fed01a17763803462fe","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":15872,"offer_id":"max_15872","target_mid":"mid.ffffc1752b045fed01a23c05bf9e4bd8","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1029,"offer_id":"max_1029","target_mid":"mid.ffffc1752b045fed01a1fe56784d7997","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1331,"offer_id":"max_1331","target_mid":"mid.ffffc1752b045fed01a1f44fc171501c","blockers":[],"route_mode":"original_offer_retained"}],"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/48127558355/job/147694608405"}')
-          route['rows']=[x for x in route['rows'] if x['hotel_id'] in ids]
-          assert [x['hotel_id'] for x in route['rows']]==ids and all(not x['blockers'] and x['route_mode']=='original_offer_retained' for x in route['rows'])
-          assert dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(route['observed_at']) < dt.timedelta(seconds=720)
-          (p/'packet/admission.json').write_text(json.dumps({'config_version':2,'route':route},separators=(',',':')))
-          PY
-          cat > pub/registered-scope.json <<'SCOPE'
-          {"application_sha":"597ba988608322f5cb73ea878af5f1cc96f87019","rows":[[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"],[1585,"max_1585","https://max.ru/channel_anytour/AaG3SAvcEDI","mid.ffffc1752b045fed01a186f75b4c5d6b","https://max.ru/anytour/AaGG91tMXWs","f772edb884717f6c36566c16dedf1db3902b7f9c0d479d8e505aed0dd9be0977"],[990,"max_990","https://max.ru/channel_anytour/AaG3NY7MVQ4","mid.ffffc1752b045fed01a172aaccdc0caa","https://max.ru/anytour/AaFyqszcDKo","51f199fe7545639341616e1c91dcf686af47145ef1db2f44a452736d5a55bce9"],[64371,"max_64371","https://max.ru/channel_anytour/AaG3fregTnc","mid.ffffc1752b045fed01a2088530b23b30","https://max.ru/anytour/AaIIhTCyOzA","82e6d5d9d83bf85a65a4eb605ea89c8a072fc2fc0383b2baef013d5da2c490cc"],[15871,"max_15871","https://max.ru/channel_anytour/AaG2IoR8C5g","mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY","be10c009d1b6d12f7b46a85b3464b043c19cf767b70d711644096e89ec45d7f4"],[1141,"max_1141","https://max.ru/channel_anytour/AaG3GHnoT_M","mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ","f687d6ffff663345e732fd651e866b7060036e1a2cf451576466d3b2dd6fbc1b"],[1293,"max_1293","https://max.ru/channel_anytour/AaG3EIr9LT8","mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE","e275545e9a84e2222a60e6b0aacfce4fa51557b3381f87f37226921242ae90a5"],[1145,"max_1145","https://max.ru/channel_anytour/AaG2_BAhBYc","mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4","c1ee4cd0a4b089481b7773ebfc6ff5f5afc2bcafd5c40345f96a7f334d10935f"],[15872,"max_15872","https://max.ru/channel_anytour/AaG3GHDVRYI","mid.ffffc1752b045fed01a23c05bf9e4bd8","https://max.ru/anytour/AaI8Bb-eS9g","db88179c2940279b22a2a1013524cb59379d84ec21651915d54c7b58850d315a"],[1029,"max_1029","https://max.ru/channel_anytour/AaG3R8y9MrE","mid.ffffc1752b045fed01a1fe56784d7997","https://max.ru/anytour/AaH-VnhNeZc","e6d43d6819bbbf0b0b9eb3aadaa3054be6ba4f1f721063c1fff052ec16e16207"],[1331,"max_1331","https://max.ru/channel_anytour/AaG3R9WhIGA","mid.ffffc1752b045fed01a1f44fc171501c","https://max.ru/anytour/AaH0T8FxUBw","461bf3fcb8e85b74dd1db9a682aca921f476a48a8902fcd1d50481235e6473d8"]]}
-          SCOPE
-          php tests/run_registered_max_source_fence_regression.php
-          php tools/direct_demand/operations/max-existing-photo/editor.php --check-registered-preparation \
-            pub/prep/registry.log "$(sha256sum pub/prep/registry.log | cut -d' ' -f1)" \
-            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" 597ba988608322f5cb73ea878af5f1cc96f87019
-          cp pub/prep/registry.log pub/packet/
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48128492501" |
+            jq -e '.conclusion=="success" and .head_sha=="7b8f47b6d2e439b9a0686d5c15dc89fe5129561c" and .run_attempt==1' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16197873810/zip" > pub/original.zip
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16197254236/zip" > pub/remaining.zip
+          printf '%s  pub/original.zip\n%s  pub/remaining.zip\n' 'c9931a373381f460c29b8cd3c230329935fd9812de0d7e5f649f54202e243d2d' '8f77b9b187838a34adaa857a8d98fe5123a78f376b84ca13a85f85a5b016c0ee' | sha256sum --check
+          unzip -p pub/remaining.zip results.jsonl > pub/packet/results.jsonl
+          unzip -p pub/original.zip results.jsonl | tail -n +4 >> pub/packet/results.jsonl
           cp tools/direct_demand/operations/max-existing-photo/editor.php pub/packet/
-          cat > pub/packet/one.php <<'PHP'
+          python3 - <<'PY'
+          import json,pathlib
+          rows=[json.loads(x) for x in pathlib.Path('pub/packet/results.jsonl').read_text().splitlines() if x.strip()]
+          assert [r['hotel_id'] for r in rows]==[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331]
+          assert all(r['state']=='existing_max_message_updated_and_verified' and r['new_posts']==0 and r['ad_writes']==0 for r in rows)
+          PY
+          cat > pub/packet/readback.php <<'PHP'
           <?php
           declare(strict_types=1);
           ini_set('display_errors','0'); ini_set('log_errors','0');
-          require __DIR__.'/editor.php';
-          $ids=[969,1585,990];
-          $mode=$argv[1]??''; $hotel=filter_var($argv[2]??null,FILTER_VALIDATE_INT);
-          $checkpoint=$argv[3]??null;
+          $packet=$argv[1]??'';
+          require $packet.'/editor.php';
           try {
-            maxEditNeed(in_array($mode,['--prepare','--apply'],true)&&in_array($hotel,$ids,true),'invalid_exact_row');
-            $line=trim((string)file_get_contents(__DIR__.'/registry.log'));
-            maxEditNeed(str_starts_with($line,'MAX_NEXT_SAFE_EXISTING_PREP '),'invalid_preparation');
-            $receipt=json_decode(substr($line,strlen('MAX_NEXT_SAFE_EXISTING_PREP ')),true,64,JSON_THROW_ON_ERROR);
-            $rows=array_values(array_filter($receipt['pairs']??[],static fn(array $r):bool=>($r['plan']['hotel']??null)===$hotel));
-            maxEditNeed(count($rows)===1,'invalid_exact_row');
-            $row=$rows[0]; $plan=$row['plan']; $sha=$row['sha256'];
-            maxEditNeed(hash_equals($sha,hash('sha256',maxEditJson($plan))),'plan_hash_changed');
-            $admission=json_decode((string)file_get_contents(__DIR__.'/admission.json'),true,32,JSON_THROW_ON_ERROR);
-            $routeRows=array_values(array_filter($admission['route']['rows'],static fn(array $r):bool=>($r['hotel_id']??null)===$hotel));
-            maxEditNeed(count($routeRows)===1&&($routeRows[0]['blockers']??null)===[]&&($routeRows[0]['route_mode']??'')==='original_offer_retained',
-              'route_receipt_changed');
-            $approval=$row+['config_version'=>$admission['config_version'],
-              'route_observed_utc'=>$admission['route']['observed_at'],'route_proof_url'=>$admission['route']['proof_url']];
-            $path=__DIR__.'/plan-'.$hotel.'.json'; $raw=maxEditJson($plan);
-            maxEditNeed(file_put_contents($path,$raw)===strlen($raw),'plan_write_failed');
-            $args=['registered-commercial-'.$hotel,$mode==='--prepare'?'--prepare-check':'--apply',$path,$sha,
-              '597ba988608322f5cb73ea878af5f1cc96f87019'];
-            if($mode==='--apply') {
-              maxEditNeed(is_string($checkpoint)&&preg_match('/\A[a-f0-9]{64}\z/D',$checkpoint)===1,'invalid_checkpoint');
-              $args[]=$checkpoint;
+            maxEditNeed(is_dir($packet) && is_file($packet.'/results.jsonl'),'invalid_exact_receipt');
+            maxEditInstalled('597ba988608322f5cb73ea878af5f1cc96f87019');
+            $root=getcwd();
+            ob_start();
+            try {
+              require $root.'/config.php';
+              require_once $root.'/services/ChannelPostRuntime.php';
+              require_once $root.'/services/ChannelPostEntryService.php';
+              require_once $root.'/services/ChannelPostAutomationService.php';
+              require_once $root.'/services/MaxTransport.php';
+            } finally { ob_end_clean(); }
+            $rows=[];
+            foreach(file($packet.'/results.jsonl',FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES)?:[] as $line) {
+              $rows[]=json_decode($line,true,32,JSON_THROW_ON_ERROR);
             }
-            exit(maxEditRun($args,$approval));
+            $ids=[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331];
+            maxEditNeed(array_column($rows,'hotel_id')===$ids,'invalid_exact_receipt');
+            $pdo=ConversationDb::connection();
+            maxEditNeed($pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY')!==false && $pdo->beginTransaction(),
+              'read_only_snapshot_unavailable');
+            $registry=new ChannelPostRegistryService($pdo);
+            $out=[];
+            foreach($rows as $row) {
+              $live=maxEditRead($row['target_mid'],MAIN_MAX);
+              $snapshot=$live['snapshot'];
+              $publication=$registry->publication((int)$row['publication_id']);
+              $buttonUrl=ChannelPostButtonTransport::buttonUrl($publication);
+              $buttonLabel=ChannelPostButtonTransport::buttonLabel($publication);
+              $livePhotos=maxEditPhotos($snapshot);
+              $registryPhotos=maxEditPhotos($publication['snapshot']);
+              maxEditNeed(($publication['state']??'')==='sent'
+                && ($publication['external_message_id']??'')===$row['target_mid']
+                && (int)($publication['version_id']??0)===(int)$row['version_id']
+                && (int)($publication['snapshot']['metadata']['hotel_catalog_id']??0)===(int)$row['hotel_id']
+                && ($snapshot['post_url']??'')===$row['target_url']
+                && (int)($live['message']['timestamp']??0)===(int)$row['target_ms']
+                && count($livePhotos)===1 && $livePhotos===$registryPhotos
+                && hash_equals($row['caption_sha256'],hash('sha256',(string)($snapshot['text']??'')))
+                && hash_equals($row['button_url_sha256'],hash('sha256',$buttonUrl))
+                && hash_equals($row['button_label_sha256'],hash('sha256',$buttonLabel))
+                && ChannelPostIncomingAdapter::containsOnlyButton($snapshot,$buttonUrl,$buttonLabel),
+                'independent_public_readback_mismatch');
+              $out[]=['hotel_id'=>(int)$row['hotel_id'],'publication_id'=>(int)$row['publication_id'],
+                'version_id'=>(int)$row['version_id'],'mid'=>$row['target_mid'],'url'=>$row['target_url'],
+                'photo_ids'=>$livePhotos,'button_verified'=>true,'new_posts'=>0];
+            }
+            $pdo->rollBack();
+            echo maxEditJson(['state'=>'independent_public_readback_verified','accepted'=>count($out),'rows'=>$out,
+              'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'ad_writes'=>0]),"\n";
           } catch(Throwable $e) {
-            $reason=preg_match('/\A[a-z0-9_]{1,100}\z/D',$e->getMessage())?$e->getMessage():'operation_failed';
-            echo maxEditJson(['state'=>'stopped_before_edit','reason'=>$reason,'hotel_id'=>$hotel,'new_posts'=>0,'ad_writes'=>0]),"\n";
+            $reason=preg_match('/\A[a-z0-9_]{1,100}\z/D',$e->getMessage())?$e->getMessage():'readback_failed';
+            echo maxEditJson(['state'=>'independent_public_readback_failed','reason'=>$reason,'provider_writes'=>0,
+              'db_writes'=>0,'new_posts'=>0,'ad_writes'=>0]),"\n";
             exit(2);
-          } finally {
-            if(isset($path)&&is_string($path)) @unlink($path);
           }
           PHP
-          php -l pub/packet/one.php
-          cat > pub/packet/run.sh <<'SH'
-          #!/usr/bin/env bash
-          set -u
-          root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-          ids=(969 1585 990)
-          failed=0
-          run_until_available() {
-            local result="$1" attempt
-            shift
-            for attempt in 1 2 3 4; do
-              if php "$root/one.php" "$@" > "$result"; then return 0; fi
-              if ! php -r '$j=json_decode(file_get_contents($argv[1]),true); exit((($j["state"]??null)==="stopped_before_edit"&&($j["reason"]??null)==="editor_busy"&&($j["new_posts"]??null)===0&&($j["ad_writes"]??null)===0)?0:1);' "$result"; then
-                return 1
-              fi
-              if [ "$attempt" -lt 4 ]; then sleep 5; fi
-            done
-            return 1
-          }
-          : > "$root/results.jsonl"
-          for id in "${ids[@]}"; do
-            if run_until_available "$root/prepare-$id.json" --prepare "$id"; then
-              checkpoint=$(php -r '$j=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR); echo $j["checkpoint_sha256"];' "$root/prepare-$id.json")
-              if run_until_available "$root/apply-$id.json" --apply "$id" "$checkpoint"; then
-                cat "$root/apply-$id.json" >> "$root/results.jsonl"
-              else
-                cat "$root/apply-$id.json" >> "$root/results.jsonl"
-                failed=1
-              fi
-            else
-              cat "$root/prepare-$id.json" >> "$root/results.jsonl"
-              failed=1
-            fi
-          done
-          cat "$root/results.jsonl"
-          exit "$failed"
-          SH
-          chmod 700 pub/packet/run.sh
-      - name: Pin established SSH host continuity and authentication identity
+          php -l pub/packet/readback.php
+      - name: Pin established SSH host continuity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
           KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
         run: |
           set -euo pipefail
           umask 077
@@ -192,36 +132,25 @@ jobs:
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           PY
-      - name: Apply the approved rows sequentially under the existing shared editor
+      - name: Independently read public MAX and canonical registry
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
         run: |
           set -euo pipefail
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php one.php run.sh registry.log admission.json |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -u; umask 077; d=$(mktemp -d /tmp/anytour-max-seven-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; "$d/run.sh"' > pub/results.jsonl || test -s pub/results.jsonl
-          python3 - <<'PY'
-          import json,pathlib
-          rows=[json.loads(x) for x in pathlib.Path('pub/results.jsonl').read_text().splitlines() if x.strip()]
-          ids=[969,1585,990]
-          assert len(rows)==len(ids) and [r.get('hotel_id') for r in rows]==ids
-          accepted=[r for r in rows if r.get('state')=='existing_max_message_updated_and_verified']
-          print('MAX_REGISTERED_COMMERCIAL_BATCH '+json.dumps({'accepted':len(accepted),'held':len(rows)-len(accepted),
-            'new_posts':sum(r.get('new_posts',0) for r in rows),'rows':rows},ensure_ascii=False,separators=(',',':')))
-          assert len(accepted)==len(ids) and all(r.get('new_posts')==0 and r.get('ad_writes')==0 and r.get('body_photo_button_verified') for r in accepted)
-          PY
-      - name: Save exact write and readback receipts
-        if: always()
+          tar -C pub/packet -cf - editor.php readback.php results.jsonl |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -euo pipefail; umask 077; d=$(mktemp -d /tmp/anytour-max-seven-readback-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/readback.php" "$d"' |
+            tee pub/readback.json
+          jq -e '.state=="independent_public_readback_verified" and .accepted==11 and .provider_writes==0 and .db_writes==0 and .new_posts==0 and .ad_writes==0' pub/readback.json
+      - name: Save independent readback
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-pr1921-three-unstarted-commercial-results
-          path: pub/results.jsonl
+          name: issue-1566-pr1921-independent-readback
+          path: pub/readback.json
           retention-days: 14
-          if-no-files-found: warn
       - name: Remove temporary connection material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
