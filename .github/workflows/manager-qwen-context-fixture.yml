@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8cb9d08ce7a61b6e06be67dcea9240af8d9d33e5
+          ref: a94b81a8d50053099fe6f525b825b272992fedc8
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -267,4 +267,4 @@ jobs:
       - name: Read canonical production admission for PR 1904
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/release_priority.js --admit 1904 8cb9d08ce7a61b6e06be67dcea9240af8d9d33e5 f848a1e6d0c9ebccec85b18cf8585b46a662e19e
+        run: node tools/release_priority.js --admit 1904 a94b81a8d50053099fe6f525b825b272992fedc8 f848a1e6d0c9ebccec85b18cf8585b46a662e19e
