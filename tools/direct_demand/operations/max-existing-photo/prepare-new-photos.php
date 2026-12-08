@@ -5,6 +5,7 @@ declare(strict_types=1);
 const MAIN_CHANNEL = '-68765999669267';
 const SECOND_CHANNEL = '-72182945320979';
 const CHANNEL_QUOTA = 350;
+const REPUBLICATION_REVIEW_INPUT = '267cf2889e76fc06cb1f04e85008dafd5bac8a18c4478c7d81c4e9516dcdabc9';
 const DESTINATIONS = [
     'https://max.ru/anytour' => [MAIN_CHANNEL, 4],
     'https://max.ru/channel_anytoour' => [SECOND_CHANNEL, 3],
@@ -111,6 +112,28 @@ function readChannelArchive(string $id): array
     throw new RuntimeException('archive_read_incomplete');
 }
 
+function priorPublicationForReview(int $hotel, string $digest, string $destination, array $livePosts): ?array
+{
+    $path = OP_ROOT . '/issue1566-main-max-hotel-' . $hotel . '-v1/publication.json';
+    if (!file_exists($path) && !is_link($path)) return null;
+
+    // The owner-named seven-card input can be prepared again if its first send is fully reconciled.
+    requireProof($destination === 'https://max.ru/anytour' && hash_equals(REPUBLICATION_REVIEW_INPUT, $digest)
+        && realpath($path) === $path && is_file($path) && filesize($path) <= 65536, 'prior_operation_requires_reconciliation');
+    $record = json_decode(file_get_contents($path), true, 32, JSON_THROW_ON_ERROR);
+    $mid = $record['mid'] ?? null;
+    requireProof(($record['hotel_id'] ?? null) === $hotel && ($record['state'] ?? '') === 'published_native_verified'
+        && ($record['post_write_attempts'] ?? null) === 1 && is_string($mid)
+        && preg_match('/\Amid[.]ffffc1752b045fed[a-f0-9]{16}\z/D', $mid) === 1 && !isset($livePosts[$mid]),
+        'prior_operation_requires_reconciliation');
+    $response = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/' . $mid, [], null);
+    $status = (int)($response['http'] ?? 0);
+    if ($status === 429 || $status === 503) throw new RuntimeException('provider_retry_after_stop');
+    requireProof($status === 404 && empty($response['transport_error']), 'prior_operation_requires_reconciliation');
+
+    return ['mid'=>$mid, 'receipt_sha256'=>hash_file('sha256', $path), 'provider_http'=>$status];
+}
+
 function runPreparation(array $rows, string $application, string $digest, string $destination): array
 {
     requireProof(getcwd() === APP && preg_match('/\A[a-f0-9]{40}\z/D', $application) === 1
@@ -151,7 +174,8 @@ function runPreparation(array $rows, string $application, string $digest, string
             $snapshot = json_decode($entry['snapshot_json'], true, 64, JSON_THROW_ON_ERROR);
             $receipt = json_decode($entry['receipt_json'] ?? 'null', true, 64, JSON_THROW_ON_ERROR);
             $hotel = (int)($snapshot['metadata']['hotel_catalog_id'] ?? $receipt['hotel_id'] ?? 0);
-            $registrySnapshots[] = ['hotel_id'=>$hotel, 'text'=>(string)($snapshot['text'] ?? '')];
+            $registrySnapshots[] = ['hotel_id'=>$hotel, 'text'=>(string)($snapshot['text'] ?? ''),
+                'mid'=>$entry['external_message_id'], 'post_channel_id'=>(int)$entry['post_channel_id']];
             if ((int)$entry['post_channel_id'] === $destinationRegistryId && $hotel > 0) {
                 $targetHotelsByMid[$entry['external_message_id']] = $hotel;
             }
@@ -182,8 +206,12 @@ function runPreparation(array $rows, string $application, string $digest, string
             $canonical = $map['bindings_by_post_id'][(string)$row['source_max_publication_id']] ?? null;
             requireProof((int)($canonical['hotel_id'] ?? 0) === $id && ($canonical['post_url'] ?? '') === $row['source_max_url']
                 && ($canonical['offer_id'] ?? '') === $row['offer_id'], 'canonical_offer_changed');
-            requireProof(!file_exists(OP_ROOT . '/issue1566-main-max-hotel-' . $id . '-v1/publication.json'), 'prior_operation_requires_reconciliation');
+            $prior = priorPublicationForReview($id, $digest, $destination, $archives[$destinationChannel]);
             foreach ($registrySnapshots as $snap) {
+                if ($prior !== null && $snap['post_channel_id'] === $destinationRegistryId
+                    && $snap['mid'] === $prior['mid'] && $snap['hotel_id'] === $id) {
+                    continue;
+                }
                 requireProof($snap['hotel_id'] !== $id && !matchHotel($snap['text'], $row),
                     'hotel_already_in_large_channel_registry');
             }
@@ -196,7 +224,10 @@ function runPreparation(array $rows, string $application, string $digest, string
             $proof += sourcePhoto($sourceRows[$id] ?? [], $row);
             requireProof(method_exists($registry, 'registerReviewedMaxPhotoPublication')
                 || ($channel['button_text'] ?? '') === CTA, 'publisher_button_label_requires_review');
-            $proof['state'] = 'ready_for_admission';
+            if ($prior !== null) {
+                $proof['prior_publication'] = $prior;
+            }
+            $proof['state'] = $prior === null ? 'ready_for_admission' : 'ready_for_republication_review';
             $spots--;
         } catch (RuntimeException $error) {
             $reason = $error->getMessage();
