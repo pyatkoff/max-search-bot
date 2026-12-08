@@ -38,6 +38,10 @@ function define_source(string $source):void {
     eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use RuntimeException; use Throwable; '.$source);
 }
 function monitor_price_require(bool $ok,string $reason):void { if(!$ok)throw new RuntimeException($reason); }
+function v2_hmp_request(array $request,string $today):array {
+    check($request['dateFrom']>$today && $request['dateFrom']<=$request['dateTo'],'retained_source_requires_a_future_departure');
+    return $request;
+}
 function reset_fixture(array $replies=[]):void {
     global $fixture;
     $stat=['dev'=>1,'ino'=>2,'size'=>123,'mtime'=>5,'ctime'=>6];
@@ -419,5 +423,32 @@ foreach (['old'=>'unconfirmed_provider_attempt_unchanged','target'=>'partial_wri
     eval('namespace '.__NAMESPACE__.'; foreach ([$hotel,903] as $tv) {'.$held.'$writes[]=$tv;}');
     check($writes===[903] && $state['holds'][$hotel]['reason']===$reason,
         'restart_skips_any_provider_write_for_held_hotel');
+}
+
+// Exercise the real child scope and snapshot receipt without opening a database.
+$localScope=source_between($driver,"        \$now=(string)\$pdo->query('SELECT NOW()')->fetchColumn();",'        $statement=$pdo->prepare(');
+define_source(source_function($driver,'hook_snapshot_batch'));
+foreach ([
+    ['2026-12-08','2026-12-09','2026-12-10','2027-11-30'],
+    ['2026-12-31','2027-01-01','2027-01-02','2027-11-30'],
+] as [$startDay,$midnightDay,$tomorrow,$lastDay]) {
+    $passDay=new DateTimeImmutable($startDay,new \DateTimeZone('Europe/Moscow'));
+    foreach ([[$startDay.' 23:59:59',$midnightDay],[$midnightDay.' 00:00:00',$tomorrow]] as [$clock,$expectedFrom]) {
+        $read=static function(string $url)use($localScope,$lastDay,$midnightDay,$clock,$expectedFrom):string {
+            parse_str(parse_url($url,PHP_URL_QUERY),$request);
+            check($request['dateFrom']===$midnightDay && $request['dateTo']===$lastDay,'retained_source_pass_horizon_shifted');
+            $pdo=new class($clock) {
+                public function __construct(private string $clock) {}
+                public function query(string $sql):self { check($sql==='SELECT NOW()','unexpected_source_clock_query');return $this; }
+                public function fetchColumn():string { return $this->clock; }
+            };
+            eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use DateTimeZone; '.$localScope);
+            check($scope['dateFrom']===$expectedFrom && $scope['dateTo']===$lastDay,'retained_source_database_day_diverged');
+            return json_encode(['ok'=>true,'scope'=>$scope,'items'=>[['tourvisorHotelId'=>236]]],JSON_THROW_ON_ERROR);
+        };
+        $snapshot=hook_snapshot_batch([236],$passDay,$read)[236];
+        parse_str(parse_url($snapshot['sourceUrl'],PHP_URL_QUERY),$recordedScope);
+        check($recordedScope===$snapshot['scope'],'retained_source_receipt_binds_the_effective_scope');
+    }
 }
 echo 'MONITOR_PRICE_DRIVER_RELIABILITY_OK cases='.$cases."\n";
