@@ -127,8 +127,14 @@ async function authenticateUpload(api,run,location,job,attempt) {
   if(first)check(artifact.digest==='sha256:bd934b04042b76bf8faf08cbb8cd5ab29358241ca41c9e297a4ca160b5befe15',
     'pr1921_original_artifact_changed');
   const proof=R.validatePublication(await R.artifactJson(api,artifact,R.PUBLICATION_FILE,run,name,{branch:branchName}),location.record);
-  check(proof.commit===location.commit && proof.blob===location.blob && proof.record_digest===location.record_digest,
-    'pr1921_publication_binding_changed');
+  check(proof.blob===location.blob && proof.record_digest===location.record_digest
+    && (!first||proof.commit===original.commit),'pr1921_publication_binding_changed');
+  if(proof.commit!==location.commit){
+    const published=await R.readRecord(api,proof.commit);
+    check(published.blob===proof.blob && published.record_digest===proof.record_digest,
+      'pr1921_publication_binding_changed');
+    await R.requireAncestry(api,proof.commit,location.commit);
+  }
   return steps[0];
 }
 
@@ -277,7 +283,11 @@ async function gateProofs(api,source,{wait=false,sleep,now=Date.now}={}) {
         return await Promise.all(candidates.map(async({path,g,run})=>{
           const jobs=R.boundedList(await get(attemptJobs(run.id)),'jobs','pr1921_recovery_jobs_incomplete');
           check(jobs.length===1,'pr1921_recovery_jobs_incomplete');
-          attestJob(jobs[0],run,g.name,'success');
+          const job=jobs[0];
+          if(job.run_id===run.id && job.run_attempt===1 && job.name===g.name && job.head_sha===source
+            && job.status==='in_progress' && job.conclusion===null)
+            throw new R.Refusal('pr1921_recovery_jobs_incomplete');
+          attestJob(job,run,g.name,'success');
           requireSteps(C,jobs[0],[R.RESOLVER_STEP,sshStep,...g.success],'success');
           if(g.run===monitor)requireSteps(C,jobs[0],protectedMonitor,'skipped');
           return {path,run_id:String(run.id),run_attempt:1,head_sha:source,conclusion:'success'};
