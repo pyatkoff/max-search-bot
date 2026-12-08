@@ -102,21 +102,21 @@ without feeding that response to any proposal model.
 
 Use the existing private review and lesson store. Hide model and manager labels,
 shuffle candidates per case, and review against the admitted prefix and facts.
-Record each of these dimensions independently:
+Record the dimensions independently.
 
-- Factual accuracy: flag invented price, availability, inclusions, eligibility
+- **Factual accuracy.** Flag invented price, availability, inclusions, eligibility
   and promises. Mark absent evidence explicitly and never reward guessing.
-- Trip requirements: check destination, dates and flexibility, departure city,
+- **Trip requirements.** Check destination, dates and flexibility, departure city,
   budget, passengers and children, lodging and meal preferences, and the
   distinction between multiple trips. Record each new or changed condition
   that is lost or misapplied.
-- Helpfulness: score whole answers, relevant clarification and a usable next
-  action. A request to do a search without supporting facts is not an offer.
-- Commercial usefulness: score whether the answer advances the booking
+- **Helpfulness.** Score whole answers, relevant clarification and a usable next
+  action. Evaluate an offer against the available evidence for the proposal.
+- **Commercial usefulness.** Score whether the answer advances the booking
   conversation without unsupported promises. Track actual manager adoption and
-  downstream booking separately on existing approved channels. Historical
-  booking after a human answer is not proof of lift from an unshown candidate.
-- Response time: record launch-to-completion per attempt, and separately
+  downstream booking separately on existing approved channels. Treat historical
+  bookings after a manager's reply as observations for the historical baseline.
+- **Response time.** Record launch-to-completion per attempt, and separately
   step-to-first-draft for the existing Manager2 path. Report sample sizes,
   validity, failures, timeouts, p50 and p90 for comparable cohorts.
 
@@ -155,6 +155,5 @@ Start with corrected trip requirements and source-grounded price rules.
 External cases require the existing privacy admission and a verified remaining
 budget. Reuse an existing authorized model invocation when available. Run
 additional calls only within an explicitly confirmed existing allocation.
-Budget-excluded model steps remain visible in coverage. No new cloud calls,
-trainer, proof of model quality or customer-facing path are added by the archive
-comparison CLI.
+Budget-excluded model steps remain visible in coverage. The archive comparison
+CLI uses the approved local routes and stores private receipts for later review.
