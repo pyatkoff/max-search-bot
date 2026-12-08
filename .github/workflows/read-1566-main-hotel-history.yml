@@ -1,4 +1,4 @@
-name: "#1566 Apply approved registered MAX replacements on APP #1921"
+name: "#1566 Apply the three MAX rows stopped before edit on APP #1921"
 on:
   push:
     branches: [audit/1566-main-hotel-registry-20261119]
@@ -16,7 +16,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '6cd61856530b7222d49a6d6fce75a845a840d28f' &&
+      github.event.before == 'fc9daa5be58518bb8d79ef411efe7632f9c858b3' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -34,6 +34,11 @@ jobs:
           set -euo pipefail
           umask 077
           mkdir -p pub/prep pub/packet
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48128031457" |
+            jq -e '.conclusion=="failure" and .head_sha=="fc9daa5be58518bb8d79ef411efe7632f9c858b3" and .run_attempt==1' >/dev/null
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/16197873810/zip" > pub/previous.zip
+          printf '%s  pub/previous.zip\n' 'c9931a373381f460c29b8cd3c230329935fd9812de0d7e5f649f54202e243d2d' | sha256sum --check
+          unzip -p pub/previous.zip results.jsonl > pub/previous.jsonl
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48127062286" |
             jq -e '.conclusion=="success" and .head_sha=="bcff3838895ff25588120f50b5c36e89bcafcdd6" and .run_attempt==1' >/dev/null
           gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48127062286/jobs" |
@@ -56,15 +61,20 @@ jobs:
           line=(p/'prep/registry.log').read_text().strip()
           assert line.startswith('MAX_NEXT_SAFE_EXISTING_PREP ')
           r=json.loads(line.split(' ',1)[1])
-          ids=[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331]
+          ids=[969,1585,990]
           assert r['ok'] and r['state']=='read_only' and r['application_sha']=='597ba988608322f5cb73ea878af5f1cc96f87019'
           assert r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
           assert r['safe_targets']==11 and r['channel_config_versions']==[2]
-          assert [x['plan']['hotel'] for x in r['pairs']]==ids
+          assert [x['plan']['hotel'] for x in r['pairs']]==[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331]
+          prior=[json.loads(line) for line in (p/'previous.jsonl').read_text().splitlines()]
+          assert len(prior)==11 and all(x['state']=='stopped_before_edit' and x['reason']=='editor_busy' and x['new_posts']==x['ad_writes']==0 for x in prior[:3])
+          assert [x['hotel_id'] for x in prior[3:]]==[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331][3:]
+          assert all(x['state']=='existing_max_message_updated_and_verified' and x['body_photo_button_verified'] for x in prior[3:])
           assert all(x['plan']['kind']=='registered_unbound_photo_promotion' for x in r['pairs'])
           observed=dt.datetime.fromisoformat(r['observed_at'])
           assert dt.datetime.now(dt.timezone.utc)-observed < dt.timedelta(minutes=10)
           route=json.loads('{"observed_at":"2026-12-08T18:13:22+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"rows":[{"hotel_id":969,"offer_id":"max_969","target_mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1585,"offer_id":"max_1585","target_mid":"mid.ffffc1752b045fed01a186f75b4c5d6b","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":990,"offer_id":"max_990","target_mid":"mid.ffffc1752b045fed01a172aaccdc0caa","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":64371,"offer_id":"max_64371","target_mid":"mid.ffffc1752b045fed01a2088530b23b30","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":15871,"offer_id":"max_15871","target_mid":"mid.ffffc1752b045fed01a236eaab2876e6","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1141,"offer_id":"max_1141","target_mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1293,"offer_id":"max_1293","target_mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1145,"offer_id":"max_1145","target_mid":"mid.ffffc1752b045fed01a17763803462fe","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":15872,"offer_id":"max_15872","target_mid":"mid.ffffc1752b045fed01a23c05bf9e4bd8","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1029,"offer_id":"max_1029","target_mid":"mid.ffffc1752b045fed01a1fe56784d7997","blockers":[],"route_mode":"original_offer_retained"},{"hotel_id":1331,"offer_id":"max_1331","target_mid":"mid.ffffc1752b045fed01a1f44fc171501c","blockers":[],"route_mode":"original_offer_retained"}],"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/48127558355/job/147694608405"}')
+          route['rows']=[x for x in route['rows'] if x['hotel_id'] in ids]
           assert [x['hotel_id'] for x in route['rows']]==ids and all(not x['blockers'] and x['route_mode']=='original_offer_retained' for x in route['rows'])
           assert dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(route['observed_at']) < dt.timedelta(seconds=720)
           (p/'packet/admission.json').write_text(json.dumps({'config_version':2,'route':route},separators=(',',':')))
@@ -83,7 +93,7 @@ jobs:
           declare(strict_types=1);
           ini_set('display_errors','0'); ini_set('log_errors','0');
           require __DIR__.'/editor.php';
-          $ids=[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331];
+          $ids=[969,1585,990];
           $mode=$argv[1]??''; $hotel=filter_var($argv[2]??null,FILTER_VALIDATE_INT);
           $checkpoint=$argv[3]??null;
           try {
@@ -123,13 +133,25 @@ jobs:
           #!/usr/bin/env bash
           set -u
           root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-          ids=(969 1585 990 64371 15871 1141 1293 1145 15872 1029 1331)
+          ids=(969 1585 990)
           failed=0
+          run_until_available() {
+            local result="$1" attempt
+            shift
+            for attempt in 1 2 3 4; do
+              if php "$root/one.php" "$@" > "$result"; then return 0; fi
+              if ! php -r '$j=json_decode(file_get_contents($argv[1]),true); exit((($j["state"]??null)==="stopped_before_edit"&&($j["reason"]??null)==="editor_busy"&&($j["new_posts"]??null)===0&&($j["ad_writes"]??null)===0)?0:1);' "$result"; then
+                return 1
+              fi
+              if [ "$attempt" -lt 4 ]; then sleep 5; fi
+            done
+            return 1
+          }
           : > "$root/results.jsonl"
           for id in "${ids[@]}"; do
-            if php "$root/one.php" --prepare "$id" > "$root/prepare-$id.json"; then
+            if run_until_available "$root/prepare-$id.json" --prepare "$id"; then
               checkpoint=$(php -r '$j=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR); echo $j["checkpoint_sha256"];' "$root/prepare-$id.json")
-              if php "$root/one.php" --apply "$id" "$checkpoint" > "$root/apply-$id.json"; then
+              if run_until_available "$root/apply-$id.json" --apply "$id" "$checkpoint"; then
                 cat "$root/apply-$id.json" >> "$root/results.jsonl"
               else
                 cat "$root/apply-$id.json" >> "$root/results.jsonl"
@@ -185,7 +207,7 @@ jobs:
           python3 - <<'PY'
           import json,pathlib
           rows=[json.loads(x) for x in pathlib.Path('pub/results.jsonl').read_text().splitlines() if x.strip()]
-          ids=[969,1585,990,64371,15871,1141,1293,1145,15872,1029,1331]
+          ids=[969,1585,990]
           assert len(rows)==len(ids) and [r.get('hotel_id') for r in rows]==ids
           accepted=[r for r in rows if r.get('state')=='existing_max_message_updated_and_verified']
           print('MAX_REGISTERED_COMMERCIAL_BATCH '+json.dumps({'accepted':len(accepted),'held':len(rows)-len(accepted),
@@ -196,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-pr1921-registered-commercial-results
+          name: issue-1566-pr1921-three-unstarted-commercial-results
           path: pub/results.jsonl
           retention-days: 14
           if-no-files-found: warn
