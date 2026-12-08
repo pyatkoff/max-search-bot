@@ -1,4 +1,4 @@
-name: "#1566 Read full target captions and canonical source cards"
+name: "#1566 Review single-hotel archive candidates excluded by exact catalog spellings"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '6f5c2d689c28208aa60ae75262998b8015e7a89b' &&
+      github.event.before == 'c57f24f360c0d4c2b5956f41a4999b02cf3ef2b8' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -311,22 +311,28 @@ jobs:
                   'first_wave'=>isset($targetExpected[$row['url']])];
           }
           $out['remaining_archive_class_counts'] = $classCounts;
-          $detailRows = [];
+          $review = [];
+          $counts = ['clear_comparison'=>0,'old_channel_duplicate'=>0,'for_manual_identity_review'=>0];
           foreach ($archiveRows as $url=>$target) {
-              $tvHits = $captionHits[$url]??[];
-              $first = isset($targetExpected[$url]);
-              if (!$first && (count($tvHits)!==1 || isset($tvSets['anytour'][$tvHits[0]]))) continue;
-              $tv = $tvHits[0]??null;
-              $index = $targetPosts[$url]??[];
-              $detailRows[] = [
-                  'tv'=>$tv,'target'=>$url,'mid'=>$index['mid']??'', 'first_wave'=>$first,'media'=>$target['media'],
-                  'caption'=>mb_substr($target['caption'],0,1800),
-                  'source_url_on_app'=>$sourceByTv[$tv]??null,
-                  'runtime_source_live'=>isset($seenSourceUrls[$sourceByTv[$tv]??'']),
-                  'source_url_in_github'=>$first ? ($exactSourceRows[array_search($tv,array_column($exactSourceRows,'tv'),true)]['source']??null) : null,
-              ];
+              $matches = $captionHits[$url]??[];
+              if (isset($targetExpected[$url])) continue;
+              $caption = $target['caption'];
+              $markers = preg_match_all('/^.{0,115}?(?:[1-5]\h*(?:\*|★))(?:\h|$)/mu',$caption) ?: 0;
+              $multi = $markers>=2 || count($matches)>1
+                  || preg_match('/(?:подборк\p{L}* (?:туров|отелей)|вариант\p{L}* отелей|список .{0,30}отелей|предложения в .{0,40}отели|видео с разных отелей)/iu',$caption);
+              if ($multi) { $counts['clear_comparison']++; continue; }
+              if (count($matches)===1 && isset($tvSets['anytour'][$matches[0]])) { $counts['old_channel_duplicate']++; continue; }
+              if (!in_array($target['media'],[['image'],['video']],true)) continue;
+              $lines = preg_split('/\R/u',$caption) ?: [];
+              $lines = array_values(array_filter(array_map('trim',$lines),static fn(string $line)=>$line!==''));
+              $likely = preg_match('/(?:отел\p{L}*|resort|village|hotel|palace|beach|отдыхали|наш номер)/ui',$caption) === 1;
+              $review[] = ['target'=>$url,'media'=>$target['media'][0],'mid'=>$targetPosts[$url]['mid']??'',
+                  'markers'=>$markers,'likely_mentions_hotel'=>$likely,'existing_matches'=>$matches,
+                  'first_lines'=>array_map(static fn(string $line)=>mb_substr($line,0,180),array_slice($lines,0,3))];
+              $counts['for_manual_identity_review']++;
           }
-          $out['isolated_candidates'] = $detailRows;
+          $out['expanded_archive_screen_counts'] = $counts;
+          $out['expanded_archive_screen'] = $review;
           $out['observed_at'] = gmdate(DATE_ATOM);
               $out['ok'] = true;
           } catch (Throwable $e) {
