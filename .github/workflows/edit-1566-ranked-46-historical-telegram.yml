@@ -1,7 +1,7 @@
 name: "#1566 Apply approved ranked Telegram hotel transfers"
 on:
   push:
-    branches: [ops/anytour-hotel-ranked-46-apply-20261123, ops/anytour-hotel-ranked-37-continue-20261123, ops/anytour-hotel-ranked-resume-20261124, "ops/anytour-hotel-ranked-after-*", "ops/anytour-hotel-ranked-plan-*", "ops/anytour-hotel-ranked-data-*", ops/anytour-publisher-keyboard-1047-20261125, ops/anytour-publisher-media-1058-20261126, ops/anytour-publisher-hotel-button-wave-20261207, ops/anytour-publisher-hotel-button-wave-retry-20261207, ops/anytour-publisher-registered-buttons-20261208, ops/anytour-publisher-legacy-photo-wave-20261207, ops/anytour-publisher-legacy-photo-wave-next-20261207, ops/anytour-publisher-legacy-photo-wave-continue-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207]
+    branches: ["ops/anytour-hotel-v36-data-*", ops/anytour-hotel-ranked-46-apply-20261123, ops/anytour-hotel-ranked-37-continue-20261123, ops/anytour-hotel-ranked-resume-20261124, "ops/anytour-hotel-ranked-after-*", "ops/anytour-hotel-ranked-plan-*", "ops/anytour-hotel-ranked-data-*", ops/anytour-publisher-keyboard-1047-20261125, ops/anytour-publisher-media-1058-20261126, ops/anytour-publisher-hotel-button-wave-20261207, ops/anytour-publisher-hotel-button-wave-retry-20261207, ops/anytour-publisher-registered-buttons-20261208, ops/anytour-publisher-legacy-photo-wave-20261207, ops/anytour-publisher-legacy-photo-wave-next-20261207, ops/anytour-publisher-legacy-photo-wave-continue-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-resume-20261207, ops/anytour-publisher-legacy-photo-wave-priority-two-resume2-20261207]
 permissions:
   contents: read
   actions: read
@@ -14,6 +14,7 @@ jobs:
   transfer:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
+      !startsWith(github.ref, 'refs/heads/ops/anytour-hotel-v36-data-') &&
       github.actor == 'pyatkoff' &&
       ((github.event.created == true && github.event.before == '0000000000000000000000000000000000000000') ||
        (github.ref == 'refs/heads/ops/anytour-hotel-ranked-after-45372056681' && github.event.created == false &&
@@ -462,3 +463,124 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/ranked-parent.json" "$RUNNER_TEMP/ranked-packet.json"
+
+  v36-transfer:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' &&
+      startsWith(github.ref, 'refs/heads/ops/anytour-hotel-v36-data-') &&
+      github.event.created == true &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    steps:
+      - name: Check out the exact data packet
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out trusted publisher code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: .trusted-editor
+          persist-credentials: false
+      - name: Authenticate native source and advertising receipts before loading credentials
+        id: v36
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node .trusted-editor/tools/resolve_telegram_v36_wave.js >> "$GITHUB_OUTPUT"
+      - name: Validate the positional input and the read-only evidence
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKET_PATH: ${{ steps.v36.outputs.packet_path }}
+          PACKET_SHA: ${{ steps.v36.outputs.packet_sha }}
+          APPLICATION_SHA: ${{ steps.v36.outputs.application_sha }}
+          NATIVE_ARTIFACT: ${{ steps.v36.outputs.native_artifact }}
+          NATIVE_SHA: ${{ steps.v36.outputs.native_sha }}
+          ADS_ARTIFACT: ${{ steps.v36.outputs.ads_artifact }}
+          ADS_SHA: ${{ steps.v36.outputs.ads_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PACKET_SHA" =~ ^[a-f0-9]{64}$ && "$PACKET_PATH" == "config/telegram_v36_wave_$PACKET_SHA.json" ]]
+          [[ "$APPLICATION_SHA" =~ ^[a-f0-9]{40}$ && "$NATIVE_ARTIFACT" =~ ^[1-9][0-9]{0,19}$ && "$ADS_ARTIFACT" =~ ^[1-9][0-9]{0,19}$ ]]
+          test "$(git -C .trusted-editor rev-parse HEAD)" = "$APPLICATION_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s  %s\n' "$PACKET_SHA" "$PACKET_PATH" | sha256sum --check
+          cp "$PACKET_PATH" "$RUNNER_TEMP/v36-plan.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$NATIVE_ARTIFACT/zip" > "$RUNNER_TEMP/v36-native.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ADS_ARTIFACT/zip" > "$RUNNER_TEMP/v36-ads.zip"
+          python3 .trusted-editor/tools/verify_telegram_v36_wave.py "$RUNNER_TEMP/v36-plan.json" "$RUNNER_TEMP/v36-native.zip" "$NATIVE_SHA" "$RUNNER_TEMP/v36-ads.zip" "$ADS_SHA"
+          result=$(php .trusted-editor/tools/anytour_telegram_v36_transfer.php --check "$PACKET_SHA" "$APPLICATION_SHA" "$GITHUB_RUN_ID" 0 < "$RUNNER_TEMP/v36-plan.json")
+          chunks=$(jq -er 'select(.ok == true and .provider_writes == 0) | .chunks | select(. >= 10 and . <= 20)' <<< "$result")
+          printf 'chunks=%s\n' "$chunks" >> "$GITHUB_OUTPUT"
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Run existing publisher in five-row portions and retain both edit receipts
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          APPLICATION_SHA: ${{ steps.v36.outputs.application_sha }}
+          PACKET_SHA: ${{ steps.v36.outputs.packet_sha }}
+          CHUNKS: ${{ steps.input.outputs.chunks }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CHUNKS" =~ ^(1[0-9]|20)$ && "$PACKET_SHA" =~ ^[a-f0-9]{64}$ && "$APPLICATION_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          umask 077
+          mkdir -p v36-receipts
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          remote='set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru'
+          for ((batch=0; batch<CHUNKS; batch++)); do
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote; php tools/anytour_telegram_v36_transfer.php --apply $PACKET_SHA $APPLICATION_SHA $GITHUB_RUN_ID $batch" < "$RUNNER_TEMP/v36-plan.json" | tee "v36-receipts/$batch.jsonl"
+          done
+      - name: Retain the sanitized phase outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-v36-wave-outcomes
+          path: v36-receipts/*.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/v36-plan.json"

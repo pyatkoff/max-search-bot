@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/AnyTourPublisherV36WavePlan.php';
+
 /** Reviewable installed scope for an initial edit of a historical photo post. */
 final class AnyTourPublisherLegacyPhotoWave
 {
@@ -17,7 +19,7 @@ final class AnyTourPublisherLegacyPhotoWave
 
     public static function supports(string $digest): bool
     {
-        return self::path($digest) !== null;
+        return self::path($digest) !== null || AnyTourPublisherV36WavePlan::supports($digest);
     }
 
     private static function path(string $digest): ?string
@@ -52,6 +54,9 @@ final class AnyTourPublisherLegacyPhotoWave
 
     public static function row(string $digest, string $mid): ?array
     {
+        if (AnyTourPublisherV36WavePlan::supports($digest)) {
+            return AnyTourPublisherV36WavePlan::row($digest, $mid);
+        }
         foreach (self::plan($digest)['rows'] as $row) {
             if ($row['target_message_id'] === $mid) return $row;
         }
