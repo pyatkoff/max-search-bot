@@ -132,7 +132,7 @@ class ConversationRecorder
                 &&ctype_digit($inputId)&&(int)$inputId>0&&!$pdo->inTransaction()){
                 try {
                     require_once __DIR__.'/ManagerAutomaticDraftService.php';
-                    ManagerAutomaticDraftService::dispatch($conversationId,(int)$inputId);
+                    ManagerAutomaticDraftService::dispatchInbound($pdo,$conversationId,(int)$inputId);
                 }catch(Throwable $ignored){/* Input is already stored. The minute tick can recover. */}
             }
             return true;

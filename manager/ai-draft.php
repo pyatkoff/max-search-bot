@@ -7,7 +7,7 @@ require_once __DIR__.'/lib/ManagerHttp.php';
 require_once dirname(__DIR__).'/services/ManagerAiDraftContextService.php';
 require_once dirname(__DIR__).'/services/ManagerAiDraftService.php';
 require_once dirname(__DIR__).'/services/ManagerAiDraftFeedbackService.php';
-require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+require_once dirname(__DIR__).'/services/ManagerPreparedReplyService.php';
 require_once dirname(__DIR__).'/services/ManagerAiReplyAdmission.php';
 
 ManagerHttp::startJson();
@@ -119,6 +119,7 @@ try {
             aiDraftRespond(['ok'=>true,'requested'=>true,'queued'=>false,'preparation_state'=>'ready']+$projection+$policyProjection);
         }
         if(($before['project_key']??null)==='anytour'){
+            require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
             $requested=ManagerAutomaticDraftService::requestFromOpen($cid,$owner,$before);
         }else{
             $events = aiDraftPreparationEvents();

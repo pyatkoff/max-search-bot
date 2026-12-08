@@ -168,7 +168,7 @@ if($action==='detail'){
         $d['draft_suggestion']=null;
         if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
             try {
-                require_once $baseDir.'/services/ManagerAutomaticDraftService.php';
+                require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
                 $latest=end($d['messages']);
                 if($latest){
                     $suggestion=ManagerAutomaticDraftService::suggestion($conversationId,(int)$m['id'],(int)$latest['id']);

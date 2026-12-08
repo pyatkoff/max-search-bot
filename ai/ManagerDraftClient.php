@@ -9,6 +9,8 @@ final class ManagerDraftClient
     private const MAX_OUTPUT_BYTES = 24576;
     public const MAX_REQUEST_BYTES = 196608;
     public const MAX_IMAGE_REQUEST_BYTES = 6291456;
+    private const DEFAULT_TIMEOUT_SECONDS = 20;
+    public const AUTOMATIC_TIMEOUT_SECONDS = 6;
     private const ENDPOINT = 'https://api.openai.com/v1/responses';
 
     public static function requestJson(string $instructions,array $payload,?callable $metadataObserver=null,array $images=[]): array
@@ -156,7 +158,7 @@ final class ManagerDraftClient
         }catch(Throwable $ignored){return ['_error'=>'provider_metadata_unavailable'];}
     }
 
-    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=20): array
+    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=self::DEFAULT_TIMEOUT_SECONDS): array
     {
         if (!defined('OPENAI_API_KEY') || !is_string(OPENAI_API_KEY) || trim(OPENAI_API_KEY)===''
             || OPENAI_API_KEY==='PASTE_OPENAI_API_KEY_HERE' || strlen(OPENAI_API_KEY)>4096
@@ -231,7 +233,7 @@ final class ManagerDraftClient
     public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast): array
     {
         return self::requestPreparedJson(
-            self::automaticBody($instructions, $context, $images, $fast), ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES), timeout: 6
+            self::automaticBody($instructions, $context, $images, $fast), ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES), timeout: self::AUTOMATIC_TIMEOUT_SECONDS
         );
     }
 
