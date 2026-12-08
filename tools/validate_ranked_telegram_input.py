@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 
@@ -317,6 +318,78 @@ def inspect_input(index_sha, archive, root, index_path, git_source=None, *, allo
     return result
 
 
+def inspect_split_preimages(expected_sha, receipt_path, application_sha):
+    """Extract current row preimages for a split wave. Never authorize a write."""
+    require(re.fullmatch(r"[a-f0-9]{40}", application_sha or "") is not None,
+            "exact installed application SHA required")
+    with receipt_path.open("rb") as stream:
+        raw = stream.read(256001)
+    require(len(raw) <= 256000 and sha(raw) == expected_sha, "native receipt bytes changed")
+    value = json.loads(raw)
+    require(isinstance(value, dict) and value.get("schema") == 1
+            and value.get("application_sha") == application_sha
+            and all(type(value.get(k)) is int and value[k] == 0
+                    for k in ("production_writes", "provider_writes")),
+            "native read-only receipt required")
+    rows = value.get("rows")
+    match = re.fullmatch(r"v36-([1-9][0-9]*)-([1-9][0-9]*)", value.get("scope", ""))
+    require(match is not None and isinstance(rows, list) and 50 <= len(rows) <= 100,
+            "expected 50–100 v36 rows")
+    start, stop = map(int, match.groups())
+    require(stop - start + 1 == len(rows) and all(
+        isinstance(row, dict) and row.get("position") == position
+        for position, row in enumerate(rows, start)), "native receipt positions changed")
+
+    def positive(item):
+        return type(item) is int and item > 0
+
+    def mid(item):
+        return isinstance(item, str) and re.fullmatch(r"[1-9][0-9]{0,9}", item) is not None
+
+    def digest(item):
+        return isinstance(item, str) and re.fullmatch(r"[a-f0-9]{64}", item) is not None
+
+    require(all(mid(row.get("mid")) and
+                ((positive(row.get("tvid")) and mid(row.get("source_mid"))) or
+                 (row.get("state") == "held_before_provider" and
+                  row.get("reason") == "pair_missing_from_current_cards" and
+                  row.get("tvid") is None and row.get("source_mid") is None))
+                for row in rows), "invalid native row identity")
+    targets = Counter(row["mid"] for row in rows)
+    hotels = Counter(row["tvid"] for row in rows)
+    eligible, held = [], []
+    for row in rows:
+        identity = {k: row[k] for k in ("position", "tvid", "mid", "source_mid")}
+        state = row.get("state")
+        if state == "held_before_provider":
+            reason = row.get("reason")
+            require(isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]{1,100}", reason),
+                    "invalid native hold")
+        elif state == "native_preimage_observed":
+            source = row.get("source")
+            require(isinstance(source, dict)
+                    and source.get("hotel_id") == row["tvid"]
+                    and source.get("source_message_id") == row["source_mid"]
+                    and all(positive(source.get(k)) for k in ("source_publication_id", "source_version_id"))
+                    and all(digest(source.get(k)) for k in ("source_content_hash", "source_caption_sha256",
+                            "source_file_id_sha256", "source_file_unique_id_sha256"))
+                    and positive(row.get("target_published_unixtime"))
+                    and type(row.get("target_keyboard_rows")) is int and row["target_keyboard_rows"] >= 0
+                    and all(digest(row.get(k)) for k in ("target_caption_sha256",
+                            "target_photo_marker_sha256", "target_keyboard_sha256")),
+                    "native row preimage incomplete")
+            if targets[row["mid"]] == 1 and hotels[row["tvid"]] == 1:
+                eligible.append(row)
+                continue
+            reason = "duplicate_mid_or_tvid_in_wave"
+        else:
+            raise ValueError("invalid native row state")
+        held.append(identity | {"reason": reason})
+    return {"evidence_only": True, "write_admission": False, "receipt_sha256": expected_sha,
+            "application_sha": application_sha, "scope": value["scope"],
+            "preimages": eligible, "held": held}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("approved_index_sha256")
@@ -329,7 +402,15 @@ if __name__ == "__main__":
     parser.add_argument("--data-source-sha", help="Exact candidate data commit")
     parser.add_argument("--allow-read-only-snapshot", action="store_true",
                         help="Inspect an authenticated detached reader snapshot; never grants APPLY")
+    parser.add_argument("--inspect-split-preimages", action="store_true",
+                        help="Inspect native v36 JSON preimages without granting write access")
     args = parser.parse_args()
+    if args.inspect_split_preimages:
+        if args.inspect_root or args.inspect_index or args.git_root or args.data_source_sha or args.allow_read_only_snapshot:
+            parser.error("Split inspection needs only the native receipt digest, path and application SHA")
+        print(json.dumps(inspect_split_preimages(args.approved_index_sha256, args.original_zip,
+                                                args.application_sha), ensure_ascii=False))
+        raise SystemExit(0)
     if (args.inspect_root is None) != (args.inspect_index is None):
         parser.error("--inspect-root and --inspect-index must be supplied together")
     git_source = (args.git_root, args.application_sha, args.data_source_sha)
