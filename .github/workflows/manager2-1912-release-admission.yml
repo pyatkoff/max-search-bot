@@ -1,0 +1,40 @@
+name: Manager2 Inbox PR1912 native release admission
+
+on:
+  push:
+    branches: [ops/manager2-1912-admission-0b669c50]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact installed release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: 6b4d132d3b7198537b33f9b734bb0aa32b179ec9
+          persist-credentials: false
+      - name: Verify the eight exact checks and run native admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          p=$(gh api repos/pyatkoff/max-search-bot/pulls/1912)
+          test "$(jq -r .head.sha <<< "$p")" = '0b669c500891eab5dc3d76abd0e6dc30375f05fc'
+          test "$(jq -r .base.sha <<< "$p")" = '6b4d132d3b7198537b33f9b734bb0aa32b179ec9'
+          test "$(jq -r .draft <<< "$p")" = false
+          for run in 48175864410 48175864497 48175864463 48175864511 48175864563 48175864600 48175864693 48175864528; do
+            proof=$(gh api repos/pyatkoff/max-search-bot/actions/runs/"$run")
+            test "$(jq -r .head_sha <<< "$proof")" = '0b669c500891eab5dc3d76abd0e6dc30375f05fc'
+            test "$(jq -r .conclusion <<< "$proof")" = success
+          done
+          node tools/release_priority.js --admit 1912 '0b669c500891eab5dc3d76abd0e6dc30375f05fc' '6b4d132d3b7198537b33f9b734bb0aa32b179ec9'
