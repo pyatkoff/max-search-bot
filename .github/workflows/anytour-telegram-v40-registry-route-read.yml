@@ -1,0 +1,160 @@
+name: Observe existing Telegram hotel buttons and outstanding ROUTE handoffs
+on:
+  push:
+    branches: [audit/anytour-telegram-v40-registry-route-20261209]
+    paths: [.github/workflows/anytour-telegram-v40-registry-route-read.yml]
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read current public buttons and their native hotel identities
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee telegram-v40-native.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = '349604d708c18125dd338900eb12aefe9d020bb3';
+          Reader\transferRuntime($root, $app);
+          ob_start();
+          try {
+              require_once $root.'/config.php';
+              require_once $root.'/services/ChannelPostRegistryService.php';
+          } finally {
+              ob_end_clean();
+          }
+          Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'transfer_project_changed');
+          $pdo = ConversationDb::connection();
+          Reader\requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
+          $registry = new ChannelPostRegistryService($pdo);
+          $channel = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+          Reader\requirePost((int)($channel['id'] ?? 0) === 6, 'transfer_channel_config_changed');
+          $find = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=? LIMIT 2');
+          $rows = [];
+          foreach (['1001','1755','1757','1764','1700','1723'] as $mid) {
+              $result = ['mid'=>$mid, 'provider_writes'=>0];
+              try {
+                  $find->execute([6,$mid]);
+                  $ids = $find->fetchAll(PDO::FETCH_COLUMN);
+                  $find->closeCursor();
+                  $result['native_rows'] = count($ids);
+                  foreach ($ids as $id) {
+                      $entry = $registry->publication((int)$id);
+                      if ($entry === null) continue;
+                      $result['native'][] = ['publication_id'=>(int)$id,'version_id'=>$entry['version_id']??null,
+                          'hotel_id'=>(int)($entry['snapshot']['metadata']['hotel_catalog_id']??0),
+                          'state'=>$entry['state']??null,'caption_sha256'=>hash('sha256',(string)($entry['snapshot']['text']??'')),
+                          'native_photo_count'=>count($entry['snapshot']['attachments']??[])];
+                  }
+                  $html = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1));
+                  $widget = Reader\parseTransferPublicWidget($html, 'anytour', $mid);
+                  $result['public_single_photo'] = $widget['single_photo'];
+                  $result['caption_sha256'] = $widget['caption_sha256'];
+                  $result['target_caption_excerpt'] = mb_substr($widget['caption'], 0, 330, 'UTF-8');
+                  $keyboard = Reader\transferPublicUrlKeyboard($html, $mid, true, 'target_keyboard_unverified');
+                  $result['button_rows'] = count($keyboard);
+                  foreach ($keyboard as $row) foreach ($row as $button) {
+                      $url = $button['url']??'';
+                      if (!preg_match('~\Ahttps://t\.me/anyru_bot\?start=(p_[A-Za-z0-9_-]{24})\z~D', $url, $match)) continue;
+                      $entry = $registry->resolveToken('anytour','telegram','anyru_bot',$match[1]);
+                      $result['resolved_buttons'][] = ['text'=>$button['text']??'', 'resolved'=>is_array($entry),
+                          'hotel_id'=>(int)($entry['snapshot']['metadata']['hotel_catalog_id']??0),
+                          'message_id'=>$entry['message_id']??$entry['external_message_id']??null,
+                          'same_channel'=>($entry['channel_id']??null)==='-1001845835645',
+                          'publication_id'=>$entry['publication_id']??null, 'version_id'=>$entry['version_id']??null];
+                  }
+              } catch (RuntimeException $error) {
+                  $result['hold'] = preg_match('/\A[a-z0-9_]{1,90}\z/D',$error->getMessage()) ? $error->getMessage() : 'unconfirmed';
+              }
+              $rows[] = $result;
+          }
+          Reader\transferRuntime($root, $app);
+          echo json_encode(['app'=>$app,'asof'=>gmdate('c'),'native'=>$rows,'production_writes'=>0],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR), PHP_EOL;
+          PHP
+      - name: Read the public resolver for each accepted handoff
+        run: |
+          python3 - <<'PY' | tee telegram-v40-routes.json
+          import datetime, hashlib, http.client, json
+          from pathlib import Path
+          from xml.etree import ElementTree
+          
+          host = 'app.anytoour.ru'
+          def fetch(path, limit, content):
+              c = http.client.HTTPSConnection(host, timeout=10)
+              try:
+                  c.request('GET', path, headers={'Cache-Control':'no-cache, max-age=0','Pragma':'no-cache','Accept':content})
+                  response = c.getresponse()
+                  data = response.read(limit+1)
+                  if response.status != 200 or len(data)>limit:
+                      raise SystemExit('unexpected public resolver response')
+                  return data
+              finally:
+                  c.close()
+          
+          targets = {310:1708, 381:1721, 241:968, 57066:1583, 2436:1309, 441:1001}
+          rows = []
+          for tv, mid in targets.items():
+              offer_id = 'tg_' + str(tv)
+              try:
+                  r = json.loads(fetch('/hotel-posts-telegram-main19.php?offer=' + offer_id, 4096, 'application/json'))
+                  url = r.get('post_url') if r.get('offer_id') == offer_id else None
+                  rows.append({'offer_id':offer_id,'post_url':url,'route_matches':url=='https://t.me/anytour/'+str(mid)})
+              except SystemExit as error:
+                  rows.append({'offer_id':offer_id,'read_error':str(error)})
+          print(json.dumps({'routes':rows,'writes':0},ensure_ascii=False))
+          PY
+      - name: Retain the sanitized readback
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegram-v40-registry-route
+          path: |
+            telegram-v40-native.json
+            telegram-v40-routes.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
