@@ -6,8 +6,9 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
-if ($argc !== 1) {
-    fwrite(STDERR, "Usage: php tools/anytour_archive_qwen_replay.php\n");
+$compareLocal = $argv === [$argv[0], '--compare-local'];
+if ($argc !== 1 && !$compareLocal) {
+    fwrite(STDERR, "Usage: php tools/anytour_archive_qwen_replay.php [--compare-local]\n");
     exit(2);
 }
 
@@ -49,7 +50,8 @@ try {
         static fn(int $id): ?array => $reader->snapshot('telegram_archive', $id),
         $sampling->allowsArchiveDevelopmentReplay(...),
         static fn(string $payload): ?string => $ssh('/v1/chat/completions', $payload, 80000),
-        $now
+        $now,
+        $compareLocal
     );
     echo ManagerQwenShadowLedger::json(['observed_at'=>$now] + $result) . "\n";
 } catch (Throwable $ignored) {
