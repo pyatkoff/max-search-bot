@@ -1,4 +1,4 @@
-name: "#1566 Verify old MAX video identity and exact small-channel sources"
+name: "#1566 Verify remaining single-hotel MAX video source eligibility"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '30dc5c1dc0ea30d2161da1a1e13454ec7348874d' &&
+      github.event.before == '261e6cda61390ea3a2095bd1086dfe752c04bb08' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -28,7 +28,7 @@ jobs:
           
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
           $sha = '736b7f73ff3c0a1e271716463fe1a781338cd832';
-          $wanted = array_fill_keys(json_decode('["mid.ffffc1752b045fed01a1ef07318b24ee","mid.ffffc1752b045fed01a1cfb1885120f5","mid.ffffc1752b045fed01a0ed2fa0f23a78","mid.ffffc1752b045fed01a0d351cefa761f","mid.ffffc1752b045fed01a0333776707dc5","mid.ffffc1752b045fed01a000436dba6794","mid.ffffc1752b045fed019fe696f02a29b7","mid.ffffc1752b045fed019f9df682123d5c","mid.ffffc1752b045fed019f83ac39637cf2","mid.ffffc1752b045fed019f6a2627a001b2","mid.ffffc1752b045fed019f5aa89db010e8","mid.ffffc1752b045fed019f3bef2b1e37c6","mid.ffffc1752b045fed019f0d5c5c1d7732","mid.ffffc1752b045fed019edeb1059c170f","mid.ffffc1752b045fed019ebadec62531e8","mid.ffffc1752b045fed019ea669e9811e09","mid.ffffc1752b045fed019e931e37c94ef4","mid.ffffc1752b045fed019e6e7d6d766da7","mid.ffffc1752b045fed019e550da9155d07","mid.ffffc1752b045fed019dfcb7664b5819","mid.ffffc1752b045fed019dce5edd66311d","mid.ffffc1752b045fed019d8b79260c4e08","mid.ffffc1752b045fed019d4d781d0966f7","mid.ffffc1752b045fed019d07130b9b2604","mid.ffffc1752b045fed019cdd28e89b2788","mid.ffffc1752b045fed019cb43a61517461"]', true, 16, JSON_THROW_ON_ERROR), true);
+          $wanted = array_fill_keys(json_decode('["mid.ffffc1752b045fed019d07130b9b2604"]', true, 16, JSON_THROW_ON_ERROR), true);
           $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0, 'rows' => []];
           $db = null;
           try {
@@ -60,7 +60,10 @@ jobs:
                   ['Rove Al Marjan', 'rove al marjan'],
                   ['Nova Life', 'nova life', 'nova life hotel', 'anjeliq'],
                   ['Cenger Blue Collection', 'cenger blue', 'cenger blue collection'],
-                  ['Sunrise Grand Select Montemare', 'montemare']
+                  ['Sunrise Grand Select Montemare', 'montemare'],
+                  ['Lurea Beach', 'lurea beach', 'larissa sultans', 'sultans beach', 'sultan beach'],
+                  ['Swiss Inn Resort Hurghada', 'swiss inn resort hurghada'],
+                  ['Lonicera Resort', 'lonicera resort']
               ];
               $knownNames = [];
               foreach ($namesToCheck as [$label]) {
@@ -106,9 +109,9 @@ jobs:
               }
               $q->closeCursor();
               $map = json_decode(file_get_contents($root . '/resources/max2-common-v2/canonical-map-v1055.json'), true, 32, JSON_THROW_ON_ERROR);
-              $hids = [2219, 148779, 139765, 32577];
+              $hids = [250, 1344, 2219, 148779, 139765, 32577];
               $out['catalog'] = [];
-              foreach (['ROVE AL MARJAN', 'CENGER BLUE', 'NOVA LIFE'] as $name) {
+              foreach (['LUREA', 'SULTANS BEACH', 'SULTAN BEACH'] as $name) {
                   $items = DestinationCatalogRepository::query(6, ['%UF_NAME' => $name], [], 16);
                   foreach ($items as $item) {
                       $id = (int)($item['UF_HID'] ?? 0);
@@ -260,12 +263,12 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_SAME_HOTEL_VIDEO_CANDIDATES " + json.dumps(d,ensure_ascii=False))'
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_SINGLE_HOTEL_VIDEO_FINAL_CATALOG " + json.dumps(d,ensure_ascii=False))'
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-old-videos-same-hotel
+          name: issue-1566-video-source-final-catalog
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
