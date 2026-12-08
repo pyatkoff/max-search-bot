@@ -60,16 +60,42 @@ jobs:
           git rev-parse HEAD
           journal='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'
           test -f "$journal"
-          inode=$(stat -Lc '%i' "$journal")
-          awk -v ino="$inode" '$2=="FLOCK" && $6 ~ (":" ino "$") {print $5}' /proc/locks |
-          while IFS= read -r pid; do
-            ps -p "$pid" -o pid=,etimes=,comm= || continue
-            if [ -r "/proc/$pid/cmdline" ]; then
-              tr '\000' '\n' < "/proc/$pid/cmdline" |
-              awk '/monitor-price-after-collection\.php/ { print "holder=price_monitor" }
-                   /anytour_telegram_v36_transfer\.php/ { print "holder=telegram_v36" }'
-            fi
-          done
+          date -u '+observed_at=%FT%TZ'
+          python3 - "$journal" <<'PY'
+          import datetime, os, pathlib, sys
+          journal = os.stat(sys.argv[1])
+          for entry in pathlib.Path('/proc/locks').read_text().splitlines():
+              parts = entry.split()
+              if len(parts) < 8 or parts[1] != 'FLOCK':
+                  continue
+              major, minor, inode = parts[5].split(':')
+              if (int(major,16), int(minor,16), int(inode)) != (os.major(journal.st_dev), os.minor(journal.st_dev), journal.st_ino):
+                  continue
+              pid = int(parts[4])
+              proc = pathlib.Path(f'/proc/{pid}')
+              print(f'actual_lock={parts[3]} pid={pid}')
+              try:
+                  print('process_name='+proc.joinpath('comm').read_text().strip())
+                  fields = proc.joinpath('stat').read_text().rpartition(') ')[2].split()
+                  uptime = float(pathlib.Path('/proc/uptime').read_text().split()[0])
+                  start = int(fields[19]) / os.sysconf('SC_CLK_TCK')
+                  print(f'process_age_seconds={round(uptime-start)} ppid={fields[1]}')
+                  command = proc.joinpath('cmdline').read_bytes().split(b'\0')
+                  allowed = ('monitor-price-after-collection.php', 'anytour_telegram_v36_transfer.php', 'price-writer-wrapper.php')
+                  known = [os.path.basename(arg.decode(errors='replace')) for arg in command if os.path.basename(arg.decode(errors='replace')) in allowed]
+                  print('known_operation=' + (known[0] if known else 'other'))
+                  fd_matches = []
+                  for fd in proc.joinpath('fd').iterdir():
+                      try:
+                          fd_stat = fd.stat()
+                          if (fd_stat.st_dev,fd_stat.st_ino) == (journal.st_dev,journal.st_ino):
+                              fd_matches.append(fd.name)
+                      except OSError:
+                          continue
+                  print('confirmed_matching_fds='+str(len(fd_matches)))
+              except OSError:
+                  print('process_inspection_unavailable')
+          PY
           SH
       - name: Remove connection material
         if: always()
