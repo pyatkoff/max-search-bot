@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: Refresh active ad and XML destinations before transferring the four restored Telegram sources
+run-name: Verify current Direct and XML exclusions for TV233 on Telegram /1099
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261208-110d1324]
@@ -24,10 +24,10 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 92a9d555dbd932d78bc64fa310025294ad87ba1e70393ac55d902345856c5cc8
-          TARGET_LIST_SHA256: cbdb0173a32ab9b0cd7b8ef8f2e615bebd3b63bef15f68897bdec074c03290d8
+          READER_SHA256: f6ec180c3b69bb176c8524504a3eba3efa30ecb7614bc91e52996755199d3e22
+          TARGET_LIST_SHA256: 967c5416771edd94ddc8c822519f1b4a47abaac5bf1dfcbaae5e307935f69cf5
           TARGET_COUNT: "100"
-          TARGET_SCOPE: v36-2-101
+          TARGET_SCOPE: v38-tv233-2-101
         run: |
           set -euo pipefail
           printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
