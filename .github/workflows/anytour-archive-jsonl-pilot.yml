@@ -67,12 +67,34 @@ jobs:
           options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
             -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
           root='/var/www/anytoour/data/www/app.anytoour.ru'
-          if ! timeout 100s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
-            "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/timeout 70s /usr/bin/php tools/anytour_archive_benchmark_pilot.php 40" \
-            > "$summary" 2>/dev/null; then
-            echo archive_pilot_app_command_failed >&2
-            exit 1
-          fi
+          errors="$RUNNER_TEMP/archive_pilot_errors"
+          trap 'rm -f "$key" "$pin" "$summary" "$errors"' EXIT
+          archive_on_app() {
+            local argument="$1"
+            timeout 100s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+              "cd '$root' || { echo archive_pilot_stage=app_root >&2; exit 92; }; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || { echo archive_pilot_stage=app_revision >&2; exit 93; }; /usr/bin/timeout 70s /usr/bin/php tools/anytour_archive_benchmark_pilot.php $argument" \
+              > "$summary" 2> "$errors" || {
+                local rc=$?
+                grep -E '^archive_pilot_stage=(app_root|app_revision|output_guard|app_configuration|database_scope|private_directory|private_lock|split_key|archive_scan|private_write)$' "$errors" | tail -n 1 >&2 || true
+                printf 'archive_pilot_app_command_failed exit=%d\n' "$rc" >&2
+                return "$rc"
+              }
+          }
+          archive_on_app --status
+          case "$(cat "$summary")" in
+            'ARCHIVE_BENCHMARK_STATE absent'|'ARCHIVE_BENCHMARK_STATE empty')
+              echo 'ARCHIVE_BENCHMARK_PREVIOUS no_private_export'
+              ;;
+            'ARCHIVE_BENCHMARK_STATE published')
+              echo 'ARCHIVE_BENCHMARK_PREVIOUS private_export_exists'
+              exit 0
+              ;;
+            *)
+              echo 'archive_pilot_previous_output_unresolved' >&2
+              exit 1
+              ;;
+          esac
+          archive_on_app 40
           python3 - "$summary" <<'PY'
           import json, pathlib, sys
           path = pathlib.Path(sys.argv[1])
