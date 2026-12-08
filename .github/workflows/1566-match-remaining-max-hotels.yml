@@ -1,4 +1,4 @@
-name: "#1566 Read nine exact prepared old MAX pairs on installed APP #1908"
+name: "#1566 Read eight exact prepared old MAX pairs on installed APP #1909"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'b66edde971072125e55b00e686811785439e50f3' &&
+      github.event.before == '23ac22eb338435d4ede239ef266226d9f82289f8' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -36,7 +36,7 @@ jobs:
           <?php
           declare(strict_types=1);
           ini_set('display_errors','0'); ini_set('log_errors','0');
-          const EXPECTED_APP='509a0d0cc8ad2115f2b386914d85f46066d02d6b';
+          const EXPECTED_APP='c4d72b4168ed6249cd335cb70f646fba383da9a6';
           $out=['ok'=>false,'state'=>'read_only','application_sha'=>EXPECTED_APP,'provider_writes'=>0,'db_writes'=>0,
             'new_posts'=>0,'ad_clicks'=>0];
           try {
@@ -83,7 +83,7 @@ jobs:
               foreach(['text','attachments','markup','keyboard'] as $k) if(($a[$k]??null)!==($b[$k]??null)) return false;
               return true;
             };
-            $approvedTargets=json_decode('[{"id":4175,"mid":"mid.ffffc1752b045fed01a23c05bf9e4bd8","url":"https://max.ru/anytour/AaI8Bb-eS9g","hotel":15872,"source_url":"https://max.ru/channel_anytour/AaG3GHDVRYI","plan_sha256":"4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"},{"id":4171,"mid":"mid.ffffc1752b045fed01a236eaab2876e6","url":"https://max.ru/anytour/AaI26qsoduY","hotel":15871,"source_url":"https://max.ru/channel_anytour/AaG2IoR8C5g","plan_sha256":"03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"},{"id":3749,"mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","url":"https://max.ru/anytour/AaINjejRDNQ","hotel":1141,"source_url":"https://max.ru/channel_anytour/AaG3GHnoT_M","plan_sha256":"81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"},{"id":3698,"mid":"mid.ffffc1752b045fed01a1fe56784d7997","url":"https://max.ru/anytour/AaH-VnhNeZc","hotel":1029,"source_url":"https://max.ru/channel_anytour/AaG3R8y9MrE","plan_sha256":"e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"},{"id":3638,"mid":"mid.ffffc1752b045fed01a1f44fc171501c","url":"https://max.ru/anytour/AaH0T8FxUBw","hotel":1331,"source_url":"https://max.ru/channel_anytour/AaG3R9WhIGA","plan_sha256":"5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"},{"id":332,"mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","url":"https://max.ru/anytour/AaGhmzvvDxE","hotel":1293,"source_url":"https://max.ru/channel_anytour/AaG3EIr9LT8","plan_sha256":"60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"},{"id":84,"mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","url":"https://max.ru/anytour/AaGCnl6Maj4","hotel":969,"source_url":"https://max.ru/channel_anytour/AaG10xu2ENI","plan_sha256":"d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"},{"id":64,"mid":"mid.ffffc1752b045fed01a17763803462fe","url":"https://max.ru/anytour/AaF3Y4A0Yv4","hotel":1145,"source_url":"https://max.ru/channel_anytour/AaG2_BAhBYc","plan_sha256":"748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"},{"id":17,"mid":"mid.ffffc1752b045fed01a14f252c090523","url":"https://max.ru/anytour/AaFPJSwJBSM","hotel":81578,"source_url":"https://max.ru/channel_anytour/AaG3R969dm0","plan_sha256":"819d2943246b458420d97e980eac5bfa6de04983cf73ef64793e40324dd8f61e"}]',true,32,JSON_THROW_ON_ERROR);
+            $approvedTargets=json_decode('[{"id":4175,"mid":"mid.ffffc1752b045fed01a23c05bf9e4bd8","url":"https://max.ru/anytour/AaI8Bb-eS9g","hotel":15872,"source_url":"https://max.ru/channel_anytour/AaG3GHDVRYI","plan_sha256":"4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"},{"id":4171,"mid":"mid.ffffc1752b045fed01a236eaab2876e6","url":"https://max.ru/anytour/AaI26qsoduY","hotel":15871,"source_url":"https://max.ru/channel_anytour/AaG2IoR8C5g","plan_sha256":"03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"},{"id":3749,"mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","url":"https://max.ru/anytour/AaINjejRDNQ","hotel":1141,"source_url":"https://max.ru/channel_anytour/AaG3GHnoT_M","plan_sha256":"81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"},{"id":3698,"mid":"mid.ffffc1752b045fed01a1fe56784d7997","url":"https://max.ru/anytour/AaH-VnhNeZc","hotel":1029,"source_url":"https://max.ru/channel_anytour/AaG3R8y9MrE","plan_sha256":"e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"},{"id":3638,"mid":"mid.ffffc1752b045fed01a1f44fc171501c","url":"https://max.ru/anytour/AaH0T8FxUBw","hotel":1331,"source_url":"https://max.ru/channel_anytour/AaG3R9WhIGA","plan_sha256":"5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"},{"id":332,"mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","url":"https://max.ru/anytour/AaGhmzvvDxE","hotel":1293,"source_url":"https://max.ru/channel_anytour/AaG3EIr9LT8","plan_sha256":"60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"},{"id":84,"mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","url":"https://max.ru/anytour/AaGCnl6Maj4","hotel":969,"source_url":"https://max.ru/channel_anytour/AaG10xu2ENI","plan_sha256":"d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"},{"id":64,"mid":"mid.ffffc1752b045fed01a17763803462fe","url":"https://max.ru/anytour/AaF3Y4A0Yv4","hotel":1145,"source_url":"https://max.ru/channel_anytour/AaG2_BAhBYc","plan_sha256":"748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"}]',true,32,JSON_THROW_ON_ERROR);
             $approvedByHotel=array_column($approvedTargets,null,'hotel');
             $targets=[]; $rejected=[]; $configVersions=[];
             foreach($approvedTargets as $approvedTarget) {
@@ -226,7 +226,7 @@ jobs:
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           PY
-      - name: Revalidate the nine exact hotel and old post pairs without writes
+      - name: Revalidate the eight exact hotel and old post pairs without writes
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -247,17 +247,17 @@ jobs:
               q=p['plan']; print(json.dumps({'hotel_id':q['hotel'],'hotel_name':q['hotel_name'],'target_url':q['target_url'],
                 'target_mid':q['target_mid'],'source_url':q['source_url'],'plan_sha256':p['sha256']},ensure_ascii=False))
           assert r['ok'] and r['state']=='read_only' and r['provider_writes']==r['db_writes']==r['new_posts']==r['ad_clicks']==0
-          assert 1<=len(r['pairs'])<=9 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
+          assert 1<=len(r['pairs'])<=8 and len({p['plan']['target_mid'] for p in r['pairs']})==len(r['pairs'])
           PY
       - name: Validate the preparation against the exact data scope without admission
         run: |
           set -euo pipefail
           cat > pub/registered-scope.json <<'SCOPE'
-          {"application_sha":"509a0d0cc8ad2115f2b386914d85f46066d02d6b","rows":[[15872,"max_15872","https://max.ru/channel_anytour/AaG3GHDVRYI","mid.ffffc1752b045fed01a23c05bf9e4bd8","https://max.ru/anytour/AaI8Bb-eS9g","4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"],[15871,"max_15871","https://max.ru/channel_anytour/AaG2IoR8C5g","mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY","03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"],[1141,"max_1141","https://max.ru/channel_anytour/AaG3GHnoT_M","mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ","81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"],[1029,"max_1029","https://max.ru/channel_anytour/AaG3R8y9MrE","mid.ffffc1752b045fed01a1fe56784d7997","https://max.ru/anytour/AaH-VnhNeZc","e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"],[1331,"max_1331","https://max.ru/channel_anytour/AaG3R9WhIGA","mid.ffffc1752b045fed01a1f44fc171501c","https://max.ru/anytour/AaH0T8FxUBw","5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"],[1293,"max_1293","https://max.ru/channel_anytour/AaG3EIr9LT8","mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE","60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"],[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"],[1145,"max_1145","https://max.ru/channel_anytour/AaG2_BAhBYc","mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4","748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"],[81578,"max_81578","https://max.ru/channel_anytour/AaG3R969dm0","mid.ffffc1752b045fed01a14f252c090523","https://max.ru/anytour/AaFPJSwJBSM","819d2943246b458420d97e980eac5bfa6de04983cf73ef64793e40324dd8f61e"]]}
+          {"application_sha":"c4d72b4168ed6249cd335cb70f646fba383da9a6","rows":[[15872,"max_15872","https://max.ru/channel_anytour/AaG3GHDVRYI","mid.ffffc1752b045fed01a23c05bf9e4bd8","https://max.ru/anytour/AaI8Bb-eS9g","4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"],[15871,"max_15871","https://max.ru/channel_anytour/AaG2IoR8C5g","mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY","03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"],[1141,"max_1141","https://max.ru/channel_anytour/AaG3GHnoT_M","mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ","81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"],[1029,"max_1029","https://max.ru/channel_anytour/AaG3R8y9MrE","mid.ffffc1752b045fed01a1fe56784d7997","https://max.ru/anytour/AaH-VnhNeZc","e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"],[1331,"max_1331","https://max.ru/channel_anytour/AaG3R9WhIGA","mid.ffffc1752b045fed01a1f44fc171501c","https://max.ru/anytour/AaH0T8FxUBw","5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"],[1293,"max_1293","https://max.ru/channel_anytour/AaG3EIr9LT8","mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE","60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"],[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"],[1145,"max_1145","https://max.ru/channel_anytour/AaG2_BAhBYc","mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4","748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"]]}
           SCOPE
           php tools/direct_demand/operations/max-existing-photo/editor.php --check-registered-preparation \
             pub/registry.log "$(sha256sum pub/registry.log | cut -d' ' -f1)" \
-            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" 509a0d0cc8ad2115f2b386914d85f46066d02d6b
+            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" c4d72b4168ed6249cd335cb70f646fba383da9a6
       - name: Save the exact preparation receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
