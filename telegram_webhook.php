@@ -29,6 +29,13 @@ if (!is_array($update)) {
 }
 
 try {
+    if (isset($update['edited_channel_post']) && ProjectConfig::projectId() === 'anytour') {
+        require_once __DIR__.'/config/AnyTourPublisherV36WavePlan.php';
+        if (AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation($update)) {
+            echo json_encode(['ok'=>true]);
+            return;
+        }
+    }
     TelegramWebhookHandler::dispatchUpdate($update);
     if (class_exists('ChannelPostRuntime')&&ChannelPostRuntime::storageFailed('telegram')) throw new RuntimeException('channel_post_storage_unavailable');
     echo json_encode(['ok'=>true]);

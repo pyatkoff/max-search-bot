@@ -7,6 +7,7 @@ final class AnyTourPublisherV36WavePlan
     public const OPERATION = 'hotel_publisher_v36_split';
     public const BUTTON = '✈️ Рассчитать на мои даты';
     public const MAX_BYTES = 1000000;
+    private const JOURNAL_ROOT = '/var/www/anytoour/data/channel-post-operations';
 
     private static ?string $digest = null;
     private static array $ready = [];
@@ -102,6 +103,71 @@ final class AnyTourPublisherV36WavePlan
                     throw new RuntimeException('telegram_v36_invalid_keyboard');
                 }
             }
+        }
+    }
+
+    public static function transferJournalPath(string $mid, string $root = self::JOURNAL_ROOT): string
+    {
+        return $root.'/anytour-issue1566-historical-tg-media-'.$mid.'-v1/receipt.jsonl';
+    }
+
+    /** The publisher will register the second edit with the native keyboard. */
+    public static function isIntermediatePhotoObservation(array $update, string $root = self::JOURNAL_ROOT): bool
+    {
+        $message = $update['edited_channel_post'] ?? null;
+        if (!is_array($message) || ($message['chat']['type'] ?? null) !== 'channel'
+            || (string)($message['chat']['id'] ?? '') !== '-1001845835645'
+            || ($message['chat']['username'] ?? null) !== 'anytour'
+            || !self::mid($mid = (string)($message['message_id'] ?? ''))
+            || !is_int($message['edit_date'] ?? null) || !is_array($message['photo'] ?? null)
+            || $message['photo'] === [] || !empty($message['media_group_id'])) {
+            return false;
+        }
+        $path = self::transferJournalPath($mid, $root);
+        if (realpath($path) !== $path || !is_file($path)) return false;
+        $file = @fopen($path, 'rb');
+        if (!is_resource($file)) return false;
+        try {
+            // Each record is written and flushed before the associated provider
+            // call. Readers only use complete, ordered records.
+            $records = [];
+            foreach (['split_intent', 'identity_reserved', 'photo_write_started'] as $state) {
+                $line = fgets($file, 65536);
+                $record = is_string($line) && str_ends_with($line, "\n") ? json_decode($line, true, 32) : null;
+                if (($record['state'] ?? null) !== $state) return false;
+                $records[$state] = $record;
+            }
+            $intent = $records['split_intent'];
+            $row = $intent['row'] ?? [];
+            $attempt = $records['photo_write_started'];
+            $reserved = $records['identity_reserved']['reservation'] ?? [];
+            if (($row['target_message_id'] ?? null) !== $mid
+                || ($reserved['target_message_id'] ?? null) !== $mid
+                || ($intent['plan_sha256'] ?? null) !== ($reserved['plan_digest'] ?? null)
+                || ($message['date'] ?? null) !== ($row['target_published_unixtime'] ?? null)
+                || !is_string($message['caption'] ?? null) || $message['caption'] !== ($row['next_caption'] ?? null)
+                || ($message['reply_markup']['inline_keyboard'] ?? []) !== ($intent['prior_keyboard'] ?? null)
+                || !is_int($attempt['started_at'] ?? null)
+                || $message['edit_date'] < $attempt['started_at'] - 3
+                || $message['edit_date'] > $attempt['started_at'] + 30) {
+                return false;
+            }
+            $line = fgets($file, 65536);
+            if (!is_string($line) || !str_ends_with($line, "\n")) return true;
+            $saved = json_decode($line, true, 32);
+            $result = $saved['response']['data']['result'] ?? null;
+            if (($saved['state'] ?? null) !== 'photo_response_saved' || !is_array($result)) {
+                // Transport loss does not let the ordinary writer repeat the
+                // prepared edit. A definite provider rejection releases it.
+                return ($saved['state'] ?? null) === 'photo_response_saved'
+                    && ($saved['response']['transport_error'] ?? null) === true;
+            }
+            if (!is_array($result['photo'] ?? null)) return false;
+            $expected = array_column($result['photo'], 'file_unique_id');
+            return $expected !== [] && ($result['edit_date'] ?? null) === $message['edit_date']
+                && array_column($message['photo'], 'file_unique_id') === $expected;
+        } finally {
+            fclose($file);
         }
     }
 

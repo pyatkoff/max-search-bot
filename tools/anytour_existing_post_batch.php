@@ -1402,13 +1402,13 @@ function transferNoTarget(PDO $pdo, array $row): void
     transferNoDuplicateHotel($pdo, $row);
 }
 
-function transferNoDuplicateHotel(PDO $pdo, array $row): void
+function transferNoDuplicateHotel(PDO $pdo, array $row, int $ownPublicationId = 0): void
 {
     $q = $pdo->prepare("SELECT COUNT(*) FROM post_publications p JOIN post_versions v "
-        ."ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id=6 AND "
+        ."ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id=6 AND p.id<>? AND "
         ."(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=? OR "
         ."JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.logical_id')) IN (?,?))");
-    $q->execute([(string)$row['hotel_id'], 'commercial-hotel-'.$row['hotel_id'].'-v1',
+    $q->execute([$ownPublicationId, (string)$row['hotel_id'], 'commercial-hotel-'.$row['hotel_id'].'-v1',
         'commercial-main-hotel-'.$row['hotel_id'].'-v1']);
     $count = $q->fetchColumn(); $q->closeCursor();
     requirePost((is_int($count) && $count >= 0) || (is_string($count) && ctype_digit($count)),
