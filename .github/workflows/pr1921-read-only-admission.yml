@@ -14,7 +14,7 @@ env:
   GITHUB_TOKEN: ${{ github.token }}
 jobs:
   before:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created == false && github.event.forced == false && github.event.before == 'aaccfaa12eb61cd59a3e738706aef5cf8c40fb37' && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created == false && github.event.forced == false && github.event.before == '9cba4720a8d4da3c584e0a199b0c4e65f4edcb35' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -40,6 +40,18 @@ jobs:
           exit 1
       - name: Check that the public log is still contained
         run: bash tools/check_public_runtime_log_fence.sh structured_events.log
+      - name: Expose the standard read-only artifact transport to the admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('tools/release_priority.js')
+          content = path.read_text()
+          hook = '  api.jobLog = logReader.jobLog;\n'
+          assert content.count(hook) == 1
+          path.write_text(content.replace(hook, hook + '  api.artifact = logReader.artifact;\n'))
+          PY
       - name: Verify the original active publisher and source checks
         run: node tools/release_priority.js --admit 1923 "$RELEASE_HEAD" "$RELEASE_BASE"
   after:
@@ -75,6 +87,18 @@ jobs:
           exit 1
       - name: Check that the public log is still contained
         run: bash tools/check_public_runtime_log_fence.sh structured_events.log
+      - name: Expose the standard read-only artifact transport to the admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('tools/release_priority.js')
+          content = path.read_text()
+          hook = '  api.jobLog = logReader.jobLog;\n'
+          assert content.count(hook) == 1
+          path.write_text(content.replace(hook, hook + '  api.artifact = logReader.artifact;\n'))
+          PY
       - name: Verify admission for the bound publisher
         env:
           ACQUIRED_AT: ${{ steps.bind.outputs.acquired_at }}
