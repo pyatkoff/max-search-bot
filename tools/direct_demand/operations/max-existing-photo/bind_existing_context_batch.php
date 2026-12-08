@@ -331,9 +331,11 @@ function existingContextBatch(array $args): array
     maxEditNeed(in_array($mode, ['--check','--apply','--check-legacy-form','--apply-legacy-form'], true) && count($args) === ($apply ? 5 : 4)
         && preg_match('/\A[a-f0-9]{40}\z/D', $app) === 1, 'exact_mode_and_app_required');
     $plan = existingContextJson($planPath);
+    $remal = false;
     if ($legacy) {
-        maxEditNeed($plan === existingContextJson(__DIR__ . '/legacy-original-context-20261207.json')
-            || (!$apply && $plan === existingContextJson(__DIR__ . '/legacy-remal-context-20261207.json')),
+        $remal = $plan === existingContextJson(__DIR__ . '/legacy-remal-context-20261207.json')
+            && existingContextIsExactRemal($plan[0]);
+        maxEditNeed($plan === existingContextJson(__DIR__ . '/legacy-original-context-20261207.json') || $remal,
             'legacy_plan_outside_exact_reviewed_scope');
     } else {
         maxEditNeed(array_is_list($plan) && count($plan) === 8 && count(array_unique(array_column($plan,'target_mid'))) === 8
@@ -345,7 +347,8 @@ function existingContextBatch(array $args): array
         maxEditNeed(($approved['state'] ?? '') === 'returned_to_hotel_content'
             && ($approved['application_sha'] ?? '') === $app
             && ($approved['plan_sha256'] ?? '') === hash_file('sha256', $planPath)
-            && is_array($approved['rows'] ?? null) && count($approved['rows']) > 0, 'batch_approval_unavailable');
+            && is_array($approved['rows'] ?? null) && count($approved['rows']) > 0
+            && (!$remal || array_keys($approved['rows']) === [496]), 'batch_approval_unavailable');
     }
     $lease = $apply ? maxEditBatchLease(EXISTING_CONTEXT_LEASE, true) : null;
     try {
