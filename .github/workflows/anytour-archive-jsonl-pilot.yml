@@ -75,7 +75,7 @@ jobs:
               "cd '$root' || { echo archive_pilot_stage=app_root >&2; exit 92; }; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || { echo archive_pilot_stage=app_revision >&2; exit 93; }; /usr/bin/timeout 70s /usr/bin/php tools/anytour_archive_benchmark_pilot.php $argument" \
               > "$summary" 2> "$errors" || {
                 local rc=$?
-                grep -E '^archive_pilot_stage=(app_root|app_revision|output_guard|app_configuration|database_scope|private_directory|private_lock|split_key|archive_scan|private_write)$' "$errors" | tail -n 1 >&2 || true
+                grep -E '^archive_pilot_stage=(app_root|app_revision|output_guard|app_configuration|app_project|app_access|database_scope|private_directory|private_lock|split_key|archive_scan|private_write)$' "$errors" | tail -n 1 >&2 || true
                 printf 'archive_pilot_app_command_failed exit=%d\n' "$rc" >&2
                 return "$rc"
               }
