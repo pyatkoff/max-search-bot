@@ -1,4 +1,4 @@
-name: "#1566 Verify remaining single-hotel MAX video source eligibility"
+name: "#1566 Find exact small-channel sources for four named old MAX videos"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '261e6cda61390ea3a2095bd1086dfe752c04bb08' &&
+      github.event.before == 'aedb7e9ca0d29dc05a7da865a9a4e85703b7188b' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -28,8 +28,14 @@ jobs:
           
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
           $sha = '736b7f73ff3c0a1e271716463fe1a781338cd832';
-          $wanted = array_fill_keys(json_decode('["mid.ffffc1752b045fed019d07130b9b2604"]', true, 16, JSON_THROW_ON_ERROR), true);
-          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0, 'rows' => []];
+          $aliases = [
+              117405 => ['rove al marjan', 'rove marjan'],
+              139765 => ['cenger blue collection', 'cenger blue'],
+              148779 => ['nova life', 'nova-life', 'novalife', 'club hotel anjeliq', 'anjeliq club'],
+              1522 => ['lurea beach', 'larissa sultans beach', 'larissa sultan beach', 'sultans beach']
+          ];
+          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0,
+              'native_matches' => [], 'registry_history_matches' => [], 'native_observed' => 0, 'native_pages' => 0];
           $db = null;
           try {
               if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha
@@ -40,7 +46,6 @@ jobs:
               try {
                   require $root . '/config.php';
                   require_once $root . '/services/ChannelPostRuntime.php';
-                  require_once $root . '/services/DestinationCatalogRepository.php';
               } finally {
                   ob_end_clean();
               }
@@ -48,107 +53,38 @@ jobs:
               if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
                   throw new RuntimeException('read_only_registry_unavailable');
               }
-              $q = $db->query("SELECT p.post_channel_id AS channel, p.id, p.external_message_id AS mid, v.id AS version_id, v.snapshot_json
-                  FROM post_publications p LEFT JOIN post_versions v ON v.id = p.current_version_id
-                  WHERE p.post_channel_id IN (4, 9) AND p.external_message_id IS NOT NULL");
-              $registry = [];
-              $byVideo = [];
-              $byHotel = [];
-              $titles = [];
-              $namesToCheck = [
-                  ['My Home Resort', 'my home resort'],
-                  ['Rove Al Marjan', 'rove al marjan'],
-                  ['Nova Life', 'nova life', 'nova life hotel', 'anjeliq'],
-                  ['Cenger Blue Collection', 'cenger blue', 'cenger blue collection'],
-                  ['Sunrise Grand Select Montemare', 'montemare'],
-                  ['Lurea Beach', 'lurea beach', 'larissa sultans', 'sultans beach', 'sultan beach'],
-                  ['Swiss Inn Resort Hurghada', 'swiss inn resort hurghada'],
-                  ['Lonicera Resort', 'lonicera resort']
-              ];
-              $knownNames = [];
-              foreach ($namesToCheck as [$label]) {
-                  $knownNames[$label] = [];
-              }
-              while ($p = $q->fetch(PDO::FETCH_ASSOC)) {
-                  $snap = json_decode((string)($p['snapshot_json'] ?? ''), true);
-                  $tv = (int)($snap['metadata']['hotel_catalog_id'] ?? 0);
-                  $post = ['pub' => (int)$p['id'], 'mid' => $p['mid'], 'version' => (int)$p['version_id'], 'tv' => $tv];
-                  if ((int)$p['channel'] === 4) {
-                      if ($tv > 0) {
-                          $byHotel[$tv][] = $post;
+              $query = $db->prepare("SELECT p.id, p.external_message_id AS mid, v.id AS matched_version, p.current_version_id
+                  FROM post_publications p JOIN post_versions v ON v.publication_id=p.id
+                  WHERE p.post_channel_id=9 AND (LOWER(CONVERT(v.snapshot_json USING utf8mb4)) LIKE ?
+                  OR CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) AS UNSIGNED)=?)
+                  ORDER BY v.id DESC LIMIT 25");
+              foreach ($aliases as $tv => $names) {
+                  $matches = [];
+                  foreach ($names as $name) {
+                      $query->execute(['%' . $name . '%', $tv]);
+                      foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                          $matches[$row['matched_version']] = $row;
                       }
-                      if (isset($wanted[$p['mid']])) {
-                          $registry[$p['mid']][] = $post;
-                      }
-                      continue;
+                      $query->closeCursor();
                   }
-                  $title = mb_substr(trim(preg_replace('/\s+/u', ' ', strip_tags((string)($snap['text'] ?? '')))), 0, 240);
-                  if ($tv > 0) {
-                      $titles[$tv][] = $post + ['title' => $title];
-                  }
-                  foreach ($namesToCheck as $names) {
-                  $label = $names[0];
-                  $aliases = array_slice($names, 1);
-                      foreach ($aliases as $alias) {
-                          if (mb_stripos($title, $alias) !== false) {
-                              $knownNames[$label][] = $post + ['title' => $title];
-                              break;
-                          }
-                      }
-                  }
-                  $videoIds = is_array($snap) ? ChannelPostIncomingAdapter::maxVideoIds($snap) : [];
-              foreach ($snap['attachments'] ?? [] as $index => $attach) {
-                      if (($attach['type'] ?? '') !== 'video') {
-                          continue;
-                      }
-                      $id = (string)($videoIds[$index] ?? '');
-                      if (ctype_digit($id)) {
-                          $byVideo[$id][] = $post + ['title' => $title];
-                      }
-                  }
+                  $out['registry_history_matches'][$tv] = array_values($matches);
               }
-              $q->closeCursor();
-              $map = json_decode(file_get_contents($root . '/resources/max2-common-v2/canonical-map-v1055.json'), true, 32, JSON_THROW_ON_ERROR);
-              $hids = [250, 1344, 2219, 148779, 139765, 32577];
-              $out['catalog'] = [];
-              foreach (['LUREA', 'SULTANS BEACH', 'SULTAN BEACH'] as $name) {
-                  $items = DestinationCatalogRepository::query(6, ['%UF_NAME' => $name], [], 16);
-                  foreach ($items as $item) {
-                      $id = (int)($item['UF_HID'] ?? 0);
-                      if ($id > 0) {
-                          $hids[] = $id;
-                          $out['catalog'][] = [$id, $item['UF_NAME']];
-                      }
-                  }
-              }
-              $hids = array_values(array_unique($hids));
-              foreach ($hids as $tv) {
-                  $out['exact_hotel_evidence'][$tv] = [
-                      'large_registry' => array_slice($byHotel[$tv] ?? [], 0, 8),
-                      'small_registry' => array_slice($titles[$tv] ?? [], 0, 8),
-                      'canonical_small' => []
-                  ];
-              }
-              foreach ($map['bindings_by_post_id'] as $b) {
-                  $tv = (int)($b['hotel_id'] ?? 0);
-                  if (in_array($tv, $hids, true)) {
-                      $out['exact_hotel_evidence'][$tv]['canonical_small'][] = ['pub' => $b['publication_id'], 'url' => $b['post_url']];
-                  }
-              }
-              foreach ($knownNames as $label => $rows) {
-                  $out['small_by_name'][$label] = array_slice($rows, 0, 10);
-              }
-          
+              $db->rollBack();
               $cursor = (int)floor(microtime(true) * 1000);
+              $complete = false;
               $seen = [];
-              for ($page = 1; $page <= 10; $page++) {
+              for ($page = 1; $page <= 25; $page++) {
                   $reply = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages',
-                      ['chat_id' => '-68765999669267', 'from' => $cursor, 'to' => 1, 'count' => 100], null);
+                      ['chat_id' => '-80492244209683', 'from' => $cursor, 'to' => 1, 'count' => 100], null);
                   $messages = $reply['data']['messages'] ?? null;
+                  if (($reply['http'] ?? 0) === 429) {
+                      throw new RuntimeException('native_rate_limited');
+                  }
                   if (($reply['http'] ?? 0) !== 200 || !empty($reply['transport_error'])
                       || !is_array($messages) || !array_is_list($messages) || count($messages) > 100) {
                       throw new RuntimeException('archive_unavailable');
                   }
+                  $out['native_pages'] = $page;
                   $oldest = $cursor;
                   foreach ($messages as $m) {
                       $mid = $m['body']['mid'] ?? '';
@@ -157,40 +93,27 @@ jobs:
                           throw new RuntimeException('malformed_archive');
                       }
                       $oldest = min($oldest, $ts);
-                      if (!isset($wanted[$mid]) || isset($seen[$mid])) {
+                      if (isset($seen[$mid])) {
                           continue;
                       }
                       $seen[$mid] = true;
-                      $snap = ChannelPostIncomingAdapter::maxSnapshot($m);
-                      $attachments = [];
-                      $exactCopies = [];
-                      $videoIds = is_array($snap) ? ChannelPostIncomingAdapter::maxVideoIds($snap) : [];
-                  foreach ($snap['attachments'] ?? [] as $index => $attach) {
-                          $type = (string)($attach['type'] ?? '');
-                          $id = (string)($videoIds[$index] ?? $attach['photo_id'] ?? '');
-                          $attachments[] = [$type, $id !== '' ? $id : null];
-                          if ($type === 'video' && $id !== '' && isset($byVideo[$id])) {
-                              $exactCopies[$id] = array_slice($byVideo[$id], 0, 8);
-                          }
-                      }
-                      $links = [];
-                      foreach ($m['body']['markup'] ?? [] as $span) {
-                          if (($span['type'] ?? '') === 'link') {
-                              $url = $span['url'] ?? '';
-                              $parts = parse_url($url);
-                              if (is_array($parts)) {
-                                  parse_str($parts['query'] ?? '', $query);
-                                  $ids = array_intersect_key($query, array_flip(['hotel', 'hotelId', 'hotelid', 'hotels']));
-                                  $links[] = ['host' => $parts['host'] ?? null, 'path' => $parts['path'] ?? null, 'hotel_ids' => $ids];
+                      $out['native_observed']++;
+                      $caption = trim(preg_replace('/\s+/u', ' ', strip_tags((string)($m['body']['text'] ?? ''))));
+                      foreach ($aliases as $tv => $names) {
+                          foreach ($names as $name) {
+                              if (mb_stripos($caption, $name) !== false) {
+                                  $snapshot = ChannelPostIncomingAdapter::maxSnapshot($m);
+                                  $out['native_matches'][$tv][] = ['mid' => $mid, 'url' => $m['url'] ?? null,
+                                      'published_ms' => $ts, 'heading' => mb_substr($caption, 0, 360),
+                                      'media' => array_column($snapshot['attachments'] ?? [], 'type'),
+                                      'keyboard_rows' => count($snapshot['keyboard'] ?? [])];
+                                  break;
                               }
                           }
                       }
-                      $out['rows'][] = ['mid' => $mid, 'url' => $m['url'] ?? null, 'published_ms' => $ts,
-                          'caption' => mb_substr((string)($snap['text'] ?? ''), 0, 2100),
-                          'registry' => $registry[$mid] ?? [], 'attachments' => $attachments, 'exact_small_video_matches' => $exactCopies,
-                          'keyboard_rows' => count($snap['keyboard'] ?? []), 'links' => $links];
                   }
-                  if (count($messages) < 100 || count($seen) === count($wanted)) {
+                  if (count($messages) < 100) {
+                      $complete = true;
                       break;
                   }
                   if ($oldest >= $cursor) {
@@ -198,9 +121,11 @@ jobs:
                   }
                   $cursor = $oldest;
               }
-              $out['unread'] = array_keys(array_diff_key($wanted, $seen));
-              if ($out['unread'] !== []) {
-                  throw new RuntimeException('candidate_mid_not_found');
+              if (!$complete) {
+                  throw new RuntimeException('incomplete_archive');
+              }
+              if (trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha) {
+                  throw new RuntimeException('installed_app_changed');
               }
               $out['application_sha'] = $sha;
               $out['observed_at'] = gmdate(DATE_ATOM);
@@ -262,13 +187,13 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_SINGLE_HOTEL_VIDEO_FINAL_CATALOG " + json.dumps(d,ensure_ascii=False))'
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); print("MAX_FOUR_VIDEO_NATIVE_SOURCE_AUDIT " + json.dumps(d,ensure_ascii=False)); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0'
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-video-source-final-catalog
+          name: issue-1566-four-video-native-sources
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
