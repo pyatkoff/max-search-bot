@@ -77,3 +77,38 @@ foreach ($cases as $name => [$held, $conflict, $entry, $map, $reason, $reads]) {
     }
 }
 echo "MAX_REGISTERED_SOURCE_FENCE_OK " . count($cases) . " rejected cases\n";
+
+$app = str_repeat('a', 40);
+$preparedPlan = ['kind'=>'registered_unbound_photo_promotion', 'hotel'=>55,
+    'source_url'=>'https://max.ru/channel_anytour/example', 'target_mid'=>'mid.example',
+    'target_url'=>'https://max.ru/anytour/example'];
+$sha = hash('sha256', maxEditJson($preparedPlan));
+$scope = maxEditJson(['application_sha'=>$app, 'rows'=>[[55, 'max_55', $preparedPlan['source_url'],
+    $preparedPlan['target_mid'], $preparedPlan['target_url'], $sha]]]);
+$receipt = ['application_sha'=>$app, 'ok'=>true, 'state'=>'read_only', 'provider_writes'=>0, 'db_writes'=>0,
+    'new_posts'=>0, 'ad_clicks'=>0, 'safe_targets'=>1, 'exact_sources_reconfirmed'=>1,
+    'pairs'=>[['plan'=>$preparedPlan,'sha256'=>$sha,'checkpoint_sha256'=>str_repeat('b', 64)]]];
+$readPrepared = static function(array $input, string $pin = '') use ($scope, $app): array {
+    $rx = 'MAX_NEXT_SAFE_EXISTING_PREP ' . maxEditJson($input) . "\n";
+    return maxEditRegisteredPreparation($rx, $pin === '' ? hash('sha256', $rx) : $pin,
+        $scope, hash('sha256', $scope), $app);
+};
+$result = $readPrepared($receipt);
+maxEditNeed($result['hotels'] === [55] && $result['write_admission'] === false, 'unsafe_registered_preview');
+$changed = $receipt;
+$changed['pairs'][0]['plan']['target_mid'] = 'mid.other';
+foreach ([
+    [$receipt, str_repeat('d', 64), 'prepared_input_digest_changed'],
+    [['application_sha'=>str_repeat('c', 40)] + $receipt, '', 'registered_preparation_application_changed'],
+    [['provider_writes'=>1] + $receipt, '', 'registered_preparation_not_read_only'],
+    [['pairs'=>[]] + $receipt, '', 'registered_preparation_scope_changed'],
+    [$changed, '', 'invalid_registered_preparation_plan'],
+] as [$input, $pin, $expectedReason]) {
+    try {
+        $readPrepared($input, $pin);
+        throw new LogicException('unsafe_registered_preview_accepted');
+    } catch (RuntimeException $error) {
+        maxEditNeed($error->getMessage() === $expectedReason, 'wrong_registered_preview_refusal');
+    }
+}
+echo "MAX_REGISTERED_PREPARATION_OK\n";

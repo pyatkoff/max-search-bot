@@ -1086,6 +1086,57 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
     }
 }
 
+/** Validates the original registered-photo preparation without granting write admission. */
+function maxEditRegisteredPreparation(string $receiptBytes, string $receiptSha, string $scopeBytes, string $scopeSha, string $app): array
+{
+    maxEditNeed(hash_equals(hash('sha256', $receiptBytes), $receiptSha)
+        && hash_equals(hash('sha256', $scopeBytes), $scopeSha), 'prepared_input_digest_changed');
+    $scope = json_decode($scopeBytes, true, 32, JSON_THROW_ON_ERROR);
+    $prefix = 'MAX_NEXT_SAFE_EXISTING_PREP ';
+    $line = rtrim($receiptBytes, "\r\n");
+    maxEditNeed(str_starts_with($line, $prefix), 'invalid_registered_preparation_format');
+    $receipt = json_decode(substr($line, strlen($prefix)), true, 64, JSON_THROW_ON_ERROR);
+    maxEditNeed(preg_match('/\A[a-f0-9]{40}\z/D', $app) === 1
+        && ($scope['application_sha'] ?? null) === $app && ($receipt['application_sha'] ?? null) === $app,
+        'registered_preparation_application_changed');
+    maxEditNeed(($receipt['ok'] ?? null) === true && ($receipt['state'] ?? null) === 'read_only'
+        && ($receipt['provider_writes'] ?? null) === 0 && ($receipt['db_writes'] ?? null) === 0
+        && ($receipt['new_posts'] ?? null) === 0 && ($receipt['ad_clicks'] ?? null) === 0,
+        'registered_preparation_not_read_only');
+
+    $expected = $scope['rows'] ?? null;
+    $observed = $receipt['pairs'] ?? null;
+    maxEditNeed(is_array($expected) && array_is_list($expected) && count($expected) >= 1 && count($expected) <= 100
+        && is_array($observed) && array_is_list($observed) && count($observed) === count($expected)
+        && ($receipt['safe_targets'] ?? null) === count($expected)
+        && ($receipt['exact_sources_reconfirmed'] ?? null) === count($expected),
+        'registered_preparation_scope_changed');
+
+    $ids = [];
+    $mids = [];
+    foreach ($observed as $index => $row) {
+        $p = $row['plan'] ?? null;
+        $planSha = $row['sha256'] ?? null;
+        $checkpoint = $row['checkpoint_sha256'] ?? null;
+        maxEditNeed(is_array($p) && ($p['kind'] ?? null) === 'registered_unbound_photo_promotion'
+            && is_int($p['hotel'] ?? null) && $p['hotel'] > 0
+            && is_string($p['source_url'] ?? null) && is_string($p['target_url'] ?? null)
+            && is_string($p['target_mid'] ?? null) && $p['target_mid'] !== ''
+            && is_string($planSha) && hash_equals(hash('sha256', maxEditJson($p)), $planSha)
+            && is_string($checkpoint) && preg_match('/\A[a-f0-9]{64}\z/D', $checkpoint) === 1,
+            'invalid_registered_preparation_plan');
+        $hotel = $p['hotel'];
+        $mid = $p['target_mid'];
+        maxEditNeed($expected[$index] === [$hotel, 'max_' . $hotel, $p['source_url'], $mid, $p['target_url'], $planSha]
+            && !isset($ids[$hotel]) && !isset($mids[$mid]),
+            'registered_preparation_pair_changed');
+        $ids[$hotel] = true;
+        $mids[$mid] = true;
+    }
+    return ['state'=>'ready_read_only', 'hotels'=>array_keys($ids), 'application_sha'=>$app,
+        'provider_writes'=>0, 'write_admission'=>false];
+}
+
 if (PHP_SAPI !== 'cli' || realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {
     return;
 }
@@ -1098,5 +1149,24 @@ if (in_array($argv[1] ?? '', ['--batch-plan','--batch-check','--batch-prepare-ch
     require_once __DIR__ . '/batch_input.php';
     require_once __DIR__ . '/batch_entry.php';
     exit(maxBatchEntry($argv));
+}
+if (($argv[1] ?? null) === '--check-registered-preparation') {
+    try {
+        maxEditNeed(count($argv) === 7, 'exact_registered_preparation_arguments_required');
+        [, , $receiptPath, $receiptSha, $scopePath, $scopeSha, $app] = $argv;
+        $inputs = [];
+        foreach ([$receiptPath, $scopePath] as $path) {
+            maxEditNeed(is_file($path) && !is_link($path) && filesize($path) < 2000000, 'invalid_input');
+            $bytes = file_get_contents($path);
+            maxEditNeed(is_string($bytes), 'invalid_input');
+            $inputs[] = $bytes;
+        }
+        echo maxEditJson(maxEditRegisteredPreparation($inputs[0], $receiptSha, $inputs[1], $scopeSha, $app)), "\n";
+        exit(0);
+    } catch (Throwable $e) {
+        echo maxEditJson(['state'=>'stopped_before_edit','reason'=>'registered_preparation_refused',
+            'provider_writes'=>0,'write_admission'=>false]), "\n";
+        exit(2);
+    }
 }
 exit(maxEditRun($argv));
