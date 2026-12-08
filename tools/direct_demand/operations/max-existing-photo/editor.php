@@ -387,6 +387,48 @@ function maxEditTarget(PDO $pdo, ChannelPostRegistryService $registry, array $pl
     return $photos;
 }
 
+/** The registered-target branch still requires the source fences from observe_pair. */
+function maxEditRegisteredSourceFence(
+    PDO $pdo, array $plan, array $source, ?array $resolved, string $buttonUrl, string $buttonLabel, array $binding
+): array {
+    $sourceId = $plan['source_publication'];
+    $hotel = $plan['hotel'];
+    $catalogId = (int)($source['snapshot']['metadata']['hotel_catalog_id'] ?? 0);
+    $resolvesCatalogId = (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0);
+    maxEditNeed(is_array($resolved) && (int)($resolved['publication_id'] ?? 0) === $sourceId
+        && (int)($resolved['version_id'] ?? 0) === $plan['source_version']
+        && ($resolved['message_id'] ?? null) === $plan['source_mid']
+        && $catalogId === $resolvesCatalogId && in_array($catalogId, [0, $hotel], true)
+        && (int)($binding['hotel_id'] ?? 0) === $hotel && ($binding['post_url'] ?? null) === $plan['source_url']
+        && ($binding['offer_id'] ?? null) === 'max_' . $hotel && $buttonUrl !== '' && $buttonLabel !== '',
+        'registered_source_button_or_binding_changed');
+
+    $hold = $pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND
+        (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
+    maxEditNeed($hold !== false && $hold->execute([$sourceId]), 'registered_source_hold_unverified');
+    $heldCount = $hold->fetchColumn();
+    $hold->closeCursor();
+    maxEditNeed($heldCount === 0 || $heldCount === '0', 'registered_source_held');
+
+    $conflicts = $pdo->prepare("SELECT COUNT(*) FROM post_publications p
+        JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
+        WHERE p.post_channel_id=? AND p.id<>? AND
+        (JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=?
+         OR p.external_message_id=?)");
+    maxEditNeed($conflicts !== false && $conflicts->execute([MAIN_REGISTRY, $plan['target_publication_id'],
+        (string)$hotel, $plan['target_mid']]), 'registered_conflicts_unverified');
+    $conflictCount = $conflicts->fetchColumn();
+    $conflicts->closeCursor();
+    maxEditNeed($conflictCount === 0 || $conflictCount === '0', 'registered_target_or_hotel_conflict');
+
+    return [
+        'registered_source_button_sha256' => hash('sha256', $buttonUrl),
+        'registered_source_button_label_sha256' => hash('sha256', $buttonLabel),
+        'registered_source_holds' => 0,
+        'registered_target_or_hotel_conflicts' => 0,
+    ];
+}
+
 function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $plan, string $sha): array
 {
     $channel = $registry->channel(MAX_PROJECT, 'max', MAX_BOT, MAIN_MAX);
@@ -420,6 +462,22 @@ function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $
     maxEditNeed(count($sourceIds) === 1 && is_string($sourceToken) && $sourceToken !== ''
         && strlen($sourceToken) <= 4096 && maxEditPhotos($sourceRow['snapshot']) === $sourceIds,
         'verified_source_photo_reuse_unavailable');
+    $registeredSourceProof = [];
+    if ($plan['kind'] === 'registered_unbound_photo_promotion') {
+        $buttonUrl = ChannelPostButtonTransport::buttonUrl($sourceRow);
+        $buttonLabel = ChannelPostButtonTransport::buttonLabel($sourceRow);
+        maxEditNeed($buttonUrl !== '' && $buttonLabel !== ''
+            && ChannelPostIncomingAdapter::containsOnlyButton($source['snapshot'], $buttonUrl, $buttonLabel),
+            'registered_source_native_button_changed');
+        $mapBytes = file_get_contents(getcwd() . '/resources/max2-common-v2/canonical-map-v1055.json');
+        maxEditNeed(is_string($mapBytes), 'registered_source_map_unavailable');
+        $map = json_decode($mapBytes, true, 32, JSON_THROW_ON_ERROR);
+        maxEditNeed(($map['binding_count'] ?? null) === 1055, 'registered_source_map_changed');
+        $binding = $map['bindings_by_post_id'][(string)$plan['source_publication']] ?? [];
+        $resolved = ChannelPostEntryService::resolve('max', (string)($sourceRow['start_payload'] ?? ''), $registry);
+        $registeredSourceProof = maxEditRegisteredSourceFence($pdo, $plan, $sourceRow, $resolved,
+            $buttonUrl, $buttonLabel, $binding);
+    }
     $sourceBody = null;
     $sourceText = null;
     $orderedProof = [];
@@ -456,7 +514,7 @@ function maxEditEvidence(PDO $pdo, ChannelPostRegistryService $registry, array $
         'target_config' => (int)$channel['config_version'],
         'caption_sha256' => $ordered ? $plan['source_caption_sha256'] : ($plan['caption'] === ''
             ? $plan['target_caption_sha256'] : hash('sha256', $plan['caption'])),
-    ] + $orderedProof;
+    ] + $orderedProof + $registeredSourceProof;
     return [$proof, $channel, $sourceToken, $sourceText, $sourceBody];
 }
 
@@ -1028,6 +1086,57 @@ function maxEditRun(array $argv, ?array $batchApproval = null): int
     }
 }
 
+/** Validates the original registered-photo preparation without granting write admission. */
+function maxEditRegisteredPreparation(string $receiptBytes, string $receiptSha, string $scopeBytes, string $scopeSha, string $app): array
+{
+    maxEditNeed(hash_equals(hash('sha256', $receiptBytes), $receiptSha)
+        && hash_equals(hash('sha256', $scopeBytes), $scopeSha), 'prepared_input_digest_changed');
+    $scope = json_decode($scopeBytes, true, 32, JSON_THROW_ON_ERROR);
+    $prefix = 'MAX_NEXT_SAFE_EXISTING_PREP ';
+    $line = rtrim($receiptBytes, "\r\n");
+    maxEditNeed(str_starts_with($line, $prefix), 'invalid_registered_preparation_format');
+    $receipt = json_decode(substr($line, strlen($prefix)), true, 64, JSON_THROW_ON_ERROR);
+    maxEditNeed(preg_match('/\A[a-f0-9]{40}\z/D', $app) === 1
+        && ($scope['application_sha'] ?? null) === $app && ($receipt['application_sha'] ?? null) === $app,
+        'registered_preparation_application_changed');
+    maxEditNeed(($receipt['ok'] ?? null) === true && ($receipt['state'] ?? null) === 'read_only'
+        && ($receipt['provider_writes'] ?? null) === 0 && ($receipt['db_writes'] ?? null) === 0
+        && ($receipt['new_posts'] ?? null) === 0 && ($receipt['ad_clicks'] ?? null) === 0,
+        'registered_preparation_not_read_only');
+
+    $expected = $scope['rows'] ?? null;
+    $observed = $receipt['pairs'] ?? null;
+    maxEditNeed(is_array($expected) && array_is_list($expected) && count($expected) >= 1 && count($expected) <= 100
+        && is_array($observed) && array_is_list($observed) && count($observed) === count($expected)
+        && ($receipt['safe_targets'] ?? null) === count($expected)
+        && ($receipt['exact_sources_reconfirmed'] ?? null) === count($expected),
+        'registered_preparation_scope_changed');
+
+    $ids = [];
+    $mids = [];
+    foreach ($observed as $index => $row) {
+        $p = $row['plan'] ?? null;
+        $planSha = $row['sha256'] ?? null;
+        $checkpoint = $row['checkpoint_sha256'] ?? null;
+        maxEditNeed(is_array($p) && ($p['kind'] ?? null) === 'registered_unbound_photo_promotion'
+            && is_int($p['hotel'] ?? null) && $p['hotel'] > 0
+            && is_string($p['source_url'] ?? null) && is_string($p['target_url'] ?? null)
+            && is_string($p['target_mid'] ?? null) && $p['target_mid'] !== ''
+            && is_string($planSha) && hash_equals(hash('sha256', maxEditJson($p)), $planSha)
+            && is_string($checkpoint) && preg_match('/\A[a-f0-9]{64}\z/D', $checkpoint) === 1,
+            'invalid_registered_preparation_plan');
+        $hotel = $p['hotel'];
+        $mid = $p['target_mid'];
+        maxEditNeed($expected[$index] === [$hotel, 'max_' . $hotel, $p['source_url'], $mid, $p['target_url'], $planSha]
+            && !isset($ids[$hotel]) && !isset($mids[$mid]),
+            'registered_preparation_pair_changed');
+        $ids[$hotel] = true;
+        $mids[$mid] = true;
+    }
+    return ['state'=>'ready_read_only', 'hotels'=>array_keys($ids), 'application_sha'=>$app,
+        'provider_writes'=>0, 'write_admission'=>false];
+}
+
 if (PHP_SAPI !== 'cli' || realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {
     return;
 }
@@ -1040,5 +1149,24 @@ if (in_array($argv[1] ?? '', ['--batch-plan','--batch-check','--batch-prepare-ch
     require_once __DIR__ . '/batch_input.php';
     require_once __DIR__ . '/batch_entry.php';
     exit(maxBatchEntry($argv));
+}
+if (($argv[1] ?? null) === '--check-registered-preparation') {
+    try {
+        maxEditNeed(count($argv) === 7, 'exact_registered_preparation_arguments_required');
+        [, , $receiptPath, $receiptSha, $scopePath, $scopeSha, $app] = $argv;
+        $inputs = [];
+        foreach ([$receiptPath, $scopePath] as $path) {
+            maxEditNeed(is_file($path) && !is_link($path) && filesize($path) < 2000000, 'invalid_input');
+            $bytes = file_get_contents($path);
+            maxEditNeed(is_string($bytes), 'invalid_input');
+            $inputs[] = $bytes;
+        }
+        echo maxEditJson(maxEditRegisteredPreparation($inputs[0], $receiptSha, $inputs[1], $scopeSha, $app)), "\n";
+        exit(0);
+    } catch (Throwable $e) {
+        echo maxEditJson(['state'=>'stopped_before_edit','reason'=>'registered_preparation_refused',
+            'provider_writes'=>0,'write_admission'=>false]), "\n";
+        exit(2);
+    }
 }
 exit(maxEditRun($argv));
