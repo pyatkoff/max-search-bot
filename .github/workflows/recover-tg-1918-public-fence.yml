@@ -1,10 +1,10 @@
-name: Check the public log fence and continue the Telegram installation
+name: Read the public Telegram installation failure
 on:
   push:
     branches: [ops/recover-tg-1918-public-fence-20261208]
     paths: [.github/workflows/recover-tg-1918-public-fence.yml]
 permissions:
-  actions: write
+  actions: read
   contents: read
   issues: read
 jobs:
@@ -36,17 +36,20 @@ jobs:
           gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/147482651270/logs" > "$RUNNER_TEMP/original-deploy.log"
           grep -F "production_sha=$APP_SHA" "$RUNNER_TEMP/original-deploy.log" >/dev/null
           grep -F 'public_runtime_log_fence path=structured_events.log attempt=2 curl_exit=28 http=000' "$RUNNER_TEMP/original-deploy.log" >/dev/null
-      - name: Recheck the public protection with the unchanged production command
-        shell: bash
-        run: bash tools/check_public_runtime_log_fence.sh structured_events.log
-      - name: Start the original deployment once using its explicit installation entry
+      - name: Compare the public hostname and the protected path without reading bodies
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$APP_SHA"
-          slot=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076")
-          jq -e '.user.id == 226193297 and .body == "PR1918: выпуск занят"' <<< "$slot" >/dev/null
-          executions=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?head_sha=$APP_SHA&branch=main&per_page=20")
-          jq -e '.total_count == 1 and .workflow_runs[0].id == 48067060882 and .workflow_runs[0].conclusion == "failure"' <<< "$executions" >/dev/null
-          gh workflow run deploy.yml --ref main --repo "$GITHUB_REPOSITORY"
-          printf 'resumed_failed_public_fence_installation sha=%s\n' "$APP_SHA"
+          for spec in root protected http1 ipv4; do
+            args=()
+            url='https://app.anytoour.ru/structured_events.log'
+            case "$spec" in
+              root) url='https://app.anytoour.ru/' ;;
+              http1) args=(--http1.1) ;;
+              ipv4) args=(--ipv4) ;;
+            esac
+            result=0
+            stats=$(curl --head --silent --show-error --proto '=https' --max-time 9 --output /dev/null \
+              --write-out 'http=%{http_code} first=%{time_starttransfer} total=%{time_total}' "${args[@]}" "$url") || result=$?
+            printf '%s exit=%s %s\n' "$spec" "$result" "$stats"
+          done
