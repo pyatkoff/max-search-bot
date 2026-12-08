@@ -1,0 +1,22 @@
+name: Search public Telegram history for four exact hotels
+on:
+  push:
+    branches: [audit/telegram-find-four-replacement-hotels-20261208]
+permissions:
+  contents: read
+jobs:
+  search:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 audit/tg-four-target-search.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegram-four-hotel-search
+          path: telegram-four-hotel-search.json
+          if-no-files-found: error
