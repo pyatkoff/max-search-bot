@@ -11,10 +11,12 @@ import argparse
 import http.client
 import json
 import math
+import runpy
 import statistics
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 
 THREADS = (4, 8, 12, 16)
@@ -34,6 +36,7 @@ SAMPLES = (
     'Менеджер ранее отправил подборку для вылета из Москвы 15 июня, 7 ночей, '
     'двое взрослых. Клиент: «Подборка не открывается. Можно проверить её?»',
 )
+PROFILES = (("current", False, 420), ("short", False, 160), ("thinking", True, 420))
 
 
 def positive_number(value):
@@ -93,6 +96,125 @@ def api_benchmark(port):
     }
 
 
+def archive_cases(worker, root):
+    # Reuse the same input permissions, shape checks and chronological prefixes as the replay.
+    prepare_batch = runpy.run_path(str(worker))["prepare_batch"]
+    cases = []
+    seen = set()
+    batches = [(path.name, prepare_batch(path)[0])
+               for path in sorted((root / "queue").glob("*.json"), reverse=True)]
+    for terminal_step in (True, False):
+        for batch, jobs in batches:
+            candidates = list({job[0]: job for job in jobs}.values()) if terminal_step else jobs
+            for name, step, system, prompt in candidates:
+                key = batch, name, step
+                if key not in seen:
+                    seen.add(key)
+                    cases.append((system, prompt))
+                if len(cases) == 5:
+                    return cases
+    raise ValueError("insufficient archive steps")
+
+
+def stream_sample(port, system, prompt, thinking, max_tokens):
+    payload = {
+        "model": MODEL, "stream": True, "temperature": 0, "max_tokens": max_tokens,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        "response_format": {"type": "json_object"},
+        "chat_template_kwargs": {"enable_thinking": thinking},
+        "stream_options": {"include_usage": True}, "timings_per_token": True,
+    }
+    started_at = time.time()
+    started = time.monotonic()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=75)
+    first_generated = first_visible = finish = None
+    content = []
+    usage = timings = {}
+    ended = False
+    received = 0
+    try:
+        connection.request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
+                           {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f"API HTTP {response.status}")
+        for line in response:
+            received += len(line)
+            if received > 2**20:
+                raise ValueError("API stream exceeds size limit")
+            if not line.startswith(b"data:"):
+                continue
+            event = line[5:].strip()
+            if event == b"[DONE]":
+                ended = True
+                break
+            chunk = json.loads(event)
+            if chunk.get("model", MODEL) != MODEL:
+                raise ValueError("unexpected model")
+            usage = chunk.get("usage") or usage
+            timings = chunk.get("timings") or timings
+            for choice in chunk.get("choices", []):
+                delta = choice.get("delta", {})
+                visible = delta.get("content")
+                elapsed = round((time.monotonic() - started) * 1000)
+                if first_generated is None and (visible or delta.get("reasoning_content")):
+                    first_generated = elapsed
+                if visible:
+                    if first_visible is None:
+                        first_visible = elapsed
+                    content.append(visible)
+                finish = choice.get("finish_reason") or finish
+    finally:
+        connection.close()
+    if not ended or finish is None:
+        raise ValueError("incomplete stream")
+
+    proposal = None
+    if finish == "stop":
+        try:
+            candidate = json.loads("".join(content))
+        except ValueError:
+            candidate = None
+        if isinstance(candidate, dict) and set(candidate) == {"next_action", "draft", "rationale"}:
+            action, draft, rationale = (candidate[field] for field in ("next_action", "draft", "rationale"))
+            if (action in ("clarify", "answer_question", "check_offer", "prepare_selection", "no_contact")
+                    and isinstance(rationale, str) and rationale.strip()
+                    and (draft is None or isinstance(draft, str))
+                    and (action != "no_contact" or draft is None)
+                    and (action not in ("clarify", "answer_question") or (draft or "").strip())):
+                proposal = candidate
+    return {
+        "started_at": round(started_at, 3),
+        "elapsed_ms": round((time.monotonic() - started) * 1000),
+        "first_generated_ms": first_generated, "first_visible_ms": first_visible,
+        "completion_tokens": usage.get("completion_tokens"), "prompt_tokens": usage.get("prompt_tokens"),
+        "generation_tok_per_s": timings.get("predicted_per_second"), "finish": finish,
+        "valid": proposal is not None,
+    }, proposal
+
+
+def compare_archive(port, worker, root):
+    cases = archive_cases(worker, root)
+    measure_api(port, 'Клиент: «Есть ли туры с вылетом из Санкт-Петербурга?»')
+    rows = []
+    for index, (system, prompt) in enumerate(cases):
+        samples, proposals = {}, {}
+        offset = index % len(PROFILES)
+        for name, thinking, max_tokens in PROFILES[offset:] + PROFILES[:offset]:
+            try:
+                samples[name], proposals[name] = stream_sample(port, system, prompt, thinking, max_tokens)
+            except (OSError, http.client.HTTPException, TypeError, ValueError, KeyError) as error:
+                samples[name], proposals[name] = {"error": type(error).__name__, "valid": False}, None
+        current = proposals["current"]
+        for name in ("short", "thinking"):
+            other = proposals[name]
+            samples[name]["same_proposal"] = bool(current and other and current == other)
+            samples[name]["same_draft_and_action"] = bool(current and other and all(
+                current[key] == other[key] for key in ("draft", "next_action")))
+        rows.append(samples)
+    return {"mode": "compare-archive", "cases": rows}
+
+
 def cpu_benchmark(binary, model):
     command = [binary, "-m", model, "-ngl", "0", "-r", "3", "-o", "json",
                "-p", ",".join(map(str, PROMPT_LENGTHS)), "-n", str(GENERATED_LENGTH),
@@ -121,14 +243,23 @@ def main():
     modes = parser.add_subparsers(dest="mode", required=True)
     api = modes.add_parser("api", help="measure the running localhost Qwen API")
     api.add_argument("--port", type=int, default=8088)
+    compare = modes.add_parser("compare-archive", help="compare private archive replay settings")
+    compare.add_argument("worker", type=Path)
+    compare.add_argument("root", type=Path)
+    compare.add_argument("--port", type=int, default=8088)
     cpu = modes.add_parser("cpu", help="run the CPU thread matrix with llama-bench")
     cpu.add_argument("binary")
     cpu.add_argument("model")
     args = parser.parse_args()
-    if args.mode == "api" and not 1 <= args.port <= 65535:
+    if args.mode in ("api", "compare-archive") and not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     try:
-        report = api_benchmark(args.port) if args.mode == "api" else cpu_benchmark(args.binary, args.model)
+        if args.mode == "api":
+            report = api_benchmark(args.port)
+        elif args.mode == "compare-archive":
+            report = compare_archive(args.port, args.worker, args.root)
+        else:
+            report = cpu_benchmark(args.binary, args.model)
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, TypeError, ValueError, KeyError) as error:
         # Neither the provider response nor paths should be published in receipts.
         print(f"benchmark_failed: {type(error).__name__}", file=sys.stderr)
