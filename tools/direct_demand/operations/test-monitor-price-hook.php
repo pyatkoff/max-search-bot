@@ -398,7 +398,7 @@ $childStopped=false;
 try{eval(substr($driver,$childFailureStart,$childFailureEnd-$childFailureStart).'    }');}
 catch(Throwable $e){$childStopped=$e->getMessage()==='hook_child_failed_read_original_journal';}
 hook_test_check($childStopped&&$failure===monitor_hook_child_failure(2,$result),'driver_discarded_channel_preflight');
-$start=strpos($driver,'function hook_finish_feed(');$end=strpos($driver,"\n\n".'$inspect=',$start);
+$start=strpos($driver,'function hook_attempt_offer_hashes(');$end=strpos($driver,"\n\n".'$inspect=',$start);
 hook_test_check($start!==false&&$end!==false,'driver_reconciliation_fixture_missing');
 eval(substr($driver,$start,$end-$start));
 $testGlobal=$terminalGlobal;$testMetrics=[];
@@ -412,6 +412,7 @@ hook_test_check($unresolvedStopped&&$testGlobal===$terminalGlobal&&$testDriverCa
 // Use the actual loop gate: old/new observations of the held hotel both skip,
 // while an unrelated row remains available. No duplicate gate implementation.
 $testReadJournal=$terminalParsed;$state=$terminalNext;$out=['held_pairs'=>0,'held_ids'=>[],'deferred'=>[]];$visited=[];
+$native=false;
 $rows=[['tourvisor_hotel_id'=>$terminalTv,'record_id'=>$terminalPrice['record_id']],
     ['tourvisor_hotel_id'=>$terminalTv,'record_id'=>str_repeat('f',64)],['tourvisor_hotel_id'=>999999]];
 $start=strpos($driver,'        if($tv===1582 && isset($state[\'tv1582_hold\'])){');$end=strpos($driver,"        try{",$start);
@@ -443,14 +444,15 @@ $stopEnd=strpos($driver,'/** Original completed caption batches',$stopStart);
 hook_test_check($stopStart!==false&&$stopEnd!==false,'driver_global_preflight_functions_missing');
 eval(substr($driver,$stopStart,$stopEnd-$stopStart));
 $editStart=strpos($driver,"        try{hook_measure(".'$out,\'post_edit\',');
-$editEnd=strpos($driver,"        ".'hook_finish_feed($state,$lock,$installed,$out);$out[\'updated_pairs\']++;',$editStart===false?0:$editStart);
+$editEnd=strpos($driver,'        if ($localOutcome===null) {',$editStart===false?0:$editStart);
 hook_test_check($editStart!==false&&$editEnd!==false,'driver_editor_failure_fixture_missing');
 $editCatch=substr($driver,$editStart,$editEnd-$editStart);
 if(!defined('HOOK_EDITOR_B64'))define('HOOK_EDITOR_B64','');
 function hook_test_channel_driver(array $failure,string $source,array $base,string $operation,int $tv):array {
     global $testChildFailure,$testDriverCalls,$testAppendedStates,$testTerminalAppends;
     $testChildFailure=$failure;$testDriverCalls=['append'=>0,'child'=>0,'feed'=>0,'read'=>0];$testAppendedStates=[];$testTerminalAppends=0;
-    $now=time();$startedAt=$now-10;$nightly=true;$lock=null;$installed=str_repeat('e',40);$op=$operation;$raw='{}';
+    $now=time();$startedAt=$now-10;$nightly=true;$native=false;$localOutcome=null;
+    $lock=null;$installed=str_repeat('e',40);$op=$operation;$raw='{}';
     $state=$base;$state['nightly_cycle']=monitor_hook_nightly_gate([],$startedAt,gmdate('c',$now-20),'900000001')['cycle'];
     $state['pending']['at']=gmdate('c',$now-1);$state['pending']['collector_cycle']=monitor_hook_preflight_cycle_identity($state['nightly_cycle']);
     $state['holds']=[999998=>['retained'=>'unrelated-hold']];$before=$state;
