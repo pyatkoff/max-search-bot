@@ -148,6 +148,20 @@ jobs:
               except SystemExit as error:
                   rows.append({'offer_id':offer_id,'read_error':str(error)})
           print(json.dumps({'routes':rows,'writes':0},ensure_ascii=False))
+          live_feed = fetch('/feed/hotel-posts-telegram.xml',16_000_000,'application/xml')
+          offers = ElementTree.fromstring(live_feed).findall('.//offer')
+          names = {'1755':('chateau','vintage','kata'), '1757':('hampton','hilton','marjan'),
+                   '1764':('titanic','pearl')}
+          matches = {}
+          for mid, words in names.items():
+              found = []
+              for item in offers:
+                  title = ' '.join(filter(None,[item.findtext('name'),item.findtext('model'),item.findtext('vendor')]))
+                  text = title.casefold()
+                  if all(word in text for word in words):
+                      found.append({'offer_id':item.get('id'),'title':title,'source_url':item.findtext('url')})
+              matches[mid] = found
+          print(json.dumps({'feed_offer_count':len(offers),'candidate_source_matches':matches,'writes':0},ensure_ascii=False))
           PY
       - name: Retain the sanitized readback
         if: always()
