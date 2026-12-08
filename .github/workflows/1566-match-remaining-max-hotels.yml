@@ -1,4 +1,4 @@
-name: "#1566 Verify single-hotel native form IDs against the canonical source map"
+name: "#1566 Capture the two archive video originals and their canonical MAX sources"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '41a028d35057ab1789a0009b322c1f566961cf95' &&
+      github.event.before == '06d3fd0b2727b3a6e05b901adbb89279a22917d0' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -52,8 +52,8 @@ jobs:
           $maxNames = [];
           $targetPosts = [];
           $exactNativeSources = [];
-          $exactSourceRows = json_decode('[{"tv":116932,"source":"https://max.ru/channel_anytour/AaG15qI5McY"},{"tv":123757,"source":"https://max.ru/channel_anytour/AaG3WZNSBGM"},{"tv":1586,"source":"https://max.ru/channel_anytour/AaG3o9ayEyo"},{"tv":4522,"source":"https://max.ru/channel_anytour/AaHqDm5kaKc"},{"tv":73257,"source":"https://max.ru/channel_anytour/AaHqSnDwB0M"},{"tv":33531,"source":"https://max.ru/channel_anytour/AaHryf1LGsY"}]',true,32,JSON_THROW_ON_ERROR);
-          $six = json_decode('[{"tv":116932,"url":"https://max.ru/channel_anytoour/AaI8AoecS9g","name":"Chateau Du Village"},{"tv":4522,"url":"https://max.ru/channel_anytoour/AaH0TQLCUBw","name":"Crowne Plaza Dubai Jumeirah"},{"tv":73257,"url":"https://max.ru/channel_anytoour/AaELdQ77VAQ","name":"Pullman Phu Quoc Beach Resort"},{"tv":33531,"url":"https://max.ru/channel_anytoour/AZ9avfZoZ1w","name":"Savoy Seychelles Resort & Spa"},{"tv":123757,"url":"https://max.ru/channel_anytoour/AZ6TIK9-ZiM","name":"Seher Side Quality Resort & Spa"},{"tv":1586,"url":"https://max.ru/channel_anytoour/AZ3UYNvwO0A","name":"White City Beach"}]',true,32,JSON_THROW_ON_ERROR);
+          $exactSourceRows = json_decode('[{"tv":1173,"source":"https://max.ru/channel_anytour/AaG3Xy3JP5c"},{"tv":127349,"source":"https://max.ru/channel_anytour/AaHsBM1yFks"}]',true,32,JSON_THROW_ON_ERROR);
+          $six = json_decode('[{"tv":1173,"url":"https://max.ru/channel_anytoour/AZ8SeE88GxM"},{"tv":127349,"url":"https://max.ru/channel_anytoour/AZ8NYtlUX9U"}]',true,32,JSON_THROW_ON_ERROR);
           $sourceExpected = array_column($exactSourceRows,'tv','source');
           $targetExpected = array_column($six,'tv','url');
           $sourceMap = json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
@@ -137,7 +137,7 @@ jobs:
                       $stableMedia = [];
                       foreach ($attachments as $entry) $stableMedia[] = [(string)($entry['type']??''),(string)($entry['photo_id']??$entry['video_id']??'')];
                       $proof = ['mid'=>$mid,'published_ms'=>$stamp,'first_lines'=>mb_substr(implode("\n",array_slice(explode("\n",$caption),0,3)),0,220),
-                          'versions'=>$localVersion[$name][$mid]??[],'media_types'=>array_column($attachments,'type'),
+                          'versions'=>$localVersion[$name][$mid]??[],'media_types'=>array_column($attachments,'type'), 'caption'=>mb_substr($caption,0,3500), 'markup_rows'=>count($snapshot['markup']??[]),
                           'stable_media'=>count($stableMedia)>0 && !in_array('',array_column($stableMedia,1),true),
                           'snapshot_sha256'=>hash('sha256',json_encode([$mid,$stamp,$caption,$stableMedia,$snapshot['keyboard']??[],$snapshot['markup']??[]],JSON_THROW_ON_ERROR)),
                           'keyboard_rows'=>count($snapshot['keyboard']??[]),'canonical_source_map_tv'=>$sourceUrls[$url]??null];
@@ -406,70 +406,10 @@ jobs:
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
-          from concurrent.futures import ThreadPoolExecutor
-          from html.parser import HTMLParser
-          from pathlib import Path
-          from urllib.request import HTTPRedirectHandler, Request, build_opener
           import json
-          import re
-          
-          class OriginalHotelForm(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.selected = set()
-          
-              def handle_starttag(self, tag, attributes):
-                  attributes = dict(attributes)
-                  value = attributes.get('value') or ''
-                  if (tag == 'input' and attributes.get('name') == 'hotel'
-                          and 'checked' in attributes and re.fullmatch(r'[1-9][0-9]{0,8}', value)
-                          and attributes.get('id') == 'hotel' + value):
-                      self.selected.add(value)
-          
-          class DoNotRedirect(HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
-                  return None
-          
+          from pathlib import Path
           line = next(x for x in Path('pub/registry.json').read_text().splitlines() if x.startswith('TWO_MAX_CHANNELS {'))
-          checkpoint = json.loads(line.split(' ', 1)[1])
-          print('REGISTRY_SCAN', json.dumps(dict(ok=checkpoint.get('ok'), reason=checkpoint.get('reason'), channels=list(checkpoint.get('channels',{}).values()), source_urls=checkpoint.get('canonical_source_urls_live'))))
-          assert checkpoint['ok'], 'registry_unavailable'
-          published = {str(tv) for tv in checkpoint['accepted_tv_ids']}
-          sources = checkpoint['canonical_source_by_tv']
-          links = checkpoint['native_form_candidates']
-          assert len(links) <= 100
-          
-          def read_form(url):
-              assert re.fullmatch(r'https://anytour\.online/poisk-turov(?:-tg|-max)?/[a-z0-9]{6,24}/?', url)
-              try:
-                  with build_opener(DoNotRedirect()).open(Request(url, headers={'User-Agent':'AnyTour existing post audit'}), timeout=10) as response:
-                      if response.status != 200 or response.url != url:
-                          return None
-                      body = response.read(1500001)
-                      if len(body) > 1500000:
-                          return None
-                      parser = OriginalHotelForm()
-                      parser.feed(body.decode(response.headers.get_content_charset() or 'utf-8'))
-                      return sorted(parser.selected)
-              except (OSError, UnicodeError, ValueError):
-                  return None
-          
-          with ThreadPoolExecutor(max_workers=5) as pool:
-              forms = list(dict.fromkeys(row['form'] for row in links))
-              selected = dict(zip(forms, pool.map(read_form, forms)))
-          counts = {}
-          eligible = []
-          rows = []
-          for row in links:
-              ids = selected[row['form']]
-              tv = ids[0] if ids and len(ids) == 1 else None
-              status = ('form_unavailable' if ids is None else 'form_not_single' if tv is None
-                        else 'duplicate_first_channel' if tv in published
-                        else 'no_canonical_source' if tv not in sources else 'catalog_source_live_unconfirmed' if not sources[tv][1] else 'has_live_exact_source')
-              counts[status] = counts.get(status,0) + 1
-              proof = dict(row, tv=tv, status=status, catalog_source=sources.get(tv,[None])[0])
-              rows.append(proof)
-              if status == 'has_live_exact_source':
-                  eligible.append(proof)
-          print('SECOND_MAX_FORM_RESULT ' + json.dumps(dict(provider_writes=0, forms=len(forms), counts=counts, eligible=eligible, rows=rows),ensure_ascii=False))
+          result = json.loads(line.split(' ', 1)[1])
+          assert result['ok'] and result['channels']['channel_anytour']['complete']
+          print('SECOND_MAX_TWO_VIDEO_PREFLIGHT '+json.dumps({'pairs':result['first_six_pair_checks'],'provider_writes':0},ensure_ascii=False))
           PY
