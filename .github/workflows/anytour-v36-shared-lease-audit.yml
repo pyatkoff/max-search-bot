@@ -65,42 +65,38 @@ jobs:
           if [ "$(id -u)" = "$(stat -Lc '%u' "$ops_dir")" ]; then echo lease_directory_owned_by_writer=true; else echo lease_directory_owned_by_writer=false; fi
           if [ "$(id -u)" = "$(stat -Lc '%u' /var/www/anytoour/data)" ]; then echo app_data_owned_by_writer=true; else echo app_data_owned_by_writer=false; fi
           if [ "$(id -u)" = "$(stat -Lc '%u' ./telegram_webhook.php)" ]; then echo webhook_checkout_owned_by_writer=true; else echo webhook_checkout_owned_by_writer=false; fi
-          for server in nginx apache2 httpd; do
-            state=$(systemctl is-active "$server" 2>/dev/null) || true
-            printf '%s state=%s\n' "$server" "$state"
-          done
-          printf 'ingress_process_counts '
-          ps -e -o comm= | awk '/^(nginx|apache2|httpd|haproxy|caddy)$/ {tot[$1]++} END {for (k in tot) printf "%s=%d ", k, tot[k]; print ""}'
+          if [ "$(id -u)" -eq 0 ]; then echo ingress_admin_effective=true; else echo ingress_admin_effective=false; fi
+          if sudo -n -l /usr/bin/systemctl reload apache2 >/dev/null 2>&1; then echo known_apache_reload_allowed=true; else echo known_apache_reload_allowed=false; fi
+          if sudo -n -l /usr/bin/systemctl reload nginx >/dev/null 2>&1; then echo known_nginx_reload_allowed=true; else echo known_nginx_reload_allowed=false; fi
+          ps -C apache2 -o stat=,wchan:28= | awk '{tot[$1 " " $2]++} END {for (k in tot) print "apache_workers state=" k " count=" tot[k]}'
+          ss -ltnH | awk '{n=split($4, b, ":"); if (b[n] ~ /^(80|443|8[0-9][0-9][0-9])$/) print "listener port=" b[n] " pending=" $2 " max=" $3}'
           python3 - <<'PY'
-          import pathlib,re,subprocess
-          hosts=('/etc/nginx/sites-enabled','/etc/nginx/conf.d','/etc/nginx/fastpanel2-sites','/etc/nginx/sites-available',
-                 '/etc/apache2/sites-enabled','/etc/httpd/conf.d')
-          matched=set()
-          for root in hosts:
-              for p in pathlib.Path(root).glob('**/*.conf'):
+          import collections, pathlib, re, subprocess
+          patterns={'worker_limit':r'MaxRequestWorkers|server reached .*workers|unable to fork',
+                    'upstream_timeout':r'upstream timed out|failed to read response header|timeout waiting',
+                    'upstream_refused':r'connect\(\) failed|connection refused',
+                    'memory_pressure':r'Out of memory|oom.killer|Cannot allocate memory'}
+          roots=(pathlib.Path('/var/www/anytoour/data/logs'), pathlib.Path('/var/log/apache2'), pathlib.Path('/var/log/nginx'))
+          for root in roots:
+              if not root.is_dir(): continue
+              for file in sorted(root.glob('*')):
+                  if 'error' not in file.name.lower() or file.name.endswith(('.gz','.1','.2')): continue
                   try:
-                      if p.stat().st_size>150000: continue
-                      content=p.read_text(errors='replace')
+                      with file.open('rb') as handle:
+                          size=handle.seek(0,2)
+                          handle.seek(max(0,size-300000))
+                          area=handle.read().decode('utf-8','replace')
                   except OSError:
                       continue
-                  if not re.search(r'(?m)^\s*(server_name|ServerName)\s+[^;\r\n]*\bapp\.anytoour\.ru\b',content):continue
-                  if p.resolve() in matched:continue
-                  matched.add(p.resolve())
-                  print('matching_vhost='+p.name)
-                  for line in content.splitlines():
-                      hit=re.match(r'\s*(listen|proxy_pass|fastcgi_pass|proxy_read_timeout|proxy_connect_timeout|include|SetHandler|ProxyPass)\s+([^;#]+)',line)
-                      if not hit: continue
-                      verb,value=hit.groups()
-                      if verb=='include':
-                          print('vhost_include='+pathlib.PurePosixPath(value.strip()).name)
-                      elif '@' not in value and '?' not in value:
-                          print(f'vhost_{verb}={value.strip()}')
-          print(f'readable_matching_vhosts={len(matched)}')
-          for label,args in [('public_get',[]),('public_head',['--head'])]:
-              call=['curl','--noproxy','*','--silent','--max-time','13','--output','/dev/null',
-                    '--write-out','http=%{http_code} first=%{time_starttransfer} total=%{time_total}']
-              done=subprocess.run(call+args+['https://app.anytoour.ru/'],capture_output=True,text=True,timeout=15)
-              print(f'{label} exit={done.returncode} {done.stdout}')
+                  counts={k:len(re.findall(p,area,re.I)) for k,p in patterns.items()}
+                  if any(counts.values()):
+                      print('available_recent_error_counts='+str(counts))
+          for port in (8080,8081,8088):
+              call=['curl','--noproxy','*','--head','--silent','--max-time','4','--output','/dev/null',
+                    '--write-out','http=%{http_code} first=%{time_starttransfer} total=%{time_total}',
+                    '--resolve',f'app.anytoour.ru:{port}:127.0.0.1',f'http://app.anytoour.ru:{port}/']
+              done=subprocess.run(call,capture_output=True,text=True,timeout=6)
+              print(f'loopback_backend_{port} exit={done.returncode} {done.stdout}')
           PY
           SH
       - name: Remove connection material
