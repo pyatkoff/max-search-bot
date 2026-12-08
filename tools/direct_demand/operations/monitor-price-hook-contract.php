@@ -1080,7 +1080,7 @@ function monitor_hook_tv95159_pending_files(array $state,string $tailHash):?arra
 }
 
 /** Commit both terminal fields in one append after exact post and feed readback. */
-function monitor_hook_close_tv95159_feed(array $state,array $tailHash,array $verifiedHashes,int $now):array {
+function monitor_hook_close_tv95159_feed(array $state,string $tailHash,array $verifiedHashes,int $now):array {
     monitor_price_require(monitor_hook_tv95159_pending_files($state,$tailHash)!==null,'hook_tv95159_pending_changed_stop');
     $proof=monitor_hook_tv95159_recovery_proof();
     $expected=$proof['files'];
