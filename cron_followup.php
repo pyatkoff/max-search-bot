@@ -32,6 +32,38 @@ try {
     require_once(__DIR__ . '/services/LeadTaskReminderService.php');
 
     $now = time();
+    // Existing scheduler, no second queue or webhook replay. Recovery is off by default.
+    try {
+        $rawRecoveryEpoch=getenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX');
+        $epoch=null;
+        if(is_string($rawRecoveryEpoch)&&$rawRecoveryEpoch!==''){
+            require_once __DIR__.'/services/AppleService39TelegramIngress.php';
+            $epoch=AppleService39TelegramIngress::recoveryEpoch();
+        }
+        if($epoch!==null&&$now>=$epoch){
+            $repairBinding=AppleService39TelegramConnection::forecastBinding(ConversationDb::connection());
+            $recovery=$repairBinding===null?['enabled'=>true,'error'=>'verified_binding_unavailable']:
+                AppleService39TelegramIngress::recoverCurrent($repairBinding,null,$now);
+            cronLog('APPLE_SERVICE39_TELEGRAM_RECOVERY '.json_encode($recovery,JSON_THROW_ON_ERROR));
+        }
+    }catch(Throwable $unavailable){
+        cronLog('APPLE_SERVICE39_TELEGRAM_RECOVERY {"enabled":true,"error":"recovery_unavailable"}');
+    }
+    try {
+        $rawMaxRecoveryEpoch=getenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+        if(is_string($rawMaxRecoveryEpoch)&&$rawMaxRecoveryEpoch!==''){
+            require_once __DIR__.'/services/RepairMaxWebhookService.php';
+            $maxEpoch=RepairMaxWebhookService::appleRecoveryEpoch();
+            if($maxEpoch!==null&&$now>=$maxEpoch){
+                $repairConnection=ProjectMaxConnection::resolve('appleservice39');
+                $maxRecovery=$repairConnection===null?['enabled'=>true,'error'=>'verified_binding_unavailable']:
+                    RepairMaxWebhookService::recoverAppleCurrent($repairConnection,null,$now);
+                cronLog('APPLE_SERVICE39_MAX_RECOVERY '.json_encode($maxRecovery,JSON_THROW_ON_ERROR));
+            }
+        }
+    }catch(Throwable $unavailable){
+        cronLog('APPLE_SERVICE39_MAX_RECOVERY {"enabled":true,"error":"recovery_unavailable"}');
+    }
     $sent = 0;
     $waiting = 0;
     $files = FollowupQueueService::list(__DIR__);

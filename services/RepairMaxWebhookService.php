@@ -7,6 +7,8 @@ require_once __DIR__.'/AppleService39PilotCatalog.php';
 require_once __DIR__.'/RepairProjectSettings.php';
 require_once __DIR__.'/ConversationRecorder.php';
 require_once __DIR__.'/ConversationControlService.php';
+require_once __DIR__.'/AppleService39ReplyFence.php';
+require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ChannelPostRegistryService.php';
 require_once __DIR__.'/ProjectFunnelConversation.php';
 require_once __DIR__.'/MaxInboundMediaArchiveService.php';
@@ -15,6 +17,114 @@ require_once __DIR__.'/../integrations/MaxIncomingAdapter.php';
 /** Registered repair bot ingress into the existing conversation/manager owners. */
 final class RepairMaxWebhookService
 {
+    private const RECOVERY_LIMIT=5;
+    private const RECOVERY_MIN_AGE=30;
+    private const RECOVERY_MAX_AGE=600;
+
+    public static function appleRecoveryEpoch(): ?int
+    {
+        $raw=getenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+        if(!is_string($raw)||!preg_match('/\A[0-9]{10}\z/D',$raw))return null;
+        $epoch=(int)$raw;
+        return $epoch>=946684800&&$epoch<=4102444800?$epoch:null;
+    }
+
+    /** Forward-only opt-in for saved Apple MAX contextual replies. No webhook replay. */
+    public static function recoverAppleCurrent(ProjectMaxConnection $connection,?callable $factory=null,?int $now=null): array
+    {
+        $now??=time();$epoch=self::appleRecoveryEpoch();
+        $report=['enabled'=>false,'selected'=>0,'delivered'=>0,'held'=>0,'failed'=>0];
+        if($epoch===null||$now<$epoch)return $report;
+        $report['enabled']=true;
+        if($connection->projectKey()!==AppleService39PilotCatalog::PROJECT
+            ||ProjectMaxConnection::isLegacyProject($connection->projectKey())
+            ||$connection->botKey()!==AppleService39PilotCatalog::BOT
+            ||$connection->token()===''
+            ||$connection->settings()->get('routing.source_key','max:appleservice39-main')!=='max:appleservice39-main'){
+            $report['failed']=1;return $report;
+        }
+        $pdo=ConversationDb::connection();
+        if($pdo->inTransaction()){$report['failed']=1;return $report;}
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $json=static function(string $column,string $field)use($mysql):string{
+            $safe="CASE WHEN JSON_VALID($column) THEN $column ELSE '{}' END";
+            return $mysql?"JSON_UNQUOTE(JSON_EXTRACT($safe,'$.$field'))":"json_extract($safe,'$.$field')";
+        };
+        $state=$json('e.payload_json','repair_entry_reply.state');
+        $enrolled=$json('e.payload_json','repair_entry_reply.recovery_epoch');
+        $bot=$json('e.payload_json','repair_entry_reply.bot_key');
+        $ownerBot=$json('c.metadata_json','max_bot_key');
+        $intentProject=$json('e.payload_json','repair_entry_reply.project_key');
+        $clock=ConversationRecordClock::sql('payload_json',$mysql);
+        $where="c.project_key=? AND c.channel='max' AND p.is_active=1
+            AND s.source_key='max:appleservice39-main' AND s.channel=c.channel AND s.is_active=1
+            AND s.handling_mode IN ('manager','ask') AND c.status IN ('waiting_manager','manager')
+            AND e.event_type='bot_started' AND $state='pending' AND $enrolled=? AND $bot=? AND $ownerBot=$bot
+            AND $intentProject=c.project_key AND $clock BETWEEN ? AND ?
+            AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.direction='outbound' AND m.sender_type='manager')
+            AND NOT EXISTS(SELECT 1 FROM conversation_events d WHERE d.conversation_id=c.id AND d.event_type='repair_manager_send_started')
+            AND NOT EXISTS(SELECT 1 FROM conversation_events later WHERE later.conversation_id=c.id AND later.event_type='bot_started'
+                AND later.id>e.id AND (NOT JSON_VALID(later.payload_json) OR JSON_EXTRACT(CASE WHEN JSON_VALID(later.payload_json) THEN later.payload_json ELSE '{}' END,'$.repair_entry_reply') IS NOT NULL))";
+        $sql="SELECT e.id AS event_id,e.payload_json,c.id AS conversation_id,c.external_chat_id
+            FROM conversation_events e JOIN conversations c ON c.id=e.conversation_id
+            JOIN projects p ON p.project_key=c.project_key JOIN conversation_sources s ON s.id=c.source_id AND s.project_id=p.id
+            WHERE $where";
+        $args=[$connection->projectKey(),$epoch,$connection->botKey(),
+            max($epoch,$now-self::RECOVERY_MAX_AGE),$now-self::RECOVERY_MIN_AGE];
+        $read=static function(string $query,array $params)use($pdo):array{
+            $q=$pdo->prepare($query);
+            foreach($params as $i=>$arg)$q->bindValue($i+1,$arg,is_int($arg)?PDO::PARAM_INT:PDO::PARAM_STR);
+            $q->execute();return $q->fetchAll(PDO::FETCH_ASSOC);
+        };
+        $rows=$read($sql.' ORDER BY e.id ASC LIMIT '.self::RECOVERY_LIMIT,$args);
+        $report['selected']=count($rows);
+        foreach($rows as $row){
+            $id=(int)$row['conversation_id'];$event=(int)$row['event_id'];$chat=(string)$row['external_chat_id'];
+            if(!preg_match('/\A-[1-9][0-9]{0,18}\z/D',$chat)||(string)(int)$chat!==$chat||$chat===(string)PHP_INT_MIN){
+                $report['held']++;continue;
+            }
+            $chatId=(int)$chat;$user=(string)(-$chatId);
+            // Identical per-user lock and lock order to native MAX ingress.
+            $lock='repair-max:'.substr(hash('sha256',$connection->projectKey()."\0".$connection->botKey()."\0".$user),0,48);
+            $locked=false;
+            try{
+                if($mysql){
+                    $q=$pdo->prepare('SELECT GET_LOCK(?,0)');$q->execute([$lock]);$locked=(string)$q->fetchColumn()==='1';
+                    if(!$locked){$report['held']++;continue;}
+                }
+                $fresh=$read($sql.' AND e.id=? AND c.id=? AND c.external_chat_id=?',array_merge($args,[$event,$id,$chat]));
+                if(count($fresh)!==1){$report['held']++;continue;}
+                $payload=json_decode($fresh[0]['payload_json'],true);$intent=$payload['repair_entry_reply']??null;
+                $recorded=ConversationRecordClock::read($fresh[0]['payload_json']);
+                $key=$intent['delivery_key']??null;
+                if(!is_array($intent)||($intent['recovery_epoch']??null)!==$epoch
+                    ||$recorded===null||$recorded<max($epoch,$now-self::RECOVERY_MAX_AGE)||$recorded>$now-self::RECOVERY_MIN_AGE
+                    ||!is_string($key)||!preg_match('/\A[a-f0-9]{64}\z/D',$key)||($payload['delivery_key']??null)!==$key
+                    ||!RepairProjectSettings::pendingEntryMatches($connection,$intent)){
+                    $report['held']++;continue;
+                }
+                // Validate current context and exact recipient before entering the existing sender.
+                $owner=self::replyOwner($pdo,$connection,$id,$chatId);
+                if(!self::mayDeliver($pdo,$owner,$intent,true,$connection,$id,$chatId,$event,$payload)){
+                    $report['held']++;continue;
+                }
+                if(!self::deliverPendingReply($pdo,$connection,$id,$chatId,$key,$factory)){
+                    $report['failed']++;continue;
+                }
+                $q=$pdo->prepare('SELECT payload_json FROM conversation_events WHERE id=? AND conversation_id=? AND event_type=?');
+                $q->execute([$event,$id,'bot_started']);$after=json_decode((string)$q->fetchColumn(),true);
+                if(($after['repair_entry_reply']['state']??null)==='delivered')$report['delivered']++;
+                else $report['held']++;
+            }catch(Throwable $e){
+                if($pdo->inTransaction())$pdo->rollBack();
+                $report['failed']++;
+            }finally{
+                if($locked){try{$q=$pdo->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lock]);}catch(Throwable $ignored){}}
+            }
+        }
+        return $report;
+    }
+
     /** Injected transports are for isolated regressions; no alternate state store. */
     public static function handle(string $projectSelector, string $secret, array $update, ?callable $messengerFactory = null, ?callable $notify = null): array
     {
@@ -152,7 +262,7 @@ final class RepairMaxWebhookService
                     ? AppleService39PilotCatalog::contextResponseText($entry, $brand, $replyContext)
                     : RepairProjectSettings::responseText($entry, $brand);
                 self::captureEntryReply($pdo, $connection, $conversationId, $externalUser, $deliveryKey, $conversation,
-                    $entry, $context, $text, $replyContext, $funnelAttempt);
+                    $entry, $context, $text, $replyContext, $funnelAttempt, $metadata);
             }
             $created = false;
             $handoff = ['source'=>'repair_max','source_key'=>$sourceKey];
@@ -236,7 +346,7 @@ final class RepairMaxWebhookService
     }
 
     /** Add the immutable answer to the native entry event in the core transaction. */
-    private static function captureEntryReply(PDO $pdo, ProjectMaxConnection $connection, int $conversationId, string $externalUser, string $deliveryKey, array $conversation, array $entry, array $context, string $text, array $replyContext, string $funnelAttempt): void
+    private static function captureEntryReply(PDO $pdo, ProjectMaxConnection $connection, int $conversationId, string $externalUser, string $deliveryKey, array $conversation, array $entry, array $context, string $text, array $replyContext, string $funnelAttempt, array $metadata): void
     {
         if (!$pdo->inTransaction() || $text === '' || strlen($text) > 8192) throw new RuntimeException('entry_reply_not_persisted');
         $q = $pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type='bot_started' AND payload_json LIKE ? ORDER BY id DESC LIMIT 2");
@@ -259,6 +369,14 @@ final class RepairMaxWebhookService
             'entry_code'=>$context['entry_code'],'post_id'=>$entry['post_id'],'state'=>'pending','text'=>$text,
         ];
         if (isset($entry['config_sha256'])) $payload['repair_entry_reply']['config_sha256'] = $entry['config_sha256'];
+        if ($connection->projectKey() === AppleService39PilotCatalog::PROJECT
+            && ($epoch=self::appleRecoveryEpoch())!==null && time()>=$epoch) {
+            $payload['repair_entry_reply']['recovery_epoch']=$epoch;
+        }
+        if ($connection->projectKey() === AppleService39PilotCatalog::PROJECT && ($entry['scope'] ?? '') === 'menu') {
+            // Menus intentionally preserve the active repair context, rather than replacing its code.
+            $payload['repair_entry_reply']['menu_context_sha256'] = self::contextFingerprint($metadata['repair_context'] ?? []);
+        }
         if ($connection->projectKey() === AppleService39PilotCatalog::PROJECT) {
             if (!in_array($funnelAttempt, ['recorded','not_recorded','publication_pending','writer_error'], true)) {
                 throw new RuntimeException('entry_reply_not_persisted');
@@ -305,8 +423,67 @@ final class RepairMaxWebhookService
             && (int)($intent['customer_channel_id'] ?? 0) === (int)$owner['customer_channel_id'];
     }
 
+    private static function contextFingerprint($context): string
+    {
+        $context = is_array($context) ? $context : [];
+        $fields = [];
+        foreach (['model','service','entry_code','model_family','symptom'] as $name) {
+            $fields[$name] = is_string($context[$name] ?? null) ? $context[$name] : '';
+        }
+        return hash('sha256',json_encode($fields,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+    }
+
+    private static function mayDeliver(PDO $pdo, ?array $owner, array $intent, bool $entryReply, ProjectMaxConnection $connection,
+        int $conversationId, int $chatId, int $eventId, array $payload): bool
+    {
+        if (!self::mayReply($owner,$intent,$entryReply,$connection,$conversationId,$chatId)) return false;
+        if ($connection->projectKey() !== AppleService39PilotCatalog::PROJECT) return true;
+        if (AppleService39ReplyFence::managerDispatchRecorded($pdo,$conversationId)) return false;
+        $q = $pdo->prepare("SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager' LIMIT 1");
+        $q->execute([$conversationId]);
+        if ($q->fetchColumn()) return false;
+        if (!$entryReply) return true;
+        // The latest recognized entry owns the saved reply, even for an A -> B -> A switch.
+        // An opaque start is not a new recognized repair intent.
+        $safeJson = "CASE WHEN JSON_VALID(payload_json) THEN payload_json ELSE '{}' END";
+        $q = $pdo->prepare("SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type='bot_started'
+            AND (NOT JSON_VALID(payload_json) OR JSON_EXTRACT($safeJson,'$.repair_entry_reply') IS NOT NULL)
+            ORDER BY id DESC LIMIT 1");
+        $q->execute([$conversationId]);
+        $latest = $q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        if (!$latest || (int)$latest['id'] !== $eventId) return false;
+        $latestPayload = json_decode((string)$latest['payload_json'],true);
+        if (!is_array($latestPayload) || !is_array($latestPayload['repair_entry_reply'] ?? null)) return false;
+        $meta = json_decode((string)$owner['metadata_json'],true);
+        if (!is_array($meta)) return false;
+        $known = self::contextFingerprint($meta['repair_context'] ?? []);
+        $entry = RepairProjectSettings::entry($connection,(string)($intent['entry_code'] ?? ''));
+        if (($entry['scope'] ?? '') === 'menu' || array_key_exists('menu_context_sha256',$intent)) {
+            return ($entry['scope'] ?? '') === 'menu'
+                && is_string($intent['menu_context_sha256'] ?? null) && hash_equals($intent['menu_context_sha256'],$known);
+        }
+        $context = $payload['repair_context'] ?? null;
+        return is_array($context) && ($context['entry_code'] ?? null) === ($intent['entry_code'] ?? null)
+            && hash_equals(self::contextFingerprint($context),$known);
+    }
+
     /** One intent per native entry, or the unchanged first-handoff greeting. */
     private static function deliverPendingReply(PDO $pdo, ProjectMaxConnection $connection, int $conversationId, int $chatId, string $deliveryKey, ?callable $factory): bool
+    {
+        $guarded=$connection->projectKey()===AppleService39PilotCatalog::PROJECT;
+        if($guarded&&!AppleService39ReplyFence::acquire($pdo,$conversationId))return false;
+        try {
+            return self::deliverPendingReplyLocked($pdo,$connection,$conversationId,$chatId,$deliveryKey,$factory);
+        } catch(Throwable $e) {
+            if($pdo->inTransaction())$pdo->rollBack();
+            throw $e;
+        } finally {
+            if($guarded)AppleService39ReplyFence::release($pdo,$conversationId);
+        }
+    }
+
+    private static function deliverPendingReplyLocked(PDO $pdo, ProjectMaxConnection $connection, int $conversationId, int $chatId, string $deliveryKey, ?callable $factory): bool
     {
         foreach (['bot_started'=>'repair_entry_reply','waiting_manager'=>'repair_greeting'] as $eventType=>$key) {
             $q = $pdo->prepare('SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type=? AND payload_json LIKE ? ORDER BY id DESC LIMIT 2');
@@ -337,7 +514,7 @@ final class RepairMaxWebhookService
         $text = (string)($intent['text'] ?? '');
         if ($text === '') return false;
         $owner = self::replyOwner($pdo,$connection,$conversationId,$chatId);
-        if (!self::mayReply($owner,$intent,$entryReply,$connection,$conversationId,$chatId)) {
+        if (!self::mayDeliver($pdo,$owner,$intent,$entryReply,$connection,$conversationId,$chatId,(int)$event['id'],$payload)) {
             return self::replyState($pdo,(int)$event['id'],(string)$event['payload_json'],$payload,$key,'suppressed');
         }
         // A construction failure precedes any provider write. The captured text
@@ -347,18 +524,20 @@ final class RepairMaxWebhookService
         $payload[$key]['state'] = 'attempted';
         $attempted = json_encode($payload, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $status = $entryReply ? "c.status IN ('waiting_manager','manager')" : "c.status='waiting_manager' AND c.manager_id IS NULL";
-        $claim = $pdo->prepare("UPDATE conversation_events SET payload_json=? WHERE id=? AND payload_json=? AND EXISTS (SELECT 1 FROM conversations c JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id WHERE c.id=? AND c.project_key=? AND c.channel='max' AND c.external_chat_id=? AND c.customer_id=? AND c.customer_channel_id=? AND cc.project_key=? AND cc.channel='max' AND cc.external_user_id=? AND cc.external_chat_id=? AND {$status})");
+        $managerFence = $connection->projectKey() === AppleService39PilotCatalog::PROJECT
+            ? " AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=conversation_events.conversation_id AND m.direction='outbound' AND m.sender_type='manager')" : "";
+        $claim = $pdo->prepare("UPDATE conversation_events SET payload_json=? WHERE id=? AND payload_json=? AND EXISTS (SELECT 1 FROM conversations c JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id WHERE c.id=? AND c.project_key=? AND c.channel='max' AND c.external_chat_id=? AND c.customer_id=? AND c.customer_channel_id=? AND cc.project_key=? AND cc.channel='max' AND cc.external_user_id=? AND cc.external_chat_id=? AND {$status})".$managerFence);
         $claim->execute([$attempted,(int)$event['id'],(string)$event['payload_json'],$conversationId,$connection->projectKey(),(string)$chatId,
             (int)$owner['customer_id'],(int)$owner['customer_channel_id'],$connection->projectKey(),(string)(-$chatId),(string)$chatId]);
         if ($claim->rowCount() !== 1) {
             $current = self::replyOwner($pdo,$connection,$conversationId,$chatId);
-            if (!self::mayReply($current,$intent,$entryReply,$connection,$conversationId,$chatId)) {
+            if (!self::mayDeliver($pdo,$current,$intent,$entryReply,$connection,$conversationId,$chatId,(int)$event['id'],$payload)) {
                 self::replyState($pdo,(int)$event['id'],(string)$event['payload_json'],$payload,$key,'suppressed');
             }
             return true;
         }
         $current = self::replyOwner($pdo,$connection,$conversationId,$chatId);
-        if (!self::mayReply($current,$intent,$entryReply,$connection,$conversationId,$chatId)) {
+        if (!self::mayDeliver($pdo,$current,$intent,$entryReply,$connection,$conversationId,$chatId,(int)$event['id'],$payload)) {
             return self::replyState($pdo,(int)$event['id'],$attempted,$payload,$key,'suppressed');
         }
         try { $sent = $messenger->send($chatId, $text); } catch (Throwable $ignored) { $sent = false; }

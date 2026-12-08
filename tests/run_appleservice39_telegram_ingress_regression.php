@@ -336,3 +336,60 @@ appleTgCheck('a changed bot cannot retarget the existing private conversation',
     &&$count("SELECT COUNT(*) FROM messages WHERE conversation_id=".(int)$one(902)['id']." AND external_message_id='3'")===0);
 appleTgCheck('inactive dedicated source prevents all recorded effects',
     AppleService39TelegramIngress::handle(array_replace($binding,['source_id'=>21]),$update(904,1,'hello'),$factory,$notify)===503&&!$one(904));
+
+$initial=$update(921,1,'/start as39_device-ipad');
+$before=count($sent);
+appleTgCheck('capture pending reply before an uncertain manager dispatch',
+    AppleService39TelegramIngress::handle($binding,$initial,$noConnection,$notify)===503);
+$managerBoundaryId=(int)$one(921)['id'];
+appleTgCheck('manager dispatch fence can persist without a confirmed manager transcript',
+    AppleService39ReplyFence::markManagerDispatch($pdo,$managerBoundaryId,55,'text')
+    &&AppleService39ReplyFence::managerDispatchRecorded($pdo,$managerBoundaryId));
+appleTgCheck('original and fresh start cannot send after uncertain manager dispatch',
+    $run($initial)===200&&$run($update(921,2,'/start'))===200&&count($sent)===$before
+    &&ManagerConversationService::repairEntryContext($one(921))['reply']['state']==='pending');
+
+$recoveryEnv=getenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX');
+try{
+    putenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX');
+    $before=count($sent);
+    appleTgCheck('recovery is disabled without an explicit forward activation',
+        !AppleService39TelegramIngress::recoverCurrent($binding,$factory)['enabled']&&count($sent)===$before);
+    $activation=time()-1;
+    putenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX='.$activation);
+    $fresh=$update(930,1,'/start as39_device-ipad');
+    $blocked=$update(931,1,'/start as39_device-ipad');
+    $changed=$update(932,1,'/start as39_device-ipad');
+    $uncertain=$update(933,1,'/start as39_device-ipad');
+    $old=$update(934,1,'/start as39_device-ipad');
+    foreach([$fresh,$blocked,$changed,$old] as $pending){
+        appleTgCheck('capture an enrolled pending repair reply without provider attempt',
+            AppleService39TelegramIngress::handle($binding,$pending,$noConnection,$notify)===503);
+    }
+    $fail=true;$run($uncertain);$fail=false;
+    $blockedId=(int)$one(931)['id'];
+    AppleService39ReplyFence::markManagerDispatch($pdo,$blockedId,55,'text');
+    $run($update(932,2,'/start as39_device-macbook'));
+    $oldEvent=ManagerConversationService::repairEntryContext($one(934))['event_id'];
+    $q=$pdo->prepare('SELECT payload_json FROM conversation_events WHERE id=?');$q->execute([$oldEvent]);
+    $oldPayload=json_decode((string)$q->fetchColumn(),true);
+    $pdo->prepare('UPDATE conversation_events SET payload_json=? WHERE id=?')->execute([
+        json_encode(ConversationRecordClock::stamp($oldPayload,$activation-1),JSON_THROW_ON_ERROR),$oldEvent]);
+    $before=count($sent);$history=$count('SELECT COUNT(*) FROM messages');$push=count($alerts);
+    $now=time()+31;
+    $report=AppleService39TelegramIngress::recoverCurrent($binding,$factory,$now);
+    appleTgCheck('forward recovery sends exactly one current unattempted reply without a webhook or another handoff',
+        $report['enabled']&&$report['selected']===1&&$report['delivered']===1&&$report['failed']===0
+        &&ManagerConversationService::repairEntryContext($one(930))['reply']['state']==='delivered'
+        &&count($sent)===$before+1&&$count('SELECT COUNT(*) FROM messages')===$history+1&&count($alerts)===$push);
+    $repeat=AppleService39TelegramIngress::recoverCurrent($binding,$factory,$now);
+    appleTgCheck('repeat recovery and original webhook do not resend',
+        $repeat['selected']===0&&$run($fresh)===200&&count($sent)===$before+1);
+    appleTgCheck('manager dispatch, historical and uncertain replies remain excluded',
+        ManagerConversationService::repairEntryContext($one(931))['reply']['state']==='pending'
+        &&ManagerConversationService::repairEntryContext($one(934))['reply']['state']==='pending'
+        &&ManagerConversationService::repairEntryContext($one(933))['reply']['state']==='unknown');
+}finally{
+    if($recoveryEnv===false)putenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX');
+    else putenv('APPLE_SERVICE39_TELEGRAM_RECOVERY_FROM_UNIX='.$recoveryEnv);
+}

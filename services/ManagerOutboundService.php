@@ -2,6 +2,7 @@
 require_once __DIR__ . '/ManagerConversationService.php';
 require_once __DIR__ . '/ManagerPushService.php';
 require_once __DIR__ . '/ManagerSendGuardService.php';
+require_once __DIR__ . '/AppleService39ReplyFence.php';
 require_once __DIR__ . '/ManagerDeliveryStateService.php';
 require_once __DIR__ . '/ConversationDb.php';
 require_once __DIR__ . '/ConversationRecorder.php';
@@ -57,8 +58,18 @@ class ManagerOutboundService
             if ($suspended) { self::$lastFailure=$suspended; return false; }
         }
 
-        $locked=ManagerSendGuardService::acquire($conversationId,$managerId);
+        $repairPdo=AppleService39ReplyFence::applies($c)?ConversationDb::connection():null;
+        if($repairPdo!==null&&!AppleService39ReplyFence::acquire($repairPdo,$conversationId))return self::repairGuardUnavailable();
+        $locked=false;
         try {
+            $locked=ManagerSendGuardService::acquire($conversationId,$managerId);
+            if($repairPdo!==null){
+                $fresh=ManagerConversationService::visibleConversation($conversationId,$managerId);
+                if(!$fresh||!AppleService39ReplyFence::applies($fresh)||$fresh['status']!=='manager'
+                    ||(int)$fresh['manager_id']!==$managerId||$fresh['channel']!==$c['channel']
+                    ||(string)$fresh['external_chat_id']!==(string)$chatId)return self::repairGuardUnavailable();
+                $c=$fresh;
+            }
             if($attemptContext!==null){
                 // The reservation is durable and any advisory-lock wait is over.
                 // Bind the actual row used by the adapter, not another pre-read.
@@ -83,6 +94,9 @@ class ManagerOutboundService
             if($accepted!==null&&!self::calculationDispatchIdentity($c,$calculationIdentity))return false;
             $replyBoundary=ManagerReplyQueueService::captureSendBoundary($conversationId);
             $storedText = htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            if(AppleService39ReplyFence::applies($c)
+                &&($repairPdo===null||!AppleService39ReplyFence::markManagerDispatch($repairPdo,$conversationId,$managerId,'text')))
+                return self::repairGuardUnavailable();
             $ok = $adapter->send($chatId, $storedText);
             if ($ok) {
                 $metadata=['project_key'=>$projectKey,ManagerReplyQueueService::SEND_BOUNDARY=>$replyBoundary];
@@ -113,6 +127,7 @@ class ManagerOutboundService
             return self::recordFailure($conversationId,$managerId,$channel,(string)$c['project_key'],[],$adapter);
         } finally {
             if($locked) ManagerSendGuardService::release($conversationId,$managerId);
+            if($repairPdo!==null)AppleService39ReplyFence::release($repairPdo,$conversationId);
         }
     }
 
@@ -146,6 +161,18 @@ class ManagerOutboundService
             self::$lastFailure=['category'=>'unsupported','http_code'=>0,'message'=>'Медиа для этого канала пока не поддерживается','channel'=>$channel,'project_key'=>(string)$c['project_key']];
             return false;
         }
+        $repairPdo=AppleService39ReplyFence::applies($c)?ConversationDb::connection():null;
+        if($repairPdo!==null&&!AppleService39ReplyFence::acquire($repairPdo,$conversationId))return self::repairGuardUnavailable();
+        try {
+        if($repairPdo!==null){
+            $fresh=ManagerConversationService::visibleConversation($conversationId,$managerId);
+            if(!$fresh||!AppleService39ReplyFence::applies($fresh)||$fresh['status']!=='manager'
+                ||(int)$fresh['manager_id']!==$managerId||$fresh['channel']!==$c['channel']
+                ||(string)$fresh['external_chat_id']!==(string)$c['external_chat_id']
+                ||($attemptContext!==null&&!ManagerSendAttemptService::dispatchAllowed($fresh,$managerId,$attemptContext,'media')))
+                return self::repairGuardUnavailable();
+            $c=$fresh;
+        }
         if($channel==='max'){
             $suspended=self::unresolvedSuspendedFailure($conversationId,(string)$c['project_key']);
             if($suspended){self::$lastFailure=$suspended;return false;}
@@ -156,6 +183,9 @@ class ManagerOutboundService
         if($accepted!==null&&!self::calculationDispatchIdentity($c,$calculationIdentity))return false;
         $safeCaption=trim($caption)!==''?htmlspecialchars(trim($caption),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'';
         $replyBoundary=ManagerReplyQueueService::captureSendBoundary($conversationId);
+        if(AppleService39ReplyFence::applies($c)
+            &&($repairPdo===null||!AppleService39ReplyFence::markManagerDispatch($repairPdo,$conversationId,$managerId,'media')))
+            return self::repairGuardUnavailable();
         $ok=$adapter->sendMedia($c['external_chat_id'],$type,$filePath,$fileName,$mimeType,$safeCaption,$previewUrl);
         if($ok){
             $preview=$safeCaption!==''?$safeCaption:ConversationRecorder::attachmentPreview([['type'=>$type]]);
@@ -175,6 +205,15 @@ class ManagerOutboundService
             return true;
         }
         return self::recordFailure($conversationId,$managerId,$channel,(string)$c['project_key'],['media_type'=>$type],$adapter);
+        } finally {
+            if($repairPdo!==null)AppleService39ReplyFence::release($repairPdo,$conversationId);
+        }
+    }
+
+    private static function repairGuardUnavailable(): bool
+    {
+        self::$lastFailure=['category'=>'reply_guard_unavailable','http_code'=>0];
+        return false;
     }
 
     private static function mediaNotDispatched(string $reason): bool
@@ -234,6 +273,7 @@ class ManagerOutboundService
     public static function failureNotice(array $failure): string
     {
         switch((string)($failure['category']??'unknown')){
+            case 'reply_guard_unavailable': return 'Сообщение не отправлено: диалог занят другой отправкой или контроль отправки недоступен. Проверьте диалог перед новой попыткой.';
             case 'connection_unavailable': return 'Сообщение не отправлено: подключение бота этого проекта недоступно.';
             case 'provider_rejected': return 'Сообщение не отправлено: Telegram отклонил запрос. Проверьте текст и подключение бота перед новой отправкой.';
             case 'not_dispatched': return ($failure['reason']??'')==='file_unavailable'

@@ -139,6 +139,18 @@ try{
     $file=$tmp.'/synthetic.png';file_put_contents($file,$png);
     projectManagerCheck('repair media uses its project bot',ManagerOutboundService::sendMedia(201,7,$file,'synthetic.png','image/png','Photo <caption>')&&end($calls)===['media','appleservice39','synthetic-repair-token','same-max-user','image','Photo &lt;caption&gt;']);
     projectManagerCheck('repair media also leaves AnyTour goals unchanged',count(MaxSearchApi::$goals)===1);
+    projectManagerCheck('manager dispatch boundary is durable once per Apple conversation only',
+        (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id=201 AND event_type='repair_manager_send_started'")->fetchColumn()===1
+        && (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id=101 AND event_type='repair_manager_send_started'")->fetchColumn()===0);
+    $pdo->exec("CREATE TRIGGER reject_repair_boundary BEFORE INSERT ON conversation_events WHEN NEW.event_type='repair_manager_send_started' BEGIN SELECT RAISE(ABORT,'fixture boundary failure'); END");
+    $beforeCalls=count($calls);
+    projectManagerCheck('manager text refuses provider dispatch if repair boundary cannot persist',
+        !ManagerOutboundService::send(202,7,'Fixture boundary must precede provider')&&count($calls)===$beforeCalls
+        &&ManagerOutboundService::lastFailure()['category']==='reply_guard_unavailable');
+    projectManagerCheck('manager media refuses provider dispatch if repair boundary cannot persist',
+        !ManagerOutboundService::sendMedia(202,7,$file,'synthetic.png','image/png')&&count($calls)===$beforeCalls
+        &&ManagerOutboundService::lastFailure()['category']==='reply_guard_unavailable');
+    $pdo->exec('DROP TRIGGER reject_repair_boundary');
 
     $beforeUnknown=$pdo->query('SELECT * FROM messages ORDER BY id')->fetchAll();$callCount=count($calls);$factoryCount=count($created);
     $unknown=ManagerOutboundService::sendAttempt(301,7,str_repeat('d',32),'Unknown project reply');

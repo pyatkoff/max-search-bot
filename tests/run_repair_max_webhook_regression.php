@@ -338,10 +338,6 @@ $catalogBefore = $catalogProperty->getValue();
 $changedCatalog = $catalogBefore;
 $changedCatalog['repair-iphone-x-battery-replacement']['price_text'] = 'Synthetic changed catalog text';
 $catalogProperty->setValue(null,$changedCatalog);
-$laterMetadata = json_decode((string)$pendingConversation['metadata_json'],true);
-$laterMetadata['repair_context'] = ['model'=>'Later model','service'=>'Later service','entry_code'=>'later'];
-$q = $pdo->prepare('UPDATE conversations SET metadata_json=? WHERE id=?');
-$q->execute([json_encode($laterMetadata),(int)$pendingConversation['id']]);
 $before = count($sent);
 $notifyBefore = count($notifications);
 repairCheck('same delivery replay recovers only the unsent pending entry answer', $handle('appleservice39',$pendingStart)['result'] === 'duplicate' && count($sent) === $before+1 && count($notifications) === $notifyBefore && repairEntryIntent($pdo,(int)$pendingConversation['id'])['state'] === 'delivered');
@@ -350,6 +346,78 @@ $mirror = $pdo->query('SELECT text,metadata_json FROM messages WHERE conversatio
 repairCheck('pending recovery uses immutable captured text and entry context', end($sent)['text'] === $captured['repair_entry_reply']['text']
     && $mirror['text'] === $captured['repair_entry_reply']['text']
     && (json_decode((string)$mirror['metadata_json'],true)['repair_context'] ?? null) === $captured['repair_context']);
+
+$staleStart = repairStart(7032);
+$handle('appleservice39',$staleStart,$constructionFailure);
+$staleConversation = repairConversation($pdo,'appleservice39',7032);
+$laterMetadata = json_decode((string)$staleConversation['metadata_json'],true);
+$laterMetadata['repair_context'] = ['model'=>'Later model','service'=>'Later service','entry_code'=>'later'];
+$pdo->prepare('UPDATE conversations SET metadata_json=? WHERE id=?')->execute([json_encode($laterMetadata),(int)$staleConversation['id']]);
+$before = count($sent);
+repairCheck('Apple stale captured context is suppressed without a provider call',
+    $handle('appleservice39',$staleStart)['result']==='duplicate' && count($sent)===$before
+    && repairEntryIntent($pdo,(int)$staleConversation['id'])['state']==='suppressed');
+
+$oldStart = repairStart(7033,'as39_x_battery',1800000000310);
+$newStart = repairStart(7033,'as39_model-iphone-8',1800000000311);
+$backStart = repairStart(7033,'as39_x_battery',1800000000312);
+$handle('appleservice39',$oldStart,$constructionFailure);
+$before = count($sent);
+$handle('appleservice39',$newStart);
+$handle('appleservice39',$backStart);
+$history = (int)$pdo->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+$handle('appleservice39',$oldStart);
+repairCheck('Apple original webhook stays quiet after A B A entry changes', count($sent)===$before+2
+    && (int)$pdo->query('SELECT COUNT(*) FROM messages')->fetchColumn()===$history);
+
+$managerStart = repairStart(7034);
+$handle('appleservice39',$managerStart,$constructionFailure);
+$managerConversation = repairConversation($pdo,'appleservice39',7034);
+$managerConversationId=(int)$managerConversation['id'];
+$pdo->exec("UPDATE conversations SET status='manager',manager_id=99 WHERE id=$managerConversationId");
+$pdo->prepare("INSERT INTO messages(conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES(?,'outbound','manager','99','max','synthetic_manager_reply','Fixture','{}')")->execute([$managerConversationId]);
+$before=count($sent);
+$handle('appleservice39',$managerStart);
+repairCheck('Apple pending original webhook is suppressed after a manager reply', count($sent)===$before
+    && repairEntryIntent($pdo,$managerConversationId)['state']==='suppressed');
+$handle('appleservice39',repairStart(7034,'as39_model-iphone-8',1800000000313));
+repairCheck('Apple fresh context is retained without bot interruption after manager reply', count($sent)===$before
+    && repairEntryIntent($pdo,$managerConversationId)['state']==='suppressed'
+    && json_decode(repairConversation($pdo,'appleservice39',7034)['metadata_json'],true)['repair_context']['model']==='iPhone 8');
+
+$managerRaceStart=repairStart(7035);
+$handle('appleservice39',$managerRaceStart,$constructionFailure);
+$managerRaceId=(int)repairConversation($pdo,'appleservice39',7035)['id'];
+$replyBeforeClaim=static function(ProjectMaxConnection $connection)use($pdo,$factory,$managerRaceId):MaxMessengerAdapter{
+    $pdo->exec("UPDATE conversations SET status='manager',manager_id=99 WHERE id=$managerRaceId");
+    $pdo->prepare("INSERT INTO messages(conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES(?,'outbound','manager','99','max','synthetic_manager_race','Fixture','{}')")->execute([$managerRaceId]);
+    return $factory($connection);
+};
+$before=count($sent);
+$handle('appleservice39',$managerRaceStart,$replyBeforeClaim);
+repairCheck('Apple manager response recorded during adapter construction fences the claim', count($sent)===$before
+    && repairEntryIntent($pdo,$managerRaceId)['state']==='suppressed');
+
+$handle('appleservice39',repairStart(7036,'as39_x_battery',1800000000314));
+$menuPending=repairStart(7036,'as39_menu',1800000000315);
+$handle('appleservice39',$menuPending,$constructionFailure);
+$menuId=(int)repairConversation($pdo,'appleservice39',7036)['id'];
+$before=count($sent);
+$handle('appleservice39',$menuPending);
+$handle('appleservice39',$menuPending);
+repairCheck('Apple current saved menu reply recovers exactly once without erasing selected service', count($sent)===$before+1
+    && repairEntryIntent($pdo,$menuId)['state']==='delivered'
+    && json_decode(repairConversation($pdo,'appleservice39',7036)['metadata_json'],true)['repair_context']['entry_code']==='as39_x_battery');
+
+$managerUnknownStart=repairStart(7037);
+$handle('appleservice39',$managerUnknownStart,$constructionFailure);
+$managerUnknownId=(int)repairConversation($pdo,'appleservice39',7037)['id'];
+$before=count($sent);
+repairCheck('Apple manager dispatch fence persists before a confirmed manager transcript',
+    AppleService39ReplyFence::markManagerDispatch($pdo,$managerUnknownId,99,'media'));
+$handle('appleservice39',$managerUnknownStart);
+repairCheck('Apple uncertain manager media dispatch suppresses pending bot reply',
+    count($sent)===$before&&repairEntryIntent($pdo,$managerUnknownId)['state']==='suppressed');
 
 $attempts = 0;
 $ambiguous = static function () use (&$attempts): MaxMessengerAdapter {
@@ -1142,5 +1210,57 @@ repairCheck('other device keys and other companies remain outside the Apple cate
     AppleService39PilotCatalog::landingPayloadForPost('device-unknown') === null
     && AppleService39PilotCatalog::resolve('repair_two',AppleService39PilotCatalog::BOT,'as39_device-ipad') === null);
 
+$maxRecoveryEnv=getenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+try{
+    $recoveryPdo=repairFixture();$recoverySent=[];$recoveryNotices=[];$recoveryFail=false;
+    $recoveryFactory=static function()use(&$recoverySent,&$recoveryFail):MaxMessengerAdapter{
+        return new MaxMessengerAdapter(static function($chat,string $text)use(&$recoverySent,&$recoveryFail){
+            $recoverySent[]=$text;
+            if($recoveryFail)throw new RuntimeException('fixture uncertain');
+            return 'recovery_fixture_'.count($recoverySent);
+        },null,'system',null,false);
+    };
+    $recoveryHandle=static function(array $update,?callable $adapter=null)use($recoveryFactory,&$recoveryNotices):array{
+        return RepairMaxWebhookService::handle('appleservice39',str_repeat('a',32),$update,$adapter??$recoveryFactory,
+            static function(int $id)use(&$recoveryNotices):void{$recoveryNotices[]=$id;});
+    };
+    $connection=ProjectMaxConnection::resolve('appleservice39');
+    putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+    repairCheck('MAX recovery is off without an explicit epoch',
+        !RepairMaxWebhookService::recoverAppleCurrent($connection,$recoveryFactory)['enabled']&&$recoverySent===[]);
+    $historical=repairStart(9900,'as39_x_battery',1800000500000);
+    $recoveryHandle($historical,$constructionFailure);
+    $activation=time()-1;
+    putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX='.$activation);
+    $fresh=repairStart(9901,'as39_x_battery',1800000500001);
+    $blocked=repairStart(9902,'as39_x_battery',1800000500002);
+    $changed=repairStart(9903,'as39_x_battery',1800000500003);
+    $uncertain=repairStart(9904,'as39_x_battery',1800000500004);
+    foreach([$fresh,$blocked,$changed] as $pending)repairCheck('capture new enrolled MAX pending without dispatch',
+        $recoveryHandle($pending,$constructionFailure)['status']===503);
+    $recoveryFail=true;$recoveryHandle($uncertain);$recoveryFail=false;
+    $blockedId=(int)repairConversation($recoveryPdo,'appleservice39',9902)['id'];
+    AppleService39ReplyFence::markManagerDispatch($recoveryPdo,$blockedId,99,'text');
+    $recoveryHandle(repairStart(9903,'as39_model-iphone-8',1800000500005));
+    $before=count($recoverySent);$push=count($recoveryNotices);
+    $history=(int)$recoveryPdo->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+    $now=time()+31;
+    $report=RepairMaxWebhookService::recoverAppleCurrent($connection,$recoveryFactory,$now);
+    $freshId=(int)repairConversation($recoveryPdo,'appleservice39',9901)['id'];
+    repairCheck('MAX forward recovery sends only the current saved pending reply without another webhook or handoff',
+        $report['enabled']&&$report['selected']===1&&$report['delivered']===1&&$report['failed']===0
+        &&repairEntryIntent($recoveryPdo,$freshId)['state']==='delivered'&&count($recoverySent)===$before+1
+        &&count($recoveryNotices)===$push&&(int)$recoveryPdo->query('SELECT COUNT(*) FROM messages')->fetchColumn()===$history+1);
+    $again=RepairMaxWebhookService::recoverAppleCurrent($connection,$recoveryFactory,$now);
+    repairCheck('MAX recovery and original webhook never send the same reply twice',
+        $again['selected']===0&&$recoveryHandle($fresh)['result']==='duplicate'&&count($recoverySent)===$before+1);
+    repairCheck('MAX historical, manager dispatch and uncertain receipts remain held',
+        repairEntryIntent($recoveryPdo,(int)repairConversation($recoveryPdo,'appleservice39',9900)['id'])['state']==='pending'
+        &&repairEntryIntent($recoveryPdo,$blockedId)['state']==='pending'
+        &&repairEntryIntent($recoveryPdo,(int)repairConversation($recoveryPdo,'appleservice39',9904)['id'])['state']==='unknown');
+}finally{
+    if($maxRecoveryEnv===false)putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX');
+    else putenv('APPLE_SERVICE39_MAX_RECOVERY_FROM_UNIX='.$maxRecoveryEnv);
+}
 echo 'TOTAL '.$passed.' passed'.PHP_EOL;
 
