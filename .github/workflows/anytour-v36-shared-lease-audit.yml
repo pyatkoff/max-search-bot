@@ -65,41 +65,23 @@ jobs:
           if [ "$(id -u)" = "$(stat -Lc '%u' "$ops_dir")" ]; then echo lease_directory_owned_by_writer=true; else echo lease_directory_owned_by_writer=false; fi
           if [ "$(id -u)" = "$(stat -Lc '%u' /var/www/anytoour/data)" ]; then echo app_data_owned_by_writer=true; else echo app_data_owned_by_writer=false; fi
           if [ "$(id -u)" = "$(stat -Lc '%u' ./telegram_webhook.php)" ]; then echo webhook_checkout_owned_by_writer=true; else echo webhook_checkout_owned_by_writer=false; fi
-          python3 - "$journal" <<'PY'
-          import datetime, os, pathlib, sys
-          journal = os.stat(sys.argv[1])
-          for entry in pathlib.Path('/proc/locks').read_text().splitlines():
-              parts = entry.split()
-              if len(parts) < 8 or parts[1] != 'FLOCK':
-                  continue
-              major, minor, inode = parts[5].split(':')
-              if (int(major,16), int(minor,16), int(inode)) != (os.major(journal.st_dev), os.minor(journal.st_dev), journal.st_ino):
-                  continue
-              pid = int(parts[4])
-              proc = pathlib.Path(f'/proc/{pid}')
-              print(f'actual_lock={parts[3]} pid={pid}')
-              try:
-                  print('process_name='+proc.joinpath('comm').read_text().strip())
-                  fields = proc.joinpath('stat').read_text().rpartition(') ')[2].split()
-                  uptime = float(pathlib.Path('/proc/uptime').read_text().split()[0])
-                  start = int(fields[19]) / os.sysconf('SC_CLK_TCK')
-                  print(f'process_age_seconds={round(uptime-start)} ppid={fields[1]}')
-                  command = proc.joinpath('cmdline').read_bytes().split(b'\0')
-                  allowed = ('monitor-price-after-collection.php', 'anytour_telegram_v36_transfer.php', 'price-writer-wrapper.php')
-                  known = [os.path.basename(arg.decode(errors='replace')) for arg in command if os.path.basename(arg.decode(errors='replace')) in allowed]
-                  print('known_operation=' + (known[0] if known else 'other'))
-                  fd_matches = []
-                  for fd in proc.joinpath('fd').iterdir():
-                      try:
-                          fd_stat = fd.stat()
-                          if (fd_stat.st_dev,fd_stat.st_ino) == (journal.st_dev,journal.st_ino):
-                              fd_matches.append(fd.name)
-                      except OSError:
-                          continue
-                  print('confirmed_matching_fds='+str(len(fd_matches)))
-              except OSError:
-                  print('process_inspection_unavailable')
-          PY
+          for target in public_root public_fence local_http_root local_https_root local_https_fence; do
+            result=0
+            extra=''
+            case "$target" in
+              public_root) url='https://app.anytoour.ru/' ;;
+              public_fence) url='https://app.anytoour.ru/structured_events.log' ;;
+              local_http_root) url='http://app.anytoour.ru/'; extra='--resolve app.anytoour.ru:80:127.0.0.1' ;;
+              local_https_root) url='https://app.anytoour.ru/'; extra='--resolve app.anytoour.ru:443:127.0.0.1' ;;
+              local_https_fence) url='https://app.anytoour.ru/structured_events.log'; extra='--resolve app.anytoour.ru:443:127.0.0.1' ;;
+            esac
+            stats=$(curl --noproxy '*' --head --silent --max-time 8 --output /dev/null \
+              --write-out 'http=%{http_code} first=%{time_starttransfer} total=%{time_total}' $extra "$url") || result=$?
+            printf '%s exit=%s %s\n' "$target" "$result" "$stats"
+          done
+          if command -v ss >/dev/null 2>&1; then
+            ss -ltnH | awk '$4 ~ /:80$|:443$/ {print "ingress_queue receive=" $2 " max=" $3}'
+          fi
           SH
       - name: Remove connection material
         if: always()
