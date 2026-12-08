@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/ManagerQwenShadowService.php';
+
+/** Read-only archive replay using the private local-model bridge and a dedicated ledger. */
+final class AnyTourArchiveQwenReplay
+{
+    private const MODEL = 'qwen4-anytour';
+    private const SOURCE = 'telegram_archive';
+    private const SCAN_LIMIT = 24;
+    private const SCAN_BUDGET_NS = 8_000_000_000;
+    private const MAX_PAYLOAD_BYTES = 10000;
+    private const PRIVATE_TEXT = '~(?:паспорт\pL*|снилс|реквизит\pL*|квитанц\pL*|код\s+(?:подтверждения|из\s+смс)|серия\s+и\s+номер|дата\s+рождения|номер\s+карты|(?<!\d)(?:\d[ -]?){12,19}(?!\d))~iu';
+    private const HISTORICAL_CONTEXT = <<<'PROMPT'
+Срез заканчивается репликой туриста. История может быть неполной, а ссылки и вложения не прочитаны. Не цитируй персональные сведения. В одном сообщении задай один или два самых важных для следующего действия вопроса. Не ограничивай звёздность, питание или другие фильтры без просьбы туриста или подтверждённого ограничения.
+PROMPT;
+
+    private static function instruction(): string
+    {
+        return ManagerQwenShadowService::systemInstruction() . "\n\n" . self::HISTORICAL_CONTEXT;
+    }
+
+    public static function nightWindow(int $now): bool
+    {
+        $hour = (int)gmdate('G', $now);
+        return $hour < 3 || $hour >= 22;
+    }
+
+    public static function tick(ManagerQwenShadowLedger $ledger, callable $scan, callable $snapshot,
+        callable $allowsReplay, callable $request, int $now): array
+    {
+        if (!self::nightWindow($now)) return ['state'=>'outside_window'];
+        $lock = $ledger->lock();
+        if ($lock === false) return ['state'=>'busy'];
+        try {
+            $contract = hash('sha256', self::instruction());
+            $progress = $ledger->progress($contract);
+            $recovery = $ledger->recover($progress['last_key'], $now) ? ['recovered_unknown'=>true] : [];
+            $slot = intdiv($now, 120);
+            if ($progress['minute'] >= $slot) return ['state'=>'slot_consumed'] + $recovery;
+            $ledger->prune($now);
+
+            // The whole 22:00–03:00 UTC window uses one scan cycle. A new
+            // cycle only starts after exhausting the last one.
+            $night = intdiv($now + 7200, 86400);
+            $after = $progress['after']['source_id'] ?? 0;
+            $exhausted = $progress['after']['exhausted_night'] ?? null;
+            if ($exhausted === $night) return ['state'=>'archive_caught_up'] + $recovery;
+            if ($exhausted !== null) $after = 0;
+            $progress = ['minute'=>$slot, 'last_key'=>null, 'contract'=>$contract, 'after'=>['source_id'=>$after]];
+            $started = hrtime(true);
+            $page = $scan($after, self::SCAN_LIMIT);
+            $scanned = 0;
+            foreach ($page['source_ids'] as $id) {
+                if (hrtime(true) - $started > self::SCAN_BUDGET_NS) break;
+                if (!is_int($id) || $id <= $progress['after']['source_id']) {
+                    throw new RuntimeException('archive_scan_order_invalid');
+                }
+                $scanned++;
+                $source = $snapshot($id);
+                $identity = self::identity($source, $id);
+                if ($identity !== null) {
+                    [$peer, $step, $revision] = $identity;
+                    $key = self::caseKey($peer, $step);
+                    if (!$ledger->seen($key) && $allowsReplay($peer)) {
+                        $payload = self::payload($source);
+                        if ($payload !== null) {
+                            return self::attempt($ledger, $progress, $snapshot, $allowsReplay,
+                                $request, $payload, $key, $id, $peer, $revision, $now, $scanned) + $recovery;
+                        }
+                    }
+                }
+                $progress['after']['source_id'] = $id;
+            }
+            if ($scanned === count($page['source_ids']) && !$page['has_more']) {
+                $progress['after']['exhausted_night'] = $night;
+            }
+            $ledger->writeProgress($progress);
+            return ['state'=>'no_candidate', 'scanned'=>$scanned] + $recovery;
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    /** Recheck a retained result against the current source, not a stored permission decision. */
+    public static function caseSourceMatches(string $key, array $claim, ?array $source, callable $allowsReplay): bool
+    {
+        $id = $claim['source_id'] ?? null;
+        if (!is_int($id) || $id < 1) return false;
+        $identity = self::identity($source, $id);
+        if ($identity === null) return false;
+        [$peer, $step, $revision] = $identity;
+        return ($claim['model'] ?? null) === self::MODEL && ($claim['dialogue_key'] ?? null) === $peer
+            && ($claim['source_revision'] ?? null) === $revision
+            && hash_equals(self::caseKey($peer, $step), $key) && $allowsReplay($peer);
+    }
+
+    private static function caseKey(string $peer, string $step): string
+    {
+        return hash('sha256', "anytour-archive-qwen-replay-v1\n" . $peer . "\n" . $step);
+    }
+
+    private static function identity(?array $source, int $id): ?array
+    {
+        $sample = $source['sampling'] ?? [];
+        $payload = $source['payload'] ?? [];
+        $step = $payload['cutoff']['native_message_id'] ?? null;
+        $peer = $sample['identity_keys'][0] ?? null;
+        $revision = $source['source_revision'] ?? null;
+        if (($source['project_key'] ?? null) !== 'anytour' || ($source['source_kind'] ?? null) !== self::SOURCE
+            || ($source['source_id'] ?? null) !== $id || ($source['mode'] ?? null) !== 'historical_replay'
+            || ($payload['revised_question'] ?? null) !== false || ($sample['identity_complete'] ?? null) !== true
+            || ($sample['kind'] ?? null) !== 'substantive' || !ManagerQwenShadowLedger::digest($peer)
+            || !ManagerQwenShadowLedger::digest($revision) || !is_string($step)
+            || preg_match('/\A[1-9][0-9]{0,18}\z/D', $step) !== 1) {
+            return null;
+        }
+        return [$peer, $step, $revision];
+    }
+
+    private static function payload(array $source): ?string
+    {
+        $context = $source['payload'];
+        $messages = $context['messages'];
+        $focal = end($messages);
+        if (($focal['id'] ?? null) !== $source['source_id'] || ($focal['sender_type'] ?? null) !== 'tourist'
+            || ($focal['source_text_unavailable'] ?? true) || !empty($focal['text_truncated'])
+            || self::containsPrivateText($focal['text'])) return null;
+
+        $history = [];
+        foreach ($messages as $row) {
+            $text = self::containsPrivateText($row['text']) ? '[чувствительные сведения скрыты]' : $row['text'];
+            $text = preg_replace(
+                '/(?:меня\s+зовут|мо[её]\s+имя)\s+[\pL\pM-]+|(?<=\A)[А-ЯЁ][а-яё-]{2,20}(?=,\s)/u',
+                '[имя скрыто]',
+                $text
+            ) ?? '[текст скрыт]';
+            $history[] = ['role'=>$row['sender_type'], 'text'=>$text, 'created_at'=>$row['created_at'],
+                'media_unread'=>$row['media_unread'], 'links_redacted'=>$row['links_redacted'],
+                'text_unavailable'=>$row['source_text_unavailable']];
+        }
+
+        $incomplete = $context['history_incomplete'];
+        do {
+            $user = ManagerQwenShadowLedger::json(['reference_time'=>$source['reference_time'],
+                'history_incomplete'=>$incomplete, 'messages'=>$history]);
+            $payload = ManagerQwenShadowLedger::json([
+                'model'=>self::MODEL, 'stream'=>false, 'temperature'=>0, 'max_tokens'=>420,
+                'response_format'=>['type'=>'json_object'],
+                'chat_template_kwargs'=>['enable_thinking'=>false],
+                'messages'=>[
+                    ['role'=>'system', 'content'=>self::instruction()],
+                    ['role'=>'user', 'content'=>$user],
+                ],
+            ]);
+            if (strlen($payload) <= self::MAX_PAYLOAD_BYTES) return $payload;
+            array_shift($history);
+            $incomplete = true;
+        } while ($history);
+        return null;
+    }
+
+    private static function attempt(ManagerQwenShadowLedger $ledger, array $progress, callable $snapshot,
+        callable $allowsReplay, callable $request, string $payload, string $key, int $id, string $peer,
+        string $revision, int $now, int $scanned): array
+    {
+        $progress['last_key'] = $key;
+        $ledger->writeProgress($progress);
+        // Keep the cursor behind this ID until the claim is durable.
+        $ledger->claim($key, ['source_id'=>$id, 'source_revision'=>$revision, 'dialogue_key'=>$peer, 'claimed_at'=>$now,
+            'model'=>self::MODEL, 'instruction_sha256'=>$progress['contract'], 'input_sha256'=>hash('sha256', $payload)]);
+        $progress['after']['source_id'] = $id;
+        $ledger->writeProgress($progress);
+
+        $proposal = null;
+        $state = 'source_changed';
+        $started = hrtime(true);
+        if (self::stillAllowed($snapshot, $allowsReplay, $id, $peer, $revision)) {
+            $raw = $request($payload);
+            if (self::stillAllowed($snapshot, $allowsReplay, $id, $peer, $revision)) {
+                $proposal = is_string($raw) ? ManagerQwenShadowService::proposal($raw, self::MODEL) : null;
+                if ($proposal !== null && (self::containsPrivateText($proposal['draft'] ?? '')
+                        || self::containsPrivateText($proposal['rationale']))) {
+                    $proposal = null;
+                }
+                $state = $proposal !== null ? 'ready' : ($raw === null ? 'unknown' : 'invalid_response');
+            }
+        }
+        // For later review keep exactly the admitted input, even if the prompt changes.
+        if ($proposal !== null) $proposal['archive_model_input'] = $payload;
+        $ledger->finish($key, $state, time(), (int)((hrtime(true) - $started) / 1_000_000), $proposal);
+        return ['state'=>$state, 'scanned'=>$scanned];
+    }
+
+    private static function stillAllowed(callable $snapshot, callable $allowsReplay, int $id, string $peer, string $revision): bool
+    {
+        $identity = self::identity($snapshot($id), $id);
+        return $identity !== null && $identity[0] === $peer && hash_equals($revision, $identity[2]) && $allowsReplay($peer);
+    }
+
+    private static function containsPrivateText(string $text): bool
+    {
+        return preg_match(self::PRIVATE_TEXT, $text) !== 0;
+    }
+}
