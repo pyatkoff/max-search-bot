@@ -893,6 +893,62 @@ try {
         && !str_contains((string)file_get_contents($tmp.'/server.log'), $invalid)
         && !is_file($tmp.'/fixture.log'));
     publisherCheck('all provider operations were identity reads', $calls !== [] && array_unique($calls) === ['getMe']);
+    require_once __DIR__.'/../tools/anytour_telegram_v36_transfer.php';
+    $waveApp = str_repeat('a', 40);
+    $waveCaption = "Отель у моря\nПодберём тур на ваши даты";
+    $waveHash = hash('sha256', 'fixture');
+    $waveRows = [];
+    for ($position = 1; $position <= 50; $position++) {
+        $waveRows[] = ['position'=>$position, 'target_message_id'=>(string)(2000 + $position),
+            'state'=>'held','reason'=>'active_advertising_target'];
+    }
+    $waveRows[0] = [
+        'position'=>1,'target_message_id'=>'2001','state'=>'ready','advertising'=>'clear_exact',
+        'hotel_id'=>721,'source_publication_id'=>11,'source_version_id'=>42,'source_message_id'=>'713',
+        'target_published_unixtime'=>1700000000,'next_caption'=>$waveCaption,'prior_keyboard'=>[],
+        'source_content_hash'=>$waveHash,'source_caption_sha256'=>$waveHash,'source_file_id_sha256'=>$waveHash,
+        'source_file_unique_id_sha256'=>$waveHash,'target_caption_sha256'=>$waveHash,
+        'target_photo_marker_sha256'=>$waveHash,'next_caption_sha256'=>hash('sha256',$waveCaption),
+    ];
+    $waveRows[1] = array_replace($waveRows[0], ['position'=>2,'target_message_id'=>'2002','hotel_id'=>722,
+        'prior_keyboard'=>[[['text'=>'Узнать цену','url'=>'https://anytour.online/poisk-turov-tg/aabbccddee']]]]);
+    $wave = ['schema'=>1,'operation'=>AnyTourPublisherV36WavePlan::OPERATION,'map_version'=>'v36',
+        'application_sha'=>$waveApp,'rows'=>$waveRows];
+    $invalidWave = $wave;
+    $invalidWave['rows'][1]['hotel_id'] = 721;
+    $invalid = json_encode($invalidWave, JSON_THROW_ON_ERROR);
+    $duplicateRejected = false;
+    try {
+        AnyTourPublisherV36WavePlan::open($invalid, hash('sha256',$invalid));
+    } catch (RuntimeException $exception) {
+        $duplicateRejected = $exception->getMessage() === 'telegram_v36_duplicate_approved_row';
+    }
+    publisherCheck('v36 refuses duplicate hotels before opening the publisher scope', $duplicateRejected);
+    $waveText = json_encode($wave, JSON_THROW_ON_ERROR);
+    $waveDigest = hash('sha256',$waveText);
+    $opened = AnyTourPublisherV36WavePlan::open($waveText, $waveDigest);
+    publisherCheck('v36 keeps fifty positions and admits only the two one-photo rows',
+        count($opened['rows']) === 50
+        && AnyTourPublisherLegacyPhotoWave::row($waveDigest,'2001')['prior_keyboard'] === []
+        && AnyTourPublisherLegacyPhotoWave::row($waveDigest,'2002')['prior_keyboard'] === $waveRows[1]['prior_keyboard']
+        && AnyTourPublisherLegacyPhotoWave::row($waveDigest,'2003') === null
+        && AnyTourPublisherHotelButtonWave::row($waveDigest,'2001')['hotel_id'] === 721
+        && !AnyTourPublisherHotelButtonWave::registered($waveDigest));
+    $button = ['chat_id'=>'-1001845835645','message_id'=>'2002','reply_markup'=>['inline_keyboard'=>[[[
+        'text'=>AnyTourPublisherV36WavePlan::BUTTON,'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('P',24),
+    ]]]]];
+    publisherCheck('v36 confines the separate button call to admitted targets',
+        ChannelPostApiTransport::publisherHotelButtonPayload($button,$waveDigest) === $button
+        && ChannelPostApiTransport::publisherHotelButtonPayload(array_replace($button,['message_id'=>'2003']),$waveDigest) === null);
+    $journal = fopen('php://temp', 'w+b');
+    fwrite($journal, json_encode(['state'=>'split_intent','plan_sha256'=>$waveDigest,'row'=>$waveRows[0]])."\n");
+    fwrite($journal, "{\"state\":\"identity_reserved\",\"reservation\":[]}\n");
+    fwrite($journal, "{\"state\":\"photo_write_started\"}\n");
+    $recorded = \AnyTour\ExistingPostBatch\v36Events($journal,$waveRows[0],$waveDigest);
+    fclose($journal);
+    publisherCheck('v36 reads a pending photo without inventing a response or a button attempt',
+        isset($recorded['photo_write_started']) && !isset($recorded['photo_response_saved']) && !isset($recorded['button_write_started']));
+
     echo "AnyTour publisher connection regressions passed\n";
 } finally {
     foreach ($workers as [$process, $output]) {
