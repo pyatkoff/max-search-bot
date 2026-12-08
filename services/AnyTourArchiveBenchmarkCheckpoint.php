@@ -22,7 +22,7 @@ final class AnyTourArchiveBenchmarkCheckpoint
 
     public static function contract(string $key): string
     {
-        $inputs = ['archive-pilot-resume-v2', hash('sha256', $key)];
+        $inputs = ['archive-pilot-resume-v3', hash('sha256', $key)];
         foreach ([
             __FILE__,
             __DIR__ . '/AnyTourArchiveBenchmarkPilot.php',

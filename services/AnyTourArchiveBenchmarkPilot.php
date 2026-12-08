@@ -57,7 +57,7 @@ final class AnyTourArchiveBenchmarkPilot
         $recovering = $unresolved > 0;
         $addedFallback = 0;
         $rejected = array_fill_keys(['ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
-            'redaction', 'quota_full', 'source_changed', 'legacy_lookup', 'greeting_only_reply'], 0);
+            'redaction', 'quota_full', 'source_changed', 'legacy_lookup', 'greeting_only_reply', 'hidden_offer_reply'], 0);
         $rejectionDetails = array_fill_keys([...self::INELIGIBLE_REASONS, ...self::NO_PAIR_REASONS], 0);
         $rows = [];
         $scanned = 0;
@@ -131,7 +131,15 @@ final class AnyTourArchiveBenchmarkPilot
                     continue;
                 }
                 try {
-                    $row = self::project($source, $category, $caseId);
+                    $reply = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($answer);
+                    if ($reply !== null && preg_match(
+                        '~\[(?:ссылка на подборку не прочитана|(?:цена|стоимость|сумма) (?:скрыта|не прочитана))\]~iu',
+                        $reply
+                    ) === 1) {
+                        $rejected['hidden_offer_reply']++;
+                        continue;
+                    }
+                    $row = $reply === null ? null : self::project($source, $category, $caseId, $reply);
                 } catch (InvalidArgumentException $invalidText) {
                     $row = null;
                 }
@@ -222,13 +230,31 @@ final class AnyTourArchiveBenchmarkPilot
             return 'changed_requirements';
         }
         if ($payload['history_incomplete'] || $focal['media_unread'] || $focal['links_redacted']) return 'incomplete';
+        $tourTopic = preg_match('/\b(?:тур\pL*|подбер\pL*|подобр\pL*|отдохн\pL*|отпуск\pL*|пут[её]вк\pL*)\b/iu', $text) === 1;
+        $startsSearch = ($tourTopic && preg_match(
+            '/\b(?:хоч\pL*|нуж\pL*|интересу\pL*|подбер\pL*|подобр\pL*|предлож\pL*|порекоменду\pL*|посовет\pL*|ищ\pL*)\b/iu',
+            $text
+        ) === 1) || preg_match('/\b(?:есть|найд[её]тся)\s+что[- ](?:то|нибудь)\s+недорог\pL*\b/iu', $text) === 1;
+        if ($startsSearch && !self::hasPreviousOffer($payload['messages'])) return 'initial_request';
         if (preg_match('/(?:\?|\b(?:уточните|подскажите|сколько|входит|доплат\pL*|питание|трансфер)\b)/iu', $text) === 1) {
             return 'details';
         }
-        if (preg_match('/\b(?:тур\pL*|подбер\pL*|подбор\pL*|отдохн\pL*|отпуск\pL*|пут[её]вк\pL*)\b/iu', $text) === 1) {
-            return 'initial_request';
+        return $tourTopic ? 'initial_request' : null;
+    }
+
+    private static function hasPreviousOffer(array $messages): bool
+    {
+        foreach ($messages as $message) {
+            if ($message['sender_type'] !== 'manager') continue;
+            $text = $message['text'];
+            if (!empty($message['selections_link_unread']) || preg_match(
+                '~\[(?:ссылка на подборку не прочитана)\]|\b(?:вот|предлагаю|направляю|отправляю|наш[её]л|нашла|нашли)'
+                . '(?:\s+[\p{L}-]+){0,4}\s+(?:вариант\pL*|подборк\pL*)\b|'
+                . '\b(?:стоимость|цена|итого)\s*[:=—-]\s*\d~imu',
+                $text
+            ) === 1) return true;
         }
-        return null;
+        return false;
     }
 
     private static function caseId(string $peer, string $step, string $secret): string
@@ -236,7 +262,7 @@ final class AnyTourArchiveBenchmarkPilot
         return hash_hmac('sha256', "anytour.archive.benchmark.case.v1\n" . $peer . "\n" . $step, $secret);
     }
 
-    private static function project(array $source, string $category, string $caseId): ?array
+    private static function project(array $source, string $category, string $caseId, string $reply): ?array
     {
         $payload = $source['payload'];
         $messages = [];
@@ -253,9 +279,6 @@ final class AnyTourArchiveBenchmarkPilot
                 'text_unavailable' => $message['source_text_unavailable'],
             ];
         }
-        $reply = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($source['human_manager_reply']);
-        if ($reply === null) return null;
-
         $facts = [];
         foreach (($payload['verified_company_facts'] ?? []) as $fact) {
             $text = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($fact['text']);
