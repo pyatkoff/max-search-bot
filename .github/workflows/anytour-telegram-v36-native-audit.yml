@@ -1,7 +1,7 @@
-name: Read two replacement Telegram targets and current bound sources
+name: Refresh two Telegram target preimages after the exact ROUTE release
 on:
   push:
-    branches: [audit/anytour-telegram-v36-native-20261208-17081721]
+    branches: [audit/anytour-telegram-v36-native-20261208-17081722]
     paths: [.github/workflows/anytour-telegram-v36-native-audit.yml]
 permissions:
   contents: read
@@ -20,15 +20,17 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/48157654816"
-          test "$(gh api "$run" --jq .head_sha)" = '6f7553d86d696b6ea4514fb8dceece2b61c808c0'
-          for attempt in {1..100}; do
+          run="$repo/actions/runs/48161451464"
+          test "$(gh api "$run" --jq .head_sha)" = '7e8725f2cdadebcf90570cdda687563e6027df49'
+          for attempt in {1..140}; do
             metadata=$(gh api "$run")
             state=$(jq -er .status <<< "$metadata")
             if [[ "$state" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
-              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '6f7553d86d696b6ea4514fb8dceece2b61c808c0'
-              exit 0
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '7e8725f2cdadebcf90570cdda687563e6027df49'
+              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1924: установлено, выпуск свободен' ]]; then
+                exit 0
+              fi
             fi
             sleep 7
           done
@@ -81,7 +83,7 @@ jobs:
           use AnyTour\ExistingPostBatch as Reader;
           require_once 'tools/anytour_existing_post_batch.php';
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $app = '6f7553d86d696b6ea4514fb8dceece2b61c808c0';
+          $app = '7e8725f2cdadebcf90570cdda687563e6027df49';
           Reader\transferRuntime($root, $app);
           ob_start();
           try {
