@@ -1853,6 +1853,18 @@ async function admitForwardInstallation(api,c,event) {
   const commit=await get('/commits/'+c.sha);
   requireValue(commit?.sha===c.sha&&Array.isArray(commit.parents)&&commit.parents.length>=1&&commit.parents.length<=2
     &&commit.parents.every(parent=>sha(parent.sha)),'forward_source_unconfirmed');
+  const partial1918 = require('./partial_install_1918_forward');
+  if (event.before === partial1918.BASE || commit.parents.some(parent => parent.sha === partial1918.BASE)) {
+    requireValue(c.event === 'push' && c.attempt === 1 && event.forced === false &&
+      event.before === partial1918.BASE && event.after === c.sha &&
+      commit.parents.length === 2 && commit.parents[0].sha === partial1918.BASE, 'invalid_partial_1918_source');
+    const pulls = await get('/commits/' + c.sha + '/pulls?per_page=100');
+    requireValue(Array.isArray(pulls) && pulls.length === 1 &&
+      pulls[0].merge_commit_sha === c.sha && pulls[0].head?.ref === partial1918.BRANCH, 'untrusted_1918_successor');
+    await partial1918.proveForward({api,pr:pulls[0].number,head:commit.parents[1].sha,
+      phase:'installation',source:c.sha,runId:c.id,event});
+    return {expectedCheckout:partial1918.BASE};
+  }
   const telegramHealth = require('./telegram_health_1894_forward');
   if (event.before === telegramHealth.BASE || commit.parents.some(parent => parent.sha === telegramHealth.BASE)) {
     requireValue(c.event === 'push' && c.attempt === 1 && commit.parents.length === 2

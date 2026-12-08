@@ -107,8 +107,8 @@ async function priorInstallation(api) {
   'previous terminal artifact changed');
 }
 
-function requireCheckoutTimeout(lines) {
-  const marker = 'production_sha=' + MAIN;
+function requireCheckoutTimeout(lines, source = MAIN) {
+  const marker = 'production_sha=' + source;
   const index = lines.indexOf(marker);
   must(index > 0 && index === lines.lastIndexOf(marker), 'no unique installed checkout');
   const guard = JSON.parse(lines[index - 1]);
