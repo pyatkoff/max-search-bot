@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: Check exact next Telegram v40 photo rows for active advertising
+run-name: Refresh active advertising for the v40 /1309 reserve
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261209-09681583]
