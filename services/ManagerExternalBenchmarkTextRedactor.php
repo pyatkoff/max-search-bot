@@ -135,13 +135,13 @@ REGEX;
         $word = '(?:ОАЭ|\p{Lu}\p{Ll}+(?:-\p{Lu}?\p{Ll}+)*)';
         $isName = static fn(string $word): bool => preg_match($givenName, $word) === 1;
         $text = preg_replace_callback(
-            '~(?<![\p{L}\p{N}-])' . $word . '(?:\h+' . $word . ')+(?![\p{L}\p{N}-])~u',
+            '~(?<![\p{L}\p{N}-])' . $word . '(?:[\h\v]+' . $word . ')+(?![\p{L}\p{N}-])~u',
             static function (array $match) use ($locations, $isName, $surname): string {
-                $words = preg_split('~(\h+)~u', $match[0], -1, PREG_SPLIT_DELIM_CAPTURE);
+                $words = preg_split('~([\h\v]+)~u', $match[0], -1, PREG_SPLIT_DELIM_CAPTURE);
                 $part = [];
                 $result = '';
                 $flush = static function () use (&$part, $isName, $surname): string {
-                    $words = array_values(array_filter($part, static fn(string $v): bool => preg_match('~\S~u', $v) === 1));
+                    $words = array_values(array_filter($part, static fn(string $v): bool => preg_match('~[^\h\v]~u', $v) === 1));
                     $looksPersonal = array_filter($words, static fn(string $v): bool =>
                         $isName($v) || preg_match($surname, $v) === 1);
                     $original = implode('', $part);
@@ -173,7 +173,7 @@ REGEX;
             $text
         );
         if ($text === null) return null;
-        $pattern = '~(?<![\p{L}\p{N}-])(?=(' . $word . ')\h+(' . $word . ')(?![\p{L}\p{N}-]))~u';
+        $pattern = '~(?<![\p{L}\p{N}-])(?=(' . $word . ')[\h\v]+(' . $word . ')(?![\p{L}\p{N}-]))~u';
         if (preg_match_all($pattern, $text, $pairs, PREG_SET_ORDER) === false) return null;
         foreach ($pairs as $pair) {
             if (!isset($locations[$pair[1]], $locations[$pair[2]])) return null;

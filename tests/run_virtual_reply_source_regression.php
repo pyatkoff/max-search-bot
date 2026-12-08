@@ -715,7 +715,8 @@ sourceCheck('public tourism locations are allowed in contact messages',
     $places === 'Турция Анталья, вылет из Москвы, [телефон скрыт]');
 sourceCheck('unknown title-case contact pairs and overlapping non-places fail closed',
     ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Неизвестный Спутник, visitor@example.test') === null
-    && ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Турция Анталья Неизвестный, visitor@example.test') === null);
+    && ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Турция Анталья Неизвестный, visitor@example.test') === null
+    && ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark("Неизвестный\nСпутник\nvisitor@example.test") === null);
 sourceCheck('birth date triggers the contact name check',
     ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Анна Сергей, дата рождения: 12.02.1991')
         === '[имя скрыто], дата рождения: [дата рождения скрыта]');
