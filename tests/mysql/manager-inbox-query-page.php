@@ -761,7 +761,7 @@ try {
         // Use the last 100 too: no assumption that the first 100 are the
         // final task-ranked page. Retain the selected candidate's reply flag.
         $page=array_slice($oracle,-100);
-        $pendingIds=array_map('intval',array_column(array_values(array_filter($page,static fn($r)=>!empty($r['awaiting_manager_reply'])),'id'));
+        $pendingIds=array_map('intval',array_column(array_values(array_filter($page,static fn($r)=>!empty($r['awaiting_manager_reply']))),'id'));
         $complete=static function()use($pdo,$runRaw,$withoutClock,$binds,$pendingIds):array{
             $started=hrtime(true);$rows=array_slice($runRaw($withoutClock,$binds)['rows'],-100);
             $byId=[];
