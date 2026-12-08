@@ -116,6 +116,18 @@ jobs:
                       'source_file_unique_id_sha256'=>hash('sha256',$media[0]['file_unique_id']),
                   ];
                   Reader\transferSource($pdo, $registry, $native);
+                  $sourceWidget = Reader\parseTransferPublicWidget(
+                      Reader\readTransferPublicUrl('https://t.me/any_toour/'.$item['source_mid'].'?embed=1&mode=tme'),
+                      'any_toour', $item['source_mid']);
+                  Reader\requirePost($sourceWidget['single_photo'] === true && $sourceWidget['caption_sha256'] === $native['source_caption_sha256'],
+                      'transfer_source_public_changed');
+                  // Drop only the known PRICE offer block; retain the public hotel description.
+                  $next = preg_replace('/^💰 От [^\r\n]* ₽ за двоих\R✈️ Вылет[^\r\n]*\R👥 [^\r\n]*\R🛏 [^\r\n]*\R🍽 [^\r\n]*(?:\R|$)/mu', '', $caption);
+                  $next = preg_replace('/^Цена найдена мониторингом [^\r\n]*(?:\R|$)/mu', '', $next ?? '');
+                  $next = trim(preg_replace('/\R{3,}/u', "\n\n", $next ?? '') ?? '');
+                  Reader\requirePost($next !== '' && Reader\transferCaptionOmitsMonitorPrice($next)
+                      && strlen(mb_convert_encoding($next,'UTF-16LE','UTF-8')) <= 2048,
+                      'source_caption_needs_current_price_free_version');
                   $before = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1));
                   $post = Reader\parseTransferPublicWidget($before, 'anytour', $mid);
                   Reader\requirePost($post['single_photo'] === true, 'target_is_not_a_single_photo');
@@ -123,6 +135,7 @@ jobs:
                   $result[] = $item + [
                       'state'=>'native_preimage_observed',
                       'source'=>$native,'target_published_unixtime'=>$post['published_unixtime'],
+                      'prior_keyboard'=>$keyboard,'next_caption'=>$next,'next_caption_sha256'=>hash('sha256',$next),
                       'target_caption_sha256'=>$post['caption_sha256'],'target_photo_marker_sha256'=>$post['photo_marker_sha256'],
                       'target_keyboard_rows'=>count($keyboard),'target_keyboard_sha256'=>hash('sha256',json_encode($keyboard,JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
                   ];
@@ -134,6 +147,7 @@ jobs:
           }
           Reader\transferRuntime($root, $app);
           echo json_encode(['schema'=>1,'scope'=>'v36-2-101','application_sha'=>$app,'asof'=>gmdate('c'),
+              'target_list_sha256'=>'cbdb0173a32ab9b0cd7b8ef8f2e615bebd3b63bef15f68897bdec074c03290d8',
               'provider_writes'=>0,'production_writes'=>0,'rows'=>$result],JSON_THROW_ON_ERROR), PHP_EOL;
           PHP
           jq -c '{scope,application_sha,asof,provider_writes,production_writes,n:(.rows|length),status_counts:(.rows | group_by(.reason // .state) | map({status:(.[0].reason // .[0].state),count:length}))}' v36-native-preflight.json
