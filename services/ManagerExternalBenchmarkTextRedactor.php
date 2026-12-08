@@ -92,6 +92,11 @@ REGEX;
             throw new RuntimeException('Benchmark redaction failed');
         }
 
+        if (preg_match('~\[(?:телефон|email|дата рождения) скрыт[а]?\]~u', $result) === 1) {
+            $result = self::redactContactNames($result);
+            if ($result === null) return null;
+        }
+
         // Ignore currency-marked amounts only in the residual check.
         $amount = '(?:\d{1,3}(?:\h+\d{3})+|\d+)(?:[,.]\d{1,2})?';
         $currency = '(?:[₽$€]|(?:руб(?:лей|ля)?|RUB|USD|EUR)\b)';
@@ -113,5 +118,66 @@ REGEX;
 REGEX;
 
         return preg_match($residual, $check) === 0 ? $result : null;
+    }
+
+    private static function redactContactNames(string $text): ?string
+    {
+        $locations = array_fill_keys(explode(' ', 'Турция Египет ОАЭ Таиланд Вьетнам Мальдивы Анталья Кемер Белек Сиде '
+            . 'Аланья Хургада Шарм Дубай Пхукет Москва Санкт-Петербург Калининград Шереметьево Домодедово Внуково Пулково Храброво'), true);
+        $givenName = <<<'REGEX'
+~\A(?:Александр[ауе]?|Александр(?:ом|ой|ы)|Алекс(?:ей|ея|ею|еем|ее)|Ал[её]н[аыеу]|Алин[аыеу]|
+ Анастаси[яиюе]|Андр(?:ей|ея|ею|еем|ее)|Анн(?:а|ы|е|у|ой)|Арт[её]м[ауе]?|
+ Виктор(?:[ауе]?|и[яиюе])|Дарь[яиюе]|Дмитри[йяюеи]|Евгени[йяюеи]|Екатерин[аыеу]|Елен[аыеу]|
+ Иван[ауе]?|Ирин[аыеу]|Мари[яиюе]|Михаил[ауе]?|Наталь[яиюе]|Ольг[аиеу]|Пав(?:ел|ла|лу|лом|ле)|
+ Светлан[аыеу]|Серге(?:й|я|ю|ем|е)|Татьян(?:а|ы|е|у|ой)|Юли[яиюе])\z~ux
+REGEX;
+        $surname = '~(?:ов[ауы]?|ев[ауы]?|ин[ауы]?|ский|ская|ского|ской|цкий|цкая|цкого|цкой|енко|ук|юк|ич)\z~u';
+        $word = '(?:ОАЭ|\p{Lu}\p{Ll}+(?:-\p{Lu}?\p{Ll}+)*)';
+        $isName = static fn(string $word): bool => preg_match($givenName, $word) === 1;
+        $text = preg_replace_callback(
+            '~(?<![\p{L}\p{N}-])' . $word . '(?:\h+' . $word . ')+(?![\p{L}\p{N}-])~u',
+            static function (array $match) use ($locations, $isName, $surname): string {
+                $words = preg_split('~(\h+)~u', $match[0], -1, PREG_SPLIT_DELIM_CAPTURE);
+                $part = [];
+                $result = '';
+                $flush = static function () use (&$part, $isName, $surname): string {
+                    $words = array_values(array_filter($part, static fn(string $v): bool => preg_match('~\S~u', $v) === 1));
+                    $looksPersonal = array_filter($words, static fn(string $v): bool =>
+                        $isName($v) || preg_match($surname, $v) === 1);
+                    $original = implode('', $part);
+                    $part = [];
+                    if (count($words) >= 2 && $looksPersonal) {
+                        $spacing = preg_replace('~\S(?:.*\S)?~us', '[имя скрыто]', $original);
+                        return $spacing ?? '[имя скрыто]';
+                    }
+                    if (count($words) === 1 && $isName($words[0])) {
+                        return str_replace($words[0], '[имя скрыто]', $original);
+                    }
+                    return $original;
+                };
+                foreach ($words ?: [] as $word) {
+                    if (isset($locations[$word])) {
+                        $result .= $flush() . $word;
+                    } else {
+                        $part[] = $word;
+                    }
+                }
+                return $result . $flush();
+            },
+            $text
+        );
+        if ($text === null) return null;
+        $text = preg_replace_callback(
+            '~(\A|\R)(\h*(?:(?i:имя|фио|фамилия)\h*[-–—]\h*)?)(' . $word . ')(?=\h*\.?\h*(?:\R|\z))~u',
+            static fn(array $m): string => $m[1] . $m[2] . ($isName($m[3]) ? '[имя скрыто]' : $m[3]),
+            $text
+        );
+        if ($text === null) return null;
+        $pattern = '~(?<![\p{L}\p{N}-])(?=(' . $word . ')\h+(' . $word . ')(?![\p{L}\p{N}-]))~u';
+        if (preg_match_all($pattern, $text, $pairs, PREG_SET_ORDER) === false) return null;
+        foreach ($pairs as $pair) {
+            if (!isset($locations[$pair[1]], $locations[$pair[2]])) return null;
+        }
+        return $text;
     }
 }

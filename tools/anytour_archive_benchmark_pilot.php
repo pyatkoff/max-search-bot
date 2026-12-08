@@ -48,7 +48,8 @@ function archiveBenchmarkOutputState(string $directory): string
 }
 
 $root = dirname(__DIR__);
-$private = dirname($root, 2) . '/private/anytour-archive-benchmark';
+$legacyPrivate = dirname($root, 2) . '/private/anytour-archive-benchmark';
+$private = $legacyPrivate . '-v2';
 $stage = 'output_guard';
 try {
     umask(0077);
@@ -89,8 +90,20 @@ try {
     if ($output !== ($resume ? 'published' : 'empty')) throw new RuntimeException('benchmark_output_guard');
     $stage = 'split_key';
     $keyPath = $private . '/split.key';
-    if (@lstat($keyPath) === false && ($resume || file_put_contents($keyPath, random_bytes(32), LOCK_EX) !== 32)) {
-        throw new RuntimeException('benchmark_key_write');
+    if (@lstat($keyPath) === false) {
+        if ($resume) throw new RuntimeException('benchmark_key_write');
+        $legacyKey = $legacyPrivate . '/split.key';
+        $seed = random_bytes(32);
+        if (ManagerQwenShadowLedger::present($legacyKey)) {
+            if (!ManagerQwenShadowLedger::privateDirectory($legacyPrivate)
+                || !ManagerQwenShadowLedger::privateFile($legacyKey)) {
+                throw new RuntimeException('benchmark_key_mode');
+            }
+            $seed = file_get_contents($legacyKey, false, null, 0, 33);
+        }
+        if (!is_string($seed) || strlen($seed) !== 32 || file_put_contents($keyPath, $seed, LOCK_EX) !== 32) {
+            throw new RuntimeException('benchmark_key_write');
+        }
     }
     if (!ManagerQwenShadowLedger::privateFile($keyPath)) throw new RuntimeException('benchmark_key_mode');
     $key = file_get_contents($keyPath, false, null, 0, 33);
@@ -106,7 +119,10 @@ try {
     $stage = 'archive_scan';
     $result = AnyTourArchiveBenchmarkPilot::collect(
         static fn(int $after, int $limit): array => $reader->scan('telegram_archive', $after, $limit),
-        static fn(int $id): ?array => $reader->archiveBenchmarkPair($id, $allows),
+        static function (int $id) use ($reader, $allows): array {
+            $reason = null;
+            return $reader->archiveBenchmarkPair($id, $allows, $reason) ?? ['benchmark_ineligible_reason' => $reason];
+        },
         $key, $target, max($state['last_scanned_id'], $state['legacy_after']), $state['cases']
     );
     $stage = 'checkpoint_commit';

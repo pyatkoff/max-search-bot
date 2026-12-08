@@ -11,6 +11,17 @@ final class AnyTourArchiveBenchmarkPilot
     private const PAGE = 32;
     private const ROW_LIMIT = 2400;
     private const TIME_LIMIT_NS = 30_000_000_000;
+    public const INELIGIBLE_REASONS = [
+        'ineligible_snapshot', 'ineligible_missing_or_deleted', 'ineligible_not_customer_text',
+        'ineligible_timestamp', 'ineligible_permission', 'ineligible_source', 'ineligible_live_source',
+        'ineligible_identity', 'ineligible_revised_question', 'ineligible_focal_text',
+    ];
+    public const NO_PAIR_REASONS = [
+        'no_pair_no_outbound', 'no_pair_bot_reply', 'no_pair_non_text', 'no_pair_unverified_sender',
+        'no_pair_unverified_customer', 'no_pair_sampling_permission', 'no_pair_reply_permission',
+        'no_pair_unavailable', 'no_pair_timestamp', 'no_pair_reply_window', 'no_pair_revised_reply',
+        'no_pair_scan_limit', 'no_pair_unspecified',
+    ];
     public const CATEGORIES = ['initial_request', 'changed_requirements', 'details', 'incomplete', 'no_contact'];
 
     public static function evalPeer(string $peer, string $secret): bool
@@ -46,7 +57,8 @@ final class AnyTourArchiveBenchmarkPilot
         $recovering = $unresolved > 0;
         $addedFallback = 0;
         $rejected = array_fill_keys(['ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
-            'redaction', 'quota_full', 'source_changed', 'legacy_lookup'], 0);
+            'redaction', 'quota_full', 'source_changed', 'legacy_lookup', 'greeting_only_reply'], 0);
+        $rejectionDetails = array_fill_keys([...self::INELIGIBLE_REASONS, ...self::NO_PAIR_REASONS], 0);
         $rows = [];
         $scanned = 0;
         $clock ??= static fn(): int => hrtime(true);
@@ -70,8 +82,9 @@ final class AnyTourArchiveBenchmarkPilot
                 $scanned++;
                 $source = $read($id);
                 $identity = self::identity($source, $id);
-                if ($identity === null) {
+                if (is_string($identity)) {
                     $rejected['ineligible']++;
+                    $rejectionDetails[$identity]++;
                     continue;
                 }
                 [$peer, $step] = $identity;
@@ -100,8 +113,15 @@ final class AnyTourArchiveBenchmarkPilot
                     $rejected['duplicate_peer']++;
                     continue;
                 }
-                if (!is_string($source['human_manager_reply'] ?? null)) {
+                $answer = $source['human_manager_reply'] ?? null;
+                if (!is_string($answer)) {
                     $rejected['no_pair']++;
+                    $reason = $source['benchmark_pair_reason'] ?? null;
+                    $rejectionDetails[in_array($reason, self::NO_PAIR_REASONS, true) ? $reason : 'no_pair_unspecified']++;
+                    continue;
+                }
+                if (self::greetingOnly($answer)) {
+                    $rejected['greeting_only_reply']++;
                     continue;
                 }
                 $classified = self::category($source);
@@ -144,7 +164,8 @@ final class AnyTourArchiveBenchmarkPilot
             'cases' => $cases,
             'summary' => [
                 'target' => $target, 'per_category_quota' => $quota, 'scanned' => $scanned,
-                'accepted' => count($rows), 'categories' => $counts, 'rejected' => $rejected, 'stop' => $stop,
+                'accepted' => count($rows), 'categories' => $counts, 'rejected' => $rejected,
+                'rejection_details' => $rejectionDetails, 'stop' => $stop,
                 'details_fallback' => $addedFallback,
                 'total_details_fallback' => $fallback + $addedFallback,
                 'total_categories' => $totals,
@@ -154,22 +175,41 @@ final class AnyTourArchiveBenchmarkPilot
         ];
     }
 
-    private static function identity(?array $source, int $id): ?array
+    private static function identity(?array $source, int $id): array|string
     {
+        if ($source === null) return 'ineligible_snapshot';
+        $reason = $source['benchmark_ineligible_reason'] ?? null;
+        if (in_array($reason, self::INELIGIBLE_REASONS, true)) return $reason;
+        if (($source['project_key'] ?? null) !== 'anytour' || ($source['source_kind'] ?? null) !== self::SOURCE
+            || ($source['source_id'] ?? null) !== $id) return 'ineligible_source';
+        if (($source['mode'] ?? null) !== 'historical_replay') return 'ineligible_live_source';
+
         $payload = $source['payload'] ?? [];
         $sampling = $source['sampling'] ?? [];
         $peer = $sampling['identity_keys'][0] ?? null;
         $step = $payload['cutoff']['native_message_id'] ?? null;
+        if (($sampling['identity_complete'] ?? null) !== true
+            || !is_string($peer) || preg_match('/\A[a-f0-9]{64}\z/D', $peer) !== 1
+            || !is_string($step) || preg_match('/\A[1-9][0-9]{0,18}\z/D', $step) !== 1) return 'ineligible_identity';
+        if (($payload['revised_question'] ?? null) !== false) return 'ineligible_revised_question';
         $messages = $payload['messages'] ?? [];
         $focal = $messages ? $messages[array_key_last($messages)] : null;
-        if (($source['project_key'] ?? null) !== 'anytour' || ($source['source_kind'] ?? null) !== self::SOURCE
-            || ($source['source_id'] ?? null) !== $id || ($source['mode'] ?? null) !== 'historical_replay'
-            || ($sampling['identity_complete'] ?? null) !== true || ($payload['revised_question'] ?? null) !== false
-            || ($focal['id'] ?? null) !== $id || ($focal['sender_type'] ?? null) !== 'tourist'
+        if (($focal['id'] ?? null) !== $id || ($focal['sender_type'] ?? null) !== 'tourist'
             || ($focal['source_text_unavailable'] ?? true) || !empty($focal['text_truncated'])
-            || !is_string($focal['text'] ?? null) || !is_string($peer) || preg_match('/\A[a-f0-9]{64}\z/D', $peer) !== 1
-            || !is_string($step) || preg_match('/\A[1-9][0-9]{0,18}\z/D', $step) !== 1) return null;
+            || !is_string($focal['text'] ?? null)) return 'ineligible_focal_text';
         return [$peer, $step];
+    }
+
+    private static function greetingOnly(string $answer): bool
+    {
+        $bare = preg_replace(
+            '~(?<![\p{L}\p{N}])(?:здравствуйте|здравствуй|доброго\s+(?:дня|утра|вечера)|добрый\s+(?:день|вечер)|'
+            . 'доброе\s+утро|привет|приветствую(?:\s+вас)?|благодарю(?:\s+вас)?|спасибо|да|нет|угу|ага|ок(?:ей)?|'
+            . 'hello|hi|hey|good\s+(?:morning|afternoon|evening)|ok(?:ay)?|merhaba)(?![\p{L}\p{N}])~iu',
+            '',
+            $answer
+        );
+        return $bare !== null && preg_match('~[\p{L}\p{N}]~u', $bare) === 0;
     }
 
     private static function category(array $source): ?string

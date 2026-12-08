@@ -487,7 +487,7 @@ $benchmarkReader = new VirtualReplySourceReader($benchmarkDb);
 $secret = str_repeat('k', 32);
 $evalChats = [];
 $trainChat = 0;
-for ($peer = 2000; count($evalChats) < 21 || $trainChat === 0; $peer++) {
+for ($peer = 2000; count($evalChats) < 29 || $trainChat === 0; $peer++) {
     $alias = VirtualReplySamplingIdentity::archive((string)$peer, 'Тур')['identity_keys'][0];
     if (AnyTourArchiveBenchmarkPilot::evalPeer($alias, $secret)) {
         $evalChats[] = $peer;
@@ -701,6 +701,59 @@ sourceArchive($benchmarkDb, 2, 'customer', 'Поменялись даты', $cas
 sourceArchive($benchmarkDb, 3, 'manager', 'Ответ уже на новые даты.', $caseAt + 2, $history, 'anytour', 100, 8001);
 sourceCheck('a later customer turn prevents assignment of the later manager answer',
     !isset($benchmarkReader->archiveBenchmarkPair($currentQuestion, static fn(): bool => true)['human_manager_reply']));
+
+
+$contactRedacted = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark(
+    "Анны Сергея Иванова\nСергей\n+79000000000\nИмя - Татьяна.\nvisitor@example.test"
+);
+sourceCheck('contact names with inflection, standalone name lines and dash labels are hidden',
+    is_string($contactRedacted) && str_contains($contactRedacted, '[телефон скрыт]')
+    && str_contains($contactRedacted, '[email скрыт]')
+    && !preg_match('~Анны|Серге[йя]|Иванова|Татьяна~u', $contactRedacted));
+$places = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark("Турция Анталья, вылет из Москвы, +79000000000");
+sourceCheck('public tourism locations are allowed in contact messages',
+    $places === 'Турция Анталья, вылет из Москвы, [телефон скрыт]');
+sourceCheck('unknown title-case contact pairs and overlapping non-places fail closed',
+    ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Неизвестный Спутник, visitor@example.test') === null
+    && ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Турция Анталья Неизвестный, visitor@example.test') === null);
+sourceCheck('birth date triggers the contact name check',
+    ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Анна Сергей, дата рождения: 12.02.1991')
+        === '[имя скрыто], дата рождения: [дата рождения скрыта]');
+
+$diagnosticIds = [];
+foreach (range(21, 28) as $index) {
+    $metadata = $index === 27 ? [] : $history;
+    $diagnosticIds[] = sourceArchive($benchmarkDb, 10, 'customer', 'Хочу тур на июнь', $caseAt, $metadata, 'anytour', 100, $evalChats[$index]);
+}
+$chat = $evalChats[21];
+sourceArchive($benchmarkDb, 11, 'manager', 'Здравствуйте!', $caseAt + 1, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 12, 'manager', 'На сколько ночей подобрать тур?', $caseAt + 2, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 13, 'customer', 'На десять ночей', $caseAt + 3, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 14, 'manager', 'Ответ уже на новые условия.', $caseAt + 4, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 11, 'manager', 'Здравствуйте! 👋', $caseAt + 1, $history, 'anytour', 100, $evalChats[22]);
+sourceArchive($benchmarkDb, 11, 'bot', 'Вижу ваше сообщение.', $caseAt + 1, $history, 'anytour', 100, $evalChats[23]);
+sourceArchive($benchmarkDb, 11, 'manager', '', $caseAt + 1, $history + ['attachments' => [['type' => 'photo']]], 'anytour', 100, $evalChats[24]);
+sourceArchive($benchmarkDb, 11, 'manager', 'Неподтверждённый ответ.', $caseAt + 1, $history + ['sender_id' => '999'], 'anytour', 100, $evalChats[25]);
+sourceArchive($benchmarkDb, 11, 'customer', 'Новый вопрос до ответа.', $caseAt + 1, $history, 'anytour', 100, $evalChats[26]);
+sourceArchiveEdit($benchmarkDb, $diagnosticIds[7], ['is_deleted' => true]);
+
+$diagnostics = AnyTourArchiveBenchmarkPilot::collect(
+    static fn(int $after): array => ['source_ids' => $after === 0 ? $diagnosticIds : [], 'has_more' => false],
+    static function (int $id) use ($benchmarkReader, $allowedPeer): array {
+        $reason = null;
+        return $benchmarkReader->archiveBenchmarkPair($id, $allowedPeer, $reason) ?? ['benchmark_ineligible_reason' => $reason];
+    },
+    $secret, 40
+);
+sourceCheck('a human reply joins confirmed text within the inbound boundary',
+    array_column($diagnostics['rows'], 'human_manager_reply') === ["Здравствуйте!\nНа сколько ночей подобрать тур?"]);
+sourceCheck('greeting-only reply is excluded without counting as no-pair',
+    $diagnostics['summary']['accepted'] === 1 && $diagnostics['summary']['rejected']['greeting_only_reply'] === 1
+    && $diagnostics['summary']['rejected']['no_pair'] === 4 && $diagnostics['summary']['rejected']['ineligible'] === 2);
+$expectedReasons = array_fill_keys(['no_pair_bot_reply','no_pair_non_text','no_pair_unverified_sender',
+    'no_pair_no_outbound','ineligible_live_source','ineligible_missing_or_deleted'], 1);
+sourceCheck('pilot counts mutually exclusive pairing and eligibility reasons',
+    array_filter($diagnostics['summary']['rejection_details']) == $expectedReasons);
 
 echo "Virtual reply source regression: {$passed} passed, {$failed} failed\n";
 exit($failed ? 1 : 0);
