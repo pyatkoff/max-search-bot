@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: Read current Telegram advertising exclusions after APP #1921
+run-name: Read current Telegram advertising exclusions for the PR1923 transfer
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261208-15510100]
