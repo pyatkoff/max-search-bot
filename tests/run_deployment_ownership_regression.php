@@ -152,21 +152,24 @@ PHP_FIXTURE;
 try {
     foreach (['success', 'hotel-fail', 'development-fail', 'both-fail', 'install-fail', 'signal'] as $mode) {
         $case = $fixture.'/'.$mode;
-        foreach (['tools','bin','tmp','observed'] as $directory) mkdir($case.'/'.$directory, 0700, true);
-        file_put_contents($case.'/tools/verify_deploy_crons.sh', $pairSource);
-        file_put_contents($case.'/tools/reconcile_modeled_conversion_monitor_cron.sh', $monitorReconcileSource);
-        file_put_contents($case.'/tools/modeled_conversion_monitor_local.py', $monitorStatusSource);
-        deploymentCronAssert(file_get_contents($case.'/tools/reconcile_modeled_conversion_monitor_cron.sh') === $monitorReconcileSource,
+        $checkout = $case.'/data/www/app';
+        foreach (['data/www/app/tools','data/private','bin','tmp','observed'] as $directory) mkdir($case.'/'.$directory, 0700, true);
+        file_put_contents($checkout.'/tools/verify_deploy_crons.sh', $pairSource);
+        file_put_contents($checkout.'/tools/reconcile_modeled_conversion_monitor_cron.sh', $monitorReconcileSource);
+        file_put_contents($checkout.'/tools/modeled_conversion_monitor_local.py', $monitorStatusSource);
+        deploymentCronAssert(file_get_contents($checkout.'/tools/reconcile_modeled_conversion_monitor_cron.sh') === $monitorReconcileSource,
             'fixture executes the byte-exact pipeline reconciler');
-        file_put_contents($case.'/tools/hotel_work.php', $observerSource);
-        file_put_contents($case.'/tools/development_work.php', $observerSource);
+        file_put_contents($checkout.'/tools/hotel_work.php', $observerSource);
+        file_put_contents($checkout.'/tools/development_work.php', $observerSource);
         file_put_contents($case.'/bin/crontab', $crontabSource);
         chmod($case.'/bin/crontab', 0700);
         $state = $case.'/crontab';
         $operatorLine = "17 * * * * /usr/bin/php /unrelated/operator-task.php";
         $initial = $operatorLine."\n"
-            ."7 * * * * /usr/bin/php ".$case."/tools/hotel_work.php tick\n"
-            ."9 * * * * /usr/bin/php ".$case."/tools/development_work.php tick\n";
+            ."7 * * * * /usr/bin/php ".$checkout."/tools/hotel_work.php tick\n"
+            ."9 * * * * /usr/bin/php ".$checkout."/tools/development_work.php tick\n"
+            ."# max-search-bot anytour archive qwen replay\n"
+            ."*/3 * * * * /usr/bin/php ".$checkout."/tools/anytour_archive_qwen_replay.php\n";
         file_put_contents($state, $initial);
         $environment = array_merge(getenv(), [
             'PATH'=>$case.'/bin:'.getenv('PATH'),
@@ -177,7 +180,7 @@ try {
         ]);
         if ($mode === 'signal') {
             $terminated = false;
-            [$code, $output] = deploymentCronRun(['bash', $case.'/tools/verify_deploy_crons.sh'], $environment,
+            [$code, $output] = deploymentCronRun(['bash', $checkout.'/tools/verify_deploy_crons.sh'], $environment,
                 static function ($process) use ($case, &$terminated): void {
                     if (!$terminated && is_file($case.'/observed/hotel') && is_file($case.'/observed/development')) {
                         $terminated = true;
@@ -195,7 +198,7 @@ try {
         }
         $script = str_replace(
             'root=/var/www/anytoour/data/www/app.anytoour.ru',
-            'root='.escapeshellarg($case),
+            'root='.escapeshellarg($checkout),
             $cronBody,
             $replaced
         );
@@ -213,6 +216,11 @@ try {
             deploymentCronAssert(str_contains($output, 'MODELED_PIPELINE_MONITOR=inactive'), 'new canonical monitor reconciliation is inactive without a cutover marker');
             deploymentCronAssert(substr_count($actual, 'HOTEL_WORK_TRIGGER=cron') === 1, 'hotel schedule remains present once');
             deploymentCronAssert(substr_count($actual, 'DEVELOPMENT_WORK_TRIGGER=cron') === 1, 'development schedule remains present once');
+            deploymentCronAssert(substr_count($actual, 'anytour_archive_qwen_replay.php') === 1
+                && str_contains($actual, '*/2 * * * * umask 077; /usr/bin/timeout 105')
+                && str_contains($output, 'ANYTOUR_ARCHIVE_QWEN_CRON_COUNT=1'), 'archive schedule is installed once');
+            deploymentCronAssert((fileperms($case.'/data/private/anytour-archive-qwen-replay') & 0777) === 0700,
+                'archive state directory is private');
             deploymentCronAssert(str_contains($output, '"observer":"hotel","ok":true'), 'hotel result is required');
             deploymentCronAssert(str_contains($output, '"observer":"development","ok":true'), 'development result is required');
         } else {

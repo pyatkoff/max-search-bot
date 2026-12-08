@@ -51,8 +51,9 @@ try {
         static fn(string $payload): ?string => $ssh('/v1/chat/completions', $payload, 80000),
         $now
     );
-    echo ManagerQwenShadowLedger::json($result) . "\n";
+    echo ManagerQwenShadowLedger::json(['observed_at'=>$now] + $result) . "\n";
 } catch (Throwable $ignored) {
+    echo ManagerQwenShadowLedger::json(['observed_at'=>$now, 'state'=>'tick_failed']) . "\n";
     fwrite(STDERR, "anytour_archive_qwen_replay_failed\n");
     exit(1);
 }

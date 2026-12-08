@@ -34,3 +34,20 @@ The cron installation and first natural APP run require separate verification.
 
 `php tests/run_manager_qwen_shadow_regression.php` also runs the synthetic
 archive fixtures without a production database or inference bridge.
+
+## Read through AnyTour
+
+Use the existing AnyTour MCP connection with `archive:read`.
+
+- `archive_qwen_replay_status` reads the most recent night and returns aggregate
+  cron states, scanned records, ready steps, dialogue coverage and up to 12
+  recent case references. The APP's first real tick determines availability.
+- `get_archive_qwen_replay_case` takes one `review_ref` from that view. It checks
+  the current authorization, current source revision and development cohort.
+  It returns the exact retained proposal and the restricted context supplied
+  to Qwen, even if the current prompt has changed. Case references are tied to
+  the current authorization and proposals expire after at most seven days.
+
+Counts cover this APP worker's durable receipts. The separately preloaded VPS
+batches retain their own older receipts. Quality reviews, model comparison and
+weight training are outside these two read-only operations.

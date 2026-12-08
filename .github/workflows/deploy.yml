@@ -451,25 +451,6 @@ jobs:
             trap - ERR
             rm -f "$before" "$after"
             echo "CHANNEL_POST_CRON_COUNT=1"
-            before="$(mktemp)"
-            after="$(mktemp)"
-            crontab -l >"$before"
-            cp "$before" "$after"
-            sed -i "/^# max-search-bot manager preparation$/d" "$after"
-            grep -F -v "$root/tools/manager_prepared_replies.php tick" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
-            mv "$after.filtered" "$after"
-            {
-              echo "# max-search-bot manager preparation"
-              shadow_config="$(dirname "$(dirname "$root")")/private/manager-qwen-shadow/config.json"
-              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1 && { [ ! -r $shadow_config ] || ANYTOUR_QWEN_SHADOW_CONFIG=$shadow_config /usr/bin/php $root/tools/manager_qwen_shadow.php tick >/dev/null 2>&1; }"
-            } >>"$after"
-            trap rollback ERR
-            crontab "$after"
-            count="$(crontab -l | grep -F "$root/tools/manager_prepared_replies.php tick" | wc -l | tr -d " ")"
-            [[ "$count" == "1" ]]
-            trap - ERR
-            rm -f "$before" "$after"
-            echo "MANAGER_PREPARATION_CRON_COUNT=1"
             archive_state="$(dirname "$(dirname "$root")")/private/anytour-archive-qwen-replay"
             if [[ ! -e "$archive_state" && ! -L "$archive_state" ]]; then
               mkdir -m 700 "$archive_state"
@@ -478,19 +459,26 @@ jobs:
             before="$(mktemp)"
             after="$(mktemp)"
             crontab -l >"$before"
-            sed "/^# max-search-bot anytour archive qwen replay$/d" "$before" >"$after"
-            grep -F -v "$root/tools/anytour_archive_qwen_replay.php" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
+            cp "$before" "$after"
+            sed -i "/^# max-search-bot manager preparation$/d; /^# max-search-bot anytour archive qwen replay$/d" "$after"
+            grep -F -v -e "$root/tools/manager_prepared_replies.php tick" -e "$root/tools/anytour_archive_qwen_replay.php" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
             mv "$after.filtered" "$after"
             {
+              echo "# max-search-bot manager preparation"
+              shadow_config="$(dirname "$(dirname "$root")")/private/manager-qwen-shadow/config.json"
+              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1 && { [ ! -r $shadow_config ] || ANYTOUR_QWEN_SHADOW_CONFIG=$shadow_config /usr/bin/php $root/tools/manager_qwen_shadow.php tick >/dev/null 2>&1; }"
               echo "# max-search-bot anytour archive qwen replay"
               echo "*/2 * * * * umask 077; /usr/bin/timeout 105 /usr/bin/php -d display_errors=0 -d log_errors=0 $root/tools/anytour_archive_qwen_replay.php >>$archive_state/cron.log 2>/dev/null"
             } >>"$after"
             trap rollback ERR
             crontab "$after"
+            count="$(crontab -l | grep -F "$root/tools/manager_prepared_replies.php tick" | wc -l | tr -d " ")"
+            [[ "$count" == "1" ]]
             count="$(crontab -l | grep -F "$root/tools/anytour_archive_qwen_replay.php" | wc -l | tr -d " ")"
             [[ "$count" == "1" ]]
             trap - ERR
             rm -f "$before" "$after"
+            echo "MANAGER_PREPARATION_CRON_COUNT=1"
             echo "ANYTOUR_ARCHIVE_QWEN_CRON_COUNT=1"
             qwen_probe="$(/usr/bin/php "$root/tools/manager_qwen_shadow.php" probe 2>/dev/null)" || qwen_probe=unavailable
             case "$qwen_probe" in ready|model_mismatch) ;; *) qwen_probe=unavailable ;; esac

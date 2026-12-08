@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-require_once dirname(__DIR__, 2) . '/services/AnyTourArchiveQwenReplay.php';
+require_once dirname(__DIR__, 2) . '/services/AnyTourArchiveQwenReplayReader.php';
 
 function archiveReplayExpect(bool $condition, string $test): void
 {
@@ -77,6 +77,46 @@ try {
     $tick = static fn(int $now): array => AnyTourArchiveQwenReplay::tick($ledger, $scan, $snapshot, $allows, $request, $now);
     archiveReplayExpect($tick($night-60)['state']==='outside_window' && $requests===0, 'outside window');
     archiveReplayExpect($tick($night)===['state'=>'ready','scanned'=>2] && $requests===1, 'skip private focal step');
+    $reviewKey = str_repeat('r', 32);
+    $readyKey = hash('sha256', "anytour-archive-qwen-replay-v1\n" . str_repeat('a',64) . "\n13");
+    $reference = $readyKey . '.' . hash_hmac('sha256', "anytour.archive.qwen.review.v1\n" . $readyKey, $reviewKey);
+    $readback = new AnyTourArchiveQwenReplayReader($directory);
+    $sourceMatches = static fn(string $id,array $claim):bool =>
+        AnyTourArchiveQwenReplay::caseSourceMatches($id,$claim,$snapshot($claim['source_id']),$allows);
+    $readyReceipt = ManagerQwenShadowLedger::read($directory.'/'.$readyKey.'.receipt.json',2048);
+    $checkedAt = $readyReceipt['finished_at'] + 1;
+    $detail = $readback->readCase($reference,$checkedAt,$reviewKey,$sourceMatches);
+    archiveReplayExpect($detail['status']==='ready'
+        && $detail['proposal']['draft']==='Из какого города вылет?'
+        && $detail['context']['messages'][0]['text']===$fixtures[2]['payload']['messages'][3]['text']
+        && count($detail['context']['messages'])===1 && !isset($detail['archive_model_input']), 'exact retained proposal and context');
+    archiveReplayExpect($readback->readCase($reference,$checkedAt,'different authorization',$sourceMatches)['status']==='case_unavailable',
+        'references bound to current authorization');
+    archiveReplayExpect($readback->readCase($reference,$readyReceipt['result_expires_at'],$reviewKey,$sourceMatches)['status']==='case_unavailable',
+        'expired context cannot be returned');
+    $sourceReads = 0;
+    $changedWhileReading = static function(string $id,array $claim)use(&$sourceReads,$sourceMatches):bool {
+        return ++$sourceReads===1 && $sourceMatches($id,$claim);
+    };
+    archiveReplayExpect($readback->readCase($reference,$checkedAt,$reviewKey,$changedWhileReading)['status']==='case_unavailable'
+        && $sourceReads===2, 'recheck source before returning');
+
+    $statusDirectory = $directory.'/status-fixture';
+    mkdir($statusDirectory,0700);
+    $statusLedger = new ManagerQwenShadowLedger($statusDirectory);
+    $statusLedger->claim($readyKey,['dialogue_key'=>str_repeat('a',64)]);
+    $statusLedger->finish($readyKey,'ready',$night+10,600,$detail['proposal']);
+    $log = $statusDirectory.'/cron.log';
+    file_put_contents($log, ManagerQwenShadowLedger::json(['observed_at'=>$night,'state'=>'ready','scanned'=>2])."\n"
+        .ManagerQwenShadowLedger::json(['observed_at'=>$night+120,'state'=>'no_candidate','scanned'=>3,'recovered_unknown'=>true])."\n"
+        .ManagerQwenShadowLedger::json(['observed_at'=>$night+240,'state'=>'unknown']));
+    $statusReader = new AnyTourArchiveQwenReplayReader($statusDirectory);
+    $status = $statusReader->status($night+240,$reviewKey,1);
+    archiveReplayExpect($status['status']==='observed' && $status['ready_steps']===1 && $status['dialogues_with_ready_steps']===1
+        && $status['tick_states']['ready']===1 && $status['tick_states']['unknown']===0
+        && $status['archive_rows_scanned']===5 && $status['interrupted_attempts_recovered']===1
+        && $status['recent_ready'][0]['review_ref']===$reference && $status['quality_reviews']['count']===null,
+        'bounded nightly status separates a ready step from a quality review and ignores incomplete lines');
     archiveReplayExpect($tick($night+10)['state']==='slot_consumed' && $requests===1, 'one attempt per slot');
     archiveReplayExpect($tick($night+120)===['state'=>'source_changed','scanned'=>2] && $requests===2,
         'dedupe import, discard in-flight edited source');
@@ -95,7 +135,7 @@ try {
         archiveReplayExpect($error->getMessage()==='fixture_interruption', 'interrupted inference');
     }
     $again = AnyTourArchiveQwenReplay::tick($ledger, $discover, $snapshot, $allows, $request, $nextNight+120);
-    archiveReplayExpect($again===['state'=>'no_candidate','scanned'=>0] && $requests===2, 'no inference retry');
+    archiveReplayExpect($again===['state'=>'no_candidate','scanned'=>0,'recovered_unknown'=>true] && $requests===2, 'no inference retry');
     $key = hash('sha256', "anytour-archive-qwen-replay-v1\n" . str_repeat('a',64) . "\n16");
     archiveReplayExpect(count(glob($directory . '/results-*/*.json') ?: []) <= 1, 'changed result not stored');
     $receipt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS));

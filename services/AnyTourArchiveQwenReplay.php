@@ -37,9 +37,9 @@ PROMPT;
         try {
             $contract = hash('sha256', self::instruction());
             $progress = $ledger->progress($contract);
-            $ledger->recover($progress['last_key'], $now);
+            $recovery = $ledger->recover($progress['last_key'], $now) ? ['recovered_unknown'=>true] : [];
             $slot = intdiv($now, 120);
-            if ($progress['minute'] >= $slot) return ['state'=>'slot_consumed'];
+            if ($progress['minute'] >= $slot) return ['state'=>'slot_consumed'] + $recovery;
             $ledger->prune($now);
 
             // The whole 22:00–03:00 UTC window uses one scan cycle. A new
@@ -47,7 +47,7 @@ PROMPT;
             $night = intdiv($now + 7200, 86400);
             $after = $progress['after']['source_id'] ?? 0;
             $exhausted = $progress['after']['exhausted_night'] ?? null;
-            if ($exhausted === $night) return ['state'=>'archive_caught_up'];
+            if ($exhausted === $night) return ['state'=>'archive_caught_up'] + $recovery;
             if ($exhausted !== null) $after = 0;
             $progress = ['minute'=>$slot, 'last_key'=>null, 'contract'=>$contract, 'after'=>['source_id'=>$after]];
             $started = hrtime(true);
@@ -63,12 +63,12 @@ PROMPT;
                 $identity = self::identity($source, $id);
                 if ($identity !== null) {
                     [$peer, $step, $revision] = $identity;
-                    $key = hash('sha256', "anytour-archive-qwen-replay-v1\n" . $peer . "\n" . $step);
+                    $key = self::caseKey($peer, $step);
                     if (!$ledger->seen($key) && $allowsReplay($peer)) {
                         $payload = self::payload($source);
                         if ($payload !== null) {
                             return self::attempt($ledger, $progress, $snapshot, $allowsReplay,
-                                $request, $payload, $key, $id, $peer, $revision, $now, $scanned);
+                                $request, $payload, $key, $id, $peer, $revision, $now, $scanned) + $recovery;
                         }
                     }
                 }
@@ -78,10 +78,28 @@ PROMPT;
                 $progress['after']['exhausted_night'] = $night;
             }
             $ledger->writeProgress($progress);
-            return ['state'=>'no_candidate', 'scanned'=>$scanned];
+            return ['state'=>'no_candidate', 'scanned'=>$scanned] + $recovery;
         } finally {
             fclose($lock);
         }
+    }
+
+    /** Recheck a retained result against the current source, not a stored permission decision. */
+    public static function caseSourceMatches(string $key, array $claim, ?array $source, callable $allowsReplay): bool
+    {
+        $id = $claim['source_id'] ?? null;
+        if (!is_int($id) || $id < 1) return false;
+        $identity = self::identity($source, $id);
+        if ($identity === null) return false;
+        [$peer, $step, $revision] = $identity;
+        return ($claim['model'] ?? null) === self::MODEL && ($claim['dialogue_key'] ?? null) === $peer
+            && ($claim['source_revision'] ?? null) === $revision
+            && hash_equals(self::caseKey($peer, $step), $key) && $allowsReplay($peer);
+    }
+
+    private static function caseKey(string $peer, string $step): string
+    {
+        return hash('sha256', "anytour-archive-qwen-replay-v1\n" . $peer . "\n" . $step);
     }
 
     private static function identity(?array $source, int $id): ?array
@@ -151,7 +169,7 @@ PROMPT;
         $progress['last_key'] = $key;
         $ledger->writeProgress($progress);
         // Keep the cursor behind this ID until the claim is durable.
-        $ledger->claim($key, ['source_id'=>$id, 'source_revision'=>$revision, 'claimed_at'=>$now,
+        $ledger->claim($key, ['source_id'=>$id, 'source_revision'=>$revision, 'dialogue_key'=>$peer, 'claimed_at'=>$now,
             'model'=>self::MODEL, 'instruction_sha256'=>$progress['contract'], 'input_sha256'=>hash('sha256', $payload)]);
         $progress['after']['source_id'] = $id;
         $ledger->writeProgress($progress);
@@ -170,6 +188,8 @@ PROMPT;
                 $state = $proposal !== null ? 'ready' : ($raw === null ? 'unknown' : 'invalid_response');
             }
         }
+        // For later review keep exactly the admitted input, even if the prompt changes.
+        if ($proposal !== null) $proposal['archive_model_input'] = $payload;
         $ledger->finish($key, $state, time(), (int)((hrtime(true) - $started) / 1_000_000), $proposal);
         return ['state'=>$state, 'scanned'=>$scanned];
     }
