@@ -9,13 +9,18 @@ class ManagerLeadInboxService
 {
     public static function decorate(array $rows, int $actor = 0): array
     {
+        return self::decorateAi(self::decorateSummaries(self::decorateRanking($rows)),$actor);
+    }
+
+    /** Fields needed for ordering, task/outcome filters and the search haystack. */
+    private static function decorateRanking(array $rows): array
+    {
         if (!$rows) return [];
         $ids=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['id']??0),$rows))));
         if(!$ids)return$rows;
         $in=implode(',',array_fill(0,count($ids),'?'));$pdo=ConversationDb::connection();$lead=[];
         $q=$pdo->prepare("SELECT c.id,c.lead_outcome,c.lead_close_reason,c.lead_outcome_note,c.lead_sale_amount,c.lead_sale_date,cu.phone,cu.email FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE c.id IN ({$in})");$q->execute($ids);foreach($q->fetchAll() as $item)$lead[(int)$item['id']]=$item;
         $closeReasons=SalesPipelineService::closeReasonOptions();
-        $summaries=self::latestSummaries($pdo,$ids);
         // One displayed task and one deadline/count aggregate per conversation.
         // Pinning chooses the card's task; the earliest deadline independently
         // chooses its operational urgency through the existing task owner.
@@ -30,26 +35,49 @@ class ManagerLeadInboxService
             ORDER BY t.conversation_id ASC");$q->execute($ids);
         foreach($q->fetchAll() as $task){$id=(int)$task['conversation_id'];$openTaskCounts[$id]=(int)$task['open_task_count'];$tasks[$id]=$task;$taskRows[$id]=[$task];if($task['first_due_at_utc']!==null)$taskRows[$id][]=['due_at_utc'=>$task['first_due_at_utc'],'overdue'=>$task['first_overdue']];}
         $operationalStates=[];foreach($taskRows as $id=>$rowsForLead)$operationalStates[$id]=LeadTaskService::operationalProjection($rowsForLead);
-        foreach($rows as &$row){$id=(int)($row['id']??0);$meta=$lead[$id]??[];$task=$tasks[$id]??[];$operational=$operationalStates[$id]??LeadTaskService::operationalProjection([]);$row['lead_outcome']=(string)($meta['lead_outcome']?:'open');$closedOutcome=$row['lead_outcome']!=='open';$row['lead_close_reason']=$meta['lead_close_reason']??null;$row['lead_close_reason_label']=$row['lead_close_reason']!==null?($closeReasons[(string)$row['lead_close_reason']]??(string)$row['lead_close_reason']):null;$row['lead_outcome_note']=$meta['lead_outcome_note']??null;$row['lead_sale_amount']=$meta['lead_sale_amount']??null;$row['lead_sale_date']=$meta['lead_sale_date']??null;$row['contact_phone']=$meta['phone']??null;$row['contact_email']=$meta['email']??null;$row['trip_summary']=$summaries[$id]??'';$row['next_task_id']=$task['id']??null;$row['next_task_title']=$task['title']??null;$row['next_task_due_at_utc']=$task['due_at_utc']??null;$row['next_task_pinned']=!empty($task['is_pinned']);$row['next_task_overdue']=!empty($task['overdue']);$row['next_task_due_state']=LeadTaskService::dueState($row['next_task_due_at_utc'],$row['next_task_overdue']);$row['open_task_count']=(int)($openTaskCounts[$id]??0);$row['operational_task_state']=$operational['state'];$row['operational_task_due_state']=$closedOutcome?'closed':$operational['due_state'];$row['operational_task_rank']=$closedOutcome?4:$operational['rank'];$row['operational_task_due_at_utc']=$operational['due_at_utc']??null;$row['project_label']=self::projectLabel($row);$row['origin_label']=self::originLabel($row);}unset($row);
+        foreach($rows as &$row){$id=(int)($row['id']??0);$meta=$lead[$id]??[];$task=$tasks[$id]??[];$operational=$operationalStates[$id]??LeadTaskService::operationalProjection([]);$row['lead_outcome']=(string)($meta['lead_outcome']?:'open');$closedOutcome=$row['lead_outcome']!=='open';$row['lead_close_reason']=$meta['lead_close_reason']??null;$row['lead_close_reason_label']=$row['lead_close_reason']!==null?($closeReasons[(string)$row['lead_close_reason']]??(string)$row['lead_close_reason']):null;$row['lead_outcome_note']=$meta['lead_outcome_note']??null;$row['lead_sale_amount']=$meta['lead_sale_amount']??null;$row['lead_sale_date']=$meta['lead_sale_date']??null;$row['contact_phone']=$meta['phone']??null;$row['contact_email']=$meta['email']??null;$row['trip_summary']='';$row['next_task_id']=$task['id']??null;$row['next_task_title']=$task['title']??null;$row['next_task_due_at_utc']=$task['due_at_utc']??null;$row['next_task_pinned']=!empty($task['is_pinned']);$row['next_task_overdue']=!empty($task['overdue']);$row['next_task_due_state']=LeadTaskService::dueState($row['next_task_due_at_utc'],$row['next_task_overdue']);$row['open_task_count']=(int)($openTaskCounts[$id]??0);$row['operational_task_state']=$operational['state'];$row['operational_task_due_state']=$closedOutcome?'closed':$operational['due_state'];$row['operational_task_rank']=$closedOutcome?4:$operational['rank'];$row['operational_task_due_at_utc']=$operational['due_at_utc']??null;$row['project_label']=self::projectLabel($row);$row['origin_label']=self::originLabel($row);}unset($row);
+        return $rows;
+    }
+
+    private static function decorateSummaries(array $rows): array
+    {
+        $ids=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['id']??0),$rows))));
+        if(!$ids)return$rows;
+        $summaries=self::latestSummaries(ConversationDb::connection(),$ids);
+        foreach($rows as &$row)$row['trip_summary']=$summaries[(int)($row['id']??0)]??'';
+        unset($row);
+        return $rows;
+    }
+
+    private static function decorateAi(array $rows,int $actor): array
+    {
         if ($actor>0) {require_once __DIR__.'/ManagerAiInboxStatusService.php';$rows=ManagerAiInboxStatusService::decorate($rows,$actor);}
         return $rows;
     }
 
-    /** Source and availability filters have already chosen the authorized candidates. */
+    /** Return the final page. Source and availability filters already chose authorized candidates. */
     public static function decoratePageCandidates(array $rows,int $actor,string $queue,string $outcome,string $search,string $taskFilter,int $limit): array
     {
-        if (count($rows)<=$limit || $queue==='mine' || $outcome!=='' || $search!=='' || $taskFilter!=='') {
-            return self::decorate($rows,$actor);
+        if($limit<=0||!$rows)return [];
+        // Without reordering or filters, the incoming order is already final.
+        if($queue!=='mine'&&$outcome===''&&$search===''&&$taskFilter===''){
+            return self::decorate(array_slice($rows,0,$limit),$actor);
         }
 
-        // These queues keep the supplied order. Only the returned page needs
-        // contact, summary and task data. The AI-status owner still sees the
-        // original candidate set for its bounded, viewer-specific job query.
-        $page=self::decorate(array_slice($rows,0,$limit));
-        if ($actor<=0) return $page;
-        require_once __DIR__.'/ManagerAiInboxStatusService.php';
-        $candidates=array_merge($page,array_slice($rows,$limit));
-        return array_slice(ManagerAiInboxStatusService::decorate($candidates,$actor),0,$limit);
+        // All authorized candidates must compete for the page before any cap.
+        // Task semantics stay with LeadTaskService and the existing sort/filter.
+        $rows=self::decorateRanking($rows);
+        $rows=self::filter($rows,$outcome,'',$taskFilter);
+        // Trip summaries are part of the exact substring search. Do not lose
+        // matches outside the first page or replace the canonical parser.
+        if(trim($search)!==''){
+            $rows=self::decorateSummaries($rows);
+            $rows=self::filter($rows,'',$search,'');
+        }
+        if($queue==='mine')$rows=self::sortMine($rows);
+        $rows=array_slice($rows,0,$limit);
+        if(trim($search)==='')$rows=self::decorateSummaries($rows);
+        return self::decorateAi($rows,$actor);
     }
 
     /** Read newest candidates in bounded pages; only unresolved leads continue. */
