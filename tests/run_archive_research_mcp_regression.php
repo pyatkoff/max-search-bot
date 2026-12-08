@@ -311,6 +311,24 @@ try {
         'refresh_token'=>$tokens[$archiveScope]['refresh_token']]);
     archiveMcpCheck('new active credential selection can stale prior cursor keys',
         !hash_equals($key,$oauth->archiveCursorKey($connection,1))&&$oauth->contextForBearer('Bearer '.$rotated['access_token'])['connection_id']===$connection);
+    $beforeQwenCalls=count($calls);
+    $qwenStatus=ArchiveResearchMcpAdapter::REPLAY_STATUS;
+    $qwenCase=ArchiveResearchMcpAdapter::REPLAY_CASE;
+    $qwenReference=str_repeat('a',64).'.'.str_repeat('b',64);
+    $qwenChallenge=$invoke($qwenCase,['review_ref'=>$qwenReference],1,$legacy,ManagerPreparationOAuth::SCOPES);
+    archiveMcpCheck('reply-only callers must consent before reading a Qwen case',
+        str_contains(archiveMcpScopeChallenge($qwenChallenge),'scope="queue:read prepared:write archive:read"')
+        && count($calls)===$beforeQwenCalls);
+    archiveMcpCheck('archive Qwen bounds are enforced before reads',
+        ($invoke($qwenStatus,['limit'=>13])['error']['code']??null)===-32602
+        && ($invoke($qwenCase,['review_ref'=>'../cron.log'])['error']['code']??null)===-32602
+        && count($calls)===$beforeQwenCalls);
+    $qwenStatusResult=$invoke($qwenStatus,['limit'=>2]);
+    $qwenCaseResult=$invoke($qwenCase,['review_ref'=>$qwenReference]);
+    archiveMcpCheck('archive consent admits both read-only Qwen operations',
+        ($qwenStatusResult['result']['structuredContent']['operation']??null)==='qwen_status'
+        && ($qwenCaseResult['result']['structuredContent']['operation']??null)==='qwen_case'
+        && count($calls)===$beforeQwenCalls+2);
     $sourceBefore=$pdo->query('SELECT * FROM messages')->fetchAll();
     $eventsBefore=$pdo->query('SELECT * FROM manager_preparation_events')->fetchAll();
     $jobsBefore=$pdo->query('SELECT * FROM manager_prepared_replies')->fetchAll();
