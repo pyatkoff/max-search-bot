@@ -1,0 +1,151 @@
+name: AnyTour Qwen comparison on audited dialogues
+
+on:
+  push:
+    branches: [ops/qwen-1922-compare-6f7553d8]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: anytour-qwen-1922-audited-comparison
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Check out the exact single-file launch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Authenticate unchanged APP source and accepted release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 6f7553d86d696b6ea4514fb8dceece2b61c808c0
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/qwen-1922-audited-comparison.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const source = env.TARGET_SHA;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/qwen-1922-compare-6f7553d8' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff', 'comparison_launch_identity');
+            const checkRef = async () => {
+              R.requireValue((await get('/git/ref/heads/main')).object.sha === source &&
+                (await get('/git/ref/heads/ops/qwen-1922-compare-6f7553d8')).object.sha === env.GITHUB_SHA,
+                'comparison_launch_source_changed');
+            };
+            await checkRef();
+            let location, result;
+            for (let attempt = 0; attempt < 30; attempt++) {
+              location = await R.readRecord(api);
+              R.requireValue(location.record.sha === source &&
+                String(location.record.run_id) === '48157654816', 'comparison_deployment_changed');
+              if (location.record.repository_release?.phase === 'pending_terminal') {
+                result = await R.resolveCurrent(api, {sha: source}, location, {defer: true});
+                if (result.ready) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 12000));
+            }
+            R.requireValue(result?.ready, 'comparison_release_pending');
+            const fresh = await R.readRecord(api);
+            R.requireValue(result.ready && result.perform_actions &&
+              result.application_sha === source && fresh.blob === location.blob &&
+              fresh.record_digest === location.record_digest, 'comparison_release_unconfirmed');
+            await checkRef();
+          })().catch(error => {
+            process.stderr.write('comparison_admission_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Run 30 model requests on APP and allow only numeric aggregates
+        env:
+          TARGET_SHA: 6f7553d86d696b6ea4514fb8dceece2b61c808c0
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_comparison_key"
+          pin="$RUNNER_TEMP/qwen_comparison_known_hosts"
+          summary="$RUNNER_TEMP/qwen_comparison_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+
+          # Same established APP host fingerprint as the restricted registry reader.
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          errors="$RUNNER_TEMP/qwen_comparison_errors"
+          trap 'rm -f "$key" "$pin" "$summary" "$errors"' EXIT
+          if timeout 2800s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 2750s /usr/bin/php tools/anytour_archive_benchmark_compare.php" \
+            > "$summary" 2> "$errors"; then
+            :
+          else
+            rc=$?
+            grep -xE 'archive_comparison_failed stage=(input|transport|comparison|result)' "$errors" | tail -n 1 >&2 || true
+            printf 'qwen_comparison_failed exit=%d\n' "$rc" >&2
+            exit "$rc"
+          fi
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          def check(condition):
+              if not condition:
+                  raise ValueError()
+          try:
+              check(path.stat().st_size <= 4096)
+              data = json.loads(path.read_text())
+              check(type(data) is dict and set(data) == {'cases', 'models'})
+              check(type(data['cases']) is int and data['cases'] == 10)
+              check(type(data['models']) is dict and
+                    set(data['models']) == {'qwen4-anytour', 'qwen35-4B', 'qwen35-9B'})
+              for result in data['models'].values():
+                  counts = {'valid', 'invalid', 'unavailable'}
+                  metrics = {'valid_elapsed_ms_p50', 'valid_elapsed_ms_p90', 'completion_tokens_p50'}
+                  check(type(result) is dict and set(result) == counts | metrics | {'completion_token_samples'})
+                  check(all(type(result[k]) is int and 0 <= result[k] <= 10
+                            for k in counts | {'completion_token_samples'}))
+                  check(sum(result[k] for k in counts) == 10)
+                  check(all(result[k] is None or (type(result[k]) is int and 0 <= result[k] <= 85000)
+                            for k in metrics))
+          except (ValueError, KeyError, TypeError, OSError):
+              sys.exit('qwen_comparison_numeric_summary_invalid')
+          print('QWEN_AUDITED_COMPARISON ' + json.dumps(data, ensure_ascii=True, separators=(',', ':')))
+          PY
