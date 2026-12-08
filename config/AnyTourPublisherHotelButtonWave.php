@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 /** Exact button-only continuation for media already accepted in Telegram Web. */
+require_once __DIR__.'/AnyTourPublisherV36WavePlan.php';
+
 final class AnyTourPublisherHotelButtonWave
 {
     public const PATH = 'config/anytour_publisher_hotel_button_wave_20261207.json';
@@ -13,7 +15,7 @@ final class AnyTourPublisherHotelButtonWave
 
     public static function supports(string $digest): bool
     {
-        return hash_equals(self::DIGEST, $digest) || self::registered($digest);
+        return hash_equals(self::DIGEST, $digest) || self::registered($digest) || AnyTourPublisherV36WavePlan::supports($digest);
     }
 
     public static function registered(string $digest): bool
@@ -67,6 +69,9 @@ final class AnyTourPublisherHotelButtonWave
 
     public static function row(string $digest, string $mid): ?array
     {
+        if (AnyTourPublisherV36WavePlan::supports($digest)) {
+            return AnyTourPublisherV36WavePlan::row($digest, $mid);
+        }
         foreach (self::plan($digest)['rows'] as $row) {
             if ($row['target_message_id'] === $mid) return $row;
         }
