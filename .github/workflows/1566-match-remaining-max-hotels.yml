@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'fc830514fd09c217670e4f49fd7b1e6291473674' &&
+      github.event.before == '596ad29aa4de2afe5328d161844d9daa291714eb' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -432,7 +432,7 @@ jobs:
           line = next(x for x in Path('pub/registry.json').read_text().splitlines() if x.startswith('TWO_MAX_CHANNELS {'))
           checkpoint = json.loads(line.split(' ', 1)[1])
           print('REGISTRY_SCAN', json.dumps(dict(ok=checkpoint.get('ok'), reason=checkpoint.get('reason'), channels=list(checkpoint.get('channels',{}).values()), source_urls=checkpoint.get('canonical_source_urls_live'))))
-assert checkpoint['ok'], 'registry_unavailable'
+          assert checkpoint['ok'], 'registry_unavailable'
           published = {str(tv) for tv in checkpoint['accepted_tv_ids']}
           sources = checkpoint['canonical_source_by_tv']
           links = checkpoint['native_form_candidates']
