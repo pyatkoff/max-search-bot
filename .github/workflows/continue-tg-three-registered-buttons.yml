@@ -1,0 +1,201 @@
+name: Continue the three unattempted Telegram buttons
+run-name: Continue Telegram buttons 1706, 1056 and 1077 after 48053742605
+on:
+  push:
+    branches: [ops/tg-continue-three-buttons-48053742605]
+    paths: [.github/workflows/continue-tg-three-registered-buttons.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  journal-read:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Authenticate the original publisher attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" | jq -e '(.user.id == 226193297 and .body == "PR1914: установлено, выпуск свободен")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48055081886" | jq -e '(.id == 48055081886 and .actor.id == 226193297 and .run_attempt == 1 and .head_branch == "ops/tg-1725-accept-saved-button-48053742605" and .conclusion == "success")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48053742605" | jq -e '(.id == 48053742605 and .run_attempt == 1 and .event == "push" and .actor.id == 226193297 and .triggering_actor.id == 226193297 and .head_branch == "ops/anytour-publisher-registered-buttons-20261208" and .head_sha == "f80b2003c52770c70f3e6dd58827271e696e4be7" and .path == ".github/workflows/edit-1566-ranked-46-historical-telegram.yml" and .status == "completed")' >/dev/null
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Apply only the three unattempted rows with the existing installed publisher
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php /dev/stdin '$GITHUB_RUN_ID'" <<'PHP'
+          <?php
+          use AnyTour\ExistingPostBatch as Publisher;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $runId = $argv[1] ?? '';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = 'f80b2003c52770c70f3e6dd58827271e696e4be7';
+          Publisher\transferRuntime($root, $app);
+          if (!preg_match('/^[1-9][0-9]{0,19}$/D', $runId)) {
+              throw new RuntimeException('continuation_run_unconfirmed');
+          }
+          $digest = AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST;
+          $plan = Publisher\publisherHotelButtonWavePlan($root, $digest);
+          $map = array_column($plan['rows'], 'hotel_id', 'target_message_id');
+          if ($map !== [1725=>50261, 1706=>54914, 1056=>1313, 1077=>28509]) {
+              throw new RuntimeException('continuation_scope_changed');
+          }
+          $rows = array_slice($plan['rows'], 1);
+          $base = Publisher\POST_OPS;
+          $leasePath = $base.'/monitor-price-after-collection-v1.jsonl';
+          if (realpath($leasePath) !== $leasePath || !is_file($leasePath)) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          $lease = fopen($leasePath, 'rb');
+          if ($lease === false) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          try {
+              if (!Publisher\acquireRankedPriceLease($lease, $leasePath, 240_000)) {
+                  throw new RuntimeException('transfer_content_editor_busy');
+              }
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally {
+                  ob_end_clean();
+              }
+              if (ProjectConfig::projectId() !== 'anytour') {
+                  throw new RuntimeException('transfer_project_changed');
+              }
+              $pdo = ConversationDb::connection();
+              if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql' || $pdo->inTransaction()) {
+                  throw new RuntimeException('transfer_native_database_required');
+              }
+              $registry = new ChannelPostRegistryService($pdo);
+              $accepted = $registry->publication(4255);
+              if (($accepted['version_id'] ?? null) !== 22097 ||
+                  ($accepted['snapshot']['metadata']['hotel_catalog_id'] ?? null) !== 50261 ||
+                  ($accepted['snapshot']['metadata']['hotel_transfer']['plan_digest'] ?? null) !== $digest) {
+                  throw new RuntimeException('continuation_original_acceptance_changed');
+              }
+              $channel = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+              if (!is_array($channel) || (int)$channel['id'] !== 6 || (int)$channel['config_version'] !== 2) {
+                  throw new RuntimeException('publisher_button_wave_channel_changed');
+              }
+              $connection = new AnyTourPublisherBotConnection();
+              $actor = Publisher\publisherKeyboardActor($pdo, static fn(int $id): bool => $connection->mayConfigure($id));
+              $status = $connection->status($actor);
+              if ($status['configured'] !== true || $status['username'] !== AnyTourPublisherBotConnection::USERNAME) {
+                  throw new RuntimeException('publisher_button_wave_not_configured');
+              }
+              $version = (int)$status['version'];
+              $connection->withPublisher($actor, $version,
+                  static function (array $binding, callable $request) use ($channel): array {
+                      $proof = (new ChannelPostButtonTransport($request))->verifyPublisher($channel, $binding);
+                      if (($proof['state'] ?? null) !== 'ready' || ($proof['receipt']['write_attempts'] ?? null) !== 0) {
+                          throw new RuntimeException('publisher_button_rights_unconfirmed');
+                      }
+                      return $binding;
+                  });
+              $latest = Publisher\transferLatestVisibleMid(Publisher\readTransferPublicUrl('https://t.me/s/anytour'));
+              foreach ($rows as $entry) {
+                  $mid = $entry['target_message_id'];
+                  if ($mid === '1725') {
+                      throw new RuntimeException('original_button_replay_forbidden');
+                  }
+                  $result = Publisher\publisherHotelButtonWaveExecuteRow($pdo, $registry, $connection, $actor,
+                      $version, $channel, $entry, $digest, $app, $runId, $latest);
+                  $receipt = array_intersect_key($result, array_flip(['message_id','hotel_id','provider_write_attempts',
+                      'state','reason','publication_id','version_id','public_readback_verified']));
+                  $needsRead = ($result['state'] ?? null) === 'response_saved_completion_requires_readback';
+                  $providerAccepted = false;
+                  if ($needsRead && ($result['provider_write_attempts'] ?? null) === 1) {
+                      $journal = $base.'/anytour-issue1566-historical-tg-button-'.$mid.'-v2/receipt.jsonl';
+                      if (realpath($journal) === $journal && is_file($journal) && filesize($journal) <= 250000) {
+                          $lines = file($journal, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+                          $events = is_array($lines) && count($lines) <= 30
+                              ? array_map(static fn(string $line): array => json_decode($line, true, 32, JSON_THROW_ON_ERROR), $lines) : [];
+                          $byState = [];
+                          foreach ($events as $event) {
+                              $byState[$event['state']][] = $event;
+                          }
+                          $intent = $byState['intent_saved'] ?? [];
+                          $request = $byState['request_prepared'] ?? [];
+                          $saved = $byState['provider_response_saved'] ?? [];
+                          $started = $byState['provider_edit_started'] ?? [];
+                          if (count($intent) === 1 && count($request) === 1 && count($saved) === 1 && count($started) === 1) {
+                              $native = $saved[0]['response'];
+                              $reply = $native['data']['result'] ?? null;
+                              $body = $request[0]['request'];
+                              $providerAccepted = ($intent[0]['execution']['native_run_id'] ?? null) === $runId &&
+                                  ($intent[0]['plan_sha256'] ?? null) === $digest &&
+                                  ($intent[0]['row']['hotel_id'] ?? null) === $entry['hotel_id'] &&
+                                  ($started[0]['provider_write_attempts'] ?? null) === 1 &&
+                                  ($native['http'] ?? null) === 200 && ($native['transport_error'] ?? null) === false &&
+                                  ($native['data']['ok'] ?? null) === true && is_array($reply) &&
+                                  ($body['message_id'] ?? null) === $mid && (string)($reply['message_id'] ?? '') === $mid &&
+                                  (string)($reply['chat']['id'] ?? '') === '-1001845835645' &&
+                                  ($reply['date'] ?? null) === $entry['target_published_unixtime'] &&
+                                  ($reply['caption'] ?? null) === $entry['next_caption'] &&
+                                  ($reply['reply_markup'] ?? null) === ($body['reply_markup'] ?? null);
+                          }
+                      }
+                  }
+                  echo json_encode($receipt + ['provider_acknowledged_if_pending'=>$providerAccepted], JSON_THROW_ON_ERROR), PHP_EOL;
+                  if (!$result['ok'] && $result['provider_write_attempts'] > 0 && !$providerAccepted) {
+                      throw new RuntimeException('continuation_provider_result_requires_readback');
+                  }
+              }
+          } finally {
+              fclose($lease);
+          }
+          PHP
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
