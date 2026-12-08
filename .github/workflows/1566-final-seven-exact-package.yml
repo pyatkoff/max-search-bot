@@ -62,3 +62,85 @@ jobs:
           requireProof($disabled === ['ok'=>false,'reason'=>'max_batch_publication_disabled','production_writes'=>0], 'broad_entry_changed');
           echo "FINAL_SEVEN_CONTRACT_VERIFIED exact_artifact=16219794842 rows=7 negative_checks=6 provider_writes=0\n";
           PHP
+  fresh_native:
+    needs: verify
+    if: github.event.before == '8365bf0d70a139799cb10de8c2053a4db6a7090e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Authenticate the original authorized archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p pub
+          artifact=/repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842
+          gh api /repos/$GITHUB_REPOSITORY/actions/runs/48166954296 |
+            jq -e '.conclusion=="success" and .head_sha=="da72214587ebcb592a7b6965b0d4c26f45e0c0d7" and .run_attempt==1' >/dev/null
+          gh api "$artifact" | jq -e '.workflow_run.id==48166954296 and .digest=="sha256:108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884" and .expired==false' >/dev/null
+          gh api "$artifact/zip" > pub/16219794842.zip
+          printf '%s  pub/16219794842.zip\n' 108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884 | sha256sum --check
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Independently recheck source snapshots and absence in the big channel
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          packet=$(unzip -p pub/16219794842.zip input.json | base64 -w0)
+          digest=267cf2889e76fc06cb1f04e85008dafd5bac8a18c4478c7d81c4e9516dcdabc9
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=349604d708c18125dd338900eb12aefe9d020bb3 MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote" < tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php > pub/current.json || test -s pub/current.json
+          python3 - <<'PY'
+          import json
+          from zipfile import ZipFile
+          with ZipFile('pub/16219794842.zip') as archive:
+              original = json.loads(archive.read('native.json'))
+          current = json.load(open('pub/current.json'))
+          print('FINAL_SEVEN_FRESH_NATIVE '+json.dumps(current,ensure_ascii=False))
+          assert current['ok'] and current['production_writes']==0
+          assert current['main_channel_config']==original['main_channel_config'] and current['rows']==original['rows']
+          PY
+      - name: Clean up runner-only connection files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
