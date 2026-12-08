@@ -1,4 +1,4 @@
-name: "#1566 Read twelve exact prepared old MAX pairs on installed APP #1895"
+name: "#1566 Read twelve exact prepared old MAX pairs on installed APP #1902"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -14,7 +14,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '3fcbf2e80de4c46307602651028eb6ec58f725d6' &&
+      github.event.before == 'b1d96a89436240cbadb9e136cc09a8fbf91ae2c1' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -36,7 +36,7 @@ jobs:
           <?php
           declare(strict_types=1);
           ini_set('display_errors','0'); ini_set('log_errors','0');
-          const EXPECTED_APP='f628b1b979ee8386051890b28f61480113a0fcaf';
+          const EXPECTED_APP='faaa5fed9025eeb952c633d66414be8ffdfbe71d';
           $out=['ok'=>false,'state'=>'read_only','application_sha'=>EXPECTED_APP,'provider_writes'=>0,'db_writes'=>0,
             'new_posts'=>0,'ad_clicks'=>0];
           try {
