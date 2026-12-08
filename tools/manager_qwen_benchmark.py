@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Measure Qwen4 on the VPS with synthetic text only.
+"""Measure the existing Qwen4 service on the VPS.
 
-API baseline: python3 tools/manager_qwen_benchmark.py api
+Synthetic API baseline: python3 tools/manager_qwen_benchmark.py api
+Private paired replay: python3 tools/manager_qwen_benchmark.py compare-archive WORKER ROOT
 CPU comparison: python3 tools/manager_qwen_benchmark.py cpu /path/to/llama-bench /path/to/model.gguf
 Run the CPU matrix when there is headroom for another model mapping. The tool
 does not start or reconfigure the running llama-server or change the cron.
+Private replay inputs and responses are never included in the output.
 """
 
 import argparse
