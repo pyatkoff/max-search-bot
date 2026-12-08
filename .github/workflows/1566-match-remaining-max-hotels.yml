@@ -11,7 +11,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'da72214587ebcb592a7b6965b0d4c26f45e0c0d7' &&
+      github.event.before == 'a446dc1f7ec6bca6d22f8d69e7d44eb3dddcd890' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 9bd1b6a5be4f7c1720afd7599e550e66d895f1c5
+          ref: e7314885398a9707ec7b36048b2619a0cdaaf387
           persist-credentials: false
           sparse-checkout: tools/direct_demand/operations/max-existing-photo
       - name: Verify the original artifact and exercise the preparer without a network send
