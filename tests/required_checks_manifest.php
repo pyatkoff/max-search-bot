@@ -188,6 +188,8 @@ return [
         'php tests/run_manager_preparation_oauth_regression.php',
         'php tests/run_manager_preparation_mcp_regression.php',
         'php tests/run_manager_preparation_health_regression.php',
+        'php tests/run_manager_qwen_shadow_baseline_regression.php',
+        'php tests/run_manager_qwen_shadow_regression.php',
         'php tests/run_archive_research_read_regression.php',
         'php tests/run_archive_research_features_regression.php',
         'php tests/run_archive_research_semantic_regression.php',

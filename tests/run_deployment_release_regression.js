@@ -272,8 +272,27 @@ async function gitBridge(){
     await commonValueStateConsumer(f, a, a);
     await publicationOperationConsumer(f, a, a);
     await hotelRegistryReadConsumer(f, a, a);
+    await hotelRegistryReadConsumer(f, a, a, {
+      branch:'ops/anytour-hotel-source-bindings-read-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
+    await hotelRegistryReadConsumer(f, a, a, {
+      branch:'ops/anytour-hotel-source-bindings-diagnostic-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
     await max2HoldPairReadConsumer(f, a, a);
     await hotelFourTransferConsumer(f, a, a);
+    await hotelPublisherKeyboardConsumer(f, a, a);
+    await hotelPublisherMediaConsumer(f, a, a);
+    await hotelPublisherLegacyWaveConsumer(f, a, a);
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-next');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-continue');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume', '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume2', '-priority-two');
+    await hotelPublisherButtonWaveConsumer(f, a, a);
+    await hotelPublisherButtonWaveConsumer(f, a, a, 'retry');
+    await hotelPublisherButtonWaveConsumer(f, a, a, 'registered');
     await hotelMaxTransferConsumer(f, a, a);
     await remainingTransferOriginalProof();
     const nextRun={...context,event:'push'};
@@ -330,8 +349,27 @@ async function gitBridge(){
     await commonValueStateConsumer(f, r, a);
     await publicationOperationConsumer(f, r, a);
     await hotelRegistryReadConsumer(f, r, a);
+    await hotelRegistryReadConsumer(f, r, a, {
+      branch:'ops/anytour-hotel-source-bindings-read-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
+    await hotelRegistryReadConsumer(f, r, a, {
+      branch:'ops/anytour-hotel-source-bindings-diagnostic-20261128',
+      operation:'telegram_hotel_source_binding_v1',
+    });
     await max2HoldPairReadConsumer(f, r, a);
     await hotelFourTransferConsumer(f, r, a);
+    await hotelPublisherKeyboardConsumer(f, r, a);
+    await hotelPublisherMediaConsumer(f, r, a);
+    await hotelPublisherLegacyWaveConsumer(f, r, a);
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-next');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-continue');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume', '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume2', '-priority-two');
+    await hotelPublisherButtonWaveConsumer(f, r, a);
+    await hotelPublisherButtonWaveConsumer(f, r, a, 'retry');
+    await hotelPublisherButtonWaveConsumer(f, r, a, 'registered');
     await hotelMaxTransferConsumer(f, r, a);
     equal(f.calls.filter(c=>c.method==='PATCH'&&c.path.endsWith('/issues/comments/900')).length,2,
       'two independent waves each make exactly one terminal mutation');
@@ -492,11 +530,25 @@ function hotelRegistryReadWorkflow(){
     .map(m=>m.slice(1)),[['17595','455','862'],['358','65','328'],['393','85','1083'],['1260','548','288']],
     'exactly the four unconfirmed source and target pairs can be observed');
   const admission=workflow.indexOf('node tools/deployment_release.js resolve-consumer'),
-    marker=workflow.indexOf('test "$READ_OPERATION" = hotel_four_registry'),secret=workflow.indexOf('$'+'{{ secrets.');
+    marker=workflow.indexOf('refs/heads/ops/anytour-hotel-source-bindings-read-20261128:telegram_hotel_source_binding_v1'),secret=workflow.indexOf('$'+'{{ secrets.');
   equal(admission>=0&&marker>admission&&secret>marker
     &&workflow.includes('test "$READY" = true')&&workflow.includes('test "$PERFORM_ACTIONS" = true')
     &&workflow.includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"')
     &&!workflow.includes('continue-on-error:'),true,'canonical admission and exact checkout precede every SSH credential');
+  equal(workflow.includes('ops/anytour-hotel-source-bindings-read-20261128')
+    &&workflow.includes('ops/anytour-hotel-source-bindings-diagnostic-20261128')
+    &&workflow.includes('--check-telegram-source-bindings')
+    &&workflow.includes('03a4db29b000b314f7af2dc32df99b96fce30590bfc09f674532267ba18be7c6')
+    &&workflow.includes("if: steps.release.outputs.read_operation == 'telegram_hotel_source_binding_v1'")
+    &&!workflow.includes('ops/anytour-hotel-source-bindings-read-20261128:hotel_four_registry')
+    &&!workflow.includes('ops/anytour-hotel-source-bindings-diagnostic-20261128:hotel_four_registry')
+    &&!workflow.includes('--apply-telegram-source-bindings'),true,
+    'the new exact branch can invoke only the installed read-only source-binding command');
+  const sourceRead=/      - name: Read four exact source bindings without editing\n([\s\S]*?)\n      - name: Save the bounded native observation/.exec(workflow);
+  equal(Boolean(sourceRead),true,'the source-binding operation remains an isolated workflow step');
+  const sourceBody=sourceRead[1],makePub=sourceBody.indexOf('mkdir -p pub'),redirect=sourceBody.indexOf('> pub/source-bindings.json');
+  equal(makePub>=0&&redirect>makePub,true,
+    'a clean checkout creates the artifact directory even when the legacy reader preparation is skipped');
   const sql=[...program.matchAll(/\$pdo->(?:prepare|query|exec)\(\s*(['"])([\s\S]*?)\1/g)].map(m=>m[2]);
   equal(sql.length>=4&&sql.every(q=>/^SELECT\b/.test(q)||q==='SET SESSION TRANSACTION READ ONLY')
     &&program.includes("$pdo->exec('SET SESSION TRANSACTION READ ONLY');")&&program.includes('$pdo->rollBack();')
@@ -561,8 +613,9 @@ echo json_encode(['checks'=>$checks],JSON_THROW_ON_ERROR);
   equal(parsed.status,0,'the exact pure parser handles synthetic widgets with native HTTP disabled: '+parsed.stderr);
   equal(JSON.parse(parsed.stdout).checks>=19,true,'photo fixtures cover source/target identity, CDN, avatar, media and unsafe URLs');
 }
-async function hotelRegistryReadConsumer(f,repositorySha,applicationSha){
-  const branch='ops/anytour-hotel-four-read-20261123',ref='refs/heads/'+branch;
+async function hotelRegistryReadConsumer(f,repositorySha,applicationSha,
+  spec={branch:'ops/anytour-hotel-four-read-20261123',operation:'hotel_four_registry'}){
+  const branch=spec.branch,ref='refs/heads/'+branch;
   const workflow=R.PREFIX+'read-1566-main-hotel-registry.yml',owner={id:226193297,login:'pyatkoff'};
   const run={...copy(f.wave.parent),id:6505,path:workflow,event:'push',head_branch:branch,
     status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
@@ -583,7 +636,7 @@ async function hotelRegistryReadConsumer(f,repositorySha,applicationSha){
   try{
     const before=f.calls.length,result=await resolve();
     equal([result.repository_sha,result.application_sha,result.ready,result.perform_actions,result.read_operation],
-      [repositorySha,applicationSha,true,true,'hotel_four_registry'],
+      [repositorySha,applicationSha,true,true,spec.operation],
       'the first fixed read resolves the actual canonical application, including an unchanged application');
     equal(result.write_operation,undefined,'the read-only branch never grants a hotel transfer');
     equal(f.calls.slice(before).every(c=>c.method==='GET'),true,'read admission uses native observation only before SSH');
@@ -864,6 +917,461 @@ async function hotelFourTransferConsumer(f,repositorySha,applicationSha){
     const closer=f.wave.own,oldStatus=closer.status,oldConclusion=closer.conclusion;
     closer.status='in_progress';closer.conclusion=null;
     await refuses(resolve,'release_pending','an unclosed release cannot enable the editor');
+    closer.status=oldStatus;closer.conclusion=oldConclusion;
+  }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
+}
+const PUBLISHER_ACTOR_REFUSAL_FIXTURE={
+  run:45724986458,job:139592437693,sha:'c1a445f48fd514b9a4f883faecd20e5ecf1bc4fb',
+  artifact:15074131951,size:1101,digest:'sha256:36bbd6257202d88dbee445b67b24c32282892d37b4db02762967aceb9bc69dc2'};
+function publisherKeyboardPrewriteFixture(source,id=45716283535,pin={
+  run:45716283534,job:139563054439,sha:'58f15d1a147353a4b807f122525d75e1f4f35c1c',
+  artifact:15070650654,size:1094,digest:'sha256:0412466a22de61baaeae4849c6d52d9ee9f74542014e6a4df495f5ddbdc23c9b'}){
+  const branch='ops/anytour-publisher-keyboard-1047-20261125',sha=pin.sha;
+  const owner={id:226193297,login:'pyatkoff'},repository={id:1342493152,full_name:R.REPOSITORY};
+  const prior={id:pin.run,head_sha:sha,head_branch:branch,path:R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',
+    event:'push',run_attempt:1,status:'completed',conclusion:'failure',created_at:T,
+    repository:copy(repository),head_repository:copy(repository),actor:copy(owner),triggering_actor:copy(owner)};
+  const next={...copy(prior),id,head_sha:source,status:'in_progress',conclusion:null};
+  const originalJob={id:pin.job,run_id:prior.id,head_sha:sha,run_attempt:1,name:'transfer',status:'completed',conclusion:'failure',
+    steps:[step('Check out the native run source'),step('Resolve accepted repository and application'),
+      step('Require exact APPLY admission before loading credentials'),step('Pin established SSH host continuity and authentication identity'),
+      step('Apply the installed editor once and retain its original receipts','failure'),
+      step('Save the original sanitized transfer result'),step('Remove runner connection material')]};
+  const artifact={id:pin.artifact,name:'issue-1566-hotel-ranked-46-transfer',expired:false,size_in_bytes:pin.size,
+    digest:pin.digest,
+    workflow_run:{id:prior.id,head_sha:sha,head_branch:branch,repository_id:repository.id,head_repository_id:repository.id}};
+  const p=R.API_ROOT+'/actions/runs/'+prior.id;
+  const paths={jobs:p+'/attempts/1/jobs?per_page=100',artifacts:p+'/artifacts?per_page=100',
+    ancestry:R.API_ROOT+'/compare/'+sha+'...'+source+'?per_page=1'};
+  const f={prior,next,job:originalJob,artifact,runs:[next,prior],paths,calls:[],
+    jobs:{total_count:1,jobs:[originalJob]},artifacts:{total_count:1,artifacts:[artifact]},
+    ancestry:{status:'ahead',merge_base_commit:{sha}}};
+  f.api=async(method,route)=>{
+    f.calls.push({method,path:route});if(method!=='GET')throw Error('unexpected publisher proof writer');
+    if(route===paths.jobs)return f.jobs;if(route===paths.artifacts)return f.artifacts;
+    if(route===paths.ancestry)return f.ancestry;throw Error('unexpected publisher proof path '+route);
+  };
+  return f;
+}
+async function publisherKeyboardPrewriteProofCases(){
+  const current={id:'45716283535',sha:H('installed publisher keyboard parser correction')},first=publisherKeyboardPrewriteFixture(current.sha);
+  equal(await R.provePublisherKeyboardPrewriteHistory(first.api,first.runs,current),first.next,
+    'only the pinned original preflight refusal can precede one new original keyboard run');
+  equal(first.calls.every(c=>c.method==='GET'),true,'continuation proof reads the original evidence without writing');
+  for(const [label,change,code] of [
+    ['missing original',f=>f.runs.pop(),'publisher_keyboard_prewrite_history_changed'],
+    ['third branch run',f=>f.runs.push({...f.next,id:45716283536}),'publisher_keyboard_prewrite_history_changed'],
+    ['original rerun',f=>f.prior.run_attempt=2,'untrusted_workflow_run'],
+    ['different old source',f=>f.prior.head_sha=H('other stopped source'),'untrusted_workflow_run'],
+    ['different old branch',f=>f.prior.head_branch='ops/foreign','untrusted_workflow_run'],
+    ['successful old operation',f=>f.prior.conclusion='success','producer_not_successful'],
+    ['foreign owner',f=>f.prior.actor.id=1,'publisher_keyboard_prewrite_origin_changed'],
+    ['foreign triggering login',f=>f.prior.triggering_actor.login='other','publisher_keyboard_prewrite_origin_changed'],
+    ['foreign source repository',f=>f.prior.head_repository.id=1,'publisher_keyboard_prewrite_origin_changed'],
+    ['new attempt2',f=>f.next.run_attempt=2,'publisher_keyboard_prewrite_origin_changed'],
+    ['new source mismatch',f=>f.next.head_sha=H('uninstalled source'),'publisher_keyboard_prewrite_origin_changed'],
+    ['incomplete original jobs',f=>f.jobs.total_count=2,'publisher_keyboard_prewrite_jobs_changed'],
+    ['different original job',f=>f.job.id++,'publisher_keyboard_prewrite_proof_changed'],
+    ['old job attempt2',f=>f.job.run_attempt=2,'publisher_keyboard_prewrite_proof_changed'],
+    ['wrong old job source',f=>f.job.head_sha=H('foreign old job'),'publisher_keyboard_prewrite_proof_changed'],
+    ['old apply not failed',f=>f.job.steps[4].conclusion='success','publisher_keyboard_prewrite_steps_changed'],
+    ['old result not preserved',f=>f.job.steps[5].conclusion='skipped','publisher_keyboard_prewrite_steps_changed'],
+    ['duplicate old apply step',f=>f.job.steps.push(copy(f.job.steps[4])),'publisher_keyboard_prewrite_steps_changed'],
+    ['incomplete artifact list',f=>f.artifacts.total_count=2,'publisher_keyboard_prewrite_artifacts_changed'],
+    ['expired original',f=>f.artifact.expired=true,'publisher_keyboard_prewrite_artifact_changed'],
+    ['different artifact ID',f=>f.artifact.id++,'publisher_keyboard_prewrite_artifact_changed'],
+    ['different ZIP bytes',f=>f.artifact.size_in_bytes++,'publisher_keyboard_prewrite_artifact_changed'],
+    ['different failure or unknown result',f=>f.artifact.digest='sha256:'+D('different original result'),'publisher_keyboard_prewrite_artifact_changed'],
+    ['artifact from another run',f=>f.artifact.workflow_run.id++,'publisher_keyboard_prewrite_artifact_changed'],
+    ['artifact from another source',f=>f.artifact.workflow_run.head_sha=H('foreign artifact'),'publisher_keyboard_prewrite_artifact_changed'],
+    ['foreign artifact repository',f=>f.artifact.workflow_run.repository_id=1,'publisher_keyboard_prewrite_artifact_changed'],
+    ['diverged correction',f=>f.ancestry.status='diverged','unpublished_diagnostics_proof']]){
+    const bad=publisherKeyboardPrewriteFixture(current.sha);change(bad);
+    await refuses(()=>R.provePublisherKeyboardPrewriteHistory(bad.api,bad.runs,current),code,label);
+  }
+  const unchanged=publisherKeyboardPrewriteFixture(first.prior.head_sha);
+  await refuses(()=>R.provePublisherKeyboardPrewriteHistory(unchanged.api,unchanged.runs,{...current,sha:first.prior.head_sha}),
+    'publisher_keyboard_prewrite_history_changed','the failed source cannot run again');
+}
+function publisherMediaEvidenceFixture(currentSha){
+  const owner={id:226193297,login:'pyatkoff'},repo={id:1342493152,full_name:R.REPOSITORY};
+  const pins=[
+    {run:45567178733,job:139044728610,sha:'878c680627d54297c364254687577a03ac5aef6b',
+      branch:'ops/anytour-hotel-ranked-plan-c8a4b60e6b9fd340f08b94faae3ae048d5a3cbc2ba3148aba82591315bf39141',
+      workflow:'edit-1566-ranked-46-historical-telegram.yml',name:'transfer',conclusion:'failure',
+      artifact:15000950069,size:2690,artifactName:'issue-1566-hotel-ranked-46-transfer',
+      digest:'sha256:9c910eea8d09bc86d7a17a807d34d662820a0b17098342593698c7e36b2c6c42',
+      steps:[step('Resolve accepted repository and application'),step('Require exact APPLY admission before loading credentials'),
+        step('Pin established SSH host continuity and authentication identity'),
+        step('Apply the installed editor once and retain its original receipts','failure'),
+        step('Save the original sanitized transfer result'),step('Remove runner connection material')]},
+    {run:45781107685,job:139776508251,sha:'7e9e591c56d4839e0f843aa691ce5349702cf0dc',
+      branch:'ops/1566-telegram-46-native-read-20261123',workflow:'read-1566-telegram-46-20261123.yml',
+      name:'registry',conclusion:'success',artifact:15098640815,size:3523,artifactName:'issue-1566-telegram-ranked-preflight',
+      digest:'sha256:9ee64987657aa7d09bde0390675f261e4826523290902e71e6e354a730df3fcc',
+      steps:[step('Authenticate original1737 terminal before bounded host observation'),
+        step('Bind immutable packet to the admitted release and native run'),step('Pin established SSH host continuity and authentication identity'),
+        step('Read existing2514 source429, target1058 and prior rejected journal without writes'),
+        step('Preserve the original bounded pair observation')]},
+    {run:45781368978,job:139777380374,sha:'f26b7a38577a9ddd5120bae96debf6756bd14b3b',
+      branch:'ops/1566-telegram-46-native-read-20261123',workflow:'read-1566-telegram-46-20261123.yml',
+      name:'registry',conclusion:'success',artifact:15098636191,size:228029,artifactName:'issue-1566-telegram-ranked-preflight',
+      digest:'sha256:035b1274ca5c433bb33ba9fd6f6749f0dc23eff8d2b83f1dfc7983cccf7180d4',
+      steps:[step('Read four actual archive windows without enumerating nonexistent message IDs'),
+        step('Preserve the independent public result and actual photos')]}
+  ];
+  const routes=new Map(),proofs=[];
+  for(const p of pins){
+    const run={id:p.run,head_sha:p.sha,head_branch:p.branch,path:R.PREFIX+p.workflow,
+      event:'push',run_attempt:1,status:'completed',conclusion:p.conclusion,created_at:T,
+      repository:copy(repo),head_repository:copy(repo),actor:copy(owner),triggering_actor:copy(owner)};
+    const originalJob={id:p.job,run_id:p.run,head_sha:p.sha,run_attempt:1,name:p.name,status:'completed',conclusion:p.conclusion,steps:p.steps};
+    const artifact={id:p.artifact,name:p.artifactName,expired:false,size_in_bytes:p.size,digest:p.digest,
+      workflow_run:{id:p.run,head_sha:p.sha,head_branch:p.branch,repository_id:repo.id,head_repository_id:repo.id}};
+    const base=R.API_ROOT+'/actions/runs/'+p.run;
+    const jobs={total_count:1,jobs:[originalJob]},artifacts={total_count:1,artifacts:[artifact]};
+    routes.set(base,run);routes.set(base+'/attempts/1/jobs?per_page=100',jobs);routes.set(base+'/artifacts?per_page=100',artifacts);
+    proofs.push({run,job:originalJob,artifact,jobs,artifacts});
+  }
+  const ancestry={status:'ahead',merge_base_commit:{sha:pins[0].sha}};
+  routes.set(R.API_ROOT+'/compare/'+pins[0].sha+'...'+currentSha+'?per_page=1',ancestry);
+  const f={routes,proofs,ancestry,calls:[]};
+  f.api=async(method,route)=>{f.calls.push({method,path:route});
+    if(method!=='GET'||!routes.has(route))throw Error('unexpected media evidence request '+method+' '+route);
+    return routes.get(route);
+  };
+  return f;
+}
+function publisherMediaWorkflowResultCases(){
+  const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/edit-1566-ranked-46-historical-telegram.yml'),'utf8');
+  const marker='            python3 - "$digest" "$status" <<\'PY\'\n';
+  const start=workflow.indexOf(marker),end=workflow.indexOf('\n          PY',start+marker.length);
+  equal(start>=0&&end>start,true,'media result tests execute the actual existing workflow validator');
+  const script=workflow.slice(start+marker.length,end).replace(/^ {10}/gm,'');
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'publisher-media-workflow-'));
+  const digest='9369f02e77625e5e37308861980694f835d383f473cf7a6ea38dc23a31951feb',sha=H('media applied exact source');
+  const env={...process.env,GITHUB_REF:'refs/heads/ops/anytour-publisher-media-1058-20261126',
+    GITHUB_RUN_ID:'45850000003',APPLICATION_SHA:sha};
+  const valid={ok:true,operation:'hotel_publisher_media_pilot',plan_sha256:digest,message_id:'1058',hotel_id:2514,
+    full_transfer_requested:true,full_transfer:true,application_sha:sha,native_run_id:env.GITHUB_RUN_ID,
+    supplier_requests:0,bot_starts:0,provider_write_attempts:1,state:'native_and_registry_verified',
+    hotel_id_verified:true,photo_caption_button_verified:true,original_message_id_and_date_preserved:true};
+  const check=(result,status)=>{
+    fs.mkdirSync(path.join(directory,'pub'),{recursive:true});
+    fs.writeFileSync(path.join(directory,'pub/summary.json'),JSON.stringify({[digest]:{
+      state:'invoked_requires_readback',message_ids:['1058'],operation:'hotel_publisher_media_pilot',full_transfer:false}}));
+    fs.writeFileSync(path.join(directory,'pub/result-'+digest+'.json'),JSON.stringify(result));
+    const run=spawnSync('python3',['-c',script,digest,String(status)],{cwd:directory,env,encoding:'utf8'});
+    if(run.error)throw run.error;
+    return {status:run.status,state:JSON.parse(fs.readFileSync(path.join(directory,'pub/summary.json')))[digest]};
+  };
+  try{
+    const accepted=check(valid,0);equal([accepted.status,accepted.state.state,accepted.state.full_transfer],
+      [0,'complete',true],'only complete native and registry acceptance completes the media workflow');
+    const pending=check({...valid,ok:false,full_transfer:false,state:'response_saved_requires_readback',
+      native_state:'native_media_edit_accepted'},1);
+    equal([pending.status!==0,pending.state.state,pending.state.provider_write_attempts,pending.state.full_transfer],
+      [true,'held_requires_readback',1,false],'an accepted provider response pending readback is retained without a successful whole transfer');
+    for(const patch of [{message_id:'1047'},{native_run_id:'45850000004'},{provider_write_attempts:2},
+      {provider_write_attempts:0},{full_transfer:false},{hotel_id_verified:false},{application_sha:H('other runtime')}]){
+      equal(check({...valid,...patch},0).status!==0,true,'media workflow refuses a contradictory success receipt');
+    }
+  }finally{fs.rmSync(directory,{recursive:true,force:true});}
+}
+async function publisherMediaEvidenceCases(){
+  const current={id:'45850000001',sha:H('installed exact saved publisher media editor')};
+  const f=publisherMediaEvidenceFixture(current.sha),result=await R.provePublisherMediaEvidence(f.api,current);
+  equal([result.message_id,result.hotel_id,result.historical_preflight_write_admission,result.originals.map(x=>x.run_id)],
+    ['1058',2514,false,['45567178733','45781107685','45781368978']],
+    'media admission authenticates three originals without pretending the old negative preflight permitted a write');
+  equal(f.calls.every(c=>c.method==='GET'),true,'media evidence authentication performs reads only');
+  for(const [label,change,code] of [
+    ['final refusal was relabelled success',f=>f.proofs[0].run.conclusion='success','producer_not_successful'],
+    ['parent rerun',f=>f.proofs[0].run.run_attempt=2,'untrusted_workflow_run'],
+    ['another original source',f=>f.proofs[0].run.head_sha=H('other source'),'untrusted_workflow_run'],
+    ['native reader from another repository',f=>f.proofs[1].run.repository.id=1,'publisher_media_evidence_origin_changed'],
+    ['foreign photo reader owner',f=>f.proofs[2].run.actor.id=1,'publisher_media_evidence_origin_changed'],
+    ['incomplete native jobs',f=>f.proofs[1].jobs.total_count=2,'publisher_media_evidence_jobs_changed'],
+    ['wrong original job',f=>f.proofs[0].job.id++,'publisher_media_evidence_job_changed'],
+    ['native observation skipped',f=>f.proofs[1].job.steps[3].conclusion='skipped','publisher_media_evidence_steps_changed'],
+    ['extra photo-reader failure',f=>f.proofs[2].job.steps.push(step('Unexpected failure','failure')),'publisher_media_evidence_steps_changed'],
+    ['incomplete artifact list',f=>f.proofs[0].artifacts.total_count=2,'publisher_media_evidence_artifacts_changed'],
+    ['changed parent refusal result',f=>f.proofs[0].artifact.digest='sha256:'+D('another result'),'publisher_media_evidence_artifact_changed'],
+    ['expired native read',f=>f.proofs[1].artifact.expired=true,'publisher_media_evidence_artifact_changed'],
+    ['changed actual photo bytes',f=>f.proofs[2].artifact.size_in_bytes++,'publisher_media_evidence_artifact_changed'],
+    ['artifact from another read source',f=>f.proofs[2].artifact.workflow_run.head_sha=H('other source'),'publisher_media_evidence_artifact_changed'],
+    ['installed editor not descendant of original',f=>f.ancestry.status='diverged','unpublished_diagnostics_proof']]){
+    const bad=publisherMediaEvidenceFixture(current.sha);change(bad);
+    await refuses(()=>R.provePublisherMediaEvidence(bad.api,current),code,label);
+  }
+  await refuses(()=>R.provePublisherMediaEvidence(f.api,{...current,id:'45567178733'}),'publisher_media_evidence_context_changed',
+    'an old provider attempt cannot identify itself as a new media intent');
+}
+async function hotelPublisherMediaConsumer(f,repositorySha,applicationSha){
+  const branch='ops/anytour-publisher-media-1058-20261126',ref='refs/heads/'+branch;
+  const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
+  const run={...copy(f.wave.parent),id:45850000002,path:workflow,event:'push',head_branch:branch,
+    repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
+    status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
+  f.runs.set(run.id,run);
+  const own={...job('transfer',run,[],null),status:'in_progress'};f.jobs.set(run.id,[own]);
+  const env={...consumerEnv(run,workflow,'push','transfer'),GITHUB_REF:ref,
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
+  const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
+    after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
+  const planPath='config/anytour_publisher_media_pilot_20261126.json',bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
+  const plan=JSON.parse(bytes),originalPlan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
+  equal([bytes.length,originalPlan.sha,D(bytes)],[1694,'132f0a237b36f955a6558e932596dd4cc2de410b',
+    '9369f02e77625e5e37308861980694f835d383f473cf7a6ea38dc23a31951feb'],'only the exact reviewed 1058 plan reaches the media editor');
+  equal([plan.operation,plan.target_message_id,plan.publication_id,plan.hotel_id,plan.parent_run_id],
+    ['hotel_publisher_media_pilot','1058',3848,2514,'45567178733'],'media scope preserves the old target reservation and original failure lineage');
+  let inventory=[run],nativePlan=copy(originalPlan),branchHead=repositorySha;
+  const evidence=publisherMediaEvidenceFixture(repositorySha);
+  const inventoryPath=R.API_ROOT+'/actions/workflows/'+path.basename(workflow)+'/runs?branch='+encodeURIComponent(branch)+'&per_page=100';
+  f.hook=({path:route})=>{
+    if(route===inventoryPath)return {total_count:inventory.length,workflow_runs:inventory};
+    if(route===R.API_ROOT+'/contents/'+planPath+'?ref='+repositorySha)return nativePlan;
+    if(route===R.API_ROOT+'/git/ref/heads/'+branch)return {object:{sha:branchHead}};
+    if(evidence.routes.has(route))return evidence.api('GET',route);
+  };
+  const resolve=()=>R.resolveConsumer({env,event,api:f.api});
+  try{
+    if(repositorySha!==applicationSha){await refuses(resolve,'publisher_media_editor_not_installed',
+      'a repository-only release cannot execute media with an older installed backend');return;}
+    const result=await resolve();
+    equal([result.repository_sha,result.application_sha,result.ready,result.perform_actions,result.write_operation,result.publisher_pilot_digest],
+      [repositorySha,repositorySha,true,true,'hotel_publisher_media_pilot',D(bytes)],'first original media push is bound to the installed application and exact plan');
+    equal(JSON.parse(result.parent_evidence).historical_preflight_write_admission,false,'historical readiness remains honestly false');
+    equal(['ranked_index_digest','ranked_artifact_id'].some(k=>Object.hasOwn(result,k)),false,'media admission never reopens the fifteen-row ranked APPLY');
+    const before=f.calls.length;
+    for(const patch of [{created:false},{before:H('previous media branch')},{forced:true},{deleted:true},{after:H('foreign source')}])
+      await refuses(()=>R.resolveConsumer({env,event:{...event,...patch},api:f.api}),'untrusted_hotel_four_transfer');
+    for(const patch of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_JOB:'registry'},{GITHUB_EVENT_NAME:'workflow_dispatch'},
+      {GITHUB_ACTOR:'other'},{GITHUB_TRIGGERING_ACTOR:'other'}])
+      await refuses(()=>R.resolveConsumer({env:{...env,...patch},event,api:f.api}),'untrusted_hotel_four_transfer');
+    equal(f.calls.length,before,'invalid media replays stop before all authenticated API reads');
+    inventory=[run,{...copy(run),id:run.id-1,status:'completed',conclusion:'failure'}];
+    await refuses(resolve,'hotel_transfer_replay_forbidden','a previous failed or unknown media branch prevents a new attempt');inventory=[run];
+    for(const patch of [{sha:H('other plan')},{size:bytes.length+1},{content:Buffer.from(bytes.toString().replace('1058','1059')).toString('base64')}]){
+      nativePlan={...originalPlan,...patch};await refuses(resolve,'hotel_transfer_plan_changed');
+    }
+    nativePlan=copy(originalPlan);branchHead=H('moved media branch');await refuses(resolve,'hotel_transfer_branch_changed');branchHead=repositorySha;
+    f.main=H('new main');await refuses(resolve,'main_changed');f.main=repositorySha;
+    const prior=evidence.proofs[0].artifact.digest;evidence.proofs[0].artifact.digest='sha256:'+D('unapproved final result');
+    await refuses(resolve,'publisher_media_evidence_artifact_changed');evidence.proofs[0].artifact.digest=prior;
+    const closer=f.wave.own,oldStatus=closer.status,oldConclusion=closer.conclusion;
+    closer.status='in_progress';closer.conclusion=null;await refuses(resolve,'release_pending');
+    closer.status=oldStatus;closer.conclusion=oldConclusion;
+  }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
+}
+async function hotelPublisherButtonWaveConsumer(f,repositorySha,applicationSha,variant='original'){
+  const branch={
+    original:'ops/anytour-publisher-hotel-button-wave-20261207',
+    retry:'ops/anytour-publisher-hotel-button-wave-retry-20261207',
+    registered:'ops/anytour-publisher-registered-buttons-20261208'
+  }[variant],ref='refs/heads/'+branch;
+  const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
+  const run={...copy(f.wave.parent),id:47850000001,path:workflow,event:'push',head_branch:branch,
+    repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
+    status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
+  const own={...job('transfer',run,[],null),status:'in_progress'};
+  f.runs.set(run.id,run);f.jobs.set(run.id,[own]);
+  const env={...consumerEnv(run,workflow,'push','transfer'),GITHUB_REF:ref,
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
+  const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
+    after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
+  const planPath=variant==='registered'
+    ? 'config/anytour_publisher_hotel_registered_buttons_20261208.json'
+    : 'config/anytour_publisher_hotel_button_wave_20261207.json';
+  const bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
+  const plan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
+  let inventory=[run],review=plan;
+  f.hook=({path:route})=>{
+    if(route===R.API_ROOT+'/actions/workflows/'+path.basename(workflow)+'/runs?branch='+encodeURIComponent(branch)+'&per_page=100')
+      return {total_count:inventory.length,workflow_runs:inventory};
+    if(route===R.API_ROOT+'/contents/'+planPath+'?ref='+repositorySha)return review;
+    if(route===R.API_ROOT+'/git/ref/heads/'+branch)return {object:{sha:repositorySha}};
+  };
+  const resolve=()=>R.resolveConsumer({env,event,api:f.api});
+  try{
+    if(repositorySha!==applicationSha){await refuses(resolve,'publisher_media_editor_not_installed');return;}
+    const result=await resolve();
+    equal([result.application_sha,result.perform_actions,result.write_operation,result.publisher_button_wave_digest],
+      [repositorySha,true,'hotel_publisher_button_wave',D(bytes)],
+      'the hotel button wave admits only the installed reply-markup plan');
+    if(variant==='registered') {
+      equal(JSON.parse(bytes).rows.map(row=>[row.target_message_id,row.hotel_id]),
+        [['1725',50261],['1706',54914],['1056',1313],['1077',28509]],'registered plan stays within the approved four posts');
+      await refuses(()=>R.resolveConsumer({env:{...env,GITHUB_RUN_ATTEMPT:'2'},event,api:f.api}),
+        'untrusted_hotel_four_transfer','the registered button wave cannot be rerun');
+    }
+    review={...plan,sha:H('different reviewed button wave')};
+    await refuses(resolve,'hotel_transfer_plan_changed');review=plan;
+    inventory=[run,{...copy(run),id:run.id-1,status:'completed',conclusion:'failure'}];
+    await refuses(resolve,'hotel_transfer_replay_forbidden');
+  }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);}
+}
+async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,suffix='',planSuffix=suffix){
+  const branch='ops/anytour-publisher-legacy-photo-wave'+suffix+'-20261207',ref='refs/heads/'+branch;
+  const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
+  const run={...copy(f.wave.parent),id:47785000001,path:workflow,event:'push',head_branch:branch,
+    repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
+    status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
+  const own={...job('transfer',run,[],null),status:'in_progress'};
+  f.runs.set(run.id,run);f.jobs.set(run.id,[own]);
+  const env={...consumerEnv(run,workflow,'push','transfer'),GITHUB_REF:ref,
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
+  const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
+    after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
+  const planPath='config/anytour_publisher_legacy_photo_wave'+planSuffix.replaceAll('-','_')+'_20261207.json';
+  const bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
+  const plan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
+  let inventory=[run],review=plan;
+  f.hook=({path:route})=>{
+    if(route===R.API_ROOT+'/actions/workflows/'+path.basename(workflow)+'/runs?branch='+encodeURIComponent(branch)+'&per_page=100')
+      return {total_count:inventory.length,workflow_runs:inventory};
+    if(route===R.API_ROOT+'/contents/'+planPath+'?ref='+repositorySha)return review;
+    if(route===R.API_ROOT+'/git/ref/heads/'+branch)return {object:{sha:repositorySha}};
+  };
+  const resolve=()=>R.resolveConsumer({env,event,api:f.api});
+  try{
+    if(repositorySha!==applicationSha){await refuses(resolve,'publisher_media_editor_not_installed');return;}
+    const result=await resolve();
+    equal([result.application_sha,result.perform_actions,result.write_operation,result.publisher_legacy_wave_digest],
+      [repositorySha,true,'hotel_publisher_legacy_photo_wave',D(bytes)],'the legacy photo wave admits only the installed, original reviewed plan');
+    await refuses(()=>R.resolveConsumer({env:{...env,GITHUB_RUN_ATTEMPT:'2'},event,api:f.api}),'untrusted_hotel_four_transfer');
+    review={...plan,sha:H('different reviewed photo wave')};await refuses(resolve,'hotel_transfer_plan_changed');review=plan;
+    inventory=[run,{...copy(run),id:run.id-1,status:'completed',conclusion:'failure'}];
+    await refuses(resolve,'hotel_transfer_replay_forbidden');
+  }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);}
+}
+async function hotelPublisherKeyboardConsumer(f,repositorySha,applicationSha){
+  const branch='ops/anytour-publisher-keyboard-1047-20261125',ref='refs/heads/'+branch;
+  const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
+  const run={...copy(f.wave.parent),id:45724986459,path:workflow,event:'push',head_branch:branch,
+    repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
+    status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
+  f.runs.set(run.id,run);
+  const own={...job('transfer',run,[],null),status:'in_progress'};f.jobs.set(run.id,[own]);
+  const env={...consumerEnv(run,workflow,'push','transfer'),GITHUB_REF:ref,
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
+  const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
+    after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
+  const planPath='config/anytour_publisher_keyboard_pilot_20261125.json';
+  const bytes=fs.readFileSync(path.join(__dirname,'..',planPath)),plan=JSON.parse(bytes);
+  const originalPlan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
+  equal([bytes.length,originalPlan.sha,D(bytes)],
+    [1026,'72453334d2ca09dfbe690ba8310e72f6b4e168df','a92092aed3523efd38931a8a32f1b78db3d3946c3e449e7d4d4f0a781d1dbca1'],
+    'publisher control admits only the separately reviewed immutable 1047 plan');
+  equal([plan.operation,plan.message_id,plan.publisher,plan.full_transfer,plan.label_suffix],
+    ['hotel_publisher_keyboard_pilot','1047','ANYTOURBOT_bot',false,' →'],
+    'the control is a label-only publisher experiment, not a resumed hotel transfer');
+  const inventoryPath=R.API_ROOT+'/actions/workflows/'+path.basename(workflow)+'/runs?branch='+encodeURIComponent(branch)+'&per_page=100';
+  let inventory=[run],total=null,nativePlan=copy(originalPlan),branchHead=repositorySha;
+  const previous=publisherKeyboardPrewriteFixture(repositorySha,run.id);
+  const actorRefusal=publisherKeyboardPrewriteFixture(repositorySha,run.id,PUBLISHER_ACTOR_REFUSAL_FIXTURE);
+  let advanceMain=false,mainReads=0,advanceBranch=false,branchReads=0;
+  f.hook=({path:route})=>{
+    if(route===inventoryPath)return {total_count:total??inventory.length,workflow_runs:inventory};
+    if(route===R.API_ROOT+'/contents/'+planPath+'?ref='+repositorySha)return nativePlan;
+    if(route===R.API_ROOT+'/git/ref/heads/'+branch)return {object:{sha:advanceBranch&&++branchReads>1?H('moved control branch'):branchHead}};
+    if(route===R.API_ROOT+'/git/ref/heads/main'&&advanceMain&&++mainReads>1)return {object:{sha:H('new main after control admission')}};
+    if(Object.values(previous.paths).includes(route))return previous.api('GET',route);
+    if(Object.values(actorRefusal.paths).includes(route))return actorRefusal.api('GET',route);
+  };
+  const resolve=()=>R.resolveConsumer({env,event,api:f.api});
+  const continuationEvent={...event,before:previous.prior.head_sha,created:false};
+  const resume=()=>R.resolveConsumer({env,event:continuationEvent,api:f.api});
+  const actorEvent={...event,before:actorRefusal.prior.head_sha,created:false};
+  const actorResume=()=>R.resolveConsumer({env,event:actorEvent,api:f.api});
+  try{
+    if(repositorySha!==applicationSha){
+      await refuses(resolve,'publisher_keyboard_editor_not_installed',
+        'a repository-only release cannot use an older installed keyboard editor');
+      inventory=[run,previous.prior];
+      await refuses(resume,'publisher_keyboard_editor_not_installed',
+        'the bounded prewrite continuation also requires the corrected editor installed exactly');
+      inventory=[run,previous.prior,actorRefusal.prior];
+      await refuses(actorResume,'publisher_keyboard_editor_not_installed',
+        'the exact actor continuation requires the corrected editor installed');
+      return;
+    }
+    const before=f.calls.length,result=await resolve();
+    equal([result.repository_sha,result.application_sha,result.ready,result.perform_actions,result.write_operation,result.publisher_pilot_digest],
+      [repositorySha,repositorySha,true,true,'hotel_publisher_keyboard_pilot',D(bytes)],
+      'the original owner push resolves the accepted exact application and control digest');
+    equal(['ranked_index_digest','ranked_artifact_id','parent_evidence'].map(k=>Object.hasOwn(result,k)),[false,false,false],
+      'the label control never consumes ranked transfer chunks or reopens the old fifteen operations');
+    equal(f.calls.slice(before).every(c=>c.method==='GET'),true,'publisher admission is read-only');
+    const rejectedBeforeApi=f.calls.length;
+    for(const patch of [{created:false},{before:H('earlier control branch')},{forced:true},{deleted:true},
+      {after:H('other source')},{repository:{full_name:R.REPOSITORY,id:1}},{sender:{id:1,login:owner.login}}]){
+      await refuses(()=>R.resolveConsumer({env,event:{...event,...patch},api:f.api}),'untrusted_hotel_four_transfer');
+    }
+    for(const patch of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_JOB:'registry'},{GITHUB_EVENT_NAME:'workflow_dispatch'},
+      {GITHUB_ACTOR:'other'},{GITHUB_TRIGGERING_ACTOR:'other'},
+      {GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+R.PREFIX+'read-1566-main-hotel-registry.yml@'+ref}]){
+      await refuses(()=>R.resolveConsumer({env:{...env,...patch},event,api:f.api}),'untrusted_hotel_four_transfer');
+    }
+    equal(f.calls.length,rejectedBeforeApi,'invalid control envelopes cannot reach runtime or credentials');
+    for(const [patch,code] of [[{head_sha:H('foreign control')},'untrusted_workflow_run'],
+      [{run_attempt:2},'untrusted_workflow_run'],[{status:'completed',conclusion:'success'},'workflow_not_active'],
+      [{actor:{id:1,login:owner.login}},'foreign_hotel_transfer_actor'],
+      [{triggering_actor:{id:1,login:owner.login}},'foreign_hotel_transfer_actor']]){
+      const original=copy(run);Object.assign(run,patch);await refuses(resolve,code);Object.assign(run,original);
+    }
+    const oldJob=copy(own);own.name='registry';
+    await refuses(resolve,'hotel_transfer_job_unconfirmed');Object.assign(own,oldJob);
+    total=2;await refuses(resolve,'hotel_transfer_inventory_incomplete');total=null;
+    inventory=[run,{...copy(run),id:run.id-1,status:'completed',conclusion:'failure'}];
+    await refuses(resolve,'hotel_transfer_replay_forbidden','even an earlier failed branch run prevents recreation');inventory=[run];
+    for(const patch of [{type:'symlink'},{path:'config/other.json'},{sha:H('different control plan')},
+      {size:bytes.length+1},{encoding:'none'},{content:'!invalid-base64'},
+      {content:Buffer.from(bytes.toString().replace('"1047"','"1048"')).toString('base64')}]){
+      nativePlan={...originalPlan,...patch};await refuses(resolve,'hotel_transfer_plan_changed');
+    }
+    nativePlan=copy(originalPlan);branchHead=H('changed control branch');
+    await refuses(resolve,'hotel_transfer_branch_changed');branchHead=repositorySha;advanceBranch=true;branchReads=0;
+    await refuses(resolve,'hotel_transfer_branch_changed');advanceBranch=false;
+    f.main=H('new main before control');await refuses(resolve,'main_changed');f.main=repositorySha;
+    advanceMain=true;mainReads=0;await refuses(resolve,'main_changed');advanceMain=false;
+    const closer=f.wave.own,oldStatus=closer.status,oldConclusion=closer.conclusion;
+    closer.status='in_progress';closer.conclusion=null;await refuses(resolve,'release_pending');
+    closer.status=oldStatus;closer.conclusion=oldConclusion;
+    inventory=[run,previous.prior];
+    const continued=await resume();
+    equal([continued.repository_sha,continued.application_sha,continued.write_operation,continued.publisher_pilot_digest],
+      [repositorySha,repositorySha,'hotel_publisher_keyboard_pilot',D(bytes)],
+      'one nonforced update after the pinned prewrite refusal retains the same keyboard operation and immutable plan');
+    for(const patch of [{forced:true},{created:true},{before:H('later branch head')},{deleted:true}])
+      await refuses(()=>R.resolveConsumer({env,event:{...continuationEvent,...patch},api:f.api}),
+        'untrusted_hotel_four_transfer','the continuation cannot force, recreate or follow another update');
+    await refuses(()=>R.resolveConsumer({env:{...env,GITHUB_RUN_ATTEMPT:'2'},event:continuationEvent,api:f.api}),
+      'untrusted_hotel_four_transfer','the continuation is not a workflow rerun');
+    await refuses(resolve,'hotel_transfer_replay_forbidden','deleting and recreating the old branch cannot repeat the pilot');
+    inventory.push({...copy(run),id:run.id+1});
+    await refuses(resume,'publisher_keyboard_prewrite_history_changed','a third branch run cannot use the first recovery');
+    inventory=[run,previous.prior,actorRefusal.prior];
+    const actorContinued=await actorResume();
+    equal([actorContinued.repository_sha,actorContinued.application_sha,actorContinued.write_operation,actorContinued.publisher_pilot_digest],
+      [repositorySha,repositorySha,'hotel_publisher_keyboard_pilot',D(bytes)],
+      'both authenticated prewrite refusals admit only the exact actor continuation');
+    await refuses(resume,'publisher_keyboard_prewrite_history_changed','the first forward cannot be replayed');
+    inventory=[run,actorRefusal.prior];
+    await refuses(actorResume,'publisher_keyboard_prewrite_history_changed','both originals must be present');
+    inventory=[run,previous.prior,actorRefusal.prior];
+    const savedDigest=actorRefusal.artifact.digest;actorRefusal.artifact.digest='sha256:'+D('unrelated refusal');
+    await refuses(actorResume,'publisher_keyboard_prewrite_artifact_changed','the actor refusal must retain the exact artifact');
+    actorRefusal.artifact.digest=savedDigest;
+    const savedConclusion=actorRefusal.prior.conclusion;actorRefusal.prior.conclusion='success';
+    await refuses(actorResume,'producer_not_successful','an accepted edit cannot be repeated');
+    actorRefusal.prior.conclusion=savedConclusion;
+    inventory.push({...copy(run),id:run.id+1});
+    await refuses(actorResume,'publisher_keyboard_prewrite_history_changed','no fourth branch run is admitted');
+    inventory=[run,previous.prior,actorRefusal.prior];
+    await refuses(()=>R.resolveConsumer({env:{...env,GITHUB_RUN_ATTEMPT:'2'},event:actorEvent,api:f.api}),'untrusted_hotel_four_transfer');
+    closer.status='in_progress';closer.conclusion=null;await refuses(actorResume,'release_pending');
+    inventory=[run,previous.prior];await refuses(resume,'release_pending');
     closer.status=oldStatus;closer.conclusion=oldConclusion;
   }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
 }
@@ -1344,10 +1852,41 @@ async function scheduledActivationCases(){
   equal(clock,18*60*1000,'missing original proof does not extend the wait or dispatch another run');
   equal(f.calls.some(c=>c.method!=='GET'),false,'late original activation retains the untouched publisher');
 
+  function previousScheduledActivation() {
+    const f=fixture(a),e=scheduledActivation(f),previous='b'.repeat(40);
+    e.parent.head_sha=previous;
+    e.parent.head_commit.id=previous;
+    e.parent.created_at='2026-11-06T05:59:59Z';
+    e.parent.conclusion='failure';
+    f.runs.delete(e.parent.id); // Old source is visible by exact run ID, not in the current head's list.
+    const commit={sha:a,parents:[{sha:previous}]};
+    f.hook=({path:p})=>p.endsWith('/actions/runs/5000')?e.parent:
+      p.endsWith('/git/commits/'+a)?commit:undefined;
+    return {f,e,commit};
+  }
+  const previous=previousScheduledActivation();
+  const previousPrepared=await C.closeRelease({...previous.f.options(),prepare:true});
+  previous.f.bindTerminal(previousPrepared.record_digest);
+  equal(await C.closeRelease(previous.f.options()),'released','previous-main zero-step child preserves the canonical tail');
+  equal(previous.f.record.repository_release.closure.gates.some(r=>['5000','5001'].includes(r.run_id)),false,
+    'only the canonical deployment activation is recorded');
+
+  for(const [label,change,reason] of [
+    ['non-first parent',x=>x.commit.parents.unshift({sha:'c'.repeat(40)}),'untrusted_previous_scheduled_monitor'],
+    ['late previous-source parent',x=>x.e.parent.created_at=x.f.wave.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['child attributed before main moved',x=>x.e.child.created_at=x.e.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['previous-source child with executed step',x=>x.e.job.steps.push(step('Protected operation')),'independent_activation_executed']
+  ]){
+    const x=previousScheduledActivation();
+    change(x);
+    await refuses(()=>C.closeRelease({...x.f.options(),prepare:true}),reason,label);
+    equal(x.f.calls.some(c=>c.method!=='GET'),false,label+' retains diagnostics and publisher');
+  }
+
   const invalid=[
     ['parent fork',x=>x.parent.head_repository.full_name='other/repository','untrusted_run'],
     ['child fork',x=>x.child.head_repository.full_name='other/repository','untrusted_run'],
-    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'untrusted_run'],
+    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'independent_monitor_unconfirmed'],
     ['child rerun',x=>x.child.run_attempt=2,'untrusted_run'],
     ['parent rerun',x=>x.parent.run_attempt=2,'untrusted_run'],
     ['parent commit',x=>x.parent.head_commit.id='b'.repeat(40),'independent_monitor_unconfirmed'],
@@ -1911,8 +2450,10 @@ async function gateContinuationCases(){
 
 // The public, immutable original receipts are used as fixed negative/positive
 // boundary input. All API/run/job identities below are synthetic in-memory.
-function unpublishedTerminalFixture(){
-  const pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-13T16:00:56Z","repository_release":{"application_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","classification":"unconfirmed","installed_sha":"5fbb61990706ae4289e539df2c26c60e409032f4","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":5,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"43456259794"},"repository_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"43456259794","schema":2,"sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","smoke":"success","smoke_attempt":1,"sync":"success"},terminal={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-13T16:00:56Z","repository_release":{"application_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","baseline":null,"baseline_eligible":false,"closure":{"binding":{"comment_id":6775467253,"head_sha":"51a900b316cad03a41b07c6a79e36e6ee322c029","owner_id":226193297,"pr":1529,"updated_at":"2026-11-13T15:47:04Z"},"expected_terminal":"PR1529: установлено, выпуск свободен","gates":[{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/deploy.yml","run_attempt":1,"run_id":"43456259794"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/retired-domain-guard.yml","run_attempt":1,"run_id":"43456259765"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/max-tls-preflight.yml","run_attempt":1,"run_id":"43458415792"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/max-production-health.yml","run_attempt":1,"run_id":"43458412674"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/telegram-production-health.yml","run_attempt":1,"run_id":"43458412715"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/publish-conversation-diagnostics.yml","run_attempt":1,"run_id":"43458415744"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/live-session-diagnostics.yml","run_attempt":1,"run_id":"43458412698"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/tour-selection-host.yml","run_attempt":1,"run_id":"43458412489"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/modeled-conversion-monitor.yml","run_attempt":1,"run_id":"43458412487"},{"conclusion":"skipped","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/modeled-pipeline-monitor-activation.yml","run_attempt":1,"run_id":"43458573580"}],"job":"release-slot","run_attempt":1,"run_id":"43458412572","terminal_step":"Release only the admitted publisher after all original mandatory gates"},"content":{"candidate_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","classification":"unconfirmed","installed_sha":"5fbb61990706ae4289e539df2c26c60e409032f4","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":5,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":{"application_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","components":{"editor":null,"public":null},"configuration_key_id":null,"core_digest":null,"digest":null,"mode":"all","protocol":"anytour-deployment-runtime-v1","reason_code":"configuration_loader_unsupported","schema":1,"status":"unknown"},"observation_producer":{"run_attempt":1,"run_id":"43458412489"},"phase":"pending_terminal","release":{"event":"push","run_attempt":1,"run_id":"43456259794"},"repository_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"43456259794","schema":2,"sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","smoke":"success","smoke_attempt":1,"sync":"success"},p=R.UNPUBLISHED_TERMINAL_RECOVERY;
+function unpublishedTerminalFixture(profile=R.UNPUBLISHED_TERMINAL_RECOVERY){
+  const legacyPending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-13T16:00:56Z","repository_release":{"application_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","classification":"unconfirmed","installed_sha":"5fbb61990706ae4289e539df2c26c60e409032f4","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":5,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"43456259794"},"repository_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"43456259794","schema":2,"sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","smoke":"success","smoke_attempt":1,"sync":"success"},legacyTerminal={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-13T16:00:56Z","repository_release":{"application_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","baseline":null,"baseline_eligible":false,"closure":{"binding":{"comment_id":6775467253,"head_sha":"51a900b316cad03a41b07c6a79e36e6ee322c029","owner_id":226193297,"pr":1529,"updated_at":"2026-11-13T15:47:04Z"},"expected_terminal":"PR1529: установлено, выпуск свободен","gates":[{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/deploy.yml","run_attempt":1,"run_id":"43456259794"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/retired-domain-guard.yml","run_attempt":1,"run_id":"43456259765"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/max-tls-preflight.yml","run_attempt":1,"run_id":"43458415792"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/max-production-health.yml","run_attempt":1,"run_id":"43458412674"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/telegram-production-health.yml","run_attempt":1,"run_id":"43458412715"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/publish-conversation-diagnostics.yml","run_attempt":1,"run_id":"43458415744"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/live-session-diagnostics.yml","run_attempt":1,"run_id":"43458412698"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/tour-selection-host.yml","run_attempt":1,"run_id":"43458412489"},{"conclusion":"success","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/modeled-conversion-monitor.yml","run_attempt":1,"run_id":"43458412487"},{"conclusion":"skipped","head_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","path":".github/workflows/modeled-pipeline-monitor-activation.yml","run_attempt":1,"run_id":"43458573580"}],"job":"release-slot","run_attempt":1,"run_id":"43458412572","terminal_step":"Release only the admitted publisher after all original mandatory gates"},"content":{"candidate_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","classification":"unconfirmed","installed_sha":"5fbb61990706ae4289e539df2c26c60e409032f4","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":5,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":{"application_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","components":{"editor":null,"public":null},"configuration_key_id":null,"core_digest":null,"digest":null,"mode":"all","protocol":"anytour-deployment-runtime-v1","reason_code":"configuration_loader_unsupported","schema":1,"status":"unknown"},"observation_producer":{"run_attempt":1,"run_id":"43458412489"},"phase":"pending_terminal","release":{"event":"push","run_attempt":1,"run_id":"43456259794"},"repository_sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"43456259794","schema":2,"sha":"8d6ac35dd17614b2cadb3aa3af7637c74280c01c","smoke":"success","smoke_attempt":1,"sync":"success"},p=profile;
+  const pending=p.pr===1720?JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/release-1720-pending.json'),'utf8')):legacyPending;
+  const terminal=p.pr===1720?JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/release-1720-terminal.json'),'utf8')):legacyTerminal;
   const f=fixture(p.sha,pending),initial=f.head;
   const alias=(from,to,parent=null)=>{const x=f.records.get(from),c=f.commits.get(from);f.records.set(to,x);
     f.commits.set(to,{...copy(c),sha:to,parents:parent?[{sha:parent}]:[]});};
@@ -1931,7 +2472,7 @@ function unpublishedTerminalFixture(){
   f.jobs.set(failed.id,[job('configure',failed,[],'skipped'),failure,job('release-slot-recovery',failed,[],'skipped')]);
   const b={comment_id:p.comment_id,head_sha:p.head_sha,owner_id:p.owner_id,updated_at:p.updated_at};
   f.pr={...f.pr,number:p.pr,head:{sha:p.head_sha,repo:{full_name:R.REPOSITORY}},body:'<!-- release-slot-close:v1 '+JSON.stringify(b)+' -->'};
-  f.comment={...f.comment,id:p.comment_id,user:{id:p.owner_id},updated_at:p.updated_at,body:'PR1529: выпуск занят'};
+  f.comment={...f.comment,id:p.comment_id,user:{id:p.owner_id},updated_at:p.updated_at,body:'PR'+p.pr+': выпуск занят'};
   const source=H('source-checked unpublished1529 completion'),runId=700000;
   const native={...copy(failed),id:runId,head_sha:source,head_branch:p.branch,event:'push',status:'in_progress',conclusion:null,
     actor:{id:p.owner_id}};delete native.display_title;f.runs.set(runId,native);
@@ -1955,6 +2496,50 @@ function unpublishedTerminalFixture(){
   return {f,p,env,event,source,native,own,failure,originalHook,options:()=>({env,event,api:f.api})};
 }
 async function unpublishedTerminalCases(){
+  for(const mutate of [
+    x=>x.env.GITHUB_RUN_ATTEMPT='2',x=>x.event.created=false,x=>x.event.forced=true,
+    x=>x.f.main=H('changed1720main'),x=>x.native.actor.id++,x=>x.f.comment.user.id++,
+    x=>x.f.comment.updated_at='2026-11-25T10:35:19Z',
+    x=>x.f.runs.get(x.native.id+1).conclusion='failure',
+    x=>x.failure.steps[1].conclusion='success',x=>x.failure.steps[2].conclusion='success',
+    x=>x.f.artifacts.set(Number(x.p.run_id),[{id:123}]),
+    x=>x.f.api.jobLog=async()=>Buffer.from(T+' release_slot=held reason=write_unknown\n')
+  ]){
+    const x=unpublishedTerminalFixture(R.UNPUBLISHED_TERMINAL_RECOVERY_1720);mutate(x);
+    let rejected=false;try{await C.resumeUnpublishedTerminal({...x.options(),prepare:true});}catch{rejected=true;}
+    equal(rejected,true,'1720 changed native origin, owner, CI or original evidence refuses');
+    equal(x.f.calls.filter(c=>c.method!=='GET').length,0,'1720 changed proof refuses before every write');
+  }
+  {
+    const x=unpublishedTerminalFixture(R.UNPUBLISHED_TERMINAL_RECOVERY_1720);
+    const proof=await C.resumeUnpublishedTerminal({...x.options(),prepare:true});
+    x.env.PREPARED_RECORD_DIGEST=proof.record_digest;x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+    x.f.hook=async c=>{if(c.method==='PATCH'&&c.path.includes('/issues/comments/'))throw new C.Refusal('api_http_503');return x.originalHook(c);};
+    await refuses(()=>C.resumeUnpublishedTerminal(x.options()),'write_unknown');
+    equal(x.f.calls.filter(c=>c.method==='PATCH'&&c.path.includes('/issues/comments/')).length,1,'1720 unknown terminal PATCH never repeats');
+    equal(x.f.comment.body,'PR1720: выпуск занят','1720 uncertain terminal stays BUSY');
+  }
+
+  //1720 uses its own real receipts and the same native-proof-before-PATCH path.
+  {
+    const x=unpublishedTerminalFixture(R.UNPUBLISHED_TERMINAL_RECOVERY_1720);
+    const original=await R.failedUnpublishedTerminal(x.f.api,x.p);
+    equal(original.record_digest,x.p.record_digest,'1720 original written candidate is read-only reconciled');
+    const proof=await C.resumeUnpublishedTerminal({...x.options(),prepare:true});
+    equal(x.f.comment.body,'PR1720: выпуск занят','1720 preparation retains original BUSY');
+    equal(x.f.calls.filter(c=>c.method==='PATCH'&&c.path.includes('/issues/comments/')).length,0,'1720 proof preparation cannot free');
+    x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+    await refuses(()=>C.resumeUnpublishedTerminal(x.options()),'publication_step_unconfirmed');
+    x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+    equal(await C.resumeTerminal(x.options()),'released','1720 enters same canonical terminal continuation');
+    equal(x.f.calls.filter(c=>c.method==='PATCH'&&c.path.includes('/issues/comments/')).length,1,'1720 one terminal PATCH');
+    x.native.status='completed';x.native.conclusion='success';x.own.status='completed';x.own.conclusion='success';x.own.steps.push(step(R.TERMINAL_STEP));
+    const location=await R.readRecord(x.f.api);await R.authenticatePublication(x.f.api,location,{closed:true});
+    equal((await R.resolveCurrent(x.f.api,{sha:x.p.sha},location)).application_sha,x.p.sha,'1720 canonical consumer accepts honest lineage');
+    const mixed=copy(x.f.record);mixed.repository_release.closure.recovery.original_run_id=R.UNPUBLISHED_TERMINAL_RECOVERY.run_id;
+    await refuses(()=>R.validateRelease(mixed),'invalid_unpublished_terminal_recovery');
+  }
+
   {
     const x=unpublishedTerminalFixture();const original=await R.failedUnpublishedTerminal(x.f.api);
     equal(original.record_digest,x.p.record_digest,'actual written original is proved without upload or terminal invention');
@@ -2338,8 +2923,57 @@ async function routeForwardCases() {
   }
 }
 
+function retirementForwardFixture() {
+  const p = R.UNSTARTED_FORWARD_1839, x = unstartedFixture(p);
+  x.target.head.ref = p.branch;
+  x.target.user = {id:p.owner_id};
+  x.target.author_association = 'OWNER';
+  x.comment.body = 'PR1839: выпуск занят';
+  const repo = {id:1342493152,full_name:R.REPOSITORY};
+  const pull = {number:x.target.number,head:{sha:x.head,ref:p.branch,repo},base:{sha:p.sha,ref:'main',repo}};
+  const fixture = 'tests/hotel_work_retirement_checks.php';
+  x.files = ['.github/workflows/deploy.yml', 'resources/max2-common-v2/release-manifest.json',
+    fixture, 'tests/run_deployment_release_regression.js', 'tests/run_partial_install_1662_forward_sync.py',
+    'tools/deployment_release.js', 'tools/release_priority.js'].map(filename =>
+    ({filename,status:'modified',sha:filename===fixture?p.fixture_blob:H(filename)}));
+  x.checks = [['regression-tests.yml',340550044],['retired-domain-guard.yml',348353174]].map(([name,id],i) =>
+    ({...copy(x.native),id:971+i,workflow_id:id,path:R.PREFIX+name,conclusion:'success',event:'pull_request',
+      head_sha:x.head,head_branch:p.branch,repository:repo,head_repository:repo,pull_requests:[copy(pull)]}));
+  x.hook = async path => {
+    if (path === R.API_ROOT+'/pulls/'+x.target.number+'/files?per_page=100') return copy(x.files);
+    if (path === R.API_ROOT+'/actions/runs?head_sha='+x.head+'&per_page=100')
+      return {total_count:x.checks.length,workflow_runs:copy(x.checks)};
+    const run = x.checks.find(r=>path===R.API_ROOT+'/actions/runs/'+r.id);
+    if (run) return copy(run);
+  };
+  x.admit = () => R.proveUnstartedForward({...x.options('before_handoff'),previousPr:p.pr});
+  return x;
+}
+
+async function retirementForwardCases() {
+  const exact = retirementForwardFixture();
+  const p = exact.p;
+  equal(await R.proveUnstartedDeployment(exact.api,1839),
+    {previous_pr:1839,previous_sha:p.sha,previous_run_id:p.deploy,installation:'not_started'});
+  await refuses(exact.admit,'fixture_reached_accepted_record');
+  for (const [mutate,code] of [
+    [x=>x.target.head.ref='ops/unrelated','forward_successor_changed'],
+    [x=>x.target.user.id++,'forward_successor_changed'],
+    [x=>x.files.find(f=>f.filename==='tests/hotel_work_retirement_checks.php').sha='9a66d753f6dcd27b5ad2024a60efd085face564a','forward_source_scope_changed'],
+    [x=>x.files=x.files.filter(f=>f.filename!=='tests/hotel_work_retirement_checks.php'),'forward_source_scope_changed'],
+    [x=>x.files.push({filename:'services/HotelWorkRetirement.php',status:'modified',sha:H('unexpected production change')}),'forward_source_scope_changed'],
+    [x=>x.checks.find(r=>r.path.endsWith('regression-tests.yml')).conclusion='failure','producer_not_successful'],
+    [x=>x.jobs.find(j=>j.name==='deploy').steps.find(s=>s.name==='Prepare canonical SSH private key').conclusion='success',
+      'forward_installation_not_unstarted'],
+  ]) {
+    const x=retirementForwardFixture();mutate(x);await refuses(x.admit,code);
+    equal(x.calls.every(c=>c.method==='GET'),true);
+  }
+}
+
 async function unstartedForwardCases(){
   await routeForwardCases();
+  await retirementForwardCases();
   {
     const x=acceptedForwardFixture();
     const before=await R.proveUnstartedForward(x.options('before_handoff'));
@@ -2475,10 +3109,15 @@ async function unstartedForwardCases(){
 
 
 // Exact public PR1643 preimages; all API, jobs and writes below are synthetic.
-function publisherBodyFixture(){
-  const p=R.PUBLISHER_BODY_RECOVERY,pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-21T14:28:11Z","repository_release":{"application_sha":"cabc34b7166994c65816ec8c81e48895ea889683","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"cabc34b7166994c65816ec8c81e48895ea889683","classification":"unconfirmed","installed_sha":"b678bc2f211c5f141751137453b199036491222d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":2,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"44912653990"},"repository_sha":"cabc34b7166994c65816ec8c81e48895ea889683","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"44912653990","schema":2,"sha":"cabc34b7166994c65816ec8c81e48895ea889683","smoke":"success","smoke_attempt":1,"sync":"success"},body="### MAX2 #211 — ordinary app release of the two new goals\n\nPR1643: выпуск занят\n\nSame MAX2 owner and original [tour-max #211 coordination](https://github.com/pyatkoff/tour-max/pull/211#issuecomment-7054553165), continuing the scoped app integration in this existing record. This is the only publisher record for [PR1643](https://github.com/pyatkoff/max-search-bot/pull/1643).\n\nExact candidate HEAD de603d8c5b53a5dbf3e972e166da96c42c4e5500; BASE b678bc2f211c5f141751137453b199036491222d; tree5bb2649a3f5ff16622b8b9f0c4cef22163f6d1b2; release-manifest2e44744e98851dd68df2062f001009d764bde20adcb71748be0733a0cde8b0d6. All six original PR workflows succeeded on that exact HEAD, including required regression44911483984/job136870771490 and guard44911483993/job136868059497, attempt1. Final14-suite MAX2 wrapper passed in diagnostics job136868292160.\n\nFresh unchanged-BASE full canonical --admit succeeded in original audit sourcec4e5e2e0a088bd51316dd059b5263398ab2886b7, run44912485838/job136871049337/a1. It authenticated the prior original technical release and returned allowed=true, priority_owned for1643. Original artifact14710277291 ZIPsha2569fff1e641b91b46f139f6173ef707cbc9665c31fae564abf078dd34701f22bb3, resultsha2562ec42226dba5d6225b92662f8a87ffcf78e6f8703a2efcd3f280c1286319560f. Fresh main/PR/source-record readback remained exact immediately before this acquisition.\n\nScope remains exactly50 new +6 modified files: NEW Max2*V2 services, own112/113 migrations, resources/tests/docs/finite state CLI and manual workflow. Existing app hooks are only webhook.php, ChannelPostEntryService.php and cron_metrika.php; required_checks_manifest.php adds one wrapper. deployment_release.js adds one explicit finite MANUAL_OPERATIONS member, with its focused existing JS regression. No canonical resolver bypass, new schedule, workflow_run tail, secret, SSH principal or permission grant.\n\nUser-authorized goals are only687931224/max2ok and687941321/anytour_modeled_value_v2_max2 on98615635. Protected678187097/anytour_modeled_value_v1, its300RUB CPA campaign, model/config/full values/export/ledger/sender remain unchanged. Old URL563541588/max2, all campaign selections/budgets, Avito, other projects and SOURCE owners remain unchanged. Existing early JS installation and signed sidecar are accepted terminal operations and must never be replayed.\n\nThis ordinary app installation starts defaultOFF, prospective-only with an independent positive-delta ledger. Await the original exact-source deploy, migrations, smoke, diagnostics, telemetry and every mandatory technical tail. Bind this acquisition's actual author/id/updated_at in PR1643 before expected-head merge. Only the existing automatic terminal may release this publisher; no manual FREE, rerun or replacement record. The finite new-state activation follows the accepted installation separately; later natural business acceptance does not retain a technically completed shared slot.\n";
+function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
+  let pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-21T14:28:11Z","repository_release":{"application_sha":"cabc34b7166994c65816ec8c81e48895ea889683","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"cabc34b7166994c65816ec8c81e48895ea889683","classification":"unconfirmed","installed_sha":"b678bc2f211c5f141751137453b199036491222d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":2,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"44912653990"},"repository_sha":"cabc34b7166994c65816ec8c81e48895ea889683","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"44912653990","schema":2,"sha":"cabc34b7166994c65816ec8c81e48895ea889683","smoke":"success","smoke_attempt":1,"sync":"success"};let body="### MAX2 #211 — ordinary app release of the two new goals\n\nPR1643: выпуск занят\n\nSame MAX2 owner and original [tour-max #211 coordination](https://github.com/pyatkoff/tour-max/pull/211#issuecomment-7054553165), continuing the scoped app integration in this existing record. This is the only publisher record for [PR1643](https://github.com/pyatkoff/max-search-bot/pull/1643).\n\nExact candidate HEAD de603d8c5b53a5dbf3e972e166da96c42c4e5500; BASE b678bc2f211c5f141751137453b199036491222d; tree5bb2649a3f5ff16622b8b9f0c4cef22163f6d1b2; release-manifest2e44744e98851dd68df2062f001009d764bde20adcb71748be0733a0cde8b0d6. All six original PR workflows succeeded on that exact HEAD, including required regression44911483984/job136870771490 and guard44911483993/job136868059497, attempt1. Final14-suite MAX2 wrapper passed in diagnostics job136868292160.\n\nFresh unchanged-BASE full canonical --admit succeeded in original audit sourcec4e5e2e0a088bd51316dd059b5263398ab2886b7, run44912485838/job136871049337/a1. It authenticated the prior original technical release and returned allowed=true, priority_owned for1643. Original artifact14710277291 ZIPsha2569fff1e641b91b46f139f6173ef707cbc9665c31fae564abf078dd34701f22bb3, resultsha2562ec42226dba5d6225b92662f8a87ffcf78e6f8703a2efcd3f280c1286319560f. Fresh main/PR/source-record readback remained exact immediately before this acquisition.\n\nScope remains exactly50 new +6 modified files: NEW Max2*V2 services, own112/113 migrations, resources/tests/docs/finite state CLI and manual workflow. Existing app hooks are only webhook.php, ChannelPostEntryService.php and cron_metrika.php; required_checks_manifest.php adds one wrapper. deployment_release.js adds one explicit finite MANUAL_OPERATIONS member, with its focused existing JS regression. No canonical resolver bypass, new schedule, workflow_run tail, secret, SSH principal or permission grant.\n\nUser-authorized goals are only687931224/max2ok and687941321/anytour_modeled_value_v2_max2 on98615635. Protected678187097/anytour_modeled_value_v1, its300RUB CPA campaign, model/config/full values/export/ledger/sender remain unchanged. Old URL563541588/max2, all campaign selections/budgets, Avito, other projects and SOURCE owners remain unchanged. Existing early JS installation and signed sidecar are accepted terminal operations and must never be replayed.\n\nThis ordinary app installation starts defaultOFF, prospective-only with an independent positive-delta ledger. Await the original exact-source deploy, migrations, smoke, diagnostics, telemetry and every mandatory technical tail. Bind this acquisition's actual author/id/updated_at in PR1643 before expected-head merge. Only the existing automatic terminal may release this publisher; no manual FREE, rerun or replacement record. The finite new-state activation follows the accepted installation separately; later natural business acceptance does not retain a technically completed shared slot.\n";
+  if(p===R.PUBLISHER_TIMESTAMP_RECOVERY){
+    pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-28T18:49:11Z","repository_release":{"application_sha":"882655ae31774ab408d48269be4d92984d321a30","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"882655ae31774ab408d48269be4d92984d321a30","classification":"unconfirmed","installed_sha":"a1f9db7f95ca73f17dffa0176eea3b53e0bcf66d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":3,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"46177191335"},"repository_sha":"882655ae31774ab408d48269be4d92984d321a30","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"46177191335","schema":2,"sha":"882655ae31774ab408d48269be4d92984d321a30","smoke":"success","smoke_attempt":1,"sync":"success"};
+    body='PR1785: выпуск занят';
+  }
   equal(R.gitBlob(Buffer.from(R.wire(pending))),p.blob,'actual original pending bytes stay exact');
-  equal([Buffer.byteLength(body,'utf8'),D(body)],[p.body_bytes,p.body_sha256],'actual original long publisher is pinned');
+  if(p===R.PUBLISHER_BODY_RECOVERY)
+    equal([Buffer.byteLength(body,'utf8'),D(body)],[p.body_bytes,p.body_sha256],'actual original long publisher is pinned');
   const f=fixture(p.sha,pending),initial=f.head,old=f.commits.get(initial);
   f.records.set(p.commit,f.records.get(initial));f.commits.set(p.commit,{...copy(old),sha:p.commit});f.head=p.commit;
   // A later diagnostics commit preserves the same record and original ancestry.
@@ -2494,7 +3133,7 @@ function publisherBodyFixture(){
   f.jobs.set(failed.id,[job('configure',failed,[],'skipped'),failure,job('release-slot-recovery',failed,[],'skipped')]);
   const b={comment_id:p.comment_id,head_sha:p.head_sha,owner_id:p.owner_id,updated_at:p.updated_at};
   f.pr={...f.pr,number:p.pr,head:{sha:p.head_sha,repo:{full_name:R.REPOSITORY}},body:'<!-- release-slot-close:v1 '+JSON.stringify(b)+' -->'};
-  f.comment={...f.comment,id:p.comment_id,user:{id:p.owner_id},updated_at:p.updated_at,body};
+  f.comment={...f.comment,id:p.comment_id,user:{id:p.owner_id},updated_at:p.active_updated_at||p.updated_at,body};
   const source=H('source-checked exact PR1643 body recovery'),runId=900000;
   const native={...copy(failed),id:runId,head_sha:source,head_branch:p.branch,event:'push',status:'in_progress',conclusion:null,
     actor:{id:p.owner_id},triggering_actor:{id:p.owner_id},head_commit:{id:source,message:'Checked metadata recovery'}};
@@ -2531,27 +3170,38 @@ function publisherBodyFixture(){
   const options=()=>({env,event,api:f.api});
   return {f,p,pending,body,env,event,source,native,own,failure,activation,relation,sourceFiles,branchRuns,originalHook,writes,terminalWrites,complete,options};
 }
-// The original PR1643 operation checked both the source API and its actual
-// checkout. Exercise exactly that checkout even when today's priority code differs.
-async function publisherBodyRecoveryCases(){
-  const project=path.resolve(__dirname,'..'),p=R.PUBLISHER_BODY_RECOVERY;
-  const priority='tools/release_priority.js',current=fs.readFileSync(path.join(project,priority));
-  if(R.gitBlob(current)===p.priority_code)return publisherBodyFixtureCases();
-  const pinned=fs.readFileSync(path.join(__dirname,'fixtures/pr1643/release_priority.js.txt'));
-  assert.equal(R.gitBlob(pinned),p.priority_code,'PR1643 priority fixture must be its authentic Git blob');
-  const replica=fs.mkdtempSync(path.join(os.tmpdir(),'pr1643-source-'));
-  try{
-    for(const name of p.source_files){
-      const dest=path.join(replica,name);
-      fs.mkdirSync(path.dirname(dest),{recursive:true});
-      if(name===priority)fs.writeFileSync(dest,pinned);
-      else fs.copyFileSync(path.join(project,name),dest);
+// Each historical recovery checked the priority file in its actual checkout.
+async function withHistoricalPriority(profile, fixture, run) {
+  const project = path.resolve(__dirname, '..');
+  const priority = 'tools/release_priority.js';
+  if (R.gitBlob(fs.readFileSync(path.join(project, priority))) === profile.priority_code) return run();
+  const pinned = fs.readFileSync(path.join(__dirname, 'fixtures', fixture, 'release_priority.js.txt'));
+  assert.equal(R.gitBlob(pinned), profile.priority_code, 'historical priority fixture must be its authentic Git blob');
+  const replica = fs.mkdtempSync(path.join(os.tmpdir(), fixture + '-source-'));
+  try {
+    for (const name of profile.source_files) {
+      const dest = path.join(replica, name);
+      fs.mkdirSync(path.dirname(dest), {recursive:true});
+      if (name === priority) fs.writeFileSync(dest, pinned);
+      else fs.copyFileSync(path.join(project, name), dest);
     }
-    const isolated=require(path.join(replica,'tests/run_deployment_release_regression.js'));
-    const completed=await isolated.publisherBodyRecoveryCases();
-    assertions+=completed;
+    // The later PR1785 priority module also imports forward-recovery helpers.
+    // Their files are ordinary dependencies and are outside this historical source manifest.
+    if (fixture === 'pr1785') {
+      for (const name of ['unstarted_1704_forward.js', 'partial_install_1702_forward.js',
+        'partial_install_1702_evidence.js', 'partial_install_1662_forward.js', 'release_slot_1701_recovery.js']) {
+        fs.copyFileSync(path.join(project,'tools',name), path.join(replica,'tools',name));
+      }
+    }
+    const isolated = require(path.join(replica, 'tests/run_deployment_release_regression.js'));
+    const completed = await isolated[run.name]();
+    assertions += completed;
     return completed;
-  }finally{fs.rmSync(replica,{recursive:true,force:true});}
+  } finally { fs.rmSync(replica,{recursive:true,force:true}); }
+}
+
+async function publisherBodyRecoveryCases() {
+  return withHistoricalPriority(R.PUBLISHER_BODY_RECOVERY,'pr1643',publisherBodyFixtureCases);
 }
 
 async function publisherBodyFixtureCases(){
@@ -2698,6 +3348,81 @@ async function publisherBodyFixtureCases(){
   return assertions-startAssertions;
 }
 
+async function publisherTimestampRecoveryCases() {
+  return withHistoricalPriority(R.PUBLISHER_TIMESTAMP_RECOVERY,'pr1785',publisherTimestampFixtureCases);
+}
+
+async function publisherTimestampFixtureCases(){
+  const startAssertions = assertions;
+  const setup=()=>publisherBodyFixture(R.PUBLISHER_TIMESTAMP_RECOVERY);
+  {
+    const x=setup(),b=C.binding(x.f.pr,x.p.sha);
+    await refuses(async()=>C.recordState(x.f.comment,b),'record_changed');
+    const proof=await C.resumeTerminal({...x.options(),prepare:true});
+    const closure=x.f.record.repository_release.closure;
+    equal([closure.binding.updated_at,closure.recovery.publisher_updated_at],
+      [x.p.updated_at,x.p.active_updated_at],'preserve original binding and pin the independently read publisher version');
+    equal(x.terminalWrites().length,0,'publication preparation never frees the publisher');
+    x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+    x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+    equal(await C.resumeTerminal(x.options()),'released');
+    equal(x.terminalWrites().map(c=>[c.path,c.body.body]),
+      [[R.API_ROOT+'/issues/comments/'+x.p.comment_id,b.released]]);
+    x.complete();
+    const location=await R.readRecord(x.f.api);
+    equal((await R.resolveCurrent(x.f.api,{sha:x.p.sha},location)).application_sha,x.p.sha);
+    const priority=require('../tools/release_priority'),nextPr=1786,acquired='2026-11-28T19:30:00Z';
+    const publisher={comment_id:x.p.comment_id,owner_id:x.p.owner_id,updated_at:acquired};
+    const next={number:nextPr,state:'open',draft:false,author_association:'OWNER',
+      base:{ref:'main',sha:x.p.sha,repo:{full_name:R.REPOSITORY}},head:{sha:x.source,repo:{full_name:R.REPOSITORY}},
+      body:'<!-- anytour-release-priority:v1 '+JSON.stringify({head:x.source,base:x.p.sha,kind:'product',
+        started_at:acquired,expires_at:'2026-11-28T19:50:00Z'})+' -->\n<!-- release-slot-close:v1 '+
+        JSON.stringify({...publisher,head_sha:x.source})+' -->'};
+    x.f.comment={...x.f.comment,updated_at:acquired,body:'PR'+nextPr+': выпуск занят'};
+    const fetchImpl=async(url,options)=>{
+      equal(options.method||'GET','GET','the successor reopens the release only through read-only admission');
+      const u=new URL(url);equal(u.origin,'https://api.github.com');
+      const key=u.pathname+u.search;
+      if(key===R.API_ROOT+'/actions/jobs/'+x.p.job_id+'/logs'){
+        const bytes=await x.f.api.jobLog(x.p.job_id);return {ok:true,status:200,headers:{get:()=>null},arrayBuffer:async()=>bytes};
+      }
+      const value=key===R.API_ROOT+'/pulls?state=open&base=main&sort=created&direction=desc&per_page=100&page=1'?[next]:
+        key===R.API_ROOT+'/pulls/'+nextPr?next:await x.f.api('GET',key,undefined,
+          options.headers?.Accept==='application/vnd.github.raw+json');
+      return {ok:true,status:200,json:async()=>copy(value)};
+    };
+    const decision=await priority.runGuard({env:{GITHUB_REPOSITORY:R.REPOSITORY,GITHUB_TOKEN:'synthetic-only'},
+      admission:{repository:R.REPOSITORY,prNumber:nextPr,headSha:x.source,baseSha:x.p.sha,publisher},
+      now:Date.parse('2026-11-28T19:31:00Z'),fetchImpl});
+    equal([decision.allowed,decision.reason,decision.publisher_comment],[true,'active_publisher',x.p.comment_id],
+      'the checked successor authenticates the new lineage and the sole publisher');
+    equal(x.failure.conclusion,'failure','preserve the failed original closer');
+    await refuses(()=>C.resumeTerminal(x.options()),'publisher_continuation_not_active');
+    equal(x.terminalWrites().length,1,'completed continuation cannot write twice');
+  }
+  for(const mutate of [
+    x=>x.f.comment.updated_at=x.p.updated_at,
+    x=>x.f.comment.updated_at='2026-11-28T18:40:38Z',
+    x=>x.f.comment.body='PR1786: выпуск занят',
+    x=>x.f.comment.user.id++,
+    x=>x.f.pr.body=x.f.pr.body.replace(x.p.updated_at,x.p.active_updated_at),
+    x=>x.failure.steps[2].conclusion='success'
+  ]){
+    const x=setup();mutate(x);
+    await assert.rejects(()=>C.resumeTerminal({...x.options(),prepare:true}));
+    equal(x.writes().length,0,'other owner, version, binding or earlier write refuses before mutation');
+  }
+  {
+    const x=setup(),proof=await C.resumeTerminal({...x.options(),prepare:true});
+    x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+    x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+    x.f.comment.updated_at='2026-11-28T18:40:38Z';
+    await refuses(()=>C.resumeTerminal(x.options()),'record_changed');
+    equal(x.terminalWrites().length,0,'changed publisher after preparation cannot be freed');
+  }
+  return assertions - startAssertions;
+}
+
 async function closedPrewriteOriginCases(){
   function fixture(){
     const source={id:45349080956,run_attempt:1,path:'.github/workflows/edit-1566-next-historical-telegram.yml',head_sha:'8d723f1c08f094fd845c7c34da29607fc294ff46',head_branch:'ops/anytour-hotel-stella-alternate-apply-20261123',head_repository:{full_name:'pyatkoff/max-search-bot'},event:'push',created_at:'2026-11-24T07:34:40Z',status:'completed',conclusion:'failure',actor:{id:226193297},triggering_actor:{id:226193297}};
@@ -2796,6 +3521,9 @@ async function rankedPrewriteProofCases() {
 }
 
 async function rankedParentCases() {
+  publisherMediaWorkflowResultCases();
+  await publisherMediaEvidenceCases();
+  await publisherKeyboardPrewriteProofCases();
   await rankedPrewriteProofCases();
   const seed = 45372056681, child = seed + 10, leaf = child + 1;
   const seedSha = 'e3e1a9bdf29dd0d7530fe6b3b393f1286834d092', head = H('ranked-child');
@@ -2862,14 +3590,164 @@ async function rankedParentCases() {
   await assert.rejects(()=>R.rankedParentEvidence(good.api,String(child),{id:String(child),sha:head}));assertions++;
 }
 
-async function main(){await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await unstartedForwardCases();
+async function unstarted1704Cases() {
+  const recovery = require('../tools/unstarted_1704_forward');
+  const anchor = ['##[endgroup]','curl: (28) Operation timed out after 15000 milliseconds with 0 bytes received',
+    '##[error]Process completed with exit code 28.','##[group]Run test "$PROVENANCE_OUTCOME" = success',
+    '  SYNC_OUTCOME: failure'];
+  assert.doesNotThrow(() => recovery.checkOriginalSync(anchor)); assertions++;
+  for (const changed of [
+    [anchor[0], ...anchor.slice(2)], [...anchor.slice(0,3),anchor[4]], [...anchor.slice(0,-1),'  SYNC_OUTCOME: success'],
+    [...anchor,'production_sha='+recovery.BASE], [...anchor,'monitor_journal_lock=acquired'], [...anchor,anchor[1]]
+  ]) {
+    assert.throws(() => recovery.checkOriginalSync(changed)); assertions++;
+  }
+  let requests=0;
+  const api = Object.assign(async () => {requests++;throw Error('unexpected read');},
+    {jobLog:async () => {requests++;throw Error('unexpected native log');}});
+  await assert.rejects(() => recovery.proveUnstarted1704Forward({api,pr:1704,
+    head:'a'.repeat(40),phase:'installation',source:'b'.repeat(40),runId:7,
+    event:{ref:'refs/heads/main',before:recovery.BASE,forced:true}}));
+  equal(requests,0,'invalid 1704 installation reads no proof');
+  await assert.rejects(() => R.admitForwardInstallation(async (method,url)=>{
+    equal(method,'GET','recovery uses read-only API');
+    if (url.includes('/commits/')) return {sha:'b'.repeat(40),parents:[{sha:recovery.BASE},{sha:'a'.repeat(40)}]};
+    throw Error('unexpected read');
+  },{event:'workflow_dispatch',attempt:1,sha:'b'.repeat(40)},{before:recovery.BASE}),
+  error=>error.code==='invalid_unstarted_1704_source');
+  assertions++;
+}
+
+async function superseded1701Cases() {
+  const recovery = require('../tools/release_slot_1701_recovery');
+  const branchRef = 'refs/heads/' + recovery.P.branch;
+  const env = {GITHUB_REPOSITORY:R.REPOSITORY, GITHUB_EVENT_NAME:'push', GITHUB_REF:branchRef,
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+C.CLOSER+'@'+branchRef, GITHUB_JOB:'release-slot-recovery',
+    GITHUB_RUN_ATTEMPT:'1', GITHUB_ACTOR:'pyatkoff', GITHUB_TRIGGERING_ACTOR:'pyatkoff',
+    GITHUB_SHA:'a'.repeat(40), GITHUB_RUN_ID:'45510000000'};
+  const event = {repository:{full_name:R.REPOSITORY,id:1342493152},sender:{id:recovery.P.owner,login:'pyatkoff'},
+    ref:branchRef,after:env.GITHUB_SHA,before:'0'.repeat(40),created:true,deleted:false,forced:false};
+  assert.doesNotThrow(()=>recovery.authorizeEvent(env,event)); assertions++;
+  const calls=[];
+  const api=async (method,url)=>{calls.push([method,url]);throw Error('unexpected API call');};
+  for (const [changedEnv,changedEvent] of [
+    [{...env,GITHUB_RUN_ATTEMPT:'2'},event],
+    [{...env,GITHUB_EVENT_NAME:'workflow_dispatch'},event],
+    [env,{...event,sender:{id:1,login:'pyatkoff'}}],
+    [env,{...event,created:false,before:'b'.repeat(40)}],
+    [env,{...event,forced:true}],
+  ]) await refuses(()=>recovery.resume({env:changedEnv,event:changedEvent,api}), 'untrusted_recovery_event');
+  equal(calls,[],'untrusted recovery event cannot read or modify a publisher');
+  const retry={id:recovery.P.diagnosticRetry,status:'completed',conclusion:'failure',steps:[
+    step(R.RESOLVER_STEP,'failure'),
+    ...['Prepare evidence encryption','Prepare SSH private key','Verify deployed SHA and capture production',
+      'Publish production snapshot','Upload encrypted dialogue evidence','Upload Metrika delivery diagnostic']
+      .map(name=>step(name,'skipped'))]};
+  assert.doesNotThrow(()=>recovery.diagnosticRetry(retry)); assertions++;
+  for(const name of ['Prepare SSH private key','Publish production snapshot']) {
+    const changed=copy(retry);
+    changed.steps.find(s=>s.name===name).conclusion='success';
+    await refuses(()=>recovery.diagnosticRetry(changed),'diagnostic_retry_executed');
+  }
+  await refuses(()=>recovery.diagnosticRetry({...retry,id:1}),'diagnostic_retry_executed');
+}
+
+async function heartbeat1751JobVisibilityCases() {
+  const recovery=require('../tools/release_slot_1751_terminal');
+  const source='7'.repeat(40), parent='12c57a53410bd729db965bf4ef521d7707c2f37a', owner={id:226193297};
+  const run={id:100,run_attempt:1,path:C.CLOSER,event:'push',head_branch:recovery.branch,head_sha:source,
+    head_repository:{full_name:R.REPOSITORY},created_at:T,status:'in_progress',conclusion:null,actor:owner,triggering_actor:owner};
+  const prChecks=['regression-tests.yml','retired-domain-guard.yml'].map((file,i)=>({...run,id:101+i,
+    path:R.PREFIX+file,event:'pull_request',head_branch:'ops/prepare-pr1751-monitor-20261127',status:'completed',conclusion:'success'}));
+  const observe={...job('pr1751-heartbeat',run,[],null),status:'in_progress'};
+  const configure=job('configure',run,[],'skipped');
+  const slot=job('release-slot',run,[],'skipped');
+  const closer={...job('release-slot-recovery',run,[],null),status:'in_progress'};
+  let visible=[observe,configure,slot], listed=[];
+  const list=(key,values)=>({total_count:values.length,[key]:values});
+  const api=async(method,url)=>{
+    assert.equal(method,'GET');
+    switch(url.slice(R.API_ROOT.length)) {
+      case '/git/commits/'+source:return {sha:source,parents:[{sha:parent}]};
+      case '/git/ref/heads/'+recovery.branch:return {object:{sha:source}};
+      case '/actions/runs?head_sha='+source+'&per_page=100':return list('workflow_runs',[...listed,...prChecks]);
+      case '/actions/runs/100':return run;
+      case '/actions/runs/100/attempts/1/jobs?per_page=100':return list('jobs',visible);
+      default:throw new Error('Unexpected request');
+    }
+  };
+  equal(await recovery.native(api,'100',source,'reading'),observe,'GitHub can defer the downstream closer until heartbeat finishes');
+  await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_continuation_ambiguous');
+  listed=[run];
+  visible.push(closer);
+  await refuses(()=>recovery.native(api,'100',source,'reading'),'heartbeat_job_invalid');
+  visible[0]={...observe,status:'completed',conclusion:'success'};
+  equal(await recovery.native(api,'100',source,'closing'),visible[0],'terminal preparation requires both real jobs and their ordered results');
+  visible=visible.slice(0,3);
+  await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_job_invalid');
+}
+
+async function pr1921ContinuationCases(){
+  const X=require('../tools/release_slot_1921_recovery');
+  const app='597ba988608322f5cb73ea878af5f1cc96f87019', source='a'.repeat(40);
+  const rec=installed(app,'48100029586'),r=rec.repository_release;
+  const slot={pr:1921,head_sha:'c9c18b2c3f0bcb9f2f2f0c2c1010f86a4de7635d',
+    comment_id:6930365076,owner_id:226193297,updated_at:'2026-12-08T15:56:04Z'};
+  const gatePaths=['max-tls-preflight.yml','max-production-health.yml',
+    'telegram-production-health.yml','modeled-conversion-monitor.yml'].map(name=>R.PREFIX+name);
+  const proofs=gatePaths.map((path,i)=>({path,run_id:String(2000+i),run_attempt:1,head_sha:source,conclusion:'success'}));
+  const originals=C.REQUIRED.map(([name],i)=>({path:R.PREFIX+name,run_id:String(1000+i),
+    run_attempt:1,head_sha:app,conclusion:name===C.ACTIVATION.file?'skipped':'success'}));
+  const recovery={kind:X.kind,source_sha:source,original_commit:'f2678cb82337bc04f0c8fa77caed4126f11922bc',
+    original_blob:'977cdceb4cc38935e1543b58bf1df1057818ee1f',
+    original_record_digest:'767c1e8a63f1d885bce51f860a29848c98d2ced0adc7b83517f2ba13b5805de0',
+    original_run_id:'48101784001',original_job_id:147602753262};
+  r.phase='pending_terminal';
+  r.closure={run_id:'3000',run_attempt:1,job:'release-slot-recovery',terminal_step:R.TERMINAL_STEP,
+    binding:slot,expected_terminal:R.terminalBody('installed',1921),gates:X.joinGates(originals,proofs),recovery};
+  equal(R.validateRelease(rec).release.closure.recovery,recovery,'typed continuation preserves exact original lineage');
+  equal(R.recoveryBranch(r),X.branch,'continuation must be a push of the one owner branch');
+  equal(r.closure.gates.filter(g=>g.head_sha===source),proofs,'the continuation replaces only the four unstarted proofs');
+  equal(r.closure.gates.find(g=>g.path.endsWith(C.ACTIVATION.file)).head_sha,app,'activation still belongs to original Deploy');
+  await refuses(()=>X.joinGates(originals,proofs.slice(1)),'pr1921_gate_proof_unavailable');
+  for(const [mutate,reason] of [
+    [x=>x.closure.binding.owner_id++,'invalid_pr1921_recovery'],
+    [x=>x.closure.recovery.original_run_id='1000','invalid_pr1921_recovery'],
+    [x=>x.closure.gates[0].head_sha=source,'invalid_gate_reference'],
+    [x=>x.closure.gates.find(g=>g.path===proofs[0].path).run_attempt=2,'invalid_gate_reference'],
+  ]){
+    const changed=copy(rec);
+    mutate(changed.repository_release);
+    await refuses(()=>R.validateRelease(changed),reason);
+  }
+  equal([147602751874,147602752842,147602750054,147602752420,147602753262,1].map(X.allowedLog),
+    [true,true,true,true,true,false],'first-attempt incident job logs are the only newly admitted read paths');
+  const refusal='deployment_release=refused reason=deployment_metadata_deadline';
+  assert.doesNotThrow(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'),refusal)); assertions++;
+  await refuses(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'+T+' '+refusal+'\n'),refusal),'pr1921_refusal_changed');
+  await refuses(()=>X.resolveGate({env:{},event:{},api:()=>{throw Error('unexpected read');}}),'pr1921_recovery_context_refused');
+  const loc={record:rec,commit:'b'.repeat(40),blob:'c'.repeat(40),record_digest:R.digest(rec)};
+  const uploader={id:1,run_attempt:1,steps:[{name:R.TERMINAL_BINDING_STEP+'${{ steps.prepared.outputs.record_digest }}',
+    number:4,status:'completed',conclusion:'success'}]};
+  const bad={...uploader,steps:[{...uploader.steps[0],name:R.TERMINAL_BINDING_STEP}]};
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,bad,1),
+    'pr1921_publication_step_unconfirmed');
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,uploader,2),
+    'pr1921_publication_step_unconfirmed');
+}
+
+async function main(){await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
+  execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
+  execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1818_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1662_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_exhausted_verify_1664_forward_regression.js')],{stdio:'inherit'});
+  execFileSync(process.execPath,['--test',path.join(__dirname,'run_telegram_health_1894_forward_regression.js')],{stdio:'inherit'});
   execFileSync('python3',[path.join(__dirname,'run_partial_install_1662_forward_sync.py')],{stdio:'inherit'});
   process.stdout.write('Deployment release regression: '+assertions+' assertions passed\n');}
-module.exports={rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
+module.exports={publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
 if(require.main===module)main().catch(e=>{process.stderr.write(String(e.stack||e)+'\n');process.exitCode=1;});
+
 
 

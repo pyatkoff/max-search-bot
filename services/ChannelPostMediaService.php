@@ -38,6 +38,19 @@ final class ChannelPostMediaService
         return $version === null ? null : $this->openVersion($version, $attachment);
     }
 
+    /** Existing Telegram editor, from its approved and current source version only. */
+    public function openTelegramHotelSourcePhoto(int $publicationId, int $versionId, int $hotelId): ?array
+    {
+        if ($publicationId < 1 || $versionId < 1 || $hotelId < 1) return null;
+        $post = $this->registry->publication($publicationId);
+        if ($post === null || ($post['project_key'] ?? '') !== 'anytour' || ($post['platform'] ?? '') !== 'telegram'
+            || ($post['bot_key'] ?? '') !== 'anyru_bot' || ($post['channel_id'] ?? '') !== '-1002262666616'
+            || ($post['version_id'] ?? null) !== $versionId || ($post['state'] ?? '') !== 'sent'
+            || ($post['snapshot']['metadata']['hotel_catalog_id'] ?? null) !== $hotelId
+            || count($post['snapshot']['attachments'] ?? []) !== 1) return null;
+        return $this->openVersion($post, 0);
+    }
+
     /** Best effort after response flush; no database, transcript or provider writes. */
     public function archiveVersion(array $version): bool
     {

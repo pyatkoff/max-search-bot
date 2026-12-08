@@ -75,6 +75,52 @@ class PromotedPricesTest(unittest.TestCase):
                     incomplete = prepare(snapshot(("max", BLOCK, "102233")), NOW, target_file=file)
                     self.assertEqual(self.seagull_hold(incomplete), "missing_or_duplicate_feed_offer")
 
+    def test_publication_hold_is_independent_of_its_sibling_and_of_price_availability(self):
+        targets = read_targets(TARGET_FILE.read_bytes())[415]
+        max_held = dict(targets["max"], hold="protected_post", button_url_sha256="a" * 64)
+        tg_held = dict(targets["telegram"], hold="pending_content_verification")
+        pair = snapshot(("max", BLOCK, "102233"), ("tg", BLOCK, "102233"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scope.json"
+            path.write_text(json.dumps([max_held, targets["telegram"]]), encoding="utf-8")
+            plan = prepare(pair, NOW, target_file=path)
+            self.assertEqual(plan["held_targets"], [max_held])
+            self.assertEqual(plan["held"], [])
+            self.assertEqual(len(plan["plans"]), 1)
+            row = plan["plans"][0]
+            self.assertEqual(row["telegram_publication_id"], targets["telegram"]["publication_id"])
+            self.assertNotIn("max_url", row)
+            self.assertNotIn("max_publication_id", row)
+
+            stale = prepare(snapshot(), NOW, target_file=path)
+            self.assertEqual(stale["held_targets"], [max_held])
+            self.assertEqual(self.seagull_hold(stale), "missing_or_duplicate_feed_offer")
+            self.assertEqual(stale["plans"], [])
+
+            path.write_text(json.dumps([max_held, tg_held]), encoding="utf-8")
+            plan = prepare(pair, NOW, target_file=path)
+            self.assertEqual(plan["held_targets"], [max_held, tg_held])
+            self.assertEqual(plan["plans"], [])
+            self.assertEqual(plan["held"], [{"hotel_id": 415, "reason": "all_targets_held"}])
+
+    def test_only_max_accepts_a_canonical_button_digest(self):
+        targets = read_targets(TARGET_FILE.read_bytes())[415]
+        binding = dict(targets["max"], button_url_sha256="a" * 64)
+        self.assertEqual(read_targets(json.dumps([binding]).encode())[415]["max"], binding)
+        for value in ("", "A" * 64, "a" * 63, "a" * 65, None, False):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid_promoted_target"):
+                read_targets(json.dumps([dict(binding, button_url_sha256=value)]).encode())
+        with self.assertRaisesRegex(ValueError, "invalid_promoted_target"):
+            read_targets(json.dumps([dict(targets["telegram"], button_url_sha256="a" * 64)]).encode())
+
+    def test_invalid_hold_and_hidden_target_duplicates_are_rejected(self):
+        binding = read_targets(TARGET_FILE.read_bytes())[415]["max"]
+        for reason in ("", "pending", None, False, []):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "invalid_promoted_target"):
+                read_targets(json.dumps([dict(binding, hold=reason)]).encode())
+        with self.assertRaisesRegex(ValueError, "duplicate_promoted_target"):
+            read_targets(json.dumps([binding, dict(binding, hold="protected_post")]).encode())
+
     def test_target_duplicates_and_wrong_channel_are_rejected(self):
         accepted = read_targets(TARGET_FILE.read_bytes())
         source = accepted[415]["telegram"]

@@ -161,6 +161,75 @@ function runCases(): void
     $all = inspectPublic($candidates, $digest, fn(string $id): string => $pages[$id]);
     verify('all matching HTML pages accepted', $all['public_verified'] === count($successfulRows));
 
+    [$delayedPlan, $delayedNative] = $candidates[0];
+    $previousCaption = 'Original commercial post';
+    $delayedPlan['target_caption_sha256'] = hash('sha256', $previousCaption);
+    $delayedPlan['target_photo_marker_sha256'] = hash('sha256', 'tgme_widget_message_photo_wrap 88888888');
+    $previousPage = publicPageFixture(array_replace($delayedPlan, ['next_caption'=>$previousCaption]), $delayedNative);
+    $previousPage = str_replace('99999999', '88888888', $previousPage);
+    $previousPage = preg_replace('~<a class="tgme_widget_message_inline_button"[^>]*>.*?</a>~', '', $previousPage);
+
+    $delayedCandidates = $candidates;
+    $delayedCandidates[0] = [$delayedPlan, $delayedNative];
+    $attempts = [];
+    $waits = [];
+    $recordWait = static function (int $seconds) use (&$waits): void { $waits[] = $seconds; };
+    $readDelayed = static function (string $message) use ($pages, $previousPage, $delayedNative, &$attempts): string {
+        $attempts[$message] = ($attempts[$message] ?? 0) + 1;
+        if ($message === $delayedNative['message_id'] && $attempts[$message] === 1) return $previousPage;
+        return $pages[$message];
+    };
+    $afterPropagation = inspectPublic($delayedCandidates, $digest, $readDelayed, $recordWait);
+    verify('only the exact earlier snapshot is read again and then admitted',
+        $afterPropagation['public_verified'] === count($candidates) && $waits === [30]
+        && $attempts[$delayedNative['message_id']] === 2 && array_sum($attempts) === count($candidates) + 1
+        && $afterPropagation['results'][0]['earlier_public_html_sha256'] === [hash('sha256', $previousPage)]);
+
+    $waits = [];
+    $remaining = inspectPublic([[$delayedPlan, $delayedNative]], $digest, fn(): string => $previousPage, $recordWait);
+    verify('old snapshot stays unverified after four bounded rechecks',
+        $remaining['public_verified'] === 0 && $remaining['public_unverified'] === 1 && $waits === [30, 45, 60, 60]
+        && count($remaining['results'][0]['earlier_public_html_sha256']) === 4);
+
+    $waits = [];
+    $unexpected = inspectPublic([[$delayedPlan, $delayedNative]], $digest,
+        fn(): string => str_replace($previousCaption, 'Another update', $previousPage), $recordWait);
+    verify('a different caption and old photo do not trigger retries',
+        $unexpected['public_verified'] === 0 && $waits === [] && !isset($unexpected['results'][0]['earlier_public_html_sha256']));
+
+    $videoPlan = $delayedPlan;
+    $mediaPath = '/file/captured_clip.mp4';
+    $videoPlan['target_photo_marker_sha256'] = hash('sha256', json_encode(
+        ['telegram-video-preimage-v1', $delayedNative['url'], $mediaPath, 62, []], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    $previousVideo = preg_replace('~<a class="tgme_widget_message_photo_wrap[^>]*></a>~',
+        '<div class="tgme_widget_message_video_player"><video src="https://cdn4.telesco.pe'.$mediaPath.'"></video>'
+        .'<span class="message_video_duration">1:02</span></div>', $previousPage);
+    $previousVideo = preg_replace('~(<time datetime="[^"]+"></time>)~',
+        '<a class="tgme_widget_message_date" href="'.$delayedNative['url'].'">$1</a>', $previousVideo);
+    $waits = []; $reads = 0;
+    $videoPropagation = inspectPublic([[$videoPlan, $delayedNative]], $digest,
+        static function (string $message) use ($previousVideo, $pages, &$reads): string {
+            return ++$reads === 1 ? $previousVideo : $pages[$message];
+        }, $recordWait);
+    verify('an exact old video can propagate to a verified photo after bounded waiting',
+        $videoPropagation['public_verified'] === 1 && $reads === 2 && $waits === [30]
+        && $videoPropagation['results'][0]['earlier_public_html_sha256'] === [hash('sha256', $previousVideo)]);
+    $waits = [];
+    $differentVideo = inspectPublic([[$videoPlan, $delayedNative]], $digest,
+        fn(): string => str_replace($mediaPath, '/file/different_clip.mp4', $previousVideo), $recordWait);
+    verify('a different public video stays unverified and is never retried',
+        $differentVideo['public_verified'] === 0 && $waits === []);
+
+    $waits = []; $reads = 0;
+    $unavailableAfterOld = inspectPublic([[$delayedPlan, $delayedNative]], $digest,
+        static function () use ($previousPage, &$reads): string {
+            if (++$reads === 1) return $previousPage;
+            throw new RuntimeException('public_history_unavailable');
+        }, $recordWait);
+    verify('a refused later read stops further waits and keeps the prior evidence',
+        $unavailableAfterOld['public_verified'] === 0 && $reads === 2 && $waits === [30]
+        && count($unavailableAfterOld['results'][0]['earlier_public_html_sha256']) === 1);
+
     $thirdMessage = $successfulRows[2]['target_message_id'];
     $readWithFailure = static function (string $message) use ($pages, $thirdMessage): string {
         if ($message === $thirdMessage) throw new RuntimeException('public_history_unavailable');
@@ -171,6 +240,29 @@ function runCases(): void
     array_splice($expectedHotels, 2, 1);
     verify('failed read in the middle preserves both earlier and later destinations',
         array_column($partial['verified_destinations'], 'hotel_id') === $expectedHotels && $partial['public_unverified'] === 1);
+
+    $waits = []; $reads = [];
+    $readTransient = static function (string $message) use ($pages, $thirdMessage, &$reads): string {
+        $reads[$message] = ($reads[$message] ?? 0) + 1;
+        if ($message === $thirdMessage && $reads[$message] === 1) {
+            throw new RuntimeException('public_history_transient');
+        }
+        return $pages[$message];
+    };
+    $recovered = inspectPublic($candidates, $digest, $readTransient, $recordWait);
+    verify('only the temporarily unavailable public post is read once more',
+        $recovered['verified_destinations'] === $all['verified_destinations'] && $waits === [5]
+        && $reads[$thirdMessage] === 2 && array_sum($reads) === count($candidates) + 1
+        && !isset($recovered['results'][2]['earlier_public_html_sha256']));
+
+    $waits = []; $reads = 0;
+    $stillUnavailable = inspectPublic([$candidates[2]], $digest, static function () use (&$reads): string {
+        ++$reads;
+        throw new RuntimeException('public_history_transient');
+    }, $recordWait);
+    verify('a persistent transport failure has a single retry and no route',
+        $stillUnavailable['public_unverified'] === 1 && $stillUnavailable['verified_destinations'] === []
+        && $stillUnavailable['results'][0]['reason'] === 'public_history_transient' && $reads === 2 && $waits === [5]);
 
     $changes = [
         'button'=>fn(string $page): string => str_replace('anyru_bot', 'another_bot', $page),

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+final class PromotedHotelPriceWindowClosed extends RuntimeException {}
+
 /**
  * Captions for confirmed promoted @anytour hotel publications.
  * Server CLI only. Consumes the public combined feed under the original PRICE
@@ -20,15 +22,17 @@ final class PromotedHotelPriceWriter
         private readonly ChannelPostRegistryService $registry,
         private readonly string $journal,
         private readonly ?Closure $publicReader = null,
+        private readonly ?Closure $requireWindow = null,
     ) {}
 
-    /** Protect original HTML formatting. New price suffix contains plain text. */
+    /** Protect original HTML formatting around the plain-text price block. */
     public static function maxHtml(string $old, string $new, array $markup): string
     {
         $old16 = mb_convert_encoding($old, 'UTF-16LE', 'UTF-8');
         $new16 = mb_convert_encoding($new, 'UTF-16LE', 'UTF-8');
         self::need(array_is_list($markup) && count($markup) <= 100, 'invalid_max_markup');
         usort($markup, static fn(array $a, array $b): int => ($a['from'] ?? -1) <=> ($b['from'] ?? -1));
+        $shifted = self::priceMarkup($old, $new, $markup, 'from');
         $tags = ['strong'=>'b', 'emphasized'=>'i', 'underline'=>'u', 'strikethrough'=>'s', 'monospaced'=>'code', 'link'=>'a'];
         $escape = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $slice = static function (string $text, int $offset, int $length): string {
@@ -38,16 +42,18 @@ final class PromotedHotelPriceWriter
         };
         $cursor = 0;
         $result = '';
-        foreach ($markup as $span) {
+        foreach ($markup as $index => $span) {
             $type = $span['type'] ?? null;
             $offset = $span['from'] ?? null;
+            $newOffset = $shifted[$index]['from'] ?? null;
             $length = $span['length'] ?? null;
-            self::need(is_string($type) && isset($tags[$type]) && is_int($offset) && is_int($length)
-                && $offset >= $cursor && $length > 0 && $offset + $length <= strlen($old16) / 2
-                && $offset + $length <= strlen($new16) / 2, 'unsupported_max_markup');
+            self::need(is_string($type) && isset($tags[$type]) && is_int($offset) && is_int($newOffset)
+                && is_int($length) && $offset >= 0 && $newOffset >= $cursor && $length > 0
+                && $offset + $length <= strlen($old16) / 2
+                && $newOffset + $length <= strlen($new16) / 2, 'unsupported_max_markup');
             $value = $slice($old16, $offset, $length);
-            self::need($value === $slice($new16, $offset, $length), 'price_overlaps_existing_markup');
-            $result .= $escape($slice($new16, $cursor, $offset - $cursor));
+            self::need($value === $slice($new16, $newOffset, $length), 'price_overlaps_existing_markup');
+            $result .= $escape($slice($new16, $cursor, $newOffset - $cursor));
             $attr = '';
             if ($type === 'link') {
                 $url = $span['url'] ?? null;
@@ -56,7 +62,7 @@ final class PromotedHotelPriceWriter
             }
             $tag = $tags[$type];
             $result .= '<'.$tag.$attr.'>'.$escape($value).'</'.$tag.'>';
-            $cursor = $offset + $length;
+            $cursor = $newOffset + $length;
         }
         return $result.$escape($slice($new16, $cursor, intdiv(strlen($new16), 2) - $cursor));
     }
@@ -65,18 +71,60 @@ final class PromotedHotelPriceWriter
     public static function revision(string $old, string $block, bool $telegram): string
     {
         $prefix = $old;
-        $split = strrpos($old, "\n\n".self::PRICE_PREFIX);
-        if ($split !== false) {
-            $previous = substr($old, $split + 2);
-            self::need(self::completePrice($previous), 'unexpected_existing_price_block');
+        $suffix = '';
+        $span = self::priceSpan($old);
+        if ($span !== null) {
+            [$start, $end] = $span;
+            $previous = substr($old, $start, $end - $start);
             if (self::observed($previous) > self::observed($block)) return $old;
-            $prefix = substr($old, 0, $split);
+            $prefix = substr($old, 0, $start - 2);
+            $suffix = substr($old, $end);
         }
-        self::need($prefix !== '' && !preg_match('/Цена найдена мониторингом|^\s*💰|[0-9][ \x{00a0}\x{202f}]*₽/mu', $prefix)
+        $editorialText = $prefix.$suffix;
+        self::need($prefix !== '' && !preg_match('/Цена найдена мониторингом|^\s*💰|[0-9][ \x{00a0}\x{202f}]*₽/mu', $editorialText)
             && self::completePrice($block), 'unexpected_caption_or_price');
-        $new = $prefix."\n\n".$block;
+        $new = $prefix."\n\n".$block.$suffix;
         self::need(!$telegram || strlen(mb_convert_encoding($new, 'UTF-16LE', 'UTF-8')) <= 2048, 'telegram_caption_limit');
         return $new;
+    }
+
+    private static function priceSpan(string $text): ?array
+    {
+        $separator = strpos($text, "\n\n".self::PRICE_PREFIX);
+        if ($separator === false) return null;
+        $start = $separator + 2;
+        $end = strpos($text, "\n\n", $start);
+        if ($end === false) $end = strlen($text);
+        self::need(self::completePrice(substr($text, $start, $end - $start)), 'unexpected_existing_price_block');
+        return [$start, $end];
+    }
+
+    private static function priceMarkup(string $old, string $new, array $markup, string $offsetKey): array
+    {
+        if ($markup === []) return $markup;
+        $span = self::priceSpan($old);
+        if ($span === null) return $markup;
+        [$start, $end] = $span;
+        $replacement = self::priceSpan($new);
+        self::need($replacement !== null && $replacement[0] === $start
+            && substr($old, 0, $start) === substr($new, 0, $start)
+            && substr($old, $end) === substr($new, $replacement[1]), 'price_editorial_text_changed');
+        $oldSuffix = intdiv(strlen(mb_convert_encoding(substr($old, 0, $end), 'UTF-16LE', 'UTF-8')), 2);
+        $newSuffix = intdiv(strlen(mb_convert_encoding(substr($new, 0, $replacement[1]), 'UTF-16LE', 'UTF-8')), 2);
+        $shift = $newSuffix - $oldSuffix;
+        if ($shift === 0) return $markup;
+        $startUnit = intdiv(strlen(mb_convert_encoding(substr($old, 0, $start), 'UTF-16LE', 'UTF-8')), 2);
+        foreach ($markup as $index => $item) {
+            $offset = $item[$offsetKey] ?? null;
+            $length = $item['length'] ?? null;
+            self::need(is_int($offset) && $offset >= 0 && is_int($length) && $length > 0, 'invalid_price_markup');
+            if ($offset >= $oldSuffix) {
+                $markup[$index][$offsetKey] = $offset + $shift;
+            } else {
+                self::need($offset + $length <= $startUnit, 'price_overlaps_existing_markup');
+            }
+        }
+        return $markup;
     }
 
     private static function completePrice(string $block): bool
@@ -97,13 +145,13 @@ final class PromotedHotelPriceWriter
     }
 
     /** Validate the entire plan before the first native edit, including hotels held for lack of a price. */
-    public static function jobsForPlan(array $plan, string $feedHash, string $targetBytes): array
+    public static function jobsForPlan(array $plan, string $feedHash, string $targetBytes, ?int $maxPublicationId = null): array
     {
         self::need(($plan['targets_sha256'] ?? null) === hash('sha256', $targetBytes)
             && ($plan['feed_sha256'] ?? null) === $feedHash, 'price_plan_mismatch');
         $rows = json_decode($targetBytes, true, 32, JSON_THROW_ON_ERROR);
         self::need(is_array($rows) && array_is_list($rows) && $rows !== [], 'invalid_promoted_targets');
-        $targets = $usedIds = $usedUrls = [];
+        $targets = $usedIds = $usedUrls = $heldTargets = [];
         $patterns = ['max'=>'~\Ahttps://max\.ru/anytour/[A-Za-z0-9_-]{1,100}\z~D',
             'telegram'=>'~\Ahttps://t\.me/anytour/[1-9][0-9]*\z~D'];
         foreach ($rows as $row) {
@@ -111,13 +159,37 @@ final class PromotedHotelPriceWriter
             $platform = $row['platform'] ?? null;
             $id = $row['publication_id'] ?? null;
             $url = $row['url'] ?? null;
-            self::need(is_array($row) && count($row) === 4 && is_int($hotel) && $hotel > 0
+            self::need(is_array($row) && is_int($hotel) && $hotel > 0
                 && is_int($id) && $id > 0 && is_string($platform) && isset($patterns[$platform])
                 && is_string($url) && preg_match($patterns[$platform], $url) === 1, 'invalid_promoted_target');
+            $held = array_key_exists('hold', $row);
+            $pinnedButton = array_key_exists('button_url_sha256', $row);
+            self::need(count($row) === 4 + (int)$held + (int)$pinnedButton
+                && (!$held || in_array($row['hold'], ['protected_post', 'pending_content_verification'], true)),
+                'invalid_promoted_target');
+            if ($pinnedButton) {
+                self::need($platform === 'max' && is_string($row['button_url_sha256'])
+                    && preg_match('/\A[0-9a-f]{64}\z/D', $row['button_url_sha256']) === 1, 'invalid_promoted_target');
+            }
             self::need(!isset($targets[$hotel][$platform]) && !isset($usedIds[$id]) && !isset($usedUrls[$url]),
                 'duplicate_promoted_target');
             $targets[$hotel][$platform] = $row;
             $usedIds[$id] = $usedUrls[$url] = true;
+            if ($held) $heldTargets[$id] = $row;
+        }
+        // Derive the writable scope from the registry. Check every reported hold, including mixed-platform hotels.
+        foreach ($heldTargets as $target) unset($targets[$target['hotel_id']][$target['platform']]);
+        $reportedHolds = array_key_exists('held_targets', $plan) ? $plan['held_targets'] : [];
+        self::need(is_array($reportedHolds) && array_is_list($reportedHolds)
+            && count($reportedHolds) === count($heldTargets), 'price_plan_mismatch');
+        foreach ($reportedHolds as $reported) {
+            $id = $reported['publication_id'] ?? null;
+            self::need(is_array($reported) && is_int($id) && isset($heldTargets[$id])
+                && count($reported) === count($heldTargets[$id]), 'price_plan_mismatch');
+            foreach ($heldTargets[$id] as $key => $value) {
+                self::need(($reported[$key] ?? null) === $value, 'price_plan_mismatch');
+            }
+            unset($heldTargets[$id]);
         }
         self::need(($plan['target_hotels'] ?? null) === count($targets)
             && is_array($plan['plans'] ?? null) && array_is_list($plan['plans'])
@@ -126,13 +198,14 @@ final class PromotedHotelPriceWriter
         foreach ($plan['held'] as $held) {
             $hotel = $held['hotel_id'] ?? null;
             self::need(is_int($hotel) && isset($targets[$hotel]) && is_string($held['reason'] ?? null)
-                && $held['reason'] !== '', 'price_plan_mismatch');
+                && $held['reason'] !== '' && (($targets[$hotel] === []) === ($held['reason'] === 'all_targets_held')),
+                'price_plan_mismatch');
             unset($targets[$hotel]);
         }
         $jobs = [];
         foreach ($plan['plans'] as $row) {
             $hotel = $row['hotel_id'] ?? null;
-            self::need(is_int($hotel) && isset($targets[$hotel]) && is_string($row['price_block'] ?? null)
+            self::need(is_int($hotel) && !empty($targets[$hotel]) && is_string($row['price_block'] ?? null)
                 && self::completePrice($row['price_block']), 'price_plan_mismatch');
             $bindingFields = preg_grep('/_(?:url|publication_id)\z/D', array_keys($row));
             self::need(count($bindingFields) === 2 * count($targets[$hotel]), 'price_plan_mismatch');
@@ -146,30 +219,57 @@ final class PromotedHotelPriceWriter
                 }
                 self::need(($row[$urlKey] ?? null) === $target['url']
                     && ($row[$idKey] ?? null) === $target['publication_id'], 'price_plan_mismatch');
-                $jobs[] = ['hotel'=>$hotel, 'platform'=>$platform, 'publication'=>$target['publication_id'],
+                $job = ['hotel'=>$hotel, 'platform'=>$platform, 'publication'=>$target['publication_id'],
                     'url'=>$target['url'], 'price_block'=>$row['price_block']];
+                if (isset($target['button_url_sha256'])) $job['button_url_sha256'] = $target['button_url_sha256'];
+                $jobs[] = $job;
             }
             unset($targets[$hotel]);
         }
         self::need($targets === [], 'price_plan_mismatch');
+        if ($maxPublicationId !== null) {
+            $jobs = array_values(array_filter($jobs, static fn(array $job): bool =>
+                $job['platform'] === 'max' && $job['publication'] === $maxPublicationId));
+            self::need(count($jobs) === 1, 'max_publication_price_not_eligible');
+        }
         return $jobs;
     }
 
-    public function run(array $plan, string $feedHash, bool $apply): array
+    public function run(array $plan, string $feedHash, bool $apply, ?int $maxPublicationId = null,
+        ?array $allowedPublicationIds = null): array
     {
         $targetBytes = file_get_contents(self::TARGET_FILE);
         self::need(is_string($targetBytes), 'promoted_targets_unavailable');
+        $jobs = self::jobsForPlan($plan, $feedHash, $targetBytes, $maxPublicationId);
+        if ($allowedPublicationIds !== null) {
+            self::need(array_is_list($allowedPublicationIds), 'invalid_publication_scope');
+            $allowed = [];
+            foreach ($allowedPublicationIds as $publicationId) {
+                self::need(is_int($publicationId) && $publicationId > 0 && !isset($allowed[$publicationId]),
+                    'invalid_publication_scope');
+                $allowed[$publicationId] = true;
+            }
+            self::need($maxPublicationId === null || isset($allowed[$maxPublicationId]), 'publication_outside_scope');
+            $jobs = array_filter($jobs, static fn(array $job): bool => isset($allowed[$job['publication']]));
+        }
         $out = [];
-        foreach (self::jobsForPlan($plan, $feedHash, $targetBytes) as $item) {
+        foreach ($jobs as $item) {
             $block = $item['price_block'];
-            unset($item['price_block']);
+            $buttonHash = $item['button_url_sha256'] ?? null;
+            unset($item['price_block'], $item['button_url_sha256']);
             $attempted = false;
+            $unresolved = null;
             try {
+                if ($apply) $this->checkWindow();
                 $item += $this->update($item['publication'], $item['platform'], $item['url'], $item['hotel'],
-                    $block, $apply, $attempted);
+                    $block, $apply, $attempted, $unresolved, $buttonHash);
+            } catch (PromotedHotelPriceWindowClosed $error) {
+                if ($unresolved !== null) $item['pending_result'] = $unresolved;
+                $out[] = $item + ['result'=>'window_closed_before_write', 'reason'=>$error->getMessage()];
+                break;
             } catch (Throwable $error) {
                 $reason = $error->getMessage();
-                $item += ['result'=>$attempted ? 'unknown_after_write' : 'held_before_write',
+                $item += ['result'=>$attempted ? 'unknown_after_write' : ($unresolved ?? 'held_before_write'),
                     'reason'=>preg_match('/^[a-z0-9_]{1,100}$/D', $reason) ? $reason : 'native_editor_error'];
             }
             $out[] = $item;
@@ -178,8 +278,27 @@ final class PromotedHotelPriceWriter
         return $out;
     }
 
-    private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply, bool &$attempted): array
+    private function checkWindow(): void
     {
+        if ($this->requireWindow === null) return;
+        try {
+            ($this->requireWindow)();
+        } catch (Throwable $error) {
+            $reason = $error->getMessage();
+            throw new PromotedHotelPriceWindowClosed(
+                preg_match('/^[a-z0-9_]{1,100}$/D', $reason) ? $reason : 'promoted_window_unavailable', 0, $error);
+        }
+    }
+
+    private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply,
+        bool &$attempted, ?string &$unresolved = null, ?string $buttonHash = null): array
+    {
+        $prior = $this->readJournal($id);
+        if (($prior['state'] ?? null) === 'started') {
+            $unresolved = 'unknown_after_write';
+            throw new RuntimeException('previous_price_edit_unknown');
+        }
+        if (($prior['state'] ?? null) === 'provider_verified') $unresolved = 'provider_verified_public_pending';
         $post = $this->registry->publication($id);
         $channel = $platform === 'max' ? self::MAX_CHANNEL : self::TG_CHANNEL;
         self::need(is_array($post) && $post['project_key'] === 'anytour' && $post['platform'] === $platform
@@ -188,49 +307,53 @@ final class PromotedHotelPriceWriter
         $snapshot = $post['snapshot'];
         $canonicalId = $snapshot['metadata']['hotel_catalog_id'] ?? null;
         self::need($canonicalId === null || (int)$canonicalId === $hotel, 'original_hotel_mismatch');
+        if ($buttonHash !== null) {
+            $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
+            self::need($buttonUrl !== '' && hash('sha256', $buttonUrl) === $buttonHash, 'original_hotel_button_mismatch');
+        }
         $check = $this->pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (
             state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
         $check->execute([$id]);
         self::need($post['state'] === 'sent' && (int)$check->fetchColumn() === 0, 'original_operation_held');
 
-        $prior = $this->readJournal($id);
-        if (($prior['state'] ?? null) === 'started') throw new RuntimeException('previous_price_edit_unknown');
         $observed = self::observed($block);
         self::need($observed <= time() && time() - $observed < 129600, 'offer_expired_before_write');
         $published = $this->readPublicPost($platform, $url);
         self::need($published['caption'] === $snapshot['text'], 'public_caption_differs_from_registry');
         $new = self::revision($snapshot['text'], $block, $platform === 'telegram');
-        if ($new === $snapshot['text']) {
-            // A delayed public read closes the original provider receipt, never a new edit.
-            if (($prior['state'] ?? null) === 'provider_verified') {
-                self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
-                    && ($prior['url'] ?? null) === $url
-                    && is_int($prior['version'] ?? null) && $prior['version'] > 0
-                    && ($prior['new_version'] ?? null) === $post['version_id']
-                    && ($prior['next_hash'] ?? null) === hash('sha256', $snapshot['text'])
-                    && is_int($prior['at'] ?? null) && $prior['at'] > 0
-                    && ($snapshot['metadata']['source_event_id'] ?? null) === 'promoted-price:'.$id.':'.$prior['at']
-                    && ($snapshot['metadata']['observation_kind'] ?? null) === 'authorized_admin_content_edit',
-                    'previous_price_receipt_mismatch');
-                if ($platform === 'telegram') {
-                    $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
-                    $buttonText = (string)$post['channel']['button_text'];
-                    self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
-                    self::need($published['buttons'] === [['text'=>$buttonText, 'url'=>$buttonUrl]],
-                        'public_telegram_button_unverified');
-                }
-                if ($apply) {
-                    $fresh = $this->registry->publication($id);
-                    $check->closeCursor();
-                    $check->execute([$id]);
-                    self::need($fresh === $post, 'publication_changed_before_reconcile');
-                    self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_reconcile');
-                    $prior['state'] = 'verified';
-                    $this->writeJournal($id, $prior);
-                }
+        // Close the original edit against its own public image before considering a new offer.
+        if (($prior['state'] ?? null) === 'provider_verified') {
+            self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
+                && ($prior['url'] ?? null) === $url
+                && is_int($prior['version'] ?? null) && $prior['version'] > 0
+                && ($prior['new_version'] ?? null) === $post['version_id']
+                && ($prior['next_hash'] ?? null) === hash('sha256', $snapshot['text'])
+                && is_int($prior['at'] ?? null) && $prior['at'] > 0
+                && ($snapshot['metadata']['source_event_id'] ?? null) === 'promoted-price:'.$id.':'.$prior['at']
+                && ($snapshot['metadata']['observation_kind'] ?? null) === 'authorized_admin_content_edit',
+                'previous_price_receipt_mismatch');
+            if ($platform === 'telegram') {
+                $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
+                $buttonText = ChannelPostButtonTransport::buttonLabel($post);
+                self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
+                self::need($published['buttons'] === [['text'=>$buttonText, 'url'=>$buttonUrl]],
+                    'public_telegram_button_unverified');
             }
-            return ['result'=>'already_current', 'public_verified'=>true];
+            if ($apply) {
+                $fresh = $this->registry->publication($id);
+                $check->closeCursor();
+                $check->execute([$id]);
+                self::need($fresh === $post, 'publication_changed_before_reconcile');
+                self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_reconcile');
+                $this->checkWindow();
+                $prior['state'] = 'verified';
+                $this->writeJournal($id, $prior);
+            }
+            if ($new !== $snapshot['text']) {
+                return ['result'=>$apply ? 'previous_edit_reconciled' : 'previous_edit_pending', 'public_verified'=>true];
+            }
         }
+        if ($new === $snapshot['text']) return ['result'=>'already_current', 'public_verified'=>true];
         $channelKey = $platform.':'.(int)$post['channel']['config_version'];
         if (!isset($this->channelsVerified[$channelKey])) {
             $config = $post['channel'];
@@ -240,7 +363,7 @@ final class PromotedHotelPriceWriter
         self::need($this->channelsVerified[$channelKey], 'channel_edit_rights_unverified');
         $photo = self::photo($snapshot, $platform);
         $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
-        $buttonText = (string)$post['channel']['button_text'];
+        $buttonText = ChannelPostButtonTransport::buttonLabel($post);
         self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
         $markup = $snapshot['markup'];
         $forward = null;
@@ -253,19 +376,24 @@ final class PromotedHotelPriceWriter
             $forward = $native['metadata']['link'] ?? null;
             $markup = $native['markup'];
             $body = ['text'=>self::maxHtml($native['text'], $new, $markup), 'format'=>'html'];
+            $markup = self::priceMarkup($native['text'], $new, $markup, 'from');
         } else {
             $button = [['text'=>$buttonText, 'url'=>$buttonUrl]];
             self::need($published['buttons'] === $button, 'public_telegram_button_unverified');
             $old16 = mb_convert_encoding($snapshot['text'], 'UTF-16LE', 'UTF-8');
             $new16 = mb_convert_encoding($new, 'UTF-16LE', 'UTF-8');
-            foreach ($markup as $span) {
+            $shifted = self::priceMarkup($snapshot['text'], $new, $markup, 'offset');
+            foreach ($markup as $index => $span) {
                 $offset = $span['offset'] ?? null;
+                $newOffset = $shifted[$index]['offset'] ?? null;
                 $length = $span['length'] ?? null;
-                self::need(is_int($offset) && $offset >= 0 && is_int($length) && $length > 0
-                    && ($offset + $length) * 2 <= min(strlen($old16), strlen($new16))
-                    && substr($old16, $offset * 2, $length * 2) === substr($new16, $offset * 2, $length * 2),
+                self::need(is_int($offset) && $offset >= 0 && is_int($newOffset) && $newOffset >= 0
+                    && is_int($length) && $length > 0 && ($offset + $length) * 2 <= strlen($old16)
+                    && ($newOffset + $length) * 2 <= strlen($new16)
+                    && substr($old16, $offset * 2, $length * 2) === substr($new16, $newOffset * 2, $length * 2),
                     'price_overlaps_existing_markup');
             }
+            $markup = $shifted;
             $body = ['caption'=>$new, 'caption_entities'=>$markup, 'reply_markup'=>['inline_keyboard'=>[$button]]];
         }
         if (!$apply) return ['result'=>'eligible', 'public_verified'=>true];
@@ -274,6 +402,7 @@ final class PromotedHotelPriceWriter
         $check->execute([$id]);
         self::need($fresh === $post && time() - $observed < 129600, 'publication_changed_before_edit');
         self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_edit');
+        $this->checkWindow();
         $requestAt = (int)floor(microtime(true) * 1000);
         $record = ['state'=>'started','platform'=>$platform,'hotel'=>$hotel,'url'=>$url,'version'=>$post['version_id'],
             'at'=>$requestAt,'next_hash'=>hash('sha256',$new)];
@@ -381,7 +510,7 @@ final class PromotedHotelPriceWriter
     {
         if ($platform === 'max') {
             self::need(preg_match('~\Ahttps://max\.ru/anytour/[A-Za-z0-9_-]{11}\z~D', $url) === 1, 'max_public_url_invalid');
-            return ['caption'=>self::maxPublicCaption(self::publicBytes($url)),'buttons'=>[]];
+            return ['caption'=>self::maxPublicCaption(self::publicBytes($url), $url),'buttons'=>[]];
         }
         self::need(preg_match('~\Ahttps://t\.me/anytour/([1-9][0-9]{0,9})\z~D', $url, $match) === 1, 'telegram_public_url_invalid');
         $mid = $match[1];
@@ -405,10 +534,28 @@ final class PromotedHotelPriceWriter
         return ['caption'=>$caption,'buttons'=>$buttons];
     }
 
-    public static function maxPublicCaption(string $html): string
+    public static function maxPublicCaption(string $html, ?string $expectedUrl = null): string
     {
-        self::need(preg_match('~message:\{text:("(?:[^"\\\\]|\\\\.)*")~', $html, $match) === 1, 'max_public_caption_unavailable');
-        $caption = json_decode($match[1], true, 16, JSON_THROW_ON_ERROR);
+        $encoded = null;
+        if ($expectedUrl !== null) {
+            // Current MAX pages put the public link and timestamps before the caption.
+            $quoted = '"(?:[^"\\\\]|\\\\.)*"';
+            $pattern = '~\bmessage:\{id:[1-9][0-9]{0,19},link:('.$quoted.'),createdAt:'.$quoted
+                .',updatedAt:(?:'.$quoted.'|null),text:('.$quoted.')(?=[,}])~';
+            $count = preg_match_all($pattern, $html, $messages, PREG_SET_ORDER);
+            self::need($count !== false, 'max_public_caption_unavailable');
+            if ($count > 0) {
+                $matches = array_values(array_filter($messages, static fn(array $message): bool =>
+                    json_decode($message[1], true, 16, JSON_THROW_ON_ERROR) === $expectedUrl));
+                self::need(count($matches) === 1, 'max_public_caption_unavailable');
+                $encoded = $matches[0][2];
+            }
+        }
+        if ($encoded === null) {
+            self::need(preg_match('~message:\{text:("(?:[^"\\\\]|\\\\.)*")~', $html, $match) === 1, 'max_public_caption_unavailable');
+            $encoded = $match[1];
+        }
+        $caption = json_decode($encoded, true, 16, JSON_THROW_ON_ERROR);
         // The MAX public renderer stores an HTML-escaped text value in its data block.
         return html_entity_decode($caption, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }

@@ -4,6 +4,7 @@ if (PHP_SAPI !== 'cli') exit(1);
 ob_start();
 require_once __DIR__.'/fixtures/client_onboarding_fixture.php';
 require_once dirname(__DIR__).'/services/AnyTourPublisherBotConnection.php';
+require_once dirname(__DIR__).'/config/AnyTourPublisherHotelButtonWave.php';
 
 function publisherCheck(string $label, bool $ok): void
 {
@@ -292,6 +293,367 @@ try {
     publisherCheck('publisher use leaves the credential version and encrypted record unchanged', $connection->status(1)['version'] === 1
         && (string)file_get_contents($tmp.'/vault/connection.json') === $registryPreimage && !$pdo->inTransaction());
 
+    // The 1047 pilot has its own transport and an immutable request, not a
+    // caller-selectable target for the legacy Aloft capability. No network I/O.
+    $pilotCalls = [];
+    $pilotHook = null;
+    $pilotNative = static function ($candidate, $method, $path, $query, $body) use ($token, &$pilotCalls, &$pilotHook): array {
+        if ($candidate !== $token) throw new LogicException('wrong_synthetic_pilot_credential');
+        $pilotCalls[] = [$method, $path, $query, $body];
+        $result = match ($path) {
+            'getMe'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true],
+            'getChatMember'=>['user'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true], 'status'=>'administrator', 'can_edit_messages'=>true],
+            'getChat'=>['id'=>-1001845835645, 'type'=>'channel', 'username'=>'anytour'],
+            'editMessageReplyMarkup'=>['message_id'=>1047, 'chat'=>['id'=>-1001845835645, 'type'=>'channel'], 'reply_markup'=>$body['reply_markup']],
+            default=>throw new LogicException('unexpected_synthetic_pilot_method'),
+        };
+        if ($pilotHook) $result = $pilotHook($path, $result);
+        return ['http'=>200, 'data'=>['ok'=>true, 'result'=>$result], 'transport_error'=>false];
+    };
+    $pilot = new AnyTourPublisherBotConnection($tmp.'/vault', $reader, $native, $pilotNative);
+    $pilotBody = ['chat_id'=>'-1001845835645', 'message_id'=>'1047', 'reply_markup'=>['inline_keyboard'=>[
+        [['text'=>'Подробнее об отеле', 'url'=>'https://example.invalid/lusso?hotel=old']],
+        [['text'=>'Связаться', 'url'=>'https://t.me/ANYTOURBOT_bot?start=existing_lusso']],
+        [['text'=>'Другие даты', 'url'=>'https://example.invalid/lusso/dates#existing']],
+    ]]];
+    publisherCheck('pilot accepts three existing URL buttons without requiring the transfer CTA',
+        ChannelPostApiTransport::publisherKeyboardPilotPayload($pilotBody) === $pilotBody);
+    $invalidPilotBodies = [
+        array_replace($pilotBody, ['message_id'=>'1678']),
+        array_replace($pilotBody, ['message_id'=>'1048']),
+        array_replace($pilotBody, ['chat_id'=>'-1001845835646']),
+        $pilotBody + ['caption'=>'must not change'],
+        $pilotBody + ['media'=>['type'=>'photo', 'media'=>'must_not_send']],
+        $pilotBody + ['business_connection_id'=>'must_not_send'],
+        array_replace($pilotBody, ['reply_markup'=>['inline_keyboard'=>[]]]),
+        array_replace($pilotBody, ['reply_markup'=>['inline_keyboard'=>array_fill(0, 4, $pilotBody['reply_markup']['inline_keyboard'][0])]]),
+        array_replace($pilotBody, ['reply_markup'=>['inline_keyboard'=>[array_fill(0, 4, $pilotBody['reply_markup']['inline_keyboard'][0][0])]]]),
+        array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['url'=>'http://example.invalid/lusso']]]]]),
+        array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['url'=>'https://user:password@example.invalid/lusso']]]]]),
+        array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['url'=>"https://example.invalid/\r\nother"]]]]]),
+        array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['text'=>"line\nbreak"]]]]]),
+        array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['text'=>"\xff"]]]]]),
+        array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['callback_data'=>'different_action']]]]]),
+        array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['web_app'=>['url'=>'https://example.invalid/']]]]]]),
+    ];
+    $pilotVaultBefore = publisherFiles($tmp.'/vault');
+    $legacyBeforePilot = count($publisherCalls);
+    foreach ($invalidPilotBodies as $invalidBody) {
+        publisherCheck('pilot transport payload refuses an unrelated or unsupported request',
+            ChannelPostApiTransport::publisherKeyboardPilotPayload($invalidBody) === null);
+        publisherRefuses('publisher_operation_forbidden', fn()=>$pilot->withPublisherKeyboardPilot(1, 1, $invalidBody, $readPublisher, true));
+    }
+    foreach ([0, 2, 3] as $actor)
+        publisherRefuses('forbidden', fn()=>$pilot->withPublisherKeyboardPilot($actor, 1, $pilotBody, $readPublisher));
+    publisherRefuses('context_changed', fn()=>$pilot->withPublisherKeyboardPilot(1, 2, $pilotBody, $readPublisher));
+    publisherRefuses('publisher_operation_forbidden', fn()=>$publisher->withPublisher(1, 1,
+        static fn($binding, $request)=>$request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody), true));
+    publisherCheck('pilot admission leaves both transports and credentials untouched', $pilotCalls === []
+        && count($publisherCalls) === $legacyBeforePilot && publisherFiles($tmp.'/vault') === $pilotVaultBefore);
+
+    publisherRefuses('publisher_verification_required', fn()=>$pilot->withPublisherKeyboardPilot(1, 1, $pilotBody,
+        static fn($binding, $request)=>$request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody), true));
+    publisherRefuses('publisher_operation_forbidden', fn()=>$pilot->withPublisherKeyboardPilot(1, 1, $pilotBody,
+        static function ($binding, $request) use ($readPublisher, $pilotBody): array {
+            $readPublisher($binding, $request);
+            return $request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody);
+        }));
+    foreach (['getMe', 'getChatMember', 'getChat'] as $wrongNative) {
+        $pilotHook = static function ($path, $result) use ($wrongNative): array {
+            if ($path === $wrongNative) {
+                if ($path === 'getMe') $result['username'] = 'anyru_bot';
+                elseif ($path === 'getChatMember') $result['can_edit_messages'] = false;
+                else $result['id'] = -1001845835646;
+            }
+            return $result;
+        };
+        publisherRefuses('publisher_verification_required', fn()=>$pilot->withPublisherKeyboardPilot(1, 1, $pilotBody,
+            static function ($binding, $request) use ($readPublisher, $pilotBody): array {
+                $readPublisher($binding, $request);
+                return $request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody);
+            }, true));
+    }
+    publisherCheck('pilot requires its own fresh identity rights and channel before writing',
+        !in_array('editMessageReplyMarkup', array_column($pilotCalls, 1), true));
+    $pilotHook = null;
+    $pilotCalls = [];
+    $editedPilot = $pilot->withPublisherKeyboardPilot(1, 1, $pilotBody,
+        static function ($binding, $request) use ($readPublisher, $pilotBody, $button, $invalidRequests): array {
+            $readPublisher($binding, $request);
+            foreach ($invalidRequests as $arguments)
+                publisherRefuses('publisher_operation_forbidden', fn()=>$request(...$arguments));
+            foreach ([$button,
+                array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['url'=>'https://example.invalid/another-hotel']]]]]),
+                array_replace_recursive($pilotBody, ['reply_markup'=>['inline_keyboard'=>[[['text'=>'unapproved label']]]]]),
+            ] as $changedBody)
+                publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageReplyMarkup', [], $changedBody));
+            $response = $request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody));
+            return $response;
+        }, true);
+    publisherCheck('pilot sends exactly the frozen keyboard once through its separate transport',
+        array_column($pilotCalls, 1) === ['getMe', 'getChatMember', 'getChat', 'editMessageReplyMarkup']
+        && $pilotCalls[3][3] === $pilotBody && $editedPilot['data']['result']['message_id'] === 1047
+        && count($publisherCalls) === $legacyBeforePilot);
+
+    $referencedBody = $pilotBody;
+    $mutableUrl = $pilotBody['reply_markup']['inline_keyboard'][0][0]['url'];
+    $referencedBody['reply_markup']['inline_keyboard'][0][0]['url'] = &$mutableUrl;
+    $pilotCalls = [];
+    $pilot->withPublisherKeyboardPilot(1, 1, $referencedBody,
+        static function ($binding, $request) use ($readPublisher, $pilotBody, $referencedBody, &$mutableUrl): array {
+            $readPublisher($binding, $request);
+            $mutableUrl = 'https://example.invalid/substituted-after-admission';
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageReplyMarkup', [], $referencedBody));
+            return $request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody);
+        }, true);
+    publisherCheck('caller references cannot mutate the admitted keyboard during a lease', $pilotCalls[3][3] === $pilotBody);
+
+    $pilotHook = static function ($path, $result) use ($token): array {
+        if ($path === 'editMessageReplyMarkup') throw new RuntimeException('Synthetic uncertain pilot '.$token);
+        return $result;
+    };
+    $pilotCalls = [];
+    $uncertainPilot = $pilot->withPublisherKeyboardPilot(1, 1, $pilotBody,
+        static function ($binding, $request) use ($readPublisher, $pilotBody, $button): array {
+            $readPublisher($binding, $request);
+            $response = $request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody));
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageReplyMarkup', [], $button));
+            return $response;
+        }, true);
+    publisherCheck('unknown pilot outcome cannot retry or fall back to the legacy transport',
+        $uncertainPilot === ['http'=>0, 'data'=>null, 'transport_error'=>true]
+        && array_column($pilotCalls, 1) === ['getMe', 'getChatMember', 'getChat', 'editMessageReplyMarkup']
+        && count($publisherCalls) === $legacyBeforePilot);
+    $pilotHook = static function ($path, $result) use ($tmp, $registryPreimage): array {
+        if ($path === 'getMe') {
+            $changed = json_decode($registryPreimage, true, 512, JSON_THROW_ON_ERROR);
+            $changed['version'] = 2;
+            file_put_contents($tmp.'/vault/connection.json', json_encode($changed, JSON_THROW_ON_ERROR));
+        }
+        return $result;
+    };
+    $pilotCalls = [];
+    publisherRefuses('context_changed', fn()=>$pilot->withPublisherKeyboardPilot(1, 1, $pilotBody, $readPublisher, true));
+    publisherCheck('pilot credential rotation stops before the next provider request', array_column($pilotCalls, 1) === ['getMe']);
+    file_put_contents($tmp.'/vault/connection.json', $registryPreimage);
+    $pilotHook = null;
+    $escapedPilot = null;
+    $pilot->withPublisherKeyboardPilot(1, 1, $pilotBody,
+        static function ($binding, $request) use (&$escapedPilot): array { $escapedPilot = $request; return []; });
+    publisherRefuses('publisher_scope_closed', fn()=>$escapedPilot('telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody));
+    publisherRefuses('publisher_invalid_result', fn()=>$pilot->withPublisherKeyboardPilot(1, 1, $pilotBody,
+        static fn($binding, $request)=>['request'=>$request]));
+    publisherCheck('pilot leaves stored credentials and the registry transaction state unchanged',
+        (string)file_get_contents($tmp.'/vault/connection.json') === $registryPreimage
+        && $connection->status(1)['version'] === 1 && !$pdo->inTransaction());
+
+    // The hotel continuation admits only one reply-markup call for one of the
+    // four installed targets. Caption and media fields have no transport path.
+    $buttonWaveDigest = AnyTourPublisherHotelButtonWave::DIGEST;
+    $hotelButtonBody = ['chat_id'=>'-1001845835645', 'message_id'=>'1056',
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>'✈️ Рассчитать на мои даты',
+            'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('H', 24)]]]]];
+    publisherCheck('button wave accepts only its installed target and one hotel CTA',
+        ChannelPostApiTransport::publisherHotelButtonPayload($hotelButtonBody, $buttonWaveDigest) === $hotelButtonBody
+        && ChannelPostApiTransport::publisherHotelButtonPayload(array_replace($hotelButtonBody,
+            ['message_id'=>'1058']), $buttonWaveDigest) === null
+        && ChannelPostApiTransport::publisherHotelButtonPayload($hotelButtonBody +
+            ['media'=>['type'=>'photo']], $buttonWaveDigest) === null);
+    $hotelButtonCalls = [];
+    $hotelButtonNative = static function ($candidate, $method, $path, $query, $body, $wave)
+        use ($token, &$hotelButtonCalls, $buttonWaveDigest): array {
+        if ($candidate !== $token || $wave !== $buttonWaveDigest) throw new LogicException('wrong_button_wave_scope');
+        $hotelButtonCalls[] = [$method, $path, $query, $body];
+        $result = match ($path) {
+            'getMe'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true],
+            'getChatMember'=>['user'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true],
+                'status'=>'administrator', 'can_edit_messages'=>true],
+            'getChat'=>['id'=>-1001845835645, 'type'=>'channel', 'username'=>'anytour'],
+            'editMessageReplyMarkup'=>['message_id'=>1056, 'chat'=>['id'=>-1001845835645, 'type'=>'channel'],
+                'reply_markup'=>$body['reply_markup']],
+            default=>throw new LogicException('unexpected_button_wave_method'),
+        };
+        return ['http'=>200, 'data'=>['ok'=>true, 'result'=>$result], 'transport_error'=>false];
+    };
+    $hotelButton = new AnyTourPublisherBotConnection($tmp.'/vault', $reader, $native, null, null, $hotelButtonNative);
+    $hotelButtonResult = $hotelButton->withPublisherHotelButton(1, 1, $buttonWaveDigest, $hotelButtonBody,
+        static function ($binding, $request) use ($readPublisher, $hotelButtonBody): array {
+            $readPublisher($binding, $request);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST',
+                'editMessageMedia', [], $hotelButtonBody));
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST',
+                'editMessageReplyMarkup', [], array_replace($hotelButtonBody, ['message_id'=>'1077'])));
+            $response = $request('telegram', 'POST', 'editMessageReplyMarkup', [], $hotelButtonBody);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST',
+                'editMessageReplyMarkup', [], $hotelButtonBody));
+            return $response;
+        });
+    publisherCheck('button wave performs one frozen markup edit and no media request',
+        array_column($hotelButtonCalls, 1) === ['getMe','getChatMember','getChat','editMessageReplyMarkup']
+        && $hotelButtonCalls[3][3] === $hotelButtonBody
+        && $hotelButtonResult['data']['result']['message_id'] === 1056);
+
+    // The separately authorized media pilot retains the same credential lease.
+    // Both ordinary markup capabilities remain outside this exact media scope.
+    $images = require __DIR__.'/fixtures/channel_post_media_images.php';
+    $mediaBody = ['chat_id'=>'-1001845835645', 'message_id'=>'1058',
+        'media'=>['type'=>'photo', 'media'=>'attach://hotel_photo',
+            'caption'=>"Amwaj Rotana Jumeirah Beach\nПроверенная подпись гостиницы.", 'caption_entities'=>[]],
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>'✈️ Рассчитать на мои даты',
+            'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('S', 24)]]]],
+        'photo'=>['base64'=>$images['image/jpeg'], 'sha256'=>hash('sha256', base64_decode($images['image/jpeg'], true))]];
+    $mediaCalls = [];
+    $mediaHook = null;
+    $mediaNative = static function ($candidate, $method, $path, $query, $body) use ($token, &$mediaCalls, &$mediaHook): array {
+        if ($candidate !== $token) throw new LogicException('wrong_synthetic_media_credential');
+        $mediaCalls[] = [$method, $path, $query, $body];
+        $result = match ($path) {
+            'getMe'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true],
+            'getChatMember'=>['user'=>['id'=>123456, 'username'=>'ANYTOURBOT_bot', 'is_bot'=>true], 'status'=>'administrator', 'can_edit_messages'=>true],
+            'getChat'=>['id'=>-1001845835645, 'type'=>'channel', 'username'=>'anytour'],
+            'editMessageMedia'=>['message_id'=>1058, 'chat'=>['id'=>-1001845835645, 'type'=>'channel'],
+                'caption'=>$body['media']['caption'], 'reply_markup'=>$body['reply_markup']],
+            default=>throw new LogicException('unexpected_synthetic_media_method'),
+        };
+        if ($mediaHook) $result = $mediaHook($path, $result);
+        return ['http'=>200, 'data'=>['ok'=>true, 'result'=>$result], 'transport_error'=>false];
+    };
+    $media = new AnyTourPublisherBotConnection($tmp.'/vault', $reader, $native, $pilotNative, $mediaNative);
+    $legacyBeforeMedia = count($publisherCalls);
+    $keyboardBeforeMedia = count($pilotCalls);
+    $mediaVaultBefore = publisherFiles($tmp.'/vault');
+    publisherCheck('media admission accepts exact JPEG bytes and a canonical hotel CTA',
+        ChannelPostApiTransport::publisherMediaPilotPayload($mediaBody) === $mediaBody);
+    foreach ([
+        array_replace($mediaBody, ['message_id'=>'1047']),
+        array_replace($mediaBody, ['message_id'=>'1678']),
+        array_replace($mediaBody, ['chat_id'=>'-1001845835646']),
+        array_replace_recursive($mediaBody, ['media'=>['media'=>'another_bot_file_id']]),
+        array_replace_recursive($mediaBody, ['media'=>['media'=>'https://example.invalid/hotel.jpg']]),
+        array_replace_recursive($mediaBody, ['photo'=>['sha256'=>str_repeat('0', 64)]]),
+        array_replace_recursive($mediaBody, ['photo'=>['base64'=>'not-base64']]),
+        array_replace_recursive($mediaBody, ['photo'=>['path'=>'/tmp/unapproved.jpg']]),
+        $mediaBody + ['business_connection_id'=>'unapproved'],
+    ] as $invalidBody) {
+        publisherCheck('media transport rejects another target or unverifiable photo before credentials',
+            ChannelPostApiTransport::publisherMediaPilotPayload($invalidBody) === null);
+        publisherRefuses('publisher_operation_forbidden', fn()=>$media->withPublisherMediaPilot(1, 1, $invalidBody, $readPublisher, true));
+    }
+    foreach ([0, 2, 3] as $actor)
+        publisherRefuses('forbidden', fn()=>$media->withPublisherMediaPilot($actor, 1, $mediaBody, $readPublisher));
+    publisherRefuses('context_changed', fn()=>$media->withPublisherMediaPilot(1, 2, $mediaBody, $readPublisher));
+    publisherRefuses('publisher_operation_forbidden', fn()=>$publisher->withPublisher(1, 1,
+        static fn($binding, $request)=>$request('telegram', 'POST', 'editMessageMedia', [], $mediaBody), true));
+    publisherCheck('invalid media admission cannot touch any transport or credential record', $mediaCalls === []
+        && count($publisherCalls) === $legacyBeforeMedia && count($pilotCalls) === $keyboardBeforeMedia
+        && publisherFiles($tmp.'/vault') === $mediaVaultBefore);
+    publisherRefuses('publisher_verification_required', fn()=>$media->withPublisherMediaPilot(1, 1, $mediaBody,
+        static fn($binding, $request)=>$request('telegram', 'POST', 'editMessageMedia', [], $mediaBody), true));
+    publisherRefuses('publisher_operation_forbidden', fn()=>$media->withPublisherMediaPilot(1, 1, $mediaBody,
+        static function ($binding, $request) use ($readPublisher, $mediaBody): array {
+            $readPublisher($binding, $request);
+            return $request('telegram', 'POST', 'editMessageMedia', [], $mediaBody);
+        }));
+    foreach (['getMe', 'getChatMember', 'getChat'] as $wrongNative) {
+        $mediaHook = static function ($path, $result) use ($wrongNative): array {
+            if ($path === $wrongNative) {
+                if ($path === 'getMe') $result['username'] = 'anyru_bot';
+                elseif ($path === 'getChatMember') $result['can_edit_messages'] = false;
+                else $result['id'] = -1001845835646;
+            }
+            return $result;
+        };
+        publisherRefuses('publisher_verification_required', fn()=>$media->withPublisherMediaPilot(1, 1, $mediaBody,
+            static function ($binding, $request) use ($readPublisher, $mediaBody): array {
+                $readPublisher($binding, $request);
+                return $request('telegram', 'POST', 'editMessageMedia', [], $mediaBody);
+            }, true));
+    }
+    publisherCheck('media cannot be written until this lease verifies all three native prerequisites',
+        !in_array('editMessageMedia', array_column($mediaCalls, 1), true));
+    $mediaHook = null;
+    $mediaCalls = [];
+    $mediaReply = $media->withPublisherMediaPilot(1, 1, $mediaBody,
+        static function ($binding, $request) use ($readPublisher, $mediaBody, $pilotBody, $button): array {
+            $readPublisher($binding, $request);
+            foreach ([
+                ['telegram', 'POST', 'sendPhoto', [], $mediaBody],
+                ['telegram', 'POST', 'editMessageCaption', [], $mediaBody],
+                ['telegram', 'POST', 'editMessageReplyMarkup', [], $pilotBody],
+                ['telegram', 'POST', 'editMessageReplyMarkup', [], $button],
+                ['telegram', 'GET', 'editMessageMedia', [], $mediaBody],
+                ['telegram', 'POST', 'editMessageMedia', ['extra'=>'query'], $mediaBody],
+                ['max', 'POST', 'editMessageMedia', [], $mediaBody],
+                ['telegram', 'POST', 'editMessageMedia', [], array_replace_recursive($mediaBody, ['media'=>['caption'=>'unapproved']])],
+            ] as $arguments) publisherRefuses('publisher_operation_forbidden', fn()=>$request(...$arguments));
+            $response = $request('telegram', 'POST', 'editMessageMedia', [], $mediaBody);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageMedia', [], $mediaBody));
+            return $response;
+        }, true);
+    publisherCheck('media lease sends only one frozen multipart request through the saved publisher transport',
+        array_column($mediaCalls, 1) === ['getMe', 'getChatMember', 'getChat', 'editMessageMedia']
+        && $mediaCalls[3][3] === $mediaBody && $mediaReply['data']['result']['message_id'] === 1058
+        && count($publisherCalls) === $legacyBeforeMedia && count($pilotCalls) === $keyboardBeforeMedia);
+
+    $referencedMedia = $mediaBody;
+    $mutablePhoto = $mediaBody['photo']['base64'];
+    $referencedMedia['photo']['base64'] = &$mutablePhoto;
+    $mediaCalls = [];
+    $media->withPublisherMediaPilot(1, 1, $referencedMedia,
+        static function ($binding, $request) use ($readPublisher, $mediaBody, $referencedMedia, &$mutablePhoto): array {
+            $readPublisher($binding, $request);
+            $mutablePhoto = base64_encode('substituted after admission');
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageMedia', [], $referencedMedia));
+            return $request('telegram', 'POST', 'editMessageMedia', [], $mediaBody);
+        }, true);
+    publisherCheck('photo references cannot substitute bytes during the credential lease', $mediaCalls[3][3] === $mediaBody);
+    $mediaHook = static function ($path, $result) use ($token): array {
+        if ($path === 'editMessageMedia') throw new RuntimeException('Synthetic unknown media result '.$token);
+        return $result;
+    };
+    $mediaCalls = [];
+    $unknownMedia = $media->withPublisherMediaPilot(1, 1, $mediaBody,
+        static function ($binding, $request) use ($readPublisher, $mediaBody): array {
+            $readPublisher($binding, $request);
+            $response = $request('telegram', 'POST', 'editMessageMedia', [], $mediaBody);
+            publisherRefuses('publisher_operation_forbidden', fn()=>$request('telegram', 'POST', 'editMessageMedia', [], $mediaBody));
+            return $response;
+        }, true);
+    publisherCheck('an unknown media attempt stays consumed and does not leak provider exceptions',
+        $unknownMedia === ['http'=>0, 'data'=>null, 'transport_error'=>true]
+        && array_column($mediaCalls, 1) === ['getMe', 'getChatMember', 'getChat', 'editMessageMedia']);
+    $mediaHook = static function ($path, $result) use ($tmp, $registryPreimage): array {
+        if ($path === 'getMe') {
+            $changed = json_decode($registryPreimage, true, 512, JSON_THROW_ON_ERROR);
+            $changed['version'] = 2;
+            file_put_contents($tmp.'/vault/connection.json', json_encode($changed, JSON_THROW_ON_ERROR));
+        }
+        return $result;
+    };
+    $mediaCalls = [];
+    publisherRefuses('context_changed', fn()=>$media->withPublisherMediaPilot(1, 1, $mediaBody, $readPublisher, true));
+    publisherCheck('media credential-version drift stops before the following provider request', array_column($mediaCalls, 1) === ['getMe']);
+    file_put_contents($tmp.'/vault/connection.json', $registryPreimage);
+    $mediaHook = static function ($path, $result) use ($pdo): array {
+        if ($path === 'getMe') $pdo->exec('DELETE FROM manager_projects WHERE manager_id=1 AND project_id=1');
+        return $result;
+    };
+    $mediaCalls = [];
+    publisherRefuses('forbidden', fn()=>$media->withPublisherMediaPilot(1, 1, $mediaBody, $readPublisher, true));
+    publisherCheck('revoked project access stops the next request inside an admitted media lease', array_column($mediaCalls, 1) === ['getMe']);
+    $pdo->exec('INSERT INTO manager_projects VALUES(1,1)');
+    $mediaHook = null;
+    $escapedMedia = null;
+    $media->withPublisherMediaPilot(1, 1, $mediaBody,
+        static function ($binding, $request) use (&$escapedMedia): array { $escapedMedia = $request; return []; });
+    publisherRefuses('publisher_scope_closed', fn()=>$escapedMedia('telegram', 'POST', 'editMessageMedia', [], $mediaBody));
+    publisherRefuses('publisher_invalid_result', fn()=>$media->withPublisherMediaPilot(1, 1, $mediaBody, static fn()=>['secret'=>$token]));
+    publisherCheck('media capability leaves encrypted credentials and transaction state unchanged',
+        (string)file_get_contents($tmp.'/vault/connection.json') === $registryPreimage
+        && $connection->status(1)['version'] === 1 && !$pdo->inTransaction());
+
     $connection->save(1, 1, $next);
     publisherCheck('explicit rotation advances exactly one version', $connection->status(1)['version'] === 2);
     $transactionPreimage = hash_file('sha256', $tmp.'/vault/connection.json');
@@ -531,6 +893,100 @@ try {
         && !str_contains((string)file_get_contents($tmp.'/server.log'), $invalid)
         && !is_file($tmp.'/fixture.log'));
     publisherCheck('all provider operations were identity reads', $calls !== [] && array_unique($calls) === ['getMe']);
+    require_once __DIR__.'/../tools/anytour_telegram_v36_transfer.php';
+    $waveApp = str_repeat('a', 40);
+    $waveCaption = "Отель у моря\nПодберём тур на ваши даты";
+    $waveHash = hash('sha256', 'fixture');
+    $waveRows = [];
+    for ($position = 1; $position <= 50; $position++) {
+        $waveRows[] = ['position'=>$position, 'target_message_id'=>(string)(2000 + $position),
+            'state'=>'held','reason'=>'active_advertising_target'];
+    }
+    $waveRows[0] = [
+        'position'=>1,'target_message_id'=>'2001','state'=>'ready','advertising'=>'clear_exact',
+        'hotel_id'=>721,'source_publication_id'=>11,'source_version_id'=>42,'source_message_id'=>'713',
+        'target_published_unixtime'=>1700000000,'next_caption'=>$waveCaption,'prior_keyboard'=>[],
+        'source_content_hash'=>$waveHash,'source_caption_sha256'=>$waveHash,'source_file_id_sha256'=>$waveHash,
+        'source_file_unique_id_sha256'=>$waveHash,'target_caption_sha256'=>$waveHash,
+        'target_photo_marker_sha256'=>$waveHash,'next_caption_sha256'=>hash('sha256',$waveCaption),
+    ];
+    $waveRows[1] = array_replace($waveRows[0], ['position'=>2,'target_message_id'=>'2002','hotel_id'=>722,
+        'prior_keyboard'=>[[['text'=>'Узнать цену','url'=>'https://example.com/poisk-turov-tg/aabbccddee']]]]);
+    $wave = ['schema'=>1,'operation'=>AnyTourPublisherV36WavePlan::OPERATION,'map_version'=>'v36',
+        'application_sha'=>$waveApp,'rows'=>$waveRows];
+    $invalidWave = $wave;
+    $invalidWave['rows'][1]['hotel_id'] = 721;
+    $invalid = json_encode($invalidWave, JSON_THROW_ON_ERROR);
+    $duplicateRejected = false;
+    try {
+        AnyTourPublisherV36WavePlan::open($invalid, hash('sha256',$invalid));
+    } catch (RuntimeException $exception) {
+        $duplicateRejected = $exception->getMessage() === 'telegram_v36_duplicate_approved_row';
+    }
+    publisherCheck('v36 refuses duplicate hotels before opening the publisher scope', $duplicateRejected);
+    $waveText = json_encode($wave, JSON_THROW_ON_ERROR);
+    $waveDigest = hash('sha256',$waveText);
+    $opened = AnyTourPublisherV36WavePlan::open($waveText, $waveDigest);
+    publisherCheck('v36 keeps fifty positions and admits only the two one-photo rows',
+        count($opened['rows']) === 50
+        && AnyTourPublisherLegacyPhotoWave::row($waveDigest,'2001')['prior_keyboard'] === []
+        && AnyTourPublisherLegacyPhotoWave::row($waveDigest,'2002')['prior_keyboard'] === $waveRows[1]['prior_keyboard']
+        && AnyTourPublisherLegacyPhotoWave::row($waveDigest,'2003') === null
+        && AnyTourPublisherHotelButtonWave::row($waveDigest,'2001')['hotel_id'] === 721
+        && !AnyTourPublisherHotelButtonWave::registered($waveDigest));
+    $registryRow = \AnyTour\ExistingPostBatch\v36RegistryRow(AnyTourPublisherV36WavePlan::row($waveDigest,'2002'));
+    $validateRegistry = new ReflectionMethod(ChannelPostRegistryService::class, 'telegramHotelTransferRow');
+    publisherCheck('v36 projects the exact native registry shape before reserving an identity',
+        array_keys($registryRow) === AnyTourRankedHotelTransfer46::REGISTRY_FIELDS
+        && $validateRegistry->invoke(null, $registryRow, $waveDigest) === $registryRow
+        && $registryRow['hotel_id'] === 722 && $registryRow['target_message_id'] === '2002'
+        && $registryRow['price_record_id'] === null && $registryRow['button_text'] === AnyTourPublisherV36WavePlan::BUTTON);
+    $button = ['chat_id'=>'-1001845835645','message_id'=>'2002','reply_markup'=>['inline_keyboard'=>[[[
+        'text'=>AnyTourPublisherV36WavePlan::BUTTON,'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('P',24),
+    ]]]]];
+    publisherCheck('v36 confines the separate button call to admitted targets',
+        ChannelPostApiTransport::publisherHotelButtonPayload($button,$waveDigest) === $button
+        && ChannelPostApiTransport::publisherHotelButtonPayload(array_replace($button,['message_id'=>'2003']),$waveDigest) === null);
+    $journal = fopen('php://temp', 'w+b');
+    fwrite($journal, json_encode(['state'=>'split_intent','plan_sha256'=>$waveDigest,'row'=>$waveRows[0]])."\n");
+    fwrite($journal, "{\"state\":\"identity_reserved\",\"reservation\":[]}\n");
+    fwrite($journal, "{\"state\":\"photo_write_started\"}\n");
+    $recorded = \AnyTour\ExistingPostBatch\v36Events($journal,$waveRows[0],$waveDigest);
+    fclose($journal);
+    publisherCheck('v36 reads a pending photo without inventing a response or a button attempt',
+        isset($recorded['photo_write_started']) && !isset($recorded['photo_response_saved']) && !isset($recorded['button_write_started']));
+
+    $stagePath = AnyTourPublisherV36WavePlan::transferJournalPath('2002', $tmp);
+    mkdir(dirname($stagePath), 0700, true);
+    $stageNative = ['message_id'=>2002,'chat'=>['id'=>-1001845835645,'username'=>'anytour','type'=>'channel'],
+        'date'=>$registryRow['target_published_unixtime'],'edit_date'=>1750000000,'caption'=>$waveCaption,
+        'photo'=>[['file_unique_id'=>'fixture/photo/one']],
+        'reply_markup'=>['inline_keyboard'=>$waveRows[1]['prior_keyboard']]];
+    $stageRecords = [
+        ['state'=>'split_intent','plan_sha256'=>$waveDigest,'row'=>$registryRow,'prior_keyboard'=>$waveRows[1]['prior_keyboard']],
+        ['state'=>'identity_reserved','reservation'=>['target_message_id'=>'2002','plan_digest'=>$waveDigest]],
+        ['state'=>'photo_write_started','started_at'=>1750000000],
+    ];
+    $writeStage = static function (array $journal) use ($stagePath): void {
+        file_put_contents($stagePath, implode("\n", array_map(static fn(array $item): string => json_encode($item, JSON_THROW_ON_ERROR), $journal))."\n");
+    };
+    $writeStage(array_slice($stageRecords, 0, 2));
+    publisherCheck('v36 accepts ordinary ingress before the prepared photo call',
+        !AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation(['edited_channel_post'=>$stageNative], $tmp));
+    $writeStage($stageRecords);
+    $savedNative = ['state'=>'photo_response_saved','response'=>['data'=>['result'=>$stageNative]]];
+    publisherCheck('v36 omits only the matching intermediate native photo during the provider call',
+        AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation(['edited_channel_post'=>$stageNative], $tmp)
+        && !AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation(['edited_channel_post'=>array_replace($stageNative,
+            ['reply_markup'=>$button['reply_markup']])], $tmp));
+    $writeStage([...$stageRecords, $savedNative]);
+    publisherCheck('v36 verifies delayed intermediate photo by the native result',
+        AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation(['edited_channel_post'=>$stageNative], $tmp)
+        && !AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation(['edited_channel_post'=>array_replace($stageNative,
+            ['photo'=>[['file_unique_id'=>'fixture/photo/other']]])], $tmp)
+        && !AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation(['edited_channel_post'=>array_replace($stageNative,
+            ['edit_date'=>1750000031])], $tmp));
+
     echo "AnyTour publisher connection regressions passed\n";
 } finally {
     foreach ($workers as [$process, $output]) {

@@ -4373,7 +4373,7 @@ function forecastRetainedTrackerTickAssertions(PDO $p,callable $check):void
     modeledValueSchema($p);
     foreach(['assessment_namespace CHAR(64)','assessment_kind VARCHAR(8)','journal_cursor BIGINT DEFAULT 0']as$column)
         $p->exec('ALTER TABLE modeled_conversion_profile_versions ADD COLUMN '.$column);
-    $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;$now=time()-1000;
+    $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;$now=ModeledConversionValueVisitEvidence::CHECKPOINT+86400;
     for($id=1;$id<=3;$id++){
         $bindingId=900+$id;modeledValueBinding($p,$bindingId);
         $p->prepare("INSERT INTO modeled_conversion_profile_versions(id,project_key,platform,customer_key,conversation_id,observed_at_unix,profile_json,assessment_namespace,assessment_kind) VALUES(?,'anytour','max',?,?,?,'{\"access_status\":\"allowed\"}',?,'repair')")
@@ -4446,7 +4446,7 @@ function forecastRetainedTrackerTickAssertions(PDO $p,callable $check):void
             $next['status']==='running'&&($lookup->perTick[$now+300][$uid]??[])===['ordinary']&&$lookup->candidateCalls===0);
         continue;
     }
-    $view=ModeledConversionRetainedTrackerIdentityEvidence::projection($firstSaved[$key]??null,$frame,$row,$ns,time());
+    $view=ModeledConversionRetainedTrackerIdentityEvidence::projection($firstSaved[$key]??null,$frame,$row,$ns,$lookup->tick);
     $check('the first eligible real tick substitutes one candidate for its ordinary lookup without changing the frozen row '.$case,
         $first['status']==='running'&&($firstSaved['errors']??null)===0&&($lookup->perTick[$now][$uid]??[])===['candidate']
         &&$lookup->candidateCalls===1&&$lookup->durable&&$view['status']==='candidate'&&!$view['financial_permission']
@@ -4471,7 +4471,9 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
     foreach(['pair_once','ready_refill']as$scenario){
         modeledValueSchema($p);
         foreach(['assessment_namespace CHAR(64)','assessment_kind VARCHAR(8)','journal_cursor BIGINT DEFAULT 0']as$c)$p->exec('ALTER TABLE modeled_conversion_profile_versions ADD COLUMN '.$c);
-        $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;$now=time()-2000;
+        $ns=ModeledConversionProfiles::assessmentNamespace();$born=ModeledConversionValueVisitEvidence::CHECKPOINT-120;
+        // Exercise the retained cases one day after their checkpoint, inside the outbox recovery window.
+        $now=ModeledConversionValueVisitEvidence::CHECKPOINT+86400;
         $last=$scenario==='ready_refill'?29:26;
         for($id=1;$id<=$last;$id++){
             $binding=1900+$id;modeledValueBinding($p,$binding);$at=$id<=3?$born:$now-100;$kind=$id<=3?'repair':'live';
@@ -4586,7 +4588,7 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
         $before=$p->query('SELECT * FROM max_channel_conversion_outbox WHERE id=2')->fetch(PDO::FETCH_ASSOC);
         $lookup->tick=$now;$result=ModeledConversionValueExport::tick($p,$lookup,$api,$now,$gate);
         $saved=json_decode(ModeledConversionValueExport::settings($p)['last_receipt_json'],true,32,JSON_THROW_ON_ERROR);
-        $first=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$a['key']]??null,$frame,$rows[1],$ns,time());
+        $first=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$a['key']]??null,$frame,$rows[1],$ns,$lookup->tick);
         $once=true;foreach($lookup->calls[$now]??[]as$calls)if(count($calls)!==1)$once=false;
         $check('full25 logical users keep24 ordinary users and one separately committed known-CID source pass without promotion',
             $result['status']==='running'&&count($lookup->calls[$now]??[])===25&&$once&&$lookup->sourceCalls===1&&$lookup->durable
@@ -4605,7 +4607,7 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
         $secondBefore=$p->query('SELECT * FROM max_channel_conversion_outbox WHERE id=3')->fetch(PDO::FETCH_ASSOC);
         $lookup->tick=$now+300;$second=ModeledConversionValueExport::tick($p,$lookup,$api,$now+300,$gate);
         $saved=json_decode(ModeledConversionValueExport::settings($p)['last_receipt_json'],true,32,JSON_THROW_ON_ERROR);
-        $secondView=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$b['key']]??null,$frame,$rows[2],$ns,time());
+        $secondView=ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($saved[$b['key']]??null,$frame,$rows[2],$ns,$lookup->tick);
         $check('the second known case has its own once and reports YCLID presence without replacing its CID or changing the ready row',
             $second['status']==='running'&&$lookup->sourceCalls===2&&$secondView['kind']==='yclid'&&$secondView['held_value_match']===false
             &&$p->query('SELECT * FROM max_channel_conversion_outbox WHERE id=3')->fetch(PDO::FETCH_ASSOC)===$secondBefore
@@ -4621,13 +4623,13 @@ function forecastKnownTrackerAssertions(PDO $p,callable $check):array
         $lookup->tick=$now+900;ModeledConversionValueExport::tick($p,$lookup,$api,$now+900,$gate);
         $afterUnknown=json_decode(ModeledConversionValueExport::settings($p)['last_receipt_json'],true,32,JSON_THROW_ON_ERROR);
         $check('a distinct consumed UNKNOWN known-case intent stays consumed without another source call or a reset of the old epochs',
-            $lookup->sourceCalls===2&&ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($afterUnknown[$a['key']],$frame,$rows[1],$ns,time())['status']==='consumed_unknown'
+            $lookup->sourceCalls===2&&ModeledConversionRetainedTrackerIdentityEvidence::knownProjection($afterUnknown[$a['key']],$frame,$rows[1],$ns,$lookup->tick)['status']==='consumed_unknown'
             &&modeledValueFailureJsonEqual($afterUnknown['finite_visit_evidence'],$frame)&&modeledValueFailureJsonEqual($afterUnknown['finite_visit_recovery'],$recovery)
             &&modeledValueFailureJsonEqual($afterUnknown[ModeledConversionRetainedTrackerIdentityEvidence::RECEIPT_KEY],$oldCase));
         $projection=new ModeledConversionValueDeliveryReader($p,static function():void{},new ModeledConversionStatusBudget());
         $bound=[];foreach($rows as$r)$bound[ModeledConversionValueIdentityEvidence::reference($r,$ns)]=$r;
         (new ReflectionProperty($projection,'boundFiniteRows'))->setValue($projection,$bound);
-        $knownPacket=(new ReflectionMethod($projection,'knownTrackerObservation'))->invoke($projection,$saved,$frame,$ns,time());
+        $knownPacket=(new ReflectionMethod($projection,'knownTrackerObservation'))->invoke($projection,$saved,$frame,$ns,$lookup->tick);
         $check('private reader compactly reports only returned type and the single held-value hash comparison',
             $knownPacket['available']&&count($knownPacket['rows'])===2&&$knownPacket['rows'][0][3]===true&&$knownPacket['rows'][1][3]===false
             &&strlen(json_encode($knownPacket,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=400

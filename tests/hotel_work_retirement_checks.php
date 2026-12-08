@@ -14,7 +14,13 @@ if(($argv[1]??'')==='--retirement-old-sql-child'){
     file_put_contents($out.'.started','ready');
     try{$p->exec("UPDATE hotel_work_queues SET state='ready',accepted_batches=accepted_batches+1 WHERE queue_id='RETIRE-FIXTURE'");$r=['denied'=>false];}
     catch(PDOException$e){$r=['denied'=>true,'driver_code'=>$e->errorInfo[1]??null];}
-    file_put_contents($out.'.done',json_encode($r));exit;
+    // The parent polls for .done. Publish it only after the entire result is written.
+    $bytes=json_encode($r,JSON_THROW_ON_ERROR);
+    $staged=$out.'.done.staged';
+    if(file_put_contents($staged,$bytes)!==strlen($bytes)||!rename($staged,$out.'.done')){
+        throw new RuntimeException('retirement_race_result_publish_failed');
+    }
+    exit;
 }
 $hrtChecks=0;
 function hrtCheck(bool$ok,string$name):void{global$hrtChecks;++$hrtChecks;if(!$ok)throw new RuntimeException('retirement_assertion:'.$name);}
@@ -60,8 +66,14 @@ $race=static function(string$at)use($p,$file,$mysql,$dir,$out,&$process):void{
 try{
     $racing=new HotelWorkRetirement($p,1,$authorize,$clock,$race);$result=$racing->retire(...$args);
     $until=microtime(true)+15;while(!is_file($out.'.done')&&microtime(true)<$until)usleep(1000);
-    $child=is_file($out.'.done')?json_decode(file_get_contents($out.'.done'),true):[];
-    hrtCheck(($child['denied']??false)===true&&in_array((int)($child['driver_code']??0),[19,1242],true),'old_SQL_denied_by_actual_database_fence_after_retirement');
+    if(!is_file($out.'.done'))throw new RuntimeException('retirement_race_result_missing');
+    $bytes=file_get_contents($out.'.done');
+    if($bytes===false)throw new RuntimeException('retirement_race_result_unreadable');
+    $child=json_decode($bytes,true,8,JSON_THROW_ON_ERROR);
+    if(!is_array($child)||!is_bool($child['denied']??null))throw new RuntimeException('retirement_race_result_invalid');
+    $driverCode=(int)($child['driver_code']??0);
+    hrtCheck($child['denied']&&in_array($driverCode,[19,1242],true),
+        'old_SQL_denied_by_actual_database_fence_after_retirement:'.($child['denied']?'driver_'.$driverCode:'write_succeeded'));
 }finally{if(is_resource($process)){proc_terminate($process);proc_close($process);}foreach(glob($dir.'/*')?:[]as$path)unlink($path);rmdir($dir);}
 hrtCheck($result['original_operation_outcome']==='UNKNOWN'&&$result['acceptance_credit']===0&&$result['accepted_batches']===19&&!$result['native_terminal_verified_by_service'],'unresolved_operation_stays_UNKNOWN_without_acceptance');
 hrtCheck($receipts===$p->query('SELECT * FROM hotel_work_receipts ORDER BY stage_index')->fetchAll(PDO::FETCH_ASSOC),'original_accepted_receipts_never_rewritten_or_replayed');

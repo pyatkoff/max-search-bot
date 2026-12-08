@@ -184,6 +184,17 @@ and persistent connections are not replaced and report unavailable coverage.
 When `available=false`, zero observer counters mean **not measured**, not zero
 SQL work; only the original callback's duration is measured.
 
+The opt-in capture also brackets the existing list probes with two resource
+samples and publishes fixed aggregate fields under `manager.resource_profile`.
+It reads CPU ticks and available-memory percentages on Linux and requests an
+allowlist of global MySQL status variables over the same PDO. The interval
+includes the probes and their instrumentation. The MySQL counters are global
+and the CPU figures cover the visible Linux host, counting I/O wait as idle. Missing metrics or observed
+counter decreases are null. The InnoDB row-lock time delta is in milliseconds.
+Compare these samples with background-job timestamps. This capture does not
+identify the worker responsible for contention, measure FPM pool saturation or
+sample live HTTP requests.
+
 Each capture is one sample with uncontrolled cache state, not p50/p95, database
 internal execution time, browser latency or an SLA. Compare only like scenarios
 with explicit coverage and instrumentation state; retain the existing encrypted
@@ -311,6 +322,19 @@ using its retained age-encrypted route. A stale local heartbeat or uncertain
 local notification is a control-plane failure. GitHub schedule remains best
 effort and its five-minute regularity is not established by source configuration.
 Do not claim a guaranteed external detection deadline.
+
+After an ordinary successful installation, the same monitor workflow runs a
+read-only gate for that specific deployment. It uses the canonical release
+resolver and checks the exact installed SHA and typed availability in one SSH
+call. Invalid availability, an unhealthy external heartbeat or unavailable
+transport fail the gate. The shared probe prints only whitelisted refusal
+codes, including stale heartbeat and uncertain pipeline notification, so a
+failed run preserves its reason without exposing the observed document.
+The legacy fallback accepts valid healthy, off or
+degraded observations. Repository-only releases still use metadata-only proof.
+The scheduled and manual notification checks keep their shared concurrency,
+encrypted state and delivery receipts. The explicit pipeline activation marker
+keeps that notification path for the original handoff.
 
 Pipeline and external roles have disjoint business/transport flag ownership,
 separate state and receipts, and one shared notification implementation. Role

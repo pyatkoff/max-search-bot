@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "operation": "hotel_publisher_legacy_photo_wave",
+  "rows": [
+    {
+      "hotel_id": 2435,
+      "source_message_id": "710",
+      "source_publication_id": 1572,
+      "target_message_id": "1256",
+      "target_published_unixtime": 1762600648,
+      "target_caption_sha256": "9f05286e88f5423a9a8afecaa94a4a05e176238feb1f5b80ec89358b7a8c6d77",
+      "target_photo_marker_sha256": "2fc06803b1e43d4f13075b0ff3a57546e576f033de22e8ecb8fbfacc121b07c2",
+      "next_caption": "✈️ Туры в COMO Cocoa Island\n📍 Атолл Южный Мале, Мальдивы.\n\nНадводные виллы в форме мальдивской лодки дони, белый песок и бирюзовая лагуна. Камерный остров для спокойного отдыха вдвоём, снорклинга и восстановления в COMO Shambhala.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "14b86afd7952146c98570c13d6be7cccd9370f11776de5cf9928c25fb68fd5bd",
+      "photo_sha256": "5b326294924367738898d24f615823b27610360faabd44e3f80eb6bf3f244ec0",
+      "photo_bytes": 170482,
+      "photo_path": "assets/anytour-publisher/source-710-20261207.jpg"
+    }
+  ]
+}

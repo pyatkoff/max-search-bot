@@ -17,8 +17,13 @@ final class AnyTourPublisherBotConnection
     private ProjectClientCredentialStore $vault;
     private $request;
     private $publisherRequest;
+    private $publisherKeyboardPilotRequest;
+    private $publisherMediaPilotRequest;
+    private $publisherHotelButtonRequest;
 
-    public function __construct(?string $root = null, ?callable $request = null, ?callable $publisherRequest = null)
+    public function __construct(?string $root = null, ?callable $request = null, ?callable $publisherRequest = null,
+        ?callable $publisherKeyboardPilotRequest = null, ?callable $publisherMediaPilotRequest = null,
+        ?callable $publisherHotelButtonRequest = null)
     {
         $checkout = realpath(dirname(__DIR__));
         if ($checkout === false) throw new RuntimeException('storage_unavailable');
@@ -28,6 +33,12 @@ final class AnyTourPublisherBotConnection
         $this->vault = new ProjectClientCredentialStore($this->root);
         $this->request = $request ?? [TelegramArchiveBotSetup::class, 'network'];
         $this->publisherRequest = $publisherRequest ?? [ChannelPostApiTransport::class, 'publisherButtonRequest'];
+        $this->publisherKeyboardPilotRequest = $publisherKeyboardPilotRequest
+            ?? [ChannelPostApiTransport::class, 'publisherKeyboardPilotRequest'];
+        $this->publisherMediaPilotRequest = $publisherMediaPilotRequest
+            ?? [ChannelPostApiTransport::class, 'publisherMediaPilotRequest'];
+        $this->publisherHotelButtonRequest = $publisherHotelButtonRequest
+            ?? [ChannelPostApiTransport::class, 'publisherHotelButtonRequest'];
     }
 
     public function mayConfigure(int $actor, bool $locked = false): bool
@@ -243,9 +254,192 @@ final class AnyTourPublisherBotConnection
      */
     public function withPublisher(int $actor, int $version, callable $operation, bool $allowWrite = false): array
     {
+        return $this->publisherLease($actor, $version, $operation, $allowWrite,
+            static fn(string $platform, string $method, string $path, array $query, ?array $body, string $botId): bool
+                => self::publisherWrite($platform, $method, $path, $query, $body, $botId), $this->publisherRequest);
+    }
+
+    /**
+     * One exact keyboard request for 1047, separate from the unchanged 1678 API.
+     * The existing HOTEL caller owns the approved preimage, durable once-only
+     * marker and native readback. This lease never changes registry or routing.
+     */
+    public function withPublisherKeyboardPilot(int $actor, int $version, array $exactBody, callable $operation,
+        bool $allowWrite = false): array
+    {
+        if (ChannelPostApiTransport::publisherKeyboardPilotPayload($exactBody) === null)
+            throw new RuntimeException('publisher_operation_forbidden');
+        // PHP array copies can retain references supplied by a caller. Freeze
+        // those values before any callback can change the admitted request.
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageReplyMarkup') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody)
+                    throw new RuntimeException('publisher_operation_forbidden');
+                return true;
+            }
+            // All other admitted operations are the existing bounded reads.
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        return $this->publisherLease($actor, $version, $operation, $allowWrite, $check,
+            $this->publisherKeyboardPilotRequest);
+    }
+
+    /** One exact reply-markup edit from the installed hotel button wave. */
+    public function withPublisherHotelButton(int $actor, int $version, string $approvedWave, array $exactBody,
+        callable $operation): array
+    {
+        if (ChannelPostApiTransport::publisherHotelButtonPayload($exactBody, $approvedWave) === null)
+            throw new RuntimeException('publisher_operation_forbidden');
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageReplyMarkup') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody)
+                    throw new RuntimeException('publisher_operation_forbidden');
+                return true;
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $base = $this->publisherHotelButtonRequest;
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query,
+            ?array $body): array => $base($token, $method, $path, $query, $body, $approvedWave);
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
+    /**
+     * One exact 1058 photo edit through the saved publisher. The existing editor
+     * owns approval, original refusal lineage, reservation and durable journal.
+     * The photo is frozen as verified bytes, never a file ID from another bot.
+     */
+    public function withPublisherMediaPilot(int $actor, int $version, array $exactBody, callable $operation,
+        bool $allowWrite = false): array
+    {
+        return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, $allowWrite, null,
+            $this->publisherMediaPilotRequest);
+    }
+
+    /** One exact edit from the installed wave. The existing editor owns its journal and reservation. */
+    public function withPublisherLegacyPhoto(int $actor, int $version, string $approvedWave, array $exactBody,
+        callable $operation): array
+    {
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query, ?array $body): array
+            => ChannelPostApiTransport::publisherMediaPilotRequest($token, $method, $path, $query, $body, $approvedWave);
+        return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, true, $approvedWave, $transport);
+    }
+
+    /** Separate media stage for the existing publisher; it sends the audited keyboard unchanged. */
+    public function withPublisherV36Photo(int $actor, int $version, string $digest, array $exactBody,
+        callable $operation): array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
+        $id = $exactBody['message_id'] ?? null;
+        $row = is_string($id) ? AnyTourPublisherV36WavePlan::row($digest, $id) : null;
+        if ($row === null || ($exactBody['reply_markup'] ?? null) !== ['inline_keyboard'=>$row['prior_keyboard']]) {
+            throw new RuntimeException('publisher_operation_forbidden');
+        }
+        // Reuse the installed media validation for JPEG, caption, method scope and channel.
+        // This temporary value is only for that pure validator and is never sent.
+        $validation = $exactBody;
+        $validation['reply_markup'] = ['inline_keyboard'=>[[[
+            'text'=>AnyTourPublisherV36WavePlan::BUTTON, 'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('x', 24),
+        ]]]];
+        if (ChannelPostApiTransport::publisherMediaPilotPayload($validation, $digest) === null) {
+            throw new RuntimeException('publisher_operation_forbidden');
+        }
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query,
+            ?array $body, string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageMedia') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody) {
+                    throw new RuntimeException('publisher_operation_forbidden');
+                }
+                return true;
+            }
+            if (!in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
+                throw new RuntimeException('publisher_operation_forbidden');
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $transport = static function (#[\SensitiveParameter] string $token, string $method, string $path,
+            array $query, ?array $body): array {
+            if ($path !== 'editMessageMedia') {
+                return ChannelPostApiTransport::publisherButtonRequest($token, $method, $path, $query, $body);
+            }
+            return self::sendV36Photo($token, $body);
+        };
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
+    private static function sendV36Photo(#[\SensitiveParameter] string $token, array $body): array
+    {
+        $denied = ['http'=>0, 'data'=>null, 'transport_error'=>true];
+        if (!extension_loaded('curl') || !class_exists('CURLStringFile')
+            || !preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)) {
+            return $denied;
+        }
+        $photo = base64_decode($body['photo']['base64'], true);
+        if (!is_string($photo)) {
+            return $denied;
+        }
+        $url = 'https://api.telegram.org/bot'.$token.'/editMessageMedia';
+        $handle = curl_init($url);
+        $raw = '';
+        try {
+            curl_setopt_array($handle, [
+                CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2, CURLOPT_RETURNTRANSFER=>false,
+                CURLOPT_FOLLOWLOCATION=>false, CURLOPT_CONNECTTIMEOUT=>2, CURLOPT_TIMEOUT=>15,
+                CURLOPT_CUSTOMREQUEST=>'POST', CURLOPT_HTTPHEADER=>['Accept: application/json'],
+                CURLOPT_POSTFIELDS=>[
+                    'chat_id'=>$body['chat_id'], 'message_id'=>$body['message_id'],
+                    'media'=>json_encode($body['media'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                    'reply_markup'=>json_encode($body['reply_markup'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                    'hotel_photo'=>new CURLStringFile($photo, 'hotel.jpg', 'image/jpeg'),
+                ],
+                CURLOPT_WRITEFUNCTION=>static function ($unused, string $chunk) use (&$raw): int {
+                    if (strlen($raw) + strlen($chunk) > 2097152) return 0;
+                    $raw .= $chunk;
+                    return strlen($chunk);
+                },
+            ]);
+            $ok = curl_exec($handle) !== false && curl_errno($handle) === 0;
+            $http = (int)curl_getinfo($handle, CURLINFO_HTTP_CODE);
+            $decoded = $ok ? json_decode($raw, true, 64) : null;
+            return ['http'=>$http, 'data'=>is_array($decoded) ? $decoded : null, 'transport_error'=>!$ok];
+        } finally {
+            curl_close($handle);
+        }
+    }
+
+    private function withExactPublisherPhoto(int $actor, int $version, array $exactBody, callable $operation,
+        bool $allowWrite, ?string $approvedWave, callable $transport): array
+    {
+        if (ChannelPostApiTransport::publisherMediaPilotPayload($exactBody, $approvedWave) === null)
+            throw new RuntimeException('publisher_operation_forbidden');
+        // This internal payload carries base64 photo bytes. Freeze nested
+        // references as well as the caption, keyboard and attachment digest.
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageMedia') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody)
+                    throw new RuntimeException('publisher_operation_forbidden');
+                return true;
+            }
+            if (!in_array($path, ['getMe', 'getChat', 'getChatMember'], true))
+                throw new RuntimeException('publisher_operation_forbidden');
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        return $this->publisherLease($actor, $version, $operation, $allowWrite, $check, $transport);
+    }
+
+    private function publisherLease(int $actor, int $version, callable $operation, bool $allowWrite,
+        callable $check, callable $transport): array
+    {
         $initial = $this->publisherContext($actor, $version);
         $result = null;
-        $this->locked(function () use ($actor, $version, $operation, $allowWrite, $initial, &$result): void {
+        $this->locked(function () use ($actor, $version, $operation, $allowWrite, $check, $transport, $initial, &$result): void {
             $row = $this->publisherContext($actor, $version, $initial['bot_id']);
             $secret = $this->vault->open(self::PROJECT, 'telegram:'.$row['bot_id'], $row['envelope']);
             $token = $secret['token'];
@@ -257,15 +451,16 @@ final class AnyTourPublisherBotConnection
             $rights = false;
             $channel = false;
             $request = function (string $platform, string $method, string $path, array $query, ?array $body) use (
-                $actor, $version, $binding, $allowWrite, &$active, &$token, &$writeAttempted, &$identity, &$rights, &$channel
+                $actor, $version, $binding, $allowWrite, $check, $transport, &$active, &$token, &$writeAttempted,
+                &$identity, &$rights, &$channel
             ): array {
                 if (!$active) throw new RuntimeException('publisher_scope_closed');
                 $this->publisherContext($actor, $version, $binding['bot_id']);
-                $write = self::publisherWrite($platform, $method, $path, $query, $body, $binding['bot_id']);
+                $write = $check($platform, $method, $path, $query, $body, $binding['bot_id']);
                 if ($write && (!$allowWrite || $writeAttempted)) throw new RuntimeException('publisher_operation_forbidden');
                 if ($write && (!$identity || !$rights || !$channel)) throw new RuntimeException('publisher_verification_required');
                 if ($write) $writeAttempted = true; // An uncertain attempt must never be repeated in this lease.
-                try { $reply = ($this->publisherRequest)($token, $method, $path, $query, $body); }
+                try { $reply = $transport($token, $method, $path, $query, $body); }
                 catch (Throwable $ignored) { $reply = null; }
                 if (!is_array($reply) || !self::publisherPublicValue($reply, $token)) $reply = [];
                 $response = ['http'=>(int)($reply['http'] ?? 0),

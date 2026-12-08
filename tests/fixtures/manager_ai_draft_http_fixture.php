@@ -111,6 +111,18 @@ final class ManagerPreparedReplyService
 {
     public static function admission(int $cid,int $viewer,array $before,array $prepared,array $proposal): array { return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable()]; }
 
+    public const TTL_SECONDS=3600;
+
+    public static function tryGeneration(int $cid): bool { return true; }
+    public static function releaseGeneration(int $cid): void {}
+    public static function retireQueuedForManual(int $cid,int $owner,array $snapshot): void {}
+
+    public static function hasPendingForViewer(int $cid,int $viewer,array $snapshot,bool $startedOnly=false): bool
+    {
+        $state=managerAiHttpFixtureState();
+        return ($state[$startedOnly?'preparation_started':'preparation_pending']??false)===true;
+    }
+
     public static function requestOnOpen(int $cid,int $viewer,array $snapshot):array
     {
         managerAiHttpFixtureEvent('preparation_requested',['conversation_id'=>$cid,'viewer_id'=>$viewer,
@@ -151,6 +163,7 @@ final class ManagerPreparationMcpService
     {
         managerAiHttpFixtureEvent('preparation_connection',['session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
         $state=managerAiHttpFixtureState();
+        if(($state['preparation_connection_throws']??false)===true)throw new RuntimeException('synthetic_subscription_read_outage');
         if(array_key_exists('preparation_profile',$state)) {
             if($this->connectionActive===null)return $state['preparation_profile']==='legacy'&&($state['preparation_connected']??true);
             return ($this->connectionActive)(str_repeat('a',32),7)===true;
@@ -231,6 +244,7 @@ final class ManagerAiDraftFeedbackService
         return (managerAiHttpFixtureState()['feedback_available'] ?? true) ? str_repeat('d',32) : null;
     }
 
+    public static function currentManual(int $cid,int $actor,array $snapshot,int $seconds=600): ?array { return null; }
     public static function markInsertRequested(int $cid,int $actor,string $id,string $revision,int $latest): ?string
     {
         managerAiHttpFixtureEvent('feedback_insert_request',['conversation_id'=>$cid,'manager_id'=>$actor,

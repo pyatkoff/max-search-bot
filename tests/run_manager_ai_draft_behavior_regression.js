@@ -615,6 +615,51 @@ test('current shell keeps pending work compact and only its owner receives edita
   }
 });
 
+const joinedPending={ok:true,prepared:false,preparation_state:'pending',revision:'synthetic-revision-1',latest_message_id:8};
+const joinedTimer=h=>[...h.aiTimers.entries()].find(([,timer])=>timer.ms===1500);
+async function pollJoined(h){
+  const timer=joinedTimer(h);assert.ok(timer,'joined request has a foreground check scheduled');
+  h.aiTimers.delete(timer[0]);await timer[1].fn();await tick();
+}
+test('joined Manager2 request opens the existing proposal without another model call',async()=>{
+  for(const manual of [true,false]){
+    let checks=0;
+    const h=await harness(data=>{
+      if(data.action==='generate')return response(joinedPending);
+      if(!data.check_preparation)return response({ok:true,prepared:false});
+      return response(++checks===1?joinedPending:prepared(manual?{preparation_source:'manual_api'}:{}));
+    },{manager2:true,hosted:true,policyDuration:0});
+    const reply=h.ids.get('replyText'),file={name:'keep.txt'};await h.draft('Ответ менеджера');h.setFile(file);
+    await h.generate();reply.focus();reply.setSelectionRange(2,5,'forward');
+    assert.match(h.ids.get('aiDraftStatus').textContent,/в очереди/);
+    await pollJoined(h);assert.match(h.ids.get('aiDraftStatus').textContent,/в очереди/);
+    await pollJoined(h);assert.match(h.ids.get('aiDraftStatus').textContent,/Проверьте текст/);
+    assert.equal(h.ids.get('aiDraftRetry').textContent,'Другой вариант');assert.equal(joinedTimer(h),undefined);
+    assert.equal(h.document.activeElement,reply);assert.equal(reply.selectionStart,2);assert.equal(reply.selectionEnd,5);
+    assert.equal(reply.value,'Ответ менеджера');assert.equal(h.getFile(),file);
+    assert.deepEqual(h.aiCalls().map(call=>[call.action,!!call.check_preparation]),[['prepared_preview',false],['generate',false],['prepared_preview',true],['prepared_preview',true]]);
+    assertNoMutations(h);
+  }
+});
+for(const interruption of ['close','new message','hidden','deadline'])test('joined Manager2 check stops on '+interruption,async()=>{
+  const h=await harness(data=>response(data.action==='generate'||data.check_preparation?joinedPending:{ok:true,prepared:false}),{manager2:true,hosted:true,policyDuration:0});
+  await h.generate();const timer=joinedTimer(h);assert.ok(timer);const calls=h.aiCalls().length;
+  if(interruption==='close')await h.close();
+  if(interruption==='new message'){h.W.S.detail.messages.push({id:9,sender_type:'customer',text:'New request'});h.ai.sync()}
+  if(interruption==='hidden'){h.document.visibilityState='hidden';h.documentEvents.get('visibilitychange')()}
+  if(interruption==='deadline')h.advanceAiClock(20001);
+  h.aiTimers.delete(timer[0]);await timer[1].fn();await tick();
+  assert.equal(h.aiCalls().length,calls);assert.equal(joinedTimer(h),undefined);
+  if(interruption==='hidden'){
+    h.document.visibilityState='visible';h.documentEvents.get('visibilitychange')();await pollJoined(h);
+    assert.equal(h.aiCalls().length,calls+1);
+  }
+  if(interruption==='deadline'){
+    await h.click('aiDraftRetry');assert.equal(h.aiCalls().length,calls+1);
+  }
+  assertNoMutations(h);
+});
+
 test('price-only pending work has no insertable reply and a new message invalidates its internal note',async()=>{
   const h=await harness(data=>response(data.action==='prepared_status'?readiness({should_draft:false}):prepared({should_draft:false,draft:null,next_action:'check_offer',reason:'Нет актуального расчёта на изменённую длительность.',checks:['Рассчитать Example Bay Resort на 18 дней из Самары 5 июня; состав и питание сверить с туристом, не брать из старого AI-текста.']})),{manager2:true,hosted:true});await tick();
   await h.click('aiRecommendationDetails');

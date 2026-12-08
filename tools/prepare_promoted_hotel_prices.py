@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 MOSCOW = ZoneInfo("Europe/Moscow")
 MAX_XML_BYTES = 4_000_000
 TARGET_FILE = Path(__file__).resolve().parents[1] / "config" / "promoted_hotel_price_targets.json"
+HOLD_REASONS = ("protected_post", "pending_content_verification")
 POST_URLS = {
     "max": re.compile(r"https://max[.]ru/anytour/[A-Za-z0-9_-]{1,100}"),
     "telegram": re.compile(r"https://t[.]me/anytour/[1-9][0-9]*"),
@@ -85,7 +86,14 @@ def read_targets(raw: bytes) -> dict:
     publications: set[int] = set()
     urls: set[str] = set()
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {"hotel_id", "platform", "publication_id", "url"}:
+        if not isinstance(row, dict) or row.keys() - {"hold", "button_url_sha256"} != {"hotel_id", "platform", "publication_id", "url"}:
+            raise ValueError("invalid_promoted_target")
+        if "hold" in row and row["hold"] not in HOLD_REASONS:
+            raise ValueError("invalid_promoted_target")
+        if "button_url_sha256" in row and (
+            row["platform"] != "max" or not isinstance(row["button_url_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", row["button_url_sha256"])
+        ):
             raise ValueError("invalid_promoted_target")
         hotel, platform = row["hotel_id"], row["platform"]
         publication, url = row["publication_id"], row["url"]
@@ -123,7 +131,17 @@ def prepare(xml: bytes, now: datetime, *, target_file: Path = TARGET_FILE) -> di
 
     plans = []
     held = []
+    held_targets = []
     for hotel, platforms in targets.items():
+        writable = {}
+        for platform, binding in platforms.items():
+            if "hold" in binding:
+                held_targets.append(binding)
+            else:
+                writable[platform] = binding
+        if not writable:
+            held.append({"hotel_id": hotel, "reason": "all_targets_held"})
+            continue
         try:
             max_items = offers.get(f"max_{hotel}", [])
             tg_items = offers.get(f"tg_{hotel}", [])
@@ -139,7 +157,7 @@ def prepare(xml: bytes, now: datetime, *, target_file: Path = TARGET_FILE) -> di
                 "observed_at": maximum.observed.isoformat(),
                 "departure_date": maximum.departure.date().isoformat(),
             }
-            for platform, binding in platforms.items():
+            for platform, binding in writable.items():
                 plan[platform + "_url"] = binding["url"]
                 plan[platform + "_publication_id"] = binding["publication_id"]
             plans.append(plan)
@@ -149,6 +167,7 @@ def prepare(xml: bytes, now: datetime, *, target_file: Path = TARGET_FILE) -> di
         "checked_at": now.isoformat(), "feed_sha256": hashlib.sha256(xml).hexdigest(),
         "targets_sha256": hashlib.sha256(target_bytes).hexdigest(),
         "target_hotels": len(targets), "eligible_hotels": len(plans), "plans": plans, "held": held,
+        "held_targets": held_targets,
     }
 
 

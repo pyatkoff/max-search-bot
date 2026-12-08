@@ -15,6 +15,12 @@ BASE = "302ba66b5739e369a4df94471c8cfe9c054dd070"
 PR1702_MAIN = "32155b9eb2c8606b61554951bfdc988d70bbcb39"
 PR1692_MAIN = "cdde6f427f61bace3a5afbd943d2303f463d6531"
 PR1692_INSTALLED = "e3e1a9bdf29dd0d7530fe6b3b393f1286834d092"
+PR1721_MAIN = "3073195685c8d57808256af6836182262f25fead"
+PR1818_MAIN = "33ea8a0e2cb5df0313c5580753106250df57637b"
+PR1918_MAIN = "507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1"
+PR1919_MAIN = "59e30626a95fb2ec03a2bffa1c426d3211237b98"
+PR1839_MAIN = "fda156b46a78994f54a1063dae81210a01ad85e1"
+PR1839_INSTALLED = "5c227717c6906f874e11eb9d50f4a7c374798f7c"
 PRODUCTION = "/var/www/anytoour/data/www/app.anytoour.ru"
 JOURNAL = "/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl"
 GIT = shutil.which("git")
@@ -31,10 +37,12 @@ class ProductionSync(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.tools = self.root / "tools"
         self.checkout = self.root / "checkout"
+        self.private = self.root / "max-search-bot-private-logs"
+        self.catalogue_lock = self.private / "hotel-catalogue-releases" / "operation.lock"
         self.journal = self.root / "journal"
         self.calls = self.root / "calls"
         self.bin = self.root / "bin"
-        for directory in (self.tools, self.checkout, self.bin):
+        for directory in (self.tools, self.checkout, self.private, self.bin):
             directory.mkdir()
         self.journal.write_text("one original journal record\n")
         self.calls.touch()
@@ -50,6 +58,10 @@ class ProductionSync(unittest.TestCase):
         lock = (ROOT / "tools/deploy_monitor_lock.sh").read_text()
         self.assertIn(JOURNAL, lock)
         (self.tools / "deploy_monitor_lock.sh").write_text(lock.replace(JOURNAL, str(self.journal)))
+        guard = "deploy_hotel_catalogue_guard.sh"
+        (self.tools / guard).write_bytes((ROOT / "tools" / guard).read_bytes())
+        fence = (ROOT / "tools/check_public_runtime_log_fence.sh").read_bytes()
+        (self.tools / "check_public_runtime_log_fence.sh").write_bytes(fence)
         self.make_git_checkout()
         self.install_doubles()
 
@@ -84,8 +96,13 @@ class ProductionSync(unittest.TestCase):
                    "${@: -1}" == https://app.anytoour.ru/structured_events.log ]]
                 count=$(grep -c '^http$' "$CALLS" || true)
                 echo http >> "$CALLS"
-                if [[ "$count" == 0 ]]; then code="$FIRST_HTTP"; else code="$NEXT_HTTP"; fi
-                [[ "$code" != timeout ]] || exit 28
+                read -r -a statuses <<< "$HTTP_STATUS_SEQUENCE"
+                code="${statuses[count]:-${statuses[-1]}}"
+                case "$code" in
+                    connect) exit 7 ;;
+                    timeout) exit 28 ;;
+                    tls) exit 60 ;;
+                esac
                 printf %s "$code"
             """,
             "scp": """
@@ -103,6 +120,7 @@ class ProductionSync(unittest.TestCase):
                 if [[ "${LOCAL_REMOTE:-}" == 1 ]]; then
                   # A distinct file descriptor cannot acquire this exclusive lock.
                   if flock --nonblock "$LOCAL_JOURNAL" true; then exit 78; fi
+                  if [[ "$1" == reset ]] && flock --nonblock "$CATALOGUE_LOCK" true; then exit 79; fi
                   echo "locked git $*" >> "$CALLS"
                 fi
                 exec "$REAL_GIT" "$@"
@@ -117,12 +135,12 @@ class ProductionSync(unittest.TestCase):
             path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + textwrap.dedent(body))
             path.chmod(0o700)
 
-    def options(self, before=BASE, planned=BASE, first="403", last="403"):
+    def options(self, before=BASE, planned=BASE, first="403", last="403", responses=None):
         env = dict(os.environ, PATH=str(self.bin) + ":" + os.environ["PATH"],
                    RUNNER_TEMP=str(self.root), DEPLOY_USER="local", DEPLOY_HOST="fixture",
                    PREVIOUS_MAIN_SHA=before, EXPECTED_CHECKOUT_SHA=planned, EXPECTED_SHA=self.successor,
-                   FIRST_HTTP=first, NEXT_HTTP=last, CALLS=str(self.calls),
-                   REAL_GIT=GIT, LOCAL_JOURNAL=str(self.journal))
+                   HTTP_STATUS_SEQUENCE=" ".join(responses or [first, last]), CALLS=str(self.calls),
+                   REAL_GIT=GIT, LOCAL_JOURNAL=str(self.journal), CATALOGUE_LOCK=str(self.catalogue_lock))
         return dict(args=["bash", "-c", self.shell], cwd=self.root, env=env, text=True,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -148,14 +166,14 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.original)
 
     def test_mismatched_or_missing_plan_and_bad_http_stop_before_upload(self):
-        for before, planned, first, expected in (
-                (BASE, "", "403", []), (BASE, self.original, "403", []),
-                (self.original, BASE, "403", []), ("", BASE, "403", []),
-                (BASE, BASE, "200", ["http"]), (BASE, BASE, "500", ["http"]),
-                (BASE, BASE, "timeout", ["http"])):
+        for before, planned, first, last, expected in (
+                (BASE, "", "403", "403", []), (BASE, self.original, "403", "403", []),
+                (self.original, BASE, "403", "403", []), ("", BASE, "403", "403", []),
+                (BASE, BASE, "200", "403", ["http"]), (BASE, BASE, "500", "403", ["http"]),
+                (BASE, BASE, "timeout", "timeout", ["http", "http"])):
             with self.subTest(before=before, planned=planned, first=first):
                 self.calls.write_text("")
-                self.assertEqual(self.check_run(False, before=before, planned=planned, first=first), expected)
+                self.assertEqual(self.check_run(False, before=before, planned=planned, first=first, last=last), expected)
                 self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), BASE)
 
     def test_dirty_worktree_and_index_still_stop_before_fetch(self):
@@ -179,11 +197,47 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
+    def test_both_transient_http_timeouts_recover_without_repeating_sync(self):
+        self.pin_checkout(PR1702_MAIN)
+        calls = self.check_run(True, before=PR1702_MAIN, planned=PR1702_MAIN,
+                               responses=["timeout", "403", "timeout", "404"])
+        self.assertEqual(calls[:4], ["http", "http", "scp", "ssh"])
+        self.assertEqual(calls[-2:], ["http", "http"])
+        self.assertEqual(calls.count("scp"), 1)
+        self.assertEqual(calls.count("ssh"), 1)
+        self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_connection_failure_after_checkout_retries_only_the_public_probe(self):
+        calls = self.check_run(True, before=self.original, planned="", responses=["connect", "403"])
+        self.assertEqual(calls[-2:], ["http", "http"])
+        self.assertEqual(calls.count("scp"), 1)
+        self.assertEqual(calls.count("ssh"), 1)
+        self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_public_probe_rejects_exhausted_connections_and_unsafe_responses(self):
+        for replies, exit_code, attempts in (
+                (["connect", "connect", "403"], 7, 2),
+                (["connect", "200", "403"], 1, 2),
+                (["302", "403"], 1, 1),
+                (["tls", "403"], 60, 1)):
+            with self.subTest(replies=replies):
+                self.calls.write_text("")
+                options = self.options(responses=replies)
+                options["args"] = ["bash", str(self.tools / "check_public_runtime_log_fence.sh"),
+                                   "structured_events.log"]
+                result = subprocess.run(**options, timeout=8)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                self.assertEqual(self.calls.read_text().splitlines(), ["http"] * attempts)
+
     def test_pr1702_requires_public_containment_then_exact_physical_checkout_under_lock(self):
         self.pin_checkout(PR1702_MAIN)
         for status in ("200", "500", "timeout"):
             self.calls.write_text("")
-            self.assertEqual(self.check_run(False, before=PR1702_MAIN, planned=PR1702_MAIN, first=status), ["http"])
+            expected = ["http", "http"] if status == "timeout" else ["http"]
+            self.assertEqual(self.check_run(False, before=PR1702_MAIN, planned=PR1702_MAIN,
+                                            first=status, last=status), expected)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1702_MAIN, planned=BASE), [])
         self.calls.write_text("")
@@ -193,6 +247,101 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1702_MAIN, planned=PR1702_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1704_requires_prior_checkout_and_never_retries_writes(self):
+        current_main = "c3307bb811aefaa964c78f855b4d5e405fd606fb"
+        for expected in ("", current_main, BASE):
+            with self.subTest(expected=expected):
+                self.assertEqual(self.check_run(False, before=current_main, planned=expected), [])
+        self.pin_checkout(PR1702_MAIN)
+        self.assertEqual(self.check_run(False, before=current_main, planned=PR1702_MAIN,
+                                        responses=["timeout", "timeout"]), ["http", "http"])
+        self.calls.write_text("")
+        calls = self.check_run(True, before=current_main, planned=PR1702_MAIN,
+                               responses=["timeout", "403", "404"])
+        self.assertEqual(calls[:5], ["http", "http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(calls.count("scp"), 1)
+        self.assertEqual(calls.count("ssh"), 1)
+        self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        calls = self.check_run(False, before=current_main, planned=PR1702_MAIN)
+        self.assertEqual(calls, ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1721_requires_working_https_and_the_partial_checkout(self):
+        self.pin_checkout(PR1721_MAIN)
+        self.assertEqual(self.check_run(False, before=PR1721_MAIN, planned=""), [])
+        self.assertEqual(self.check_run(False, before=PR1721_MAIN, planned=PR1721_MAIN,
+                                        responses=["timeout", "timeout"]), ["http", "http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1721_MAIN)
+
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1721_MAIN, planned=PR1721_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(calls[-1], "http")
+        self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1721_MAIN, planned=PR1721_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1918_checks_plan_public_response_and_locked_checkout(self):
+        self.pin_checkout(PR1918_MAIN)
+        for before, planned in ((PR1918_MAIN, ""), (PR1918_MAIN, PR1721_MAIN),
+                                (PR1721_MAIN, PR1918_MAIN)):
+            with self.subTest(before=before, planned=planned):
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+        self.assertEqual(self.check_run(False, before=PR1918_MAIN, planned=PR1918_MAIN,
+                                        responses=["200"]), ["http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1918_MAIN)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1918_MAIN, planned=PR1918_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(calls[-1], "http")
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1918_MAIN, planned=PR1918_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1919_unstarted_successor_checks_the_installed_pr1918(self):
+        self.pin_checkout(PR1918_MAIN)
+        for planned in ("", PR1919_MAIN):
+            with self.subTest(planned=planned):
+                self.assertEqual(self.check_run(False, before=PR1919_MAIN, planned=planned), [])
+        self.assertEqual(self.check_run(False, before=PR1919_MAIN, planned=PR1918_MAIN,
+                                        responses=["200"]), ["http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1918_MAIN)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1919_MAIN, planned=PR1918_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(calls[-1], "http")
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1919_MAIN, planned=PR1918_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+
+    def test_pr1818_checks_plan_public_response_and_locked_checkout(self):
+        self.pin_checkout(PR1818_MAIN)
+        for before, planned in ((PR1818_MAIN, ""), (PR1818_MAIN, PR1721_MAIN),
+                                (PR1721_MAIN, PR1818_MAIN)):
+            with self.subTest(before=before, planned=planned):
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+        self.assertEqual(self.check_run(False, before=PR1818_MAIN, planned=PR1818_MAIN,
+                                        responses=["200"]), ["http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1818_MAIN)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1818_MAIN, planned=PR1818_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(calls[-1], "http")
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1818_MAIN, planned=PR1818_MAIN),
                          ["http", "scp", "ssh", "locked git rev-parse HEAD"])
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
@@ -221,6 +370,26 @@ class ProductionSync(unittest.TestCase):
                 self.calls.write_text("")
                 self.assertEqual(self.check_run(False, before=before, planned=planned), [])
                 self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), BASE)
+
+    def test_pr1839_exact_main_and_installed_checkout(self):
+        for before, planned in ((PR1839_MAIN, ""), (PR1839_MAIN, PR1839_MAIN),
+                                (BASE, PR1839_INSTALLED)):
+            with self.subTest(before=before, planned=planned):
+                self.calls.write_text("")
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+                self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), BASE)
+
+        self.pin_checkout(PR1839_MAIN)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1839_MAIN, planned=PR1839_INSTALLED),
+                         ["scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1839_MAIN)
+
+        self.pin_checkout(PR1839_INSTALLED)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1839_MAIN, planned=PR1839_INSTALLED)
+        self.assertEqual(calls[:3], ["scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
     def test_live_lock_blocks_work_until_prior_writer_releases_it(self):
         with self.journal.open("r") as prior_owner:

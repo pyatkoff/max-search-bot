@@ -263,6 +263,80 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
   const logReader = R.makeReadApi(token, fetchImpl);
   logReader.transientReads = false;
   api.jobLog = logReader.jobLog;
+  const telegramHealth = require('./telegram_health_1894_forward');
+  if (context.baseSha === telegramHealth.BASE && context.prNumber === telegramHealth.PR) {
+    const result = await telegramHealth.proveForward({api,head:context.headSha,
+      phase:context.publisher ? 'after_handoff' : 'before_handoff'});
+    if (context.publisher && (result.binding.comment_id !== context.publisher.comment_id ||
+      result.binding.owner_id !== context.publisher.owner_id ||
+      result.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+    return;
+  }
+  const partial1918 = require('./partial_install_1918_forward');
+  if ([partial1918.BASE, partial1918.RESUME_BASE].includes(context.baseSha)) {
+    const resume = context.baseSha === partial1918.RESUME_BASE;
+    const branch = resume ? partial1918.RESUME_BRANCH : partial1918.BRANCH;
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    if (target?.head?.ref === branch) {
+      const prove = resume ? partial1918.proveResume : partial1918.proveForward;
+      const proof = await prove({api,pr:context.prNumber,head:context.headSha,
+        phase:context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
+  if (context.baseSha === '33ea8a0e2cb5df0313c5580753106250df57637b') {
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    const recovery = require('./partial_install_1818_forward');
+    if (target?.head?.ref === recovery.BRANCH) {
+      const proof = await recovery.proveForward({api,pr:context.prNumber,head:context.headSha,
+        phase:context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
+  if (context.baseSha === '3073195685c8d57808256af6836182262f25fead') {
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    const recovery = require('./partial_install_1721_forward');
+    if (target?.head?.ref === recovery.BRANCH) {
+      const proof = await recovery.proveForward({api,pr:context.prNumber,head:context.headSha,
+        phase:context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
+  const recovery1704 = require('./unstarted_1704_forward');
+  if (context.baseSha === recovery1704.BASE) {
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    if (target?.head?.ref === recovery1704.BRANCH) {
+      const proof = await recovery1704.proveUnstarted1704Forward({
+        api,pr:context.prNumber,head:context.headSha,
+        phase:context.publisher ? 'after_handoff' : 'before_handoff'
+      });
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
+  const retirementForward = R.UNSTARTED_FORWARD_1839;
+  if (context.baseSha === retirementForward.sha) {
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    if (target?.head?.ref === retirementForward.branch) {
+      const proof = await R.proveUnstartedForward({api, pr: context.prNumber, head: context.headSha,
+        previousPr: retirementForward.pr, phase: context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
   const unstarted = R.UNSTARTED_FORWARD_1692;
   if (context.prNumber === unstarted.successor && context.baseSha === unstarted.sha) {
     const proof = await R.proveUnstartedForward({api, pr: context.prNumber, head: context.headSha,
@@ -285,12 +359,12 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
         proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
     return;
   }
-  if (context.baseSha === 'b3386d558f72e9eb80acefad9e87b1ab91b4426f') {
+  const failedVerification = require('./exhausted_verify_1664_forward').exhaustedVerificationRecovery(context.baseSha);
+  if (failedVerification) {
     const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
-    const {BRANCH, proveExhaustedVerify1664Forward} = require('./exhausted_verify_1664_forward');
-    if (target?.head?.ref === BRANCH) {
+    if (target?.head?.ref === failedVerification.BRANCH) {
       api.artifact = logReader.artifact;
-      const proof = await proveExhaustedVerify1664Forward({api,pr:context.prNumber,head:context.headSha,
+      const proof = await failedVerification.prove({api,pr:context.prNumber,head:context.headSha,
         phase:context.publisher ? 'after_handoff' : 'before_handoff'});
       if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
           proof.binding.owner_id !== context.publisher.owner_id ||
@@ -311,21 +385,30 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
   if (r.repository_sha !== context.baseSha || r.release.run_id !== String(native.id) ||
       r.release.run_attempt !== native.run_attempt || r.release.event !== 'push')
     refusal('previous_release_source_changed');
+  let binding;
+  let terminal;
   if (r.phase !== 'pending_terminal') {
-    if (context.prNumber !== 1631 || context.baseSha !== UNBOUND_PREDECESSOR.source)
-      refusal('previous_release_unclosed');
-    await verifyUnboundPredecessor(api, location, native);
-    return;
+    const recovery = require('./release_slot_1701_recovery');
+    if (context.baseSha === recovery.P.sha) {
+      binding = await recovery.verifyClosed(api, location);
+      terminal = recovery.TERMINAL;
+    } else {
+      if (context.prNumber !== 1631 || context.baseSha !== UNBOUND_PREDECESSOR.source)
+        refusal('previous_release_unclosed');
+      await verifyUnboundPredecessor(api, location, native);
+      return;
+    }
+  } else {
+    // Authenticate the original native terminal and supported recovery lineage.
+    const resolved = await R.resolveCurrent(api, { sha: context.baseSha }, location);
+    if (resolved.ready !== true || resolved.repository_sha !== context.baseSha ||
+        resolved.application_sha !== r.application_sha) refusal('previous_release_unconfirmed');
+    binding = await R.currentBinding(api, context.baseSha);
+    const bound = binding && Object.fromEntries(['pr', 'head_sha', 'comment_id', 'owner_id', 'updated_at']
+      .map(key => [key, binding[key]]));
+    if (!binding || !R.same(bound, r.closure.binding)) refusal('previous_binding_changed');
+    terminal = r.closure.expected_terminal;
   }
-  // The canonical resolver authenticates actual installation, exact digest-bound
-  // terminal job, and any already supported, explicitly typed recovery lineage.
-  const resolved = await R.resolveCurrent(api, { sha: context.baseSha }, location);
-  if (resolved.ready !== true || resolved.repository_sha !== context.baseSha ||
-      resolved.application_sha !== r.application_sha) refusal('previous_release_unconfirmed');
-  const binding = await R.currentBinding(api, context.baseSha);
-  const bound = binding && Object.fromEntries(['pr', 'head_sha', 'comment_id', 'owner_id', 'updated_at']
-    .map(key => [key, binding[key]]));
-  if (!binding || !R.same(bound, r.closure.binding)) refusal('previous_binding_changed');
   const path = R.API_ROOT + '/issues/comments/' + binding.comment_id;
   // A completed shared publisher can already belong to this exact next PR.
   // Its old native terminal remains authoritative; validate the new acquisition
@@ -341,7 +424,7 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
   const verifyRecord = value => {
     if (shared) verifyPublisherRecord(value, context, context.publisher);
     else if (C.recordState(value, binding) !== 'released' ||
-        value.body !== r.closure.expected_terminal) refusal('previous_publisher_unclosed');
+        value.body !== terminal) refusal('previous_publisher_unclosed');
   };
   await verifyAcquisition();
   const record = await api('GET', path);

@@ -83,7 +83,7 @@ final class ChannelPostButtonTransport
             $mid = (string)($operation['external_message_id'] ?? $operation['message_id'] ?? $operation['snapshot']['metadata']['actual_message_id'] ?? '');
             $snapshot = (array)($operation['snapshot'] ?? []);
             $url = self::buttonUrl($operation);
-            $label = (string)($channel['button_text'] ?? 'Рассчитать на мои даты');
+            $label = self::buttonLabel($operation, 'Рассчитать на мои даты');
             $bot = (string)($channel['canonical_bot_username'] ?? $channel['bot_key'] ?? $operation['bot_key'] ?? '');
             $manual = array_key_exists('manual_button_repair', $operation)
                 || isset($operation['publisher']) || ($operation['receipt']['repair_kind'] ?? '') === 'aloft_public_keyboard'
@@ -137,7 +137,15 @@ final class ChannelPostButtonTransport
                         && self::hash($current['link'] ?? null) === self::hash($after['link'] ?? null);
                     $this->receipt['content_preserved'] = $contentEqual;
                     $this->receipt['button_verified'] = is_array($afterSnapshot) && ChannelPostIncomingAdapter::containsOnlyButton($afterSnapshot, $url, $label);
-                    if ($contentEqual && $this->receipt['button_verified']) return $this->result('sent', self::accepted($put, 'max') ? 'verified' : 'verified_after_unknown_response');
+                    if ($contentEqual && $this->receipt['button_verified']) {
+                        $this->receipt['verified'] = true;
+                        if (($snapshot['metadata']['observation_kind'] ?? '') === 'authorized_admin_media_button'
+                            && class_exists(ChannelPostRegistryService::class))
+                            $this->receipt = array_replace($this->receipt,
+                                ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+                                    $operation, $afterSnapshot, 'existing_media_button'));
+                        return $this->result('sent', self::accepted($put, 'max') ? 'verified' : 'verified_after_unknown_response');
+                    }
                 } catch (ChannelPostTransportFailure $e) {
                     $this->receipt['verification_reason'] = $e->getMessage();
                 }
@@ -177,6 +185,11 @@ final class ChannelPostButtonTransport
         } catch (Throwable $e) {
             return $this->result($this->receipt['write_attempts'] > 0 ? 'unknown' : 'requires_attention', 'transport_failure');
         }
+    }
+
+    public static function buttonLabel(array $operation, string $fallback = ''): string
+    {
+        return (string)($operation['publication_button_text'] ?? $operation['channel']['button_text'] ?? $fallback);
     }
 
     public static function buttonUrl(array $operation): string

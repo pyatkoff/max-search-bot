@@ -199,6 +199,7 @@ channelPostCheck('receive durably queues with no network calls', $first['queued'
 channelPostCheck('duplicate update retains one publication/version', count($store->posts) === 1 && $first['version_id'] === $duplicate['version_id']);
 $result = channelPostRun($service);
 channelPostCheck('human MAX image post verified', $result[0]['state'], 'sent');
+channelPostCheck('MAX post saved receipt carries positive provider readback evidence', $result[0]['receipt']['verified'] ?? false);
 channelPostCheck('one external write only', $provider->writes(), 1);
 channelPostCheck('MAX worker bounded to five calls', count($provider->calls), 5);
 $write = array_values(array_filter($provider->calls, static fn($c) => $c['method'] === 'PUT'))[0];
@@ -1297,12 +1298,13 @@ function curl_setopt_array(object $handle, array $options): bool { $handle->opti
 function curl_exec(object $handle): bool {
     $GLOBALS['hotel_media_http'][]=['url'=>$handle->url,'options'=>$handle->options];
     if (!empty($GLOBALS['hotel_media_fixture_timeout'])) return false;
-    ($handle->options[CURLOPT_WRITEFUNCTION])($handle,'{"ok":true,"result":{"message_id":862}}');
+    ($handle->options[CURLOPT_WRITEFUNCTION])($handle,
+        $GLOBALS['hotel_media_fixture_response'] ?? '{"ok":true,"result":{"message_id":862}}');
     return true;
 }
 function curl_getinfo(object $handle, int $option): int|float {
     if ($option === CURLINFO_TOTAL_TIME) return 15.012;
-    return empty($GLOBALS['hotel_media_fixture_timeout']) ? 200 : 0;
+    return empty($GLOBALS['hotel_media_fixture_timeout']) ? ($GLOBALS['hotel_media_fixture_http'] ?? 200) : 0;
 }
 function curl_errno(object $handle): int { return empty($GLOBALS['hotel_media_fixture_timeout']) ? 0 : 28; }
 function curl_close(object $handle): void {}
@@ -1311,7 +1313,7 @@ $hotelTransportSource = (string)file_get_contents(__DIR__.'/../integrations/Chan
 $hotelTransportSource = preg_replace('/\A<\?php\s*declare\(strict_types=1\);\s*/', '', $hotelTransportSource, 1, $replaced);
 channelPostCheck('hotel transport fixture retains the actual integration body', $replaced, 1);
 $hotelTransportSource = str_replace('__DIR__', var_export(dirname(__DIR__).'/integrations', true), $hotelTransportSource);
-eval('namespace HotelMediaApiFixture; use \MaxTlsConfig; '.$hotelTransportSource);
+eval('namespace HotelMediaApiFixture; use \MaxTlsConfig; use \CURLStringFile; '.$hotelTransportSource);
 
 $hotelMediaBody = [
     'media'=>['type'=>'photo','media'=>'AgACAgIAAxkBAAIB_fixture_photo_1',
@@ -1763,7 +1765,304 @@ $transferReceiptRead = static function(string $path): array {
     if (!is_array($lines)) throw new RuntimeException('fixture_receipt_missing');
     return array_map(static fn($line)=>json_decode($line,true,64,JSON_THROW_ON_ERROR),$lines);
 };
-$transferScenario = static function(string $case) use ($transferFixtureRoot,&$transferFixtureDirectories,$transferReceiptRead,$hotelMediaBody): array {
+$historicalPost = '<div data-post="anytour/862"><div class="tgme_widget_message_text">Old offer</div>'
+    .'<time datetime="2024-09-19T12:22:11+00:00"></time>';
+$historicalWidget = AnyTour\ExistingPostBatch\parseTransferPublic($historicalPost.'</div>', 'anytour', '862');
+$historicalArchive = AnyTour\ExistingPostBatch\parseTransferPublic($historicalPost
+    .'<a class="tgme_widget_message_inline_button" href="https://t.me/AnyTour_MSK">Contact</a></div>', 'anytour', '862');
+AnyTour\ExistingPostBatch\transferGuardTargetKeyboard($historicalWidget, $historicalWidget);
+foreach ([
+    [$historicalWidget, $historicalArchive, 'transfer_target_keyboard_changed'],
+    [$historicalArchive, $historicalWidget, 'transfer_target_keyboard_changed'],
+    [$historicalWidget, array_replace($historicalWidget, ['published_unixtime'=>1]), 'transfer_target_public_changed'],
+] as [$embedded, $archive, $expectedHold]) {
+    $result = null;
+    try { AnyTour\ExistingPostBatch\transferGuardTargetKeyboard($embedded, $archive); }
+    catch (RuntimeException $error) { $result = $error->getMessage(); }
+    channelPostCheck('historical Telegram archive gate '.$expectedHold, $result, $expectedHold);
+}
+
+$priorKeyboardRow = ['hotel_id'=>50261, 'source_message_id'=>'713', 'target_message_id'=>'1725'];
+$priorButton = ['text'=>'ПОДОБРАТЬ ТУР 🔎', 'url'=>'https://t.me/anyru_bot?start=tg_anytour_msk'];
+$priorKeyboard = AnyTour\ExistingPostBatch\transferRankedPriorKeyboard($priorKeyboardRow);
+channelPostCheck('ranked prior keyboard binds both post identities and hotel', $priorKeyboard, [[$priorButton]]);
+channelPostCheck('unlisted ranked targets retain empty-keyboard policy',
+    AnyTour\ExistingPostBatch\transferRankedPriorKeyboard(array_replace($priorKeyboardRow, ['target_message_id'=>'862'])), null);
+foreach (['source_message_id'=>'879', 'hotel_id'=>54914] as $field=>$value) {
+    $reason = null;
+    try { AnyTour\ExistingPostBatch\transferRankedPriorKeyboard(array_replace($priorKeyboardRow, [$field=>$value])); }
+    catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked prior keyboard rejects different '.$field, $reason, 'transfer_target_keyboard_changed');
+}
+$priorPost = '<html><head><meta charset="UTF-8"></head><body><div data-post="anytour/1725">'
+    .'<div class="tgme_widget_message_text">Prior offer</div>'
+    .'<a class="tgme_widget_message_photo_wrap 123456789" href="https://t.me/anytour/1725"'
+    .' style="background-image:url(https://cdn4.telesco.pe/photo.jpg)"></a><time datetime="2026-09-10T12:00:00Z"></time>';
+$priorButtonHtml = '<a class="tgme_widget_message_inline_button url_button" href="'.$priorButton['url'].'">'
+    .$priorButton['text'].'</a>';
+$priorArchive = $priorPost.'<div class="tgme_widget_message_inline_keyboard"><div class="tgme_widget_message_inline_row">'
+    .$priorButtonHtml.'</div></div></div></body></html>';
+$priorHidden = $priorPost.'</div></body></html>';
+foreach ([$priorHidden, $priorArchive] as $priorEmbed) {
+    $observed = AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorEmbed, $priorArchive, $priorKeyboard);
+    channelPostCheck('ranked transfer records verified prior URL keyboard', $observed['prior_inline_keyboard'], $priorKeyboard);
+}
+foreach ([
+    'unapproved'=>[$priorHidden, $priorArchive, null], 'missing'=>[$priorHidden, $priorHidden, $priorKeyboard],
+    'label'=>[$priorHidden, str_replace($priorButton['text'], 'Changed', $priorArchive), $priorKeyboard],
+    'URL'=>[$priorHidden, str_replace($priorButton['url'], 'https://t.me/other', $priorArchive), $priorKeyboard],
+    'embed drift'=>[str_replace($priorButton['text'], 'Changed', $priorArchive), $priorArchive, $priorKeyboard],
+    'button type'=>[$priorHidden, str_replace('url_button', 'callback_button', $priorArchive), $priorKeyboard],
+    'extra button'=>[$priorHidden, str_replace($priorButtonHtml, $priorButtonHtml.$priorButtonHtml, $priorArchive), $priorKeyboard],
+    'unsupported child'=>[$priorHidden, str_replace($priorButtonHtml, $priorButtonHtml.'<button>unknown</button>', $priorArchive), $priorKeyboard],
+    'photo'=>[$priorHidden, str_replace('123456789', '987654321', $priorArchive), $priorKeyboard],
+] as $case=>[$priorEmbed, $changed, $expectedKeyboard]) {
+    $reason = null;
+    try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorEmbed, $changed, $expectedKeyboard); }
+    catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked transfer refuses changed prior keyboard or media '.$case, $reason,
+        $case === 'photo' ? 'transfer_target_public_changed' : 'transfer_target_keyboard_changed');
+}
+$usedUrl = 'https://t.me/anyru_bot?start=p_123456789';
+$usedArchive = str_replace($priorButton['url'], $usedUrl, $priorArchive);
+$usedKeyboard = [[array_replace($priorButton, ['url'=>$usedUrl])]];
+$afterWave = AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorHidden, $usedArchive,
+    $usedKeyboard, false, false, true);
+channelPostCheck('publisher wave readback verifies the exact new hotel button on the existing photo post',
+    $afterWave['prior_inline_keyboard'], $usedKeyboard);
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $priorHidden, $usedArchive,
+    [[array_replace($priorButton, ['url'=>$usedUrl])]]); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('ranked transfer refuses a prior hotel calculation link even when listed', $reason, 'transfer_target_keyboard_changed');
+
+$priorScope = $priorKeyboardRow + ['source_version_id'=>99,'source_content_hash'=>hash('sha256','source'),
+    'target_published_unixtime'=>1234567890,'target_caption_sha256'=>hash('sha256','old'),
+    'target_photo_marker_sha256'=>hash('sha256','old photo'),'next_caption_sha256'=>hash('sha256','new'),
+    'button_text'=>'✈️ Рассчитать на мои даты','bot_url'=>'https://t.me/anyru_bot'];
+$priorReview = $priorScope + ['inline_keyboard'=>$priorKeyboard, 'editor_bot_id'=>'123456'];
+$reviewMethod = ['method'=>'editMessageMedia','getMe'=>['ok'=>true,'result'=>['is_bot'=>true,'id'=>123456,'username'=>'anyru_bot']],
+    'update'=>['update_id'=>12,'channel_post'=>['chat'=>['id'=>-1001845835645,'type'=>'channel','username'=>'anytour'],
+        'message_id'=>1725,'date'=>1234567890,'caption'=>'old','photo'=>[['file_id'=>'file','file_unique_id'=>'unique']],
+        'reply_markup'=>['inline_keyboard'=>$priorKeyboard]]]];
+$reviewAttribution = $priorScope + ['inline_keyboard'=>$priorKeyboard, 'decision'=>'replace_preserving_outgoing_attribution',
+    'channel_id'=>'-1001845835645','source_key'=>'tg_anytour_msk'];
+AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($priorReview,$reviewMethod,$reviewAttribution);
+AnyTour\ExistingPostBatch\transferRequireKeyboardReview($priorScope,$priorKeyboard,$priorReview,'123456');
+channelPostCheck('a native single-photo channel post admits a first edit with independent attribution review',true);
+foreach (['missing review','wrong editor','different output','wrong native method','wrong native channel',
+    'wrong native MID','different native button','album','business','protected','paid','missing photo',
+    'different native caption','no native update','unreviewed attribution','wrong attribution target'] as $case) {
+    $method = $reviewMethod; $attribution = $reviewAttribution; $scope = $priorScope; $review = $priorReview; $botId = '123456';
+    $msg = &$method['update']['channel_post'];
+    switch ($case) {
+        case 'missing review': $review = null; break;
+        case 'wrong editor': $botId = '654321'; break;
+        case 'different output': $scope['next_caption_sha256'] = hash('sha256','other'); break;
+        case 'wrong native method': $method['method'] = 'editMessageReplyMarkup'; break;
+        case 'wrong native channel': $msg['chat']['id'] = -1001234567; break;
+        case 'wrong native MID': $msg['message_id'] = 1724; break;
+        case 'different native button': $msg['reply_markup']['inline_keyboard'][0][0]['url'] = 'https://t.me/other'; break;
+        case 'album': $msg['media_group_id'] = '1234'; break;
+        case 'business': $msg['business_connection_id'] = 'other'; break;
+        case 'protected': $msg['has_protected_content'] = true; break;
+        case 'paid': $msg['is_paid_post'] = true; break;
+        case 'missing photo': unset($msg['photo']); break;
+        case 'different native caption': $msg['caption'] = 'other'; break;
+        case 'no native update': unset($method['update']); break;
+        case 'unreviewed attribution': $attribution = []; break;
+        case 'wrong attribution target': $attribution['target_message_id'] = '1056'; break;
+    }
+    unset($msg);
+    $reason = null;
+    try {
+        AnyTour\ExistingPostBatch\transferRequireKeyboardReview($scope, $priorKeyboard, $review, $botId);
+        AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($review, $method, $attribution);
+    } catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked transfer holds prior keyboard on '.$case, $reason, 'transfer_target_keyboard_review_unconfirmed');
+}
+
+// Exercise video-to-photo admission without enabling any production MID.
+$videoReview = array_replace($priorReview, ['inline_keyboard'=>[], 'target_media_kind'=>'video',
+    'target_video_duration'=>28,'target_video_unique_id_sha256'=>hash('sha256','original-video')]);
+$videoAttribution = array_replace($reviewAttribution, array_intersect_key($videoReview,
+    array_flip(['inline_keyboard','target_media_kind','target_video_duration','target_video_unique_id_sha256'])));
+$videoMethod = $reviewMethod;
+unset($videoMethod['update']['channel_post']['photo'], $videoMethod['update']['channel_post']['reply_markup']);
+$videoMethod['update']['channel_post']['video'] = ['duration'=>28,'file_id'=>'video-file','file_unique_id'=>'original-video'];
+AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($videoReview,$videoMethod,$videoAttribution);
+channelPostCheck('reviewed original video with no buttons has an independent attributed method receipt',true);
+foreach (['unsupported media','changed clip','changed duration','album','paid','protected','forwarded','changed attribution'] as $case) {
+    $method=$videoMethod; $attribution=$videoAttribution;
+    $msg=&$method['update']['channel_post'];
+    switch ($case) {
+        case 'unsupported media': $msg['video_note']=$msg['video']; unset($msg['video']); break;
+        case 'changed clip': $msg['video']['file_unique_id']='another-video'; break;
+        case 'changed duration': $msg['video']['duration']=27; break;
+        case 'album': $msg['media_group_id']='group'; break;
+        case 'paid': $msg['is_paid_post']=true; break;
+        case 'protected': $msg['has_protected_content']=true; break;
+        case 'forwarded': $msg['forward_origin']=['type'=>'channel']; break;
+        case 'changed attribution': unset($attribution['target_video_unique_id_sha256']); break;
+    }
+    unset($msg);
+    $reason=null;
+    try { AnyTour\ExistingPostBatch\transferKeyboardReviewEvidence($videoReview,$method,$attribution); }
+    catch (RuntimeException $error) { $reason=$error->getMessage(); }
+    channelPostCheck('video replacement refuses '.$case,$reason,'transfer_target_keyboard_review_unconfirmed');
+}
+$videoWidget = '<div class="tgme_widget_message" data-post="anytour/1725">'
+    .'<a class="tgme_widget_message_video_player" href="https://t.me/anytour/1725">'
+    .'<video src="https://cdn4.telesco.pe/file/original-video.mp4?token=short"></video>'
+    .'<span class="message_video_duration">0:28</span></a>'
+    .'<div class="tgme_widget_message_text">Old <a href="https://example.test/offer">offer</a></div>'
+    .'<a class="tgme_widget_message_date" href="https://t.me/anytour/1725"><time datetime="2026-10-01T11:00:00Z">11:00</time></a></div>';
+$videoViews = AnyTour\ExistingPostBatch\transferTargetPublicViews('1725', $videoWidget,
+    str_replace('token=short','token=renewed',$videoWidget), [], false, true);
+channelPostCheck('same video across both public views tolerates a renewed CDN query',
+    [$videoViews['single_photo'],$videoViews['video_duration'],strlen($videoViews['video_preimage_sha256'])], [false,28,64]);
+foreach ([
+    'different MP4'=>str_replace('original-video.mp4','different-video.mp4',$videoWidget),
+    'changed price URL'=>str_replace('example.test/offer','example.test/other',$videoWidget),
+    'album layout'=>str_replace('data-post=', 'data-group="album" data-post=', $videoWidget),
+    'wrong date link'=>str_replace('message_date" href="https://t.me/anytour/1725', 'message_date" href="https://t.me/anytour/1724', $videoWidget),
+    'round clip'=>str_replace('tgme_widget_message_video_player','tgme_widget_message_roundvideo',$videoWidget),
+] as $case=>$body) {
+    $reason=null;
+    try { AnyTour\ExistingPostBatch\transferTargetPublicViews('1725',$videoWidget,$body,[],false,true); }
+    catch (RuntimeException $error) { $reason=$error->getMessage(); }
+    channelPostCheck('video target rejects '.$case,$reason,'transfer_target_public_changed');
+}
+$reason=null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($priorScope + ['source_caption_sha256'=>hash('sha256','source'),
+        'source_photo_marker_sha256'=>hash('sha256','photo')],
+    ['url'=>'https://t.me/any_toour/713','single_photo'=>true,'caption_sha256'=>hash('sha256','source'),
+        'photo_marker_sha256'=>hash('sha256','photo')],
+    $videoViews); }
+catch (RuntimeException $error) { $reason=$error->getMessage(); }
+channelPostCheck('passing a parsed video without an installed review cannot admit a media write',$reason,'transfer_target_public_changed');
+
+foreach (AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['rows'] as $pin) {
+    if (isset(AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['reviews'][$pin['target_message_id']])) continue;
+    $pin['claimed_review'] = ['per_message_editability_confirmed'=>true, 'attribution_confirmed'=>true];
+    channelPostCheck('prior-keyboard observations alone grant no write to '.$pin['target_message_id'],
+        AnyTour\ExistingPostBatch\transferRankedKeyboardReview($pin), null);
+}
+$archiveAnchor = static fn(string $channel, int $mid): string=>'<div data-post="'.$channel.'/'.$mid.'">'
+    .'<a class="tgme_widget_message_date" href="https://t.me/'.$channel.'/'.$mid.'">'
+    .'<time datetime="2026-10-01T11:00:00Z"></time></a></div>';
+$latestFixture = $archiveAnchor('anytour',1725).$archiveAnchor('anytour',1727).$archiveAnchor('any_toour',1900)
+    .str_replace('href="https://t.me/anytour/1901"', 'href="https://t.me/other/1901"', $archiveAnchor('anytour',1901));
+$latestWitness = AnyTour\ExistingPostBatch\transferLatestVisibleMid($latestFixture);
+channelPostCheck('latest witness counts exact dated posts of the large Telegram channel only', $latestWitness, 1727);
+AnyTour\ExistingPostBatch\transferRequireOlderTarget('1725',$latestWitness);
+foreach (['1727','1728'] as $mid) {
+    $reason = null;
+    try { AnyTour\ExistingPostBatch\transferRequireOlderTarget($mid, $latestWitness); }
+    catch (RuntimeException $error) { $reason = $error->getMessage(); }
+    channelPostCheck('ranked Telegram transfer skips latest or newer '.$mid, $reason, 'transfer_target_latest_post');
+}
+
+$plainScope = AnyTour\ExistingPostBatch\transferRankedKeyboardConfig()['plain_text_targets']['647'];
+$plainMid = $plainScope['target_message_id'];
+$plainMarker = 'fc54a6a21bf538a3e9512b10c3545cc9346bfb27ed3475f414d81763cf368cca';
+$plainRow = $plainScope + ['target_photo_marker_sha256'=>$plainMarker,
+    'source_caption_sha256'=>hash('sha256','Rixos'), 'source_photo_marker_sha256'=>hash('sha256','Rixos photo')];
+// Original wording and timestamp were pinned in native archive 15069010253, archive-window-700.html.
+$plainCaption = 'Друзья, в июне горит множество спецпредложений на отдых в жарких странах 😍 <br><br>'
+    .'<b>Поделитесь мнением</b>, какие направления вам наиболее интересны?<br>Составим подборки для вас в наших новых постах!👇🏻';
+$plainHtml = '<html><head><meta charset="utf-8"></head><body><div class="tgme_widget_message" data-post="anytour/647">'
+    .'<div class="tgme_widget_message_bubble"><div class="tgme_widget_message_text">'.$plainCaption.'</div>'
+    .'<div class="tgme_widget_message_footer"><a class="tgme_widget_message_date" href="https://t.me/anytour/647">'
+    .'<time datetime="2024-05-29T12:05:19+00:00"></time></a></div></div></div></body></html>';
+$plainObserved = AnyTour\ExistingPostBatch\transferTargetPublicViews($plainMid, $plainHtml, $plainHtml, null, true);
+channelPostCheck('Rixos text target has an independent typed preimage and no fake photograph',
+    [$plainObserved['plain_text_preimage_sha256'],$plainObserved['single_photo'],$plainObserved['photo_marker_sha256']],
+    [$plainMarker,false,null]);
+channelPostCheck('two independent public views establish exact native reader text preimage',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid, $plainHtml, $plainHtml), $plainMarker);
+$plainSource = ['url'=>'https://t.me/any_toour/361','single_photo'=>true,'caption_sha256'=>$plainRow['source_caption_sha256'],
+    'photo_marker_sha256'=>$plainRow['source_photo_marker_sha256']];
+AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow, $plainSource, $plainObserved);
+foreach ([
+    'attachment'=>'<div class="tgme_widget_message_photo_wrap"></div>', 'poll'=>'<div class="tgme_widget_message_poll"></div>',
+    'link preview'=>'<div class="tgme_widget_message_link_preview"></div>', 'service'=>'<div class="tgme_widget_message_service"></div>',
+    'unknown block'=>'<div></div>', 'video'=>'<video></video>', 'forward'=>'<div class="tgme_widget_message_forwarded_from"></div>',
+    'keyboard'=>'<a class="tgme_widget_message_inline_button" href="https://t.me/AnyTour_MSK">Chat</a>',
+] as $name=>$addition) {
+    $changed = str_replace('<div class="tgme_widget_message_footer">',$addition.'<div class="tgme_widget_message_footer">',$plainHtml);
+    foreach ([[$plainHtml,$changed],[$changed,$plainHtml]] as [$embed,$archive]) {
+        channelPostCheck('Rixos text target rejects '.$name.' in either public view',
+            AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid,$embed,$archive),null);
+    }
+}
+foreach ([
+    'caption'=>str_replace('Друзья','Привет',$plainHtml),
+    'timestamp'=>str_replace('12:05:19','12:05:20',$plainHtml),
+    'permalink'=>str_replace('href="https://t.me/anytour/647"', 'href="https://t.me/anytour/693"',$plainHtml),
+    'caption link'=>str_replace('<b>Поделитесь мнением</b>','<a href="https://example.org">Поделитесь мнением</a>',$plainHtml),
+    'protected'=>str_replace('<body>','<body data-protected-content="true">',$plainHtml),
+    'image in caption'=>str_replace('<b>Поделитесь мнением</b>','<i style="background-image:url(https://example.org/a.jpg)">Поделитесь мнением</i>',$plainHtml),
+] as $name=>$changed) {
+    channelPostCheck('reader holds changed text preimage '.$name,
+        AnyTour\ExistingPostBatch\transferPlainTextPreimage($plainMid,$plainHtml,$changed),null);
+}
+channelPostCheck('excluded target 693 cannot be admitted as text',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('693',str_replace('647','693',$plainHtml),str_replace('647','693',$plainHtml)),null);
+foreach (['hotel_id'=>1313,'source_message_id'=>'329','target_message_id'=>'693','target_published_unixtime'=>1,
+    'target_photo_marker_sha256'=>hash('sha256','other')] as $key=>$value) {
+    $changed = array_replace($plainRow,[$key=>$value]);
+    channelPostCheck('only reviewed Rixos text scope accepts '.$key, AnyTour\ExistingPostBatch\transferPlainTextTarget($changed), false);
+}
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,array_replace($plainSource,['single_photo'=>false]),$plainObserved); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('text target still requires a verified source photograph', $reason, 'transfer_source_public_changed');
+// Native reader 46395559195 / artifact 15366235434. Fixtures omit ephemeral view/peer handles and the avatar CDN token.
+$widget647 = file_get_contents(__DIR__.'/fixtures/telegram-647-embed.html');
+$archive647 = file_get_contents(__DIR__.'/fixtures/telegram-647-archive.html');
+channelPostCheck('native Rixos embed and archive agree on the historical text preimage',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('647', $widget647, $archive647), $plainMarker);
+$actualViews647 = AnyTour\ExistingPostBatch\transferTargetPublicViews('647', $widget647, $archive647, null, true);
+AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow, $plainSource, $actualViews647);
+channelPostCheck('ranked writer verifies the same native Rixos public views', $actualViews647['plain_text_preimage_sha256'], $plainMarker);
+$logo647 = '<a class="tgme_widget_message_bubble_logo" href="//core.telegram.org/widgets"></a>';
+$footer647 = '<div class="tgme_widget_message_link accent_color"><a href="https://t.me/anytour/647" class="link_anchor flex_ellipsis">'
+    .'<span class="ellipsis">t.me/anytour</span>/647</a></div>';
+foreach ([
+    'logo href'=>str_replace('//core.telegram.org/widgets','//example.org/widgets',$widget647),
+    'footer href'=>str_replace($footer647,str_replace('https://t.me/anytour/647','https://t.me/anytour/693',$footer647),$widget647),
+    'footer label'=>str_replace('class="ellipsis">t.me/anytour','class="ellipsis">Another channel',$widget647),
+    'footer sibling'=>str_replace($footer647,str_replace('</a></div>','</a><a href="https://example.org">Tour</a></div>',$footer647),$widget647),
+    'footer handler'=>str_replace('class="link_anchor flex_ellipsis"','class="link_anchor flex_ellipsis" onclick="other()"',$widget647),
+    'logo sibling'=>str_replace($logo647,$logo647.'<a href="https://example.org">Tour</a>',$widget647),
+    'duplicate logo'=>str_replace($logo647,$logo647.$logo647,$widget647),
+    'duplicate footer'=>str_replace($footer647,$footer647.$footer647,$widget647),
+    'logo inside caption'=>str_replace('Друзья',$logo647.'Друзья',str_replace($logo647,'',$widget647)),
+    'footer inside caption'=>str_replace('Друзья',$footer647.'Друзья',str_replace($footer647,'',$widget647)),
+    'foreign datetime class'=>str_replace('class="tgme_widget_message_author accent_color"','class="tgme_widget_message_author datetime"',$widget647),
+    'attachment'=>str_replace($logo647,$logo647.'<div class="tgme_widget_message_poll"></div>',$widget647),
+] as $name=>$changed) {
+    channelPostCheck('native Rixos embed rejects '.$name, AnyTour\ExistingPostBatch\transferPlainTextPreimage('647',$changed,$archive647), null);
+}
+channelPostCheck('Telegram embed presentation links are inadmissible in the archive',
+    AnyTour\ExistingPostBatch\transferPlainTextPreimage('647',$widget647,$widget647),null);
+
+$reason = null;
+try { AnyTour\ExistingPostBatch\transferPublicPreimage($plainRow,$plainSource,array_diff_key($plainObserved,['plain_text_preimage_sha256'=>true])); }
+catch (RuntimeException $error) { $reason = $error->getMessage(); }
+channelPostCheck('writer refuses a text target absent two-view proof', $reason, 'transfer_target_public_changed');
+
+$rankedPublicPrewriteReasons = [
+    'public_identity_changed'=>true,
+    'transfer_source_public_changed'=>true,
+    'transfer_target_public_changed'=>true,
+    'transfer_target_keyboard_changed'=>true,
+    'transfer_target_keyboard_review_unconfirmed'=>true, 'transfer_target_latest_post'=>true,
+    'public_post_missing'=>true,
+    'transfer_read_unavailable'=>false,
+];
+$transferScenario = static function(string $case) use ($transferFixtureRoot,&$transferFixtureDirectories,$transferReceiptRead,$hotelMediaBody,$rankedPublicPrewriteReasons): array {
     $operations=$transferFixtureRoot.'/'.$case;
     if (!mkdir($operations,0700)) throw new RuntimeException('fixture_case_creation_failed');
     $transferFixtureDirectories[]=$operations;
@@ -1783,10 +2082,10 @@ $transferScenario = static function(string $case) use ($transferFixtureRoot,&$tr
         'reserve'=>static function() use ($state,$reservation): array {
             $state->calls[]='reserve';return $reservation;
         },
-        'prepare'=>static function(array $received) use ($case,$state,$hotelMediaBody,$evidence): array {
+        'prepare'=>static function(array $received) use ($case,$state,$hotelMediaBody,$evidence,$rankedPublicPrewriteReasons): array {
             $state->calls[]='prepare';$state->reservation_arguments[]=$received;
             if ($case==='source_advanced_after_reservation') throw new RuntimeException('transfer_source_revision_advanced');
-            if ($case==='public_identity_after_reservation') throw new RuntimeException('public_identity_changed');
+            if (array_key_exists($case,$rankedPublicPrewriteReasons)) throw new RuntimeException($case);
             $body=$hotelMediaBody;
             if ($case==='invalid_payload') $body['media']['type']='video';
             if ($case==='invalid_prepared') return ['body'=>$body];
@@ -1831,7 +2130,9 @@ $transferScenario = static function(string $case) use ($transferFixtureRoot,&$tr
     ];
     // A context is optional and must not be necessary for a successful control flow.
     if ($case==='complete_busy') unset($effects['context']);
-    if (in_array($case,['source_advanced_after_reservation','public_identity_after_reservation'],true)) $effects['context']['continuation_of_ranked_run_id']=AnyTour\ExistingPostBatch\RANKED_ORIGINAL_RUN;
+    if ($case==='source_advanced_after_reservation' || array_key_exists($case,$rankedPublicPrewriteReasons)) {
+        $effects['context']['continuation_of_ranked_run_id']=AnyTour\ExistingPostBatch\RANKED_ORIGINAL_RUN;
+    }
     $result=AnyTour\ExistingPostBatch\transferExecuteRow($row,$digest,$effects,$operations);
     $events=$transferReceiptRead($receipt);
     $beforeReplay=clone $state;$beforeHash=hash_file('sha256',$receipt);
@@ -1840,7 +2141,6 @@ $transferScenario = static function(string $case) use ($transferFixtureRoot,&$tr
 };
 $transferExpected=[
     'success'=>[true,'native_and_registry_verified',null,1,1],
-    'public_identity_after_reservation'=>[false,'held_before_provider','public_identity_changed',0,0],
     'source_advanced_after_reservation'=>[false,'held_before_provider','transfer_source_revision_advanced',0,0],
     'prewrite_cas'=>[false,'held_before_provider','hotel_transfer_source_changed',0,0],
     'invalid_payload'=>[false,'held_before_provider','transfer_media_payload_invalid',0,0],
@@ -1857,11 +2157,19 @@ $transferExpected=[
     'complete_error'=>[false,'response_saved_completion_requires_readback','transfer_verification_failed',1,1],
     'runtime_after_response'=>[false,'response_saved_completion_requires_readback','transfer_runtime_changed',1,0],
 ];
+foreach ($rankedPublicPrewriteReasons as $reason=>$canContinue) {
+    $transferExpected[$reason]=[false,'held_before_provider',$reason,0,0];
+    channelPostCheck('real hotel editor classifies '.$reason.' before reserving a target',
+        AnyTour\ExistingPostBatch\transferLocalPublicHold($reason),$canContinue);
+}
 try {
     foreach ($transferExpected as $case=>$expected) {
         $flow=$transferScenario($case);$state=$flow['state'];$result=$flow['result'];
-        if ($case==='public_identity_after_reservation') channelPostCheck('public identity pre-write refusal keeps reservation and zero attempts',
-            [$result['local_prewrite_hold_recorded']??false,$result['reserved_publication_id'],$state->requests],[true,901,0]);
+        if (array_key_exists($case,$rankedPublicPrewriteReasons)) {
+            channelPostCheck('public pre-write refusal '.$case.' keeps reservation and zero attempts',
+                [$result['local_prewrite_hold_recorded']??false,$result['reserved_publication_id'],$state->requests],
+                [$rankedPublicPrewriteReasons[$case],901,0]);
+        }
         if ($case==='source_advanced_after_reservation') {
             channelPostCheck('durable late source change holds its reservation with zero provider attempts',
                 [$result['source_revision_hold_recorded'] ?? false,$result['reserved_publication_id'],$result['provider_write_attempts']],
@@ -1976,6 +2284,514 @@ require_once __DIR__ . '/support/ranked-unreached.php';
 \AnyTour\Tests\RankedUnreached\run($rankedTail, $rankedDigest);
 require_once __DIR__ . '/ranked_telegram_public_cases.php';
 \AnyTour\Tests\RankedPublicReadback\runCases();
+
+// The original publisher pilot changes only one existing label. It does not
+// reopen a consumed media operation, register a hotel, or start a generic worker.
+$pilotPlan = AnyTour\ExistingPostBatch\publisherKeyboardPlan(dirname(__DIR__), AnyTour\ExistingPostBatch\PUBLISHER_KEYBOARD_DIGEST);
+channelPostCheck('publisher pilot selects only the newly approved single target',
+    [$pilotPlan['message_id'], $pilotPlan['publication_id'], $pilotPlan['publisher'], $pilotPlan['full_transfer']],
+    ['1047',3847,'ANYTOURBOT_bot',false]);
+$pilotRefuses = static function (string $label, callable $call, string $reason): void {
+    try { $call(); channelPostCheck($label, 'accepted', $reason); }
+    catch (RuntimeException $e) { channelPostCheck($label, $e->getMessage(), $reason); }
+};
+$pilotRefuses('publisher pilot refuses a different approval',
+    static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardPlan(dirname(__DIR__), str_repeat('0',64)),
+    'publisher_pilot_approval_changed');
+// The real account reader must select the approved login even when other
+// administrators are active. The database is an isolated in-memory fixture.
+$pilotActorDb = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$pilotActorDb->exec("CREATE TABLE managers(id INTEGER PRIMARY KEY,login TEXT COLLATE NOCASE,role TEXT,is_active INTEGER);
+    CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,is_active INTEGER);
+    CREATE TABLE manager_projects(manager_id INTEGER,project_id INTEGER);
+    INSERT INTO managers VALUES (1,'other_admin','admin',1),(2,'manager','admin',1),(3,'elsewhere','admin',1);
+    INSERT INTO projects VALUES (1,'anytour',1),(2,'apple',1);
+    INSERT INTO manager_projects VALUES (1,1),(2,1),(3,2)");
+$pilotActorDb->exec('PRAGMA query_only=ON');
+$pilotAclIds = [];
+$pilotAcl = static function(int $id) use (&$pilotAclIds): bool { $pilotAclIds[]=$id; return $id===2; };
+channelPostCheck('publisher pilot selects only the confirmed owner among multiple administrators',
+    AnyTour\ExistingPostBatch\publisherKeyboardActor($pilotActorDb,$pilotAcl),2);
+channelPostCheck('publisher pilot validates only the selected account ACL',$pilotAclIds,[2]);
+$pilotRefuses('publisher pilot rejects an account whose current ACL is absent',
+    static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardActor($pilotActorDb,static fn(int $id):bool=>false),
+    'publisher_pilot_owner_access_unconfirmed');
+foreach (["UPDATE managers SET is_active=0 WHERE id=2",
+    "UPDATE managers SET role='manager' WHERE id=2",
+    "DELETE FROM manager_projects WHERE manager_id=2",
+    "UPDATE managers SET login='MANAGER' WHERE id=2",
+    "UPDATE projects SET is_active=0 WHERE id=1",
+    "INSERT INTO managers VALUES (4,'manager','admin',1); INSERT INTO manager_projects VALUES (4,1)"] as $invalidActorSql) {
+    $pilotActorDb->exec('PRAGMA query_only=OFF');
+    $pilotActorDb->beginTransaction();
+    $pilotActorDb->exec($invalidActorSql);
+    $pilotActorDb->exec('PRAGMA query_only=ON');
+    $pilotRefuses('publisher pilot never substitutes another administrator: '.$invalidActorSql,
+        static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardActor($pilotActorDb,static fn(int $id):bool=>true),
+        'publisher_pilot_owner_account_unconfirmed');
+    $pilotActorDb->exec('PRAGMA query_only=OFF');
+    $pilotActorDb->rollBack();
+}
+$pilotActorDb->exec('PRAGMA query_only=ON');
+$pilotPublicPlan = $pilotPlan;
+$pilotCaption = 'Old Lusso Sorgun offer, unchanged by this keyboard experiment.';
+$pilotPhotoClass = 'tgme_widget_message_photo_wrap 123456789';
+$pilotPublicPlan['target_caption_sha256'] = hash('sha256', $pilotCaption);
+$pilotPublicPlan['target_photo_marker_sha256'] = hash('sha256', $pilotPhotoClass);
+$pilotHtml = static function (string $label = 'Менеджер', bool $keyboard = true) use ($pilotCaption, $pilotPhotoClass): string {
+    return '<html><head><meta charset="UTF-8"></head><body><div data-post="anytour/1047">'
+        .'<div class="tgme_widget_message_text">'.$pilotCaption.'</div>'
+        .'<a class="'.$pilotPhotoClass.'" href="https://t.me/anytour/1047" style="background-image:url(https://cdn4.telesco.pe/photo.jpg)"></a>'
+        .'<time datetime="2025-03-14T07:11:44+00:00"></time>'
+        .($keyboard ? '<div class="tgme_widget_message_inline_keyboard"><div class="tgme_widget_message_inline_row">'
+            .'<a class="tgme_widget_message_inline_button url_button" href="https://t.me/AnyTour_MSK">'.$label.'</a>'
+            .'<a class="tgme_widget_message_inline_button url_button" href="https://t.me/Any_tour_bot?start=old">Другие туры</a>'
+            .'</div></div>' : '').'</div></body></html>';
+};
+$pilotBefore = AnyTour\ExistingPostBatch\publisherKeyboardPublic($pilotHtml(), $pilotHtml('Менеджер', false), $pilotPublicPlan);
+$pilotBody = AnyTour\ExistingPostBatch\publisherKeyboardBody($pilotBefore, $pilotPublicPlan);
+$pilotAfter = AnyTour\ExistingPostBatch\publisherKeyboardPublic($pilotHtml('Менеджер →'), $pilotHtml('Менеджер', false), $pilotPublicPlan);
+channelPostCheck('publisher pilot observes the keyboard hidden by embed', $pilotBefore['reply_markup'],
+    ['inline_keyboard'=>[[['text'=>'Менеджер','url'=>'https://t.me/AnyTour_MSK'],
+        ['text'=>'Другие туры','url'=>'https://t.me/Any_tour_bot?start=old']]]]);
+channelPostCheck('publisher pilot preserves URLs and changes exactly the first label', $pilotBody,
+    ['chat_id'=>'-1001845835645','message_id'=>1047,'reply_markup'=>['inline_keyboard'=>[[
+        ['text'=>'Менеджер →','url'=>'https://t.me/AnyTour_MSK'],['text'=>'Другие туры','url'=>'https://t.me/Any_tour_bot?start=old']]]]]);
+// Actual MID1047 DOM from read-only run45718436590/artifact15071411390.
+// Its node bytes are retained verbatim with the archive's UTF-8 document metadata.
+// The old parser rejected this ordinary URL button solely for its confirm handler.
+$pilotRealHtml = file_get_contents(__DIR__.'/fixtures/telegram-publisher-1047-public.html');
+$pilotRealBefore = AnyTour\ExistingPostBatch\publisherKeyboardPublic($pilotRealHtml, $pilotRealHtml, $pilotPlan);
+channelPostCheck('publisher pilot accepts the real Telegram confirmation wrapper', $pilotRealBefore['reply_markup'],
+    ['inline_keyboard'=>[[['text'=>'СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱','url'=>'https://t.me/AnyTour_MSK']]]]);
+channelPostCheck('real public button keeps its exact URL and only gains the approved label suffix',
+    AnyTour\ExistingPostBatch\publisherKeyboardBody($pilotRealBefore,$pilotPlan),
+    ['chat_id'=>'-1001845835645','message_id'=>1047,'reply_markup'=>['inline_keyboard'=>[[
+        ['text'=>'СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱 →','url'=>'https://t.me/AnyTour_MSK']]]]]);
+foreach ([
+    'unknown onclick'=>str_replace("return confirm('Open this link?\\n\\n'+this.href);",'return otherAction();',$pilotRealHtml),
+    'confirmation without URL type'=>str_replace('inline_button url_button','inline_button',$pilotRealHtml),
+    'confirmation with non-HTTPS URL'=>str_replace('href="https://t.me/AnyTour_MSK"','href="javascript:otherAction()"',$pilotRealHtml),
+] as $label=>$html) $pilotRefuses('real publisher button refuses '.$label,
+    static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardPublic($html,$pilotRealHtml,$pilotPlan),
+    'publisher_pilot_keyboard_unsupported');
+foreach ([
+    'hidden row'=>str_replace('tgme_widget_message_inline_row','other_row',$pilotHtml()),
+    'callback'=>str_replace('https://t.me/AnyTour_MSK','javascript:callback()',$pilotHtml()),
+    'untyped HTTPS button'=>str_replace('inline_button url_button','inline_button',$pilotHtml()),
+    'non-URL'=>str_replace('href="https://t.me/AnyTour_MSK"','data-copy="unknown"',$pilotHtml()),
+    'unknown button'=>str_replace('</div></div></div>', '<span class="tgme_widget_message_inline_button">Unknown</span></div></div></div>', $pilotHtml()),
+] as $label=>$html) $pilotRefuses('publisher pilot refuses '.$label,
+    static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardPublic($html,$pilotHtml('Менеджер',false),$pilotPublicPlan),
+    'publisher_pilot_keyboard_unsupported');
+$pilotRefuses('publisher pilot refuses changed public caption',
+    static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardPublic(str_replace($pilotCaption,'changed',$pilotHtml()),$pilotHtml(),$pilotPublicPlan),
+    'publisher_pilot_preimage_changed');
+$pilotRefuses('publisher pilot refuses a duplicate label change',
+    static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardBody($pilotAfter,$pilotPublicPlan), 'publisher_pilot_already_changed');
+$pilotNative = ['http'=>200,'transport_error'=>false,'data'=>['ok'=>true,'result'=>[
+    'chat'=>['id'=>-1001845835645,'type'=>'channel','username'=>'anytour'],'message_id'=>1047,
+    'date'=>1741936304,'edit_date'=>1795648800,'caption'=>$pilotCaption,
+    'photo'=>[['file_id'=>'native_publisher_photo','file_unique_id'=>'same_photo']],
+    'reply_markup'=>$pilotBody['reply_markup']]]];
+channelPostCheck('native pilot acceptance stays distinct from transfer completion',
+    AnyTour\ExistingPostBatch\publisherKeyboardResponse($pilotNative,$pilotBody,$pilotPublicPlan), 'native_keyboard_edit_accepted');
+$pilotRejected = ['http'=>400,'transport_error'=>false,'data'=>['ok'=>false,'error_code'=>400,'description'=>'Bad Request: MESSAGE_ID_INVALID']];
+$pilotNoop = $pilotRejected; $pilotNoop['data']['description'] = 'Bad Request: message is not modified: specified new content and reply markup are exactly the same';
+channelPostCheck('publisher pilot retains exact Telegram rejection',
+    AnyTour\ExistingPostBatch\publisherKeyboardResponse($pilotRejected,$pilotBody,$pilotPublicPlan), 'provider_message_id_rejected');
+channelPostCheck('publisher pilot does not call a no-op a successful edit',
+    AnyTour\ExistingPostBatch\publisherKeyboardResponse($pilotNoop,$pilotBody,$pilotPublicPlan), 'message_not_modified');
+$pilotEvents = [
+    ['state'=>'intent_saved','execution'=>['native_run_id'=>$pilotPlan['parent_run_id'],'application_sha'=>$pilotPlan['parent_application_sha']],
+        'plan_sha256'=>$pilotPlan['parent_plan_sha256'],'row'=>['target_message_id'=>'1047']],
+    ['state'=>'identity_reserved','reservation'=>['publication_id'=>3847,'target_message_id'=>'1047']],
+    ['state'=>'request_prepared'],['state'=>'provider_edit_started','provider_write_attempts'=>1],
+    ['state'=>'provider_response_saved','response'=>$pilotRejected],['state'=>'provider_message_id_rejected','provider_write_attempts'=>1],
+];
+$pilotParentBytes = implode("\n", array_map(static fn(array $x):string=>json_encode($x, JSON_THROW_ON_ERROR), $pilotEvents))."\n";
+$pilotParentPlan = $pilotPlan; $pilotParentPlan['parent_receipt_sha256'] = hash('sha256',$pilotParentBytes);
+channelPostCheck('publisher pilot authenticates the original definite rejection',
+    AnyTour\ExistingPostBatch\publisherKeyboardParent($pilotParentBytes,$pilotParentPlan), ['publication_id'=>3847,'target_message_id'=>'1047']);
+foreach (['timeout','other_message','other_bot_attempt'] as $case) {
+    $badEvents=$pilotEvents;
+    if($case==='timeout')$badEvents[4]['response']=['http'=>0,'transport_error'=>true,'data'=>null];
+    elseif($case==='other_message')$badEvents[0]['row']['target_message_id']='1058';
+    else $badEvents[0]['execution']['native_run_id']='45567178734';
+    $raw=implode("\n",array_map(static fn(array $x):string=>json_encode($x, JSON_THROW_ON_ERROR),$badEvents))."\n";
+    $p=$pilotParentPlan;$p['parent_receipt_sha256']=hash('sha256',$raw);
+    $pilotRefuses('publisher pilot cannot reinterpret '.$case.' as original rejection',
+        static fn()=>AnyTour\ExistingPostBatch\publisherKeyboardParent($raw,$p),'publisher_pilot_parent_unconfirmed');
+}
+$pilotTmp = sys_get_temp_dir().'/publisher-keyboard-pilot-'.bin2hex(random_bytes(8)); mkdir($pilotTmp,0700);
+try {
+    foreach (['success','success_without_edit_date','wrong_target_without_edit_date','unchanged_keyboard_without_edit_date',
+        'rejected','noop','timeout','public_changed','payload_changed'] as $case) {
+        $dir=$pilotTmp.'/'.$case;mkdir($dir,0700);file_put_contents($dir.'/receipt.jsonl',$pilotParentBytes);
+        $parentSha=hash_file('sha256',$dir.'/receipt.jsonl');$writes=0;$startedBeforeRequest=false;
+        $effects=['context'=>['application_sha'=>str_repeat('a',40),'native_run_id'=>'49999999999'],
+            'publisher'=>['username'=>'ANYTOURBOT_bot','bot_id'=>'123456','credential_version'=>1],
+            'assert'=>static function()use($dir,$parentSha):void { if(hash_file('sha256',$dir.'/receipt.jsonl')!==$parentSha)throw new RuntimeException('parent_changed'); },
+            'request'=>static function(array $payload)use(&$writes,&$startedBeforeRequest,$dir,$case,$pilotNative,$pilotRejected,$pilotNoop,$pilotBefore):array {
+                $writes++;$startedBeforeRequest=str_contains(file_get_contents($dir.'/publisher-keyboard-20261125.jsonl'),'"state":"provider_edit_started"');
+                if($case==='timeout')throw new RuntimeException('provider_timeout');
+                // Telegram Message.edit_date is optional, including in edit responses.
+                if(str_ends_with($case,'_without_edit_date'))unset($pilotNative['data']['result']['edit_date']);
+                if($case==='wrong_target_without_edit_date')$pilotNative['data']['result']['message_id']=1058;
+                if($case==='unchanged_keyboard_without_edit_date')$pilotNative['data']['result']['reply_markup']=$pilotBefore['reply_markup'];
+                return $case==='rejected'?$pilotRejected:($case==='noop'?$pilotNoop:$pilotNative);
+            },
+            'readback'=>static function()use($case,$pilotBefore,$pilotAfter):array {
+                if($case==='public_changed')throw new RuntimeException('publisher_pilot_preimage_changed');
+                return in_array($case,['rejected','noop'],true)?$pilotBefore:$pilotAfter;
+            },'parent_unchanged'=>static function()use($dir,$parentSha):void { if(hash_file('sha256',$dir.'/receipt.jsonl')!==$parentSha)throw new RuntimeException('parent_changed'); }];
+        $body=$pilotBody;if($case==='payload_changed')$body['reply_markup']['inline_keyboard'][0][0]['url']='https://t.me/other';
+        $result=AnyTour\ExistingPostBatch\publisherKeyboardExecute($pilotPublicPlan,$pilotBefore,$body,$effects,$dir);
+        $expected=match($case){'success','success_without_edit_date'=>'publisher_keyboard_verified','rejected'=>'provider_message_id_rejected',
+            'noop'=>'message_not_modified','timeout'=>'provider_outcome_unknown','payload_changed'=>'held_before_provider',default=>'response_saved_requires_readback'};
+        channelPostCheck('publisher pilot retains honest '.$case.' outcome',[$result['state'],$result['full_transfer'],$writes],[$expected,false,$case==='payload_changed'?0:1]);
+        if ($case === 'public_changed') channelPostCheck('public read failure retains the accepted Telegram answer',
+            $result['native_state'] ?? null, 'native_keyboard_edit_accepted');
+        if (in_array($case,['timeout','wrong_target_without_edit_date'],true))
+            channelPostCheck('unconfirmed '.$case.' has no invented native acceptance', isset($result['native_state']), false);
+        channelPostCheck('publisher pilot preserves consumed parent on '.$case,hash_file('sha256',$dir.'/receipt.jsonl'),$parentSha);
+        if($case==='payload_changed')continue;
+        channelPostCheck('publisher pilot durable marker precedes '.$case.' HTTP',$startedBeforeRequest);
+        $journalSha=hash_file('sha256',$dir.'/publisher-keyboard-20261125.jsonl');
+        $again=AnyTour\ExistingPostBatch\publisherKeyboardExecute($pilotPublicPlan,$pilotBefore,$pilotBody,$effects,$dir);
+        channelPostCheck('publisher pilot refuses replay after '.$case,
+            [$again['reason'],$writes,hash_file('sha256',$dir.'/publisher-keyboard-20261125.jsonl')],
+            ['publisher_pilot_previous_attempt_do_not_replay',1,$journalSha]);
+    }
+} finally {
+    foreach(glob($pilotTmp.'/*') as $dir){foreach(glob($dir.'/*') as $file)unlink($file);rmdir($dir);}rmdir($pilotTmp);
+}
+
+// The exact new media intent reuses the rejected parent's identity and saved
+// JPEG. The actual transport above has only curl I/O intercepted; no live call.
+$mediaPilotPlan = AnyTour\ExistingPostBatch\publisherMediaPlan(dirname(__DIR__), AnyTour\ExistingPostBatch\PUBLISHER_MEDIA_DIGEST);
+$mediaPilotPhoto = file_get_contents(dirname(__DIR__).'/'.$mediaPilotPlan['photo_path']);
+channelPostCheck('publisher media pins the original hotel, target, reservation and approved bytes',
+    [$mediaPilotPlan['hotel_id'],$mediaPilotPlan['target_message_id'],$mediaPilotPlan['publication_id'],
+        $mediaPilotPlan['source_publication_id'],strlen($mediaPilotPhoto),hash('sha256',$mediaPilotPhoto),
+        hash('sha256',$mediaPilotPlan['parent_row']['next_caption'])],
+    [2514,'1058',3848,952,$mediaPilotPlan['photo_bytes'],$mediaPilotPlan['photo_sha256'],$mediaPilotPlan['next_caption_sha256']]);
+$pilotRefuses('publisher media refuses a different approval',
+    static fn()=>AnyTour\ExistingPostBatch\publisherMediaPlan(dirname(__DIR__),str_repeat('0',64)),
+    'publisher_media_approval_changed');
+$mediaReservation = ['publication_id'=>3848,'target_message_id'=>'1058','source_id'=>6,
+    'start_payload'=>'p_'.str_repeat('M',24),'button_url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('M',24),
+    'row_digest'=>str_repeat('b',64)];
+$mediaBody = AnyTour\ExistingPostBatch\publisherMediaBody($mediaPilotPlan,$mediaReservation,$mediaPilotPhoto);
+channelPostCheck('publisher media body uploads approved bytes with the existing hotel context, never a cross-bot file ID',
+    [$mediaBody['chat_id'],$mediaBody['message_id'],$mediaBody['media'],$mediaBody['reply_markup'],
+        hash('sha256',base64_decode($mediaBody['photo']['base64'],true)),$mediaBody['photo']['sha256']],
+    ['-1001845835645','1058',['type'=>'photo','media'=>'attach://hotel_photo',
+        'caption'=>$mediaPilotPlan['parent_row']['next_caption'],'caption_entities'=>[]],
+        ['inline_keyboard'=>[[['text'=>'✈️ Рассчитать на мои даты','url'=>$mediaReservation['button_url']]]]],
+        $mediaPilotPlan['photo_sha256'],$mediaPilotPlan['photo_sha256']]);
+$pilotRefuses('publisher media refuses changed source image bytes',
+    static fn()=>AnyTour\ExistingPostBatch\publisherMediaBody($mediaPilotPlan,$mediaReservation,$mediaPilotPhoto.'x'),
+    'publisher_media_photo_changed');
+
+// Synthetic six-event journal tests parser boundaries, not production approval.
+$mediaParentEvents = [
+    ['state'=>'intent_saved','execution'=>['native_run_id'=>$mediaPilotPlan['parent_run_id'],
+        'application_sha'=>$mediaPilotPlan['parent_application_sha']],
+        'plan_sha256'=>$mediaPilotPlan['parent_plan_sha256'],'row'=>$mediaPilotPlan['parent_row']],
+    ['state'=>'identity_reserved','reservation'=>$mediaReservation],['state'=>'request_prepared'],
+    ['state'=>'provider_edit_started','provider_write_attempts'=>1],
+    ['state'=>'provider_response_saved','response'=>$pilotRejected],
+    ['state'=>'provider_message_id_rejected','provider_write_attempts'=>1],
+];
+$mediaJournalBytes = static fn(array $events):string => implode("\n",array_map(
+    static fn(array $event):string=>json_encode($event,JSON_THROW_ON_ERROR),$events))."\n";
+$mediaParentBytes = $mediaJournalBytes($mediaParentEvents);
+$mediaParentPlan = $mediaPilotPlan;
+$mediaParentPlan['parent_receipt_sha256'] = hash('sha256',$mediaParentBytes);
+channelPostCheck('publisher media authenticates the final rejected parent without creating another reservation',
+    AnyTour\ExistingPostBatch\publisherMediaParent($mediaParentBytes,$mediaParentPlan),$mediaReservation);
+$pilotRefuses('publisher media refuses altered parent bytes',
+    static fn()=>AnyTour\ExistingPostBatch\publisherMediaParent($mediaParentBytes."\n",$mediaParentPlan),
+    'publisher_media_parent_changed');
+foreach (['unknown_response','other_run','other_application','other_row','other_reservation','second_attempt','missing_terminal'] as $case) {
+    $events=$mediaParentEvents;
+    if($case==='unknown_response')$events[4]['response']=['http'=>0,'transport_error'=>true,'data'=>null];
+    elseif($case==='other_run')$events[0]['execution']['native_run_id']='45567178734';
+    elseif($case==='other_application')$events[0]['execution']['application_sha']=str_repeat('0',40);
+    elseif($case==='other_row')$events[0]['row']['hotel_id']=2515;
+    elseif($case==='other_reservation')$events[1]['reservation']['publication_id']=3847;
+    elseif($case==='second_attempt')$events[3]['provider_write_attempts']=2;
+    else array_pop($events);
+    $raw=$mediaJournalBytes($events);$plan=$mediaParentPlan;$plan['parent_receipt_sha256']=hash('sha256',$raw);
+    $pilotRefuses('publisher media cannot reinterpret '.$case.' as the admitted parent',
+        static fn()=>AnyTour\ExistingPostBatch\publisherMediaParent($raw,$plan),'publisher_media_parent_unconfirmed');
+}
+
+$mediaPublicPlan=$mediaParentPlan;
+$mediaOldCaption='The original old commercial hotel offer.';
+$mediaOldPhotoClass='tgme_widget_message_photo_wrap 123456789';
+$mediaNewPhotoClass='tgme_widget_message_photo_wrap 987654321';
+$mediaPublicPlan['target_caption_sha256']=hash('sha256',$mediaOldCaption);
+$mediaPublicPlan['target_photo_marker_sha256']=hash('sha256',$mediaOldPhotoClass);
+$mediaHtml=static function(string $caption,string $photoClass,?array $markup)use($mediaPublicPlan):string{
+    $html='<html><head><meta charset="UTF-8"></head><body><div data-post="anytour/1058">'
+        .'<div class="tgme_widget_message_text">'.str_replace("\n",'<br>',htmlspecialchars($caption,ENT_QUOTES|ENT_HTML5,'UTF-8')).'</div>'
+        .'<a class="'.$photoClass.'" href="https://t.me/anytour/1058" style="background-image:url(https://cdn4.telesco.pe/file/fixture.jpg)"></a>'
+        .'<time datetime="'.gmdate('c',$mediaPublicPlan['target_published_unixtime']).'"></time>';
+    foreach($markup['inline_keyboard']??[] as $row)foreach($row as $button)
+        $html.='<a class="tgme_widget_message_inline_button url_button" href="'.htmlspecialchars($button['url'],ENT_QUOTES|ENT_HTML5,'UTF-8').'">'
+            .htmlspecialchars($button['text'],ENT_QUOTES|ENT_HTML5,'UTF-8').'</a>';
+    return $html.'</div></body></html>';
+};
+$mediaOldArchive=$mediaHtml($mediaOldCaption,$mediaOldPhotoClass,$mediaPublicPlan['target_keyboard']);
+$mediaOldEmbed=$mediaHtml($mediaOldCaption,$mediaOldPhotoClass,null);
+$mediaBefore=AnyTour\ExistingPostBatch\publisherMediaPublic($mediaOldArchive,$mediaOldEmbed,$mediaPublicPlan);
+channelPostCheck('publisher media admits only the saved old URL keyboard even when embed hides it',
+    $mediaBefore['reply_markup'],$mediaPublicPlan['target_keyboard']);
+$mediaNewArchive=$mediaHtml($mediaBody['media']['caption'],$mediaNewPhotoClass,$mediaBody['reply_markup']);
+$mediaNewEmbed=$mediaHtml($mediaBody['media']['caption'],$mediaNewPhotoClass,null);
+$mediaAfter=AnyTour\ExistingPostBatch\publisherMediaPublic($mediaNewArchive,$mediaNewEmbed,$mediaPublicPlan,$mediaBody);
+channelPostCheck('publisher media readback requires new caption, hotel CTA and original date',
+    [$mediaAfter['caption_sha256'],$mediaAfter['reply_markup'],$mediaAfter['published_unixtime']],
+    [$mediaPublicPlan['next_caption_sha256'],$mediaBody['reply_markup'],$mediaPublicPlan['target_published_unixtime']]);
+foreach (['caption','photo','date','keyboard','extra_button'] as $case) {
+    $archive=$mediaOldArchive;
+    if($case==='caption')$archive=str_replace($mediaOldCaption,'Different caption',$archive);
+    elseif($case==='photo')$archive=str_replace($mediaOldPhotoClass,$mediaNewPhotoClass,$archive);
+    elseif($case==='date')$archive=str_replace(gmdate('c',$mediaPublicPlan['target_published_unixtime']),gmdate('c',$mediaPublicPlan['target_published_unixtime']+1),$archive);
+    elseif($case==='keyboard')$archive=str_replace('https://t.me/AnyTour_MSK','https://t.me/Other_Manager',$archive);
+    else $archive=str_replace('</div></body>',
+        '<a class="tgme_widget_message_inline_button url_button" href="https://t.me/other">Other</a></div></body>',$archive);
+    $pilotRefuses('publisher media refuses changed old '.$case,
+        static fn()=>AnyTour\ExistingPostBatch\publisherMediaPublic($archive,$mediaOldEmbed,$mediaPublicPlan),
+        in_array($case,['keyboard','extra_button'],true)?'publisher_media_public_keyboard_changed':'publisher_media_public_content_changed');
+}
+$pilotRefuses('publisher media cannot accept a stale public post as the new media result',
+    static fn()=>AnyTour\ExistingPostBatch\publisherMediaPublic($mediaOldArchive,$mediaOldEmbed,$mediaPublicPlan,$mediaBody),
+    'publisher_media_public_content_changed');
+
+$mediaPublisher=['username'=>'ANYTOURBOT_bot','bot_id'=>'123456','credential_version'=>1];
+$mediaEvidence=AnyTour\ExistingPostBatch\publisherMediaEvidence($mediaParentPlan,$mediaBody,$mediaPublisher,'49999999998');
+$mediaRequestIdentity=$mediaBody;unset($mediaRequestIdentity['photo']);
+$mediaRequestIdentity['upload_sha256']=$mediaParentPlan['photo_sha256'];
+channelPostCheck('publisher media evidence binds saved publisher, parent and exact request without embedding the image',
+    $mediaEvidence,['schema'=>1,'publisher'=>$mediaPublisher,'native_run_id'=>'49999999998',
+        'parent_receipt_sha256'=>$mediaParentPlan['parent_receipt_sha256'],'upload_sha256'=>$mediaParentPlan['photo_sha256'],
+        'request_sha256'=>hash('sha256',json_encode($mediaRequestIdentity,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR))]);
+$mediaNative=['http'=>200,'transport_error'=>false,'data'=>['ok'=>true,'result'=>[
+    'chat'=>['id'=>-1001845835645,'type'=>'channel','username'=>'anytour'],'message_id'=>1058,
+    'date'=>$mediaParentPlan['target_published_unixtime'],'edit_date'=>1795680000,
+    'caption'=>$mediaBody['media']['caption'],'caption_entities'=>[],
+    'photo'=>[['file_id'=>'publisher_only_new_file_id','file_unique_id'=>'new_photo_identity','width'=>800,'height'=>600]],
+    'reply_markup'=>$mediaBody['reply_markup']]]];
+channelPostCheck('publisher media accepts the native method result without inventing registry completion',
+    AnyTour\ExistingPostBatch\publisherMediaResponse($mediaNative,$mediaBody,$mediaParentPlan),'native_media_edit_accepted');
+$mediaReorderedNative=$mediaNative;
+$mediaExpectedButton=$mediaBody['reply_markup']['inline_keyboard'][0][0];
+$mediaReorderedNative['data']['result']['reply_markup']['inline_keyboard'][0][0]=[
+    'url'=>$mediaExpectedButton['url'],'text'=>$mediaExpectedButton['text']];
+channelPostCheck('publisher media accepts Telegram JSON button member order without changing values or types',
+    AnyTour\ExistingPostBatch\publisherMediaResponse($mediaReorderedNative,$mediaBody,$mediaParentPlan),'native_media_edit_accepted');
+channelPostCheck('publisher media retains a definite MESSAGE_ID_INVALID rejection',
+    AnyTour\ExistingPostBatch\publisherMediaResponse($pilotRejected,$mediaBody,$mediaParentPlan),'provider_message_id_rejected');
+foreach (['wrong_mid','changed_date','changed_caption','changed_keyboard','wrong_button_url','wrong_button_type',
+    'extra_button_field','missing_edit_date','album'] as $case) {
+    $native=$mediaNative;
+    if($case==='wrong_mid')$native['data']['result']['message_id']=1047;
+    elseif($case==='changed_date')$native['data']['result']['date']++;
+    elseif($case==='changed_caption')$native['data']['result']['caption']='Changed';
+    elseif($case==='changed_keyboard')$native['data']['result']['reply_markup']=$mediaPublicPlan['target_keyboard'];
+    elseif($case==='wrong_button_url')$native['data']['result']['reply_markup']['inline_keyboard'][0][0]['url']='https://t.me/anyru_bot?start=p_'.str_repeat('Z',24);
+    elseif($case==='wrong_button_type')$native['data']['result']['reply_markup']['inline_keyboard'][0][0]['url']=true;
+    elseif($case==='extra_button_field')$native['data']['result']['reply_markup']['inline_keyboard'][0][0]['callback_data']='other_action';
+    elseif($case==='missing_edit_date')unset($native['data']['result']['edit_date']);
+    else $native['data']['result']['media_group_id']='other_group';
+    $pilotRefuses('publisher media refuses unconfirmed native '.$case,
+        static fn()=>AnyTour\ExistingPostBatch\publisherMediaResponse($native,$mediaBody,$mediaParentPlan),
+        'publisher_media_response_unconfirmed');
+}
+
+$mediaSavedToken='123456:fixture_saved_publisher_token_only';
+$GLOBALS['hotel_media_fixture_response']=json_encode($mediaNative['data'],JSON_THROW_ON_ERROR);
+$mediaWireBefore=count($GLOBALS['hotel_media_http']);
+$mediaWireResult=HotelMediaApiFixture\ChannelPostApiTransport::publisherMediaPilotRequest(
+    $mediaSavedToken,'POST','editMessageMedia',[],$mediaBody);
+$mediaWire=end($GLOBALS['hotel_media_http']);$mediaParts=$mediaWire['options'][HotelMediaApiFixture\CURLOPT_POSTFIELDS];
+channelPostCheck('publisher media actual transport sends one saved-bot multipart edit',
+    [$mediaWireResult['http'],$mediaWireResult['transport_error'],$mediaWireResult['data'],
+        count($GLOBALS['hotel_media_http'])-$mediaWireBefore,$mediaWire['url'],array_keys($mediaParts)],
+    [200,false,$mediaNative['data'],1,'https://api.telegram.org/bot'.$mediaSavedToken.'/editMessageMedia',
+        ['chat_id','message_id','media','reply_markup','hotel_photo']]);
+channelPostCheck('publisher media multipart carries genuine CURLStringFile bytes and canonical hotel context',
+    [$mediaParts['hotel_photo'] instanceof CURLStringFile,hash('sha256',$mediaParts['hotel_photo']->data),
+        $mediaParts['hotel_photo']->postname,$mediaParts['hotel_photo']->mime,
+        json_decode($mediaParts['media'],true),json_decode($mediaParts['reply_markup'],true),
+        $mediaWire['options'][HotelMediaApiFixture\CURLOPT_HTTPHEADER]],
+    [true,$mediaPilotPlan['photo_sha256'],'hotel.jpg','image/jpeg',$mediaBody['media'],$mediaBody['reply_markup'],['Accept: application/json']]);
+channelPostCheck('publisher media multipart keeps strict TLS, no redirects and a bounded request',
+    array_map(static fn($key)=>$mediaWire['options'][$key],[HotelMediaApiFixture\CURLOPT_SSL_VERIFYPEER,
+        HotelMediaApiFixture\CURLOPT_SSL_VERIFYHOST,HotelMediaApiFixture\CURLOPT_FOLLOWLOCATION,
+        HotelMediaApiFixture\CURLOPT_CONNECTTIMEOUT,HotelMediaApiFixture\CURLOPT_TIMEOUT]),[true,2,false,2,15]);
+foreach (['file_id','remote_url','photo_digest','another_mid','extra_field','extra_button'] as $case) {
+    $bad=$mediaBody;
+    if($case==='file_id')$bad['media']['media']='anyru_bot_scoped_file_id';
+    elseif($case==='remote_url')$bad['media']['media']='https://example.test/other.jpg';
+    elseif($case==='photo_digest')$bad['photo']['sha256']=str_repeat('0',64);
+    elseif($case==='another_mid')$bad['message_id']='1047';
+    elseif($case==='extra_field')$bad['disable_notification']=true;
+    else $bad['reply_markup']['inline_keyboard'][0][]=$bad['reply_markup']['inline_keyboard'][0][0];
+    $before=count($GLOBALS['hotel_media_http']);
+    channelPostCheck('publisher media transport refuses '.$case.' before HTTP',
+        [HotelMediaApiFixture\ChannelPostApiTransport::publisherMediaPilotRequest($mediaSavedToken,'POST','editMessageMedia',[],$bad),
+            count($GLOBALS['hotel_media_http'])], [['http'=>0,'data'=>null,'transport_error'=>true],$before]);
+}
+unset($GLOBALS['hotel_media_fixture_response']);
+
+$mediaTmp=sys_get_temp_dir().'/publisher-media-pilot-'.bin2hex(random_bytes(8));mkdir($mediaTmp,0700);
+try {
+    foreach(['success','success_recompressed','reordered_native','payload_changed','source_changed','late_source_changed','rejected','timeout','transport_throw',
+        'webhook_pending','public_stale','public_photo_mismatch','public_photo_unverified','native_wrong_target'] as $case) {
+        $dir=$mediaTmp.'/'.$case;mkdir($dir,0700);file_put_contents($dir.'/receipt.jsonl',$mediaParentBytes);
+        $parentSha=hash_file('sha256',$dir.'/receipt.jsonl');$writes=0;$completions=0;$reads=0;$asserts=0;$startedBeforeRequest=false;
+        $native=$case==='reordered_native'?$mediaReorderedNative:$mediaNative;
+        if($case==='native_wrong_target')$native['data']['result']['message_id']=1047;
+        $GLOBALS['hotel_media_fixture_response']=json_encode(($case==='rejected'?$pilotRejected:$native)['data'],JSON_THROW_ON_ERROR);
+        $GLOBALS['hotel_media_fixture_http']=$case==='rejected'?400:200;
+        $GLOBALS['hotel_media_fixture_timeout']=$case==='timeout';
+        $httpBefore=count($GLOBALS['hotel_media_http']);
+        $effects=['context'=>['application_sha'=>str_repeat('a',40),'native_run_id'=>'49999999998'],
+            'publisher'=>$mediaPublisher,'reservation'=>$mediaReservation,
+            'source_pin'=>['version_id'=>13679,'content_hash'=>str_repeat('c',64)],
+            'assert'=>static function()use($case,&$asserts,$dir,$parentSha):void{
+                $asserts++;
+                if(hash_file('sha256',$dir.'/receipt.jsonl')!==$parentSha)throw new RuntimeException('publisher_media_parent_changed');
+                if($case==='source_changed'||($case==='late_source_changed'&&$asserts===2))throw new RuntimeException('publisher_media_source_changed');
+            },
+            'request'=>static function(array $payload)use(&$writes,&$startedBeforeRequest,$case,$dir,$mediaSavedToken):array{
+                $writes++;$journal=file_get_contents($dir.'/publisher-media-20261126.jsonl');
+                $startedBeforeRequest=str_contains($journal,'"state":"provider_edit_started"');
+                if($case==='transport_throw')throw new RuntimeException('provider_timeout');
+                return HotelMediaApiFixture\ChannelPostApiTransport::publisherMediaPilotRequest($mediaSavedToken,'POST','editMessageMedia',[],$payload);
+            },
+            // SQL adoption is covered by the registry suite. This boundary
+            // independently refuses a missing genuine webhook.
+            'complete'=>static function(array $response,array $evidence)use(&$completions,$case,$mediaEvidence):array{
+                $completions++;
+                if($evidence!==$mediaEvidence)throw new RuntimeException('publisher_media_evidence_changed');
+                if($case==='webhook_pending')throw new RuntimeException('publisher_media_native_observation_required');
+                return ['publication_id'=>3848,'version_id'=>19000,'state'=>'sent','message_id'=>'1058',
+                    'content_hash'=>str_repeat('d',64),'snapshot'=>['metadata'=>['hotel_catalog_id'=>2514]]];
+            },
+            'readback'=>static function(array $body)use(&$reads,$case,$mediaPublicPlan,$mediaOldArchive,$mediaOldEmbed,$mediaNewArchive,$mediaNewEmbed):array{
+                $reads++;
+                AnyTour\ExistingPostBatch\publisherMediaPublic($case==='public_stale'?$mediaOldArchive:$mediaNewArchive,
+                    $case==='public_stale'?$mediaOldEmbed:$mediaNewEmbed,$mediaPublicPlan,$body);
+                if($case==='public_photo_mismatch')throw new RuntimeException('publisher_media_public_photo_unconfirmed');
+                return ['public_photo_verified'=>$case!=='public_photo_unverified',
+                    'public_photo_sha256'=>$case==='success_recompressed'?str_repeat('e',64):$body['photo']['sha256'],
+                    'public_photo_matches_uploaded_bytes'=>$case!=='success_recompressed'];
+            },
+            'parent_unchanged'=>static function()use($dir,$parentSha):void{
+                if(hash_file('sha256',$dir.'/receipt.jsonl')!==$parentSha)throw new RuntimeException('publisher_media_parent_changed');
+            }];
+        $body=$mediaBody;if($case==='payload_changed')$body['media']['caption']='Unapproved replacement';
+        $result=AnyTour\ExistingPostBatch\publisherMediaExecute($mediaParentPlan,$mediaBefore,$body,$effects,$dir);
+        $zero=in_array($case,['payload_changed','source_changed','late_source_changed'],true);
+        $success=in_array($case,['success','success_recompressed','reordered_native'],true);
+        $acceptedNative=in_array($case,['success','success_recompressed','reordered_native','webhook_pending','public_stale','public_photo_mismatch','public_photo_unverified'],true);
+        $expected=match($case){'success','success_recompressed','reordered_native'=>'native_and_registry_verified','payload_changed','source_changed','late_source_changed'=>'held_before_provider',
+            'rejected'=>'provider_message_id_rejected','transport_throw'=>'provider_outcome_unknown',default=>'response_saved_requires_readback'};
+        channelPostCheck('publisher media keeps honest '.$case.' outcome and exact provider count',
+            [$result['state'],$result['ok'],$result['full_transfer'],$result['provider_write_attempts'],$writes,
+                count($GLOBALS['hotel_media_http'])-$httpBefore],
+            [$expected,$success,$success,$zero?0:1,$zero?0:1,($zero||$case==='transport_throw')?0:1]);
+        channelPostCheck('publisher media completes only confirmed native '.$case,
+            [$completions,$reads],[$acceptedNative?1:0,in_array($case,['success','success_recompressed','reordered_native','public_stale','public_photo_mismatch','public_photo_unverified'],true)?1:0]);
+        if($success)channelPostCheck('publisher media reports observed JPEG bytes honestly for '.$case,
+            [$result['public_photo_verified'],$result['public_photo_sha256'],$result['public_photo_matches_uploaded_bytes']],
+            [true,$case==='success_recompressed'?str_repeat('e',64):$mediaPilotPlan['photo_sha256'],$case!=='success_recompressed']);
+        channelPostCheck('publisher media preserves the rejected parent byte-for-byte on '.$case,
+            hash_file('sha256',$dir.'/receipt.jsonl'),$parentSha);
+        if($acceptedNative)channelPostCheck('publisher media retains native acceptance after '.$case,
+            $result['native_state']??null,'native_media_edit_accepted');
+        if(in_array($case,['timeout','transport_throw','native_wrong_target'],true))
+            channelPostCheck('publisher media does not invent native acceptance after '.$case,isset($result['native_state']),false);
+        if(!$zero)channelPostCheck('publisher media journal marker precedes '.$case.' provider call',$startedBeforeRequest);
+        $journal=$dir.'/publisher-media-20261126.jsonl';
+        if(!file_exists($journal)) {
+            channelPostCheck('publisher media '.$case.' leaves no consumed intent before admission',
+                in_array($case,['payload_changed','source_changed'],true));
+            continue;
+        }
+        $journalSha=hash_file('sha256',$journal);$httpAfter=count($GLOBALS['hotel_media_http']);
+        $again=AnyTour\ExistingPostBatch\publisherMediaExecute($mediaParentPlan,$mediaBefore,$mediaBody,$effects,$dir);
+        channelPostCheck('publisher media cannot replay '.$case.' or mutate its saved outcome',
+            [$again['reason'],$writes,count($GLOBALS['hotel_media_http']),hash_file('sha256',$journal)],
+            ['publisher_media_previous_attempt_do_not_replay',$zero?0:1,$httpAfter,$journalSha]);
+    }
+} finally {
+    unset($GLOBALS['hotel_media_fixture_response'],$GLOBALS['hotel_media_fixture_http'],$GLOBALS['hotel_media_fixture_timeout']);
+    foreach(glob($mediaTmp.'/*') as $dir){foreach(glob($dir.'/*') as $file)unlink($file);rmdir($dir);}rmdir($mediaTmp);
+}
+
+$waveDigest = AnyTourPublisherLegacyPhotoWave::DIGEST;
+$wavePlan = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), $waveDigest);
+$waveApproved = $wavePlan['rows'][0];
+$waveMedia = ['chat_id'=>'-1001845835645','message_id'=>$waveApproved['target_message_id'],
+    'media'=>['type'=>'photo','media'=>'attach://hotel_photo','caption'=>$waveApproved['next_caption'],'caption_entities'=>[]],
+    'reply_markup'=>['inline_keyboard'=>[[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('a',24)]]]],
+    'photo'=>['base64'=>base64_encode(file_get_contents(dirname(__DIR__).'/'.$waveApproved['photo_path'])),
+        'sha256'=>$waveApproved['photo_sha256']]];
+channelPostCheck('legacy wave validates the exact saved publisher media with an installed scope',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia, $waveDigest), $waveMedia);
+channelPostCheck('the separate media pilot remains limited to its original target',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia), null);
+channelPostCheck('the new scope denies altering another archived message',
+    ChannelPostApiTransport::publisherMediaPilotPayload(array_replace($waveMedia,['message_id'=>'1058']),$waveDigest), null);
+$waveMedia['media']['caption'] = 'Different caption';
+channelPostCheck('the new scope denies unapproved caption changes',
+    ChannelPostApiTransport::publisherMediaPilotPayload($waveMedia,$waveDigest), null);
+
+$nextWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::NEXT_DIGEST);
+channelPostCheck('the next installed wave has six different exact destinations and excludes the edited post',
+    array_column($nextWave['rows'], 'target_message_id'), ['1265','1272','1280','1288','1317','1350']);
+$continuedWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::CONTINUATION_DIGEST);
+channelPostCheck('continuation has only the five destinations the original publisher never reached',
+    $continuedWave['rows'], array_slice($nextWave['rows'], 1));
+$priorityTwo = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::PRIORITY_TWO_DIGEST);
+channelPostCheck('priority pair keeps only the two exact agreed destinations',
+    array_column($priorityTwo['rows'], 'target_message_id'), ['1725','1706']);
+channelPostCheck('priority pair keeps the two exact agreed hotels',
+    array_column($priorityTwo['rows'], 'hotel_id'), [50261,54914]);
+channelPostCheck('the native completion survives an independent stale public keyboard read',
+    AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static function (): void {
+        throw new RuntimeException('transfer_target_keyboard_changed');
+    }), ['public_readback_verified'=>false,'public_readback_reason'=>'transfer_target_keyboard_changed']);
+channelPostCheck('the independently confirmed public keyboard is recorded',
+    AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static fn() => null), ['public_readback_verified'=>true]);
+$waveMedia['media']['caption'] = $waveApproved['next_caption'];
+$responseTarget = 'https://t.me/anyru_bot?start=p_'.str_repeat('a',24);
+$request = $waveMedia;
+unset($request['photo']['base64']);
+$journal = [
+    ['state'=>'intent_saved','operation'=>AnyTourPublisherLegacyPhotoWave::OPERATION,'plan_sha256'=>$waveDigest,
+        'execution'=>['application_sha'=>str_repeat('f',40),'native_run_id'=>'42'],'row'=>$waveApproved],
+    ['state'=>'identity_reserved','plan_sha256'=>$waveDigest,'reservation'=>['publication_id'=>4240,'target_message_id'=>'1256','button_url'=>$responseTarget]],
+    ['state'=>'request_prepared','request'=>$request,'request_sha256'=>hash('sha256',json_encode($request,JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))],
+    ['state'=>'provider_edit_started','provider_write_attempts'=>1],
+    ['state'=>'provider_response_saved','response'=>['http'=>200]],
+    ['state'=>'response_saved_completion_requires_readback','reason'=>'publisher_media_native_observation_required',
+        'message_id'=>'1256','reserved_publication_id'=>4240,'provider_write_attempts'=>1],
+];
+$serializeWaveJournal = static fn(array $events): string => implode("\n",array_map('json_encode',$events))."\n";
+$originalWaveReply = AnyTour\ExistingPostBatch\publisherLegacyWaveSavedResponse($serializeWaveJournal($journal),$waveApproved,$waveDigest,str_repeat('f',40),'42');
+channelPostCheck('completion reuses only the exact saved reply and reservation', $originalWaveReply[1]['publication_id'],4240);
+$journal[4]['state'] = 'provider_outcome_unknown';
+$waveReadbackRefusal = null;
+try { AnyTour\ExistingPostBatch\publisherLegacyWaveSavedResponse($serializeWaveJournal($journal),$waveApproved,$waveDigest,str_repeat('f',40),'42'); }
+catch (RuntimeException $error) { $waveReadbackRefusal = $error->getMessage(); }
+channelPostCheck('completion rejects an uncertain original without attempting another edit',$waveReadbackRefusal,'publisher_wave_saved_response_unconfirmed');
 
 echo 'Channel post automation: ' . $passed . ' passed, ' . $failed . ' failed' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

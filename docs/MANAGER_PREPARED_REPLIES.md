@@ -502,6 +502,61 @@ It neither renews subscriptions nor sends callbacks. The same safe aggregates
 are published as `manager_preparation` in production/autopilot diagnostics; their
 capture time must be considered separately from the tick's own timestamps.
 
+### Qwen4 comparison
+
+The existing cron can run a second, bounded process after the ordinary PHP tick.
+It runs only when the APP account can read `data/private/manager-qwen-shadow/config.json`.
+The approved initial rollout creates this file after the APP SSH probe passes.
+The primary tick retains its normal queue,
+webhook, manager visibility, and `provider_calls:0` contract. The comparison
+reads saved suggestions and their captured inputs from the two existing lanes.
+The manager's button makes no Qwen4 request.
+
+Provision the private config and ledger for the APP cron account with modes
+`0600` and `0700` respectively. The private config uses this shape.
+Set `manager_ids` to `"all"` for all managers who remain eligible for AnyTour
+reply preparation, or supply an explicit list of up to 20 approved IDs.
+
+```json
+{
+  "enabled": true,
+  "model_id": "qwen4-anytour",
+  "transport": "epyc_ssh",
+  "ledger_dir": "/var/www/anytoour/data/private/manager-qwen-shadow/ledger",
+  "manager_ids": "all"
+}
+```
+
+The default `loopback` transport uses APP loopback port 8088. To reach the
+approved EPYC model, add `"transport": "epyc_ssh"` to the private config and use
+the fixed alias `qwen4-anytour`. Normal APP deployment prepares an Ed25519
+identity in the private shadow directory and prints only its public half. The
+identity and the EPYC host pin stay on APP, mode 0600. The registered EPYC key
+must have `restrict` and an exact forced command running
+`tools/anytour_qwen_model.py` from an EPYC private directory with
+`/usr/bin/python3 -I -S`. Preserve all existing EPYC keys. The command accepts
+only health, model identity, and bounded non-streaming Qwen chat requests to
+EPYC loopback.
+
+After enrollment, use the existing production diagnostics workflow with
+`qwen_ssh_smoke` enabled on current main. It verifies the accepted APP SHA and
+runs the model identity probe and one synthetic chat through the same APP
+account and transport. Its final readback prints the pilot configuration status
+and bounded aggregate receipt counts for each lane. The private comparison
+configuration is eligible for activation after both test outcomes are `ready`.
+The original deployment installs the approved configuration only when the
+target file is absent. To pause future ticks, set `enabled` to `false` in the
+private config and retain the ledger. Revoke EPYC access by removing the single
+tagged APP public key.
+
+Review each lane separately. Compare the chosen action, grounded facts,
+unnecessary questions, and how much the manager would edit. Track coverage,
+including omitted images or selection snapshots, and latency. The worker keeps
+proposal bodies for seven UTC days during active operation. Never treat a comparison with missing
+evidence as a full-input evaluation. Use verified manager corrections as
+training labels and reserve distinct conversations for a holdout before
+changing model weights.
+
 ## Verification and rollout
 
 Required tests cover canonical collector semantics, private cache/idempotency,

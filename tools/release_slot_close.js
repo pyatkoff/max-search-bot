@@ -103,6 +103,13 @@ function gateState(snapshot, c, pending = []) {
     }
     const run = candidates[0];
     validRun(run, c, path, event, name, event === 'workflow_run' ? origin(file) : null);
+    if (file === 'modeled-conversion-monitor.yml' && c.pr1751Heartbeat) {
+      requireValue(require('./release_slot_1751_terminal').isOriginalMonitor({
+        path:run.path,run_id:String(run.id),run_attempt:run.run_attempt,head_sha:run.head_sha,conclusion:run.conclusion}),
+      'original_monitor_changed');
+      requireValue(run.status === 'completed', 'original_monitor_changed');
+      continue;
+    }
     if(file==='max-tls-preflight.yml'&&c.gateRecovery){
       requireValue(String(run.id)===release.GATE_RECOVERY.tls_run_id&&run.status==='completed'
         &&run.conclusion==='failure','original_tls_gate_changed');continue;
@@ -130,15 +137,15 @@ function gateState(snapshot, c, pending = []) {
   const own = runs.filter(r => r.path === CLOSER && r.event === 'workflow_run');
   requireValue(own.length === 1 && own[0].id === c.run, 'ambiguous_closer');
   validRun(own[0], c, CLOSER, 'workflow_run', 'Configure AnyTour modeled value goal', origin('modeled-conversion-value-export.yml'));
-  if(c.terminalRecovery)requireValue(String(own[0].id)===(c.publisherBodyRecovery?release.PUBLISHER_BODY_RECOVERY.run_id:c.priorWaveRecovery?release.PRIOR_WAVE_RECOVERY.run_id:c.unpublishedRecovery?release.UNPUBLISHED_TERMINAL_RECOVERY.run_id:
+  if(c.terminalRecovery)requireValue(String(own[0].id)===(c.pr1751Heartbeat?'45918089456':c.publisherTimestampRecovery?release.PUBLISHER_TIMESTAMP_RECOVERY.run_id:c.publisherBodyRecovery?release.PUBLISHER_BODY_RECOVERY.run_id:c.priorWaveRecovery?release.PRIOR_WAVE_RECOVERY.run_id:c.unpublishedRecovery?(c.unpublishedRecoveryPr===1720?release.UNPUBLISHED_TERMINAL_RECOVERY_1720:release.UNPUBLISHED_TERMINAL_RECOVERY).run_id:
     c.gateRecovery?release.GATE_RECOVERY.run_id:release.TERMINAL_RECOVERY.run_id)
     &&own[0].status==='completed'&&own[0].conclusion==='failure','original_terminal_not_failed');
   else if (c.skippedTerminal) requireValue(own[0].status === 'completed' && own[0].conclusion === 'success', 'original_terminal_not_skipped');
   else requireValue(own[0].status === 'in_progress' && own[0].conclusion === null, 'closer_not_active');
   return waiting ? 'waiting' : 'ready';
 }
-// A scheduled monitor can create a separate, deliberately skipped activation
-// for this same commit. It is never the original deployment's activation proof.
+// A scheduled monitor can create a separate, deliberately skipped activation.
+// GitHub attaches the child to current main, including across a main update.
 async function selectReleaseRuns(snapshot,c,get) {
   const runs=snapshot?.workflow_runs;
   requireValue(Array.isArray(runs)&&Number.isSafeInteger(snapshot.total_count)
@@ -157,14 +164,27 @@ async function selectReleaseRuns(snapshot,c,get) {
     const present=runs.find(r=>r.id===parentId);
     const parent=present||await get('/actions/runs/'+parentId);
     if(parent?.event!=='schedule'){selected.push(run);continue;}
-    validRun(parent,c,PREFIX+'modeled-conversion-monitor.yml','schedule','Monitor modeled conversion delivery');
+    requireValue(sha(parent.head_sha),'untrusted_run');
+    validRun(parent,{...c,sha:parent.head_sha},PREFIX+'modeled-conversion-monitor.yml','schedule','Monitor modeled conversion delivery');
     // A failed scheduled consumer can be waiting on this release's terminal.
     // Its outcome is retained; only its proved zero-step child is excluded.
     // The original deployment monitor and activation remain mandatory below.
     requireValue(parent.id===parentId&&parent.status==='completed'&&['success','failure'].includes(parent.conclusion)
-      &&parent.head_commit?.id===c.sha,'independent_monitor_unconfirmed');
+      &&parent.head_commit?.id===parent.head_sha,'independent_monitor_unconfirmed');
     validRun(run,c,PREFIX+ACTIVATION.file,'workflow_run',ACTIVATION.name,match[0]);
     requireValue(Date.parse(run.created_at)>=Date.parse(parent.created_at),'stale_gate');
+    if(parent.head_sha!==c.sha){
+      const deployments=runs.filter(r=>r.path===PREFIX+'deploy.yml'&&r.event==='push');
+      requireValue(deployments.length===1,'untrusted_previous_scheduled_monitor');
+      const deployment=deployments[0];
+      validRun(deployment,c,PREFIX+'deploy.yml','push','Deploy production');
+      requireValue(deployment.id===c.deploy&&deployment.status==='completed'&&deployment.conclusion==='success'
+        &&Date.parse(parent.created_at)<Date.parse(deployment.created_at)
+        &&Date.parse(deployment.created_at)<=Date.parse(run.created_at),'untrusted_previous_scheduled_monitor');
+      const commit=await get('/git/commits/'+c.sha);
+      requireValue(commit?.sha===c.sha&&commit.parents?.[0]?.sha===parent.head_sha,
+        'untrusted_previous_scheduled_monitor');
+    }
     if(run.status!=='completed'){
       requireValue(['queued','in_progress','waiting','pending','requested'].includes(run.status)
         &&run.conclusion===null,'invalid_run_state');
@@ -950,11 +970,17 @@ function terminalReads(base,{sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
   api.jobLog=id=>read(()=>base.jobLog(id),'job_log');api.artifact=meta=>read(()=>base.artifact(meta),'artifact');return api;
 }
 async function resumeTerminal({env,event,api,prepare=false,proofFile=null,readOptions={}}){
+  if(env.GITHUB_REF==='refs/heads/ops/close-pr1751-heartbeat-exact-20261127')
+    return require('./release_slot_1751_terminal').resume({env,event,api,prepare,proofFile});
+  if(env.GITHUB_REF==='refs/heads/ops/recover-pr1701-terminal-20261125')
+    return require('./release_slot_1701_recovery').resume({env,event,api,prepare,proofFile});
   if(env.GITHUB_REF==='refs/heads/'+release.PUBLISHER_BODY_RECOVERY.branch)
     return resumePublisherBodyTerminal({env,event,api,prepare,proofFile});
+  if(env.GITHUB_REF==='refs/heads/'+release.PUBLISHER_TIMESTAMP_RECOVERY.branch)
+    return resumePublisherBodyTerminal({env,event,api,prepare,proofFile},release.PUBLISHER_TIMESTAMP_RECOVERY);
   if(env.GITHUB_REF==='refs/heads/'+release.PRIOR_WAVE_RECOVERY.branch)
     return resumePriorWaveTerminal({env,event,api,prepare,proofFile});
-  if(env.GITHUB_REF==='refs/heads/'+release.UNPUBLISHED_TERMINAL_RECOVERY.branch)
+  if(release.unpublishedTerminalProfileForRef(env.GITHUB_REF))
     return resumeUnpublishedTerminal({env,event,api,prepare,proofFile});
   if(event?.before===release.GATE_RECOVERY.before)
     return resumeGateTerminal({env,event,api,prepare,proofFile});
@@ -1114,8 +1140,8 @@ function publisherBodyRecord(record,b){
     &&require('node:crypto').createHash('sha256').update(record.body,'utf8').digest('hex')===p.body_sha256,
     'publisher_body_changed');return 'active';
 }
-async function resumePublisherBodyTerminal({env,event,api,prepare=false,proofFile=null}){
-  const p=release.PUBLISHER_BODY_RECOVERY,root=release.API_ROOT,get=q=>api('GET',root+q);
+async function resumePublisherBodyTerminal({env,event,api,prepare=false,proofFile=null},p=release.PUBLISHER_BODY_RECOVERY){
+  const root=release.API_ROOT,get=q=>api('GET',root+q);
   const ref='refs/heads/'+p.branch,source=env.GITHUB_SHA,runId=env.GITHUB_RUN_ID;
   requireValue(env.GITHUB_REPOSITORY===REPOSITORY&&env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_REF===ref
     &&env.GITHUB_WORKFLOW_REF===REPOSITORY+'/'+CLOSER+'@'+ref&&env.GITHUB_JOB==='release-slot-recovery'
@@ -1146,12 +1172,15 @@ async function resumePublisherBodyTerminal({env,event,api,prepare=false,proofFil
   requireValue(runs.length===1&&String(runs[0].id)===runId&&runs[0].head_sha===source
     &&runs[0].run_attempt===1,'replayed_terminal_continuation');
   requireValue((await get('/git/ref/heads/'+p.branch))?.object?.sha===source,'publisher_recovery_source_changed');
-  const sourceFiles=await release.publisherBodySource(api,source,null,{local:true});
-  const proof=await release.failedPublisherBodyTerminal(api),original=proof.original,b=proof.binding;
+  const sourceFiles=await release.publisherBodySource(api,source,null,{local:true,profile:p});
+  const proof=await release.failedPublisherBodyTerminal(api,p),original=proof.original,b=proof.binding;
   const active=async()=>{
     await main();
     requireValue(release.same(bindingSnapshot(binding(await get('/pulls/'+p.pr),p.sha)),bindingSnapshot(b)),'binding_changed');
-    requireValue(publisherBodyRecord(await get('/issues/comments/'+p.comment_id),b)==='active','publisher_body_changed');
+    const current=await get('/issues/comments/'+p.comment_id);
+    if(p===release.PUBLISHER_TIMESTAMP_RECOVERY){
+      requireValue(recordState(current,{...b,updated_at:p.active_updated_at})==='active','publisher_timestamp_changed');
+    }else requireValue(publisherBodyRecord(current,b)==='active','publisher_body_changed');
   };
   await active();await release.requireOps(api,p.sha);
   const record=release.clone(original.record),r=record.repository_release;
@@ -1159,9 +1188,9 @@ async function resumePublisherBodyTerminal({env,event,api,prepare=false,proofFil
   r.phase='pending_terminal';
   r.closure={run_id:runId,run_attempt:1,job:'release-slot-recovery',terminal_step:release.TERMINAL_STEP,
     binding:bindingSnapshot(b),expected_terminal:b.released,gates:gateReferences(proof.snapshot),
-    recovery:{kind:'publisher_body_format_v1',source_sha:source,source_files:sourceFiles,
+    recovery:{...release.publisherRecoveryEvidence(p),source_sha:source,source_files:sourceFiles,
       original_commit:p.commit,original_blob:p.blob,original_record_digest:p.record_digest,
-      original_run_id:p.run_id,original_job_id:p.job_id,publisher_body_sha256:p.body_sha256,publisher_body_bytes:p.body_bytes}};
+      original_run_id:p.run_id,original_job_id:p.job_id}};
   release.validateRelease(record);
   const location=await release.readRecord(api);
   if(prepare){
@@ -1174,7 +1203,7 @@ async function resumePublisherBodyTerminal({env,event,api,prepare=false,proofFil
   }
   requireValue(env.PREPARED_RECORD_DIGEST===release.digest(record)&&release.same(location.record,record),'prepared_result_changed');
   await release.authenticatePublication(api,location);
-  const lastProof=await release.failedPublisherBodyTerminal(api);
+  const lastProof=await release.failedPublisherBodyTerminal(api,p);
   requireValue(release.same(gateReferences(lastProof.snapshot),r.closure.gates),'gates_changed');
   const last=await release.readRecord(api);
   requireValue(last.blob===location.blob&&last.record_digest===location.record_digest,'deployment_result_changed');
@@ -1273,7 +1302,7 @@ async function resumePriorWaveTerminal({env,event,api,prepare=false,proofFile=nu
   await finish(b,b.released);return 'released';
 }
 async function resumeUnpublishedTerminal({env,event,api,prepare=false,proofFile=null}){
-  const p=release.UNPUBLISHED_TERMINAL_RECOVERY,root=release.API_ROOT,get=path=>api('GET',root+path);
+  const p=release.unpublishedTerminalProfileForRef(env.GITHUB_REF)||release.UNPUBLISHED_TERMINAL_RECOVERY,root=release.API_ROOT,get=path=>api('GET',root+path);
   const ref='refs/heads/'+p.branch,source=env.GITHUB_SHA;
   requireValue(env.GITHUB_REPOSITORY===REPOSITORY&&env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_REF===ref
     &&env.GITHUB_WORKFLOW_REF===REPOSITORY+'/'+CLOSER+'@'+ref&&env.GITHUB_JOB==='release-slot-recovery'
@@ -1303,7 +1332,7 @@ async function resumeUnpublishedTerminal({env,event,api,prepare=false,proofFile=
     requireValue(rows.length===1&&rows[0].path===path&&rows[0].head_sha===source&&rows[0].head_repository?.full_name===REPOSITORY
       &&rows[0].run_attempt===1&&rows[0].status==='completed'&&rows[0].conclusion==='success','recovery_ci_unconfirmed');
   }
-  const original=await release.failedUnpublishedTerminal(api),pr=await get('/pulls/'+p.pr),b=binding(pr,p.sha);
+  const original=await release.failedUnpublishedTerminal(api,p),pr=await get('/pulls/'+p.pr),b=binding(pr,p.sha);
   requireValue(b&&release.same(bindingSnapshot(b),original.record.repository_release.closure.binding),'binding_changed');
   const active=async()=>requireValue(recordState(await get('/issues/comments/'+p.comment_id),b)==='active','prepared_terminal_already_released');
   await active();await release.requireOps(api,p.sha);await main();
@@ -1323,7 +1352,7 @@ async function resumeUnpublishedTerminal({env,event,api,prepare=false,proofFile=
   requireValue(env.PREPARED_RECORD_DIGEST===release.digest(record)&&release.same(location.record,record),'prepared_result_changed');
   await release.authenticatePublication(api,location);
   // Every original gate and binding is read again before the one terminal write.
-  await release.failedUnpublishedTerminal(api);
+  await release.failedUnpublishedTerminal(api,p);
   requireValue(release.same(bindingSnapshot(binding(await get('/pulls/'+p.pr),p.sha)),r.closure.binding),'binding_changed');
   const last=await release.readRecord(api);
   requireValue(last.blob===location.blob&&last.record_digest===location.record_digest,'deployment_result_changed');
@@ -1349,7 +1378,8 @@ if (typeof require === 'function' && require.main === module) {
       if(['--prepare-terminal-continuation','--finish-terminal-continuation'].includes(mode[0])){
         const args=release.argumentsOf(mode,[mode[0]]),env=process.env;
         requireValue(release.keys(args,mode[0]==='--prepare-terminal-continuation'?['command','proof']:['command']),'invalid_arguments');
-        const result=await resumeTerminal({env,event:release.readJson(env.GITHUB_EVENT_PATH),api:makeApi(env.GITHUB_TOKEN),
+        const run=env.GITHUB_REF==='refs/heads/ops/recover-pr1921-terminal-20261208'?require('./release_slot_1921_recovery').close:resumeTerminal;
+        const result=await run({env,event:release.readJson(env.GITHUB_EVENT_PATH),api:makeApi(env.GITHUB_TOKEN),
           prepare:mode[0]==='--prepare-terminal-continuation',proofFile:args.proof||null});
         release.outputs(typeof result==='string'?{release_slot:result}:result);return;
       }
@@ -1386,5 +1416,6 @@ if (typeof require === 'function' && require.main === module) {
     process.exitCode = 1;
   });
 }
+
 
 

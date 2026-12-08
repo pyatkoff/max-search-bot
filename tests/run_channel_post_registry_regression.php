@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__) . '/services/ChannelPostRegistryService.php';
+require_once dirname(__DIR__) . '/services/ChannelPostAutomationService.php';
 require_once dirname(__DIR__) . '/integrations/ChannelPostIncomingAdapter.php';
 require_once __DIR__ . '/fixtures/channel_post_registry_fixture.php';
+require_once dirname(__DIR__) . '/tools/anytour_existing_post_batch.php';
 
 $passed = 0;
 function postCheck(string $name, bool $condition): void
@@ -485,12 +487,13 @@ function hotelTransferFixture(int $hotel = 17595): array
     $service = new ChannelPostRegistryService($db);
     $config = ['project_key'=>'anytour','platform'=>'telegram','bot_key'=>'anyru_bot','channel_id'=>'-1001845835645',
         'source_key'=>'tg_anytour_msk','display_name'=>'Large channel','bot_url'=>'https://t.me/anyru_bot',
-        'button_text'=>'Рассчитать на мои даты','is_enabled'=>true];
+        'button_text'=>$hotel === 2435 ? AnyTourPublisherLegacyPhotoWave::BUTTON : 'Рассчитать на мои даты','is_enabled'=>true];
     $service->configureChannel($config);
     $service->configureChannel($config + ['expected_version'=>1]);
     $sourceChannel = $service->configureChannel(array_replace($config, ['channel_id'=>'-1002262666616','source_key'=>'tg_hotel_source','display_name'=>'Source channel']));
     $pairs = [17595=>['455',1003,'862',1726731731], 358=>['65',211,'328',1705145228],
-        393=>['85',247,'1083',1745392994],1260=>['548',1220,'288',1703918786]];
+        393=>['85',247,'1083',1745392994],1260=>['548',1220,'288',1703918786],
+        2435=>['710',1572,'1256',1762600648]];
     [$sourceMid,$sourceId,$targetMid,$published] = $pairs[$hotel];
     $token = 'p_' . str_pad('source' . $hotel, 24, 'x');
     $db->prepare('INSERT INTO post_publications (id,post_channel_id,source_id,external_message_id,start_payload) VALUES (?,?,?,?,?)')
@@ -536,6 +539,38 @@ function hotelTransferObserve(ChannelPostRegistryService $service, array $respon
     return $service->publication($post['publication_id']);
 }
 $approveTransfer = static fn(array $row, string $digest): bool => true;
+require_once dirname(__DIR__).'/config/AnyTourPublisherLegacyPhotoWave.php';
+[$waveDb,$waveRegistry,$waveRow,,$waveSource] = hotelTransferFixture(2435);
+$waveDigest = AnyTourPublisherLegacyPhotoWave::DIGEST;
+$waveApproved = AnyTourPublisherLegacyPhotoWave::row($waveDigest, '1256');
+$waveRow = array_replace($waveRow, array_intersect_key($waveApproved, $waveRow), ['price_record_id'=>null]);
+$waveWrong = array_replace($waveRow, ['next_caption'=>'Unapproved text','next_caption_sha256'=>hash('sha256','Unapproved text')]);
+postCheck('legacy publisher reservation rejects unapproved text for the same target',
+    manualPostThrows(fn()=>$waveRegistry->reserveTelegramHotelTransfer($waveWrong,$waveDigest,$approveTransfer),'hotel_transfer_scope_invalid'));
+$waveReservation = $waveRegistry->reserveTelegramHotelTransfer($waveRow,$waveDigest,$approveTransfer);
+$waveResponse = hotelTransferResponse($waveReservation,$waveRow,$waveSource);
+$waveResponse['data']['result']['photo'][0]['file_id'] = 'publisher_upload_blob';
+$waveResponse['data']['result']['photo'][0]['file_unique_id'] = 'publisher_stable_photo';
+postCheck('legacy publisher cannot register a foreign bot upload without the genuine target webhook',
+    manualPostThrows(fn()=>$waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse),
+        'publisher_media_native_observation_required'));
+$waveObserver = $waveResponse;
+$waveObserver['data']['result']['photo'][0]['file_id'] = 'entry_bot_upload_blob';
+hotelTransferObserve($waveRegistry,$waveObserver);
+$waveComplete = $waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse);
+postCheck('legacy publisher preserves the matching entry bot file ID, context, date and stable photo',
+    $waveComplete['state'] === 'sent' && $waveComplete['message_id'] === '1256'
+    && $waveComplete['snapshot']['attachments'][0]['telegram_file_id'] === 'entry_bot_upload_blob'
+    && $waveComplete['snapshot']['metadata']['hotel_catalog_id'] === 2435
+    && $waveComplete['snapshot']['metadata']['hotel_transfer']['kind'] === 'telegram_legacy_publisher_transfer_v1');
+postCheck('legacy publisher completion is idempotent on the identical saved response',
+    $waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse)['already_completed'] === true);
+require_once dirname(__DIR__).'/config/AnyTourPublisherHotelButtonWave.php';
+$registeredButtonPlan = AnyTourPublisherHotelButtonWave::plan(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST);
+postCheck('registered buttons bind precisely the reviewed four existing publication versions',
+    array_column($registeredButtonPlan['rows'], 'target_message_id') === ['1725','1706','1056','1077']
+    && array_column(array_column($registeredButtonPlan['rows'], 'registered_target'), 'version_id') === [20416,20417,20418,20415]
+    && AnyTourPublisherHotelButtonWave::row(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST, '1058') === null);
 [$transferDb,$transferRegistry,$transferRow,$transferPlan,$transferSource] = hotelTransferFixture();
 $beforeTransfer = $transferDb->query('SELECT * FROM post_publications')->fetchAll();
 postCheck('hotel identity reservation defaults denied without creating a native observation or identity',
@@ -671,5 +706,526 @@ $sourceRaceRegistry->registerPublication('anytour','telegram','anyru_bot','-1002
 postCheck('a changed source version cannot be used by pre-write CAS or completion of an obsolete approved draft',
     manualPostThrows(fn()=>$sourceRaceRegistry->assertTelegramHotelTransferReservation($sourceRaceReservation,$sourceRaceRow,$sourceRacePlan),'hotel_transfer_source_changed')
     && manualPostThrows(fn()=>$sourceRaceRegistry->completeTelegramHotelTransfer($sourceRaceReservation,$sourceRaceRow,$sourceRacePlan,$sourceRaceResponse),'hotel_transfer_source_changed'));
+
+
+[$bindingDb, $bindingRegistry, $bindingTransferRow, , $bindingMessage] = hotelTransferFixture();
+$bindingDigest = hash('sha256', 'accepted-source-binding-evidence');
+$readBindingTables = static fn(): array => [
+    $bindingDb->query('SELECT * FROM post_publications ORDER BY id')->fetchAll(),
+    $bindingDb->query('SELECT * FROM post_versions ORDER BY id')->fetchAll(),
+    $bindingDb->query('SELECT * FROM post_observations ORDER BY publication_id,source_event_key')->fetchAll(),
+];
+$bindingVersion = $bindingTransferRow['source_version_id'];
+$bindingCurrent = $bindingRegistry->publication($bindingTransferRow['source_publication_id']);
+$bindingSnapshot = $bindingCurrent['snapshot'];
+unset($bindingSnapshot['metadata']['hotel_catalog_id']);
+$bindingDb->prepare('UPDATE post_versions SET snapshot_json=? WHERE id=?')
+    ->execute([json_encode($bindingSnapshot, JSON_THROW_ON_ERROR), $bindingVersion]);
+$bindingDb->prepare('UPDATE post_publications SET observed_revision_ms=?,telegram_sequence=? WHERE id=?')
+    ->execute([1700000000000, '90001', $bindingCurrent['publication_id']]);
+$bindingRow = [
+    'source_publication_id'=>$bindingCurrent['publication_id'],
+    'source_version_id'=>$bindingVersion,
+    'source_message_id'=>$bindingTransferRow['source_message_id'],
+    'hotel_id'=>$bindingTransferRow['hotel_id'],
+    'source_content_hash'=>$bindingCurrent['content_hash'],
+    'source_photo_sha256'=>$bindingTransferRow['source_file_unique_id_sha256'],
+    'source_button_sha256'=>hash('sha256', $bindingMessage['reply_markup']['inline_keyboard'][0][0]['url']),
+];
+
+$secondBindingToken = 'p_' . str_pad('source358', 24, 'x');
+$bindingDb->prepare('INSERT INTO post_publications (post_channel_id,source_id,external_message_id,start_payload)
+    VALUES (?,?,?,?)')->execute([$bindingCurrent['channel']['id'], $bindingCurrent['source_id'], '65', $secondBindingToken]);
+$secondBindingMessage = $bindingMessage;
+$secondBindingMessage['message_id'] = 65;
+$secondBindingMessage['caption'] = 'A different hotel from the small channel';
+$secondBindingMessage['photo'][0]['file_unique_id'] = 'source_unique_358';
+$secondBindingMessage['reply_markup']['inline_keyboard'][0][0]['url'] =
+    $bindingCurrent['channel']['bot_url'].'?start='.$secondBindingToken;
+$secondBindingSnapshot = ChannelPostIncomingAdapter::telegramSnapshot($secondBindingMessage);
+$secondBindingSnapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($secondBindingSnapshot);
+$secondBinding = $bindingRegistry->registerPublication('anytour', 'telegram', 'anyru_bot',
+    '-1002262666616', '65', $secondBindingSnapshot);
+$bindingRegistry->confirmObservedButton($secondBinding['publication_id'], $secondBinding['version_id'],
+    ['verified'=>true,'button_verified'=>true]);
+$secondBindingRow = [
+    'source_publication_id'=>$secondBinding['publication_id'],
+    'source_version_id'=>$secondBinding['version_id'],
+    'source_message_id'=>'65',
+    'hotel_id'=>358,
+    'source_content_hash'=>$secondBinding['content_hash'],
+    'source_photo_sha256'=>hash('sha256', 'source_unique_358'),
+    'source_button_sha256'=>hash('sha256', $secondBindingMessage['reply_markup']['inline_keyboard'][0][0]['url']),
+];
+
+$bindingBefore = $readBindingTables();
+$bindingCheck = \AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings($bindingDb, $bindingRegistry, [$bindingRow], $bindingDigest);
+postCheck('source hotel binding dry run returns its exact version without writing',
+    count($bindingCheck) === 1 && array_values($bindingCheck)[0]['state'] === 'ready'
+    && array_values($bindingCheck)[0]['publication_id'] === $bindingRow['source_publication_id']
+    && array_values($bindingCheck)[0]['version_id'] === $bindingVersion
+    && array_values($bindingCheck)[0]['hotel_id'] === $bindingRow['hotel_id']
+    && $readBindingTables() === $bindingBefore);
+$wrongBindingRow = array_replace($secondBindingRow, ['source_content_hash'=>str_repeat('f', 64)]);
+postCheck('source hotel binding refuses an invalid second row without restoring the first',
+    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings($bindingDb, $bindingRegistry, 
+        [$bindingRow, $wrongBindingRow], $bindingDigest, true), 'hotel_source_binding_changed')
+    && $readBindingTables() === $bindingBefore);
+
+$bindingDb->prepare("INSERT INTO post_versions
+    (publication_id,version_number,content_hash,snapshot_json,state,write_attempts,created_at,updated_at)
+    SELECT publication_id,version_number+1,content_hash,snapshot_json,'unknown',1,created_at,updated_at
+    FROM post_versions WHERE id=?")->execute([$secondBindingRow['source_version_id']]);
+$unknownBindingVersion = (int)$bindingDb->lastInsertId();
+$heldBindingTables = $readBindingTables();
+postCheck('source hotel binding preserves an unresolved provider operation',
+    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings($bindingDb, $bindingRegistry, 
+        [$bindingRow, $secondBindingRow], $bindingDigest, true), 'hotel_source_binding_held')
+    && $readBindingTables() === $heldBindingTables);
+$bindingDb->prepare('DELETE FROM post_versions WHERE id=?')->execute([$unknownBindingVersion]);
+
+$bindingStored = array_values(\AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings($bindingDb, $bindingRegistry, 
+    [$bindingRow], $bindingDigest, true))[0];
+$bindingAfter = $bindingRegistry->publication($bindingRow['source_publication_id']);
+$bindingResolved = $bindingRegistry->resolveToken('anytour', 'telegram', 'anyru_bot', $bindingCurrent['start_payload']);
+$bindingAfterTables = $readBindingTables();
+$expectedBindingSnapshot = $bindingSnapshot;
+$expectedBindingSnapshot['metadata']['hotel_catalog_id'] = $bindingRow['hotel_id'];
+postCheck('source hotel binding writes only an immutable same-content sent successor and retains the token and clock',
+    $bindingStored['state'] === 'restored' && $bindingStored['version_id'] === $bindingAfter['version_id']
+    && $bindingAfter['version_id'] > $bindingVersion && $bindingAfter['state'] === 'sent'
+    && $bindingAfter['content_hash'] === $bindingRow['source_content_hash']
+    && $bindingAfter['snapshot']['metadata']['hotel_catalog_id'] === $bindingRow['hotel_id']
+    && array_intersect_key($bindingAfter['snapshot'], array_flip(['text','post_url','published_at','attachments','keyboard']))
+       === array_intersect_key($expectedBindingSnapshot, array_flip(['text','post_url','published_at','attachments','keyboard']))
+    && $bindingAfter['start_payload'] === $bindingCurrent['start_payload']
+    && $bindingResolved['version_id'] === $bindingAfter['version_id']
+    && $bindingAfterTables[1][0] === $bindingBefore[1][0]
+    && $bindingAfterTables[0][0] === array_replace($bindingBefore[0][0], ['current_version_id'=>$bindingAfter['version_id']])
+    && $bindingRegistry->pendingPublications('anytour', 'telegram', 'anyru_bot') === []);
+$bindingRepeat = array_values(\AnyTour\ExistingPostBatch\restoreTelegramHotelSourceBindings($bindingDb, $bindingRegistry, 
+    [$bindingRow], $bindingDigest, true))[0];
+postCheck('source hotel binding replay returns the restored version without a second observation or version',
+    $bindingRepeat['state'] === 'already_restored' && $bindingRepeat['version_id'] === $bindingAfter['version_id']
+    && $readBindingTables() === $bindingAfterTables);
+
+
+$publicBindingUrl = 'https://t.me/any_toour/21';
+$publicBindingButton = 'https://t.me/anyru_bot?start=p_'.str_repeat('a', 24);
+$publicBindingLabel = '✈️ Узнать стоимость тура';
+$publicBindingPhotoClass = 'tgme_widget_message_photo_wrap 123456';
+$publicBindingDate = '2026-11-02T08:00:00+00:00';
+$publicBindingPost = static function (array $buttons, string $caption = 'Exact source caption') use (
+    $publicBindingUrl, $publicBindingPhotoClass, $publicBindingDate
+): string {
+    $html = '<!doctype html><html><head><meta charset="utf-8"></head><body>'
+        .'<article data-post="any_toour/21"><div class="tgme_widget_message_text">'.$caption.'</div>'
+        .'<a class="'.$publicBindingPhotoClass.'" href="'.$publicBindingUrl
+        .'" style="background-image:url(https://cdn-telegram.org/photo.jpg)"></a>'
+        .'<time datetime="'.$publicBindingDate.'"></time>';
+    foreach ($buttons as [$label, $url]) {
+        $html .= '<a class="tgme_widget_message_inline_button" href="'.htmlspecialchars($url, ENT_QUOTES, 'UTF-8').'">'
+            .$label.'</a>';
+    }
+    return $html.'</article></body></html>';
+};
+$publicBindingRow = ['source_message_id'=>'21', 'source_public_unixtime'=>(new DateTimeImmutable($publicBindingDate))->getTimestamp(),
+    'source_public_caption_sha256'=>hash('sha256', 'Exact source caption'),
+    'source_public_photo_sha256'=>hash('sha256', $publicBindingPhotoClass),
+    'source_button_sha256'=>hash('sha256', $publicBindingButton)];
+$bindingButton = [[$publicBindingLabel, $publicBindingButton]];
+$bindingEmbedUrl = $publicBindingUrl.'?embed=1&mode=tme';
+$bindingArchiveUrl = 'https://t.me/s/any_toour?before=22';
+$bindingPublicRead = static function (string $embed, string $archive) use ($bindingEmbedUrl, $bindingArchiveUrl): Closure {
+    return static fn(string $url): string => match ($url) {
+        $bindingEmbedUrl => $embed,
+        $bindingArchiveUrl => $archive,
+        default => throw new RuntimeException('unexpected_public_binding_request'),
+    };
+};
+$publicBindingReadback = \AnyTour\ExistingPostBatch\observeTelegramSourceBindingPublic(
+    $publicBindingRow, $bindingPublicRead($publicBindingPost([]), $publicBindingPost($bindingButton)));
+postCheck('source binding verifies the exact legacy button in the archive even when the embed omits it',
+    $publicBindingReadback['button_sha256'] === $publicBindingRow['source_button_sha256']
+    && $publicBindingReadback['source_message_id'] === '21'
+    && $publicBindingReadback['archive_sha256'] === hash('sha256', $publicBindingPost($bindingButton)));
+postCheck('source binding refuses additional or changed public buttons',
+    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\observeTelegramSourceBindingPublic($publicBindingRow,
+        $bindingPublicRead($publicBindingPost([]), $publicBindingPost([...$bindingButton, ...$bindingButton]))),
+        'hotel_source_binding_public_button_changed')
+    && manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\observeTelegramSourceBindingPublic($publicBindingRow,
+        $bindingPublicRead($publicBindingPost([[$publicBindingLabel, $publicBindingButton.'x']]), $publicBindingPost($bindingButton))),
+        'hotel_source_binding_public_button_changed'));
+postCheck('source binding refuses a changed public preimage or unrelated MID',
+    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\observeTelegramSourceBindingPublic($publicBindingRow,
+        $bindingPublicRead($publicBindingPost([]), $publicBindingPost($bindingButton, 'Different caption'))),
+        'hotel_source_binding_public_preimage_changed')
+    && manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\observeTelegramSourceBindingPublic(
+        array_replace($publicBindingRow, ['source_message_id'=>'24']), fn()=>throw new RuntimeException('unexpected_public_binding_request')),
+        'hotel_source_binding_public_scope_invalid'));
+
+$bindingDiagnostic = static function (string $stage, ?string $mid, Throwable $error): array {
+    try {
+        \AnyTour\ExistingPostBatch\sourceBindingDiagnosticStage($stage, $mid, static fn()=>throw $error);
+    } catch (Throwable $caught) {
+        return \AnyTour\ExistingPostBatch\sourceBindingDiagnosticFailure($caught);
+    }
+    throw new RuntimeException('source_binding_diagnostic_fixture_did_not_fail');
+};
+postCheck('source binding diagnostic preserves only an approved public phase, MID and reason',
+    $bindingDiagnostic('public', '21', new RuntimeException('hotel_source_binding_public_preimage_changed'))
+        === ['stage'=>'public','reason'=>'hotel_source_binding_public_preimage_changed','source_message_id'=>'21']);
+$privateDiagnostic = $bindingDiagnostic('bootstrap', null,
+    new Error('Class Secret\\ProjectConfig token=private SQL=SELECT url=https://internal.invalid stack trace'));
+postCheck('source binding diagnostic replaces private exception content with a fixed reason',
+    $privateDiagnostic === ['stage'=>'bootstrap','reason'=>'transfer_verification_failed']);
+postCheck('source binding diagnostic JSON excludes exception text, SQL, URL, token and stack',
+    preg_match('/Secret|ProjectConfig|SELECT|https:|token|stack/i', json_encode($privateDiagnostic, JSON_THROW_ON_ERROR)) === 0);
+postCheck('source binding diagnostic rejects a MID outside the four-row packet',
+    manualPostThrows(fn()=>\AnyTour\ExistingPostBatch\sourceBindingDiagnosticStage('public', '24', static fn()=>true),
+        'hotel_source_binding_diagnostic_scope_invalid'));
+
+/** Real receive/registry/worker flow; the only provider is this in-memory fixture. */
+function historicalPublisherKeyboardFixture(array $changes = []): array
+{
+    $scope = array_replace(['project'=>'anytour','bot'=>'anyru_bot','channel_id'=>'-1001845835645',
+        'channel_record'=>6,'source_id'=>9,'publication_id'=>3847,'message_id'=>'1047'], $changes);
+    $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    createChannelPostRegistryFixture($db);
+    $db->prepare('INSERT INTO projects VALUES (1,?,?,1)')->execute([$scope['project'],'Synthetic publisher pilot']);
+    $db->prepare('INSERT INTO conversation_sources VALUES (?,1,?,?,?,1,?)')
+        ->execute([$scope['source_id'],'tg_anytour_msk','Synthetic channel','telegram','manager']);
+    $registry = new ChannelPostRegistryService($db);
+    $config = ['project_key'=>$scope['project'],'platform'=>'telegram','bot_key'=>$scope['bot'],
+        'channel_id'=>$scope['channel_id'],'source_key'=>'tg_anytour_msk','display_name'=>'Synthetic channel',
+        'bot_url'=>'https://t.me/'.$scope['bot'],'button_text'=>'✈️ Рассчитать на мои даты','is_enabled'=>true];
+    $channel = $registry->configureChannel($config);
+    $registry->configureChannel($config + ['expected_version'=>1]);
+    $db->prepare('UPDATE post_channels SET id=? WHERE id=?')->execute([$scope['channel_record'],$channel['id']]);
+    $insert = $db->prepare('INSERT INTO post_publications (id,post_channel_id,source_id,external_message_id,start_payload) VALUES (?,?,?,?,?)');
+    $insert->execute([$scope['publication_id'],$scope['channel_record'],$scope['source_id'],$scope['message_id'],'p_'.str_repeat('A',24)]);
+    // Other rejected reservations have no version either; observing this pilot
+    // must not allocate their work or alter their existing identity/token.
+    for ($i=0; $i<14; ++$i) $insert->execute([7000+$i,$scope['channel_record'],$scope['source_id'],(string)(9000+$i),'p_'.str_pad((string)$i,24,'B')]);
+    $message = ['message_id'=>(int)$scope['message_id'],'chat'=>['id'=>(int)$scope['channel_id'],'type'=>'channel','username'=>'anytour'],
+        'date'=>1741936304,'edit_date'=>1795640000,'caption'=>'Lusso Sorgun — synthetic unchanged old publication',
+        'photo'=>[['file_id'=>'synthetic_old_photo','file_unique_id'=>'synthetic_old_unique','width'=>1000,'height'=>800]],
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>'Original first →','url'=>'https://example.test/original-first']],
+            [['text'=>'Original second','url'=>'https://example.test/original-second']]]]];
+    $effects = (object)['calls'=>[],'writes'=>0];
+    $request = static function(string $platform,string $method,string $path,array $query,?array $body) use ($scope,$message,$effects): array {
+        $effects->calls[] = $path;
+        $bot = ['id'=>123456,'username'=>$scope['bot'],'is_bot'=>true];
+        if ($path === 'getMe') $result = $bot;
+        elseif ($path === 'getChatMember') $result = ['user'=>$bot,'status'=>'administrator','can_edit_messages'=>true];
+        elseif ($path === 'getChat') $result = $message['chat'];
+        elseif ($path === 'editMessageReplyMarkup') {
+            ++$effects->writes;
+            $result = array_replace($message, ['reply_markup'=>$body['reply_markup']]);
+        } else throw new LogicException('unexpected synthetic provider call');
+        return ['http'=>200,'transport_error'=>false,'data'=>['ok'=>true,'result'=>$result]];
+    };
+    $service = new ChannelPostAutomationService($registry, new ChannelPostButtonTransport($request));
+    return [$db,$registry,$service,$message,$scope,$effects];
+}
+
+[$pilotDb,$pilotRegistry,$pilotService,$pilotMessage,$pilotScope,$pilotEffects] = historicalPublisherKeyboardFixture();
+$pilotReservationBefore = $pilotDb->query('SELECT * FROM post_publications ORDER BY id')->fetchAll();
+postCheck('publisher pilot fence leaves all fifteen identity-only reservations and tokens untouched before a native update',
+    $pilotRegistry->publication(3847) === null && $pilotRegistry->pendingPublications('anytour','telegram','anyru_bot') === []
+    && $pilotService->processPending('anytour','telegram','anyru_bot') === [] && $pilotEffects->calls === []
+    && $pilotReservationBefore === $pilotDb->query('SELECT * FROM post_publications ORDER BY id')->fetchAll()
+    && (int)$pilotDb->query('SELECT COUNT(*) FROM post_versions')->fetchColumn() === 0
+    && (int)$pilotDb->query('SELECT COUNT(*) FROM post_observations')->fetchColumn() === 0);
+$pilotUpdate = ['update_id'=>771001,'edited_channel_post'=>$pilotMessage];
+$pilotReceived = $pilotService->receive('telegram',$pilotUpdate,'anytour','anyru_bot');
+$pilotNative = $pilotRegistry->publication(3847);
+postCheck('real publisher pilot native update is held without inventing Selectum hotel1501 acceptance or publisher outcome',
+    $pilotReceived['queued'] === false && $pilotReceived['state'] === 'requires_attention'
+    && $pilotNative['state'] === 'requires_attention' && $pilotNative['error_reason'] === 'publisher_keyboard_pilot_requires_review'
+    && $pilotNative['receipt'] === ['repair_kind'=>'historical_publisher_keyboard_pilot']
+    && $pilotNative['publisher_keyboard_pilot_hold'] === true && $pilotNative['manual_button_repair'] === true
+    && !isset($pilotNative['publisher']) && !isset($pilotNative['snapshot']['metadata']['hotel_catalog_id'])
+    && !isset($pilotNative['snapshot']['metadata']['hotel_transfer'])
+    && $pilotNative['snapshot']['raw_body'] === $pilotMessage && $pilotNative['snapshot']['text'] === $pilotMessage['caption']
+    && $pilotNative['start_payload'] === $pilotReservationBefore[0]['start_payload']
+    && $pilotNative['write_attempts'] === 0 && $pilotNative['attempt_count'] === 0);
+$pilotClock = $pilotDb->query('SELECT observed_revision_ms,telegram_sequence FROM post_publications WHERE id=3847')->fetch();
+postCheck('pilot keeps real native clock and other fourteen reservations without creating automatic provider work',
+    (int)$pilotClock['observed_revision_ms'] === $pilotMessage['edit_date'] * 1000 && (string)$pilotClock['telegram_sequence'] === '771001'
+    && array_slice($pilotReservationBefore,1) === $pilotDb->query('SELECT * FROM post_publications WHERE id<>3847 ORDER BY id')->fetchAll()
+    && $pilotService->processPending('anytour','telegram','anyru_bot') === [] && $pilotEffects->calls === []);
+$pilotVersionBefore = $pilotDb->query('SELECT * FROM post_versions ORDER BY id')->fetchAll();
+postCheck('pilot rejects ordinary claim, write start, completion and own-button confirmation without state changes',
+    $pilotRegistry->claimPublication(3847,$pilotNative['version_id']) === null
+    && !$pilotRegistry->markExternalWriteStarted(3847,$pilotNative['version_id'],str_repeat('c',32))
+    && !$pilotRegistry->finishPublication(3847,$pilotNative['version_id'],str_repeat('c',32),'sent')
+    && !$pilotRegistry->confirmObservedButton(3847,$pilotNative['version_id'],['verified'=>true])
+    && $pilotVersionBefore === $pilotDb->query('SELECT * FROM post_versions ORDER BY id')->fetchAll());
+$pilotDuplicate = $pilotService->receive('telegram',$pilotUpdate,'anytour','anyru_bot');
+postCheck('duplicate pilot webhook cannot allocate another version or enqueue a fallback writer',
+    $pilotDuplicate['queued'] === false && $pilotVersionBefore === $pilotDb->query('SELECT * FROM post_versions ORDER BY id')->fetchAll()
+    && $pilotService->processPending('anytour','telegram','anyru_bot') === [] && $pilotEffects->writes === 0);
+
+// Even a future uncertain or expired operation must not be reset or replayed.
+$pilotDb->prepare("UPDATE post_versions SET state='unknown',write_attempts=1,attempt_count=1,receipt_json=? WHERE id=?")
+    ->execute([json_encode(['fixture'=>'immutable unknown receipt','write_attempts'=>1]),$pilotNative['version_id']]);
+$pilotUnknownBefore = $pilotDb->query('SELECT * FROM post_versions WHERE id='.$pilotNative['version_id'])->fetch();
+postCheck('exact pilot identity excludes UNKNOWN from ordinary and reconciliation claims without modifying its receipt',
+    $pilotRegistry->pendingPublications('anytour','telegram','anyru_bot') === []
+    && $pilotRegistry->claimPublication(3847,$pilotNative['version_id'],true) === null
+    && $pilotUnknownBefore === $pilotDb->query('SELECT * FROM post_versions WHERE id='.$pilotNative['version_id'])->fetch());
+$pilotCanonical = $pilotMessage;
+$pilotCanonical['edit_date']++;
+$pilotCanonical['reply_markup'] = ['inline_keyboard'=>[[['text'=>'✈️ Рассчитать на мои даты',
+    'url'=>'https://t.me/anyru_bot?start='.$pilotNative['start_payload']]]]];
+$pilotLater = $pilotService->receive('telegram',['update_id'=>771002,'edited_channel_post'=>$pilotCanonical],'anytour','anyru_bot');
+$pilotLatest = $pilotRegistry->publication(3847);
+postCheck('later native canonical keyboard is new held evidence and never erases UNKNOWN or proves the hotel transfer',
+    $pilotLater['queued'] === false && $pilotLater['state'] === 'requires_attention'
+    && $pilotLatest['version_number'] === 2 && $pilotLatest['snapshot']['raw_body'] === $pilotCanonical
+    && !isset($pilotLatest['snapshot']['metadata']['hotel_catalog_id'])
+    && $pilotUnknownBefore === $pilotDb->query('SELECT * FROM post_versions WHERE id='.$pilotNative['version_id'])->fetch()
+    && $pilotService->processPending('anytour','telegram','anyru_bot') === [] && $pilotEffects->calls === []);
+$pilotDb->prepare("UPDATE post_versions SET state='claimed',claim_token=?,claimed_at='2000-01-01 00:00:00' WHERE id=?")
+    ->execute([str_repeat('d',32),$pilotLatest['version_id']]);
+$pilotClaimBefore = $pilotDb->query('SELECT * FROM post_versions WHERE id='.$pilotLatest['version_id'])->fetch();
+postCheck('expired pilot lease cannot become writable pending or bypass the final write boundary',
+    $pilotRegistry->pendingPublications('anytour','telegram','anyru_bot') === []
+    && !$pilotRegistry->markExternalWriteStarted(3847,$pilotLatest['version_id'],str_repeat('d',32))
+    && $pilotClaimBefore === $pilotDb->query('SELECT * FROM post_versions WHERE id='.$pilotLatest['version_id'])->fetch());
+
+[$sourceOwnerDb,$sourceOwnerRegistry,$sourceOwnerService,$sourceOwnerMessage] = historicalPublisherKeyboardFixture(['source_id'=>10]);
+$sourceOwnerReceived = $sourceOwnerService->receive('telegram',['update_id'=>771050,'edited_channel_post'=>$sourceOwnerMessage],'anytour','anyru_bot');
+postCheck('pilot fence does not rely on an independently unverified source record number',
+    $sourceOwnerReceived['queued'] === false && $sourceOwnerReceived['state'] === 'requires_attention'
+    && $sourceOwnerRegistry->pendingPublications('anytour','telegram','anyru_bot') === []);
+
+foreach (['publication_id'=>3848,'channel_record'=>7,'message_id'=>'1048',
+    'project'=>'anex','bot'=>'another_bot','channel_id'=>'-1001845835646'] as $field=>$value) {
+    [$nearDb,$nearRegistry,$nearService,$nearMessage,$nearScope,$nearEffects] = historicalPublisherKeyboardFixture([$field=>$value]);
+    $nearReceived = $nearService->receive('telegram',['update_id'=>771101,'edited_channel_post'=>$nearMessage],$nearScope['project'],$nearScope['bot']);
+    $near = $nearRegistry->publication($nearScope['publication_id']);
+    postCheck('publisher fence does not capture neighboring identity field '.$field,
+        $nearReceived['queued'] === true && $near['state'] === 'pending' && empty($near['manual_button_repair'])
+        && count($nearRegistry->pendingPublications($nearScope['project'],'telegram',$nearScope['bot'])) === 1
+        && $nearRegistry->claimPublication($nearScope['publication_id'],$near['version_id']) !== null);
+}
+
+// The existing approved-packet API supplies a synthetic source lineage. These
+// are database/provider fixtures, never evidence of a real publisher operation.
+function publisherMediaRegistryFixture(bool $advanceSource = true): array
+{
+    $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    createChannelPostRegistryFixture($db);
+    $db->exec("INSERT INTO projects VALUES (1,'anytour','Synthetic media pilot',1);
+        INSERT INTO conversation_sources VALUES (9,1,'tg_anytour_msk','Large','telegram',1,'manager'),(10,1,'tg_hotel_source','Small','telegram',1,'manager');");
+    $registry = new ChannelPostRegistryService($db);
+    $config = ['project_key'=>'anytour','platform'=>'telegram','bot_key'=>'anyru_bot','channel_id'=>'-1001845835645',
+        'source_key'=>'tg_anytour_msk','display_name'=>'Synthetic target','bot_url'=>'https://t.me/anyru_bot',
+        'button_text'=>'✈️ Рассчитать на мои даты','is_enabled'=>true];
+    $targetChannel = $registry->configureChannel($config);
+    $registry->configureChannel($config + ['expected_version'=>1]);
+    $db->prepare('UPDATE post_channels SET id=6 WHERE id=?')->execute([$targetChannel['id']]);
+    $sourceChannel = $registry->configureChannel(array_replace($config,
+        ['channel_id'=>'-1002262666616','source_key'=>'tg_hotel_source','display_name'=>'Synthetic source']));
+    $db->prepare('UPDATE post_channels SET id=10 WHERE id=?')->execute([$sourceChannel['id']]);
+    $db->exec("INSERT INTO post_publications (id,post_channel_id,source_id,external_message_id,start_payload) VALUES
+        (952,10,10,'429','p_ABCDEFGHIJKLMNOPQRSTUVWX')");
+    $sourceMessage = ['chat'=>['id'=>-1002262666616,'type'=>'channel','username'=>'any_toour'], 'message_id'=>429,
+        'date'=>1794081258,'caption'=>'Synthetic source before PRICE',
+        'photo'=>[['file_id'=>'synthetic_source_anyru_file','file_unique_id'=>'synthetic_source_unique','width'=>600,'height'=>600]],
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>$config['button_text'],
+            'url'=>'https://t.me/anyru_bot?start=p_ABCDEFGHIJKLMNOPQRSTUVWX']]]]];
+    $saveSource = static function(array $message, int $sequence) use ($registry): array {
+        $event = ChannelPostIncomingAdapter::fromUpdate('telegram', ['update_id'=>$sequence,'edited_channel_post'=>$message]);
+        $snapshot = $event['snapshot']; $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
+        $snapshot['metadata']['hotel_catalog_id'] = 2514;
+        $source = $registry->registerPublication('anytour','telegram','anyru_bot','-1002262666616','429',$snapshot);
+        $registry->confirmObservedButton(952,$source['version_id'],['verified'=>true,'button_verified'=>true]);
+        return $registry->publication(952);
+    };
+    $sourceMessage['edit_date'] = 1795670000;
+    $initialSource = $saveSource($sourceMessage, 661001);
+    $approved = json_decode(file_get_contents(dirname(__DIR__).'/config/anytour_ranked_pairs_45552458333.json'), true, 64, JSON_THROW_ON_ERROR);
+    $original = array_values(array_filter($approved['rows'], static fn(array $row): bool => $row['hotel_id'] === 2514))[0];
+    $row = array_intersect_key($original, array_fill_keys(AnyTourRankedHotelTransfer46::REGISTRY_FIELDS, true));
+    $row = array_replace($row, ['source_version_id'=>$initialSource['version_id'],'source_content_hash'=>$initialSource['content_hash'],
+        'source_caption_sha256'=>hash('sha256',$sourceMessage['caption']),
+        'source_file_id_sha256'=>hash('sha256',$sourceMessage['photo'][0]['file_id']),
+        'source_file_unique_id_sha256'=>hash('sha256',$sourceMessage['photo'][0]['file_unique_id'])]);
+    $planBytes = json_encode(['schema'=>1,'operation'=>'synthetic_publisher_media_parent','native_preflight'=>['fixture'=>true],
+        'rows'=>[$row]], JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    $digest = hash('sha256', $planBytes);
+    if (AnyTourRankedHotelTransfer46::profile($digest) === null) {
+        $indexBytes = json_encode(['schema'=>1,'native_preflight'=>['fixture'=>true], 'plans'=>[[
+            'path'=>'config/anytour_publisher_media_registry_fixture.json','sha256'=>$digest,'bytes'=>strlen($planBytes),
+            'git_blob'=>sha1('blob '.strlen($planBytes)."\0".$planBytes)]]],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        AnyTourRankedHotelTransfer46::acceptPacket($indexBytes,hash('sha256',$indexBytes),$planBytes,$digest);
+    }
+    $db->exec("UPDATE sqlite_sequence SET seq=3847 WHERE name='post_publications'");
+    $reservation = $registry->reserveTelegramHotelTransfer($row,$digest,static fn(): bool => true);
+    if ($advanceSource) {
+        $sourceMessage['caption'] = 'Synthetic source after PRICE; same hotel and photo';
+        $sourceMessage['edit_date']++;
+        $sourceMessage['photo'][0]['file_id'] = 'synthetic_new_anyru_file_id';
+        $saveSource($sourceMessage, 661002);
+    }
+    $source = $registry->publication(952);
+    $photo = $source['snapshot']['attachments'][0];
+    $pin = ['version_id'=>$source['version_id'],'content_hash'=>$source['content_hash'],
+        'caption_sha256'=>hash('sha256',$source['snapshot']['text']),
+        'file_id_sha256'=>hash('sha256',$photo['telegram_file_id']),
+        'file_unique_id_sha256'=>hash('sha256',$photo['file_unique_id'])];
+    // A newly uploaded image may have a new unique ID. Its file_id in this
+    // response belongs to ANYTOURBOT, while the webhook below belongs to anyru.
+    $response = ['http'=>200,'transport_error'=>false,'data'=>['ok'=>true,'result'=>[
+        'chat'=>['id'=>-1001845835645,'type'=>'channel','username'=>'anytour'], 'message_id'=>1058,
+        'date'=>1742976715,'edit_date'=>1795700000,'caption'=>$row['next_caption'],
+        'photo'=>[['file_id'=>'synthetic_ANYTOURBOT_only_file','file_unique_id'=>'synthetic_uploaded_unique','width'=>600,'height'=>600]],
+        'reply_markup'=>['inline_keyboard'=>[[['text'=>$row['button_text'],'url'=>$reservation['button_url']]]]]]]];
+    $upload = '3364da0d8257468c9f2933d042dfc7b5d5b7ca705d2ca1564b328966257bbe58';
+    $request = ['chat_id'=>'-1001845835645','message_id'=>'1058',
+        'media'=>['type'=>'photo','media'=>'attach://hotel_photo','caption'=>$row['next_caption'],'caption_entities'=>[]],
+        'reply_markup'=>$response['data']['result']['reply_markup'],'upload_sha256'=>$upload];
+    $evidence = ['schema'=>1,'publisher'=>['username'=>'ANYTOURBOT_bot','bot_id'=>'777000111','credential_version'=>4],
+        'native_run_id'=>'88888888888',
+        'parent_receipt_sha256'=>'b30bddac7fb9ddcb40e2f41c44bec8988e7fc0e98ddb3a0ca9f825e38492aeb0',
+        'upload_sha256'=>$upload,'request_sha256'=>hash('sha256',json_encode($request,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR))];
+    return [$db,$registry,$row,$digest,$reservation,$pin,$response,$evidence,$saveSource,$sourceMessage];
+}
+function publisherMediaWebhook(ChannelPostRegistryService $registry, array $response): array
+{
+    $native = $response;
+    $native['data']['result']['photo'][0]['file_id'] = 'synthetic_anyru_webhook_file';
+    return hotelTransferObserve($registry,$native,false,662001);
+}
+[$mediaDb,$mediaRegistry,$mediaRow,$mediaPlan,$mediaReservation,$mediaPin,$mediaResponse,$mediaEvidence,$mediaSaveSource,$mediaSourceMessage] = publisherMediaRegistryFixture();
+$mediaBefore = $mediaDb->query('SELECT * FROM post_publications WHERE id=3848')->fetch();
+postCheck('publisher media admits current PRICE source revision while preserving original reservation and parent row',
+    $mediaPin['version_id'] > $mediaRow['source_version_id']
+    && $mediaRegistry->assertPublisherMediaPilotReservation($mediaReservation,$mediaRow,$mediaPlan,$mediaPin) === $mediaReservation
+    && $mediaBefore === $mediaDb->query('SELECT * FROM post_publications WHERE id=3848')->fetch()
+    && (int)$mediaDb->query('SELECT COUNT(*) FROM post_versions WHERE publication_id=3848')->fetchColumn() === 0);
+postCheck('publisher media never invents a canonical observation from its alternative bot response',
+    manualPostThrows(fn()=>$mediaRegistry->completePublisherMediaPilot($mediaReservation,$mediaRow,$mediaPlan,$mediaPin,$mediaResponse,$mediaEvidence),
+        'publisher_media_native_observation_required') && $mediaBefore === $mediaDb->query('SELECT * FROM post_publications WHERE id=3848')->fetch());
+foreach (['upload_sha256','parent_receipt_sha256','request_sha256'] as $field) {
+    $bad = $mediaEvidence; $bad[$field] = str_repeat('f',64);
+    postCheck('publisher media rejects altered proof '.$field,
+        manualPostThrows(fn()=>$mediaRegistry->completePublisherMediaPilot($mediaReservation,$mediaRow,$mediaPlan,$mediaPin,$mediaResponse,$bad),'publisher_media_evidence_invalid'));
+}
+foreach (['username'=>'other_bot','bot_id'=>'invalid','credential_version'=>0] as $field=>$value) {
+    $bad = $mediaEvidence; $bad['publisher'][$field] = $value;
+    postCheck('publisher media validates publisher evidence '.$field,
+        manualPostThrows(fn()=>$mediaRegistry->completePublisherMediaPilot($mediaReservation,$mediaRow,$mediaPlan,$mediaPin,$mediaResponse,$bad),'publisher_media_evidence_invalid'));
+}
+foreach (['message_id'=>1059,'date'=>1742976716,'caption'=>'Changed caption','media_group_id'=>'unexpected-album'] as $field=>$value) {
+    $bad = $mediaResponse; $bad['data']['result'][$field] = $value;
+    postCheck('publisher media response rejects changed '.$field,
+        manualPostThrows(fn()=>$mediaRegistry->completePublisherMediaPilot($mediaReservation,$mediaRow,$mediaPlan,$mediaPin,$bad,$mediaEvidence),'publisher_media_response_unconfirmed'));
+}
+$wrongSourcePin = $mediaPin; $wrongSourcePin['file_unique_id_sha256'] = hash('sha256','another-photo');
+postCheck('publisher media refuses source photo changes before write admission',
+    manualPostThrows(fn()=>$mediaRegistry->assertPublisherMediaPilotReservation($mediaReservation,$mediaRow,$mediaPlan,$wrongSourcePin),'publisher_media_source_pin_invalid'));
+$wrongSourcePin = $mediaPin; $wrongSourcePin['version_id']++;
+postCheck('publisher media source revision CAS is checked in the database',
+    manualPostThrows(fn()=>$mediaRegistry->assertPublisherMediaPilotReservation($mediaReservation,$mediaRow,$mediaPlan,$wrongSourcePin),'hotel_transfer_source_changed'));
+$wrongReservation = $mediaReservation; $wrongReservation['publication_id'] = 3849;
+postCheck('publisher media cannot redirect its existing reservation to a neighboring identity',
+    manualPostThrows(fn()=>$mediaRegistry->assertPublisherMediaPilotReservation($wrongReservation,$mediaRow,$mediaPlan,$mediaPin),'publisher_media_reservation_changed'));
+$mediaNative = publisherMediaWebhook($mediaRegistry,$mediaResponse);
+$nativeSnapshot = $mediaNative['snapshot'];
+$nativeClock = $mediaDb->query('SELECT observed_revision_ms,telegram_sequence,start_payload FROM post_publications WHERE id=3848')->fetch();
+postCheck('publisher media recheck after a native observation cannot authorize another provider attempt',
+    manualPostThrows(fn()=>$mediaRegistry->assertPublisherMediaPilotReservation($mediaReservation,$mediaRow,$mediaPlan,$mediaPin),'publisher_media_reservation_changed'));
+$mediaComplete = $mediaRegistry->completePublisherMediaPilot($mediaReservation,$mediaRow,$mediaPlan,$mediaPin,$mediaResponse,$mediaEvidence);
+postCheck('publisher media adopts matching genuine anyru webhook and keeps the bot scoped file ID',
+    $mediaComplete['state'] === 'sent' && $mediaComplete['already_completed'] === false
+    && $mediaComplete['snapshot']['attachments'] === $nativeSnapshot['attachments']
+    && $mediaComplete['snapshot']['attachments'][0]['telegram_file_id'] === 'synthetic_anyru_webhook_file'
+    && $mediaComplete['snapshot']['raw_body'] === $nativeSnapshot['raw_body']
+    && $mediaComplete['snapshot']['metadata']['source_event_id'] === $nativeSnapshot['metadata']['source_event_id']
+    && $mediaComplete['snapshot']['metadata']['hotel_catalog_id'] === 2514
+    && $mediaComplete['receipt']['file_id_bot_key'] === 'anyru_bot'
+    && $mediaComplete['receipt']['publisher_evidence'] === $mediaEvidence
+    && $mediaComplete['start_payload'] === $mediaReservation['start_payload']
+    && $mediaNative['version_id'] === $mediaComplete['receipt']['adopted_from_version_id']
+    && $nativeClock === $mediaDb->query('SELECT observed_revision_ms,telegram_sequence,start_payload FROM post_publications WHERE id=3848')->fetch());
+$allAfter = $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=3848 ORDER BY id')->fetchAll();
+$mediaSourceMessage['caption'] = 'Later PRICE update after completed publisher operation'; $mediaSourceMessage['edit_date']++;
+$mediaSaveSource($mediaSourceMessage,661003);
+$mediaAgain = $mediaRegistry->completePublisherMediaPilot($mediaReservation,$mediaRow,$mediaPlan,$mediaPin,$mediaResponse,$mediaEvidence);
+postCheck('publisher media completion is read only when already accepted even after source PRICE advances',
+    $mediaAgain['already_completed'] === true && $mediaAgain['version_id'] === $mediaComplete['version_id']
+    && $allAfter === $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=3848 ORDER BY id')->fetchAll());
+postCheck('publisher media accepted hotel context resolves through the original anyru token',
+    $mediaRegistry->resolveToken('anytour','telegram','anyru_bot',$mediaReservation['start_payload'])['snapshot']['metadata']['hotel_catalog_id'] === 2514);
+
+foreach (['missing_event','missing_sequence','changed_photo','changed_caption','unknown','claimed','source_advanced'] as $case) {
+    [$db,$service,$row,$plan,$reservation,$pin,$response,$evidence,$save,$sourceMessage] = publisherMediaRegistryFixture();
+    if ($case === 'missing_event') {
+        $message = $response['data']['result']; $message['photo'][0]['file_id'] = 'synthetic_anyru_webhook_file';
+        $snapshot = ChannelPostIncomingAdapter::telegramSnapshot($message);
+        $snapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($snapshot);
+        $native = $service->registerPublication('anytour','telegram','anyru_bot','-1001845835645','1058',$snapshot);
+    } else $native = publisherMediaWebhook($service,$response);
+    if ($case === 'missing_sequence') {
+        $snapshot = $native['snapshot']; unset($snapshot['metadata']['source_sequence_scope']);
+        $db->prepare('UPDATE post_versions SET snapshot_json=? WHERE id=?')->execute([json_encode($snapshot),$native['version_id']]);
+    } elseif ($case === 'changed_photo' || $case === 'changed_caption') {
+        $changed = $response;
+        if ($case === 'changed_photo') $changed['data']['result']['photo'][0]['file_unique_id'] = 'another_actual_photo';
+        else $changed['data']['result']['caption'] = 'Different hotel or caption';
+        hotelTransferObserve($service,$changed,false,662002);
+    } elseif ($case === 'unknown') {
+        $db->prepare("UPDATE post_versions SET state='unknown',write_attempts=1,receipt_json=? WHERE id=?")
+            ->execute([json_encode(['immutable_unknown'=>true]),$native['version_id']]);
+    } elseif ($case === 'claimed') {
+        $db->prepare("UPDATE post_versions SET state='claimed',claim_token=?,claimed_at=? WHERE id=?")
+            ->execute([str_repeat('d',32),gmdate('Y-m-d H:i:s'),$native['version_id']]);
+    } elseif ($case === 'source_advanced') {
+        $sourceMessage['caption'] = 'PRICE advanced before completion'; $sourceMessage['edit_date']++;
+        $save($sourceMessage,661003);
+    }
+    $before = $db->query('SELECT * FROM post_versions WHERE publication_id=3848 ORDER BY id')->fetchAll();
+    $identity = $db->query('SELECT * FROM post_publications WHERE id=3848')->fetch();
+    postCheck('publisher media leaves unconfirmed or held state untouched: '.$case,
+        manualPostThrows(fn()=>$service->completePublisherMediaPilot($reservation,$row,$plan,$pin,$response,$evidence))
+        && $before === $db->query('SELECT * FROM post_versions WHERE publication_id=3848 ORDER BY id')->fetchAll()
+        && $identity === $db->query('SELECT * FROM post_publications WHERE id=3848')->fetch());
+}
+
+foreach ([['hotel_catalog_id'=>2514], ['hotel_catalog_id'=>'2514'],
+    ['logical_id'=>'commercial-hotel-2514-v1'], ['logical_id'=>'commercial-main-hotel-2514-v1'],
+    ['logical_id'=>'commercial-amwaj-rotana-2514-v1']] as $index=>$duplicateIdentity) {
+    [$db,$service,$row,$plan,$reservation,$pin,$response,$evidence] = publisherMediaRegistryFixture();
+    $otherMessage = $response['data']['result']; $otherMessage['message_id'] = 1060;
+    $otherEvent = ChannelPostIncomingAdapter::fromUpdate('telegram', ['update_id'=>663001,'edited_channel_post'=>$otherMessage]);
+    $otherSnapshot = $otherEvent['snapshot'];
+    $otherSnapshot['metadata'] = array_replace($otherSnapshot['metadata'],$duplicateIdentity);
+    $otherSnapshot['content_hash'] = ChannelPostIncomingAdapter::contentFingerprint($otherSnapshot);
+    $service->registerPublication('anytour','telegram','anyru_bot','-1001845835645','1060',$otherSnapshot);
+    $before = $db->query('SELECT * FROM post_publications ORDER BY id')->fetchAll();
+    $refusedBeforeWrite = manualPostThrows(fn()=>$service->assertPublisherMediaPilotReservation($reservation,$row,$plan,$pin),
+        'publisher_media_hotel_already_in_channel');
+    $beforeUnchanged = $before === $db->query('SELECT * FROM post_publications ORDER BY id')->fetchAll();
+    publisherMediaWebhook($service,$response);
+    $before = $db->query('SELECT * FROM post_versions ORDER BY id')->fetchAll();
+    postCheck('publisher media freshly rejects another large-channel hotel identity '.$index,
+        $refusedBeforeWrite && $beforeUnchanged
+        && manualPostThrows(fn()=>$service->completePublisherMediaPilot($reservation,$row,$plan,$pin,$response,$evidence),
+            'publisher_media_hotel_already_in_channel')
+        && $before === $db->query('SELECT * FROM post_versions ORDER BY id')->fetchAll());
+}
+$mediaCurrentSource = $mediaRegistry->publication(952);
+$mediaDb->prepare("UPDATE post_versions SET state='claimed',claim_token=?,claimed_at=? WHERE id=?")
+    ->execute([str_repeat('e',32),gmdate('Y-m-d H:i:s'),$mediaCurrentSource['version_id']]);
+$claimedSourceBefore = $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=952 ORDER BY id')->fetchAll();
+postCheck('publisher media accepted receipt stays idempotent without clearing a later source claim',
+    $mediaRegistry->completePublisherMediaPilot($mediaReservation,$mediaRow,$mediaPlan,$mediaPin,$mediaResponse,$mediaEvidence)['already_completed'] === true
+    && $claimedSourceBefore === $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=952 ORDER BY id')->fetchAll()
+    && $allAfter === $mediaDb->query('SELECT * FROM post_versions WHERE publication_id=3848 ORDER BY id')->fetchAll());
+
 echo 'OK ' . $passed . " channel post registry checks\n";
 

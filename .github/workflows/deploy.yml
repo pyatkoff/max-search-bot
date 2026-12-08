@@ -16,29 +16,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-inventory:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout exact verification SHA
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: mbstring
-          coverage: none
-      - name: Verify required inventory and architecture
-        run: php tests/run_required_group.php architecture
-
   verify-syntax:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    outputs:
+      profile: ${{ steps.hotel_scope.outputs.profile }}
     steps:
       - name: Checkout exact verification SHA
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
@@ -48,8 +41,46 @@ jobs:
       - name: PHP syntax check
         run: find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
 
+      - name: Select bounded production verification profile
+        id: hotel_scope
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deploy_hotel_catalogue_scope.js
+
+  # Keep the existing deployment proof job names. The three runners share the
+  # full architecture suite; bounded profiles still run all their architecture here.
+  verify-inventory:
+    needs: verify-syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact verification SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring
+          coverage: none
+      - name: Run assigned architecture checks
+        env:
+          DEPLOY_CHECK_PROFILE: ${{ needs.verify-syntax.outputs.profile }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_CHECK_PROFILE" in
+            full)
+              php tests/run_required_group.php architecture ci-apple-coverage
+              php tests/run_required_group.php architecture ci-apple-device
+              ;;
+            hotel-catalogue-data|telegram-public-observer)
+              php tests/run_required_group.php architecture "$DEPLOY_CHECK_PROFILE"
+              ;;
+            *) exit 1 ;;
+          esac
+
   verify-groups:
-    needs: verify-inventory
+    needs: verify-syntax
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -75,11 +106,24 @@ jobs:
       - name: Run every required group in this lane
         env:
           DEPLOY_CHECK_GROUPS: ${{ matrix.groups }}
+          DEPLOY_CHECK_LANE: ${{ matrix.lane }}
+          DEPLOY_CHECK_PROFILE: ${{ needs.verify-syntax.outputs.profile }}
         run: |
+          set -euo pipefail
+          case "$DEPLOY_CHECK_PROFILE:$DEPLOY_CHECK_LANE" in
+            full:application) php tests/run_required_group.php architecture ci-deploy-architecture-core ;;
+            full:diagnostics) php tests/run_required_group.php architecture ci-deploy-apple-publisher ;;
+            hotel-catalogue-data:diagnostics|telegram-public-observer:application|telegram-public-observer:diagnostics) ;;
+            hotel-catalogue-data:application) DEPLOY_CHECK_GROUPS='dialogue website' ;;
+            *) exit 1 ;;
+          esac
           test -n "$DEPLOY_CHECK_GROUPS"
           for check_group in $DEPLOY_CHECK_GROUPS; do
             php tests/run_required_group.php "$check_group"
           done
+          if [[ "$DEPLOY_CHECK_PROFILE:$DEPLOY_CHECK_LANE" == 'hotel-catalogue-data:application' ]]; then
+            bash tools/check_hotel_catalogue_scope.sh
+          fi
 
   deploy:
     if: always()
@@ -210,21 +254,44 @@ jobs:
             test "$PREVIOUS_MAIN_SHA" = b3386d558f72e9eb80acefad9e87b1ab91b4426f
             test "$EXPECTED_CHECKOUT_SHA" = "$PREVIOUS_MAIN_SHA"
             ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; test "$(git rev-parse HEAD)" = b3386d558f72e9eb80acefad9e87b1ab91b4426f; php tools/search_destination_smoke.php --http'
+          elif [[ "$PREVIOUS_MAIN_SHA" == b150663ee336402e21221403e41c4b7489f4ce4b || "$EXPECTED_CHECKOUT_SHA" == b150663ee336402e21221403e41c4b7489f4ce4b ]]; then
+            test "$PREVIOUS_MAIN_SHA" = b150663ee336402e21221403e41c4b7489f4ce4b
+            test "$EXPECTED_CHECKOUT_SHA" = "$PREVIOUS_MAIN_SHA"
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; test "$(git rev-parse HEAD)" = b150663ee336402e21221403e41c4b7489f4ce4b; php tools/search_destination_smoke.php --http'
+          elif [[ "$PREVIOUS_MAIN_SHA" == e2cf6dc189d531cc47e1687d883c925e473b7b32 || "$EXPECTED_CHECKOUT_SHA" == e2cf6dc189d531cc47e1687d883c925e473b7b32 ]]; then
+            test "$PREVIOUS_MAIN_SHA" = e2cf6dc189d531cc47e1687d883c925e473b7b32
+            test "$EXPECTED_CHECKOUT_SHA" = "$PREVIOUS_MAIN_SHA"
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
           elif [[ "$PREVIOUS_MAIN_SHA" == cdde6f427f61bace3a5afbd943d2303f463d6531 || "$EXPECTED_CHECKOUT_SHA" == e3e1a9bdf29dd0d7530fe6b3b393f1286834d092 ]]; then
             # PR1692 advanced main before installation began; production still runs PR1685.
             test "$PREVIOUS_MAIN_SHA" = cdde6f427f61bace3a5afbd943d2303f463d6531
             test "$EXPECTED_CHECKOUT_SHA" = e3e1a9bdf29dd0d7530fe6b3b393f1286834d092
-          elif [[ "$PREVIOUS_MAIN_SHA" == 302ba66b5739e369a4df94471c8cfe9c054dd070 || "$PREVIOUS_MAIN_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 || -n "$EXPECTED_CHECKOUT_SHA" ]]; then
+          elif [[ "$PREVIOUS_MAIN_SHA" == fda156b46a78994f54a1063dae81210a01ad85e1 || "$EXPECTED_CHECKOUT_SHA" == 5c227717c6906f874e11eb9d50f4a7c374798f7c ]]; then
+            # PR1839 stopped before SSH; the accepted PR1838 checkout is still required.
+            test "$PREVIOUS_MAIN_SHA" = fda156b46a78994f54a1063dae81210a01ad85e1
+            test "$EXPECTED_CHECKOUT_SHA" = 5c227717c6906f874e11eb9d50f4a7c374798f7c
+          elif [[ "$PREVIOUS_MAIN_SHA" == c3307bb811aefaa964c78f855b4d5e405fd606fb ]]; then
+            # PR1704 failed before sync. The earlier PR1702 checkout still needs verification.
+            test "$EXPECTED_CHECKOUT_SHA" = 32155b9eb2c8606b61554951bfdc988d70bbcb39
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
+          elif [[ "$PREVIOUS_MAIN_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 || "$PREVIOUS_MAIN_SHA" == 59e30626a95fb2ec03a2bffa1c426d3211237b98 || "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
             case "$PREVIOUS_MAIN_SHA" in
-              302ba66b5739e369a4df94471c8cfe9c054dd070|32155b9eb2c8606b61554951bfdc988d70bbcb39) ;;
+              507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1|59e30626a95fb2ec03a2bffa1c426d3211237b98) ;;
+              *) exit 1 ;;
+            esac
+            test "$EXPECTED_CHECKOUT_SHA" = 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
+          elif [[ "$PREVIOUS_MAIN_SHA" == 302ba66b5739e369a4df94471c8cfe9c054dd070 || "$PREVIOUS_MAIN_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 || "$PREVIOUS_MAIN_SHA" == 3073195685c8d57808256af6836182262f25fead || "$PREVIOUS_MAIN_SHA" == 33ea8a0e2cb5df0313c5580753106250df57637b || -n "$EXPECTED_CHECKOUT_SHA" ]]; then
+            case "$PREVIOUS_MAIN_SHA" in
+              302ba66b5739e369a4df94471c8cfe9c054dd070|32155b9eb2c8606b61554951bfdc988d70bbcb39|3073195685c8d57808256af6836182262f25fead|33ea8a0e2cb5df0313c5580753106250df57637b) ;;
               *) exit 1 ;;
             esac
             test "$EXPECTED_CHECKOUT_SHA" = "$PREVIOUS_MAIN_SHA"
-            prior_status="$(curl --max-time 15 -sS -o /dev/null -I -w '%{http_code}' 'https://app.anytoour.ru/structured_events.log')"
-            case "$prior_status" in 403|404) ;; *) exit 1;; esac
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
           fi
           {
             cat tools/deploy_monitor_lock.sh
+            cat tools/deploy_hotel_catalogue_guard.sh
             if [[ "$EXPECTED_CHECKOUT_SHA" == b3386d558f72e9eb80acefad9e87b1ab91b4426f ]]; then
               cat <<'PR1664_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -233,6 +300,22 @@ jobs:
             exit 1
           fi
           PR1664_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == b150663ee336402e21221403e41c4b7489f4ce4b ]]; then
+              cat <<'PR1861_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != b150663ee336402e21221403e41c4b7489f4ce4b ]]; then
+            echo 'PR1861 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1861_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == e2cf6dc189d531cc47e1687d883c925e473b7b32 ]]; then
+              cat <<'PR1894_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != e2cf6dc189d531cc47e1687d883c925e473b7b32 ]]; then
+            echo 'PR1894 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1894_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == e3e1a9bdf29dd0d7530fe6b3b393f1286834d092 ]]; then
               cat <<'PR1692_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -241,6 +324,14 @@ jobs:
             exit 1
           fi
           PR1692_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 5c227717c6906f874e11eb9d50f4a7c374798f7c ]]; then
+              cat <<'PR1839_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 5c227717c6906f874e11eb9d50f4a7c374798f7c ]]; then
+            echo 'PR1839 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1839_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 ]]; then
               cat <<'PR1702_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -249,6 +340,30 @@ jobs:
             exit 1
           fi
           PR1702_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
+              cat <<'PR1918_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
+            echo 'PR1918 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1918_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 33ea8a0e2cb5df0313c5580753106250df57637b ]]; then
+              cat <<'PR1818_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 33ea8a0e2cb5df0313c5580753106250df57637b ]]; then
+            echo 'PR1818 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1818_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 3073195685c8d57808256af6836182262f25fead ]]; then
+              cat <<'PR1721_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 3073195685c8d57808256af6836182262f25fead ]]; then
+            echo 'PR1721 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1721_CHECKOUT
             elif [[ -n "$EXPECTED_CHECKOUT_SHA" ]]; then
               cat <<'PR1662_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -258,12 +373,11 @@ jobs:
           fi
           PR1662_CHECKOUT
             fi
-            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
+            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; exec 8<&-; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
           } > "$sync_script"
           scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' < "$sync_script"
-          status="$(curl --max-time 15 -sS -o /dev/null -I -w '%{http_code}' 'https://app.anytoour.ru/structured_events.log')"
-          case "$status" in 403|404) ;; *) echo "Public structured log containment failed: HTTP $status" >&2; exit 1;; esac
+          bash tools/check_public_runtime_log_fence.sh structured_events.log
 
       - name: Apply database migrations and fence the old hotel contour
         id: migration
@@ -352,24 +466,40 @@ jobs:
             trap - ERR
             rm -f "$before" "$after"
             echo "CHANNEL_POST_CRON_COUNT=1"
+            archive_state="$(dirname "$(dirname "$root")")/private/anytour-archive-qwen-replay"
+            if [[ ! -e "$archive_state" && ! -L "$archive_state" ]]; then
+              mkdir -m 700 "$archive_state"
+            fi
+            [[ -d "$archive_state" && ! -L "$archive_state" && -O "$archive_state" && "$(stat -c %a "$archive_state")" == "700" ]]
             before="$(mktemp)"
             after="$(mktemp)"
             crontab -l >"$before"
             cp "$before" "$after"
-            sed -i "/^# max-search-bot manager preparation$/d" "$after"
-            grep -F -v "$root/tools/manager_prepared_replies.php tick" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
+            sed -i "/^# max-search-bot manager preparation$/d; /^# max-search-bot anytour archive qwen replay$/d" "$after"
+            grep -F -v -e "$root/tools/manager_prepared_replies.php tick" -e "$root/tools/anytour_archive_qwen_replay.php" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
             mv "$after.filtered" "$after"
             {
               echo "# max-search-bot manager preparation"
-              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1"
+              shadow_config="$(dirname "$(dirname "$root")")/private/manager-qwen-shadow/config.json"
+              echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1 && { [ ! -r $shadow_config ] || ANYTOUR_QWEN_SHADOW_CONFIG=$shadow_config /usr/bin/php $root/tools/manager_qwen_shadow.php tick >/dev/null 2>&1; }"
+              echo "# max-search-bot anytour archive qwen replay"
+              echo "*/2 * * * * umask 077; /usr/bin/timeout 105 /usr/bin/php -d display_errors=0 -d log_errors=0 $root/tools/anytour_archive_qwen_replay.php >>$archive_state/cron.log 2>/dev/null"
             } >>"$after"
             trap rollback ERR
             crontab "$after"
             count="$(crontab -l | grep -F "$root/tools/manager_prepared_replies.php tick" | wc -l | tr -d " ")"
             [[ "$count" == "1" ]]
+            count="$(crontab -l | grep -F "$root/tools/anytour_archive_qwen_replay.php" | wc -l | tr -d " ")"
+            [[ "$count" == "1" ]]
             trap - ERR
             rm -f "$before" "$after"
             echo "MANAGER_PREPARATION_CRON_COUNT=1"
+            echo "ANYTOUR_ARCHIVE_QWEN_CRON_COUNT=1"
+            qwen_probe="$(/usr/bin/php "$root/tools/manager_qwen_shadow.php" probe 2>/dev/null)" || qwen_probe=unavailable
+            case "$qwen_probe" in ready|model_mismatch) ;; *) qwen_probe=unavailable ;; esac
+            echo "MANAGER_QWEN_LOOPBACK=$qwen_probe"
+            # Prepare only the dedicated local key. EPYC enrollment is a separate operation.
+            /bin/bash "$root/tools/prepare_manager_qwen_ssh.sh" || echo "MANAGER_QWEN_SSH_KEY=unavailable"
             before="$(mktemp)"
             after="$(mktemp)"
             crontab -l >"$before"
@@ -446,11 +576,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" <<'INSTALL_REMOTE'
+          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ATTEMPT" <<'INSTALL_REMOTE'
           set -euo pipefail
           umask 077
           EXPECTED_SHA="$1"
           run_id="$2"
+          release_event="$3"
+          release_attempt="$4"
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -470,6 +602,13 @@ jobs:
           test -n "$(find "$snapshot" -maxdepth 1 -type f -name '*.json' -print -quit)"
           (cd "$snapshot"; tar -cf snapshot.tar -- *.json; sha256sum snapshot.tar > snapshot.sha256)
           chmod 400 "$snapshot/snapshot.tar" "$snapshot/snapshot.sha256"
+          if [[ "$release_event" == push && "$release_attempt" == 1 ]]; then
+            qwen_installer=tools/install_manager_qwen_shadow_pilot.php
+            qwen_change="$(git diff --no-renames --name-status "$EXPECTED_SHA^1" "$EXPECTED_SHA" -- "$qwen_installer")"
+            if [[ "$qwen_change" == $'A\t'"$qwen_installer" ]]; then
+              /usr/bin/php "$qwen_installer" "$EXPECTED_SHA" || echo "MANAGER_QWEN_PILOT_INSTALL=unavailable"
+            fi
+          fi
           INSTALL_REMOTE
 
       - name: Fail failed installation
@@ -584,8 +723,7 @@ jobs:
           php tools/structured_runtime_log_smoke.php --check-only
           CHECK_REMOTE
           for path in ai_debug.log handlers/ai_debug.log handlers/ai_errors.log tmp_in.txt tmp_out.txt structured_events.log; do
-            status="$(curl --max-time 15 -sS -o /dev/null -I -w '%{http_code}' "https://app.anytoour.ru/$path")"
-            case "$status" in 403|404) ;; *) echo "Public runtime log containment failed for $path: HTTP $status" >&2; exit 1;; esac
+            bash tools/check_public_runtime_log_fence.sh "$path"
           done
 
       - name: Download exact installed diagnostic snapshot

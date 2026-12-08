@@ -294,6 +294,18 @@ PHP);
     $tabLoads=array_slice(file($tmp.'/loads.jsonl',FILE_IGNORE_NEW_LINES),count($loads));
     $expectedTabs=array_intersect_key($counts['body']['counts'],['waiting'=>true,'mine'=>true]);
     cardCheck('Manager2 tabs receive the same badges with just two unlocked queue reads',$tabs['status']===200&&$tabs['body']===['ok'=>true,'counts'=>$expectedTabs]&&count($tabLoads)===2&&array_filter($tabLoads,static function($line){$load=json_decode($line,true);return $load['kind']!=='counts'||$load['active'];})===[]);
+    foreach(['waiting'=>'mine','mine'=>'waiting']as$queue=>$other){
+        $base=['csrf'=>'fixture-csrf','project_key'=>'fixture'];
+        $before=count(file($tmp.'/loads.jsonl'));
+        $receipt=cardRequest($second,'/manager/pipeline-api.php',$base+['action'=>'list','queue'=>$queue,'include_queue_count'=>true],$cookies['own']);
+        $complement=cardRequest($second,'/manager/api.php',$base+['action'=>'counts','scope'=>'inbox_tabs','only_tab'=>$other],$cookies['own']);
+        $newLoads=array_slice(file($tmp.'/loads.jsonl'),$before);
+        cardCheck($queue.' list and complementary counts execute two authorized queue reads',$receipt['status']===200&&
+            $receipt['body']['queue_count']===['queue'=>$queue,'project_key'=>'fixture']+$expectedTabs[$queue]
+            &&$complement['body']===['ok'=>true,'counts'=>[$other=>$expectedTabs[$other]]]&&count($newLoads)===2);
+    }
+    $filtered=cardRequest($second,'/manager/pipeline-api.php',$base+['action'=>'list','queue'=>'waiting','include_queue_count'=>true,'lead_stage_key'=>'qualified'],$cookies['own']);
+    cardCheck('a SQL-filtered list cannot issue an incomplete global tab count',$filtered['status']===200&&!isset($filtered['body']['queue_count']));
     $queries=array_map(static fn($line)=>json_decode($line,true),file($tmp.'/queries.jsonl',FILE_IGNORE_NEW_LINES));
     cardCheck('card conversation visibility is checked while session is still locked',array_filter($queries,static fn($row)=>($row['path']??'')==='/manager/pipeline-api.php'&&str_starts_with($row['sql'],'SELECT c.id,c.project_key,c.source_id,c.channel,')&&str_ends_with($row['sql'],'WHERE c.id=? LIMIT 1')&&!$row['active'])===[]);
 
@@ -334,16 +346,30 @@ PHP);
         $observed=cardObservedRequest($second,'/manager/api.php',['action'=>'detail','conversation_id'=>$id,'csrf'=>$csrf],$cookie);$result=$observed['response'];
         cardCheck($label.' transcript stays denied without project writes',$result['status']===$status&&!isset($result['body']['messages'])&&!isset($result['body']['conversation'])&&!isset($result['body']['request_kind'])&&$observed['project_writes']===0&&($label!=='anonymous'||$observed['queries']===[]));
     }
+    $startupCases=[
+        ['manager startup','/manager/api.php',['action'=>'me'],'manager'],
+        ['classic queue','/manager/api.php',['action'=>'list','queue'=>'all'],'conversations'],
+        ['queue badges','/manager/api.php',['action'=>'counts','scope'=>'inbox_tabs'],'counts'],
+        ['lead inbox','/manager/pipeline-api.php',['action'=>'list','queue'=>'all'],'conversations'],
+    ];
+    foreach($startupCases as [$label,$path,$input,$field]){
+        file_put_contents($projectFile,json_encode($readyProject));$before=file_get_contents($projectFile);
+        $observed=cardObservedRequest($second,$path,$input+['csrf'=>'fixture-csrf','project_key'=>'fixture'],$cookies['own']);
+        $result=$observed['response'];$body=$result['body'];
+        $authorized=$result['status']===200&&($body['ok']??false)===true&&is_array($body[$field]??null);
+        if($field==='manager')$authorized=$authorized&&($body['manager']['id']??null)===7&&($body['csrf']??null)==='fixture-csrf';
+        cardCheck($label.' reads the authorized payload without locking the project row',$authorized&&
+            $observed['project_writes']===0&&$observed['bootstrap_queries']===1&&file_get_contents($projectFile)===$before);
+    }
     foreach(['wrong_name','inactive','missing','lookup_failure']as$state){
         $project=$state==='missing'?null:$readyProject;if($state==='wrong_name')$project['display_name']='Operator-owned name';if($state==='inactive')$project['is_active']=0;if($state==='lookup_failure')$project['read_error']=true;
         foreach([0,2,3,4,5]as$index){[$label,$path,$input]=$readCases[$index];file_put_contents($projectFile,json_encode($project));$before=file_get_contents($projectFile);
             $observed=cardObservedRequest($second,$path,$input+['csrf'=>'fixture-csrf'],$cookies['own']);$result=$observed['response'];
             cardCheck($state.' '.$label.' fails closed without repair',$result['status']===503&&$result['body']===['ok'=>false,'error'=>'project_unavailable']&&$observed['project_writes']===0&&file_get_contents($projectFile)===$before);
         }
-        // The existing startup boundary intentionally keeps its legacy bootstrap;
-        // a failed read cannot leak read-only readiness into another request.
+        // Startup still takes its existing repair path after read-only admission refuses.
         $recovery=cardObservedRequest($second,'/manager/api.php',['action'=>'me'],$cookies['own']);
-        cardCheck($state.' retains the legacy startup lifecycle',$recovery['response']['status']===200&&$recovery['response']['body']['manager']['id']===7&&$recovery['response']['body']['csrf']==='fixture-csrf'&&$recovery['project_writes']===1&&$recovery['bootstrap_queries']===2);
+        cardCheck($state.' retains the legacy startup lifecycle',$recovery['response']['status']===200&&$recovery['response']['body']['manager']['id']===7&&$recovery['response']['body']['csrf']==='fixture-csrf'&&$recovery['project_writes']===1&&$recovery['bootstrap_queries']===3);
         $again=cardObservedRequest($second,'/manager/pipeline-api.php',['action'=>'detail','conversation_id'=>42,'csrf'=>'fixture-csrf'],$cookies['own']);
         cardCheck($state.' next read independently validates recovered metadata',$again['response']['status']===200&&!empty($again['response']['body']['ok'])&&$again['project_writes']===0&&$again['bootstrap_queries']===1);
     }

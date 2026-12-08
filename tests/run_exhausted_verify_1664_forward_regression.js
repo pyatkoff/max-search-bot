@@ -6,7 +6,7 @@ const {join} = require('node:path');
 const {test} = require('node:test');
 const R = require('../tools/deployment_release');
 const C = require('../tools/release_slot_close');
-const {BASE, exactTimeoutLog} = require('../tools/exhausted_verify_1664_forward');
+const {BASE, exactTimeoutLog, exhaustedVerificationRecovery} = require('../tools/exhausted_verify_1664_forward');
 
 function fixture() {
   const deploy = 45176020801;
@@ -75,4 +75,19 @@ test('successor checks the actual old checkout and redirect before upload',()=>{
   const upload=yaml.indexOf('scp "${ssh_opts[@]}" "$bundle_file"',locked);
   assert(first>0 && probe>first && locked>probe && upload>locked);
   assert(yaml.includes('PR1662 predecessor checkout changed'));
+});
+
+test('PR1861 recovery matches only its exact checkout, branch and verification logs',()=>{
+  const base = 'b150663ee336402e21221403e41c4b7489f4ce4b';
+  const recovery = exhaustedVerificationRecovery(base);
+  assert.equal(recovery.BRANCH, 'review/pr1861-exhausted-verification-20261206');
+  assert.equal(exhaustedVerificationRecovery('f'.repeat(40)), undefined);
+  assert.equal(exhaustedVerificationRecovery(BASE).BRANCH, 'review/pr1664-exhausted-verification-20261123');
+  assert.throws(()=>recovery.exactTimeoutLog('fabricated HEAD result',146039427820), /pr1861_forward_changed_log/);
+  const yaml=readFileSync(join(__dirname,'../.github/workflows/deploy.yml'),'utf8');
+  const first=yaml.indexOf('test "$PREVIOUS_MAIN_SHA" = '+base);
+  const probe=yaml.indexOf('php tools/search_destination_smoke.php --http',first);
+  const locked=yaml.indexOf('PR1861 predecessor checkout changed',probe);
+  const upload=yaml.indexOf('scp "${ssh_opts[@]}" "$bundle_file"',locked);
+  assert(first>0 && probe>first && locked>probe && upload>locked);
 });
