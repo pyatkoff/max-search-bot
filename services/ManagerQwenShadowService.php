@@ -262,7 +262,8 @@ PROMPT;
         return strlen($payload) <= self::MAX_PAYLOAD_BYTES ? $payload : null;
     }
 
-    private static function proposal(string $raw, string $modelId): ?array
+    /** Decode a bounded response from the private Qwen endpoint. */
+    public static function proposal(string $raw, string $modelId): ?array
     {
         if (strlen($raw) > self::MAX_RESPONSE_BYTES) return null;
         try {

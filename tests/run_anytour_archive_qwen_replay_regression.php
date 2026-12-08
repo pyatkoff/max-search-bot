@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/services/AnyTourArchiveQwenReplay.php';
+
+function archiveReplayExpect(bool $condition, string $test): void
+{
+    if (!$condition) throw new RuntimeException($test);
+}
+
+function archiveReplayFixture(int $id, string $native, string $text = 'Нужен тур в Бодрум на двоих'): array
+{
+    $time = '2024-07-12T10:00:00Z';
+    return [
+        'project_key'=>'anytour', 'source_kind'=>'telegram_archive', 'source_id'=>$id,
+        'mode'=>'historical_replay', 'source_revision'=>hash('sha256', (string)$id),
+        'reference_time'=>$time,
+        'sampling'=>['kind'=>'substantive', 'identity_complete'=>true, 'identity_keys'=>[str_repeat('a',64)]],
+        'payload'=>['revised_question'=>false, 'history_incomplete'=>true, 'cutoff'=>['native_message_id'=>$native],
+            'messages'=>[['id'=>$id, 'sender_type'=>'tourist', 'created_at'=>$time, 'text'=>$text,
+                'media_unread'=>false, 'links_redacted'=>false, 'source_text_unavailable'=>false]]],
+    ];
+}
+
+function archiveReplayRemove(string $directory): void
+{
+    foreach (new FilesystemIterator($directory) as $entry) {
+        if ($entry->isDir()) archiveReplayRemove($entry->getPathname());
+        else unlink($entry->getPathname());
+    }
+    rmdir($directory);
+}
+
+umask(0077);
+$directory = sys_get_temp_dir() . '/archive-replay-regression-' . bin2hex(random_bytes(6));
+if (!mkdir($directory, 0700)) throw new RuntimeException('fixture_directory');
+try {
+    $night = strtotime('today 22:00 UTC');
+    $ledger = new ManagerQwenShadowLedger($directory);
+    $fixtures = [
+        1=>archiveReplayFixture(1, '12', 'Номер карты 1234 5678 9012 3456'),
+        2=>archiveReplayFixture(2, '13'),
+        3=>archiveReplayFixture(3, '13'), // Same private peer and native step, imported twice.
+        4=>archiveReplayFixture(4, '14'),
+        5=>archiveReplayFixture(5, '15'),
+    ];
+    $fixtures[5]['sampling']['identity_keys'] = [str_repeat('b', 64)]; // Reserved cohort.
+    $fixtures[2]['payload']['messages'] = array_merge(
+        array_fill(0, 3, ['id'=>1, 'sender_type'=>'manager', 'created_at'=>'2024-07-12T09:00:00Z',
+            'text'=>str_repeat('Старое сообщение. ', 500), 'media_unread'=>false,
+            'links_redacted'=>false, 'source_text_unavailable'=>false]),
+        $fixtures[2]['payload']['messages']
+    );
+    $scan = static function (int $after, int $limit) use ($fixtures): array {
+        $ids = array_values(array_filter(array_keys($fixtures), static fn(int $id): bool => $id > $after));
+        return ['source_ids'=>array_slice($ids, 0, $limit), 'has_more'=>count($ids)>$limit];
+    };
+    $snapshot = static function (int $id) use (&$fixtures): ?array { return $fixtures[$id] ?? null; };
+    $allows = static fn(string $identity): bool => $identity === str_repeat('a', 64);
+    $requests = 0;
+    $request = static function (string $encoded) use (&$requests, &$fixtures): string {
+        $requests++;
+        $transport = json_decode($encoded, true, 32, JSON_THROW_ON_ERROR);
+        $input = json_decode($transport['messages'][1]['content'], true, 32, JSON_THROW_ON_ERROR);
+        archiveReplayExpect(strlen($encoded) <= 10000, 'bridge byte limit');
+        archiveReplayExpect($input['history_incomplete'] === true && count($input['messages']) === 1,
+            'oversized prefix retained focal question only');
+        archiveReplayExpect(!str_contains($encoded, '1234 5678') && !str_contains($encoded, 'Старое сообщение'),
+            'omitted private and oversized text');
+        if ($requests === 2) {
+            $fixtures[4]['source_revision'] = str_repeat('f', 64); // Revoked/changed in flight.
+        }
+        $reply = json_encode(['next_action'=>'clarify', 'draft'=>'Из какого города вылет?', 'rationale'=>'Город вылета неизвестен.']);
+        return json_encode(['model'=>'qwen4-anytour', 'choices'=>[['finish_reason'=>'stop','message'=>['content'=>$reply]]]]);
+    };
+    $tick = static fn(int $now): array => AnyTourArchiveQwenReplay::tick($ledger, $scan, $snapshot, $allows, $request, $now);
+    archiveReplayExpect($tick($night-60)['state']==='outside_window' && $requests===0, 'outside window');
+    archiveReplayExpect($tick($night)===['state'=>'ready','scanned'=>2] && $requests===1, 'skip private focal step');
+    archiveReplayExpect($tick($night+10)['state']==='slot_consumed' && $requests===1, 'one attempt per slot');
+    archiveReplayExpect($tick($night+120)===['state'=>'source_changed','scanned'=>2] && $requests===2,
+        'dedupe import, discard in-flight edited source');
+    archiveReplayExpect($tick($night+240)===['state'=>'no_candidate','scanned'=>1] && $requests===2,
+        'reserved cohort excluded');
+    archiveReplayExpect($tick($night+360)['state']==='archive_caught_up' && $requests===2, 'empty archive remains quiet');
+
+    $fixtures[6] = archiveReplayFixture(6, '16');
+    $discover = static fn(int $after, int $limit): array => ['source_ids'=>$after<6?[6]:[], 'has_more'=>false];
+    $interrupt = static fn(string $payload): never => throw new RuntimeException('fixture_interruption');
+    $nextNight = $night + 86400;
+    try {
+        AnyTourArchiveQwenReplay::tick($ledger, $discover, $snapshot, $allows, $interrupt, $nextNight);
+        throw new LogicException('interrupted inference was swallowed');
+    } catch (RuntimeException $error) {
+        archiveReplayExpect($error->getMessage()==='fixture_interruption', 'interrupted inference');
+    }
+    $again = AnyTourArchiveQwenReplay::tick($ledger, $discover, $snapshot, $allows, $request, $nextNight+120);
+    archiveReplayExpect($again===['state'=>'no_candidate','scanned'=>0] && $requests===2, 'no inference retry');
+    $key = hash('sha256', "anytour-archive-qwen-replay-v1\n" . str_repeat('a',64) . "\n16");
+    archiveReplayExpect(count(glob($directory . '/results-*/*.json') ?: []) <= 1, 'changed result not stored');
+    $receipt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS));
+    $unknown = false;
+    foreach ($receipt as $file) {
+        if (!str_contains($file->getFilename(), $key) || !str_contains($file->getFilename(), 'receipt')) continue;
+        $unknown = ManagerQwenShadowLedger::read($file->getPathname(), 2048)['state']==='unknown';
+    }
+    archiveReplayExpect($unknown, 'unknown receipt retained');
+    echo "ANYTOUR_ARCHIVE_QWEN_REPLAY_REGRESSION_OK\n";
+} finally {
+    archiveReplayRemove($directory);
+}

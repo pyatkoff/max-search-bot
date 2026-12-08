@@ -147,6 +147,16 @@ final class VirtualReplySampling
         return $row!==null && $row['cohort']!=='reserved';
     }
 
+    /** Permit replay only for whole groups already assigned to development. */
+    public function allowsArchiveDevelopmentReplay(string $identityKey): bool
+    {
+        if (!$this->enabled || preg_match('/\A[a-f0-9]{64}\z/D', $identityKey) !== 1) return false;
+        $row = $this->one('SELECT g.cohort FROM virtual_reply_sampling_aliases a'
+            . ' JOIN virtual_reply_sampling_groups g ON g.group_key=a.group_key AND g.project_key=a.project_key'
+            . ' WHERE a.project_key=? AND a.identity_key=?', ['anytour', $identityKey]);
+        return ($row['cohort'] ?? null) === 'development';
+    }
+
     public function reviewPredicate(string $caseAlias): string
     {
         // Unmapped pre-migration review rows remain readable after their normal
