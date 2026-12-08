@@ -54,11 +54,15 @@ weight training are outside these two read-only operations.
 
 ## Manager2 model comparison
 
-The existing archive CLI accepts `--compare-local`. Use the same APP archive
-cron and receipt directory if this mode is approved for rollout. A worker
-invocation without the argument still runs the original Qwen4 path. The
-comparison shares the archive cursor, file lock, model bridge, age limit and
-one-attempt-per-two-minute slot. It schedules Qwen4, 4B and 9B on consecutive
+Use the existing APP archive cron and receipt directory for comparison. After
+rollout approval, the APP owner can write a mode-0600 `local-comparison.json`
+file containing `{"enabled":true}` in the archive receipt directory. With no
+file or with `{"enabled":false}`, the cron runs the original Qwen4 path. The
+private switch stays in place during normal cron reconciliation. The worker
+fails closed if the switch is unreadable or has an invalid shape.
+
+The comparison shares the archive cursor, file lock, model bridge, age limit
+and one-attempt-per-two-minute slot. It schedules Qwen4, 4B and 9B on consecutive
 available slots for the same archive step. At full utilization the window
 permits 150 attempts, or at most 50 new three-model steps each night before
 discovery work and failures. Earlier Qwen4 claims can be used after the archive
