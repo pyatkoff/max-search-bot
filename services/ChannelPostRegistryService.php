@@ -417,6 +417,73 @@ final class ChannelPostRegistryService
         });
     }
 
+    /** Reuse one reviewed native identity without allocating a row or rearming its old attempt. */
+    public function assertRegisteredPublisherHotelButtonTarget(array $row, string $planDigest): array
+    {
+        $row = self::telegramHotelTransferRow($row, $planDigest);
+        $pin = AnyTourPublisherHotelButtonWave::row($planDigest, $row['target_message_id'])['registered_target'] ?? null;
+        if (!is_array($pin)) throw new InvalidArgumentException('hotel_transfer_scope_invalid');
+        return $this->transaction(function () use ($row, $planDigest, $pin): array {
+            $channel = $this->telegramHotelTransferChannel($row);
+            $this->telegramHotelTransferSource($row);
+            $identity = $this->fetch('SELECT * FROM post_publications WHERE id=?' . $this->lock(), [$pin['publication_id']]);
+            if (!$identity || (int)$identity['current_version_id'] !== $pin['version_id']) {
+                throw new RuntimeException('hotel_transfer_target_changed');
+            }
+            $reservation = self::telegramHotelTransferReservation($channel, $row, $planDigest,
+                $pin['publication_id'], (string)$identity['start_payload']);
+            $this->telegramHotelTransferIdentity($reservation, $channel, $row, $planDigest);
+            $version = $this->fetch('SELECT * FROM post_versions WHERE id=? AND publication_id=?' . $this->lock(),
+                [$pin['version_id'], $pin['publication_id']]);
+            $snapshot = json_decode((string)($version['snapshot_json'] ?? ''), true) ?: [];
+            $this->assertRegisteredButtonPreimage($identity, $version, $snapshot, $row, $planDigest,
+                $pin['edit_time'] * 1000);
+            return $reservation;
+        });
+    }
+
+    private function assertRegisteredButtonPreimage(array $identity, ?array $version, array $snapshot,
+        array $row, string $planDigest, int $maximumRevision): void
+    {
+        $approved = AnyTourPublisherHotelButtonWave::row($planDigest, $row['target_message_id']);
+        $pin = $approved['registered_target'];
+        $receipt = json_decode((string)($version['receipt_json'] ?? ''), true) ?: [];
+        $media = $snapshot['attachments'] ?? [];
+        $prior = ChannelPostIncomingAdapter::telegramSnapshot($snapshot['raw_body'] ?? []);
+        $clock = (int)($identity['observed_revision_ms'] ?? 0);
+        $history = $this->fetch('SELECT COUNT(*) AS total FROM post_versions WHERE publication_id=?',
+            [$pin['publication_id']]);
+        if (!$version || (int)$history['total'] !== 1 || (int)$identity['id'] !== $pin['publication_id']
+            || (int)$version['id'] !== $pin['version_id'] || (int)$version['version_number'] !== 1
+            || $version['state'] !== 'requires_attention' || $version['error_reason'] !== 'provider_rejected_edit'
+            || (int)$version['attempt_count'] !== 1 || (int)$version['write_attempts'] !== 1
+            || $version['claim_token'] !== null || $version['claimed_at'] !== null
+            || $clock < $pin['edit_time'] * 1000 || $clock > $maximumRevision
+            || !hash_equals($pin['content_hash'], (string)$version['content_hash'])
+            || !hash_equals($pin['content_hash'], ChannelPostIncomingAdapter::contentFingerprint($snapshot))
+            || !hash_equals($pin['rejection_sha256'], hash('sha256', self::json($receipt)))
+            || !hash_equals($pin['public_photo_marker_sha256'], $row['target_photo_marker_sha256'])
+            || ($snapshot['metadata']['hotel_catalog_id'] ?? null) !== null
+            || isset($snapshot['metadata']['hotel_transfer']) || ($snapshot['metadata']['logical_id'] ?? '') !== ''
+            || ($snapshot['text'] ?? null) !== $row['next_caption']
+            || ($snapshot['post_url'] ?? null) !== 'https://t.me/anytour/'.$row['target_message_id']
+            || ($snapshot['metadata']['capability'] ?? '') !== 'supported' || count($media) !== 1
+            || ($media[0]['type'] ?? null) !== 'image' || ($media[0]['provider'] ?? null) !== 'telegram'
+            || !hash_equals($pin['photo_unique_id_sha256'], hash('sha256', (string)($media[0]['file_unique_id'] ?? '')))
+            || !$prior || !hash_equals($pin['content_hash'], ChannelPostIncomingAdapter::contentFingerprint($prior))
+            || ($snapshot['raw_body']['date'] ?? null) !== $row['target_published_unixtime']
+            || ($snapshot['raw_body']['edit_date'] ?? null) !== $pin['edit_time']
+            || (string)($snapshot['raw_body']['chat']['id'] ?? '') !== '-1001845835645'
+            || ($snapshot['raw_body']['chat']['type'] ?? '') !== 'channel'
+            || !empty($snapshot['raw_body']['has_protected_content'])
+            || !empty($snapshot['raw_body']['is_paid_post'])
+            || (string)($snapshot['raw_body']['message_id'] ?? '') !== $row['target_message_id']
+            || ($snapshot['keyboard'] ?? null) !== $approved['prior_keyboard']
+            || $prior['keyboard'] !== $approved['prior_keyboard']) {
+            throw new RuntimeException('hotel_transfer_target_changed');
+        }
+    }
+
     /**
      * Adopt one authentic saved editMessageMedia response. Authentication and the
      * media once-only marker belong to the caller's private editor journal. This
@@ -450,10 +517,11 @@ final class ChannelPostRegistryService
         bool $publisherPhoto, bool $publisherButton): array
     {
         $row = self::telegramHotelTransferRow($row, $planDigest);
-        $observed = self::telegramHotelTransferResponse($reservation, $row, $nativeResponse, $publisherPhoto);
+        $registeredButton = $publisherButton && AnyTourPublisherHotelButtonWave::registered($planDigest);
+        $observed = self::telegramHotelTransferResponse($reservation, $row, $nativeResponse, $publisherPhoto || $registeredButton);
         $responseDigest = hash('sha256', self::json(self::canonicalArray($nativeResponse)));
         return $this->transaction(function () use ($reservation, $row, $planDigest, $nativeResponse, $observed,
-            $responseDigest, $publisherPhoto, $publisherButton): array {
+            $responseDigest, $publisherPhoto, $publisherButton, $registeredButton): array {
             $channel = $this->telegramHotelTransferChannel($row);
             $identity = $this->telegramHotelTransferIdentity($reservation, $channel, $row, $planDigest);
             $id = (int)$identity['id'];
@@ -474,7 +542,7 @@ final class ChannelPostRegistryService
             if ($publisherPhoto && (int)($identity['observed_revision_ms'] ?? 0) !== $revision) {
                 throw new RuntimeException('hotel_transfer_target_changed');
             }
-            if ($previous) {
+            if ($previous && !$registeredButton) {
                 self::telegramHotelTransferObservedMatch($priorSnapshot, $observed, $row);
                 if (!hash_equals((string)$previous['content_hash'], ChannelPostIncomingAdapter::contentFingerprint($priorSnapshot))) throw new RuntimeException('hotel_transfer_target_changed');
                 if (!isset($priorSnapshot['metadata']['hotel_transfer'])) {
@@ -513,17 +581,33 @@ final class ChannelPostRegistryService
                 }
             }
             $this->telegramHotelTransferSource($row);
+            if ($registeredButton) {
+                $this->assertRegisteredButtonPreimage($identity, $previous, $priorSnapshot ?? [], $row,
+                    $planDigest, $revision);
+                $pin = AnyTourPublisherHotelButtonWave::row($planDigest, $row['target_message_id'])['registered_target'];
+                if ($revision <= $pin['edit_time'] * 1000
+                    || !hash_equals($pin['content_hash'], ChannelPostIncomingAdapter::contentFingerprint($observed))) {
+                    throw new RuntimeException('hotel_transfer_response_unconfirmed');
+                }
+            }
             $history = $this->fetch('SELECT COUNT(*) AS total FROM post_versions WHERE publication_id=?', [$id]);
             if (($previous && ((int)$history['total'] !== 1 || (int)$previous['version_number'] !== 1))
                 || (!$previous && (int)$history['total'] !== 0)) throw new RuntimeException('hotel_transfer_target_changed');
-            if ($previous && (!in_array($previous['state'], ['pending','sent'], true)
+            if ($previous && !$registeredButton && (!in_array($previous['state'], ['pending','sent'], true)
                 || (int)$previous['write_attempts'] !== 0
                 || isset($priorSnapshot['metadata']['hotel_transfer'])
                 || (isset($priorSnapshot['metadata']['hotel_catalog_id']) && (int)$priorSnapshot['metadata']['hotel_catalog_id'] !== $row['hotel_id']))) throw new RuntimeException('hotel_transfer_target_changed');
             $event = ($publisherButton ? 'authorized-hotel-button:' : 'authorized-hotel-media:')
                 . $planDigest . ':' . $row['target_message_id'] . ':' . $responseDigest;
             $snapshot = $priorSnapshot ?? $observed;
-            if (!$previous) {
+            if ($registeredButton) {
+                foreach (['keyboard','edited_at'] as $field) $snapshot[$field] = $observed[$field];
+                // Keep the entry bot's reusable file IDs, recording the confirmed new keyboard and edit date.
+                $snapshot['raw_body']['reply_markup'] = $observed['raw_body']['reply_markup'];
+                $snapshot['raw_body']['edit_date'] = $observed['raw_body']['edit_date'];
+                unset($snapshot['metadata']['source_sequence'], $snapshot['metadata']['source_sequence_scope']);
+            }
+            if (!$previous || $registeredButton) {
                 $snapshot['metadata']['observation_kind'] = $publisherButton
                     ? 'authorized_admin_button_edit' : 'authorized_admin_media_edit';
                 $snapshot['metadata']['source_event_id'] = $event;
