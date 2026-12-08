@@ -1,0 +1,25 @@
+name: Release isolation staging checks (review only)
+on:
+  push:
+    branches: [review/anytour-release-shadow-tests-20261208]
+permissions:
+  contents: read
+jobs:
+  staging:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run shadow decision and signal/rollback scenarios
+        run: |
+          node tests/release_isolation_contract_vectors.mjs
+          node tests/release_shadow_staging_test.js
+      - name: Run existing native release and pinned-price regressions
+        run: |
+          node tests/release_lifecycle_regression.js
+          node tests/run_deployment_release_regression.js
+          python3 tests/price/test_publisher_compatibility.py
