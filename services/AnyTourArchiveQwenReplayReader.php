@@ -8,6 +8,7 @@ require_once __DIR__ . '/AnyTourArchiveQwenReplay.php';
 final class AnyTourArchiveQwenReplayReader
 {
     private const LOG_BYTES = 98304;
+    private const BASELINE = AnyTourArchiveQwenReplay::MODELS[0];
     private const MAX_RECENT = 12;
     private const MAX_RESULTS_PER_DAY = 151;
     private const STATES = ['ready', 'source_changed', 'invalid_response', 'unknown', 'busy',
@@ -30,6 +31,8 @@ final class AnyTourArchiveQwenReplayReader
         $start = intdiv($now - 22 * 3600, 86400) * 86400 + 22 * 3600;
         $end = $start + 5 * 3600;
         $counts = array_fill_keys(self::STATES, 0);
+        $terminalTicks = array_fill_keys(AnyTourArchiveQwenReplay::MODELS,
+            array_fill_keys(['ready', 'source_changed', 'invalid_response', 'unknown'], 0));
         $scanned = 0;
         $recoveredUnknown = 0;
         $last = null;
@@ -39,6 +42,8 @@ final class AnyTourArchiveQwenReplayReader
             if (!is_int($at) || $at < $start || $at >= $end || $at > $now
                 || !is_string($state) || !isset($counts[$state])) continue;
             $counts[$state]++;
+            $model = $tick['model'] ?? self::BASELINE;
+            if (is_string($model) && isset($terminalTicks[$model][$state])) $terminalTicks[$model][$state]++;
             if (is_int($tick['scanned'] ?? null) && $tick['scanned'] >= 0 && $tick['scanned'] <= 24) {
                 $scanned += $tick['scanned'];
             }
@@ -50,14 +55,16 @@ final class AnyTourArchiveQwenReplayReader
         $recent = [];
         foreach (array_slice($ready, 0, min(self::MAX_RECENT, $limit)) as $case) {
             $recent[] = ['review_ref'=>self::reference($case['key'], $authorizationKey),
-                'finished_at'=>gmdate(DATE_ATOM, $case['at'])];
+                'finished_at'=>gmdate(DATE_ATOM, $case['at']), 'model'=>$case['model']];
         }
         return $base + [
             'status'=>$last === null ? 'waiting_for_tick' : 'observed',
             'window'=>['start'=>gmdate(DATE_ATOM, $start), 'end'=>gmdate(DATE_ATOM, $end), 'active'=>$now < $end],
             'last_tick'=>$last === null ? null : ['at'=>gmdate(DATE_ATOM, $last['at']), 'state'=>$last['state']],
             'tick_states'=>$counts, 'archive_rows_scanned'=>$scanned, 'interrupted_attempts_recovered'=>$recoveredUnknown,
-            'ready_steps'=>count($ready), 'dialogues_with_ready_steps'=>count(array_unique(array_column($ready, 'dialogue'))),
+            'ready_steps'=>count(array_unique(array_column($ready, 'step'))),
+            'dialogues_with_ready_steps'=>count(array_unique(array_column($ready, 'dialogue'))),
+            'models'=>$this->modelMetrics($ready, $terminalTicks),
             'quality_reviews'=>['status'=>'not_recorded', 'count'=>null],
             'recent_ready'=>$recent,
         ];
@@ -90,7 +97,9 @@ final class AnyTourArchiveQwenReplayReader
             || !hash_equals($claim['input_sha256'], hash('sha256', $encoded))) return $unavailable;
         $input = json_decode($encoded, true, 12, JSON_THROW_ON_ERROR);
         $rawContext = $input['messages'][1]['content'] ?? null;
-        if (($input['model'] ?? null) !== 'qwen4-anytour' || ($input['messages'][1]['role'] ?? null) !== 'user'
+        $model = $claim['model'] ?? null;
+        if (!in_array($model, AnyTourArchiveQwenReplay::MODELS, true) || ($input['model'] ?? null) !== $model
+            || ($input['messages'][1]['role'] ?? null) !== 'user'
             || !is_string($rawContext)) return $unavailable;
         $context = json_decode($rawContext, true, 12, JSON_THROW_ON_ERROR);
         $draft = $result['draft'] ?? null;
@@ -99,7 +108,7 @@ final class AnyTourArchiveQwenReplayReader
             || $proposal['next_action'] !== ($receipt['qwen_next_action'] ?? null)
             || !is_string($proposal['next_action']) || !is_string($proposal['rationale'])
             || ($draft !== null && !is_string($draft)) || !$sourceStillAllowed($key, $claim)) return $unavailable;
-        return ['ok'=>true, 'project_key'=>'anytour', 'status'=>'ready', 'model'=>'qwen4-anytour',
+        return ['ok'=>true, 'project_key'=>'anytour', 'status'=>'ready', 'model'=>$model,
             'finished_at'=>gmdate(DATE_ATOM, $receipt['finished_at']), 'elapsed_ms'=>$receipt['elapsed_ms'] ?? null,
             'context'=>$context, 'proposal'=>$proposal];
     }
@@ -162,16 +171,44 @@ final class AnyTourArchiveQwenReplayReader
                     || !is_int($receipt['result_expires_at'] ?? null) || $receipt['result_expires_at'] < $end) continue;
                 $claim = $this->claim($key);
                 $dialogue = $claim['dialogue_key'] ?? null;
-                if (ManagerQwenShadowLedger::digest($dialogue)) $ready[] = ['key'=>$key, 'at'=>$at, 'dialogue'=>$dialogue];
+                $model = $claim['model'] ?? self::BASELINE;
+                $step = $claim['step_key'] ?? ($model === self::BASELINE ? $key : null);
+                if (ManagerQwenShadowLedger::digest($dialogue) && ManagerQwenShadowLedger::digest($step)
+                    && in_array($model, AnyTourArchiveQwenReplay::MODELS, true)) {
+                    $ready[] = ['key'=>$key, 'at'=>$at, 'dialogue'=>$dialogue, 'step'=>$step, 'model'=>$model,
+                        'elapsed_ms'=>$receipt['elapsed_ms'] ?? null];
+                }
             }
         }
         usort($ready, static fn(array $a, array $b): int => ($b['at'] <=> $a['at']) ?: strcmp($a['key'], $b['key']));
         return $ready;
     }
 
+    private function modelMetrics(array $ready, array $terminalTicks): array
+    {
+        $byModel = array_fill_keys(AnyTourArchiveQwenReplay::MODELS, []);
+        foreach ($ready as $case) $byModel[$case['model']][] = $case;
+        $metrics = [];
+        foreach ($byModel as $model => $cases) {
+            $samples = array_values(array_filter(array_column($cases, 'elapsed_ms'),
+                static fn(mixed $value): bool => is_int($value) && $value >= 0));
+            sort($samples, SORT_NUMERIC);
+            $count = count($samples);
+            $metrics[$model] = [
+                'ready_steps'=>count(array_unique(array_column($cases, 'step'))),
+                'dialogues_with_ready_steps'=>count(array_unique(array_column($cases, 'dialogue'))),
+                'recorded_terminal_ticks'=>$terminalTicks[$model],
+                'timing_samples'=>$count,
+                'ready_elapsed_ms_p50'=>$count ? $samples[(int)ceil($count * 0.5) - 1] : null,
+                'ready_elapsed_ms_p90'=>$count ? $samples[(int)ceil($count * 0.9) - 1] : null,
+            ];
+        }
+        return $metrics;
+    }
+
     private function claim(string $key): array
     {
-        return ManagerQwenShadowLedger::read($this->directory . '/' . $key . '.claim.json', 2048);
+        return (new ManagerQwenShadowLedger($this->directory))->claimMetadata($key);
     }
 
     private static function reference(string $key, string $authorizationKey): string

@@ -7,7 +7,8 @@ require_once __DIR__ . '/ManagerQwenShadowService.php';
 /** Read-only archive replay using the private local-model bridge and a dedicated ledger. */
 final class AnyTourArchiveQwenReplay
 {
-    private const MODEL = 'qwen4-anytour';
+    public const MODELS = ['qwen4-anytour', 'qwen35-4B', 'qwen35-9B'];
+    private const MODEL = self::MODELS[0];
     private const SOURCE = 'telegram_archive';
     private const SCAN_LIMIT = 24;
     private const SCAN_BUDGET_NS = 8_000_000_000;
@@ -28,8 +29,19 @@ PROMPT;
         return $hour < 3 || $hour >= 22;
     }
 
+    public static function comparisonEnabled(string $ledgerDirectory): bool
+    {
+        $path = $ledgerDirectory . '/local-comparison.json';
+        if (!ManagerQwenShadowLedger::present($path)) return false;
+        $config = ManagerQwenShadowLedger::read($path, 128);
+        if (array_keys($config) !== ['enabled'] || !is_bool($config['enabled'])) {
+            throw new RuntimeException('archive_comparison_config_invalid');
+        }
+        return $config['enabled'];
+    }
+
     public static function tick(ManagerQwenShadowLedger $ledger, callable $scan, callable $snapshot,
-        callable $allowsReplay, callable $request, int $now): array
+        callable $allowsReplay, callable $request, int $now, bool $compareLocal = false): array
     {
         if (!self::nightWindow($now)) return ['state'=>'outside_window'];
         $lock = $ledger->lock();
@@ -64,11 +76,29 @@ PROMPT;
                 if ($identity !== null) {
                     [$peer, $step, $revision] = $identity;
                     $key = self::caseKey($peer, $step);
-                    if (!$ledger->seen($key) && $allowsReplay($peer)) {
+                    $models = $compareLocal ? self::MODELS : [self::MODEL];
+                    $pending = [];
+                    foreach ($models as $model) {
+                        $modelKey = self::modelKey($key, $model);
+                        if (!$ledger->seen($modelKey)) $pending[$modelKey] = $model;
+                    }
+                    if ($pending && $allowsReplay($peer)) {
                         $payload = self::payload($source);
-                        if ($payload !== null) {
+                        $attemptKey = array_key_first($pending);
+                        $model = $pending[$attemptKey];
+                        if ($payload !== null && ($model === self::MODEL
+                                || self::matchesBaseline($ledger, $key, $id, $revision, $payload))) {
+                            if ($model !== self::MODEL) {
+                                $requestBody = json_decode($payload, true, 12, JSON_THROW_ON_ERROR);
+                                $requestBody['model'] = $model;
+                                $payload = ManagerQwenShadowLedger::json($requestBody);
+                            }
+                            $claim = ['source_id'=>$id, 'source_revision'=>$revision, 'dialogue_key'=>$peer,
+                                'step_key'=>$key, 'claimed_at'=>$now, 'model'=>$model, 'instruction_sha256'=>$contract,
+                                'input_sha256'=>hash('sha256', $payload)];
                             return self::attempt($ledger, $progress, $snapshot, $allowsReplay,
-                                $request, $payload, $key, $id, $peer, $revision, $now, $scanned) + $recovery;
+                                $request, $payload, $attemptKey, $claim, $scanned, count($pending) === 1, $compareLocal)
+                                + $recovery;
                         }
                     }
                 }
@@ -92,14 +122,31 @@ PROMPT;
         $identity = self::identity($source, $id);
         if ($identity === null) return false;
         [$peer, $step, $revision] = $identity;
-        return ($claim['model'] ?? null) === self::MODEL && ($claim['dialogue_key'] ?? null) === $peer
-            && ($claim['source_revision'] ?? null) === $revision
-            && hash_equals(self::caseKey($peer, $step), $key) && $allowsReplay($peer);
+        $model = $claim['model'] ?? null;
+        $stepKey = self::caseKey($peer, $step);
+        return in_array($model, self::MODELS, true) && ($claim['dialogue_key'] ?? null) === $peer
+            && ($claim['source_revision'] ?? null) === $revision && ($claim['step_key'] ?? $stepKey) === $stepKey
+            && hash_equals(self::modelKey($stepKey, $model), $key) && $allowsReplay($peer);
     }
 
     private static function caseKey(string $peer, string $step): string
     {
         return hash('sha256', "anytour-archive-qwen-replay-v1\n" . $peer . "\n" . $step);
+    }
+
+    private static function modelKey(string $stepKey, string $model): string
+    {
+        if ($model === self::MODEL) return $stepKey; // Preserve existing Qwen4 claims and review links.
+        return hash('sha256', "anytour-archive-replay-model-v1\n" . $stepKey . "\n" . $model);
+    }
+
+    private static function matchesBaseline(ManagerQwenShadowLedger $ledger, string $key, int $id,
+        string $revision, string $payload): bool
+    {
+        $claim = $ledger->claimMetadata($key);
+        return ($claim['source_id'] ?? null) === $id && ($claim['source_revision'] ?? null) === $revision
+            && ($claim['model'] ?? null) === self::MODEL
+            && ($claim['input_sha256'] ?? null) === hash('sha256', $payload);
     }
 
     private static function identity(?array $source, int $id): ?array
@@ -163,16 +210,19 @@ PROMPT;
     }
 
     private static function attempt(ManagerQwenShadowLedger $ledger, array $progress, callable $snapshot,
-        callable $allowsReplay, callable $request, string $payload, string $key, int $id, string $peer,
-        string $revision, int $now, int $scanned): array
+        callable $allowsReplay, callable $request, string $payload, string $key, array $claim,
+        int $scanned, bool $advanceCursor, bool $compareLocal): array
     {
+        ['source_id'=>$id, 'dialogue_key'=>$peer, 'source_revision'=>$revision, 'model'=>$model] = $claim;
         $progress['last_key'] = $key;
         $ledger->writeProgress($progress);
         // Keep the cursor behind this ID until the claim is durable.
-        $ledger->claim($key, ['source_id'=>$id, 'source_revision'=>$revision, 'dialogue_key'=>$peer, 'claimed_at'=>$now,
-            'model'=>self::MODEL, 'instruction_sha256'=>$progress['contract'], 'input_sha256'=>hash('sha256', $payload)]);
-        $progress['after']['source_id'] = $id;
-        $ledger->writeProgress($progress);
+        $ledger->claim($key, $claim);
+        // Unclaimed models revisit the same row on later ticks. A claimed call is never repeated.
+        if ($advanceCursor) {
+            $progress['after']['source_id'] = $id;
+            $ledger->writeProgress($progress);
+        }
 
         $proposal = null;
         $state = 'source_changed';
@@ -180,7 +230,7 @@ PROMPT;
         if (self::stillAllowed($snapshot, $allowsReplay, $id, $peer, $revision)) {
             $raw = $request($payload);
             if (self::stillAllowed($snapshot, $allowsReplay, $id, $peer, $revision)) {
-                $proposal = is_string($raw) ? ManagerQwenShadowService::proposal($raw, self::MODEL) : null;
+                $proposal = is_string($raw) ? ManagerQwenShadowService::proposal($raw, $model) : null;
                 if ($proposal !== null && (self::containsPrivateText($proposal['draft'] ?? '')
                         || self::containsPrivateText($proposal['rationale']))) {
                     $proposal = null;
@@ -190,8 +240,11 @@ PROMPT;
         }
         // For later review keep exactly the admitted input, even if the prompt changes.
         if ($proposal !== null) $proposal['archive_model_input'] = $payload;
-        $ledger->finish($key, $state, time(), (int)((hrtime(true) - $started) / 1_000_000), $proposal);
-        return ['state'=>$state, 'scanned'=>$scanned];
+        $elapsedMs = (int)((hrtime(true) - $started) / 1_000_000);
+        $ledger->finish($key, $state, time(), $elapsedMs, $proposal);
+        $result = ['state'=>$state, 'scanned'=>$scanned];
+        if ($compareLocal) $result['model'] = $model;
+        return $result;
     }
 
     private static function stillAllowed(callable $snapshot, callable $allowsReplay, int $id, string $peer, string $revision): bool

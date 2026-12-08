@@ -60,6 +60,11 @@ final class ManagerQwenShadowLedger
         $this->write($this->casePath($key, 'claim'), $metadata);
     }
 
+    public function claimMetadata(string $key): array
+    {
+        return self::read($this->casePath($key, 'claim'), 2048);
+    }
+
     public function recover(?string $key, int $now): bool
     {
         if ($key === null || !$this->seen($key) || self::present($this->casePath($key, 'receipt'))) return false;
