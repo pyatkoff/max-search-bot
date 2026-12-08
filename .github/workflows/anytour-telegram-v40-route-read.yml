@@ -1,0 +1,68 @@
+name: Observe exact Telegram v40 ROUTE and reserve addresses
+on:
+  push:
+    branches: [audit/anytour-telegram-v40-route-1583-20261209]
+    paths: [.github/workflows/anytour-telegram-v40-route-read.yml]
+permissions:
+  contents: read
+  issues: read
+jobs:
+  public-readback:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm accepted shared terminal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '7e8725f2cdadebcf90570cdda687563e6027df49'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1924: установлено, выпуск свободен'
+      - name: Read current resolver and source XML
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, http.client, json
+          from xml.etree import ElementTree
+          
+          host = 'app.anytoour.ru'
+          def fetch(path, limit, content):
+              c = http.client.HTTPSConnection(host, timeout=10)
+              try:
+                  c.request('GET', path, headers={'Cache-Control':'no-cache, max-age=0','Pragma':'no-cache','Accept':content})
+                  response = c.getresponse()
+                  data = response.read(limit+1)
+                  if response.status != 200 or len(data)>limit:
+                      raise SystemExit('unexpected public resolver response')
+                  return data
+              finally:
+                  c.close()
+          
+          from urllib.parse import urlparse
+          
+          fee = fetch('/feed/hotel-posts-telegram.xml',16_000_000,'application/xml')
+          root = ElementTree.fromstring(fee)
+          offers = {row.get('id'):row.findtext('url') for row in root.findall('.//offer')}
+          route_ids = ('tg_310', 'tg_381', 'tg_57066', 'tg_1015', 'tg_2436')
+          target_mids = {'1708', '1721', '1583', '1210', '1309'}
+          routes = {}
+          for oid in route_ids:
+              try:
+                  data = json.loads(fetch('/hotel-posts-telegram-main19.php?offer='+oid, 4096, 'application/json'))
+                  routes[oid] = data.get('post_url') if data.get('offer_id') == oid else 'identity_mismatch'
+              except SystemExit as error:
+                  routes[oid] = str(error)
+          
+          def original_target(value):
+              address = urlparse(value or '')
+              parts = address.path.strip('/').split('/')
+              return len(parts) == 2 and parts[0] == 'anytour' and parts[1] in target_mids and address.hostname in {'t.me','telegram.me'}
+          
+          print(json.dumps({
+              'asof':datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'offer_count':len(offers), 'source_sha256':hashlib.sha256(fee).hexdigest(),
+              'live_routes':routes, 'original_sources':{x:offers.get(x) for x in route_ids},
+              'existing_target_references':{oid:url for oid,url in offers.items() if original_target(url)},
+              'writes':0
+          }, ensure_ascii=False))
+          PY
