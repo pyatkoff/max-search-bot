@@ -756,5 +756,44 @@ $expectedReasons = array_fill_keys(['no_pair_bot_reply','no_pair_non_text','no_p
 sourceCheck('pilot counts mutually exclusive pairing and eligibility reasons',
     array_filter($diagnostics['summary']['rejection_details']) == $expectedReasons);
 
+
+$qualityCases = [];
+$qualityQuestions = [
+    'Добрый день, есть что-то недорогое на каникулы?',
+    'Можно у вас попросить рассчитать и подобрать тур?',
+    'Можете подобрать отели в Египте?',
+    'Какие туры порекомендуете за 150000 рублей?',
+    'Сколько стоит этот тур, можете подобрать даты?',
+    'Хочу тур в Египет',
+    'Хочу тур в Таиланд',
+    'Трансфер входит?',
+];
+foreach ($qualityQuestions as $index => $questionText) {
+    $id = 1000 + $index;
+    $source = $fixture($id, $fixturePeers[$index], 'details', $questionText);
+    $source['human_manager_reply'] = 'Уточню условия и подберу варианты.';
+    $qualityCases[$id] = $source;
+}
+$prior = $qualityCases[1004]['payload']['messages'][0];
+$prior['id'] = 999;
+$prior['sender_type'] = 'manager';
+$prior['text'] = 'Отправляю вариант тура.';
+array_unshift($qualityCases[1004]['payload']['messages'], $prior);
+$prior['text'] = 'Подскажите, пожалуйста, даты вылета.';
+array_unshift($qualityCases[1001]['payload']['messages'], $prior);
+$qualityCases[1005]['human_manager_reply'] = 'Подобрала вариант, подробнее https://qui-quo.ru/s/example';
+$qualityCases[1006]['human_manager_reply'] = 'Тур доступен, [стоимость скрыта].';
+$qualityCases[1007]['human_manager_reply'] = 'Трансфер входит, описание отеля https://example.test/description.';
+$quality = AnyTourArchiveBenchmarkPilot::collect(
+    static fn(int $after): array => ['source_ids' => $after === 0 ? array_keys($qualityCases) : [], 'has_more' => false],
+    static fn(int $id): array => $qualityCases[$id],
+    $secret, 40
+);
+sourceCheck('initial tour requests outrank question-mark details until the manager has made an offer',
+    array_column($quality['rows'], 'category') === ['initial_request','initial_request','initial_request','initial_request','details','details']);
+sourceCheck('redacted offer links and hidden prices remove the whole case, ordinary links may remain masked',
+    $quality['summary']['accepted'] === 6 && $quality['summary']['rejected']['hidden_offer_reply'] === 2
+    && str_contains($quality['rows'][5]['human_manager_reply'], '[ссылка не прочитана]'));
+
 echo "Virtual reply source regression: {$passed} passed, {$failed} failed\n";
 exit($failed ? 1 : 0);
