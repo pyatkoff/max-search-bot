@@ -8,6 +8,12 @@ const {
 const {checkedHttpsPreflight, requireCheckoutTimeout} = require('./partial_install_1721_forward');
 
 const BRANCH = 'fix/pr1918-checked-forward-install-20261208';
+const RESUME_BRANCH = 'fix/pr1919-checked-forward-log-admission-20261208';
+const RESUME_BASE = '59e30626a95fb2ec03a2bffa1c426d3211237b98';
+const RESUME_HEAD = '942f45fad86cc802fc06afb947700e0b676b20e5';
+const RESUME_RUN = 48084031958;
+const RESUME_JOB = 147542978525;
+const RESUME_LOG = '578efcb0d39fa1806eb26407204398df83f64e71f1c38f87b9e74498a2aa07e8';
 const MAIN = "507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1";
 const HEAD = "4865305c0f1541909acaa48564715b12f51e9375";
 const PRIOR = "adbaf1bcf96efefd8e7b1068592f9c04870cdabb";
@@ -144,6 +150,28 @@ const AUDIT = Object.freeze({
   "blob": "f6c940363cd8622b3be8d35900dfff1a5390decf",
   "digest": "e005e45293e0b619d8b0b81988918d715b42994771c71da5b87cd01958028acc"
 });
+const RESUME_BIND = {...BIND, head_sha:RESUME_HEAD, updated_at:'2026-12-08T14:41:18Z'};
+const RESUME_MANIFEST_BLOB = 'cd36fa3f10da0a1d664d314a4aebfa400d08b109';
+const RESUME_FILES = {
+  '.github/workflows/deploy.yml':'modified',
+  'resources/max2-common-v2/release-manifest.json':'modified',
+  'tests/run_partial_install_1662_forward_sync.py':'modified',
+  'tests/run_partial_install_1721_forward_regression.js':'modified',
+  'tools/deployment_release.js':'modified',
+  'tools/partial_install_1918_forward.js':'modified',
+  'tools/release_priority.js':'modified'
+};
+const RESUME_CHILDREN = [
+  ['modeled-pipeline-monitor-activation.yml',48085146821,406292013],
+  ['telegram-production-health.yml',48085125394,345804963],
+  ['modeled-conversion-monitor.yml',48085124959,406167317],
+  ['max-tls-preflight.yml',48085125087,349298737],
+  ['publish-conversation-diagnostics.yml',48085125328,341141254],
+  ['live-session-diagnostics.yml',48085125025,341564607],
+  ['max-production-health.yml',48085124976,346592110],
+  ['modeled-conversion-value-export.yml',48085125051,404979772],
+  ['tour-selection-host.yml',48085125325,396440679]
+];
 
 function must(value, reason) {
   if (!value) throw new Error('partial-install-1918: ' + reason);
@@ -251,4 +279,77 @@ function proveForward(options) {
   });
 }
 
-module.exports = {BASE: MAIN, BRANCH, proveForward};
+function allowedLog(job) {
+  return job === INSTALLER || job === AUDIT.job || job === RESUME_JOB;
+}
+
+function requireUnstartedLog(lines) {
+  const refusal = 'deployment_release=refused reason=untrusted_terminal_log';
+  const outcome = '  PLAN_OUTCOME: failure';
+  must(lines.filter(line => line === refusal).length === 1 &&
+    lines.filter(line => line === outcome).length === 1 &&
+    lines.indexOf(refusal) < lines.indexOf(outcome) &&
+    !lines.some(line => line.startsWith('production_sha=')), 'PR1919 read-only refusal changed');
+}
+
+async function proveUnstarted1919(read) {
+  const [run, commit, rows, all, artifacts, rawLog] = await Promise.all([
+    read.get('/actions/runs/' + RESUME_RUN), read.get('/git/commits/' + RESUME_BASE),
+    jobs(read,RESUME_RUN,RESUME_BASE), census(read,RESUME_BASE),
+    read.get('/actions/runs/' + RESUME_RUN + '/artifacts?per_page=100'), read.jobLog(RESUME_JOB)
+  ]);
+  verifyRun(run,RESUME_RUN,'deploy.yml',340734782,RESUME_BASE,'main','push','failure');
+  must(run.head_commit?.id === RESUME_BASE && commit.sha === RESUME_BASE &&
+    equal(commit.parents.map(row => row.sha), [MAIN,RESUME_HEAD]) &&
+    complete(artifacts,'artifacts').length === 0 &&
+    equal(all.filter(row => row.path === '.github/workflows/deploy.yml').map(row => row.id),[RESUME_RUN]),
+  'PR1919 merge, run or artifacts changed');
+  const results = {
+    'verify-syntax':[147539513068,'success'], 'verify-inventory':[147540342114,'success'],
+    'verify / application':[147540342059,'success'], 'verify / diagnostics':[147540342085,'success'],
+    deploy:[RESUME_JOB,'failure'], verify:[147543373319,'skipped']
+  };
+  must(rows.length === Object.keys(results).length &&
+    rows.every(row => equal([row.id,row.conclusion],results[row.name])) &&
+    equal(rows.find(row => row.name === 'verify').steps,[]), 'PR1919 verification changed');
+  const installer = rows.find(row => row.id === RESUME_JOB);
+  const untouched = ['Prepare canonical SSH private key','Select installation or prove the unchanged application without mutation',
+    'Build exact deployment bundle','Sync canonical production checkout','Apply database migrations and fence the old hotel contour',
+    'Reconcile canonical MAX webhook ownership','Ensure Metrika offline uploader cron','Apply profile and retain exact diagnostic snapshot'];
+  const step = (name, conclusion) => installer.steps.filter(row =>
+    row.name === name && row.status === 'completed' && row.conclusion === conclusion).length === 1;
+  must(step('Resolve original accepted installation and complete release intent','success') &&
+    step('Fail failed installation','failure') && untouched.every(name => step(name,'skipped')),
+  'PR1919 protected steps changed');
+  requireUnstartedLog(nativeLog(rawLog,RESUME_LOG));
+
+  const deployOrigin = 'deploy-proof:v1:' + RESUME_RUN + ':1';
+  const monitorOrigin = 'monitor-proof:v1:48085124959:1';
+  const wave = all.filter(row => row.event === 'workflow_run' &&
+    [deployOrigin,monitorOrigin].includes(row.display_title));
+  must(wave.length === RESUME_CHILDREN.length && new Set(wave.map(row => row.id)).size === wave.length,
+    'PR1919 downstream set changed');
+  await Promise.all(RESUME_CHILDREN.map(async ([file,id,workflow]) => {
+    const row = wave.find(item => item.id === id);
+    verifyRun(row,id,file,workflow,RESUME_BASE,'main','workflow_run','skipped');
+    must(row.display_title === (file === 'modeled-pipeline-monitor-activation.yml' ? monitorOrigin : deployOrigin),
+      'PR1919 downstream parent changed');
+    const children = await jobs(read,id,RESUME_BASE);
+    must(children.length > 0 && children.every(item => item.conclusion === 'skipped' && equal(item.steps,[])),
+      'PR1919 downstream step executed');
+  }));
+}
+
+function proveResume(options) {
+  return proveCheckedSuccessor(options, {
+    previousPr:1919, main:RESUME_BASE, head:RESUME_HEAD, binding:RESUME_BIND, pr:options.pr,
+    branch:RESUME_BRANCH, files:RESUME_FILES, manifestBlob:RESUME_MANIFEST_BLOB,
+    diagnostics:DIAGNOSTICS, baselineBytes,
+    history:async read => {
+      const [original] = await Promise.all([checkedHistory(options.api, read),proveUnstarted1919(read)]);
+      return {...original, unstarted_successor_run:String(RESUME_RUN), expected_checkout_sha:MAIN};
+    }
+  });
+}
+
+module.exports = {BASE: MAIN, BRANCH, RESUME_BASE, RESUME_BRANCH, proveForward, proveResume, allowedLog, requireUnstartedLog};

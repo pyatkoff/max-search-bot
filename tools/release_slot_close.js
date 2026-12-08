@@ -144,8 +144,8 @@ function gateState(snapshot, c, pending = []) {
   else requireValue(own[0].status === 'in_progress' && own[0].conclusion === null, 'closer_not_active');
   return waiting ? 'waiting' : 'ready';
 }
-// A scheduled monitor can create a separate, deliberately skipped activation
-// for this same commit. It is never the original deployment's activation proof.
+// A scheduled monitor can create a separate, deliberately skipped activation.
+// GitHub attaches the child to current main, including across a main update.
 async function selectReleaseRuns(snapshot,c,get) {
   const runs=snapshot?.workflow_runs;
   requireValue(Array.isArray(runs)&&Number.isSafeInteger(snapshot.total_count)
@@ -164,14 +164,27 @@ async function selectReleaseRuns(snapshot,c,get) {
     const present=runs.find(r=>r.id===parentId);
     const parent=present||await get('/actions/runs/'+parentId);
     if(parent?.event!=='schedule'){selected.push(run);continue;}
-    validRun(parent,c,PREFIX+'modeled-conversion-monitor.yml','schedule','Monitor modeled conversion delivery');
+    requireValue(sha(parent.head_sha),'untrusted_run');
+    validRun(parent,{...c,sha:parent.head_sha},PREFIX+'modeled-conversion-monitor.yml','schedule','Monitor modeled conversion delivery');
     // A failed scheduled consumer can be waiting on this release's terminal.
     // Its outcome is retained; only its proved zero-step child is excluded.
     // The original deployment monitor and activation remain mandatory below.
     requireValue(parent.id===parentId&&parent.status==='completed'&&['success','failure'].includes(parent.conclusion)
-      &&parent.head_commit?.id===c.sha,'independent_monitor_unconfirmed');
+      &&parent.head_commit?.id===parent.head_sha,'independent_monitor_unconfirmed');
     validRun(run,c,PREFIX+ACTIVATION.file,'workflow_run',ACTIVATION.name,match[0]);
     requireValue(Date.parse(run.created_at)>=Date.parse(parent.created_at),'stale_gate');
+    if(parent.head_sha!==c.sha){
+      const deployments=runs.filter(r=>r.path===PREFIX+'deploy.yml'&&r.event==='push');
+      requireValue(deployments.length===1,'untrusted_previous_scheduled_monitor');
+      const deployment=deployments[0];
+      validRun(deployment,c,PREFIX+'deploy.yml','push','Deploy production');
+      requireValue(deployment.id===c.deploy&&deployment.status==='completed'&&deployment.conclusion==='success'
+        &&Date.parse(parent.created_at)<Date.parse(deployment.created_at)
+        &&Date.parse(deployment.created_at)<=Date.parse(run.created_at),'untrusted_previous_scheduled_monitor');
+      const commit=await get('/git/commits/'+c.sha);
+      requireValue(commit?.sha===c.sha&&commit.parents?.[0]?.sha===parent.head_sha,
+        'untrusted_previous_scheduled_monitor');
+    }
     if(run.status!=='completed'){
       requireValue(['queued','in_progress','waiting','pending','requested'].includes(run.status)
         &&run.conclusion===null,'invalid_run_state');
@@ -1365,7 +1378,8 @@ if (typeof require === 'function' && require.main === module) {
       if(['--prepare-terminal-continuation','--finish-terminal-continuation'].includes(mode[0])){
         const args=release.argumentsOf(mode,[mode[0]]),env=process.env;
         requireValue(release.keys(args,mode[0]==='--prepare-terminal-continuation'?['command','proof']:['command']),'invalid_arguments');
-        const result=await resumeTerminal({env,event:release.readJson(env.GITHUB_EVENT_PATH),api:makeApi(env.GITHUB_TOKEN),
+        const run=env.GITHUB_REF==='refs/heads/ops/recover-pr1921-terminal-20261208'?require('./release_slot_1921_recovery').close:resumeTerminal;
+        const result=await run({env,event:release.readJson(env.GITHUB_EVENT_PATH),api:makeApi(env.GITHUB_TOKEN),
           prepare:mode[0]==='--prepare-terminal-continuation',proofFile:args.proof||null});
         release.outputs(typeof result==='string'?{release_slot:result}:result);return;
       }

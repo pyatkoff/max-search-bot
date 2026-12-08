@@ -422,7 +422,7 @@ check(set(tail_events) == {'workflow_run', 'workflow_dispatch', 'push'}, 'only t
 terminal_branches = ['ops/recover-pr1505-terminal-20261112', 'ops/recover-pr1529-terminal-20261113',
                      'ops/recover-pr1597-terminal-20261117', 'ops/recover-pr1643-terminal-20261121',
                      'ops/recover-pr1701-terminal-20261125', 'ops/recover-pr1720-terminal-20261125',
-                     'ops/recover-pr1785-terminal-20261128']
+                     'ops/recover-pr1785-terminal-20261128', 'ops/recover-pr1921-terminal-20261208']
 check(tail_events['push'] == {'branches': terminal_branches}, 'terminal continuations use only the fixed owner branches, no timer')
 recovery = tail_workflow['jobs']['release-slot-recovery']
 check(recovery['if'] == "github.event_name == 'push' && (" +
@@ -612,14 +612,28 @@ check('for attempt in 1 2 3' in telegram_health_run and 'sleep 10' in telegram_h
 tls_continuation = load('max-tls-preflight.yml')
 tls_events = tls_continuation.get('on',tls_continuation.get(True))
 check(set(tls_events) == {'push','workflow_run','workflow_dispatch'}, 'TLS continuation adds no timer or new workflow')
-check(tls_events['push'] == {'branches':['ops/recover-pr1505-terminal-20261112']}, 'TLS has only the same fixed native continuation branch')
-check(tls_continuation['permissions'] == {'contents':'read','actions':'read'}, 'TLS gate gains no write capability')
+check(tls_events['push'] == {'branches':['ops/recover-pr1505-terminal-20261112', 'ops/recover-pr1921-terminal-20261208']}, 'TLS has only the same fixed native continuation branch')
+check(tls_continuation['permissions'] == {'contents':'read','actions':'read','issues':'read','pull-requests':'read'}, 'TLS gate gains no write capability')
 tls_steps = tls_continuation['jobs']['strict-tls-preflight']['steps']
 check(next(s for s in tls_steps if s.get('id') == 'provenance')['if'] == "github.event_name != 'push'", 'only the authenticated ops continuation separates source and installed identity')
 tls_resolve = next(s for s in tls_steps if s.get('id') == 'release')
 check(tls_resolve['run'] == 'node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"', 'source-checked admission always precedes TLS credentials')
 tls_key = next(s for s in tls_steps if s.get('name') == 'Prepare SSH private key')
 check(tls_steps.index(tls_resolve) < tls_steps.index(tls_key), 'no TLS credential before exact continuation admission')
+for name, job_id in [('max-production-health.yml', 'inspect'), ('telegram-production-health.yml', 'inspect'),
+                     ('modeled-conversion-monitor.yml', 'monitor')]:
+    workflow = load(name)
+    events = workflow.get('on', workflow.get(True))
+    check(events.get('push') == {'branches':['ops/recover-pr1921-terminal-20261208']}, 'bounded PR1921 gate continuation: '+name)
+    job = workflow['jobs'][job_id]
+    permissions = job.get('permissions', workflow['permissions'])
+    check(all(value == 'read' for value in permissions.values()), 'PR1921 continuation is read-only: '+name)
+    resolve = next(s for s in job['steps'] if s.get('id') == 'release')
+    credentials = next(s for s in job['steps'] if s.get('name') == 'Prepare SSH private key')
+    check(job['steps'].index(resolve) < job['steps'].index(credentials), 'admission precedes credentials: '+name)
+    if job_id == 'monitor':
+        check("github.event_name == 'push' && github.ref == 'refs/heads/ops/recover-pr1921-terminal-20261208' && 'release'" in job['env']['MONITOR_MODE'],
+              'PR1921 monitor continuation can only run the release health check')
 activation = load('modeled-pipeline-monitor-activation.yml')
 check("format('monitor-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt)" in activation['run-name'],
       'activation provenance follows the exact original monitor')
