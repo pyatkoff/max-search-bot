@@ -1,0 +1,210 @@
+{
+  "schema": "anytour.release-isolation.shadow.v1",
+  "mode": "read_only",
+  "sources": {
+    "server_probe": {
+      "repo": "pyatkoff/poisk-turov-test",
+      "run_id": 48168408850,
+      "job_id": 147839456231
+    },
+    "app_runtime": {
+      "repo": "pyatkoff/max-search-bot",
+      "run_id": 48166723272,
+      "job_id": 147836717119
+    },
+    "active_tail": {
+      "run_id": 48168363671,
+      "job_id": 147839297232,
+      "started_at": "2026-12-08T21:43:17Z",
+      "completed_at": "2026-12-08T21:44:55Z"
+    },
+    "terminal": {
+      "run_id": 48168363682,
+      "job_id": 147839297882,
+      "record": 6930365076,
+      "updated_at": "2026-12-08T21:45:32Z"
+    },
+    "staging": {
+      "run_id": 48168521787,
+      "job_id": 147839855408,
+      "head": "e9fc53202b412930742be8a31b7cc9cbefb59480",
+      "pull": 1930
+    },
+    "required_ci": {
+      "regression_run_id": 48168556178,
+      "guard_run_id": 48168556214
+    }
+  },
+  "app": {
+    "observed_sha": "349604d708c18125dd338900eb12aefe9d020bb3",
+    "prior_accepted_sha": "7e8725f2cdadebcf90570cdda687563e6027df49",
+    "journal_first_then_catalogue": true,
+    "checkout_sha_printed_at": "2026-12-08T21:40:11.3939619Z",
+    "migration_step_started_at": "2026-12-08T21:40:12.2550511Z",
+    "migration_executed": 0,
+    "migration_pending": 0,
+    "catalogue_inode": [
+      182,
+      687617,
+      1002319
+    ],
+    "journal_inode": [
+      182,
+      687617,
+      684456
+    ],
+    "active_lock_sample_count": 0,
+    "lock_acquisition_in_probe": 0,
+    "migration_protection": "not_established_by_checked_flocks; legacy admission retained"
+  },
+  "same_window_legacy_app_subgate_vs_shadow": [
+    {
+      "sequence": 1,
+      "observed_at": "2026-12-08T21:43:36.229865+00:00",
+      "probe_ms": 28,
+      "PRICE": {
+        "legacy_app_gate": "WAIT",
+        "legacy_evidence": "active_workflow_run_not_pull_request",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      },
+      "CONTENT": {
+        "legacy_app_gate": "HOLD",
+        "legacy_evidence": "v36_release_unavailable_until_FREE",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      }
+    },
+    {
+      "sequence": 2,
+      "observed_at": "2026-12-08T21:43:38.255949+00:00",
+      "probe_ms": 26,
+      "PRICE": {
+        "legacy_app_gate": "WAIT",
+        "legacy_evidence": "active_workflow_run_not_pull_request",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      },
+      "CONTENT": {
+        "legacy_app_gate": "HOLD",
+        "legacy_evidence": "v36_release_unavailable_until_FREE",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      }
+    },
+    {
+      "sequence": 3,
+      "observed_at": "2026-12-08T21:43:40.283504+00:00",
+      "probe_ms": 27,
+      "PRICE": {
+        "legacy_app_gate": "WAIT",
+        "legacy_evidence": "active_workflow_run_not_pull_request",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      },
+      "CONTENT": {
+        "legacy_app_gate": "HOLD",
+        "legacy_evidence": "v36_release_unavailable_until_FREE",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      }
+    },
+    {
+      "sequence": 4,
+      "observed_at": "2026-12-08T21:43:42.310099+00:00",
+      "probe_ms": 26,
+      "PRICE": {
+        "legacy_app_gate": "WAIT",
+        "legacy_evidence": "active_workflow_run_not_pull_request",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      },
+      "CONTENT": {
+        "legacy_app_gate": "HOLD",
+        "legacy_evidence": "v36_release_unavailable_until_FREE",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      }
+    },
+    {
+      "sequence": 5,
+      "observed_at": "2026-12-08T21:43:44.337128+00:00",
+      "probe_ms": 27,
+      "PRICE": {
+        "legacy_app_gate": "WAIT",
+        "legacy_evidence": "active_workflow_run_not_pull_request",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      },
+      "CONTENT": {
+        "legacy_app_gate": "HOLD",
+        "legacy_evidence": "v36_release_unavailable_until_FREE",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      }
+    },
+    {
+      "sequence": 6,
+      "observed_at": "2026-12-08T21:43:46.363102+00:00",
+      "probe_ms": 26,
+      "PRICE": {
+        "legacy_app_gate": "WAIT",
+        "legacy_evidence": "active_workflow_run_not_pull_request",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      },
+      "CONTENT": {
+        "legacy_app_gate": "HOLD",
+        "legacy_evidence": "v36_release_unavailable_until_FREE",
+        "shadow": "HOLD",
+        "shadow_reason": "physical_app_changed_without_prior_accepted_receipt_for_that_app"
+      }
+    }
+  ],
+  "prior_price": {
+    "run_id": 48158211694,
+    "job_id": 147803383489,
+    "old_wait_count": 22,
+    "observed_wait_lower_bound_ms": 222919,
+    "terminal_updated_pairs": 55,
+    "result_status": "blocked",
+    "shadow": "UNKNOWN_without_same_time_evidence"
+  },
+  "prior_content": [
+    {
+      "job_id": 147829617763,
+      "legacy_result_rows": {
+        "held_before_provider": 98,
+        "photo_waiting_readback": 2
+      },
+      "shadow_preserves_explicit_out_of_scope_hold": 98,
+      "shadow_unresolved_in_absence_of_simultaneous_lock_and_runtime_data": 2
+    },
+    {
+      "job_id": 147830682877,
+      "legacy_result_rows": {
+        "held_before_provider": 98,
+        "button_waiting_readback": 2
+      },
+      "shadow_preserves_explicit_out_of_scope_hold": 98,
+      "shadow_unresolved_in_absence_of_simultaneous_lock_and_runtime_data": 2
+    },
+    {
+      "job_id": 147832105374,
+      "legacy_result_rows": {
+        "held_before_provider": 98,
+        "accepted": 2
+      },
+      "shadow_preserves_explicit_out_of_scope_hold": 98,
+      "shadow_unresolved_in_absence_of_simultaneous_lock_and_runtime_data": 2
+    }
+  ],
+  "proof_limitations": [
+    "live decisions reconstruct the APP subgates only, without invoking either production publisher",
+    "six passive samples were taken after migrations and during the original APP terminal workflow",
+    "historical decisions with no same-time sealed runtime and exact row evidence are not treated as candidate allows",
+    "no observed production after delta for either writer"
+  ],
+  "production_writes": 0,
+  "provider_calls": 0
+}
