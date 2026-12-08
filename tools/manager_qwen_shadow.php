@@ -42,9 +42,20 @@ try {
             echo 'MANAGER_QWEN_SSH=' . $status . "\n";
             if ($status !== 'ready') exit(1);
             if ($command === 'smoke-ssh') {
-                $status = ManagerQwenShadowService::syntheticSmoke($ssh);
+                require_once $root . '/services/ManagerQwenShadowPilotStatus.php';
+                $response = null;
+                $start = hrtime(true);
+                $status = ManagerQwenShadowService::syntheticSmoke(
+                    static function (string $path, string $payload, int $timeoutMs) use ($ssh, &$response): ?string {
+                        $response = $ssh($path, $payload, $timeoutMs);
+                        return $response;
+                    }
+                );
+                $elapsedMs = (int) round((hrtime(true) - $start) / 1000000);
                 echo 'MANAGER_QWEN_SYNTHETIC=' . $status . "\n";
-                if ($status !== 'ready') exit(1);
+                if ($status !== 'ready' || !is_string($response)) exit(1);
+                $measurement = ManagerQwenShadowPilotStatus::syntheticMeasurement($response, $elapsedMs);
+                echo 'MANAGER_QWEN_SYNTHETIC_METRICS=' . json_encode($measurement, JSON_THROW_ON_ERROR) . "\n";
             }
             exit;
         }
