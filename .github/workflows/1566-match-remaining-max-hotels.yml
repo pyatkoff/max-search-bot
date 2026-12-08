@@ -1,4 +1,4 @@
-name: "#1566 Identify the exact registry conflict for TV1173"
+name: "#1566 Join confirmed form TVIDs against existing MAX records"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'd85529bb64489f7be423d9aadb50eae020fa0b30' &&
+      github.event.before == '28a495a67dc5bc8d82cfee557d83beded1f4aaad' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -25,59 +25,57 @@ jobs:
           cat > pub/read-only.php <<'PHP'
           <?php
           declare(strict_types=1);
-          
-          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'rows'=>[]];
+          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'candidates'=>[],'occupied'=>[]];
           $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha='6b4d132d3b7198537b33f9b734bb0aa32b179ec9';
+          $app='6b4d132d3b7198537b33f9b734bb0aa32b179ec9';
+          $ids=json_decode('[161,349,362,364,963,1522,1673,1679,1705,2044,2173,2442,2459,2593,3061,3465,15688,45728,55093,57086,57656,60018,60940,63688,64772,66161,68024,76213,77986,81387,89501,102139,119045,124939,139765,141330,143442,144000,144312,144804,148779,160504,162750,167672]',true,8,JSON_THROW_ON_ERROR);
           try {
-              if (getcwd()!==$root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))!==$sha) {
+              if (getcwd()!==$root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))!==$app) {
                   throw new RuntimeException('installed_app_changed');
               }
               ob_start();
               try {
                   require $root.'/config.php';
                   require_once $root.'/services/ChannelPostRuntime.php';
-                  require_once $root.'/services/ChannelPostEntryService.php';
               } finally { ob_end_clean(); }
               $db=ConversationDb::connection();
               $db->exec('START TRANSACTION READ ONLY');
-              $registry=new ChannelPostRegistryService($db);
-              $channel=$registry->channel('anytour','max','id9704048781_1_bot','-72182945320979');
-              $auth=$channel ? (new ChannelPostButtonTransport())->verifyChannel(
-                  ['expected_public_url'=>'https://max.ru/channel_anytoour']+$channel) : [];
-              $out['editor_rights'] = ($auth['state']??null)==='ready';
-              $out['channel_config_version']=(int)($channel['config_version']??0);
-              $out['registry_second_video_support']=defined(ChannelPostRegistryService::class.'::REVIEWED_MAX_SECOND_CHANNEL');
-              $query=$db->prepare("SELECT pp.id AS pub, v.id AS ver, pc.channel_id, pp.external_message_id, v.state,
-                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END AS tv
+              $idExpr="CASE WHEN JSON_VALID(v.snapshot_json)
+                  THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END";
+              $params=implode(',',array_fill(0,count($ids),'?'));
+              $stmt=$db->prepare("SELECT pp.id AS pub, v.id AS ver, pc.channel_id, pp.external_message_id AS mid, v.state, $idExpr AS tv
                   FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id
                   JOIN projects p ON p.id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
-                  WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id IN ('-68765999669267','-72182945320979')
-                  AND (pp.external_message_id=? OR
-                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END=?)
-                  ORDER BY pp.id LIMIT 6");
-              $query->execute(['mid.ffffbe59992f6fed019f12784f3c1b13','1173']);
-              $out['conflicting_registry_rows']=[];
-              foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$row['external_message_id'],[],null);
-                  $message=$r['data']??[];
-                  $url=$message['url']??null;
-                  $row['http']=(int)($r['http']??0);
-                  $row['current_post_confirmed']=$row['http']===200 && ($message['body']['mid']??'')===$row['external_message_id']
-                      && (string)($message['recipient']['chat_id']??'')===$row['channel_id'];
-                  if ($row['current_post_confirmed'] && is_string($url) && preg_match('~\Ahttps://max\.ru/(?:anytour|channel_anytoour)/[A-Za-z0-9_-]+\z~D',$url)) {
-                      $row['url']=$url;
+                  WHERE p.project_key='anytour' AND pc.platform='max'
+                  AND pc.channel_id IN ('-68765999669267','-72182945320979','-80492244209683')
+                  AND $idExpr IN ($params) ORDER BY pp.id LIMIT 101");
+              $stmt->execute(array_map('strval',$ids));
+              $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
+              if (count($rows)>100) throw new RuntimeException('too_many_registry_matches');
+              foreach ($rows as $row) {
+                  if ($row['channel_id']!=='-80492244209683') {
+                      $out['occupied'][]=$row;
+                      continue;
                   }
-                  $out['conflicting_registry_rows'][]=$row;
+                  if ($row['state']!=='sent') continue;
+                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$row['mid'],[],null);
+                  $m=$r['data']??[];
+                  $row['http']=(int)($r['http']??0);
+                  $row['native_source_confirmed']=$row['http']===200 && ($m['body']['mid']??'')===$row['mid']
+                      && (string)($m['recipient']['chat_id']??'')===$row['channel_id']
+                      && preg_match('~\Ahttps://max\.ru/channel_anytour/[A-Za-z0-9_-]+\z~D',(string)($m['url']??''));
+                  if ($row['native_source_confirmed']) $row['url']=$m['url'];
+                  $out['candidates'][]=$row;
               }
               $db->rollBack();
-              $out['application_sha']=$sha;
+              $out['application_sha']=$app;
+              $out['form_tv_checked']=count($ids);
               $out['observed_at']=gmdate(DATE_ATOM);
               $out['ok']=true;
-          } catch(Throwable $e) {
-              $out['reason']=$e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D',$e->getMessage()) ? $e->getMessage() : get_class($e);
+          } catch (Throwable $e) {
+              $out['reason']=$e instanceof RuntimeException && preg_match('/\A[a-z_]{3,60}\z/D',$e->getMessage()) ? $e->getMessage() : get_class($e);
           }
-          echo 'TWO_MAX_ADDRESS_PREFLIGHT ',json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
+          echo 'SECOND_MAX_FORM_SOURCE_JOIN ',json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
           exit($out['ok']?0:2);
           PHP
           php -l pub/read-only.php
@@ -113,7 +111,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read native channel archives and registry
+      - name: Check only the confirmed form identifiers
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -126,4 +124,4 @@ jobs:
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
           cat pub/registry.json
-          grep -q '^TWO_MAX_ADDRESS_PREFLIGHT .*"ok":true' pub/registry.json
+          grep -q '^SECOND_MAX_FORM_SOURCE_JOIN .*"ok":true' pub/registry.json
