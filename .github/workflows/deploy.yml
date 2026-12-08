@@ -172,6 +172,7 @@ jobs:
         continue-on-error: true
         env:
           DEPLOY_SSH_KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
         shell: bash
         run: |
           set -euo pipefail
@@ -187,6 +188,7 @@ jobs:
           fi
           chmod 600 "$key_file"
           ssh-keygen -y -f "$key_file" >/dev/null
+          bash tools/prepare_deploy_ssh_host.sh
 
       - name: Select installation or prove the unchanged application without mutation
         id: release
@@ -207,7 +209,7 @@ jobs:
           fi
           test "$RELEASE_PLAN" = observe_unchanged
           [[ "$APPLICATION_SHA" =~ ^[0-9a-f]{40}$ ]]
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$APPLICATION_SHA" > "$RUNNER_TEMP/runtime-fingerprint.json" <<'READ_UNCHANGED'
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" -o ConnectTimeout=10 "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$APPLICATION_SHA" > "$RUNNER_TEMP/runtime-fingerprint.json" <<'READ_UNCHANGED'
           set -euo pipefail
           root=/var/www/anytoour/data/www/app.anytoour.ru
           cd "$root"
@@ -243,10 +245,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          key_file="$RUNNER_TEMP/deploy_key"
           bundle_file="$RUNNER_TEMP/production-deploy.bundle"
           remote_bundle="/tmp/max-search-production-$EXPECTED_SHA.bundle"
-          ssh_opts=(-i "$key_file" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+          ssh_opts=(-F "$RUNNER_TEMP/deploy_ssh_config" -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
           sync_script="$RUNNER_TEMP/production-sync-with-monitor-lock.sh"
           PREVIOUS_MAIN_SHA="${PREVIOUS_MAIN_SHA:-}"
           EXPECTED_CHECKOUT_SHA="${EXPECTED_CHECKOUT_SHA:-}"
@@ -389,7 +390,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" '
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" "$DEPLOY_USER@$DEPLOY_HOST" '
             set -e
             cd /var/www/anytoour/data/www/app.anytoour.ru
             run_hotel_op() {
@@ -416,7 +417,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" 'set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; php tools/max_webhook_reconcile.php --apply'
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" "$DEPLOY_USER@$DEPLOY_HOST" 'set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; php tools/max_webhook_reconcile.php --apply'
 
       - name: Ensure Metrika offline uploader cron
         id: metrika_cron
@@ -428,7 +429,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" '
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" "$DEPLOY_USER@$DEPLOY_HOST" '
             set -euo pipefail
             root=/var/www/anytoour/data/www/app.anytoour.ru
             before="$(mktemp)"
@@ -576,7 +577,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ATTEMPT" <<'INSTALL_REMOTE'
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ATTEMPT" <<'INSTALL_REMOTE'
           set -euo pipefail
           umask 077
           EXPECTED_SHA="$1"
@@ -680,6 +681,7 @@ jobs:
         if: steps.admission.outcome == 'success'
         env:
           DEPLOY_SSH_KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
         shell: bash
         run: |
           set -euo pipefail
@@ -695,6 +697,7 @@ jobs:
           fi
           chmod 600 "$key_file"
           ssh-keygen -y -f "$key_file" >/dev/null
+          bash tools/prepare_deploy_ssh_host.sh
 
 
       - name: Verify installed production checks
@@ -707,7 +710,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" <<'CHECK_REMOTE'
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" <<'CHECK_REMOTE'
           set -euo pipefail
           cd /var/www/anytoour/data/www/app.anytoour.ru
           test "$(git rev-parse HEAD)" = "$1"
@@ -741,8 +744,8 @@ jobs:
           local_snapshot="$RUNNER_TEMP/production-diagnostics"
           mkdir -m 700 "$local_snapshot"
           # A failed transfer retains the original protected server snapshot.
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 "$DEPLOY_USER@$DEPLOY_HOST" "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; cd '$snapshot'; sha256sum -c snapshot.sha256 >/dev/null"
-          scp -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 "$DEPLOY_USER@$DEPLOY_HOST:$snapshot/snapshot.tar" "$DEPLOY_USER@$DEPLOY_HOST:$snapshot/snapshot.sha256" "$local_snapshot/"
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" -o ConnectTimeout=10 "$DEPLOY_USER@$DEPLOY_HOST" "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; cd '$snapshot'; sha256sum -c snapshot.sha256 >/dev/null"
+          scp -F "$RUNNER_TEMP/deploy_ssh_config" -o ConnectTimeout=10 "$DEPLOY_USER@$DEPLOY_HOST:$snapshot/snapshot.tar" "$DEPLOY_USER@$DEPLOY_HOST:$snapshot/snapshot.sha256" "$local_snapshot/"
           (cd "$local_snapshot"; sha256sum -c snapshot.sha256 >/dev/null)
 
       - name: Publish verification stage status
@@ -790,7 +793,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" <<'CLEAN_REMOTE'
+          ssh -F "$RUNNER_TEMP/deploy_ssh_config" "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$EXPECTED_SHA" "$GITHUB_RUN_ID" <<'CLEAN_REMOTE'
           set -euo pipefail
           [[ "$1" =~ ^[0-9a-f]{40}$ ]]
           [[ "$2" =~ ^[1-9][0-9]*$ ]]
