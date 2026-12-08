@@ -168,6 +168,20 @@ try {
     qwenPilotStatusCheck($large['coverage'] === 'bounded' && $large['lanes']['manual']['ready'] === 0,
         'directory cap cannot turn an incomplete zero into confirmed absence');
 
+    $metrics = ManagerQwenShadowPilotStatus::syntheticMeasurement(ManagerQwenShadowLedger::json([
+        'choices'=>[['message'=>['content'=>'PRIVATE_DRAFT_FIXTURE']]],
+        'usage'=>['prompt_tokens'=>235, 'completion_tokens'=>80, 'unknown'=>11],
+        'timings'=>['prompt_ms'=>800, 'predicted_ms'=>10000, 'prompt_per_second'=>'invalid',
+            'predicted_per_second'=>8, 'unknown'=>'PRIVATE_EXTRA_FIXTURE'],
+    ]), 11000);
+    qwenPilotStatusCheck($metrics === [
+        'elapsed_ms'=>11000, 'prompt_tokens'=>235, 'completion_tokens'=>80, 'prompt_ms'=>800,
+        'predicted_ms'=>10000, 'prompt_per_second'=>null, 'predicted_per_second'=>8,
+    ], 'synthetic diagnostics only expose known numeric fields');
+    $legacyMetrics = ManagerQwenShadowPilotStatus::syntheticMeasurement('{}', 11000);
+    qwenPilotStatusCheck($legacyMetrics['elapsed_ms'] === 11000 && $legacyMetrics['completion_tokens'] === null
+        && $legacyMetrics['predicted_per_second'] === null, 'older providers can omit model metrics');
+
     echo "Manager Qwen pilot status regression: ok\n";
 } finally {
     qwenPilotStatusRemove($fixture);
