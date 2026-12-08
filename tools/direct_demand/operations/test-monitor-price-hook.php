@@ -452,7 +452,7 @@ function hook_test_channel_driver(array $failure,string $source,array $base,stri
     global $testChildFailure,$testDriverCalls,$testAppendedStates,$testTerminalAppends;
     $testChildFailure=$failure;$testDriverCalls=['append'=>0,'child'=>0,'feed'=>0,'read'=>0];$testAppendedStates=[];$testTerminalAppends=0;
     $now=time();$startedAt=$now-10;$nightly=true;$native=false;$localOutcome=null;
-    $lock=null;$installed=str_repeat('e',40);$op=$operation;$raw='{}';
+    $lock=null;$installed=str_repeat('e',40);$op=$operation;$raw='{}';$pairPolicy=[];
     $state=$base;$state['nightly_cycle']=monitor_hook_nightly_gate([],$startedAt,gmdate('c',$now-20),'900000001')['cycle'];
     $state['pending']['at']=gmdate('c',$now-1);$state['pending']['collector_cycle']=monitor_hook_preflight_cycle_identity($state['nightly_cycle']);
     $state['holds']=[999998=>['retained'=>'unrelated-hold']];$before=$state;
@@ -820,14 +820,13 @@ foreach(['max','telegram'] as $platform){
     hook_test_check(str_ends_with($published608Draft,"\n\nУзнать стоимость тура"),'published_palace_price_draft_lost_cta');
 }
 
-// A confirmed MAX edit followed by a Telegram failure must stop the whole pass.
-// Execute the actual parent catch and the following feed call; use the real
-// no-write terminal validator, so an allowlisted error cannot erase that receipt.
+// The historical MAX receipt has no pre-write readback binding. Preserve the
+// original stop for these legacy journals and never erase the confirmed receipt.
 $partialMaxReceipt=['platform'=>'max','publication_id'=>7,'version_id'=>9,'message_id'=>'mid.pacing-fixture',
     'state'=>'sent','body_photo_button_verified'=>true,'price_link_verified'=>true];
 $partialMax=$terminalOriginal;$partialMax['posts']=['max:pacing-fixture'=>['state'=>'confirmed','receipt'=>$partialMaxReceipt]];
 $partialPrefix=$terminalPrefix.hook_test_json_line($partialMax);
-$feedCallEnd=strpos($driver,"\n",$editEnd);
+$feedCallEnd=strpos($driver,'        $confirmed=hook_journal($op);',$editEnd);
 hook_test_check($feedCallEnd!==false,'driver_post_edit_feed_boundary_missing');
 $editThroughFeed=substr($driver,$editStart,$feedCallEnd-$editStart);
 foreach(['telegram_edit_not_confirmed_no_retry','telegram_price_link_not_verified_no_retry',
