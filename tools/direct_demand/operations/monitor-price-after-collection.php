@@ -483,7 +483,7 @@ function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):
 
 /** Read authority over the existing SSH session. GitHub credentials stay on its runner. */
 function hook_native_authority(string $resource):array {
-    hook_need(in_array($resource,['main','content','feed','handoff'],true),'hook_native_permit_read_stop');
+    hook_need(in_array($resource,['main','content','feed','handoff','standing_snapshot'],true),'hook_native_permit_read_stop');
     $request="PRICE_AUTHORITY_REQUEST {$resource}\n";
     hook_need(fwrite(STDOUT,$request)===strlen($request)&&fflush(STDOUT),'hook_native_permit_read_stop');
     $raw=fgets(STDIN,262145);
@@ -495,9 +495,12 @@ function hook_native_authority(string $resource):array {
 }
 function hook_native_require_window(array $binding,callable $read,?array &$permit=null):int {
     if (isset($binding['standing_policy_sha256'])) {
-        $main = $read('main');
-        $feed = $read('feed');
-        $expiry = monitor_hook_native_standing_permit($read('handoff'), $feed, $main, $binding, time());
+        // A single relay response contains fresh main/FEED reads and the subsequent owner policy.
+        $snapshot = $read('standing_snapshot');
+        foreach (['main', 'feed', 'handoff'] as $name) {
+            hook_need(is_array($snapshot[$name] ?? null), 'hook_native_permit_read_stop');
+        }
+        $expiry = monitor_hook_native_standing_permit($snapshot['handoff'], $snapshot['feed'], $snapshot['main'], $binding, time());
         $permit = [];
         return $expiry;
     }
