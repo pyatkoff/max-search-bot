@@ -1,4 +1,4 @@
-name: "#1566 Capture the two archive video originals and their canonical MAX sources"
+name: "#1566 Read only the two exact second-channel editor targets"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '06d3fd0b2727b3a6e05b901adbb89279a22917d0' &&
+      github.event.before == 'acb5bea246f548abb3983693dead6d057a46888c' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -26,339 +26,82 @@ jobs:
           <?php
           declare(strict_types=1);
           
-          $out = ['provider_writes'=>0, 'db_writes'=>0, 'channels'=>[]];
-          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha = '349604d708c18125dd338900eb12aefe9d020bb3';
+          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'rows'=>[]];
+          $root='/var/www/anytoour/data/www/app.anytoour.ru';
+          $sha='6b4d132d3b7198537b33f9b734bb0aa32b179ec9';
           try {
-              if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha) {
+              if (getcwd()!==$root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))!==$sha) {
                   throw new RuntimeException('installed_app_changed');
               }
-              $out['application_sha'] = $sha;
               ob_start();
               try {
                   require $root.'/config.php';
                   require_once $root.'/services/ChannelPostRuntime.php';
+                  require_once $root.'/services/ChannelPostEntryService.php';
               } finally { ob_end_clean(); }
-              $db = ConversationDb::connection();
+              $db=ConversationDb::connection();
               $db->exec('START TRANSACTION READ ONLY');
-              $registered = $db->prepare("SELECT pp.id AS publication_id, v.id AS version_id, pp.external_message_id, v.snapshot_json, v.receipt_json, v.state FROM post_channels pc
-                  JOIN projects p ON p.id=pc.project_id JOIN post_publications pp ON pp.post_channel_id=pc.id
-                  JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
-                  WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id=?");
-              $config = $db->prepare("SELECT pc.id,pc.is_enabled FROM post_channels pc JOIN projects p ON p.id=pc.project_id
-                  WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id=?");
-              $lists = [];
-          $archiveRows = [];
-          $maxNames = [];
-          $targetPosts = [];
-          $exactNativeSources = [];
-          $exactSourceRows = json_decode('[{"tv":1173,"source":"https://max.ru/channel_anytour/AaG3Xy3JP5c"},{"tv":127349,"source":"https://max.ru/channel_anytour/AaHsBM1yFks"}]',true,32,JSON_THROW_ON_ERROR);
-          $six = json_decode('[{"tv":1173,"url":"https://max.ru/channel_anytoour/AZ8SeE88GxM"},{"tv":127349,"url":"https://max.ru/channel_anytoour/AZ8NYtlUX9U"}]',true,32,JSON_THROW_ON_ERROR);
-          $sourceExpected = array_column($exactSourceRows,'tv','source');
-          $targetExpected = array_column($six,'tv','url');
-          $sourceMap = json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
-          if (($sourceMap['channel_id'] ?? null) !== '-80492244209683') throw new RuntimeException('source_channel_changed');
-          $sourceUrls = [];
-          foreach ($sourceMap['bindings_by_post_id'] as $binding) {
-              $url = (string)($binding['post_url'] ?? '');
-              $tv = (int)($binding['hotel_id'] ?? 0);
-              if ($tv > 0 && str_starts_with($url,'https://max.ru/channel_anytour/')) $sourceUrls[$url] = $tv;
-          }
-          $seenSourceUrls = [];
-              foreach (['anytour'=>'-68765999669267', 'channel_anytoour'=>'-72182945320979', 'channel_anytour'=>'-80492244209683'] as $name=>$id) {
-                  $summary = ['native_channel_id'=>$id,'complete'=>false,'pages'=>0,'posts'=>0,'old_posts'=>0,'media'=>[],'readback_tv'=>0,'readback_tv_total'=>0,'registry_tv'=>0,'direct_button_tv'=>0];
-                  $chat = ChannelPostApiTransport::buttonRequest('max','GET','/chats/'.$id,[],null);
-                  $c = $chat['data'] ?? [];
-                  $summary['chat_http'] = (int)($chat['http'] ?? 0);
-                  $summary['chat_type'] = in_array($c['type'] ?? null,['channel','chat','dialog'],true) ? $c['type'] : null;
-                  $summary['native_id_confirmed'] = (string)($c['chat_id'] ?? '') === $id;
-                  $summary['native_handle_confirmed'] = rtrim((string)($c['link'] ?? ''),'/') === 'https://max.ru/'.$name;
-                  $summary['subscribers'] = is_int($c['participants_count'] ?? null) ? $c['participants_count'] : null;
-                  if ($summary['chat_http'] === 200 && (!$summary['native_id_confirmed'] || $summary['chat_type'] !== 'channel')) {
-                      $out['channels'][$name] = $summary;
-                      continue;
-                  }
-                  if ($summary['chat_http'] !== 200 && preg_match('~\A[a-z_.-]{1,60}\z~D',(string)($c['code']??''))) {
-                      $summary['chat_code'] = $c['code'];
-                  }
-                  $member = ChannelPostApiTransport::buttonRequest('max','GET','/chats/'.$id.'/members/me',[],null);
-                  $m = $member['data'] ?? [];
-                  $perms = (array)($m['permissions'] ?? []);
-                  $summary['member_http'] = (int)($member['http'] ?? 0);
-                  $summary['can_read_all'] = in_array('read_all_messages',$perms,true);
-                  $summary['can_edit'] = ($m['is_admin'] ?? false) === true && (in_array('edit',$perms,true) || in_array('edit_message',$perms,true));
-                  $config->execute([$id]);
-                  $summary['app_channels'] = array_map(static fn(array $r)=>['id'=>(int)$r['id'],'enabled'=>(bool)$r['is_enabled']], $config->fetchAll(PDO::FETCH_ASSOC));
-                  $registered->execute([$id]);
-                  $byMid = [];
-                  foreach ($registered->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                      $mid = $row['external_message_id'];
-                      $s = json_decode((string)$row['snapshot_json'],true) ?: [];
-                      $r = json_decode((string)$row['receipt_json'],true) ?: [];
-                      $tv = (int)($s['metadata']['hotel_catalog_id'] ?? $r['hotel_id'] ?? 0);
-                      $localVersion[$name][$mid][] = [(int)$row['publication_id'],(int)$row['version_id']];
-              if ($tv <= 0) continue;
-                      $byMid[$mid]['ids'][$tv] = true;
-                      if (($r['public_readback_verified'] ?? false) === true || ($r['public_readback_verified'] ?? null) === 1) {
-                          $byMid[$mid]['verified'][$tv] = true;
-                      }
-                  }
-                  $cursor = (int)floor(microtime(true)*1000);
-                  $posts = []; $registryIds = []; $verifiedIds = []; $buttonIds = [];
-                  $pageSize = $name === 'channel_anytour' ? 45 : 100;
-                  for ($page = 0; $page < 42; $page++) {
-                      $result = ChannelPostApiTransport::buttonRequest('max','GET','/messages',['chat_id'=>$id,'from'=>$cursor,'to'=>1,'count'=>$pageSize],null);
-                      $summary['messages_http'] = (int)($result['http'] ?? 0);
-                      $messages = $result['data']['messages'] ?? null;
-                      if ($summary['messages_http'] !== 200 || !is_array($messages)) break;
-                      $summary['pages']++;
-                      $min = $cursor;
-                      foreach ($messages as $message) {
-                          $stamp = (int)($message['timestamp'] ?? 0);
-                          if ($stamp > 1) $min = min($min,$stamp);
-                          $mid = $message['body']['mid'] ?? '';
-                          if (!is_string($mid) || !preg_match('/\Amid\.[a-z0-9]+\z/D',$mid) ||
-                              (string)($message['recipient']['chat_id'] ?? '') !== $id ||
-                              ($message['recipient']['chat_type'] ?? '') !== 'channel' || isset($posts[$mid])) continue;
-                          $posts[$mid] = true;
-                          $summary['posts']++;
-                          $old = $stamp > 0 && $stamp < 1796680800000;
-                          if ($old) $summary['old_posts']++;
-                          $url = (string)($message['url'] ?? '');
-                          if (str_starts_with($url,'https://max.ru/'.$name.'/')) $summary['native_handle_confirmed'] = true;
-                          $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message) ?? [];
-                          $caption = trim((string)($snapshot['text'] ?? ''));
-                          $attachments = (array)($snapshot['attachments'] ?? []);
-                  if ($name === 'channel_anytoour') {
-                      $targetPosts[$url ?: $mid] = ['mid'=>$mid,'url'=>$url,'published_ms'=>$stamp,'has_caption'=>$caption!=='',
-                          'media'=>array_column($attachments,'type'),'known_tv'=>array_map('intval',array_keys($byMid[$mid]['ids']??[]))];
-                  }
-                  if (isset($sourceExpected[$url]) || isset($targetExpected[$url])) {
-                      $stableMedia = [];
-                      foreach ($attachments as $entry) $stableMedia[] = [(string)($entry['type']??''),(string)($entry['photo_id']??$entry['video_id']??'')];
-                      $proof = ['mid'=>$mid,'published_ms'=>$stamp,'first_lines'=>mb_substr(implode("\n",array_slice(explode("\n",$caption),0,3)),0,220),
-                          'versions'=>$localVersion[$name][$mid]??[],'media_types'=>array_column($attachments,'type'), 'caption'=>mb_substr($caption,0,3500), 'markup_rows'=>count($snapshot['markup']??[]),
-                          'stable_media'=>count($stableMedia)>0 && !in_array('',array_column($stableMedia,1),true),
-                          'snapshot_sha256'=>hash('sha256',json_encode([$mid,$stamp,$caption,$stableMedia,$snapshot['keyboard']??[],$snapshot['markup']??[]],JSON_THROW_ON_ERROR)),
-                          'keyboard_rows'=>count($snapshot['keyboard']??[]),'canonical_source_map_tv'=>$sourceUrls[$url]??null];
-                      if (isset($sourceExpected[$url])) $exactNativeSources[$sourceExpected[$url]] = $proof;
-                      if (isset($targetExpected[$url])) $targetVerified[$targetExpected[$url]] = $proof;
-                  }
-                  if ($name === 'channel_anytoour' && $caption !== '' && str_starts_with($url,'https://max.ru/'.$name.'/')) {
-                      $formLinks = [];
-                      $linkContainers = [$snapshot['markup']??[],$snapshot['keyboard']??[]];
-                      array_walk_recursive($linkContainers,
-                          static function(mixed $value) use (&$formLinks): void {
-                              if (is_string($value) && preg_match('~\Ahttps://anytour\.online/poisk-turov(?:-tg|-max)?/[a-z0-9]{6,24}/?\z~D',$value)) $formLinks[$value]=true;
-                          });
-                      preg_match_all('~https://anytour\.online/poisk-turov(?:-tg|-max)?/[a-z0-9]{6,24}/?~D',$caption,$literal);
-                      foreach ($literal[0]??[] as $link) $formLinks[$link]=true;
-                      $archiveRows[$url] = ['caption'=>$caption,'media'=>array_column($attachments,'type'),'form_links'=>array_keys($formLinks)];
-                  }
-                          $group = count($attachments) > 1 ? 'multi_media' : (string)($attachments[0]['type'] ?? 'text');
-                          $summary['media'][$group] = ($summary['media'][$group] ?? 0)+1;
-                          if ($caption === '' && $group === 'video') $summary['captionless_video'] = ($summary['captionless_video'] ?? 0)+1;
-                          $direct = [];
-                          foreach ((array)($snapshot['keyboard'] ?? []) as $buttons) {
-                              if (!is_array($buttons)) continue;
-                              foreach ($buttons as $button) {
-                                  $buttonUrl = (string)($button['url'] ?? '');
-                                  if (preg_match('~\Ahttps://max\.ru/[A-Za-z0-9_]+[?]start=(?:max_|hotel_)([1-9][0-9]{0,8})\z~D',$buttonUrl,$match)) {
-                                      $direct[(int)$match[1]] = true;
-                                  }
-                              }
-                          }
-                          $reg = $byMid[$mid]['ids'] ?? [];
-                          $ver = $byMid[$mid]['verified'] ?? [];
-                          if (count($reg)===1) $registryIds += $reg;
-                          if (count($ver)===1 && count($reg)===1) $verifiedIds += $ver;
-                          if (count($direct)===1) $buttonIds += $direct;
-                          $media = [];
-                          foreach ($attachments as $a) {
-                              $stable = $a['photo_id'] ?? $a['video_id'] ?? '';
-                              if ($stable !== '') $media[] = [(string)($a['type'] ?? ''),(string)$stable];
-                          }
-                          $same = $caption !== '' && $media !== [] && count($media)===count($attachments)
-                              ? hash('sha256',json_encode([$caption,$media],JSON_THROW_ON_ERROR)) : '';
-                          if ($name === 'channel_anytour' && isset($sourceUrls[$url])) $seenSourceUrls[$url] = true;
-                  if ($same !== '') $lists[$name][$same][] = [
-                      $name === 'channel_anytour' ? ($sourceUrls[$url] ?? null) : (count($reg)===1 ? array_key_first($reg) : null),
-                      $url, $group,
+              $registry=new ChannelPostRegistryService($db);
+              $channel=$registry->channel('anytour','max','id9704048781_1_bot','-72182945320979');
+              $auth=$channel ? (new ChannelPostButtonTransport())->verifyChannel(
+                  ['expected_public_url'=>'https://max.ru/channel_anytoour']+$channel) : [];
+              $out['editor_rights'] = ($auth['state']??null)==='ready';
+              $out['channel_config_version']=(int)($channel['config_version']??0);
+              $out['registry_second_video_support']=defined(ChannelPostRegistryService::class.'::REVIEWED_MAX_SECOND_CHANNEL');
+              $count=$db->prepare("SELECT COUNT(*) FROM post_publications pp
+                  JOIN post_channels pc ON pc.id=pp.post_channel_id
+                  JOIN projects p ON p.id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+                  WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id IN ('-68765999669267','-72182945320979')
+                  AND (pp.external_message_id=? OR
+                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END=?)");
+              $bindings=json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
+              $rows=json_decode('[{"tv":1173,"url":"https://max.ru/channel_anytoour/AZ8SeE88GxM","mid":"mid.ffffbe59992f6fed019f12784f3c1b13","target_ms":1782721302332,"target_sha":"a92556d5369bd4754a3b136e57876cfad4c5ac46f6f6207267b6ea9730404661","source_mid":"mid.ffffb6caf0606fed01a1b75f2dc93f97","source_pub":903,"source_version":21308},{"tv":127349,"url":"https://max.ru/channel_anytoour/AZ8NYtlUX9U","mid":"mid.ffffbe59992f6fed019f0d62d9545fd5","target_ms":1782636009812,"target_sha":"78cc617481fde85a7aa63fdb9a1787cd3468649a0e864bf73df3f35a75a8bbcf","source_mid":"mid.ffffb6caf0606fed01a1ec04cd72164b","source_pub":2379,"source_version":8097}]',true,32,JSON_THROW_ON_ERROR);
+              $read = static function(string $mid,string $id): array {
+                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+                  $m=$r['data']??[];
+                  if (($r['http']??0)!==200 || ($m['body']['mid']??null)!==$mid || (string)($m['recipient']['chat_id']??'')!==$id
+                      || ($m['recipient']['chat_type']??'')!=='channel') return [[],[]];
+                  return [$m, ChannelPostIncomingAdapter::maxSnapshot($m)??[]];
+              };
+              foreach ($rows as $item) {
+                  $tv=$item['tv']; $mid=$item['mid'];
+                  $count->execute([$mid,(string)$tv]);
+                  $conflicts=(int)$count->fetchColumn();
+                  $count->closeCursor();
+                  [$message,$target]=$read($mid,'-72182945320979');
+                  [$oldSource,$source]=$read($item['source_mid'],'-80492244209683');
+                  $version=$registry->publication($item['source_pub']);
+                  $binding=$bindings['bindings_by_post_id'][(string)$item['source_pub']]??[];
+                  $targetMedia=$target['attachments']??[];
+                  $targetText=trim((string)($target['text']??''));
+                  $readHash=hash('sha256',json_encode([$mid,(int)($message['timestamp']??0),$targetText,
+                      array_map(static fn(array $a)=>[(string)($a['type']??''),(string)($a['photo_id']??$a['video_id']??'')],$targetMedia),
+                      $target['keyboard']??[],$target['markup']??[]],JSON_THROW_ON_ERROR));
+                  $label=$version ? ChannelPostButtonTransport::buttonLabel($version) : '';
+                  $url=$version ? ChannelPostButtonTransport::buttonUrl($version) : '';
+                  $resolved=$version ? ChannelPostEntryService::resolve('max',(string)($version['start_payload']??''),$registry) : null;
+                  $out['rows'][]=[
+                      'tv'=>$tv,'target_mid'=>$mid,'target_url'=>$item['url'],'conflicts'=>$conflicts,
+                      'exact_target_same'=>($target['post_url']??null)===$item['url'] && (int)($message['timestamp']??0)===$item['target_ms']
+                          && hash_equals($item['target_sha'],$readHash) && array_column($targetMedia,'type')===['video']
+                          && ChannelPostIncomingAdapter::maxVideoTokenValid($targetMedia[0]['token']??null) && empty($target['keyboard']),
+                      'exact_catalog_source'=>(int)($binding['hotel_id']??0)===$tv && ($binding['post_url']??null)===($source['post_url']??'')
+                          && ($version['external_message_id']??null)===$item['source_mid'] && (int)($version['publication_id']??0)===$item['source_pub'],
+                      'source_version'=>(int)($version['version_id']??0),'previous_source_version'=>$item['source_version'],
+                      'source_state'=>(string)($version['state']??''),'source_title_sha256'=>hash('sha256',mb_substr(trim((string)($source['text']??'')),0,180)),
+                      'source_native_button_matches'=>$url!=='' && $label!=='' && ChannelPostIncomingAdapter::containsOnlyButton($source,$url,$label),
+                      'source_resolves'=>$resolved!==null && (int)($resolved['publication_id']??0)===$item['source_pub'],
                   ];
-
-                      }
-                      if (count($messages)<$pageSize) { $summary['complete'] = true; break; }
-                      if ($min >= $cursor || $min <= 1) break;
-                      $cursor = $min - 1;
-                  }
-                  $summary['registry_tv'] = count($registryIds);
-                  $summary['readback_tv'] = count($verifiedIds);
-                  $summary['direct_button_tv'] = count($buttonIds);
-                  $tvSets[$name] = $registryIds;
-                  $out['channels'][$name] = $summary;
               }
               $db->rollBack();
-              $same = array_intersect_key($lists['anytour'] ?? [],$lists['channel_anytoour'] ?? []);
-              $copied = [];
-              $unambiguous = 0;
-              foreach ($same as $hash=>$originals) {
-                  if (count($originals)!==1 || count($lists['channel_anytoour'][$hash])!==1) continue;
-                  $unambiguous++;
-                  if ($originals[0][0] !== null) $copied[$originals[0][0]] = true;
-              }
-              $out['exact_caption_media_pairs'] = $unambiguous;
-              $out['copied_candidates_with_old_registry_tv'] = count($copied);
-              $out['shared_registered_tv'] = count(array_intersect_key($tvSets['anytour']??[], $tvSets['channel_anytoour']??[]));
-              $out['canonical_source_urls_live'] = count($seenSourceUrls);
-          foreach (['anytour','channel_anytoour'] as $destination) {
-              $candidates = []; $shared = []; $ambiguous = 0;
-              foreach (array_intersect_key($lists[$destination]??[], $lists['channel_anytour']??[]) as $hash=>$targets) {
-                  $sources = $lists['channel_anytour'][$hash];
-                  if (count($targets)!==1 || count($sources)!==1) { $ambiguous++; continue; }
-                  [$tv,$sourceUrl] = $sources[0];
-                  [$registeredTv,$targetUrl,$group] = $targets[0];
-                  if ($tv === null || !str_starts_with($targetUrl, 'https://max.ru/'.$destination.'/')) continue;
-                  if ($registeredTv !== null || isset($tvSets['anytour'][$tv])) { $shared[$tv]=true; continue; }
-                  $candidates[$tv][] = ['tv'=>$tv,'target'=>$targetUrl,'source'=>$sourceUrl,'media'=>$group];
-              }
-              $unique = array_filter($candidates,static fn(array $entries)=>count($entries)===1);
-              $out['exact_canonical_source_matches'][$destination] = [
-                  'unique_unbound_candidates'=>count($unique),'existing_old_channel_tv'=>count($shared),'ambiguous_fingerprints'=>$ambiguous,
-                  'first_candidates'=>array_map(static fn(array $entries)=>$entries[0],array_values(array_slice($unique,0,20)))
-              ];
+              $out['application_sha']=$sha;
+              $out['observed_at']=gmdate(DATE_ATOM);
+              $out['ok']=true;
+          } catch(Throwable $e) {
+              $out['reason']=$e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D',$e->getMessage()) ? $e->getMessage() : get_class($e);
           }
-          foreach (['hotel-posts-max.xml','hotel-posts-telegram.xml','hotel-posts-all.xml'] as $feed) {
-              $body = @file_get_contents('https://app.anytoour.ru/feed/'.$feed,false,stream_context_create([
-                  'http'=>['timeout'=>15,'follow_location'=>0],
-                  'ssl'=>['verify_peer'=>true,'verify_peer_name'=>true],
-              ]));
-              if (!is_string($body)) { $out['feeds'][$feed]=['read'=>false]; continue; }
-              $xml = simplexml_load_string($body,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
-              if ($xml===false) { $out['feeds'][$feed]=['read'=>false]; continue; }
-              $offers = $xml->xpath('//offer') ?: [];
-              $ids = []; $knownOld = []; $maxCount = 0; $newCount = 0;
-              foreach ($offers as $offer) {
-                  $key=(string)$offer['id'];
-                  $ids[$key]=true;
-                  if (preg_match('/\Amax_([1-9][0-9]*)\z/D',$key,$hit)) {
-                      $maxCount++;
-                      if ($feed === 'hotel-posts-max.xml') {
-                          $title = trim((string)$offer->name);
-                          foreach ($offer->param as $param) {
-                              if (in_array(mb_strtolower(trim((string)$param['name']),'UTF-8'),['отель','название отеля','hotel','hotel name'],true)) {
-                                  $title = trim((string)$param);
-                                  break;
-                              }
-                          }
-                          if ($title !== '') $maxNames[(int)$hit[1]] = $title;
-                      }
-                      if (isset($tvSets['anytour'][(int)$hit[1]])) $knownOld[$hit[1]]=true;
-                  }
-                  $url=(string)$offer->url;
-                  if (str_starts_with($url,'https://max.ru/channel_anytoour/')) $newCount++;
-              }
-              $out['feeds'][$feed]=['read'=>true,'offers'=>count($offers),'distinct_keys'=>count($ids),'max_keys'=>$maxCount,
-                  'max_keys_with_live_anytour_tv'=>count($knownOld),'direct_new_channel_urls'=>$newCount];
-          }
-          $normalize = static function(string $value): string {
-              $value = mb_strtolower($value,'UTF-8');
-              $value = str_replace('ё','е',$value);
-              $value = preg_replace('/(?:^|\s)[1-5]\s*(?:\*|★)(?=\s|$)/u',' ',$value) ?? $value;
-              return trim(preg_replace('/[^\p{L}\p{N}]+/u',' ',$value) ?? '');
-          };
-          $catalog = [];
-          foreach ($maxNames as $tv=>$title) {
-              $core = preg_replace('/^(?:(?:горящие )?туры (?:в отель|в|на)\s+|отель\s+)/ui','',$title);
-              $core = preg_split('/\s+(?:—|–|\|)\s+|\s*,\s*/u',(string)$core,2)[0] ?? $core;
-              $name = $normalize($core);
-              if (mb_strlen($name,'UTF-8') >= 10 && str_contains($name,' ')) $catalog[$name][$tv] = (string)$core;
-          }
-          $hits = []; $multi = 0; $protectedDuplicate = []; $captionHits = [];
-          foreach ($archiveRows as $url=>$post) {
-              $caption = $normalize($post['caption']);
-              $matched = [];
-              foreach ($catalog as $name=>$hotelIds) {
-                  if (str_contains(' '.$caption.' ',' '.$name.' ')) $matched += $hotelIds;
-              }
-              $captionHits[$url] = array_map('intval',array_keys($matched));
-              if (count($matched) > 1) { $multi++; continue; }
-              if (count($matched) !== 1) continue;
-              $tv = array_key_first($matched);
-              if (isset($tvSets['anytour'][$tv])) { $protectedDuplicate[$tv]=true; continue; }
-              $hits[$tv][] = ['tv'=>$tv,'name'=>$matched[$tv],'target_url'=>$url,'media'=>$post['media']];
-          }
-          $shortlist = array_values(array_filter($hits,static fn(array $entries)=>count($entries)===1));
-          $out['named_candidate_scan'] = ['feed_titles'=>count($maxNames),'distinct_full_names'=>count($catalog),
-              'multi_hotel_posts_excluded'=>$multi,'duplicate_old_channel_tv_excluded'=>count($protectedDuplicate),
-              'unique_candidates'=>count($shortlist),'candidates'=>array_map(static fn(array $entries)=>$entries[0],array_slice($shortlist,0,45))];
-          $sourceByTv = [];
-          foreach ($sourceUrls as $sourceUrl=>$tv) {
-              if (isset($sourceByTv[$tv])) continue;
-              $sourceByTv[$tv] = $sourceUrl;
-          }
-          $out['first_six_pair_checks'] = [];
-          foreach ($six as $row) {
-              $tv = $row['tv']; $proof = $targetVerified[$tv]??null; $src = $exactNativeSources[$tv]??null;
-              $out['first_six_pair_checks'][] = ['tv'=>$tv,'target'=>$row['url'],'target_proof'=>$proof,'source_proof'=>$src,
-                  'overlaps_old_channel'=>isset($tvSets['anytour'][$tv]),
-                  'exact_caption_catalog_tv'=>($captionHits[$row['url']]??[])===[$tv]];
-          }
-          $classCounts = [];
-          $inventory = [];
-          foreach ($targetPosts as $row) {
-              $candidateTv = $captionHits[$row['url']]??[];
-              $isMulti = count($candidateTv)>1;
-              $class = 'other_or_unidentified';
-              if ($isMulti) $class = 'multi_hotel_exact_mentions';
-              elseif ($row['media'] === ['image']) $class = 'single_photo';
-              elseif ($row['media'] === ['video'] && count($candidateTv)===1) $class = 'named_single_video';
-              elseif ($row['media'] === ['video'] && !$row['has_caption']) $class = 'captionless_video';
-              elseif ($row['media'] === ['video']) $class = 'captioned_video_hotel_unconfirmed';
-              if (!isset($targetExpected[$row['url']])) $classCounts[$class] = ($classCounts[$class]??0)+1;
-              $inventory[] = ['url'=>$row['url'],'mid'=>$row['mid'],'category'=>$class,'catalog_name_match_tv'=>$candidateTv,
-                  'accepted_in_first_channel'=>array_values(array_filter($candidateTv,static fn(int $tv)=>isset($tvSets['anytour'][$tv]))),
-                  'first_wave'=>isset($targetExpected[$row['url']])];
-          }
-          $out['remaining_archive_class_counts'] = $classCounts;
-          $review = [];
-          $counts = ['clear_comparison'=>0,'old_channel_duplicate'=>0,'for_manual_identity_review'=>0];
-          foreach ($archiveRows as $url=>$target) {
-              $matches = $captionHits[$url]??[];
-              if (isset($targetExpected[$url])) continue;
-              $caption = $target['caption'];
-              $markers = preg_match_all('/^.{0,115}?(?:[1-5]\h*(?:\*|★))(?:\h|$)/mu',$caption) ?: 0;
-              $multi = $markers>=2 || count($matches)>1
-                  || preg_match('/(?:подборк\p{L}* (?:туров|отелей)|вариант\p{L}* отелей|список .{0,30}отелей|предложения в .{0,40}отели|видео с разных отелей)/iu',$caption);
-              if ($multi) { $counts['clear_comparison']++; continue; }
-              if (count($matches)===1 && isset($tvSets['anytour'][$matches[0]])) { $counts['old_channel_duplicate']++; continue; }
-              if (!in_array($target['media'],[['image'],['video']],true)) continue;
-              $lines = preg_split('/\R/u',$caption) ?: [];
-              $lines = array_values(array_filter(array_map('trim',$lines),static fn(string $line)=>$line!==''));
-              $likely = preg_match('/(?:отел\p{L}*|resort|village|hotel|palace|beach|отдыхали|наш номер)/ui',$caption) === 1;
-              $review[] = ['target'=>$url,'media'=>$target['media'][0],'mid'=>$targetPosts[$url]['mid']??'',
-                  'markers'=>$markers,'likely_mentions_hotel'=>$likely,'existing_matches'=>$matches,
-                  'first_lines'=>array_map(static fn(string $line)=>mb_substr($line,0,180),array_slice($lines,0,3))];
-              $counts['for_manual_identity_review']++;
-          }
-          $forms = [];
-          foreach ($review as $row) {
-              if (!$row['likely_mentions_hotel']) continue;
-              $links = $archiveRows[$row['target']]['form_links']??[];
-              if (count($links)!==1) continue;
-              $forms[] = ['target'=>$row['target'],'mid'=>$row['mid'],'media'=>$row['media'],'form'=>$links[0]];
-          }
-          $out['native_form_candidates']=$forms;
-          $out['canonical_source_by_tv']=array_map(static fn(string $url)=>[$url,isset($seenSourceUrls[$url])],$sourceByTv);
-          $out['accepted_tv_ids']=array_map('intval',array_keys($tvSets['anytour']??[]));
-          $out['expanded_archive_screen_counts']=$counts;
-          $out['observed_at'] = gmdate(DATE_ATOM);
-              $out['ok'] = true;
-          } catch (Throwable $e) {
-              $out['ok'] = false;
-              $out['reason'] = $e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D',$e->getMessage()) ? $e->getMessage() : get_class($e);
-          }
-          echo 'TWO_MAX_CHANNELS ',json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
-          exit(($out['ok'] ?? false) ? 0 : 2);
+          echo 'TWO_MAX_ADDRESS_PREFLIGHT ',json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
+          exit($out['ok']?0:2);
           PHP
           php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
@@ -405,11 +148,5 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          line = next(x for x in Path('pub/registry.json').read_text().splitlines() if x.startswith('TWO_MAX_CHANNELS {'))
-          result = json.loads(line.split(' ', 1)[1])
-          assert result['ok'] and result['channels']['channel_anytour']['complete']
-          print('SECOND_MAX_TWO_VIDEO_PREFLIGHT '+json.dumps({'pairs':result['first_six_pair_checks'],'provider_writes':0},ensure_ascii=False))
-          PY
+          cat pub/registry.json
+          grep -q '^TWO_MAX_ADDRESS_PREFLIGHT .*"ok":true' pub/registry.json
