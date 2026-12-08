@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '01adb6eec422c822669b75e5fb88e04eccca9a1a' &&
+      github.event.before == '30dc5c1dc0ea30d2161da1a1e13454ec7348874d' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -83,7 +83,9 @@ jobs:
                   if ($tv > 0) {
                       $titles[$tv][] = $post + ['title' => $title];
                   }
-                  foreach ($namesToCheck as [$label, ...$aliases]) {
+                  foreach ($namesToCheck as $names) {
+                  $label = $names[0];
+                  $aliases = array_slice($names, 1);
                       foreach ($aliases as $alias) {
                           if (mb_stripos($title, $alias) !== false) {
                               $knownNames[$label][] = $post + ['title' => $title];
@@ -91,11 +93,12 @@ jobs:
                           }
                       }
                   }
-                  foreach ($snap['attachments'] ?? [] as $attach) {
+                  $videoIds = is_array($snap) ? ChannelPostIncomingAdapter::maxVideoIds($snap) : [];
+              foreach ($snap['attachments'] ?? [] as $index => $attach) {
                       if (($attach['type'] ?? '') !== 'video') {
                           continue;
                       }
-                      $id = (string)($attach['video_id'] ?? $attach['payload']['video_id'] ?? '');
+                      $id = (string)($videoIds[$index] ?? '');
                       if (ctype_digit($id)) {
                           $byVideo[$id][] = $post + ['title' => $title];
                       }
@@ -158,9 +161,10 @@ jobs:
                       $snap = ChannelPostIncomingAdapter::maxSnapshot($m);
                       $attachments = [];
                       $exactCopies = [];
-                      foreach ($snap['attachments'] ?? [] as $attach) {
+                      $videoIds = is_array($snap) ? ChannelPostIncomingAdapter::maxVideoIds($snap) : [];
+                  foreach ($snap['attachments'] ?? [] as $index => $attach) {
                           $type = (string)($attach['type'] ?? '');
-                          $id = (string)($attach['video_id'] ?? $attach['photo_id'] ?? $attach['payload']['video_id'] ?? '');
+                          $id = (string)($videoIds[$index] ?? $attach['photo_id'] ?? '');
                           $attachments[] = [$type, $id !== '' ? $id : null];
                           if ($type === 'video' && $id !== '' && isset($byVideo[$id])) {
                               $exactCopies[$id] = array_slice($byVideo[$id], 0, 8);
