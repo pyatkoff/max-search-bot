@@ -1,0 +1,38 @@
+name: Audit active Direct and XML destinations for Telegram v36
+on:
+  push:
+    branches: [audit/anytour-telegram-v36-ads-20261208]
+    paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml]
+permissions:
+  contents: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read existing Direct account and publisher XML without writes
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 10f2f3552e85fff350d6475bd33050fe1402eccfca44ff064d728753c1454f80
+          TARGET_LIST_SHA256: cbdb0173a32ab9b0cd7b8ef8f2e615bebd3b63bef15f68897bdec074c03290d8
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
+          python3 audit/telegram-v36-direct-runner.py
+      - name: Retain the sanitized target evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v36-ads
+          path: telegram-v36-ads.json
+          retention-days: 7
+          if-no-files-found: error
