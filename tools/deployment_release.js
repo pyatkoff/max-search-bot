@@ -819,7 +819,10 @@ async function requirePublicationStep(api,run,location,producerAttempt,closed) {
       :own[0].status==='in_progress'&&own[0].conclusion===null),'publication_job_unconfirmed');
   const named=(r.phase==='pending_terminal'?TERMINAL_BINDING_STEP:PENDING_BINDING_STEP)+recordDigest;
   const steps=own[0].steps.filter(s=>s.name===named);
-  if(!steps.length){
+  const pr1921=r.closure?.recovery?.kind==='pr1921_unstarted_gates_v1'
+    ||(r.phase==='pending_closure'&&r.repository_sha==='597ba988608322f5cb73ea878af5f1cc96f87019'
+      &&r.release.run_id==='48100029586');
+  if(!steps.length&&pr1921){
     const retained=await require('./release_slot_1921_recovery').authenticateUpload(api,run,location,own[0],producerAttempt);
     if(retained)steps.push(retained);
   }
@@ -1285,7 +1288,8 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       || [require('./telegram_health_1894_forward').HEALTH_JOB,require('./telegram_health_1894_forward').CLOSER_JOB].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
       || require('./partial_install_1918_forward').allowedLog(job)
-      || require('./release_slot_1921_recovery').allowedLog(job)
+      || ([147602751874,147602752842,147602750054,147602752420,147602753262].includes(job)
+        &&require('./release_slot_1921_recovery').allowedLog(job))
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
     const response=await request('https://api.github.com'+API_ROOT+'/actions/jobs/'+job+'/logs',headers(false),'manual',2*1024*1024);
