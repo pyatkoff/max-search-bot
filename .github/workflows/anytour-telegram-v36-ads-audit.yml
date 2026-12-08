@@ -1,8 +1,8 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: Read current Telegram advertising exclusions for the PR1923 transfer
+run-name: Check exact historical photo replacements /1708 and /1721
 on:
   push:
-    branches: [audit/anytour-telegram-v36-ads-20261208-15510100]
+    branches: [audit/anytour-telegram-v36-ads-20261208-17081721]
     paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
 permissions:
   contents: read
@@ -24,10 +24,10 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 92a9d555dbd932d78bc64fa310025294ad87ba1e70393ac55d902345856c5cc8
-          TARGET_LIST_SHA256: cbdb0173a32ab9b0cd7b8ef8f2e615bebd3b63bef15f68897bdec074c03290d8
+          READER_SHA256: cb72e93355b52b99b47aeb23a42acee91411a97b21ee142ffa1614df41f52886
+          TARGET_LIST_SHA256: f4c3d9b73021cdc7c01b22f6968a166f986f3f9646027a6462a8d4dd85a0d619
           TARGET_COUNT: "100"
-          TARGET_SCOPE: v36-2-101
+          TARGET_SCOPE: tg-v38-two-replacement-targets
         run: |
           set -euo pipefail
           printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
