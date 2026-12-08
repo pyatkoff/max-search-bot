@@ -250,7 +250,11 @@ CHANGE_FIELDS = {
     "budget": re.compile(r"\b(?:бюджет\w*|тыс\w*|руб\w*|дороже|дешевле)\b|₽", re.I),
     "destination": re.compile(r"\b(?:направлени\w*|стран[ауые]|турци\w*|егип\w*|таиланд\w*|оаэ|вьетнам\w*|мальдив\w*|шри[ -]ланк\w*)\b", re.I),
 }
-CHANGE_CUE = re.compile(r"\b(?:вместо|друг\w*|лучше|тогда|поменя\w*|передум\w*|перенес\w*|исправ\w*|теперь|всё-таки|все-таки|не)\b", re.I)
+CHANGE_CUE = re.compile(
+    r"\b(?:вместо|друг\w*|лучше|тогда|поменя\w*|передум\w*|перенес\w*|"
+    r"исправ\w*|теперь|всё-таки|все-таки|можно|если|вариант\w*|не)\b",
+    re.I,
+)
 BOT_GREETINGS = {"здравствуйте", "добрый день", "добрый вечер", "доброе утро", "привет"}
 COMPACT_SCHEMA = (
     "\n\nmessages: [роль, текст] или [роль, текст, метаданные] в исходном порядке."
@@ -409,7 +413,10 @@ def compare_context(port, worker, root, save_review=False, use_focus=False, limi
         compact = focused_context(prompt, focus[case_id]) if focus else compact_context(prompt)
         schema = COMPACT_SCHEMA
         if focus:
-            schema += "\ncurrent_conditions — указанные клиентом действующие условия. Учитывай последнее изменение."
+            schema += (
+                "\ncurrent_conditions — выдержки из последних применимых сообщений клиента. "
+                "Учитывай оговорки клиента. У разных направлений или поездок могут быть разные условия."
+            )
         variants = [
             ("current", system, prompt),
             ("compact", system + schema, compact),
