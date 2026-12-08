@@ -5,6 +5,8 @@ require_once __DIR__.'/ManagerPreparationOAuth.php';
 /** Hotel metadata tools only. The canonical MCP owner enforces the hotel grant. */
 final class HotelWorkMcpAdapter
 {
+    private const COLLECTOR_STATUS_SELECTOR = 'collector/status';
+
     public const NAMES = ['hotel_work_create','hotel_work_status','hotel_work_claim',
         'hotel_work_started','hotel_work_complete','hotel_work_release','hotel_work_skip_research',
         'hotel_work_handoff_preflight','hotel_work_handoff_connection','hotel_work_resolve_existing_run',
@@ -72,8 +74,8 @@ final class HotelWorkMcpAdapter
                     'start_country'=>['type'=>'string','enum'=>['EG','TH','VN','TR'],'default'=>'EG'],
                     'phase_counter'=>['type'=>'integer','minimum'=>0,'maximum'=>1,'default'=>0], 'baseline_sha256'=>$sha],
                 ['queue_id','baseline_sha256'],false],
-            ['hotel_work_status','Read one owned hotel-work queue, current stage, delivery state, accepted batch count and bounded private subscription metadata. Subscription state is not proof of host delivery or worker execution. Metadata only; no hotel files, callbacks, secrets or customer context.',
-                ['queue_id'=>$id],['queue_id'],true],
+            ['hotel_work_status','Read one owned hotel-work queue, current stage, delivery state, accepted batch count and bounded private subscription metadata. Subscription state is not proof of host delivery or worker execution. Use queue_id collector/status for the read-only VPS collector health report. Metadata only; no hotel files, callbacks, secrets or customer context.',
+                ['queue_id'=>['type'=>'string','pattern'=>'^(?:[A-Za-z0-9_-]{1,80}|collector/status),['queue_id'],true],]],['queue_id'],true],
             ['hotel_work_claim','Claim the exact ready hotel stage before asking the existing worker to run. After a delivery resume, pass expected_pending_event_id from the actual trusted signed pending event; the server checks it atomically against the current delivery identity. Never manufacture this proof from status metadata. Repeated claims never authorize replay. Preserve the client-held claim key; unknown outcomes remain held.',
                 $claim+['expected_pending_event_id'=>['type'=>'string','pattern'=>'^hotel_evt_[a-f0-9]{64}$']],array_keys($claim),false],
             ['hotel_work_started','Attest the actual existing worker run bound to your hotel-stage claim. This does not launch a worker; do not invent a run identifier.',
@@ -139,8 +141,9 @@ final class HotelWorkMcpAdapter
         if (!in_array($name,self::NAMES,true)||$admin<=0||!preg_match('/\A[a-f0-9]{32}\z/D',$connection)) throw new InvalidArgumentException();
         if (strlen(json_encode($args,JSON_THROW_ON_ERROR))>16384) throw new InvalidArgumentException();
         $operation=substr($name,strlen('hotel_work_'));
-        if ($operation==='collector_status') {
-            if ($args!==[]) throw new InvalidArgumentException();
+        $collectorStatusThroughQueue = $operation==='status' && $args===['queue_id'=>self::COLLECTOR_STATUS_SELECTOR];
+        if ($operation==='collector_status' || $collectorStatusThroughQueue) {
+            if ($operation==='collector_status' && $args!==[]) throw new InvalidArgumentException();
             require_once __DIR__.'/HotelCollectorStatus.php';
             return ['ok'=>true,'collector'=>HotelCollectorStatus::read(dirname(__DIR__))];
         }
