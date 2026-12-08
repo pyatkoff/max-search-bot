@@ -273,10 +273,13 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
     return;
   }
   const partial1918 = require('./partial_install_1918_forward');
-  if (context.baseSha === partial1918.BASE) {
+  if ([partial1918.BASE, partial1918.RESUME_BASE].includes(context.baseSha)) {
+    const resume = context.baseSha === partial1918.RESUME_BASE;
+    const branch = resume ? partial1918.RESUME_BRANCH : partial1918.BRANCH;
     const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
-    if (target?.head?.ref === partial1918.BRANCH) {
-      const proof = await partial1918.proveForward({api,pr:context.prNumber,head:context.headSha,
+    if (target?.head?.ref === branch) {
+      const prove = resume ? partial1918.proveResume : partial1918.proveForward;
+      const proof = await prove({api,pr:context.prNumber,head:context.headSha,
         phase:context.publisher ? 'after_handoff' : 'before_handoff'});
       if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
         proof.binding.owner_id !== context.publisher.owner_id ||

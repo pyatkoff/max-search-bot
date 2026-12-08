@@ -1274,6 +1274,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       141778904478,142256419699,146038871459,146039427820,RANKED_PREWRITE_REFUSAL.job].includes(job)
       || [require('./telegram_health_1894_forward').HEALTH_JOB,require('./telegram_health_1894_forward').CLOSER_JOB].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
+      || require('./partial_install_1918_forward').allowedLog(job)
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
     const response=await request('https://api.github.com'+API_ROOT+'/actions/jobs/'+job+'/logs',headers(false),'manual',2*1024*1024);
@@ -1854,14 +1855,19 @@ async function admitForwardInstallation(api,c,event) {
   requireValue(commit?.sha===c.sha&&Array.isArray(commit.parents)&&commit.parents.length>=1&&commit.parents.length<=2
     &&commit.parents.every(parent=>sha(parent.sha)),'forward_source_unconfirmed');
   const partial1918 = require('./partial_install_1918_forward');
-  if (event.before === partial1918.BASE || commit.parents.some(parent => parent.sha === partial1918.BASE)) {
+  const partial1918Base = [partial1918.BASE, partial1918.RESUME_BASE].find(base =>
+    event.before === base || commit.parents.some(parent => parent.sha === base));
+  if (partial1918Base) {
+    const resume = partial1918Base === partial1918.RESUME_BASE;
+    const branch = resume ? partial1918.RESUME_BRANCH : partial1918.BRANCH;
     requireValue(c.event === 'push' && c.attempt === 1 && event.forced === false &&
-      event.before === partial1918.BASE && event.after === c.sha &&
-      commit.parents.length === 2 && commit.parents[0].sha === partial1918.BASE, 'invalid_partial_1918_source');
+      event.before === partial1918Base && event.after === c.sha &&
+      commit.parents.length === 2 && commit.parents[0].sha === partial1918Base, 'invalid_partial_1918_source');
     const pulls = await get('/commits/' + c.sha + '/pulls?per_page=100');
     requireValue(Array.isArray(pulls) && pulls.length === 1 &&
-      pulls[0].merge_commit_sha === c.sha && pulls[0].head?.ref === partial1918.BRANCH, 'untrusted_1918_successor');
-    await partial1918.proveForward({api,pr:pulls[0].number,head:commit.parents[1].sha,
+      pulls[0].merge_commit_sha === c.sha && pulls[0].head?.ref === branch, 'untrusted_1918_successor');
+    const prove = resume ? partial1918.proveResume : partial1918.proveForward;
+    await prove({api,pr:pulls[0].number,head:commit.parents[1].sha,
       phase:'installation',source:c.sha,runId:c.id,event});
     return {expectedCheckout:partial1918.BASE};
   }
