@@ -141,8 +141,11 @@ final class HotelWorkMcpAdapter
         $operation=substr($name,strlen('hotel_work_'));
         if ($operation==='collector_status') {
             if ($args!==[]) throw new InvalidArgumentException();
-            require_once __DIR__.'/HotelCollectorStatus.php';
-            return ['ok'=>true,'collector'=>HotelCollectorStatus::read(dirname(__DIR__))];
+            require_once __DIR__.'/HotelCollectorDelivery.php';
+            $root = dirname(__DIR__);
+            $collector = HotelCollectorStatus::read($root);
+            $collector['delivery'] = HotelCollectorDelivery::latest($root);
+            return ['ok'=>true,'collector'=>$collector];
         }
         $attemptFields=['queue_id','stage_id','baseline_sha256','expected_caller_connection_id','expected_current_run_id'];
         $attemptAllowed=match ($operation) {
