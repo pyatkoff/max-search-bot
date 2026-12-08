@@ -1,4 +1,4 @@
-name: Recheck ten admitted v36 Telegram candidates on the installed APP
+name: Diagnose ten admitted v36 Telegram candidates on the installed APP
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261208]
@@ -116,6 +116,7 @@ jobs:
           $result = [];
           foreach ($rows as $item) {
               $mid = $item['mid'];
+              $native = null;
               try {
                   if (isset($item['hold'])) throw new RuntimeException($item['hold']);
                   Reader\requirePost($item['tvid'] !== null && $item['source_mid'] !== null, 'pair_missing_from_current_cards');
@@ -173,8 +174,30 @@ jobs:
                   ];
               } catch (RuntimeException $error) {
                   $code = $error->getMessage();
-                  $result[] = $item + ['state'=>'held_before_provider',
+                  $diagnostic = null;
+                  if ($code === 'transfer_source_version_changed' && is_array($native)) {
+                      $again = $registry->publication((int)$native['source_publication_id']);
+                      $diagnostic = [
+                          'expected_version'=>$native['source_version_id'],
+                          'actual_version'=>$again['version_id'] ?? null,
+                          'project_match'=>($again['project_key'] ?? null) === 'anytour',
+                          'platform_match'=>($again['platform'] ?? null) === 'telegram',
+                          'bot_match'=>($again['bot_key'] ?? null) === 'anyru_bot',
+                          'channel_match'=>($again['channel_id'] ?? null) === '-1002262666616',
+                          'message_match'=>($again['message_id'] ?? null) === $native['source_message_id'],
+                          'state'=>($again['state'] ?? null),
+                          'version_match'=>($again['version_id'] ?? null) === $native['source_version_id'],
+                          'content_match'=>is_string($again['content_hash'] ?? null) && is_string($native['source_content_hash'])
+                              && hash_equals($native['source_content_hash'],$again['content_hash']),
+                          'caption_match'=>is_string($again['snapshot']['text'] ?? null)
+                              && hash_equals($native['source_caption_sha256'],hash('sha256',$again['snapshot']['text'])),
+                          'hotel'=>(int)($again['snapshot']['metadata']['hotel_catalog_id'] ?? 0),
+                      ];
+                  }
+                  $held = $item + ['state'=>'held_before_provider',
                       'reason'=>preg_match('/^[a-z0-9_]{1,90}$/D',$code) ? $code : 'preflight_unconfirmed'];
+                  if ($diagnostic !== null) $held['source_diagnostic'] = $diagnostic;
+                  $result[] = $held;
               }
           }
           Reader\transferRuntime($root, $app);
