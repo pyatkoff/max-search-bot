@@ -394,6 +394,63 @@ function hook_reconcile_tv109_feed(array &$state,$lock,array $history,string $in
     ];
 }
 
+/** Close the original TV95159 journal after rereading the existing publications' evidence. */
+function hook_reconcile_tv95159_feed(array &$state,$lock,array $history,string $installed,array &$out,
+    callable $checkWindow,string $collectorRunId):void {
+    if (!is_array($state['nightly_cycle']??null) || !monitor_hook_tv95159_original_cycle($state['nightly_cycle'])) return;
+    $size = fstat($lock)['size'];
+    $start = max(0,$size-4194304);
+    hook_need(fseek($lock,$start)===0,'hook_tv95159_pending_changed_stop');
+    $tail = stream_get_contents($lock,4194304);
+    hook_need(is_string($tail) && strlen($tail)===$size-$start && str_ends_with($tail,"\n"),'hook_tv95159_pending_changed_stop');
+    $last = strrpos(substr($tail,0,-1),"\n");
+    hook_need($start===0 || $last!==false,'hook_tv95159_pending_changed_stop');
+    $tailHash=hash('sha256',substr($tail,$last===false?0:$last+1));
+    $files=monitor_hook_tv95159_pending_files($state,$tailHash);
+    if ($files===null) return;
+    $pending=$state['pending'];
+    $operation=$pending['operation'];
+    $proof=monitor_hook_tv95159_recovery_proof();
+    hook_need($collectorRunId!==$proof['collector_run_id']
+        && !isset($history['attempted_runs']['run:'.$collectorRunId]),'hook_tv95159_replay_stop');
+    $journal=hook_journal($operation);
+    $binding=$journal['feed_binding']??null;
+    hook_need(is_array($journal) && is_array($binding) && !isset($journal['terminal'])
+        && ($binding['tourvisor_hotel_id']??null)===95159
+        && is_string($journal['manifest_hash']??null),'hook_tv95159_posts_unresolved_stop');
+    $binding['operation']=$operation;
+    $binding['manifest_hash']=$journal['manifest_hash'];
+    // Evaluate the old receipt at its historical observation window. No offer is republished here.
+    monitor_price_confirmed_journal($journal,$binding,monitor_price_time($pending['at']));
+    $deadline=$out['native_receipt']['deadline']??null;
+    $hashes=hook_measure($out,'recovery_feed_readback',static function () use ($files,$deadline):array {
+        $hashes=[];
+        foreach ($files as $file) {
+            $name=$file['name'];
+            $local=hook_read(getcwd().'/feed/'.$name,4000000);
+            hook_need(strlen($local)===$file['bytes'] && hash('sha256',$local)===$file['sha256'],
+                'hook_tv95159_feed_evidence_changed_stop');
+            hook_verify_public_feed('https://app.anytoour.ru/feed/'.$name,$file['sha256'],$deadline);
+            $hashes[$name]=$file['sha256'];
+        }
+        return $hashes;
+    });
+    hook_measure($out,'writer_permit',$checkWindow);
+    hook_need(hook_runtime()===$installed && hook_journal($operation)===$journal,'hook_tv95159_pending_changed_stop');
+    foreach ($hashes as $name=>$hash) {
+        hook_need(hash('sha256',hook_read(getcwd().'/feed/'.$name,4000000))===$hash,
+            'hook_tv95159_feed_evidence_changed_stop');
+    }
+    $closed=monitor_hook_close_tv95159_feed($state,$tailHash,$hashes,time());
+    hook_append($lock,$closed);
+    $state=$closed;
+    $out['reconciled_prior_collector']=[
+        'collector_run_id'=>$proof['collector_run_id'],'operation'=>$operation,
+        'feed_operation'=>$pending['feed_operation'],'state'=>'interrupted_reconciled',
+        'post_writes'=>0,'feed_writes'=>0,
+    ];
+}
+
 /** Claim the collector's existing advisory lock and read its private original receipt. */
 function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
@@ -644,6 +701,7 @@ try{
         }
         if ($native && $standing) {
             hook_reconcile_tv109_feed($state,$lock,$history,$installed,$out,$checkWindow,$collectorRunId);
+            hook_reconcile_tv95159_feed($state,$lock,$history,$installed,$out,$checkWindow,$collectorRunId);
         }
         $attemptedRuns=$history['attempted_runs'];
         $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
