@@ -69,18 +69,20 @@ foreach ($jobRows as $row) {
 $inventoryJob = $deployJobs['verify-inventory'] ?? '';
 $syntaxJob = $deployJobs['verify-syntax'] ?? '';
 $groupsJob = $deployJobs['verify-groups'] ?? '';
+$appleJob = $deployJobs['verify-apple-service39'] ?? '';
 $verifyJob = $deployJobs['verify'] ?? '';
 $deployJob = $deployJobs['deploy'] ?? '';
 $sourceGateRows=[];
-preg_match('/^      - name: Require the complete deployment verification\\n(.*?)(?=^      - name:|\\z)/ms', $deployJob, $sourceGateRows);
+preg_match('/^      - name: Require the complete deployment verification with AppleService39\\n(.*?)(?=^      - name:|\\z)/ms', $deployJob, $sourceGateRows);
 $sourceGate = $sourceGateRows[1] ?? '';
 manifestCheck('deployment retains distinct source checks, aggregate and install jobs',
-    $uniqueJobs && $inventoryJob !== '' && $syntaxJob !== '' && $groupsJob !== '' && $verifyJob !== '' && $deployJob !== '');
-manifestCheck('deployment routes the full architecture suite to three lanes and keeps inventory first in core',
+    $uniqueJobs && $inventoryJob !== '' && $syntaxJob !== '' && $groupsJob !== '' && $appleJob !== '' && $verifyJob !== '' && $deployJob !== '');
+manifestCheck('deployment routes the full architecture suite to four lanes and keeps inventory first in core',
     substr_count($inventoryJob, 'php tests/run_required_group.php architecture ci-apple-coverage') === 1
     && substr_count($inventoryJob, 'php tests/run_required_group.php architecture ci-apple-device') === 1
     && substr_count($groupsJob, 'php tests/run_required_group.php architecture ci-deploy-architecture-core') === 1
     && substr_count($groupsJob, 'php tests/run_required_group.php architecture ci-deploy-apple-publisher') === 1
+    && substr_count($appleJob, 'php tests/run_required_group.php architecture ci-deploy-apple-application') === 1
     && substr_count($inventoryJob, 'php tests/run_required_group.php architecture "$DEPLOY_CHECK_PROFILE"') === 1
     && ($manifest['architecture'][0] ?? null) === 'php tests/run_required_checks_inventory_regression.php');
 
@@ -105,6 +107,7 @@ manifestCheck('two deployment lanes plus preflight cover every catalog group exa
 manifestCheck('architecture and application lanes run independently with bounded concurrency',
     preg_match('/^    needs: verify-syntax$/m', $inventoryJob) === 1
     && preg_match('/^    needs: verify-syntax$/m', $groupsJob) === 1
+    && preg_match('/^    needs: verify-syntax$/m', $appleJob) === 1
     && preg_match('/^      fail-fast: false$/m', $groupsJob) === 1
     && preg_match('/^      max-parallel: 2$/m', $groupsJob) === 1
     && str_contains($groupsJob, 'DEPLOY_CHECK_GROUPS: ${{ matrix.groups }}')
@@ -153,7 +156,8 @@ try {
     sort($expectedChecks);
     foreach ([
         'PR' => ['ci-architecture-core', 'ci-apple-coverage', 'ci-apple-device'],
-        'Deploy' => ['ci-deploy-architecture-core', 'ci-apple-coverage', 'ci-apple-device', 'ci-deploy-apple-publisher'],
+        'Deploy' => ['ci-deploy-architecture-core', 'ci-apple-coverage', 'ci-apple-device',
+             'ci-deploy-apple-publisher', 'ci-deploy-apple-application'],
     ] as $scope => $profiles) {
         $valid = true;
         $selected = [];
@@ -171,14 +175,32 @@ try {
     [, $deployPublisher] = probeArchitectureProfile($fixture, 'ci-deploy-apple-publisher');
     manifestCheck('only Deploy moves the Apple publisher out of the core',
         in_array($publisher, array_column($prCore, 1), true) && array_column($deployPublisher, 1) === [$publisher]);
+    $expectedAppleApplication = [
+        'php tests/run_appleservice39_telegram_connection_regression.php',
+        'php tests/run_appleservice39_telegram_ingress_regression.php',
+        'php tests/run_appleservice39_telegram_device_publisher_regression.php',
+        'php tests/run_appleservice39_setup_regression.php',
+        'php tests/run_appleservice39_search_plan_regression.php',
+        'php tests/run_appleservice39_search_publisher_regression.php',
+    ];
+    [, $appleApplication] = probeArchitectureProfile($fixture, 'ci-deploy-apple-application');
+    manifestCheck('the separated job runs exactly the six AppleService39 checks',
+        array_column($appleApplication, 1) === $expectedAppleApplication
+        && array_diff($expectedAppleApplication, array_column($prCore, 1)) === []);
     $withoutPublisher = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] !== $publisher));
     $publisherRows = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] === $publisher));
-    foreach ([$withoutPublisher, [...$architecture, ...$publisherRows]] as $invalidArchitecture) {
+    $appleCommand = $expectedAppleApplication[0];
+    $withoutAppleCheck = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] !== $appleCommand));
+    $appleRows = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] === $appleCommand));
+    foreach ([$withoutPublisher, [...$architecture, ...$publisherRows],
+              $withoutAppleCheck, [...$architecture, ...$appleRows]] as $invalidArchitecture) {
         $writeFixture($invalidArchitecture);
         [$coreStatus, $coreChecks] = probeArchitectureProfile($fixture, 'ci-deploy-architecture-core');
         [$publisherStatus, $publisherChecks] = probeArchitectureProfile($fixture, 'ci-deploy-apple-publisher');
+        [$appleStatus, $appleChecks] = probeArchitectureProfile($fixture, 'ci-deploy-apple-application');
         manifestCheck('Deploy selectors refuse an incomplete or repeated split command before execution',
-            $coreStatus === 2 && $publisherStatus === 2 && $coreChecks === [] && $publisherChecks === []);
+            $coreStatus === 2 && $publisherStatus === 2 && $appleStatus === 2
+            && $coreChecks === [] && $publisherChecks === [] && $appleChecks === []);
     }
 } finally {
     foreach ($executables as $executable) {
@@ -200,7 +222,7 @@ manifestCheck('deployment syntax still covers every non-vendor PHP file',
 
 $runtimePinned = true;
 $noIgnoredChecks = true;
-foreach ([$inventoryJob, $syntaxJob, $groupsJob] as $job) {
+foreach ([$inventoryJob, $syntaxJob, $groupsJob, $appleJob] as $job) {
     $runtimePinned = $runtimePinned
         && preg_match('/^    runs-on: ubuntu-latest$/m', $job) === 1
         && str_contains($job, "        uses: actions/checkout@v4\n        with:\n          ref: \${{ github.sha }}")
@@ -210,11 +232,11 @@ foreach ([$inventoryJob, $syntaxJob, $groupsJob] as $job) {
 manifestCheck('every deployment source check uses the exact SHA and original PHP 8.3 environment', $runtimePinned);
 manifestCheck('deployment source checks cannot be conditionally skipped or ignore failures',
     $noIgnoredChecks && preg_match('/^defaults:/m', $deployment) === 0);
-manifestCheck('deployment aggregate always requires all three source-check results',
+manifestCheck('deployment aggregate always requires all four source-check results',
     preg_match('/^    if: always\(\)$/m', $deployJob) === 1
-    && preg_match('/^    needs: \[verify-inventory, verify-syntax, verify-groups\]$/m', $deployJob) === 1
+    && preg_match('/^    needs: \[verify-inventory, verify-syntax, verify-groups, verify-apple-service39\]$/m', $deployJob) === 1
     && $sourceGate !== '' && !str_contains($sourceGate, 'continue-on-error:')
-    && strpos($deployJob, '- name: Require the complete deployment verification') < strpos($deployJob, '- name: Checkout exact deployment SHA'));
+    && strpos($deployJob, '- name: Require the complete deployment verification with AppleService39') < strpos($deployJob, '- name: Checkout exact deployment SHA'));
 manifestCheck('production synchronization still requires successful verification',
     preg_match('/^    needs: deploy$/m', $verifyJob) === 1
     && preg_match('/^    (?:if|continue-on-error):/m', $verifyJob) === 0
@@ -224,6 +246,7 @@ $gateInputs = [
     'INVENTORY_RESULT' => 'verify-inventory',
     'SYNTAX_RESULT' => 'verify-syntax',
     'CHECK_GROUPS_RESULT' => 'verify-groups',
+    'APPLE_CHECKS_RESULT' => 'verify-apple-service39',
 ];
 $environmentRows = [];
 preg_match_all('/^          ([A-Z_]+): ([^\n]+)$/m', $sourceGate, $environmentRows, PREG_SET_ORDER);
@@ -243,9 +266,9 @@ $gate = count($gateBlocks) === 1 ? (string)preg_replace('/^ {10}/m', '', $gateBl
 // Only the finite status-test body is executable in this fixture. Keep the
 // source text itself; the positive/negative checks below do not reimplement it.
 $gateLines = array_values(array_filter(explode("\n", trim($gate)), static fn($line) => trim($line) !== ''));
-$safeGate = count($gateLines) === 4 && array_shift($gateLines) === 'test "$GITHUB_RUN_ATTEMPT" = 1';
+$safeGate = count($gateLines) === 5 && array_shift($gateLines) === 'test "$GITHUB_RUN_ATTEMPT" = 1';
 foreach ($gateLines as $line) {
-    $safeGate = $safeGate && preg_match('/^test "\$(?:INVENTORY_RESULT|SYNTAX_RESULT|CHECK_GROUPS_RESULT)" = success$/D', $line) === 1;
+    $safeGate = $safeGate && preg_match('/^test "\$(?:INVENTORY_RESULT|SYNTAX_RESULT|CHECK_GROUPS_RESULT|APPLE_CHECKS_RESULT)" = success$/D', $line) === 1;
 }
 manifestCheck('deployment aggregate exposes one bounded executable status gate', $safeGate);
 

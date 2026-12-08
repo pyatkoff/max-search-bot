@@ -832,6 +832,26 @@ async function verifyReleaseRecovery() {
     return firstApi(m,p);
   }}),'installation_unconfirmed','failed provenance or installer cannot publish accepted telemetry');
 
+  const appleJob={...copy(f.originals[0]),id:999,name:'verify / apple-service39'};
+  const appleGate='Require the complete deployment verification with AppleService39';
+  const withApple=async (change=jobs=>jobs)=>M.admitVerification({env:firstEnv,api:async (method,path)=>{
+    if(!path.includes('/attempts/1/jobs?'))return firstApi(method,path);
+    const jobs=copy(f.originals);
+    jobs.find(j=>j.name==='deploy').steps[0].name=appleGate;
+    jobs.push(copy(appleJob));
+    const selected=change(jobs);
+    return {total_count:selected.length,jobs:selected};
+  }});
+  check((await withApple()).run_check,true,'verification requires and accepts the completed AppleService39 lane');
+  await rejects(()=>withApple(jobs=>jobs.slice(0,-1)),'apple_service39_installation_gate_unconfirmed',
+    'successful aggregate without its AppleService39 job is insufficient');
+  for(const conclusion of ['failure','skipped','cancelled']){
+    await rejects(()=>withApple(jobs=>{jobs.at(-1).conclusion=conclusion;return jobs;}),
+      'installation_unconfirmed','AppleService39 job cannot be '+conclusion);
+  }
+  await rejects(()=>withApple(jobs=>{jobs.at(-1).head_sha='b'.repeat(40);return jobs;}),
+    'installation_unconfirmed','AppleService39 evidence must belong to the deployed source');
+
   // Exercise the real terminal closer with a recovered deployment, both
   // provenance waves, original successful parents, and exactly one publisher.
   const gateRuns=M.REQUIRED.map(([file,event,name],i)=>({id:100+i,path:'.github/workflows/'+file,name,event,

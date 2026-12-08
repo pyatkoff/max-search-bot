@@ -47,8 +47,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node tools/deploy_hotel_catalogue_scope.js
 
-  # Keep the existing deployment proof job names. The three runners share the
-  # full architecture suite; bounded profiles still run all their architecture here.
+  # Bounded profiles run all their architecture here.
   verify-inventory:
     needs: verify-syntax
     runs-on: ubuntu-latest
@@ -125,24 +124,55 @@ jobs:
             bash tools/check_hotel_catalogue_scope.sh
           fi
 
+  verify-apple-service39:
+    needs: verify-syntax
+    runs-on: ubuntu-latest
+    name: verify / apple-service39
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact verification SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring
+          coverage: none
+      - name: Run the separated AppleService39 checks
+        env:
+          DEPLOY_CHECK_PROFILE: ${{ needs.verify-syntax.outputs.profile }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_CHECK_PROFILE" in
+            full) php tests/run_required_group.php architecture ci-deploy-apple-application ;;
+            hotel-catalogue-data|telegram-public-observer) ;;
+            *) exit 1 ;;
+          esac
+
   deploy:
     if: always()
-    needs: [verify-inventory, verify-syntax, verify-groups]
+    needs: [verify-inventory, verify-syntax, verify-groups, verify-apple-service39]
     runs-on: ubuntu-latest
     outputs:
       kind: ${{ steps.release.outputs.kind }}
       record_json: ${{ steps.release.outputs.record_json }}
     steps:
-      - name: Require the complete deployment verification
+      - name: Require the complete deployment verification with AppleService39
         env:
           INVENTORY_RESULT: ${{ needs.verify-inventory.result }}
           SYNTAX_RESULT: ${{ needs.verify-syntax.result }}
           CHECK_GROUPS_RESULT: ${{ needs.verify-groups.result }}
+          APPLE_CHECKS_RESULT: ${{ needs.verify-apple-service39.result }}
         run: |
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$INVENTORY_RESULT" = success
           test "$SYNTAX_RESULT" = success
           test "$CHECK_GROUPS_RESULT" = success
+          test "$APPLE_CHECKS_RESULT" = success
 
       - name: Checkout exact deployment SHA
         uses: actions/checkout@v4
