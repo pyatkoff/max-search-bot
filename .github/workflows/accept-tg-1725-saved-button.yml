@@ -152,8 +152,15 @@ jobs:
               }
               $root = '/var/www/anytoour/data/www/app.anytoour.ru';
               Reader\transferRuntime($root, 'f80b2003c52770c70f3e6dd58827271e696e4be7');
-              require_once $root.'/config.php';
-              require_once $root.'/services/ChannelPostRegistryService.php';
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally {
+                  ob_end_clean();
+              }
               if (ProjectConfig::projectId() !== 'anytour') {
                   throw new RuntimeException('transfer_project_changed');
               }
