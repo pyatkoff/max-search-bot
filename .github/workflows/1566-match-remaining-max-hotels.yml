@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'aedb7e9ca0d29dc05a7da865a9a4e85703b7188b' &&
+      github.event.before == 'b9ee6796014131e946701b3e4282a530d059dee4' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -27,7 +27,7 @@ jobs:
           declare(strict_types=1);
           
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha = '736b7f73ff3c0a1e271716463fe1a781338cd832';
+          $sha = '6f7553d86d696b6ea4514fb8dceece2b61c808c0';
           $aliases = [
               117405 => ['rove al marjan', 'rove marjan'],
               139765 => ['cenger blue collection', 'cenger blue'],
