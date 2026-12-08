@@ -92,16 +92,20 @@ jobs:
           ob_start();
           try {
               require_once $root.'/config.php';
+              require_once $root.'/services/AnyTourPublisherBotConnection.php';
               require_once $root.'/services/ChannelPostRegistryService.php';
+              require_once $root.'/services/ChannelPostButtonTransport.php';
               require_once $root.'/config/AnyTourPublisherLegacyPhotoWave.php';
           } finally { ob_end_clean(); }
           $receipt = ['schema'=>1,'scope'=>'tg1265-reconciliation','original_run_id'=>$sourceRun,
               'application_sha'=>$app,'message_id'=>'1265','hotel_id'=>2457,'provider_writes'=>0,
               'production_writes'=>0,'public_readback_verified'=>false,'asof'=>gmdate('c')];
           try {
+              $stage = 'original_plan';
               Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'project_changed');
               $entry = AnyTourPublisherLegacyPhotoWave::row($digest, '1265');
               Reader\requirePost(is_array($entry) && $entry['hotel_id'] === 2457, 'original_plan_changed');
+              $stage = 'native_registry';
               $pdo = ConversationDb::connection();
               $registry = new ChannelPostRegistryService($pdo);
               $publication = $registry->publication(4242);
@@ -110,7 +114,8 @@ jobs:
                   && $publication['channel_id'] === '-1001845835645'
                   && (int)($publication['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === 2457,
                   'native_current_version_changed');
-              $path=Reader\POST_OPS.'/anytour-issue1566-historical-tg-media-1265-v1/receipt.jsonl';
+              $stage = 'saved_response';
+              $path=\AnyTour\ExistingPostBatch\POST_OPS.'/anytour-issue1566-historical-tg-media-1265-v1/receipt.jsonl';
               Reader\requirePost(realpath($path) === $path && is_file($path), 'original_journal_unavailable');
               $journal = file_get_contents($path, false, null, 0, 3_000_001);
               Reader\requirePost(is_string($journal) && strlen($journal) <= 3_000_000
@@ -143,12 +148,14 @@ jobs:
                   && ($native['caption'] ?? null) === $entry['next_caption']
                   && ($native['reply_markup']['inline_keyboard'] ?? null) ===
                      [[['text'=>AnyTourPublisherLegacyPhotoWave::BUTTON,'url'=>$url]]], 'original_provider_result_mismatch');
+              $stage = 'native_destination';
               $slug = substr($url, strlen('https://t.me/anyru_bot?start='));
               $bound = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $slug);
               Reader\requirePost(($bound['version_id'] ?? null) === 20083 && ($bound['publication_id'] ?? null) === 4242,
                   'native_button_destination_mismatch');
               $receipt += ['native_verified'=>true,'publication_id'=>4242,'version_id'=>20083,
                   'original_terminal_state'=>end($states),'original_journal_sha256'=>hash('sha256',$journal)];
+              $stage = 'public_readback';
               $post = Reader\publisherLegacyWaveTarget($entry, $url);
               $receipt['public_readback_verified'] = true;
               $receipt['archive_keyboard_verified'] = $post['archive_keyboard_verified'];
@@ -160,6 +167,8 @@ jobs:
               $receipt['public_readback_verified'] = false;
               $reason = $e->getMessage();
               $receipt['reason'] = preg_match('/^[a-z0-9_]{1,90}$/D', $reason) ? $reason : 'readback_unconfirmed';
+              $receipt['stage'] = $stage;
+              $receipt['error_class'] = get_class($e);
           }
           echo json_encode($receipt, JSON_THROW_ON_ERROR), PHP_EOL;
           PHP
