@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import (HTTPRedirectHandler, ProxyHandler, Request, build_opener)
 
-from reader import MAX_SNAPSHOT, PROJECTS, day, scope, strict_json
+from reader import MAX_SNAPSHOT, MAX_SNAPSHOT_ROWS, PROJECTS, day, scope, strict_json
 
 DIRECT = "https://api.direct.yandex.com"
 METRIKA = "https://api-metrika.yandex.net"
@@ -135,15 +135,43 @@ class Sources:
         filters = [{"Field": "CampaignId", "Operator": "IN", "Values": list(map(str, selected))}]
         if kind == "network_placements":
             filters += [{"Field": "AdNetworkType", "Operator": "EQUALS", "Values": ["AD_NETWORK"]}]
-        name = f"analytics_{kind}_{start}_{end}_{'_'.join(map(str, selected))}"
-        if len(name) > 160:
-            name = "analytics_" + hashlib.sha256(name.encode()).hexdigest()
-        body = {"params": {
+        params = {
             "SelectionCriteria": {"DateFrom": start, "DateTo": end, "Filter": filters},
             "Page": {"Limit": MAX_ROWS}, "FieldNames": columns,
-            "ReportName": name, "ReportType": report_type, "DateRangeType": "CUSTOM_DATE",
+            "ReportType": report_type, "DateRangeType": "CUSTOM_DATE",
             "Format": "TSV", "IncludeVAT": "YES",
-        }}
+        }
+        if kind != "search_queries":
+            return self.report_page(project, params, columns, selected)
+        params["OrderBy"] = [
+            {"Field": field, "SortOrder": order}
+            for field, order in (("Cost", "DESCENDING"), ("CampaignId", "ASCENDING"),
+                                 ("AdGroupId", "ASCENDING"), ("Query", "ASCENDING"))
+        ]
+        rows, seen = [], set()
+        for offset in range(0, MAX_SNAPSHOT_ROWS, MAX_ROWS):
+            params["Page"] = {"Limit": MAX_ROWS, "Offset": offset}
+            try:
+                page, full = self.report_page(project, params, columns, selected)
+                keys = {(row["CampaignId"], row["AdGroupId"], row["Query"]) for row in page}
+                if len(keys) != len(page) or seen.intersection(keys):
+                    raise Unavailable("direct_query_duplicate_or_drift")
+            except Unavailable:
+                if not rows:
+                    raise
+                return rows, True
+            seen.update(keys)
+            for row in page:
+                if PRIVATE_QUERY.search(row["Query"]):
+                    row["Query"] = "[скрыто]"
+            rows.extend(page)
+            if not full:
+                return rows, False
+        return rows, True
+
+    def report_page(self, project, params, columns, selected):
+        request_sha = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+        body = {"params": {**params, "ReportName": "analytics_" + request_sha}}
         headers = self.direct_headers(project["client_login"])
         headers.update({"processingMode": "auto", "returnMoneyInMicros": "false",
                         "skipReportHeader": "true", "skipReportSummary": "true"})
@@ -153,15 +181,12 @@ class Sources:
         if parser.fieldnames != columns:
             raise Unavailable("direct_report_header_mismatch")
         rows = list(parser)
+        selected_strings = set(map(str, selected))
         if len(rows) > MAX_ROWS or any(
-            row.get("CampaignId") not in filters[0]["Values"] or None in row or None in row.values()
+            row.get("CampaignId") not in selected_strings or None in row or None in row.values()
             for row in rows
         ):
             raise Unavailable("direct_report_scope_mismatch")
-        if kind == "search_queries":
-            for row in rows:
-                if PRIVATE_QUERY.search(row["Query"]):
-                    row["Query"] = "[скрыто]"
         return rows, len(rows) == MAX_ROWS
 
     def _metrika_get(self, path, params=None):
@@ -214,6 +239,7 @@ def collect(sources, config, project, kind, start, end):
     if day(end) >= (datetime.now(timezone.utc) + timedelta(hours=3)).date():
         raise ValueError("completed_days_only")
     coverage = "unavailable"
+    limit = MAX_ROWS
     try:
         if kind in DIRECT_REPORTS:
             rows, partial = sources.direct_report(config, kind, start, end)
@@ -243,7 +269,8 @@ def collect(sources, config, project, kind, start, end):
             rows, partial, missing = sources.metrics(config, start, end)
             summary.update({"source": "Metrika Stat API", "missing_goals": missing,
                             "counter_level_not_campaign_goal": True})
-        coverage = "partial" if partial or len(rows) > MAX_ROWS else "complete"
+        limit = MAX_SNAPSHOT_ROWS if kind == "search_queries" else MAX_ROWS
+        coverage = "partial" if partial or len(rows) > limit else "complete"
     except Unavailable as exc:
         summary["reason"] = str(exc)
     except (OSError, KeyError, TypeError, ValueError, ArithmeticError):
@@ -251,7 +278,7 @@ def collect(sources, config, project, kind, start, end):
     return {"schema": 1, "project": project, "report": kind, "start": start, "end": end,
             "collected_at": datetime.now(timezone.utc).isoformat(),
             "coverage": coverage, "summary": summary,
-            "rows": [] if coverage == "unavailable" else rows[:MAX_ROWS]}
+            "rows": [] if coverage == "unavailable" else rows[:limit]}
 
 
 def save(directory, report):
