@@ -171,3 +171,20 @@ jobs:
           status=$?
           set -e
           test "$status" -eq 2
+  release-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4add90941826b6c5f5c0e099b2fb68458aebf299
+          persist-credentials: false
+      - name: Read canonical production admission for PR 1904
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/release_priority.js --admit 1904 1cdb44ba8b698ec9840cbb8f0e7001829b7ff438 4add90941826b6c5f5c0e099b2fb68458aebf299
