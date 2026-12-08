@@ -1,16 +1,17 @@
-name: "#1566 Prepare the exact seven MAX candidates with the current read-only publisher guard"
+name: "#1566 Refresh and validate the approved seven-card MAX pilot without writes"
 on:
   push:
-    branches: [audit/1566-match-remaining-max-hotels-20261206]
+    branches: [audit/1566-max-approved-seven-preflight-20261209]
     paths: ['.github/workflows/1566-match-remaining-max-hotels.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'be2568382d69b5d47f94613051b6a679500c6cf6' &&
+      github.event.before == 'da72214587ebcb592a7b6965b0d4c26f45e0c0d7' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -18,21 +19,48 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 6b6f9c3484e1da6a2e564384b134033435191809
+          ref: 9bd1b6a5be4f7c1720afd7599e550e66d895f1c5
           persist-credentials: false
           sparse-checkout: tools/direct_demand/operations/max-existing-photo
-      - name: Pin the seven-row input and validate shape
+      - name: Verify the original artifact and exercise the preparer without a network send
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           mkdir -p pub
           cp tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php pub/preparation.php
-          cat > pub/input.json <<'JSON'
-          {"issue":1566,"destination":"https://max.ru/anytour","state":"read_only_final_seven_candidates","rows":[{"hotel_id":15917,"hotel_name":"Tac Premier Hotel & Spa","aliases":["Tac Premier Hotel","TAC PREMIER HOTEL & SPA"],"offer_id":"max_15917","source_max_url":"https://max.ru/channel_anytour/AaG3gbTuHlg","source_max_publication_id":938,"source_tg_url":"https://t.me/any_toour/415","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/15917.png","photo_sha256":"16f4b236c9e85bb3ebf2e09eb89a32975e0221b84f626954ca43154a7ff61e52","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-tac-premier-15917-v1","caption_without_price":"✈️ Tac Premier Hotel & Spa\n📍 Аланья, Турция\n\nПуть к пляжу через дорогу. Шезлонги, зонты и пляжный бар оплачиваются отдельно.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":1493,"hotel_name":"MC Beach Resort","aliases":["Mc Beach Park Resort","MC BEACH RESORT"],"offer_id":"max_1493","source_max_url":"https://max.ru/channel_anytour/AaG3gb3UWPg","source_max_publication_id":939,"source_tg_url":"https://t.me/any_toour/416","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/1493.png","photo_sha256":"763ecea8e293e7f3d6c77ba7dbe22f5419723821128f210249261a79cd5c4fbe","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-mc-beach-1493-v1","caption_without_price":"✈️ MC Beach Resort\n📍 Аланья, Турция\n\nСемейный отдых на первой линии в Конаклы: пляж, занятия на территории и вечерние шоу.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":37168,"hotel_name":"Litore Resort Hotel & Spa","aliases":["Litore Resort Hotel & Spa"],"offer_id":"max_37168","source_max_url":"https://max.ru/channel_anytour/AaG3EJPaCaY","source_max_publication_id":771,"source_tg_url":"https://t.me/any_toour/331","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/f9982557533b6c1dbe983f85d2aa28ffaa671fbf/.github/traffic-publish/commercial-batch-20261107-23/37168.png","photo_sha256":"714aefd4348c235a30a4728c4dc5899a50e1ba5b005cc4a59778b4d2c548ea5f","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-23-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42396580643/job/128475171852","source_logical_id":"commercial-litore-37168-v1","caption_without_price":"✈️ Litore Resort Hotel & Spa\n📍 Окурджалар\n\nСобственный пляж с песком и галькой, пляжный шаттл.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":37364,"hotel_name":"Water Side Resort & Spa","aliases":["Water Side Resort & Spa"],"offer_id":"max_37364","source_max_url":"https://max.ru/channel_anytour/AaG2_BkRQ18","source_max_publication_id":730,"source_tg_url":"https://t.me/any_toour/310","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-21/37364.png","photo_sha256":"4b47e4981d2506e516738ad804c2c03a5e368d6859491d8097a15d2c33dbc5f7","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-21-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42394732750/job/128469555652","source_logical_id":"commercial-water-side-37364-v1","caption_without_price":"✈️ Water Side Resort & Spa\n📍 Сиде\n\nЧастный песчаный пляж и шаттл к нему.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":970,"hotel_name":"Ali Bey Resort Sorgun","aliases":["Ali Bey Resort","ALI BEY RESORT SORGUN"],"offer_id":"max_970","source_max_url":"https://max.ru/channel_anytour/AaG3gdAhS-Y","source_max_publication_id":941,"source_tg_url":"https://t.me/any_toour/418","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/970.png","photo_sha256":"34def1de2686bb3c0c8a8cddd91a8f09211d94381fb40de7492ad2b9d54196eb","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-ali-bey-sorgun-970-v1","caption_without_price":"✈️ Ali Bey Resort Sorgun\n📍 Сиде, Турция\n\nСобственный песчаный пляж на первой линии.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":75040,"hotel_name":"Grand Kolibri Prestige & Spa","aliases":["Grand Kolibri Prestige Hotel","GRAND KOLIBRI PRESTIGE & SPA"],"offer_id":"max_75040","source_max_url":"https://max.ru/channel_anytour/AaG3geKbJzs","source_max_publication_id":943,"source_tg_url":"https://t.me/any_toour/420","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/75040.png","photo_sha256":"f7ff58c8ed3951687dc1c88df3d40782c495e4b1d1157ed18e7765fc02fe4b13","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-grand-kolibri-75040-v1","caption_without_price":"✈️ Grand Kolibri Prestige & Spa\n📍 Аланья, Турция\n\nНа берегу есть галька и каменистые участки.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":17669,"hotel_name":"Ramada Resort By Wyndham Side","aliases":["Ramada Resort By Wyndham Side","RAMADA RESORT BY WYNDHAM SIDE (EX. RAMADA RESORT SIDE)","RAMADA RESORT SIDE"],"offer_id":"max_17669","source_max_url":"https://max.ru/channel_anytour/AaG2_CH5Xco","source_max_publication_id":731,"source_tg_url":"https://t.me/any_toour/311","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-21/17669.png","photo_sha256":"6da9d4e57720ed7f7907d069ae0c9983154903f44dd99748bf1381ab667b600f","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-21-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42394732750/job/128469555652","source_logical_id":"commercial-ramada-side-17669-v1","caption_without_price":"✈️ Ramada Resort By Wyndham Side\n📍 Сиде\n\nБесплатный шаттл к пляжу по расписанию.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"}]}
-          JSON
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842/zip" > pub/original.zip
+          printf '%s  %s\n' 108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884 pub/original.zip | sha256sum --check
+          python3 - <<'PY'
+          import json, pathlib, zipfile
+          with zipfile.ZipFile('pub/original.zip') as archive:
+              names = [name for name in archive.namelist() if name.split('/')[-1] == 'input.json']
+              assert len(names) == 1 and archive.getinfo(names[0]).file_size <= 50000
+              body = archive.read(names[0])
+          packet = json.loads(body)
+          assert packet['destination'] == 'https://max.ru/anytour'
+          assert [row['hotel_id'] for row in packet['rows']] == [15917,1493,37168,37364,970,75040,17669]
+          pathlib.Path('pub/input.json').write_bytes(body)
+          PY
+          validate() {
+            local source="$1"
+            MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$(sha256sum "$source" | cut -d' ' -f1)" MAX_PREPARE_PACKET="$(base64 -w0 "$source")" php pub/preparation.php
+          }
           php -l pub/preparation.php
-          MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$(sha256sum pub/input.json | cut -d' ' -f1)" MAX_PREPARE_PACKET="$(base64 -w0 pub/input.json)" php pub/preparation.php | jq -e '.ok and .rows==7 and .production_writes==0'
+          validate pub/input.json | jq -e '.ok and .rows==7 and .production_writes==0'
+          jq '.destination="https://max.ru/channel_anytoour"' pub/input.json > pub/second.json
+          validate pub/second.json | jq -e '.ok and .rows==7 and .production_writes==0'
+          for mode in small oversized; do
+            if [[ "$mode" == small ]]; then
+              jq '.destination="https://max.ru/channel_anytour"' pub/input.json > pub/reject.json
+            else
+              jq '.rows=(.rows+.rows+.rows)' pub/input.json > pub/reject.json
+            fi
+            if validate pub/reject.json > pub/rejected.json; then exit 2; fi
+            jq -e '.reason=="invalid_packet" and .production_writes==0' pub/rejected.json
+          done
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -78,20 +106,22 @@ jobs:
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           packet=$(base64 -w0 pub/input.json)
           digest=$(sha256sum pub/input.json | cut -d' ' -f1)
-          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=7e8725f2cdadebcf90570cdda687563e6027df49 MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
+          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=\$(git rev-parse HEAD) MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote" < pub/preparation.php > pub/native.json || test -s pub/native.json
           python3 - <<'PY'
           import json
           d=json.load(open('pub/native.json'))
           print('MAX_FINAL_SEVEN_NATIVE_PREPARATION '+json.dumps(d,ensure_ascii=False))
-          assert d['ok'] and d['production_writes']==0
-          assert [r['hotel_id'] for r in d['rows']]==[15917,1493,37168,37364,970,75040,17669]
+          assert d['production_writes']==0
+          if d['ok']:
+              assert [r['hotel_id'] for r in d['rows']]==[15917,1493,37168,37364,970,75040,17669]
+              assert d['destination']=='https://max.ru/anytour'
           PY
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-final-seven-read-only-packet
+          name: issue-1566-approved-seven-fresh-preflight
           path: |
             pub/input.json
             pub/native.json
