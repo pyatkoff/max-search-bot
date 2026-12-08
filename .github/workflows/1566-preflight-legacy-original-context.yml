@@ -1,4 +1,4 @@
-name: "#1566 Verify the exact PR1885 editor for Sunrise Remal on APP #1923"
+name: "#1566 Independently reconcile Sunrise Remal after the stopped transport"
 on:
   push:
     branches: [audit/1566-four-max-original-price-forms-20261207]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '17ba255bf9336a7184c8b29098f77efdbb3db27a' &&
+      github.event.before == '0aaf86f306a50134dcaca235aeb845b35508a754' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 61fcaca918f626f4baabac613d2f3748f29abe98
+          ref: bcebd32ace87bedc6f3b7f29c4cc13d72087fed9
           persist-credentials: false
       - name: Stage the exact read-only delta comparison
         run: |
@@ -79,7 +79,7 @@ jobs:
           print("MAX_REMAL_CONTEXT_PREP "+json.dumps(r,ensure_ascii=False))
           assert r['state']=='batch_complete' and r['phase']=='check' and len(r['rows'])==1 and r['rows'][0]['hotel_id']==496
           assert r['provider_writes']==r['new_posts']==0 and all(row['db_writes']==0 for row in r['rows'])
-          assert all(row['state']=='ready_read_only' for row in r['rows']), 'one or more exact targets held'
+          assert all(row['state'] in ('ready_read_only','already_bound') for row in r['rows']), 'one or more exact targets held'
           PY
       - name: Save the exact read-only checkpoint
         if: always()
