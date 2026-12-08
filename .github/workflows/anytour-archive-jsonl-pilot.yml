@@ -108,12 +108,39 @@ jobs:
               data = json.loads(path.read_text())
               counts = ('initial_request', 'changed_requirements', 'details', 'incomplete', 'no_contact')
               rejections = ('ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
-                            'redaction', 'quota_full', 'source_changed', 'legacy_lookup')
+                            'redaction', 'quota_full', 'source_changed', 'legacy_lookup', 'greeting_only_reply')
+              ineligible_details = (
+                  'ineligible_snapshot',
+                  'ineligible_missing_or_deleted',
+                  'ineligible_not_customer_text',
+                  'ineligible_timestamp',
+                  'ineligible_permission',
+                  'ineligible_source',
+                  'ineligible_live_source',
+                  'ineligible_identity',
+                  'ineligible_revised_question',
+                  'ineligible_focal_text',
+              )
+              no_pair_details = (
+                  'no_pair_no_outbound',
+                  'no_pair_bot_reply',
+                  'no_pair_non_text',
+                  'no_pair_unverified_sender',
+                  'no_pair_unverified_customer',
+                  'no_pair_sampling_permission',
+                  'no_pair_reply_permission',
+                  'no_pair_unavailable',
+                  'no_pair_timestamp',
+                  'no_pair_reply_window',
+                  'no_pair_revised_reply',
+                  'no_pair_scan_limit',
+                  'no_pair_unspecified',
+              )
               def bounded(value, cap):
                   return type(value) is int and 0 <= value <= cap
               check(type(data) is dict and set(data) == {'target', 'per_category_quota', 'scanned', 'accepted',
                     'elapsed_ms', 'categories', 'rejected', 'stop', 'private_jsonl_written', 'details_fallback',
-                    'total_details_fallback', 'total_categories', 'total_accepted'})
+                    'total_details_fallback', 'total_categories', 'total_accepted', 'rejection_details'})
               check(type(data['target']) is int and data['target'] == 40
                     and type(data['per_category_quota']) is int and data['per_category_quota'] == 8)
               check(bounded(data['accepted'], 40) and bounded(data['scanned'], 2400)
@@ -122,6 +149,11 @@ jobs:
                     and all(bounded(data['categories'][key], 8) for key in counts))
               check(type(data['rejected']) is dict and set(data['rejected']) == set(rejections)
                     and all(bounded(data['rejected'][key], 2400) for key in rejections))
+              detail = data['rejection_details']
+              check(type(detail) is dict and set(detail) == set(ineligible_details + no_pair_details)
+                    and all(bounded(value, 2400) for value in detail.values()))
+              check(sum(detail[key] for key in ineligible_details) == data['rejected']['ineligible']
+                    and sum(detail[key] for key in no_pair_details) == data['rejected']['no_pair'])
               check(data['accepted'] == sum(data['categories'].values())
                     and data['scanned'] == data['accepted'] + sum(data['rejected'].values()))
               check(type(data['total_categories']) is dict and set(data['total_categories']) == set(counts)
