@@ -133,6 +133,18 @@ reliability_check($mixed['pending']===null && $mixed['holds'][$attemptId]['reaso
     && !isset($mixed['holds'][$attemptId]['recheck_after_cycles']),'partial_attempt_held');
 $unread=monitor_hook_apply_attempt_readback($attemptParent,$attemptChild,['max'=>'unavailable','telegram'=>'old'],$oldFeeds,1700000000);
 reliability_check($unread['holds'][$attemptId]['reason']==='partial_write_or_readback_unavailable','unread_attempt_held');
+$cycleStart=1699999900;
+$cycle=monitor_hook_nightly_gate([],1700000000,gmdate('c',$cycleStart),'40101')['cycle'];
+$interrupted=$attemptParent;
+$interrupted['nightly_cycle']=$cycle;
+$interrupted['pending']['collector_cycle']=monitor_hook_preflight_cycle_identity($cycle);
+$recovered=monitor_hook_apply_attempt_readback($interrupted,$attemptChild,$oldPosts,$oldFeeds,1700000010);
+$recovered=monitor_hook_close_interrupted_attempt($recovered,$interrupted['pending'],$attemptChild,$hold['reason'],1700000010);
+$attempted=monitor_hook_attempted_collector_runs([reliability_line($recovered)]);
+reliability_check(isset($attempted['run:40101']) && monitor_hook_nightly_gate($recovered,1700000300,
+    gmdate('c',1700000200),'40102',$attempted)['due'],'interrupted_cycle_admits_only_next_collector');
+reliability_check(!monitor_hook_nightly_gate($recovered,1700000300,gmdate('c',$cycleStart),'40101',$attempted)['due'],
+    'interrupted_cycle_does_not_readmit_original_collector');
 reliability_check(!monitor_hook_attempt_recheck_due($hold,'4001') && !monitor_hook_attempt_recheck_due($hold,'4001')
     && monitor_hook_attempt_recheck_due($hold,'4002'),'only_two_distinct_cycles_trigger_readonly');
 reliability_check(isset($unmodified['holds'][$attemptId]),'recheck_does_not_remove_hold');

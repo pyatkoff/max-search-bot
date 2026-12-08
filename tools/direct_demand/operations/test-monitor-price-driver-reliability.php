@@ -406,7 +406,7 @@ foreach (['old'=>'unconfirmed_provider_attempt_unchanged','target'=>'partial_wri
     $lock=null;
     $out=['held_pairs'=>0,'held_ids'=>[],'deferred'=>[]];
     $writes=[];
-    eval('foreach ([$hotel,902] as $tv) {
+    eval('namespace '.__NAMESPACE__.'; foreach ([$hotel,902] as $tv) {
         $localOutcome=$tv===$hotel?hook_resolve_local_attempt($state,$lock,$head,null,null):null;'
         .$continue.'$writes[]=$tv;}');
     check($writes===[902] && $state['pending']===null && $state['holds'][$hotel]['reason']===$reason,
@@ -416,7 +416,7 @@ foreach (['old'=>'unconfirmed_provider_attempt_unchanged','target'=>'partial_wri
     $state=json_decode(json_encode($fixture['appends'][0],JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
     $native=false;
     $writes=[];
-    eval('foreach ([$hotel,903] as $tv) {'.$held.'$writes[]=$tv;}');
+    eval('namespace '.__NAMESPACE__.'; foreach ([$hotel,903] as $tv) {'.$held.'$writes[]=$tv;}');
     check($writes===[903] && $state['holds'][$hotel]['reason']===$reason,
         'restart_skips_any_provider_write_for_held_hotel');
 }
