@@ -911,7 +911,7 @@ try {
         'target_photo_marker_sha256'=>$waveHash,'next_caption_sha256'=>hash('sha256',$waveCaption),
     ];
     $waveRows[1] = array_replace($waveRows[0], ['position'=>2,'target_message_id'=>'2002','hotel_id'=>722,
-        'prior_keyboard'=>[[['text'=>'Узнать цену','url'=>'https://anytour.online/poisk-turov-tg/aabbccddee']]]]);
+        'prior_keyboard'=>[[['text'=>'Узнать цену','url'=>'https://example.com/poisk-turov-tg/aabbccddee']]]]);
     $wave = ['schema'=>1,'operation'=>AnyTourPublisherV36WavePlan::OPERATION,'map_version'=>'v36',
         'application_sha'=>$waveApp,'rows'=>$waveRows];
     $invalidWave = $wave;
