@@ -65,23 +65,32 @@ jobs:
           if [ "$(id -u)" = "$(stat -Lc '%u' "$ops_dir")" ]; then echo lease_directory_owned_by_writer=true; else echo lease_directory_owned_by_writer=false; fi
           if [ "$(id -u)" = "$(stat -Lc '%u' /var/www/anytoour/data)" ]; then echo app_data_owned_by_writer=true; else echo app_data_owned_by_writer=false; fi
           if [ "$(id -u)" = "$(stat -Lc '%u' ./telegram_webhook.php)" ]; then echo webhook_checkout_owned_by_writer=true; else echo webhook_checkout_owned_by_writer=false; fi
-          for target in public_root public_fence local_http_root local_https_root local_https_fence; do
-            result=0
-            extra=''
-            case "$target" in
-              public_root) url='https://app.anytoour.ru/' ;;
-              public_fence) url='https://app.anytoour.ru/structured_events.log' ;;
-              local_http_root) url='http://app.anytoour.ru/'; extra='--resolve app.anytoour.ru:80:127.0.0.1' ;;
-              local_https_root) url='https://app.anytoour.ru/'; extra='--resolve app.anytoour.ru:443:127.0.0.1' ;;
-              local_https_fence) url='https://app.anytoour.ru/structured_events.log'; extra='--resolve app.anytoour.ru:443:127.0.0.1' ;;
-            esac
-            stats=$(curl --noproxy '*' --head --silent --max-time 8 --output /dev/null \
-              --write-out 'http=%{http_code} first=%{time_starttransfer} total=%{time_total}' $extra "$url") || result=$?
-            printf '%s exit=%s %s\n' "$target" "$result" "$stats"
-          done
-          if command -v ss >/dev/null 2>&1; then
-            ss -ltnH | awk '$4 ~ /:80$|:443$/ {print "ingress_queue receive=" $2 " max=" $3}'
-          fi
+          python3 - <<'PY'
+          import json, socket, subprocess
+          hostname = 'app.anytoour.ru'
+          addresses = sorted({entry[4][0] for entry in socket.getaddrinfo(hostname, 443, socket.AF_INET)})
+          interfaces = json.loads(subprocess.check_output(['ip','-j','address','show'], text=True))
+          local = sorted({item['local'] for port in interfaces for item in port['addr_info'] if item['family'] == 'inet'})
+          print(f'dns_ipv4_count={len(addresses)} addresses_on_this_host={len(set(addresses) & set(local))}')
+          lines = subprocess.check_output(['ss','-ltnH'],text=True).splitlines()
+          listeners = sorted({line.split()[3] for line in lines if line.split()[3].endswith((':80', ':443'))})
+          print('listeners='+json.dumps([{'port': addr.rsplit(':',1)[1], 'matches_public_dns': addr.rsplit(':',1)[0] in addresses,
+              'loopback':addr.rsplit(':',1)[0] in ['127.0.0.1','[::1]'], 'wildcard':addr.rsplit(':',1)[0] in ['*','0.0.0.0','[::]']} for addr in listeners]))
+          def head(label, port=443, forced=None, suffix='/'):
+              scheme = 'https' if port==443 else 'http'
+              cmd=['curl','--noproxy','*','--head','--silent','--max-time','10','--output','/dev/null',
+                   '--write-out','http=%{http_code} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total}']
+              if forced: cmd+=['--resolve',f'{hostname}:{port}:{forced}']
+              done=subprocess.run(cmd+[scheme+'://'+hostname+suffix],capture_output=True,text=True,timeout=12)
+              print(f'{label} exit={done.returncode} {done.stdout}')
+          head('local_http_fence', 80, '127.0.0.1', '/structured_events.log')
+          for index,address in enumerate(addresses):
+              head(f'dns_public_{index}_fence', 443, address, '/structured_events.log')
+          for index,address in enumerate(sorted(set(local)-{'127.0.0.1'}-set(addresses))[:3]):
+              if f'{address}:443' in listeners:
+                  head(f'direct_origin_{index}_fence', 443, address, '/structured_events.log')
+          head('public_root')
+          PY
           SH
       - name: Remove connection material
         if: always()
