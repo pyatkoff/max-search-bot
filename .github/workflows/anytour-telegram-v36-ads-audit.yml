@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: Read current Telegram advertising exclusions for the PR1923 transfer
+run-name: Audit archived target 1724 in the current Telegram advertising scope
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261208-15510064]
@@ -25,7 +25,7 @@ jobs:
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           READER_SHA256: 3a197a44c833b87fb76caf259087b05d8ebc8a307f4731ab09ef5796b559dc3d
-          TARGET_LIST_SHA256: 7366459d18a7db5d04c0f64fe5062eb6a5836fa255840ea2d9d01a3ea5b664f2
+          TARGET_LIST_SHA256: 0a58f054336fedc5a9f5aa87214d9a1d7057400b2fe4ef333070b4f7ea94fe39
           TARGET_COUNT: "64"
           TARGET_SCOPE: v36-tail-and-reserve
         run: |
