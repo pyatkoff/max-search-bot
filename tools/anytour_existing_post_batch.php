@@ -1399,6 +1399,11 @@ function transferNoTarget(PDO $pdo, array $row): void
     $q = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=6 AND external_message_id=? LIMIT 2');
     $q->execute([$row['target_message_id']]);
     requirePost($q->fetchAll(PDO::FETCH_COLUMN) === [], 'transfer_target_identity_exists'); $q->closeCursor();
+    transferNoDuplicateHotel($pdo, $row);
+}
+
+function transferNoDuplicateHotel(PDO $pdo, array $row): void
+{
     $q = $pdo->prepare("SELECT COUNT(*) FROM post_publications p JOIN post_versions v "
         ."ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id=6 AND "
         ."(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=? OR "
@@ -3270,31 +3275,42 @@ function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService
     string $digest, string $applicationSha, string $runId, int $latest): array
 {
     $mid = $entry['target_message_id'];
-    $key = 'anytour-issue1566-historical-tg-button-'.$mid.'-v1';
+    $targetLock = 'anytour-issue1566-historical-tg-button-'.$mid.'-v1';
+    $registered = AnyTourPublisherHotelButtonWave::registered($digest);
+    $key = $registered ? 'anytour-issue1566-historical-tg-button-'.$mid.'-v2' : $targetLock;
     $directory = POST_OPS.'/'.$key;
     $record = null; $reservation = null; $attempts = 0; $responseSaved = false;
     $base = ['hotel_id'=>$entry['hotel_id'], 'message_id'=>$mid, 'url'=>'https://t.me/anytour/'.$mid,
         'operation'=>$key];
     $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
-    $q->execute([$key]); $locked = transferTargetLockAcquired($q->fetchColumn()); $q->closeCursor();
+    $q->execute([$targetLock]); $locked = transferTargetLockAcquired($q->fetchColumn()); $q->closeCursor();
     try {
         requirePost($locked, 'transfer_target_editor_busy');
         requirePost(!file_exists($directory) && !is_link($directory), 'transfer_previous_operation_do_not_replay');
         transferRequireOlderTarget($mid, $latest);
         transferRankedOfferScope([$entry]);
-        transferNoTarget($pdo, $entry);
+        if ($registered) {
+            $legacyJournal = POST_OPS.'/'.$targetLock;
+            requirePost(!file_exists($legacyJournal) && !is_link($legacyJournal), 'transfer_previous_operation_do_not_replay');
+            transferNoDuplicateHotel($pdo, $entry);
+        } else {
+            transferNoTarget($pdo, $entry);
+        }
         $before = publisherHotelButtonWaveTarget($entry);
         $row = publisherHotelButtonWaveSource($pdo, $registry, $entry, $before);
         $runtime = static fn() => transferRuntime(dirname(__DIR__), $applicationSha);
         $runtime();
+        if ($registered) $reservation = $registry->assertRegisteredPublisherHotelButtonTarget($row, $digest);
         requirePost(mkdir($directory, 0700), 'transfer_operation_creation_failed');
         $record = fopen($directory.'/receipt.jsonl', 'x+b');
         requirePost(is_resource($record) && flock($record, LOCK_EX | LOCK_NB), 'transfer_journal_unavailable');
         transferJournal($record, ['state'=>'intent_saved','operation'=>AnyTourPublisherHotelButtonWave::OPERATION,
             'plan_sha256'=>$digest,'row'=>$row,'execution'=>['application_sha'=>$applicationSha,'native_run_id'=>$runId],
             'target_before'=>$before]);
-        $reservation = $registry->reserveTelegramHotelTransfer($row, $digest,
-            static fn(array $validated, string $actual): bool => $row === $validated && $digest === $actual);
+        if (!$registered) {
+            $reservation = $registry->reserveTelegramHotelTransfer($row, $digest,
+                static fn(array $validated, string $actual): bool => $row === $validated && $digest === $actual);
+        }
         transferJournal($record, ['state'=>'identity_reserved','plan_sha256'=>$digest,'reservation'=>$reservation]);
         $body = ['chat_id'=>'-1001845835645','message_id'=>$mid,
             'reply_markup'=>['inline_keyboard'=>[[['text'=>AnyTourPublisherHotelButtonWave::BUTTON,
@@ -3307,9 +3323,10 @@ function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService
             'request_sha256'=>hash('sha256', json_encode($body,
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))]);
         $runtime();
-        $registry->assertTelegramHotelTransferReservation($reservation, $row, $digest);
+        if (!$registered) $registry->assertTelegramHotelTransferReservation($reservation, $row, $digest);
         $response = $connection->withPublisherHotelButton($actor, $version, $digest, $body,
-            static function (array $binding, callable $request) use ($channel, $body, $entry, $before, $record, &$attempts): array {
+            static function (array $binding, callable $request) use ($channel, $body, $entry, $before,
+                $record, &$attempts, $registered, $registry, $row, $digest, $reservation, $pdo): array {
                 $proof = (new ChannelPostButtonTransport($request))->verifyPublisher($channel, $binding);
                 requirePost(($proof['state'] ?? '') === 'ready' && ($proof['receipt']['write_attempts'] ?? null) === 0,
                     'publisher_button_rights_unconfirmed');
@@ -3318,6 +3335,11 @@ function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService
                     && $fresh['photo_marker_sha256'] === $before['photo_marker_sha256']
                     && $fresh['published_unixtime'] === $before['published_unixtime'],
                     'publisher_button_wave_public_changed');
+                if ($registered) {
+                    transferNoDuplicateHotel($pdo, $entry);
+                    requirePost($registry->assertRegisteredPublisherHotelButtonTarget($row, $digest) === $reservation,
+                        'publisher_button_wave_registered_target_changed');
+                }
                 transferJournal($record, ['state'=>'provider_edit_started','provider_write_attempts'=>1]);
                 $attempts = 1;
                 return $request('telegram', 'POST', 'editMessageReplyMarkup', [], $body);
@@ -3326,12 +3348,7 @@ function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService
         transferJournal($record, ['state'=>'provider_response_saved','response'=>$response]);
         $responseSaved = true;
         $runtime();
-        $saved = $registry->completePublisherHotelButtonTransfer($reservation, $row, $digest, $response);
-        $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $saved['start_payload']);
-        requirePost(is_array($resolved) && ($resolved['publication_id'] ?? null) === $saved['publication_id']
-            && ($resolved['version_id'] ?? null) === $saved['version_id']
-            && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $entry['hotel_id'],
-            'transfer_target_context_unconfirmed');
+        $saved = $registered ? null : $registry->completePublisherHotelButtonTransfer($reservation, $row, $digest, $response);
         $after = null;
         for ($read = 0; $read < 5; ++$read) {
             try { $after = publisherHotelButtonWaveTarget($entry, $reservation['button_url']); break; }
@@ -3344,6 +3361,12 @@ function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService
             && $after['photo_marker_sha256'] === $before['photo_marker_sha256']
             && $after['published_unixtime'] === $before['published_unixtime'],
             'publisher_button_wave_content_changed');
+        $saved ??= $registry->completePublisherHotelButtonTransfer($reservation, $row, $digest, $response);
+        $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $saved['start_payload']);
+        requirePost(is_array($resolved) && ($resolved['publication_id'] ?? null) === $saved['publication_id']
+            && ($resolved['version_id'] ?? null) === $saved['version_id']
+            && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $entry['hotel_id'],
+            'transfer_target_context_unconfirmed');
         $result = $base + ['ok'=>true,'state'=>'native_and_registry_verified',
             'provider_write_attempts'=>1,'publication_id'=>$saved['publication_id'],'version_id'=>$saved['version_id'],
             'button_url'=>$reservation['button_url'],'hotel_id_verified'=>true,'button_verified'=>true,
@@ -3360,7 +3383,7 @@ function publisherHotelButtonWaveExecuteRow(PDO $pdo, ChannelPostRegistryService
         return $result;
     } finally {
         if (is_resource($record)) fclose($record);
-        if ($locked) { $q = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $q->execute([$key]); $q->closeCursor(); }
+        if ($locked) { $q = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $q->execute([$targetLock]); $q->closeCursor(); }
     }
 }
 
