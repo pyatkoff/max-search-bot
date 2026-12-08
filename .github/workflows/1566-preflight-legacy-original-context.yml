@@ -1,4 +1,4 @@
-name: "#1566 Prepare exact Sunrise Remal context without writes"
+name: "#1566 Refresh exact Sunrise Remal context on APP #1923 without writes"
 on:
   push:
     branches: [audit/1566-four-max-original-price-forms-20261207]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'db829d977cb143672b54aa374b9b285a3a293da7' &&
+      github.event.before == '97cf85972c22638f6f82eff2518ed11651f42db8' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -71,7 +71,7 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - editor.php bind_existing_context_batch.php legacy-original-context.php legacy-original-context-20261207.json legacy-remal-context-20261207.json |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-delta-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/bind_existing_context_batch.php\" \"$d/legacy-original-context.php\" \"$d/legacy-original-context-20261207.json\" \"$d/legacy-remal-context-20261207.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/bind_existing_context_batch.php" --check-legacy-form d3297bee133b0781c4da9c893361ac823890f683 "$d/legacy-remal-context-20261207.json"' > pub/registry.json || test -s pub/registry.json
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-delta-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/bind_existing_context_batch.php\" \"$d/legacy-original-context.php\" \"$d/legacy-original-context-20261207.json\" \"$d/legacy-remal-context-20261207.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/bind_existing_context_batch.php" --check-legacy-form 736b7f73ff3c0a1e271716463fe1a781338cd832 "$d/legacy-remal-context-20261207.json"' > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
           import json
           r=json.load(open('pub/registry.json'))
