@@ -120,11 +120,9 @@ if($action==='list'){
     $outcome=(string)($data['lead_outcome']??'');$search=(string)($data['search']??'');
     $taskFilter=(string)($data['lead_task_filter']??'');
     $rows=ManagerLeadInboxService::decoratePageCandidates($rows,(int)$m['id'],$queue,$outcome,$search,$taskFilter,100);
-    $rows=ManagerLeadInboxService::filter($rows,$outcome,$search,$taskFilter);
-    if($queue==='mine')$rows=ManagerLeadInboxService::sortMine($rows);
     foreach($rows as &$row)$row['can_edit_pipeline']=ManagerHttp::canEditConversation($row,$m);
     unset($row);
-    ManagerHttp::respond(['ok'=>true,'conversations'=>ManagerConversationService::displayRows(array_slice($rows,0,100))]+$extra);
+    ManagerHttp::respond(['ok'=>true,'conversations'=>ManagerConversationService::displayRows($rows)]+$extra);
 }
 
 $id=(int)($data['conversation_id']??0);
