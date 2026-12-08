@@ -59,7 +59,8 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
     $oneRegistryUrl=count($buttons)===1 && $button!=='' && ($buttons[0]['url']??'')===$button
         && (!isset($buttons[0]['type'])||$buttons[0]['type']==='link') && trim((string)($buttons[0]['text']??''))!=='';
     $samePublication=is_array($resolved)&&(int)($resolved['publication_id']??0)===$r['source_id']&&($resolved['message_id']??null)===$mid;
-    $sourceName = $ordered ? ($r['source_name'] ?? $r['name']) : $r['name'];
+    $sourceName = ($ordered || maxEditTargetChannel($r) === SECOND_MAX)
+        ? ($r['source_name'] ?? $r['name']) : $r['name'];
     $hotelNameInNative=mb_stripos(mb_substr($nativeText,0,300),$sourceName)!==false;
     $targetMatches=(int)$target['timestamp']===$r['target_ms'] && ($ordered || !$before['keyboard']) && empty($target['link'])
         && hash_equals($r['target_fingerprint'],ChannelPostIncomingAdapter::contentFingerprint($before));
