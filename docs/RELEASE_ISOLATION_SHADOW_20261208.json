@@ -32,7 +32,13 @@
     },
     "required_ci": {
       "regression_run_id": 48168556178,
-      "guard_run_id": 48168556214
+      "guard_run_id": 48168556214,
+      "regression_aggregate_job_id": 147844042843,
+      "regression_aggregate": "release_priority_refused",
+      "guard": "success",
+      "source_jobs_success": 15,
+      "holder_pr": 1912,
+      "reservation_expires_at": "2026-12-08T22:16:32Z"
     }
   },
   "app": {
@@ -203,8 +209,125 @@
     "live decisions reconstruct the APP subgates only, without invoking either production publisher",
     "six passive samples were taken after migrations and during the original APP terminal workflow",
     "historical decisions with no same-time sealed runtime and exact row evidence are not treated as candidate allows",
-    "no observed production after delta for either writer"
+    "no observed production after delta for either writer",
+    "After FREE and matching all 23 PRICE file pins, shadow verifies the APP compatibility input only, without an active authorized row or write."
   ],
   "production_writes": 0,
-  "provider_calls": 0
+  "provider_calls": 0,
+  "after_terminal": {
+    "probe": {
+      "run_id": 48170034701,
+      "job_id": 147845210621,
+      "failed_attempts": [
+        {
+          "run_id": 48169618697,
+          "result": "no_observation"
+        },
+        {
+          "run_id": 48169838299,
+          "result": "probe_syntax_error"
+        }
+      ]
+    },
+    "terminal_artifact_id": 16220796788,
+    "unrelated_app_action": {
+      "run_id": 48168932216,
+      "job_id": 147841288731,
+      "event": "create",
+      "status": "in_progress",
+      "job_started_at": "2026-12-08T21:46:20Z"
+    },
+    "observations": [
+      {
+        "observed_at": "2026-12-08T21:52:27.360627+00:00",
+        "probe_ms": 46,
+        "price_pins_matched": 23,
+        "PRICE": {
+          "legacy_app_gate": "WAIT",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        },
+        "CONTENT": {
+          "legacy_app_gate": "FREE",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        }
+      },
+      {
+        "observed_at": "2026-12-08T21:52:29.402798+00:00",
+        "probe_ms": 42,
+        "price_pins_matched": 23,
+        "PRICE": {
+          "legacy_app_gate": "WAIT",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        },
+        "CONTENT": {
+          "legacy_app_gate": "FREE",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        }
+      },
+      {
+        "observed_at": "2026-12-08T21:52:31.443487+00:00",
+        "probe_ms": 41,
+        "price_pins_matched": 23,
+        "PRICE": {
+          "legacy_app_gate": "WAIT",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        },
+        "CONTENT": {
+          "legacy_app_gate": "FREE",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        }
+      },
+      {
+        "observed_at": "2026-12-08T21:52:33.484815+00:00",
+        "probe_ms": 41,
+        "price_pins_matched": 23,
+        "PRICE": {
+          "legacy_app_gate": "WAIT",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        },
+        "CONTENT": {
+          "legacy_app_gate": "FREE",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        }
+      },
+      {
+        "observed_at": "2026-12-08T21:52:35.521788+00:00",
+        "probe_ms": 37,
+        "price_pins_matched": 23,
+        "PRICE": {
+          "legacy_app_gate": "WAIT",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        },
+        "CONTENT": {
+          "legacy_app_gate": "FREE",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        }
+      },
+      {
+        "observed_at": "2026-12-08T21:52:37.557501+00:00",
+        "probe_ms": 36,
+        "price_pins_matched": 23,
+        "PRICE": {
+          "legacy_app_gate": "WAIT",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        },
+        "CONTENT": {
+          "legacy_app_gate": "FREE",
+          "shadow_app_compatibility": "MATCH",
+          "full_writer_decision": "NOT_EVALUATED_NO_BOUND_OPERATION"
+        }
+      }
+    ]
+  }
 }
