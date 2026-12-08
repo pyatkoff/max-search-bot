@@ -1,4 +1,4 @@
-name: "#1566 Verify two exact remaining MAX hotel candidates without writes"
+name: "#1566 Find exact small-channel sources for selected old MAX hotels"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '4876aa10be2a36cd445f1733d49bb2625528b4d5' &&
+      github.event.before == '0b321f1eaf25904f58004ee6f7e16420b54fd7f1' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -25,12 +25,12 @@ jobs:
           cat > pub/read-only.php <<'PHP'
           <?php
           declare(strict_types=1);
-          
+
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
           $sha = '736b7f73ff3c0a1e271716463fe1a781338cd832';
-          $pairs = json_decode('[{"id":12,"q":"DANA BEACH","tv":174,"target":"mid.ffffc1752b045fed01a1f3377e2b0fa4","sources":["mid.ffffb6caf0606fed01a19de1c5246456"]},{"id":57,"q":"MONTEMARE","tv":32577,"target":"mid.ffffc1752b045fed019ea665df5c3f56","sources":["mid.ffffb6caf0606fed01a19c0970186308"]}]', true, 16, JSON_THROW_ON_ERROR);
+          $pairs = json_decode('[[2,167672,["adalya beyond"]],[15,73347,["riu dubai"]],[22,76213,["centara mirage beach resort dubai"]],[26,162750,["titanic pearl"]],[32,68024,["hampton by hilton marjan island","hampton by hilton marjan"]],[33,119045,["sugar marina resort lagoon villas","sugar marina lagoon villas"]],[34,160504,["chateau vintage"]],[37,102139,["delta hotels by marriott city center doha"]],[41,0,["smart akman beach"]],[49,0,["nova life 5","nova life hotel","nova life resort"]]]', true, 16, JSON_THROW_ON_ERROR);
           $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0, 'rows' => []];
-          
+
           function urlsForEvidence($value, array &$urls): void
           {
               if (is_array($value)) {
@@ -102,6 +102,7 @@ jobs:
                   }
               }
               return ['mid' => $mid, 'native_verified' => true, 'registry' => $registry, 'caption_links' => $links,
+                  'heading' => mb_substr(trim(preg_replace('/\s+/u', ' ', (string)($m['body']['text'] ?? ''))), 0, 330),
                   'button_hashes' => $buttons, 'media' => array_values(array_filter(
                       array_column($m['body']['attachments'] ?? [], 'type'), static fn($type) => $type !== 'inline_keyboard'
                   ))];
@@ -128,25 +129,37 @@ jobs:
               $stmt = $db->prepare('SELECT p.id, v.id AS version_id, v.snapshot_json FROM post_publications p
                   LEFT JOIN post_versions v ON v.id = p.current_version_id
                   WHERE p.post_channel_id = ? AND p.external_message_id = ? ORDER BY p.id');
+              $match = $db->prepare("SELECT p.external_message_id AS mid
+                  FROM post_publications p JOIN post_versions v ON v.id = p.current_version_id
+                  WHERE p.post_channel_id = 9 AND (LOWER(CONVERT(v.snapshot_json USING utf8mb4)) LIKE ?
+                  OR (? > 0 AND CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')) AS UNSIGNED) = ?))
+                  ORDER BY p.id DESC LIMIT 10");
               $bound = $db->prepare("SELECT p.id AS publication_id, p.external_message_id AS mid, v.id AS version_id
                   FROM post_publications p JOIN post_versions v ON v.id = p.current_version_id
                   WHERE p.post_channel_id = 4 AND CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')) AS UNSIGNED) = ?");
-              $catalog = [];
-              foreach ($pairs as $pair) {
-                  $row = ['inventory_row' => $pair['id'], 'catalog_query' => $pair['q']];
-                  try {
-                      $row['catalog'] = $catalog[$pair['q']] ??= DestinationCatalogRepository::query(6, ['%UF_NAME' => $pair['q']], [], 24);
-                  } catch (Throwable $e) {
-                      $row['catalog_error'] = get_class($e);
+              foreach ($pairs as [$inventory, $tv, $names]) {
+                  $row = ['inventory_row' => $inventory, 'tv' => $tv, 'sources' => []];
+                  if ($tv === 0) {
+                      $q = $inventory === 41 ? 'AKMAN BEACH' : 'NOVA LIFE';
+                      $row['catalog'] = array_map(static fn(array $h): array => array_intersect_key($h, array_flip(['UF_HID', 'UF_NAME'])),
+                          DestinationCatalogRepository::query(6, ['%UF_NAME' => $q], [], 16));
                   }
-                  $row['target'] = exactEvidence($stmt, $pair['target'], '-68765999669267', 4);
-                  $row['sources'] = [];
-                  foreach ($pair['sources'] as $mid) {
+                  $sourceMids = [];
+                  foreach ($names as $name) {
+                      $match->execute(['%' . $name . '%', $tv, $tv]);
+                      foreach ($match->fetchAll(PDO::FETCH_COLUMN) as $mid) {
+                          $sourceMids[$mid] = true;
+                      }
+                      $match->closeCursor();
+                  }
+                  foreach (array_slice(array_keys($sourceMids), 0, 8) as $mid) {
                       $row['sources'][] = exactEvidence($stmt, $mid, '-80492244209683', 9);
                   }
-                  $bound->execute([$pair['tv']]);
-                  $row['existing_large_hotel_placements'] = $bound->fetchAll(PDO::FETCH_ASSOC);
-                  $bound->closeCursor();
+                  if ($tv > 0) {
+                      $bound->execute([$tv]);
+                      $row['existing_large_hotel_placements'] = $bound->fetchAll(PDO::FETCH_ASSOC);
+                      $bound->closeCursor();
+                  }
                   $out['rows'][] = $row;
               }
               $out['ok'] = true;
@@ -198,7 +211,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read the selected MIDs and official catalog
+      - name: Read the selected small-channel sources and catalog
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -215,7 +228,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-two-remaining-exact-max-hotel-candidates
+          name: issue-1566-small-channel-hotel-sources
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
