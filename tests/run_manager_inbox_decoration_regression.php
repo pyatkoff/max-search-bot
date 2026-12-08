@@ -108,10 +108,33 @@ $page=ManagerLeadInboxService::decoratePageCandidates($candidates,7,'waiting',''
 $pageWork=InboxDecorationStatement::$rows;
 decorationCheck('ordinary queue returns the same complete 100 authorized rows',$page===array_slice($unlimited,0,100));
 decorationCheck('off-page task and summary data stay in storage',$pageWork['tasks']===100 && $fullWork['tasks']===200 && $pageWork['summaries']<$fullWork['summaries']);
-foreach ([['mine','','',''],['waiting','','trip-200',''],['waiting','won','',''],['waiting','','','overdue']] as [$queue,$outcome,$search,$taskFilter]) {
+// The last candidate needs an answer; other rows still compete by urgency.
+$candidates[199]['awaiting_manager_reply']=1;
+$candidates[198]['awaiting_manager_reply']=1;
+$unlimited=ManagerLeadInboxService::decorate($candidates,7);
+$expectedPage=static function(array $full,string $queue,string $outcome,string $search,string $taskFilter):array{
+    $full=ManagerLeadInboxService::filter($full,$outcome,$search,$taskFilter);
+    if($queue==='mine')$full=ManagerLeadInboxService::sortMine($full);
+    return array_slice($full,0,100);
+};
+foreach ([['mine','','',''],['waiting','','trip-200',''],['waiting','won','',''],['waiting','','','overdue'],
+          ['mine','','','overdue'],['mine','won','','pinned'],['mine','','trip-200','overdue'],
+          ['mine','','','pinned'],['mine','','','none'],['mine','','  ',''],['waiting','invalid','','invalid'],
+          ['waiting','','phone-200',''],['mine','','pinned-200',''],['mine','','New legacy','']] as [$queue,$outcome,$search,$taskFilter]) {
+    InboxDecorationStatement::$rows=[];
     $eligible=ManagerLeadInboxService::decoratePageCandidates($candidates,7,$queue,$outcome,$search,$taskFilter,100);
-    decorationCheck('late candidates stay eligible for '.implode('/',[$queue,$outcome,$search,$taskFilter]),$eligible===$unlimited);
+    decorationCheck('full page equivalence for '.implode('/',[$queue,$outcome,$search,$taskFilter]),$eligible===$expectedPage($unlimited,$queue,$outcome,$search,$taskFilter));
 }
+InboxDecorationStatement::$rows=[];InboxDecorationStatement::$taskQueries=0;
+$mine=ManagerLeadInboxService::decoratePageCandidates($candidates,7,'mine','','','',100);
+$mineWork=InboxDecorationStatement::$rows;
+decorationCheck('unanswered candidates after position100 retain priority',array_slice(array_column($mine,'id'),0,2)===[199,200]);
+decorationCheck('Mine keeps one ranking query and avoids off-page summary transfer',InboxDecorationStatement::$taskQueries===1&&$mineWork['tasks']===200&&$mineWork['summaries']<$fullWork['summaries']);
+InboxDecorationStatement::$rows=[];
+$won=ManagerLeadInboxService::decoratePageCandidates($candidates,7,'waiting','won','','',100);
+decorationCheck('outcome filtering avoids all unrelated summary reads',array_column($won,'id')===[3]&&InboxDecorationStatement::$rows['summaries']===1);
+decorationCheck('empty input and zero limit read no summaries',ManagerLeadInboxService::decoratePageCandidates([],7,'mine','','','',100)===[]&&ManagerLeadInboxService::decoratePageCandidates($candidates,7,'mine','','','',0)===[]);
+echo 'MINE_PAGE_FIXTURE '.json_encode(['candidates'=>count($candidates),'page'=>count($mine),'before'=>$fullWork,'after'=>$mineWork])."\n";
 echo 'QUEUE_PAGE_FIXTURE '.json_encode(['candidates'=>count($candidates),'page'=>count($page),'before'=>$fullWork,'after'=>$pageWork])."\n";
 
 // Native CI and local paired runs load the exact pinned pre-change source.
