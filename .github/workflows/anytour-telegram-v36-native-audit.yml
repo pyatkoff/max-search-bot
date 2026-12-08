@@ -20,15 +20,15 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/48161451464"
-          test "$(gh api "$run" --jq .head_sha)" = '7e8725f2cdadebcf90570cdda687563e6027df49'
+          run="$repo/actions/runs/48166723272"
+          test "$(gh api "$run" --jq .head_sha)" = '349604d708c18125dd338900eb12aefe9d020bb3'
           for attempt in {1..140}; do
             metadata=$(gh api "$run")
             state=$(jq -er .status <<< "$metadata")
             if [[ "$state" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
-              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '7e8725f2cdadebcf90570cdda687563e6027df49'
-              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1924: установлено, выпуск свободен' ]]; then
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '349604d708c18125dd338900eb12aefe9d020bb3'
+              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1920: установлено, выпуск свободен' ]]; then
                 exit 0
               fi
             fi
@@ -83,7 +83,7 @@ jobs:
           use AnyTour\ExistingPostBatch as Reader;
           require_once 'tools/anytour_existing_post_batch.php';
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $app = '7e8725f2cdadebcf90570cdda687563e6027df49';
+          $app = '349604d708c18125dd338900eb12aefe9d020bb3';
           Reader\transferRuntime($root, $app);
           ob_start();
           try {
