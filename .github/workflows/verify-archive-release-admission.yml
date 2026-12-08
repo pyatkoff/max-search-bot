@@ -1,5 +1,5 @@
 name: Read-only archive release admission
-run-name: Read-only admission PR 1906 0f634f9ceb267713d82bd5166c93d5c3a3079ef1
+run-name: Read-only admission PR 1907 d7a175d3b371d75700d13b8b80471f4b62ae95ec
 
 on:
   push:
@@ -21,12 +21,12 @@ jobs:
       - name: Checkout the exact current release policy
         uses: actions/checkout@v4
         with:
-          ref: 464ccb49aa6b0923ca66ee07793aec9696247242
+          ref: 39d0143553d8404c8e865d21831892fdd14eb905
           persist-credentials: false
-      - name: Run the canonical final admission for PR 1906
+      - name: Run the canonical final admission for PR 1907
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '464ccb49aa6b0923ca66ee07793aec9696247242'
-          node tools/release_priority.js --admit 1906 '0f634f9ceb267713d82bd5166c93d5c3a3079ef1' '464ccb49aa6b0923ca66ee07793aec9696247242'
+          test "$(git rev-parse HEAD)" = '39d0143553d8404c8e865d21831892fdd14eb905'
+          node tools/release_priority.js --admit 1907 'd7a175d3b371d75700d13b8b80471f4b62ae95ec' '39d0143553d8404c8e865d21831892fdd14eb905'
