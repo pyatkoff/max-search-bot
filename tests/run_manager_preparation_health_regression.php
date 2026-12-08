@@ -43,7 +43,7 @@ try {
     $app=$tmp.'/app';mkdir($app,0700);mkdir($app.'/tools',0700);mkdir($app.'/services',0700);
     copy(dirname(__DIR__).'/tools/manager_prepared_replies.php',$app.'/tools/manager_prepared_replies.php');
     foreach (['ManagerPreparationHealth','DiagnosticLogger'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
-    foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerPreparationMcpService'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
+    foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerAutomaticDraftService','ManagerPreparationMcpService'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
     $fixture= <<<'PHP'
 <?php
 $mode=$argv[0]; // mode is supplied by an isolated fixture file, never a production option.

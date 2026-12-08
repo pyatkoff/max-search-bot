@@ -11,7 +11,7 @@ require_once __DIR__.'/ManagerPreparedInputService.php';
 require_once __DIR__.'/ManagerAiReplyAdmission.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
 require_once __DIR__.'/ManagerAiDraftFeedbackService.php';
-require_once __DIR__.'/ManagerAutomaticDraftService.php';
+require_once __DIR__.'/ManagerQwenShadowService.php';
 
 /** Private work metadata and reviewed proposals; never a transcript or delivery queue. */
 final class ManagerPreparedReplyService
@@ -20,6 +20,26 @@ final class ManagerPreparedReplyService
     public const MAX_PENDING = 200;
     public const TTL_SECONDS = 3600;
     public const MAX_PROPOSAL_BYTES = 32768;
+
+    // Reserved hex domain in the existing queue ID. MCP inventory and job access exclude it.
+    public const AUTOMATIC_JOB_PREFIX = 'a620d2af8afe';
+
+    public static function automaticJobId(int $conversationId, int $touristMessageId): string
+    {
+        static $contract = null;
+        $contract ??= hash('sha256',serialize([
+            'manager2_automatic_v1','gpt-6.2-sol','low','qwen4-anytour',
+            ManagerAiDraftService::instructions(),ManagerDraftClient::AUTOMATIC_FAST_SUFFIX,
+            ManagerDraftClient::responseSchema(),ManagerQwenShadowService::systemInstruction(),
+        ]));
+        return self::AUTOMATIC_JOB_PREFIX.substr(hash('sha256',serialize([$conversationId,$touristMessageId,$contract])),
+            strlen(self::AUTOMATIC_JOB_PREFIX));
+    }
+
+    public static function isAutomaticJob(string $jobId): bool
+    {
+        return str_starts_with($jobId,self::AUTOMATIC_JOB_PREFIX);
+    }
 
     // The production PDO is non-persistent. A disconnected request releases its
     // lease without holding a transaction or delaying ordinary dialogue writes.
@@ -164,7 +184,7 @@ final class ManagerPreparedReplyService
                 $instruction = self::instructionRevision();
                 $id = hash('sha256', json_encode(['manager_prepared_reply_v1',$cid,$actor,$project,$revision,$instruction], JSON_THROW_ON_ERROR));
                 if($automatic){
-                    $id=ManagerAutomaticDraftService::jobId($cid,$source['id']);
+                    $id=self::automaticJobId($cid,$source['id']);
                     if(self::load($pdo,$id)!==null){++$out['existing'];$out['job_ids'][]=$id;continue;}
                 }elseif($policy['binding']!==null)$id=hash('sha256',json_encode(['manager_prepared_policy_v1',$id,$policy['binding']],JSON_THROW_ON_ERROR));
                 // A renewal is a new immutable work item, never an overwrite of
@@ -188,7 +208,7 @@ final class ManagerPreparedReplyService
                     // An edited/new message must not wait behind its obsolete pending revision.
                     if(!$automatic){
                         $q = $pdo->prepare("UPDATE manager_prepared_replies SET expires_at=? WHERE conversation_id=? AND project_key=? AND purpose='background' AND status='pending' AND job_id<>? AND expires_at>? AND job_id NOT LIKE ?");
-                        $q->execute([self::utc($now),$cid,$project,$id,self::utc($now),ManagerAutomaticDraftService::JOB_PREFIX.'%']);
+                        $q->execute([self::utc($now),$cid,$project,$id,self::utc($now),self::AUTOMATIC_JOB_PREFIX.'%']);
                     }
                     $q = $pdo->prepare("SELECT COUNT(*) FROM manager_prepared_replies WHERE project_key=? AND status='pending' AND expires_at>?");
                     $q->execute([$project,self::utc($now)]);
@@ -307,7 +327,7 @@ final class ManagerPreparedReplyService
             // An opening request can be retired, never automatically recreated
             // from the background collector's different eligibility policy.
             if($opened)continue;
-            if (ManagerAutomaticDraftService::owns($row['job_id']) && !$automatic) continue;
+            if (self::isAutomaticJob($row['job_id']) && !$automatic) continue;
             if (!$sameProject) continue;
             $renewed=self::enqueue([['conversation_id'=>(int)$row['conversation_id'],'manager_id'=>(int)$row['manager_id'],
                 'project_key'=>$project,'context_revision'=>$snapshot['revision'],'latest_message_id'=>$snapshot['latest_message_id']]],true,$automatic);
@@ -334,7 +354,7 @@ final class ManagerPreparedReplyService
             $now=self::utc(time());
             $base="SELECT j.job_id,j.conversation_id,j.manager_id,j.project_key,j.context_revision,j.instruction_revision,j.latest_message_id,j.created_at,j.expires_at,j.purpose,j.requested_by_manager_id,j.viewer_access_revision,j.preparation_policy_revision,pc.manager_id AS policy_current_owner,pc.status AS policy_current_status,pc.project_key AS policy_current_project,ps.state_json AS policy_personal_json,pq.rule_json AS policy_queue_json FROM manager_prepared_replies j LEFT JOIN conversations pc ON pc.id=j.conversation_id LEFT JOIN manager_personal_workspace_states ps ON ps.manager_id=j.manager_id LEFT JOIN manager_preparation_queue_policies pq ON pq.project_key=j.project_key WHERE j.project_key=? AND j.status='pending' AND j.created_at<=? AND j.expires_at>? AND j.instruction_revision=?"
                 .' AND j.latest_message_id=(SELECT MAX(pm.id) FROM messages pm WHERE pm.conversation_id=j.conversation_id)'
-                .' AND '.($automatic?'':'NOT ')."(j.job_id LIKE '".ManagerAutomaticDraftService::JOB_PREFIX."%')"
+                .' AND '.($automatic?'':'NOT ')."(j.job_id LIKE '".self::AUTOMATIC_JOB_PREFIX."%')"
                 .($automatic?' AND j.worker_started_at IS NULL':'');
             $background=$base." AND j.purpose='background' AND EXISTS (SELECT 1 FROM conversations c LEFT JOIN managers m ON m.id=c.manager_id WHERE c.id=j.conversation_id AND c.project_key=j.project_key AND c.is_test=0 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." AND ((c.manager_id=j.manager_id AND c.status='manager' AND m.is_active=1) OR (j.manager_id=0 AND c.manager_id IS NULL AND c.status='waiting_manager' AND EXISTS (SELECT 1 FROM managers a JOIN manager_projects ap ON ap.manager_id=a.id JOIN projects p ON p.id=ap.project_id WHERE a.is_active=1 AND a.role='admin' AND p.is_active=1 AND p.project_key=j.project_key))))"
                 .' AND '.ManagerPreparationEligibility::sql('j.conversation_id',(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
@@ -375,7 +395,7 @@ final class ManagerPreparedReplyService
     {
         try {
             $pdo = ConversationDb::connection();
-            if ($pdo->inTransaction() || !self::revision($jobId) || ManagerAutomaticDraftService::owns($jobId)!==$automatic) return self::failure('job_unavailable');
+            if ($pdo->inTransaction() || !self::revision($jobId) || self::isAutomaticJob($jobId)!==$automatic) return self::failure('job_unavailable');
             $row = self::load($pdo, $jobId);
             if ($row === null || $row['status'] !== 'pending' || !self::currentRow($row)) return self::failure('job_unavailable');
             $snapshot = self::snapshotFor($pdo, $row);
@@ -412,7 +432,7 @@ final class ManagerPreparedReplyService
             if($pdo->inTransaction())return self::failure('job_unavailable');
             $e=ManagerPreparedInputEvidence::capture($packet,$images);
             if(!$e||!ManagerPreparedInputService::identity($admin,$connection))return ['ok'=>true,'capture'=>['captured'=>false,'reason'=>'capture_unavailable']];
-            if(ManagerAutomaticDraftService::owns($packet['job_id']))return self::failure('job_unavailable');
+            if(self::isAutomaticJob($packet['job_id']))return self::failure('job_unavailable');
             $row=self::load($pdo,$packet['job_id']);
             if(!$row||$row['status']!=='pending'||!self::currentRow($row)||!ManagerPreparedInputService::matches($e,$row))return self::failure('job_unavailable');
             $snapshot=self::snapshotFor($pdo,$row);
@@ -436,7 +456,7 @@ final class ManagerPreparedReplyService
     {
         try{
             $jobId=$packet['job_id']??null;
-            if(is_string($jobId)&&ManagerAutomaticDraftService::owns($jobId))return self::failure('job_unavailable');
+            if(is_string($jobId)&&self::isAutomaticJob($jobId))return self::failure('job_unavailable');
             if(!self::revision($jobId))return self::failure('job_unavailable');
             $pdo=ConversationDb::connection();
             $row=self::load($pdo,$jobId);
@@ -467,7 +487,7 @@ final class ManagerPreparedReplyService
     /** Claim once even if two APP processes observe the same pending row. */
     public static function claimAutomatic(string $jobId): bool
     {
-        if(!ManagerAutomaticDraftService::owns($jobId))return false;
+        if(!self::isAutomaticJob($jobId))return false;
         $now=self::utc(time());
         $q=ConversationDb::connection()->prepare("UPDATE manager_prepared_replies SET worker_started_at=? WHERE job_id=?
             AND project_key='anytour' AND status='pending' AND worker_started_at IS NULL AND expires_at>?");
@@ -477,7 +497,7 @@ final class ManagerPreparedReplyService
 
     public static function automaticCurrent(string $jobId): bool
     {
-        if(!ManagerAutomaticDraftService::owns($jobId))return false;
+        if(!self::isAutomaticJob($jobId))return false;
         $pdo=ConversationDb::connection();
         $row=self::load($pdo,$jobId);
         return $row!==null&&$row['status']==='pending'&&self::currentRow($row)&&self::snapshotFor($pdo,$row)!==null;
@@ -486,7 +506,7 @@ final class ManagerPreparedReplyService
     /** Keep the key for deduplication but stop advertising failed/stale work. */
     public static function retireAutomatic(string $jobId): void
     {
-        if(!ManagerAutomaticDraftService::owns($jobId))return;
+        if(!self::isAutomaticJob($jobId))return;
         $now=self::utc(time());
         $q=ConversationDb::connection()->prepare("UPDATE manager_prepared_replies SET expires_at=? WHERE job_id=?
             AND status='pending' AND expires_at>?");
@@ -505,7 +525,7 @@ final class ManagerPreparedReplyService
         $pdo=null;$started=false;
         try {
             $pdo = ConversationDb::connection();
-            if ($pdo->inTransaction() || !self::revision($jobId) || !self::revision($expectedRevision) || ManagerAutomaticDraftService::owns($jobId)!==$automatic) return self::failure('invalid_job');
+            if ($pdo->inTransaction() || !self::revision($jobId) || !self::revision($expectedRevision) || self::isAutomaticJob($jobId)!==$automatic) return self::failure('invalid_job');
             $row = self::load($pdo, $jobId);
             if ($row === null || !self::currentRow($row) || !hash_equals($row['context_revision'], $expectedRevision)) return self::failure('job_unavailable');
             $snapshot = self::snapshotFor($pdo, $row);
@@ -614,7 +634,7 @@ final class ManagerPreparedReplyService
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if (!$row || !self::validRow($row) || !self::currentRow($row) || !self::readyTimes($row)) return $empty;
             if($passive&&!ManagerPreparationPolicy::matchesJob($pdo,$row))return $empty;
-            if(ManagerAutomaticDraftService::owns($row['job_id']) && self::snapshotFor($pdo,$row)===null)return $empty;
+            if(self::isAutomaticJob($row['job_id']) && self::snapshotFor($pdo,$row)===null)return $empty;
             $json = $row['proposal_json'] ?? null;
             if (!is_string($json) || strlen($json) > self::MAX_PROPOSAL_BYTES
                 || !self::revision($row['proposal_sha256'] ?? null) || !hash_equals($row['proposal_sha256'], hash('sha256', $json))) return $empty;
@@ -622,7 +642,7 @@ final class ManagerPreparedReplyService
             if (!is_array($proposal) || self::validatedJson($proposal, $fresh) !== $json) return $empty;
             return ['ok'=>true,'prepared'=>true,'proposal'=>$proposal,'job_id'=>$row['job_id'],
                 'revision'=>$fresh['revision'],'latest_message_id'=>(int)$row['latest_message_id'],
-                'prepared_at'=>$row['prepared_at'],'expires_at'=>$row['expires_at'],'preparation_source'=>ManagerAutomaticDraftService::owns($row['job_id'])?'manager2_automatic':'chatgpt_assistant'];
+                'prepared_at'=>$row['prepared_at'],'expires_at'=>$row['expires_at'],'preparation_source'=>self::isAutomaticJob($row['job_id'])?'manager2_automatic':'chatgpt_assistant'];
         } catch (Throwable $ignored) { return $empty; }
     }
 
@@ -683,8 +703,8 @@ final class ManagerPreparedReplyService
         }
         $source=ManagerPreparationEligibility::source($pdo,(int)$row['conversation_id']);
         if($source===null||isset($row['customer_input_revision'])&&!hash_equals($row['customer_input_revision'],$source['revision']))return null;
-        if(ManagerAutomaticDraftService::owns($row['job_id'])
-            && !hash_equals($row['job_id'],ManagerAutomaticDraftService::jobId((int)$row['conversation_id'],$source['id'])))return null;
+        if(self::isAutomaticJob($row['job_id'])
+            && !hash_equals($row['job_id'],self::automaticJobId((int)$row['conversation_id'],$source['id'])))return null;
         $snapshot = ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'], (int)$row['manager_id']);
         return self::matches($snapshot, $row['context_revision'], (int)$row['latest_message_id'])
             && self::projectFor($pdo, (int)$row['conversation_id'], (int)$row['manager_id']) === $row['project_key'] ? $snapshot : null;

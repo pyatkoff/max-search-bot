@@ -169,9 +169,12 @@ if($action==='detail'){
         if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
             try {
                 require_once $baseDir.'/services/ManagerAutomaticDraftService.php';
-                ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
                 $latest=end($d['messages']);
-                if($latest)$d['draft_suggestion']=ManagerAutomaticDraftService::suggestion($conversationId,(int)$m['id'],(int)$latest['id']);
+                if($latest){
+                    $suggestion=ManagerAutomaticDraftService::suggestion($conversationId,(int)$m['id'],(int)$latest['id']);
+                    if($suggestion!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
+                    $d['draft_suggestion']=$suggestion;
+                }
             }catch(Throwable $ignored){/* Draft lookup must not block chat. */}
         }
     }

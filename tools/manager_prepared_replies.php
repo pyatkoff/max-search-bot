@@ -26,7 +26,7 @@ register_shutdown_function(static function() use (&$finished,&$stage): void {
 try {
     require_once dirname(__DIR__).'/config.php';
     require_once dirname(__DIR__).'/services/ManagerDraftPilotCollector.php';
-    require_once dirname(__DIR__).'/services/ManagerPreparedReplyService.php';
+    require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
     require_once dirname(__DIR__).'/services/ManagerPreparationMcpService.php';
     $pdo=ConversationDb::connection();
     ProjectAccessService::initializeReadOnly();

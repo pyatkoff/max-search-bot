@@ -33,7 +33,7 @@ final class ManagerPreparedInputService
     /** Native APP worker provenance. No MCP identity can use this reserved binding. */
     public static function recordAutomatic(PDO $pdo,array $job,ManagerPreparedInputEvidence $e): array
     {
-        if(!$pdo->inTransaction()||!ManagerAutomaticDraftService::owns($job['job_id'])||!self::matches($e,$job))
+        if(!$pdo->inTransaction()||!ManagerPreparedReplyService::isAutomaticJob($job['job_id'])||!self::matches($e,$job))
             throw new LogicException('automatic_input_scope');
         return self::record($pdo,$job,$e,0,str_repeat('0',32));
     }

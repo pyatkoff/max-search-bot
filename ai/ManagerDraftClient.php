@@ -210,9 +210,13 @@ final class ManagerDraftClient
 
     public static function automaticBody(string $instructions, array $context, array $images, bool $fast): array
     {
-        $body = self::buildRequestBody(
-            $instructions.($fast ? self::AUTOMATIC_FAST_SUFFIX : ''), $context, $images, 'gpt-6.2-sol', 'low', 'default'
-        );
+        $base=ManagerAiDraftService::instructions();
+        if(!str_starts_with($instructions,$base))throw new InvalidArgumentException('automatic_prompt_prefix');
+        $body=self::buildRequestBody($base,$context,$images,'gpt-6.2-sol','low','default');
+        $suffix=substr($instructions,strlen($base)).($fast?self::AUTOMATIC_FAST_SUFFIX:'');
+        if($suffix!==''){
+            array_splice($body['input'],1,0,[[ 'role'=>'developer','content'=>[['type'=>'input_text','text'=>$suffix]] ]]);
+        }
         if ($fast) {
             $properties = array_intersect_key(self::responseSchema()['properties'], array_flip(['next_action','draft']));
             $body['text']['format']['name'] = 'manager_fast_suggestion';

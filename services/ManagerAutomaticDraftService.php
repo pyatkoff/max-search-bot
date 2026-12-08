@@ -9,26 +9,6 @@ require_once __DIR__.'/ManagerQwenSshTransport.php';
 /** AnyTour draft worker. No customer delivery, request text in process arguments, or logging. */
 final class ManagerAutomaticDraftService
 {
-    // Reserved hex domain in the existing queue ID. MCP inventory and job access exclude it.
-    public const JOB_PREFIX = 'a620d2af8afe';
-
-    public static function jobId(int $conversationId, int $touristMessageId): string
-    {
-        static $contract = null;
-        $contract ??= hash('sha256',serialize([
-            'manager2_automatic_v1','gpt-6.2-sol','low','qwen4-anytour',
-            ManagerAiDraftService::instructions(),ManagerDraftClient::AUTOMATIC_FAST_SUFFIX,
-            ManagerDraftClient::responseSchema(),ManagerQwenShadowService::systemInstruction(),
-        ]));
-        return self::JOB_PREFIX.substr(hash('sha256',serialize([$conversationId,$touristMessageId,$contract])),
-            strlen(self::JOB_PREFIX));
-    }
-
-    public static function owns(string $jobId): bool
-    {
-        return str_starts_with($jobId,self::JOB_PREFIX);
-    }
-
     public static function dispatch(int $conversationId, int $touristMessageId = 0): void
     {
         if(!is_executable('/usr/bin/php')||!function_exists('exec'))return;
@@ -178,7 +158,7 @@ final class ManagerAutomaticDraftService
         $pdo=ConversationDb::connection();
         $source=ManagerPreparationEligibility::source($pdo,$conversationId);
         if($source===null)return null;
-        $id=self::jobId($conversationId,$source['id']);
+        $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
         $q=$pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id=?
             AND latest_message_id=? AND status='ready' AND expires_at>?");
         $q->execute([$id,$viewer,$displayedLatest,gmdate('Y-m-d H:i:s')]);

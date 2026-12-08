@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/fixtures/regional_access_schema.php';
 
 
-require_once dirname(__DIR__).'/services/ManagerPreparedReplyService.php';
+require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
 require_once dirname(__DIR__).'/services/ManagerDraftPilotCollector.php';
 
 /** Exercise the real authorization/snapshot services; only the cache may write. */
@@ -852,6 +852,7 @@ function preparedReplySolAutomatic(): void
         &&preparedReplySourceState($pdo)===$before);
 
     require_once dirname(__DIR__).'/services/ManagerQwenShadowBaselineReader.php';
+    $pdo->mutate('CREATE TEMPORARY TABLE manager_ai_draft_inputs(draft_id CHAR(32) PRIMARY KEY,input_json TEXT,input_sha256 CHAR(64))');
     $baseline=(new ManagerQwenShadowBaselineReader($pdo,'all'))->next(static fn(array $candidate):bool=>false,time());
     preparedReplyCheck('parallel Qwen can pair against successful Sol using the closed input receipt',
         ($baseline['baseline_id']??null)===$job&&($baseline['baseline_proposal']['draft']??null)===$ready['draft']);
