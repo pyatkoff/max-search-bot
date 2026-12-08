@@ -1,4 +1,4 @@
-name: "#1566 Read only the two exact second-channel editor targets"
+name: "#1566 Identify the exact registry conflict for TV1173"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'acb5bea246f548abb3983693dead6d057a46888c' &&
+      github.event.before == 'd85529bb64489f7be423d9aadb50eae020fa0b30' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -48,50 +48,27 @@ jobs:
               $out['editor_rights'] = ($auth['state']??null)==='ready';
               $out['channel_config_version']=(int)($channel['config_version']??0);
               $out['registry_second_video_support']=defined(ChannelPostRegistryService::class.'::REVIEWED_MAX_SECOND_CHANNEL');
-              $count=$db->prepare("SELECT COUNT(*) FROM post_publications pp
-                  JOIN post_channels pc ON pc.id=pp.post_channel_id
+              $query=$db->prepare("SELECT pp.id AS pub, v.id AS ver, pc.channel_id, pp.external_message_id, v.state,
+                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END AS tv
+                  FROM post_publications pp JOIN post_channels pc ON pc.id=pp.post_channel_id
                   JOIN projects p ON p.id=pc.project_id JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
                   WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id IN ('-68765999669267','-72182945320979')
                   AND (pp.external_message_id=? OR
-                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END=?)");
-              $bindings=json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
-              $rows=json_decode('[{"tv":1173,"url":"https://max.ru/channel_anytoour/AZ8SeE88GxM","mid":"mid.ffffbe59992f6fed019f12784f3c1b13","target_ms":1782721302332,"target_sha":"a92556d5369bd4754a3b136e57876cfad4c5ac46f6f6207267b6ea9730404661","source_mid":"mid.ffffb6caf0606fed01a1b75f2dc93f97","source_pub":903,"source_version":21308},{"tv":127349,"url":"https://max.ru/channel_anytoour/AZ8NYtlUX9U","mid":"mid.ffffbe59992f6fed019f0d62d9545fd5","target_ms":1782636009812,"target_sha":"78cc617481fde85a7aa63fdb9a1787cd3468649a0e864bf73df3f35a75a8bbcf","source_mid":"mid.ffffb6caf0606fed01a1ec04cd72164b","source_pub":2379,"source_version":8097}]',true,32,JSON_THROW_ON_ERROR);
-              $read = static function(string $mid,string $id): array {
-                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
-                  $m=$r['data']??[];
-                  if (($r['http']??0)!==200 || ($m['body']['mid']??null)!==$mid || (string)($m['recipient']['chat_id']??'')!==$id
-                      || ($m['recipient']['chat_type']??'')!=='channel') return [[],[]];
-                  return [$m, ChannelPostIncomingAdapter::maxSnapshot($m)??[]];
-              };
-              foreach ($rows as $item) {
-                  $tv=$item['tv']; $mid=$item['mid'];
-                  $count->execute([$mid,(string)$tv]);
-                  $conflicts=(int)$count->fetchColumn();
-                  $count->closeCursor();
-                  [$message,$target]=$read($mid,'-72182945320979');
-                  [$oldSource,$source]=$read($item['source_mid'],'-80492244209683');
-                  $version=$registry->publication($item['source_pub']);
-                  $binding=$bindings['bindings_by_post_id'][(string)$item['source_pub']]??[];
-                  $targetMedia=$target['attachments']??[];
-                  $targetText=trim((string)($target['text']??''));
-                  $readHash=hash('sha256',json_encode([$mid,(int)($message['timestamp']??0),$targetText,
-                      array_map(static fn(array $a)=>[(string)($a['type']??''),(string)($a['photo_id']??$a['video_id']??'')],$targetMedia),
-                      $target['keyboard']??[],$target['markup']??[]],JSON_THROW_ON_ERROR));
-                  $label=$version ? ChannelPostButtonTransport::buttonLabel($version) : '';
-                  $url=$version ? ChannelPostButtonTransport::buttonUrl($version) : '';
-                  $resolved=$version ? ChannelPostEntryService::resolve('max',(string)($version['start_payload']??''),$registry) : null;
-                  $out['rows'][]=[
-                      'tv'=>$tv,'target_mid'=>$mid,'target_url'=>$item['url'],'conflicts'=>$conflicts,
-                      'exact_target_same'=>($target['post_url']??null)===$item['url'] && (int)($message['timestamp']??0)===$item['target_ms']
-                          && hash_equals($item['target_sha'],$readHash) && array_column($targetMedia,'type')===['video']
-                          && ChannelPostIncomingAdapter::maxVideoTokenValid($targetMedia[0]['token']??null) && empty($target['keyboard']),
-                      'exact_catalog_source'=>(int)($binding['hotel_id']??0)===$tv && ($binding['post_url']??null)===($source['post_url']??'')
-                          && ($version['external_message_id']??null)===$item['source_mid'] && (int)($version['publication_id']??0)===$item['source_pub'],
-                      'source_version'=>(int)($version['version_id']??0),'previous_source_version'=>$item['source_version'],
-                      'source_state'=>(string)($version['state']??''),'source_title_sha256'=>hash('sha256',mb_substr(trim((string)($source['text']??'')),0,180)),
-                      'source_native_button_matches'=>$url!=='' && $label!=='' && ChannelPostIncomingAdapter::containsOnlyButton($source,$url,$label),
-                      'source_resolves'=>$resolved!==null && (int)($resolved['publication_id']??0)===$item['source_pub'],
-                  ];
+                  CASE WHEN JSON_VALID(v.snapshot_json) THEN JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) END=?)
+                  ORDER BY pp.id LIMIT 6");
+              $query->execute(['mid.ffffbe59992f6fed019f12784f3c1b13','1173']);
+              $out['conflicting_registry_rows']=[];
+              foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$row['external_message_id'],[],null);
+                  $message=$r['data']??[];
+                  $url=$message['url']??null;
+                  $row['http']=(int)($r['http']??0);
+                  $row['current_post_confirmed']=$row['http']===200 && ($message['body']['mid']??'')===$row['external_message_id']
+                      && (string)($message['recipient']['chat_id']??'')===$row['channel_id'];
+                  if ($row['current_post_confirmed'] && is_string($url) && preg_match('~\Ahttps://max\.ru/(?:anytour|channel_anytoour)/[A-Za-z0-9_-]+\z~D',$url)) {
+                      $row['url']=$url;
+                  }
+                  $out['conflicting_registry_rows'][]=$row;
               }
               $db->rollBack();
               $out['application_sha']=$sha;
