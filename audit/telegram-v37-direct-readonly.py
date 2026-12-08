@@ -180,76 +180,102 @@ def identity(value):
     return value
 
 
-def source_snapshot(client):
-    source_id = 3978204
-    rows = list(pages(client, 'feeds', 'Feeds', {
-        'SelectionCriteria': {'Ids': [source_id]},
-        'FieldNames': ['Id', 'CampaignIds', 'Status', 'NumberOfItems', 'UpdatedAt', 'SourceType'],
-        'UrlFeedFieldNames': ['Url'],
+def read_ad_delivery(client, ids):
+    names = ['FeedId', 'FeedProcessingStatus', 'FeedFilterConditions']
+    ads = list(pages(client, 'ads', 'Ads', {
+        'SelectionCriteria': {'Ids': ids},
+        'FieldNames': ['Id', 'CampaignId', 'AdGroupId', 'State', 'Status', 'StatusClarification'],
+        'ShoppingAdFieldNames': names,
     }))
-    if len(rows) != 1 or rows[0]['Id'] != source_id:
-        raise ValueError('source_inventory_unavailable')
-    feed = rows[0]
-    raw_link = feed.get('CampaignIds')
-    link = raw_link.get('Items') if isinstance(raw_link, dict) else raw_link
-    declaration_known = isinstance(link, list) or ('CampaignIds' in feed and raw_link is None)
-    declared = sorted({identity(value) for value in link}) if isinstance(link, list) else []
-    if len(declared) > 40:
-        raise ValueError('source_campaign_limit')
-    active_campaigns = list(pages(client, 'campaigns', 'Campaigns', {
-        'SelectionCriteria': {'States': ['ON']}, 'FieldNames': ['Id', 'State', 'StatusPayment'],
+    if {a['Id'] for a in ads} != set(ids) or len(ads) != len(ids):
+        raise ValueError('incomplete_ad_readback')
+    checked = []
+    for ad in ads:
+        product = ad.get('ShoppingAd') or {}
+        if product.get('FeedId') != 3978204 or 'FeedProcessingStatus' not in product:
+            raise ValueError('source_ad_changed')
+        filter_block = product.get('FeedFilterConditions')
+        rules = (filter_block or {}).get('Items', [])
+        if not isinstance(rules, list):
+            raise ValueError('filter_inventory_unavailable')
+        checked.append({'id': str(ad['Id']), 'campaign_id': ad['CampaignId'], 'group_id': ad['AdGroupId'],
+                        'state': ad['State'], 'status': ad['Status'],
+                        'status_clarification': re.sub(r'https?://\S+', '[url]', ad.get('StatusClarification') or '')[:220],
+                        'processing_status': product['FeedProcessingStatus'],
+                        'filter_count': len(rules), 'filters': [sanitized_rule(rule) for rule in rules]})
+    campaign_ids = sorted({ad['campaign_id'] for ad in checked})
+    campaigns = list(pages(client, 'campaigns', 'Campaigns', {
+        'SelectionCriteria': {'Ids': campaign_ids}, 'FieldNames': ['Id', 'State', 'Status', 'StatusPayment'],
     }))
-    active = {identity(c['Id']): c['StatusPayment'] for c in active_campaigns if c['State'] == 'ON'}
-    if len(active) > 50:
-        raise ValueError('active_campaign_limit')
-    ordered = sorted(active)
-    bound_groups = {}
-    active_ads = {}
-    group_fields = ('DynamicTextFeedAdGroup', 'SmartAdGroup', 'TextAdGroupFeedParams')
-    ad_fields = ('ShoppingAd', 'ListingAd')
-    explicit = set()
-    for k in range(0, len(ordered), 10):
-        batch = {'CampaignIds': ordered[k:k+10]}
-        groups = pages(client, 'adgroups', 'AdGroups', {
-            'SelectionCriteria': batch,
-            'FieldNames': ['Id', 'CampaignId', 'Type', 'Status', 'ServingStatus'],
-            'DynamicTextFeedAdGroupFieldNames': ['FeedId'], 'SmartAdGroupFieldNames': ['FeedId'],
-            'TextAdGroupFeedParamsFieldNames': ['FeedId'],
-        })
-        for group in groups:
-            if any((group.get(name) or {}).get('FeedId') == source_id for name in group_fields):
-                gid = identity(group['Id'])
-                bound_groups[gid] = {k: group.get(k) for k in ('CampaignId', 'Type', 'Status', 'ServingStatus')}
-        ads = pages(client, 'ads', 'Ads', {
-            'SelectionCriteria': {**batch, 'States': ['ON']},
-            'FieldNames': ['Id', 'CampaignId', 'AdGroupId', 'Type', 'State', 'Status'],
-            'ShoppingAdFieldNames': ['FeedId'], 'ListingAdFieldNames': ['FeedId'],
-        })
-        for ad in ads:
-            if ad['State'] != 'ON':
-                continue
-            aid = identity(ad['Id'])
-            active_ads[aid] = {k: ad[k] for k in ('CampaignId', 'AdGroupId', 'Type', 'State', 'Status')}
-            if any((ad.get(name) or {}).get('FeedId') == source_id for name in ad_fields):
-                explicit.add(aid)
-    linked_ads = {aid: ad for aid, ad in active_ads.items() if aid in explicit or ad['AdGroupId'] in bound_groups}
-    declared_active = sorted(set(declared) & set(active))
-    identified_campaigns = {g['CampaignId'] for g in bound_groups.values()} | {a['CampaignId'] for a in linked_ads.values()}
-    # Treat any ON ad or an unexplained association to an ON campaign as open.
-    # A processing error on the feed does not answer what an existing ad can serve.
-    unresolved = sorted(set(declared_active) - identified_campaigns)
-    return {'source_id': source_id, 'source_type': feed['SourceType'], 'source_status': feed['Status'],
-            'items': feed.get('NumberOfItems'), 'updated_at': feed.get('UpdatedAt'),
-            'publisher': PUBLIC_SOURCES.get((feed.get('UrlFeed') or {}).get('Url')),
-            'declared_campaigns': declared, 'declared_on_campaigns': declared_active,
-            'provider_declaration_known': declaration_known,
-            'related_groups': bound_groups, 'related_on_ads': linked_ads,
-            'unresolved_on_campaigns': unresolved, 'inspected_on_campaigns': len(active),
-            'serving_cache_read': False,
-            'no_active_binding': declaration_known and not linked_ads and not unresolved}
+    if {c['Id'] for c in campaigns} != set(campaign_ids):
+        raise ValueError('incomplete_campaign_readback')
+    return {'ads': sorted(checked, key=lambda a: a['id']), 'campaigns': sorted(campaigns, key=lambda c: c['Id'])}
 
 
-def run_addressed_read():
+def sanitized_rule(rule):
+    from urllib.parse import urlsplit
+    result = {k: rule.get(k) for k in ('Operand', 'Operator')}
+    values = rule.get('Arguments', [])
+    if not isinstance(values, list):
+        raise ValueError('filter_inventory_unavailable')
+    result['arguments'] = []
+    for value in values:
+        value = str(value)
+        if re.fullmatch(r'(?:[0-9]{1,14}|(?:tg|max)_[0-9]{1,12})', value):
+            result['arguments'].append(value)
+        elif value.startswith(('https://', 'http://')):
+            u = urlsplit(value)
+            result['arguments'].append({'host': u.hostname,
+                'telegram_mid': m.group(1) if u.hostname in ('t.me','telegram.me')
+                  and (m := re.fullmatch(r'/(?:s/)?anytour/(\d+)', u.path)) else None})
+        elif value in ('true','false','max.ru','t.me','telegram.me','anytour.online','app.anytoour.ru'):
+            result['arguments'].append(value)
+        else:
+            result['arguments'].append({'other': True})
+    return result
+
+
+def read_impressions(token, ids):
+    import csv
+    from io import StringIO
+
+    fields = ['Date', 'CampaignId', 'AdGroupId', 'AdId', 'Impressions']
+    dates = {'DateFrom': '2026-12-05', 'DateTo': '2026-12-08'}
+    body = {'params': {'SelectionCriteria': {**dates, 'Filter': [
+        {'Field': 'AdId', 'Operator': 'IN', 'Values': [str(n) for n in ids]}]},
+        'FieldNames': fields, 'ReportName': 'AnyTour-3978204-addressed-delivery-20261208',
+        'ReportType': 'AD_PERFORMANCE_REPORT', 'DateRangeType': 'CUSTOM_DATE',
+        'Format': 'TSV', 'IncludeVAT': 'NO', 'IncludeDiscount': 'NO'}}
+    req = urllib.request.Request('https://api.direct.yandex.com/json/v501/reports', method='POST',
+        data=json.dumps(body).encode(), headers={'Authorization': 'Bearer '+token, 'Client-Login': CLIENT_LOGIN,
+        'Content-Type': 'application/json; charset=utf-8', 'Accept-Language': 'ru', 'processingMode': 'online',
+        'skipReportHeader': 'true', 'skipColumnHeader': 'false', 'skipReportSummary': 'true'})
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=18) as response:
+            status = response.status
+            data = response.read(180001)
+    except urllib.error.HTTPError as error:
+        status = error.code
+        error.close()
+        return {'state': 'unavailable', 'http': status, **dates}
+    if status != 200 or len(data) > 180000:
+        return {'state': 'unavailable', 'http': status, **dates}
+    rows = csv.DictReader(StringIO(data.decode('utf-8-sig')), delimiter='\t')
+    if rows.fieldnames != fields:
+        raise ValueError('impressions_header_changed')
+    result = []
+    expected = set(map(str, ids))
+    for row in rows:
+        if row['AdId'] not in expected or not all(row[k].isdigit() for k in fields[1:]):
+            raise ValueError('impressions_scope_changed')
+        if not dates['DateFrom'] <= row['Date'] <= dates['DateTo']:
+            raise ValueError('impressions_scope_changed')
+        result.append({'date': row['Date'], 'ad_id': row['AdId'], 'impressions': int(row['Impressions'])})
+    return {'state': 'available', 'http': status, **dates, 'rows': result}
+
+
+def run_delivery_read():
+    ids = [1926008709433726049, 1926143277200912477, 1926143386723605527]
     receipt = {'status': 'PARTIAL', 'source_id': 3978204, 'serving_cache_read': False,
                'no_active_binding': False}
     try:
@@ -264,15 +290,16 @@ def run_addressed_read():
                 return {'result': {SERVICES[service]: rows, 'LimitedBy': more}}, {}
 
         client = ExistingDirectRead()
-        first = source_snapshot(client)
-        if first != source_snapshot(client):
-            raise ValueError('source_inventory_changed')
-        receipt.update(first, status='COLLECTED')
+        status = read_ad_delivery(client, ids)
+        result = read_impressions(token, ids)
+        if status != read_ad_delivery(client, ids):
+            raise ValueError('source_ad_changed')
+        receipt.update(status, status='COLLECTED', impressions=result)
     except Stop as err:
         receipt['error'] = {key: err.info[key] for key in ('code', 'api_code', 'http', 'service') if key in err.info}
-    except (ValueError, KeyError, TypeError) as err:
+    except (ValueError, KeyError, TypeError, OSError) as err:
         code = str(err)
-        receipt['error'] = code if re.fullmatch('[a-z_]{8,70}', code) else 'incomplete_source_inventory'
+        receipt['error'] = code if re.fullmatch('[a-z_]{8,70}', code) else 'incomplete_ad_inventory'
     print(json.dumps({key: RESULT[key] for key in ('probe_id','server_writes','advertising_writes',
                       'database_opened','token_exported')} | {'source': receipt,
           'posts': len(TARGETS), 'finished_at_utc': datetime.now(timezone.utc).isoformat()},
@@ -280,4 +307,4 @@ def run_addressed_read():
 
 
 if __name__ == '__main__':
-    run_addressed_read()
+    run_delivery_read()

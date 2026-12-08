@@ -1,0 +1,42 @@
+name: Read Direct 3978204 ad filters and impression evidence
+on:
+  push:
+    branches: [audit/anytour-telegram-v37-20261208]
+    paths: [.github/workflows/anytour-telegram-v37-direct-delivery.yml, audit/telegram-v37-direct-runner.py]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  direct-source:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read source binding and active ads without writes
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: c43033df24fe4b84e721ce0b8a8a2a56672c5bc9c3a5f657f972c09b9a587d2b
+          TARGET_LIST_SHA256: f0ea34161f71161fc25f60cb56f2a1da21c2d254bd7f21693f38b7b572f9760a
+          TARGET_COUNT: "59"
+          TARGET_SCOPE: v37-delivery
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v37-targets.json' | sha256sum --check
+          python3 audit/telegram-v37-direct-runner.py
+      - name: Retain the sanitized target evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v37-direct-source
+          path: telegram-v37-direct-source.json
+          retention-days: 7
+          if-no-files-found: error
