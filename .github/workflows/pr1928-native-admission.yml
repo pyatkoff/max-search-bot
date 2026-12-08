@@ -1,0 +1,48 @@
+name: APP PR1928 read-only release admission
+
+on:
+  push:
+    branches: [ops/admit-pr1928-after-1926-0e4c854a]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact accepted release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: ca3e42d47ab064cc9b5afffedd9771b4ed4b6fd4
+          persist-credentials: false
+      - name: Wait for the exact regression and guard runs, then run native admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((attempt=0;attempt<30;attempt++)); do
+            p=$(gh api repos/pyatkoff/max-search-bot/pulls/1928)
+            test "$(jq -r .head.sha <<< "$p")" = 'ca3e42d47ab064cc9b5afffedd9771b4ed4b6fd4'
+            test "$(jq -r .base.sha <<< "$p")" = '0e4c854ac6e1ff850a0a0204c62de1866d01fb71'
+            guard=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48191039501)
+            test "$(jq -r .head_sha <<< "$guard")" = 'ca3e42d47ab064cc9b5afffedd9771b4ed4b6fd4'
+            test "$(jq -r .conclusion <<< "$guard")" = success
+            ci=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48191039539)
+            test "$(jq -r .head_sha <<< "$ci")" = 'ca3e42d47ab064cc9b5afffedd9771b4ed4b6fd4'
+            if [[ "$(jq -r .status <<< "$ci")" == completed ]]; then
+              test "$(jq -r .conclusion <<< "$ci")" = success
+              node tools/release_priority.js --admit 1928 'ca3e42d47ab064cc9b5afffedd9771b4ed4b6fd4' '0e4c854ac6e1ff850a0a0204c62de1866d01fb71'
+              exit
+            fi
+            sleep 18
+          done
+          echo required_ci_still_running
+          exit 1
