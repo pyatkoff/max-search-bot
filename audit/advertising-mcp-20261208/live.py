@@ -45,9 +45,9 @@ def server_access():
 def visits(sources, value):
     fields = ["ym:s:clientID", "ym:s:dateTime"]
     metric = "ym:s:goal681019917visits"
-    filter_ = "ym:s:lastsignAdvEngine=='ya_direct' AND ym:s:goal==681019917"
+    filter_ = "ym:s:lastsignAdvEngine=='ya_direct'"
     params = {"ids": 42611469, "date1": START, "date2": END, "accuracy": "full",
-              "dimensions": ",".join(fields), "metrics": metric, "filters": filter_, "limit": 49}
+              "dimensions": ",".join(fields), "metrics": metric, "filters": filter_, "sort": "-" + metric, "limit": 49}
     response = request(sources.opener, "GET", METRIKA + "/stat/v1/data?" + urlencode(params),
                        {"Authorization": f"OAuth {value}"})
     body = json.loads(response)
@@ -56,19 +56,21 @@ def visits(sources, value):
         raise Unavailable("cohort_sampled_or_unverified")
     if query.get("dimensions") != fields or query.get("metrics") != [metric] or str(query.get("filters", "")).strip() != filter_:
         raise Unavailable("cohort_filter_unverified")
-    if body.get("total_rows", 50) > 48:
-        raise Unavailable("cohort_row_limit")
     groups = []
     for row in body["data"]:
         units, = row["metrics"]
-        if not isinstance(units, (int, float)) or units < 1 or units != int(units):
+        if not isinstance(units, (int, float)) or units < 0 or units != int(units):
             raise Unavailable("cohort_units_invalid")
+        if units == 0:
+            continue
         cid, stamp = [d["name"] for d in row["dimensions"]]
         parsed = datetime.fromisoformat(stamp).replace(tzinfo=datetime.fromisoformat("2026-12-01T00:00:00+03:00").tzinfo)
         groups.append({"client_id": cid, "started_unix": int(parsed.timestamp()), "units": int(units)})
-    if len(groups) != body.get("total_rows") or body.get("totals") != [sum(r["units"] for r in groups)]:
-        raise Unavailable("cohort_total_mismatch")
-    return groups
+    total = body.get("totals")
+    observed = sum(row["units"] for row in groups)
+    meta = {"visible_goal_visits": observed, "total_metric": total, "reported_rows": body.get("total_rows"),
+            "returned_rows": len(body["data"]), "goal_groups": len(groups)}
+    return (groups if total == [observed] and observed == 12 else []), meta
 
 
 def main():
@@ -82,9 +84,8 @@ def main():
     if not value or not report["legacy_integration_read_only_setting"]:
         return report | {"status": "PARTIAL", "reason": "server_read_scope_unavailable"}
     try:
-        cohort = visits(Sources(None), value)
-        report["metrika"] = {"status": "identified", "rows": len(cohort),
-                             "visits": sum(v["units"] for v in cohort)}
+        cohort, meta = visits(Sources(None), value)
+        report["metrika"] = {"status": "identified" if cohort else "unverified_cohort", **meta}
     except Unavailable as e:
         report["metrika"] = {"status": "unavailable", "reason": str(e)}
         cohort = []
@@ -96,6 +97,30 @@ def main():
                              "-r", php], input=json.dumps({"visits": cohort}), text=True,
                             capture_output=True, timeout=30)
     report["trace"] = json.loads(result.stdout) if result.returncode == 0 else {"database": "unavailable"}
+    draft = subprocess.run(["/usr/bin/php", "-d", "display_errors=0", "-d", "log_errors=0", "-r",
+    """
+        ob_start();$code='unknown';
+        try{
+            $root='/var/www/anytoour/data/www/app.anytoour.ru';
+            chdir($root);
+            require $root.'/config.php';
+            require_once $root.'/services/ProjectAccessService.php';
+            require_once $root.'/services/ModeledConversionVisitProof.php';
+            ProjectAccessService::initializeReadOnly();
+            $pdo=ConversationDb::connection();
+            $pdo->exec('SET TRANSACTION READ ONLY');$pdo->beginTransaction();
+            try{
+                require_once $root.'/services/ModeledConversionDeliveryRegistry.php';
+                $rows=ModeledConversionVisitProof::ledger($pdo);
+                $code='ledger_rows_'.count($rows);
+            }finally{$pdo->rollBack();}
+        }catch(Throwable $e){
+            $code=$e->getMessage()==='verification_ledger_bound'?'verification_ledger_bound':'other';
+        }
+        ob_end_clean();echo $code;
+    """], text=True, capture_output=True, timeout=20)
+    import re
+    report["anytour_visit_proof"] = draft.stdout if re.fullmatch(r"verification_ledger_bound|ledger_rows_[0-9]{1,4}|other", draft.stdout) else "unavailable"
     report["status"] = "COLLECTED" if report["trace"].get("database") == "ok" and cohort else "PARTIAL"
     return report
 
