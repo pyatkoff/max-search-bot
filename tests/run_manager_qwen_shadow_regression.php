@@ -335,3 +335,47 @@ require __DIR__ . '/fixtures/manager_qwen_shadow_pilot.php';
 require __DIR__ . '/fixtures/manager_qwen_pilot_status.php';
 
 require __DIR__ . '/fixtures/anytour_archive_qwen_replay.php';
+
+$externalRedactionCases = [
+    [
+        'Анна, проверьте бронь №AB-123456. Пишите @anytour_fixture или t.me/anytour_fixture',
+        '[имя скрыто], проверьте бронь [номер скрыт]. Пишите [аккаунт скрыт] или [ссылка не прочитана]',
+    ],
+    [
+        'ФИО: Иванов Иван Иванович. Паспорт серия и номер 12 34 567890. Карта: № 1234 5678 9012 3456.',
+        'ФИО: [имя скрыто]. Паспорт [номер скрыт]. Карта [номер скрыт].',
+    ],
+    [
+        "Меня зовут Жанна-Софи Дюпон.\nДоговор ZX_876543, почта person@example.test, тел. +7 (900) 000-00-00",
+        "Меня зовут [имя скрыто].\nДоговор [номер скрыт], почта [email скрыт], тел. [телефон скрыт]",
+    ],
+    [
+        'Новые даты 12.06.2027–19.06.2027, 7–9 ночей, двое взрослых и ребёнок 8 лет, до 180 000 ₽. Отель Rixos Premium Belek.',
+        'Новые даты 12.06.2027–19.06.2027, 7–9 ночей, двое взрослых и ребёнок 8 лет, до 180 000 ₽. Отель Rixos Premium Belek.',
+    ],
+    [
+        'ФИО: иванов иван иванович. Бронь 2027-06-18. Бронь 120000 ₽.',
+        'ФИО: [имя скрыто]. Бронь 2027-06-18. Бронь 120000 ₽.',
+    ],
+    [
+        'Бронь на 18.06.2027; заявка от 27.01; подборка https://qui-quo.ru/s/example.',
+        'Бронь на 18.06.2027; заявка от 27.01; подборка [ссылка на подборку не прочитана]',
+    ],
+];
+foreach ($externalRedactionCases as [$raw, $expected]) {
+    $projected = ManagerAiTextRedactor::redactForExternalBenchmark($raw);
+    qwenShadowAssert($projected === $expected, 'benchmark text masks personal data and preserves trip facts');
+    qwenShadowAssert(ManagerAiTextRedactor::redactForExternalBenchmark($projected) === $projected, 'benchmark projection is idempotent');
+}
+try {
+    ManagerAiTextRedactor::redactForExternalBenchmark("\xff");
+    throw new RuntimeException('benchmark projection accepted invalid UTF-8');
+} catch (InvalidArgumentException $expected) {
+    // Invalid text has no exportable projection.
+}
+$selectionUnread = $linksRedacted = false;
+qwenShadowAssert(
+    ManagerAiTextRedactor::redact('Анна, бронь AB-123456.', $selectionUnread, $linksRedacted) === 'Анна, бронь AB-123456.',
+    'the existing live projection retains its current behavior'
+);
+echo "Manager external benchmark redaction: ok\n";
