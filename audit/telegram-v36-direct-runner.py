@@ -93,7 +93,7 @@ def public_summary(report):
     def feed(item):
         if not isinstance(item, dict):
             return {"state": "unavailable"}
-        fields = {key: item[key] for key in ("state", "type", "offers", "collections", "status", "source_read") if key in item}
+        fields = {key: item[key] for key in ("state", "type", "offers", "collections", "status", "source_read", "publisher", "origin", "items", "updated_at") if key in item}
         return fields | {"literal_matches": mids(item.get("literal", {})), "resolved_posts": mids(item.get("resolved_posts", []))}
     listed_telegram = direct.get("separate_telegram_feed") or {}
     extra = feed(listed_telegram.get("metadata")) if listed_telegram.get("listed_by_eligible_ads_and_groups") is True else {}
