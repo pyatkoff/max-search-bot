@@ -320,6 +320,14 @@ replaying installation or repeating a mutation. This is the explicit one-time
 PR1529 exception, not general permission to replace a failed closer. Normal
 installation of the protocol correction follows only after actual accepted FREE.
 
+PR1926 has a one-time `unpublished_terminal_v1` profile for installed APP
+`0e4c854ac6e1ff850a0a0204c62de1866d01fb71`. The original closer failed before
+upload and terminal publication. The profile pins the original Deploy
+`48186405910/1`, diagnostics records `b2399fd4` and `d752868b`, and the same
+publisher binding. Only the original push that creates
+`ops/recover-pr1926-terminal-20261209` at an exact-source CI-accepted descendant
+can bind and publish the technical terminal result.
+
 The existing post-deploy workflow `modeled-conversion-value-export.yml` now has
 a metadata-only `release-slot` job after its unchanged `configure` job. It uses
 the same existing workflow serialization. No new workflow, schedule, business

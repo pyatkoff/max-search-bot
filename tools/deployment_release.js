@@ -435,13 +435,28 @@ const UNPUBLISHED_TERMINAL_RECOVERY_1720=Object.freeze({
   owner_id:226193297,updated_at:'2026-11-25T10:35:18Z',
   original_code:'02bd4ab1625289911ecd7c40f310ccbd21d01d63'
 });
+// Owner-authorised metadata completion of the already installed PR1926.
+const UNPUBLISHED_TERMINAL_RECOVERY_1926=Object.freeze({
+  branch:'ops/recover-pr1926-terminal-20261209',sha:'0e4c854ac6e1ff850a0a0204c62de1866d01fb71',
+  deploy:'48186405910',run_id:'48187967070',job_id:147907944356,
+  commit:'d752868b5340606eacbe58468f0254ec64ccc77d',blob:'dab8ec33043a484459970ba519678fbce309a6a6',
+  record_digest:'0622cb366d1df4bf7ddaeabccdd0a86135077e98cfced83512b5565c4e71f9fe',
+  pending_commit:'b2399fd437082ee809ac0033ba4389dab0f5ae57',pending_blob:'ea5a2496df477a2cadfc35df81f1320c4bdcf31e',
+  pending_digest:'68713fa84e948cf781ed01f3a691b5651876bdf503548c3ba0e53672c5ec51f0',
+  pr:1926,head_sha:'a56dd0c5baf15f9d2958b182a7c1bf41699bd189',comment_id:6930365076,
+  owner_id:226193297,updated_at:'2026-12-08T23:24:30Z',
+  original_code:'91236be1546757e97717974dd5791d8466c6f67c'
+});
+const UNPUBLISHED_TERMINAL_PROFILES=Object.freeze([
+  UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720,UNPUBLISHED_TERMINAL_RECOVERY_1926
+]);
 function unpublishedTerminalProfile(r){
   const run=r?.closure?.recovery?.original_run_id;
-  const p=[UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720].find(p=>p.run_id===run);
+  const p=UNPUBLISHED_TERMINAL_PROFILES.find(p=>p.run_id===run);
   requireValue(!!p,'invalid_unpublished_terminal_recovery');return p;
 }
 function unpublishedTerminalProfileForRef(ref){
-  return [UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720]
+  return UNPUBLISHED_TERMINAL_PROFILES
     .find(p=>ref==='refs/heads/'+p.branch)||null;
 }
 // Owner-transferred one-time metadata reconciliation of the 1596/1597 overlap.
@@ -1083,7 +1098,7 @@ async function failedPriorWaveTerminal(api){
   return {original,snapshot:snapshot.runs,previousBinding};
 }
 async function failedUnpublishedTerminal(api,p=UNPUBLISHED_TERMINAL_RECOVERY){
-  requireValue(p===UNPUBLISHED_TERMINAL_RECOVERY||p===UNPUBLISHED_TERMINAL_RECOVERY_1720,'invalid_unpublished_terminal_recovery');
+  requireValue(UNPUBLISHED_TERMINAL_PROFILES.includes(p),'invalid_unpublished_terminal_recovery');
   const get=path=>api('GET',API_ROOT+path),C=require('./release_slot_close');
   const original=await readRecord(api,p.commit),pending=await readRecord(api,p.pending_commit);
   requireValue(original.blob===p.blob&&original.record_digest===p.record_digest
@@ -1121,7 +1136,7 @@ async function failedUnpublishedTerminal(api,p=UNPUBLISHED_TERMINAL_RECOVERY){
   const lines=bytes.toString('utf8').split(/\r?\n/).filter(l=>/^\d{4}-\d\d-\d\dT[0-9:.]+Z release_slot=/.test(l));
   requireValue(lines.length===1&&lines[0].endsWith('Z release_slot=held reason=diagnostics_write_unknown'),'failed_terminal_reason_changed');
   const c={sha:p.sha,deploy:Number(p.deploy),run:Number(p.run_id),configure:'skipped',activation:false,
-    terminalRecovery:true,unpublishedRecovery:true,unpublishedRecoveryPr:p.pr};
+    terminalRecovery:true,unpublishedRecoveryRun:p.run_id};
   const snapshot=await C.selectReleaseRuns(await get('/actions/runs?head_sha='+p.sha+'&per_page=100'),c,get);
   requireValue(!snapshot.waiting&&C.gateState(snapshot.runs,c)==='ready'
     &&same(C.gateReferences(snapshot.runs),r.closure.gates),'gates_changed');
@@ -1280,7 +1295,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
   };
   api.jobLog=async job=>{
     requireValue([TERMINAL_RECOVERY.job_id,TERMINAL_RECOVERY.continuation_job_id,TERMINAL_RECOVERY.observation_job_id,
-      TERMINAL_RECOVERY.read_failure_job_id,GATE_RECOVERY.tls_job_id,UNPUBLISHED_TERMINAL_RECOVERY.job_id,UNPUBLISHED_TERMINAL_RECOVERY_1720.job_id,
+      TERMINAL_RECOVERY.read_failure_job_id,GATE_RECOVERY.tls_job_id,...UNPUBLISHED_TERMINAL_PROFILES.map(p=>p.job_id),
       PRIOR_WAVE_RECOVERY.job_id,PRIOR_WAVE_RECOVERY.previous.verify_job_id,PUBLISHER_BODY_RECOVERY.job_id,
       PUBLISHER_TIMESTAMP_RECOVERY.job_id,
       137646126584,137658227484,137707302320,137760498372,139299134637,139313325305,
@@ -2869,7 +2884,7 @@ function outputs(value){for(const [key,v]of Object.entries(value)){
   requireValue(/^[a-z_]+$/.test(key)&&!/[\r\n]/.test(String(v)),'invalid_output');process.stdout.write(key+'='+String(v)+'\n');}}
 module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistory,proveRankedPrewriteHistory,approvedRankedInput,rankedParentEvidence,proveClosedPrewriteOriginal,proveRankedResumeOriginal,proveOriginalNextTransfer,PUBLISHER_BODY_RECOVERY,PUBLISHER_TIMESTAMP_RECOVERY,publisherRecoveryEvidence,publisherBodyRecovery,publisherBodySource,failedPublisherBodyTerminal,
   UNSTARTED_FORWARD,UNSTARTED_FORWARD_1692,UNSTARTED_FORWARD_1839,forwardMarker,proveUnstartedDeployment,proveUnstartedForward,admitForwardInstallation,REPOSITORY,API_ROOT,PREFIX,DEPLOY,CLOSER,HOST,RECORD_PATH,PUBLICATION_FILE,PUBLICATION_PROTOCOL,
-  TERMINAL_RECOVERY,GATE_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720,unpublishedTerminalProfile,unpublishedTerminalProfileForRef,PRIOR_WAVE_RECOVERY,
+  TERMINAL_RECOVERY,GATE_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720,UNPUBLISHED_TERMINAL_RECOVERY_1926,unpublishedTerminalProfile,unpublishedTerminalProfileForRef,PRIOR_WAVE_RECOVERY,
   priorWaveRecovery,failedPriorWaveTerminal,terminalRecovery,gateRecovery,
   unpublishedTerminalRecovery,recoveryBranch,failedUnpublishedTerminal,authenticateFailedTerminal,
   failedGateJobs,failedGateEvidence,gateContinuationContext,continuationTls,
