@@ -140,18 +140,21 @@ function runPreparation(array $rows, string $application, string $digest, string
         }
         $sourceRows = [];
         foreach ($rows as $row) $sourceRows[$row['hotel_id']] = $registry->publication($row['source_max_publication_id']);
-        $query = $pdo->prepare('SELECT p.post_channel_id, v.snapshot_json FROM post_publications p '
+        $query = $pdo->prepare('SELECT p.post_channel_id, p.external_message_id, v.snapshot_json, v.receipt_json FROM post_publications p '
             . 'JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id '
             . 'WHERE p.post_channel_id IN (?, ?) LIMIT 10001');
         $query->execute(array_values(array_column(DESTINATIONS, 1)));
         $registered = $query->fetchAll(PDO::FETCH_ASSOC);
         requireProof(count($registered) <= 10000, 'registry_read_incomplete');
-        $registrySnapshots = $targetHotels = [];
+        $registrySnapshots = $targetHotelsByMid = [];
         foreach ($registered as $entry) {
             $snapshot = json_decode($entry['snapshot_json'], true, 64, JSON_THROW_ON_ERROR);
-            $registrySnapshots[] = $snapshot;
-            $hotel = (int)($snapshot['metadata']['hotel_catalog_id'] ?? 0);
-            if ((int)$entry['post_channel_id'] === $destinationRegistryId && $hotel > 0) $targetHotels[$hotel] = true;
+            $receipt = json_decode($entry['receipt_json'] ?? 'null', true, 64, JSON_THROW_ON_ERROR);
+            $hotel = (int)($snapshot['metadata']['hotel_catalog_id'] ?? $receipt['hotel_id'] ?? 0);
+            $registrySnapshots[] = ['hotel_id'=>$hotel, 'text'=>(string)($snapshot['text'] ?? '')];
+            if ((int)$entry['post_channel_id'] === $destinationRegistryId && $hotel > 0) {
+                $targetHotelsByMid[$entry['external_message_id']] = $hotel;
+            }
         }
     } finally {
         $pdo->rollBack();
@@ -167,6 +170,8 @@ function runPreparation(array $rows, string $application, string $digest, string
     foreach (DESTINATIONS as [$id]) {
         $archives[$id] = readChannelArchive($id);
     }
+    // Historical registry entries can refer to removed posts. Count live canonical hotels for quota.
+    $targetHotels = array_unique(array_intersect_key($targetHotelsByMid, $archives[$destinationChannel]));
     $spots = max(0, CHANNEL_QUOTA - count($targetHotels));
 
     $results = [];
@@ -179,8 +184,8 @@ function runPreparation(array $rows, string $application, string $digest, string
                 && ($canonical['offer_id'] ?? '') === $row['offer_id'], 'canonical_offer_changed');
             requireProof(!file_exists(OP_ROOT . '/issue1566-main-max-hotel-' . $id . '-v1/publication.json'), 'prior_operation_requires_reconciliation');
             foreach ($registrySnapshots as $snap) {
-                requireProof((int)($snap['metadata']['hotel_catalog_id'] ?? 0) !== $id
-                    && !matchHotel((string)($snap['text'] ?? ''), $row), 'hotel_already_in_large_channel_registry');
+                requireProof($snap['hotel_id'] !== $id && !matchHotel($snap['text'], $row),
+                    'hotel_already_in_large_channel_registry');
             }
             foreach ($archives as $posts) {
                 foreach ($posts as $text) {
