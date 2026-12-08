@@ -152,33 +152,58 @@ class DeployMonitorLockRegression(unittest.TestCase):
         self.assertFalse(missing.exists())
         self.assertEqual(self.journal.read_bytes(), self.original)
 
-    def test_both_real_sync_scripts_hold_lock_through_reset(self):
+    def test_real_sync_scripts_hold_locks_through_checkout_and_migration_proof(self):
         # Execute each unchanged workflow run block with local fake transports and
         # Git/PHP/curl commands. This catches acquiring the guard in a child shell,
         # sending it after reset, or breaking the remote script's quoting.
-        for workflow, step, next_step, bundle_prefix in (
-            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production"),
-            ("deploy-standby.yml", "Sync standby checkout", "Normalize standby runtime configuration", "max-search-bot"),
+        for workflow, step, next_step, bundle_prefix, case in (
+            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production", "clean"),
+            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production", "fence_denied"),
+            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production", "pending"),
+            ("deploy-standby.yml", "Sync standby checkout", "Normalize standby runtime configuration", "max-search-bot", "clean"),
         ):
-            with self.subTest(workflow=workflow):
-                work = self.root / workflow
+            with self.subTest(workflow=workflow, case=case):
+                work = self.root / (workflow + "-" + case)
                 work.mkdir()
                 (work / "tools").mkdir()
                 (work / "tools/deploy_monitor_lock.sh").write_text(self.guard())
                 if workflow == "deploy.yml":
                     catalogue_guard = (ROOT / "tools/deploy_hotel_catalogue_guard.sh").read_bytes()
                     (work / "tools/deploy_hotel_catalogue_guard.sh").write_bytes(catalogue_guard)
-                    (work.parent / "max-search-bot-private-logs").mkdir()
+                    (work.parent / "max-search-bot-private-logs").mkdir(exist_ok=True)
+                    runner = (ROOT / "tools/run_deploy_sync.py").read_bytes()
+                    (work / "tools/run_deploy_sync.py").write_bytes(runner)
+                    migrations = (ROOT / "tools/deploy_locked_migrations.sh").read_text()
+                    (work / "tools/deploy_locked_migrations.sh").write_text(
+                        migrations.replace("/usr/bin/php ", "php ")
+                    )
                 fence = (ROOT / "tools/check_public_runtime_log_fence.sh").read_bytes()
                 (work / "tools/check_public_runtime_log_fence.sh").write_bytes(fence)
                 binary = work / "bin"
                 binary.mkdir()
                 entered, release = work / "reset-entered", work / "reset-release"
+                migrations_entered = work / "migrations-entered"
+                status_entered, status_release = work / "status-entered", work / "status-release"
                 stubs = {
-                    "ssh": "exec bash -s\n",
+                    "ssh": 'if [[ "${@: -1}" == bash\\ -c* ]]; then exec bash -c "${@: -1}"; fi\nexec bash -s\n',
                     "scp": "exit 0\n",
-                    "php": "exit 0\n",
-                    "curl": "printf 403\n",
+                    "php": (
+                        'case "$1:${2:-}" in\n'
+                        '  tools/conversation_db.php:migrate) : > "$FIXTURE_MIGRATIONS" ;;\n'
+                        '  tools/conversation_db.php:migration-status)\n'
+                        '    [[ "$3" == --require-clean ]]\n'
+                        '    : > "$FIXTURE_STATUS"\n'
+                        '    for ((n=0; n<500; n++)); do\n'
+                        '      if [[ -e "$FIXTURE_STATUS_RELEASE" ]]; then\n'
+                        '        [[ "$FIXTURE_CASE" != pending ]]\n'
+                        '        exit 0\n'
+                        '      fi\n'
+                        '      sleep 0.01\n'
+                        '    done\n'
+                        '    exit 24 ;;\n'
+                        'esac\n'
+                    ),
+                    "curl": 'if [[ "$FIXTURE_CASE" == fence_denied ]]; then printf 200; else printf 403; fi\n',
                     "git": (
                         'case "$1" in\n'
                         '  diff|fetch|cat-file) exit 0 ;;\n'
@@ -209,7 +234,9 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     RUNNER_TEMP=str(work), EXPECTED_SHA="1" * 40,
                     DEPLOY_USER="fixture", DEPLOY_HOST="fixture",
                     STANDBY_DEPLOY_USER="fixture", STANDBY_DEPLOY_HOST="fixture",
-                    FIXTURE_ENTERED=str(entered), FIXTURE_RELEASE=str(release))
+                    FIXTURE_ENTERED=str(entered), FIXTURE_RELEASE=str(release),
+                    FIXTURE_MIGRATIONS=str(migrations_entered), FIXTURE_STATUS=str(status_entered),
+                    FIXTURE_STATUS_RELEASE=str(status_release), FIXTURE_CASE=case)
                 with self.journal.open("rb") as monitor:
                     fcntl.flock(monitor, fcntl.LOCK_EX)
                     process, output = self.start(script, cwd=work, env=environment)
@@ -222,7 +249,24 @@ class DeployMonitorLockRegression(unittest.TestCase):
                         catalogue_lock = work.parent / "max-search-bot-private-logs/hotel-catalogue-releases/operation.lock"
                         self.assert_locked(catalogue_lock)
                     release.touch()
-                    self.finish(process, output)
+                    if workflow == "deploy.yml" and case != "fence_denied":
+                        self.wait_for(status_entered.exists, output)
+                        self.assertTrue(migrations_entered.exists())
+                        self.assert_locked()
+                        self.assert_locked(catalogue_lock)
+                        status_release.touch()
+                    self.finish(process, output, 0 if case == "clean" else 1)
+                if workflow == "deploy.yml":
+                    receipt = work / "locked-migrations.receipt"
+                    if case == "clean":
+                        self.assertEqual(receipt.read_text(), "app_migration_pending_zero=" + "1" * 40 + "\n")
+                    else:
+                        self.assertFalse(receipt.exists())
+                    if case == "fence_denied":
+                        self.assertFalse(migrations_entered.exists())
+                        self.assertFalse(status_entered.exists())
+                    with catalogue_lock.open("rb") as contender:
+                        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.assert_unlocked()
                 self.assertEqual(self.journal.read_bytes(), self.original)
 

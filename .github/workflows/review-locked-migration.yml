@@ -1,0 +1,27 @@
+name: Check locked APP migration on staging
+on:
+  push:
+    branches: [review/anytour-locked-migration-check-20261208]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate migration shell and PHP CLI
+        run: |
+          bash -n tools/deploy_locked_migrations.sh
+          php -l tools/conversation_db.php
+          python3 -m py_compile tools/run_deploy_sync.py
+      - name: Run actual workflow with two filesystem locks and fake transports
+        run: python3 tests/run_deploy_monitor_lock_regression.py
+      - name: Verify the original public fence and Deploy evidence
+        run: |
+          php tests/run_deploy_diagnostics_contract_regression.php
+          node tests/run_deployment_release_regression.js
