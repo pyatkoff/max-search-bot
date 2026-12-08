@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f951b3bba8c9af720aa4e523ecd89f15fcdde953
+          ref: e2f545a0ab0108b4d0d99593edf9e79299827e24
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -100,5 +100,65 @@ jobs:
           assert changes("Бюджет 210 тыс. ₽", "Есть варианты за тыс. 170?") == ["budget"]
           assert changes("Рассматриваем Египет", "А если Турция?") == ["destination"]
           assert changes("Рассматриваем Египет", "Спасибо!") == []
+          from types import SimpleNamespace
+          app_reply = {
+              "model": benchmark["MODEL"],
+              "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+                  "next_action": "clarify", "draft": "private mock reply", "rationale": "fixture",
+              })}}],
+              "usage": {"prompt_tokens": 72, "completion_tokens": 24,
+                        "prompt_tokens_details": {"cached_tokens": 31}},
+          }
+          app_calls = []
+          def run_app(args, **kwargs):
+              wire = json.loads(kwargs["input"])
+              app_calls.append(wire)
+              assert args[1].endswith("manager_qwen_benchmark_bridge.php")
+              assert wire["stream"] is False and wire["max_tokens"] == 420
+              assert "cache_prompt" not in wire and "timings_per_token" not in wire
+              assert wire["chat_template_kwargs"] == {"enable_thinking": False}
+              assert kwargs["timeout"] == 85 and kwargs["check"] is True
+              return SimpleNamespace(stdout=json.dumps(app_reply).encode())
+          with (
+              patch.object(env["subprocess"], "run", run_app),
+              patch.dict(env, {"archive_case_bank": lambda worker, root: [("fixture.json", jobs)]}),
+          ):
+              app_report = benchmark["compare_context"](8088, Path("fixture"), Path("."), app_ssh=True)
+          assert len(app_calls) == 7
+          assert app_report["transport"] == "app_ssh" and app_report["cache_control"] == "provider_default"
+          assert app_report["next_step_cache"] is None
+          assert app_report["cases"][0]["default_cache"]["current"]["cached_prompt_tokens"] == 31
+          assert app_report["cases"][0]["default_cache"]["current"]["first_visible_ms"] is None
+          assert "cold" not in app_report["cases"][0]
+          assert "private mock reply" not in json.dumps(app_report)
+
+          stream_reply = {
+              "model": benchmark["MODEL"],
+              "choices": [{"delta": {"content": app_reply["choices"][0]["message"]["content"]},
+                           "finish_reason": "stop"}],
+              "usage": app_reply["usage"], "timings": {"cache_n": 40},
+          }
+          class Connection:
+              def request(self, method, path, body, headers):
+                  assert json.loads(body)["cache_prompt"] is False
+              def getresponse(self):
+                  class Response:
+                      status = 200
+                      def __iter__(self):
+                          return iter([b"data: " + json.dumps(stream_reply).encode() + b"\n",
+                                       b"data: [DONE]\n"])
+                  return Response()
+              def close(self):
+                  pass
+          with patch.object(env["http"].client, "HTTPConnection", lambda *_args, **_kwargs: Connection()):
+              metrics, proposal = benchmark["stream_sample"](8088, system, current, False, 420, cache_prompt=False)
+          assert metrics["valid"] is True and metrics["cached_prompt_tokens"] == 40
+          assert proposal["draft"] == "private mock reply"
           print("MANAGER_QWEN_CONTEXT_FIXTURE_OK")
           PY
+          php -l tools/manager_qwen_benchmark_bridge.php
+          set +e
+          php tools/manager_qwen_benchmark_bridge.php < /dev/null
+          status=$?
+          set -e
+          test "$status" -eq 2
