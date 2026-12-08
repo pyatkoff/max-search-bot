@@ -1,16 +1,16 @@
 {
     "ok": true,
-    "generated_at": "2026-12-08T00:58:39+00:00",
+    "generated_at": "2026-12-08T01:31:55+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 2,
-        "raw_sessions": 2,
+        "sessions": 3,
+        "raw_sessions": 3,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 2,
+            "resolved": 3,
             "unresolved": 0
         },
         "started": 2,
@@ -32,14 +32,15 @@
         },
         "drop_points": {
             "manager_requested": 1,
-            "collecting_needs": 1
+            "collecting_needs": 1,
+            "started_only": 1
         },
         "flags": {
             "manager_requested_no_reply": 1
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-08T00:58:39Z",
+        "sampled_at": "2026-12-08T01:31:55Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -58,6 +59,6 @@
         },
         "queue_total": 146
     },
-    "since_utc": "2026-12-07 23:58:39",
+    "since_utc": "2026-12-08 00:31:55",
     "public_redacted": true
 }
