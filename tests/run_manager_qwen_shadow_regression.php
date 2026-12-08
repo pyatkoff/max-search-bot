@@ -334,4 +334,4 @@ require __DIR__ . '/qwen_ssh_transport_checks.php';
 require __DIR__ . '/fixtures/manager_qwen_shadow_pilot.php';
 require __DIR__ . '/fixtures/manager_qwen_pilot_status.php';
 
-require __DIR__ . '/run_anytour_archive_qwen_replay_regression.php';
+require __DIR__ . '/fixtures/anytour_archive_qwen_replay.php';

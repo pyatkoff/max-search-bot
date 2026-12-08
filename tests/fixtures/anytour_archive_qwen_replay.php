@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-require_once dirname(__DIR__) . '/services/AnyTourArchiveQwenReplay.php';
+require_once dirname(__DIR__, 2) . '/services/AnyTourArchiveQwenReplay.php';
 
 function archiveReplayExpect(bool $condition, string $test): void
 {
@@ -32,7 +32,7 @@ function archiveReplayRemove(string $directory): void
     rmdir($directory);
 }
 
-umask(0077);
+$archiveReplayOldUmask = umask(0077);
 $directory = sys_get_temp_dir() . '/archive-replay-regression-' . bin2hex(random_bytes(6));
 if (!mkdir($directory, 0700)) throw new RuntimeException('fixture_directory');
 try {
@@ -108,4 +108,5 @@ try {
     echo "ANYTOUR_ARCHIVE_QWEN_REPLAY_REGRESSION_OK\n";
 } finally {
     archiveReplayRemove($directory);
+    umask($archiveReplayOldUmask);
 }

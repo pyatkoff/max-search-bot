@@ -42,5 +42,5 @@ fine-tuning run. The ledger records a claim before model invocation, leaves
 unknown results explicit, and expires retained proposals after seven days.
 The cron installation and first natural APP run require separate verification.
 
-`php tests/run_anytour_archive_qwen_replay_regression.php` runs synthetic
-fixtures locally without a production database or inference bridge.
+`php tests/run_manager_qwen_shadow_regression.php` also runs the synthetic
+archive fixtures without a production database or inference bridge.
