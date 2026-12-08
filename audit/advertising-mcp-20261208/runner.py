@@ -97,7 +97,9 @@ def execute(work):
         )
         for marker, category in causes:
             if marker in detail:
-                raise Stop(category)
+                frames = re.findall(r'File "(reader|collect|live|<stdin>)", line ([0-9]{1,4})', detail)
+                trace = '_'.join(name.replace('<stdin>', 'stdin') + line for name, line in frames[-5:])
+                raise Stop(category + ('_' + trace if trace else ''))
         raise Stop(f"ESTABLISHED_SERVER_COMMAND_FAILED_{process.returncode}")
     if len(process.stdout) > 24000:
         raise Stop("AGGREGATE_SIZE_BOUND")
