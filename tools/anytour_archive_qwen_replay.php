@@ -49,7 +49,8 @@ try {
         static fn(int $id): ?array => $reader->snapshot('telegram_archive', $id),
         $sampling->allowsArchiveDevelopmentReplay(...),
         static fn(string $payload): ?string => $ssh('/v1/chat/completions', $payload, 80000),
-        $now
+        $now,
+        AnyTourArchiveQwenReplay::comparisonEnabled($ledger)
     );
     echo ManagerQwenShadowLedger::json(['observed_at'=>$now] + $result) . "\n";
 } catch (Throwable $ignored) {

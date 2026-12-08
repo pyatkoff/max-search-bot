@@ -145,6 +145,92 @@ try {
         $unknown = ManagerQwenShadowLedger::read($file->getPathname(), 2048)['state']==='unknown';
     }
     archiveReplayExpect($unknown, 'unknown receipt retained');
+    $compareDirectory = $directory . '/local-comparison';
+    mkdir($compareDirectory, 0700);
+    $compareLedger = new ManagerQwenShadowLedger($compareDirectory);
+    $modeFile = $compareDirectory . '/local-comparison.json';
+    archiveReplayExpect(!AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory), 'comparison off by default');
+    file_put_contents($modeFile, '{"enabled":true}');
+    archiveReplayExpect(AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory), 'private comparison opt-in');
+    file_put_contents($modeFile, '{"enabled":false}');
+    archiveReplayExpect(!AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory), 'comparison switch off');
+    chmod($modeFile, 0644);
+    try {
+        AnyTourArchiveQwenReplay::comparisonEnabled($compareDirectory);
+        throw new LogicException('non-private comparison configuration was accepted');
+    } catch (RuntimeException $error) {
+        archiveReplayExpect($error->getMessage() === 'shadow_file_invalid', 'comparison flag must be private');
+    }
+    unlink($modeFile);
+    $cases = [1=>archiveReplayFixture(1, '31'), 2=>archiveReplayFixture(2, '31'), 3=>archiveReplayFixture(3, '32')];
+    $compareScan = static fn(int $after, int $limit): array => [
+        'source_ids'=>array_values(array_filter(array_keys($cases), static fn(int $id): bool => $id > $after)),
+        'has_more'=>false,
+    ];
+    $compareSnapshot = static function(int $id) use (&$cases): ?array { return $cases[$id] ?? null; };
+    $calls = [];
+    $compareRequest = static function (string $encoded) use (&$calls): ?string {
+        $message = json_decode($encoded, true, 12, JSON_THROW_ON_ERROR);
+        $model = $message['model'];
+        unset($message['model']);
+        $calls[] = [$model, $message];
+        if ($model === 'qwen35-4B') throw new RuntimeException('fixture_compact_interruption');
+        $draft = json_encode(['next_action'=>'clarify', 'draft'=>'Когда хотите вылететь?', 'rationale'=>'Дат нет.']);
+        return json_encode(['model'=>$model, 'choices'=>[['finish_reason'=>'stop','message'=>['content'=>$draft]]]]);
+    };
+    $compareTick = static fn(int $now, bool $enabled = true): array => AnyTourArchiveQwenReplay::tick(
+        $compareLedger, $compareScan, $compareSnapshot, $allows, $compareRequest, $now, $enabled
+    );
+
+    // A previous Qwen4-only claim is reused after the existing archive cursor wraps.
+    archiveReplayExpect($compareTick($night, false)['state'] === 'ready', 'pre-existing Qwen4');
+    archiveReplayExpect($compareTick($night+120, false)['state'] === 'ready', 'old worker reaches the next step');
+    archiveReplayExpect($compareTick($night+240, false)['state'] === 'no_candidate', 'old worker reaches archive end');
+    array_splice($calls, 1, 1); // The second baseline belongs to another step.
+    try {
+        $compareTick($night + 86400);
+        throw new LogicException('interrupted compact inference was swallowed');
+    } catch (RuntimeException $error) {
+        archiveReplayExpect($error->getMessage() === 'fixture_compact_interruption', 'compact interruption');
+    }
+    $compact = $compareTick($night + 86400 + 120);
+    archiveReplayExpect($compact['state'] === 'ready' && $compact['model'] === 'qwen35-9B'
+        && $compact['recovered_unknown'] === true && count($calls) === 3, 'one unknown does not prevent other models');
+    archiveReplayExpect(array_column($calls, 0) === AnyTourArchiveQwenReplay::MODELS
+        && $calls[0][1] === $calls[1][1] && $calls[1][1] === $calls[2][1], 'same frozen input and independent calls');
+
+    $stepKey = hash('sha256', "anytour-archive-qwen-replay-v1\n" . str_repeat('a',64) . "\n31");
+    $compactKey = hash('sha256', "anytour-archive-replay-model-v1\n" . $stepKey . "\nqwen35-9B");
+    $compactRef = $compactKey . '.' . hash_hmac('sha256', "anytour.archive.qwen.review.v1\n" . $compactKey, $reviewKey);
+    $compactReceipt = ManagerQwenShadowLedger::read($compareDirectory.'/'.$compactKey.'.receipt.json',2048);
+    $compareReader = new AnyTourArchiveQwenReplayReader($compareDirectory);
+    $compareAllowed = static fn(string $id, array $claim): bool =>
+        AnyTourArchiveQwenReplay::caseSourceMatches($id, $claim, $compareSnapshot($claim['source_id']), $allows);
+    $compactRead = $compareReader->readCase($compactRef, $compactReceipt['finished_at']+1, $reviewKey, $compareAllowed);
+    archiveReplayExpect(($compactRead['model'] ?? null) === 'qwen35-9B'
+        && $compactRead['proposal']['draft'] === 'Когда хотите вылететь?', 'read exact compact proposal through original scope');
+
+    $cases[3]['source_revision'] = str_repeat('e', 64);
+    $next = $compareTick($night+86400+240);
+    archiveReplayExpect($next['state'] === 'no_candidate' && $next['scanned'] === 2 && count($calls) === 3,
+        'skip duplicate archive copy and refuse to pair a changed prefix');
+
+    $localStatusDirectory = $directory . '/local-status';
+    mkdir($localStatusDirectory, 0700);
+    $localStatusLedger = new ManagerQwenShadowLedger($localStatusDirectory);
+    $localStatusLedger->claim($stepKey, ['dialogue_key'=>str_repeat('a',64), 'model'=>'qwen4-anytour']);
+    $localStatusLedger->claim($compactKey, ['dialogue_key'=>str_repeat('a',64), 'step_key'=>$stepKey, 'model'=>'qwen35-9B']);
+    $localStatusLedger->finish($stepKey, 'ready', $night+10, 600, $detail['proposal']);
+    $localStatusLedger->finish($compactKey, 'ready', $night+120, 700, $compactRead['proposal']);
+    file_put_contents($localStatusDirectory.'/cron.log', ManagerQwenShadowLedger::json([
+        'observed_at'=>$night+120, 'state'=>'invalid_response', 'model'=>'qwen35-4B',
+    ])."\n");
+    $localStatus = (new AnyTourArchiveQwenReplayReader($localStatusDirectory))->status($night+240, $reviewKey);
+    archiveReplayExpect($localStatus['ready_steps'] === 1 && count($localStatus['recent_ready']) === 2
+        && $localStatus['models']['qwen35-9B']['ready_elapsed_ms_p90'] === 700
+        && $localStatus['models']['qwen35-4B']['recorded_terminal_ticks']['invalid_response'] === 1
+        && $localStatus['models']['qwen35-4B']['ready_elapsed_ms_p50'] === null, 'unique step coverage and per-model timing');
+
     echo "ANYTOUR_ARCHIVE_QWEN_REPLAY_REGRESSION_OK\n";
 } finally {
     archiveReplayRemove($directory);
