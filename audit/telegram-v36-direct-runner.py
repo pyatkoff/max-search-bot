@@ -83,7 +83,7 @@ def execute(work):
 
 
 def public_summary(report):
-    if report.get("posts") != 100:
+    if report.get("posts") != int(os.environ["TARGET_COUNT"]):
         raise SafeStop("TARGET_COUNT_CHANGED")
     direct = report.get("direct") or {}
     publisher = report.get("publisher") or {}
@@ -93,10 +93,18 @@ def public_summary(report):
     def feed(item):
         if not isinstance(item, dict):
             return {"state": "unavailable"}
-        return {key: item[key] for key in ("state", "type", "offers", "collections", "status") if key in item}
+        fields = {key: item[key] for key in ("state", "type", "offers", "collections", "status", "source_read") if key in item}
+        return fields | {"literal_matches": mids(item.get("literal", {})), "resolved_posts": mids(item.get("resolved_posts", []))}
+    listed_telegram = direct.get("separate_telegram_feed") or {}
+    extra = feed(listed_telegram.get("metadata")) if listed_telegram.get("listed_by_eligible_ads_and_groups") is True else {}
+    projected = (report.get("telegram_projection") or {}).get("candidates", {})
+    resolved_targets = [
+        match.group(1) for item in projected.values()
+        if (match := re.fullmatch(r"https://t\.me/anytour/([1-9][0-9]{0,9})", item.get("live") or ""))
+    ]
     return {
         "schema": 1,
-        "wave": "v36-2-101",
+        "wave": os.environ["TARGET_SCOPE"],
         "target_list_sha256": os.environ["TARGET_LIST_SHA256"],
         "asof": report.get("finished_at_utc"),
         "status": report.get("status"),
@@ -106,7 +114,8 @@ def public_summary(report):
         "inspected": direct.get("inspected"),
         "route_states": direct.get("route_states"),
         "direct_matching_mids": mids([mid for mid, evidence in direct.get("matches", {}).items() if evidence]
-                                    + [mid for mid, evidence in direct.get("literal_matches", {}).items() if evidence]),
+                                    + [mid for mid, evidence in direct.get("literal_matches", {}).items() if evidence]
+                                    + extra.get("literal_matches", []) + extra.get("resolved_posts", []) + resolved_targets),
         "source_states": {str(key): feed(item) for key, item in (direct.get("feeds") or {}).items()},
         "source_serving_cache_read": direct.get("serving_cache_read"),
         "known_telegram_feed": feed((direct.get("separate_telegram_feed") or {}).get("metadata")),

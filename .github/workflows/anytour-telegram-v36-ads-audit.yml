@@ -1,7 +1,7 @@
 name: Audit active Direct and XML destinations for Telegram v36
 on:
   push:
-    branches: [audit/anytour-telegram-v36-ads-20261208]
+    branches: [audit/anytour-telegram-v36-ads-20261208-15510064]
     paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
 permissions:
   contents: read
@@ -23,8 +23,10 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 10f2f3552e85fff350d6475bd33050fe1402eccfca44ff064d728753c1454f80
-          TARGET_LIST_SHA256: cbdb0173a32ab9b0cd7b8ef8f2e615bebd3b63bef15f68897bdec074c03290d8
+          READER_SHA256: 3a197a44c833b87fb76caf259087b05d8ebc8a307f4731ab09ef5796b559dc3d
+          TARGET_LIST_SHA256: 7366459d18a7db5d04c0f64fe5062eb6a5836fa255840ea2d9d01a3ea5b664f2
+          TARGET_COUNT: "64"
+          TARGET_SCOPE: v36-tail-and-reserve
         run: |
           set -euo pipefail
           printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
