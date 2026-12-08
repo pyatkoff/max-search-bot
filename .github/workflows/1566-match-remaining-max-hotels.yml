@@ -1,7 +1,7 @@
-name: "#1566 Read full target captions and canonical source cards"
+name: "#1566 Export second MAX full archive batch registry"
 on:
   push:
-    branches: [audit/1566-match-remaining-max-hotels-20261206]
+    branches: [audit/1566-max-archive-batch-registry-20261209]
     paths: ['.github/workflows/1566-match-remaining-max-hotels.yml']
 permissions:
   contents: read
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '6f5c2d689c28208aa60ae75262998b8015e7a89b' &&
+      github.event.before == 'c57f24f360c0d4c2b5956f41a4999b02cf3ef2b8' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -306,11 +306,24 @@ jobs:
               elseif ($row['media'] === ['video'] && !$row['has_caption']) $class = 'captionless_video';
               elseif ($row['media'] === ['video']) $class = 'captioned_video_hotel_unconfirmed';
               if (!isset($targetExpected[$row['url']])) $classCounts[$class] = ($classCounts[$class]??0)+1;
-              $inventory[] = ['url'=>$row['url'],'mid'=>$row['mid'],'category'=>$class,'catalog_name_match_tv'=>$candidateTv,
-                  'accepted_in_first_channel'=>array_values(array_filter($candidateTv,static fn(int $tv)=>isset($tvSets['anytour'][$tv]))),
-                  'first_wave'=>isset($targetExpected[$row['url']])];
+              $occupied = array_values(array_filter($candidateTv,static fn(int $tv)=>isset($tvSets['anytour'][$tv])));
+              $held = match (true) {
+                  isset($targetExpected[$row['url']]) => 'known_multi_hotel_selection',
+                  $isMulti => 'multi_hotel_catalog_match',
+                  $occupied !== [] || $row['known_tv'] !== [] => 'occupied_hotel_or_target',
+                  count($candidateTv) !== 1 => 'identity_unconfirmed',
+                  !in_array($class, ['single_photo','named_single_video'], true) => 'unsupported_media',
+                  count($hits[$candidateTv[0]] ?? []) !== 1 => 'multiple_targets_for_hotel',
+                  default => 'native_identity_and_advertising_admission_pending',
+              };
+              $inventory[] = ['url'=>$row['url'],'mid'=>$row['mid'],'published_ms'=>$row['published_ms'],
+                  'category'=>$class,'media'=>$row['media'],'catalog_name_match_tv'=>$candidateTv,
+                  'accepted_in_first_channel'=>$occupied,'accepted_on_target'=>$row['known_tv'],
+                  'canonical_source_url'=>count($candidateTv) === 1 ? ($sourceByTv[$candidateTv[0]] ?? null) : null,
+                  'write_admitted'=>false, 'hold_reason'=>$held];
           }
           $out['remaining_archive_class_counts'] = $classCounts;
+          $out['inventory'] = $inventory;
           $detailRows = [];
           foreach ($archiveRows as $url=>$target) {
               $tvHits = $captionHits[$url]??[];
@@ -381,5 +394,48 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
-          cat pub/registry.json
-          grep -q '^TWO_MAX_CHANNELS .*"ok":true' pub/registry.json
+          python3 - <<'PY'
+          from collections import Counter
+          import json
+          from pathlib import Path
+          raw = Path('pub/registry.json').read_text().splitlines()
+          lines = [line for line in raw if line.startswith('TWO_MAX_CHANNELS ')]
+          assert len(lines) == 1, 'archive_result_missing'
+          result = json.loads(lines[0].split(' ', 1)[1])
+          channel = result['channels']['channel_anytoour']
+          first = result['channels']['anytour']
+          rows = result['inventory']
+          assert result['ok'] and result['provider_writes'] == result['db_writes'] == 0
+          assert channel['complete'] and first['complete'] and result['channels']['channel_anytour']['complete']
+          assert len(rows) == channel['posts'] == len({row['mid'] for row in rows})
+          assert result['feeds']['hotel-posts-max.xml']['max_keys'] == 1055
+          assert all(not row['write_admitted'] for row in rows)
+          output = {
+              'application_sha': result['application_sha'],
+              'observed_at': result['observed_at'],
+              'first_channel_canonical_hotels': first['registry_tv'],
+              'second_channel_canonical_hotels': channel['registry_tv'],
+              'catalog_offers': result['feeds']['hotel-posts-max.xml']['max_keys'],
+              'posts': len(rows),
+              'provider_writes': 0,
+              'db_writes': 0,
+              'held_by_reason': dict(Counter(row['hold_reason'] for row in rows)),
+              'photo': [row for row in rows if row['media'] == ['image']],
+              'video': [row for row in rows if row['media'] == ['video']],
+              'other': [row for row in rows if row['media'] not in (['image'], ['video'])],
+          }
+          Path('pub/max-archive-registry.json').write_text(json.dumps(output, ensure_ascii=False, indent=2) + '\n')
+          print('MAX_ARCHIVE_REGISTRY ' + json.dumps({key: value for key, value in output.items()
+                                                   if key not in ('photo', 'video', 'other')}, ensure_ascii=False))
+          PY
+      - name: Save MAX archive registry
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-max-archive-batch-registry
+          path: pub/max-archive-registry.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
