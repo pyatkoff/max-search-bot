@@ -23,6 +23,11 @@ final class ManagerQwenShadowService
 Верни только JSON с ровно тремя ключами next_action, draft, rationale. next_action: clarify (нужен вопрос), answer_question (известен ответ), check_offer (нужна проверка), prepare_selection (можно готовить подборку) или no_contact (ответ не нужен). draft: строка для клиента или null. Для clarify и answer_question нужен непустой черновик. Для no_contact нужен null. rationale: короткая внутренняя причина без персональных данных.
 PROMPT;
 
+    public static function systemInstruction(): string
+    {
+        return self::PROMPT;
+    }
+
     public static function settings(string|false $path, string $appRoot): ?array
     {
         if ($path === false || $path === '') return null;
