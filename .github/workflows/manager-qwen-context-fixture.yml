@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2fe9533737ef5774a62127aa8338c568372e96f5
+          ref: 4362e582ab518d7aec062c1b95b69a554c1d9c85
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -163,6 +163,40 @@ jobs:
               metrics, proposal = benchmark["stream_sample"](8088, system, current, False, 420, cache_prompt=False)
           assert metrics["valid"] is True and metrics["cached_prompt_tokens"] == 40
           assert proposal["draft"] == "private mock reply"
+          native_ref = "a" * 64 + "." + "b" * 64
+          native_steps = [[native_ref, [
+              {"role": "system", "content": system},
+              {"role": "user", "content": encode([
+                  {"role": "tourist", "text": "Дата вылета 03.07"},
+                  {"role": "manager", "text": "Подбираю варианты."},
+                  {"role": "tourist", "text": "Можно с 04.07?"},
+              ])},
+          ]]]
+          native_calls = []
+          def run_native(args, **kwargs):
+              mode = args[2] if len(args) > 2 else "sample"
+              native_calls.append(mode)
+              if mode == "archive-list":
+                  return SimpleNamespace(stdout=json.dumps(native_steps).encode())
+              if mode == "archive-sample":
+                  ref, body = kwargs["input"].split(b"\n", 1)
+                  assert ref.decode() == native_ref
+                  kwargs["input"] = body
+              return run_app(args, **kwargs)
+          with tempfile.TemporaryDirectory() as temp_dir:
+              path = Path(temp_dir).resolve() / "data"
+              private = path / "private" / "anytour-archive-qwen-replay"
+              private.mkdir(mode=0o700, parents=True)
+              cli = path / "www" / "app" / "tools" / "manager_qwen_benchmark.py"
+              with patch.dict(env, {"__file__": str(cli)}), patch.object(env["subprocess"], "run", run_native):
+                  native_report = benchmark["compare_installed_archive"](False, 1)
+              assert native_calls == ["archive-list", "sample", "archive-sample", "archive-sample", "archive-sample"]
+              assert native_report["cases"][0]["change_cues"] == ["dates"]
+              assert native_ref not in json.dumps(native_report)
+              with patch.dict(env, {"__file__": str(cli)}), patch.object(
+                  env["subprocess"], "run", lambda *_args, **_kwargs: SimpleNamespace(stdout=b"[]"),
+              ):
+                  assert benchmark["compare_installed_archive"](False, 1)["status"] == "archive_cases_unavailable"
           print("MANAGER_QWEN_CONTEXT_FIXTURE_OK")
           PY
           php -l tools/manager_qwen_benchmark_bridge.php
@@ -171,25 +205,4 @@ jobs:
           status=$?
           set -e
           test "$status" -eq 2
-  release-preflight:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      actions: read
-      contents: read
-      issues: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 4add90941826b6c5f5c0e099b2fb68458aebf299
-          persist-credentials: false
-      - name: Read canonical production admission for PR 1904
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/release_priority.js --admit 1904 2fe9533737ef5774a62127aa8338c568372e96f5 4add90941826b6c5f5c0e099b2fb68458aebf299
-      - name: Read canonical production admission for the archive dependency
-        if: always()
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/release_priority.js --admit 1897 4e09f8bbbd9e5f3c78a2292fbcfd860adab73222 4add90941826b6c5f5c0e099b2fb68458aebf299
+          php -l services/AnyTourArchiveQwenReplayReader.php
