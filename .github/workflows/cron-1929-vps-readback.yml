@@ -1,0 +1,167 @@
+name: PR1929 bounded hotel VPS cron observation
+
+on:
+  push:
+    branches: [ops/cron-pr1929-vps-readback-149bf1d9]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: anytour-cron-1929-vps-readback
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact single-file launch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Authenticate unchanged APP source and accepted release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 149bf1d92163e445d05ba6937dbecf52a19b5352
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/cron-1929-vps-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const source = env.TARGET_SHA;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/cron-pr1929-vps-readback-149bf1d9' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff', 'comparison_launch_identity');
+            const checkRef = async () => {
+              R.requireValue((await get('/git/ref/heads/main')).object.sha === source &&
+                (await get('/git/ref/heads/ops/cron-pr1929-vps-readback-149bf1d9')).object.sha === env.GITHUB_SHA,
+                'comparison_launch_source_changed');
+            };
+            await checkRef();
+            let location, result;
+            for (let attempt = 0; attempt < 30; attempt++) {
+              location = await R.readRecord(api);
+              R.requireValue(location.record.sha === source &&
+                String(location.record.run_id) === '48184448372', 'comparison_deployment_changed');
+              if (location.record.repository_release?.phase === 'pending_terminal') {
+                result = await R.resolveCurrent(api, {sha: source}, location, {defer: true});
+                if (result.ready) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 12000));
+            }
+            R.requireValue(result?.ready, 'comparison_release_pending');
+            const fresh = await R.readRecord(api);
+            R.requireValue(result.ready && result.perform_actions &&
+              result.application_sha === source && fresh.blob === location.blob &&
+              fresh.record_digest === location.record_digest, 'comparison_release_unconfirmed');
+            await checkRef();
+          })().catch(error => {
+            process.stderr.write('comparison_admission_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read only the fixed VPS status and logs operations
+        env:
+          TARGET_SHA: 149bf1d92163e445d05ba6937dbecf52a19b5352
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/cron1929_readback_key"
+          pin="$RUNNER_TEMP/cron1929_readback_known_hosts"
+          summary="$RUNNER_TEMP/cron1929_readback_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+
+          # Same established APP host fingerprint as the restricted registry reader.
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          if ! timeout 25s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 18s /usr/bin/php -d display_errors=stderr" \
+            > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require_once getcwd().'/services/HotelCollectorStatus.php';
+          $connection=(new ReflectionMethod(HotelCollectorStatus::class,'connection'))->invoke(null,getcwd());
+          if(!is_array($connection))exit(51);
+          $query=new ReflectionMethod(HotelCollectorStatus::class,'query');
+          $status=$query->invoke(null,$connection,'status');
+          $logs=$query->invoke(null,$connection,'logs');
+          if(!is_string($status)||!is_string($logs))exit(52);
+          $status=json_decode($status,true,8,JSON_THROW_ON_ERROR);
+          $version=$status['version']??null;
+          if(($status['service']??null)!=='anytour-hotel-collector'||!is_int($version)||$version<1)exit(52);
+          $ticks=[];
+          foreach(explode("\n",$logs)as$line){
+              $r=json_decode($line,true,8);
+              if(!is_array($r)||($r['snapshot_version']??null)!==$version||!is_string($r['finished_at']??null))continue;
+              $at=strtotime($r['finished_at']);if($at===false||$at>time())continue;
+              $value=$r['status']??null;
+              if(!in_array($value,['already_prepared','prepared','unchanged','idle','failed','skipped','ok'],true))continue;
+              $ticks[]=['at'=>gmdate(DATE_ATOM,$at),'status'=>$value,'age_s'=>time()-$at];
+          }
+          $metrics=[];
+          foreach([$status,is_array($status['queue']??null)?$status['queue']:[]] as $set){
+              foreach(['queue_depth','pending_count','oldest_pending_age_seconds','oldest_pending_age_s','already_prepared']as$key) {
+                  if(is_int($set[$key]??null)&&$set[$key]>=0)$metrics[$key]=$set[$key];
+              }
+          }
+          echo json_encode(['version'=>$version,'checked_at'=>gmdate(DATE_ATOM),'metrics'=>$metrics,
+              'recent_ticks'=>array_slice($ticks,-8)],JSON_THROW_ON_ERROR),"\n";
+          PHP
+          then
+            echo 'cron_vps_readback_refused' >&2
+            exit 1
+          fi
+          python3 - "$summary" <<'PY'
+          import json, pathlib, re, sys
+          p=pathlib.Path(sys.argv[1])
+          if p.stat().st_size>4096: raise SystemExit('cron_vps_receipt_size')
+          r=json.loads(p.read_bytes())
+          def check(v):
+              if not v: raise SystemExit('cron_vps_receipt_invalid')
+          def iso(s): return bool(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00',s))
+          check(set(r)=={'version','checked_at','metrics','recent_ticks'} and type(r['version']) is int and r['version']>0 and iso(r['checked_at']))
+          metrics=r['metrics']
+          check(metrics==[] or set(metrics)<={'queue_depth','pending_count','oldest_pending_age_seconds','oldest_pending_age_s','already_prepared'} and all(type(v) is int and v>=0 for v in metrics.values()))
+          check(len(r['recent_ticks'])<=8)
+          for tick in r['recent_ticks']:
+              check(set(tick)=={'at','status','age_s'} and iso(tick['at']) and type(tick['age_s']) is int and tick['age_s']>=0
+                    and tick['status'] in {'already_prepared','prepared','unchanged','idle','failed','skipped','ok'})
+          print('HOTEL_VPS_READ_ONLY ' + json.dumps(r,separators=(',',':')))
+          PY
