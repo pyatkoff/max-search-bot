@@ -9,9 +9,15 @@ final class InboxDecorationStatement extends PDOStatement
 {
     public static array $rows=[];
     public static int $taskQueries=0;
+    public static array $captured=[];
     public function execute(?array $params=null): bool
     {
         if(str_starts_with($this->queryString,'SELECT')&&str_contains($this->queryString,'lead_tasks'))++self::$taskQueries;
+        if(str_starts_with($this->queryString,'SELECT')){
+            $kind=str_contains($this->queryString,'FROM messages m')&&str_contains($this->queryString,'MAX(id)')?'latest_summary':
+                (str_contains($this->queryString,'lead_tasks')?'tasks':null);
+            if($kind!==null&&!isset(self::$captured[$kind]))self::$captured[$kind]=[$this->queryString,$params??[]];
+        }
         return parent::execute($params);
     }
     public function fetchAll(int $mode=PDO::FETCH_DEFAULT,mixed ...$args): array
@@ -174,5 +180,50 @@ if(is_string($baselinePath)&&$baselinePath!==''){
     decorationCheck('task transfer falls by at least99percent on this exact fixture',$work['tasks']<$baselineWork['tasks']/100);
     echo 'PAIRED_FIXTURE '.json_encode(['driver'=>$pdo->getAttribute(PDO::ATTR_DRIVER_NAME),'leads'=>count($input),'baseline_rows'=>$baselineWork,'candidate_rows'=>$work,'baseline_ms'=>round($baselineMs,3),'candidate_ms'=>round($milliseconds,3),'sample_count'=>1,'production_speedup'=>null])."\n";
 }elseif($native)throw new RuntimeException('native_paired_baseline_required');
+
+// Isolated index experiment: realistic mixed histories, no runtime DDL.
+// Capture the actual service's SQL and binds without logging conversation data.
+if($native){
+    $pdo->beginTransaction();
+    for($revision=0;$revision<120;++$revision)for($id=1;$id<=200;++$id){
+        $sender=$revision%2===0?'customer':'manager';
+        $insertMessage->execute([++$mid,$id,$sender,$sender==='customer'?'inbound':'outbound',str_repeat('synthetic ordinary message ',10),null]);
+    }
+    $pdo->commit();
+    $measure=static function()use($pdo,$newMine,$mine):array{
+        InboxDecorationStatement::$captured=[];
+        $times=[];
+        for($i=0;$i<9;++$i){
+            $started=hrtime(true);
+            $result=$newMine();
+            $times[]=(hrtime(true)-$started)/1e6;
+            if($result!==$mine)throw new RuntimeException('index_experiment_page_mismatch');
+        }
+        sort($times);
+        $queries=InboxDecorationStatement::$captured;
+        $plans=[];
+        foreach($queries as $kind=>[$sql,$params]){
+            $q=$pdo->prepare('EXPLAIN FORMAT=JSON '.$sql);
+            $q->execute($params);
+            $plan=json_decode((string)$q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+            $q->closeCursor();
+            $nodes=[];
+            $walk=static function(array $node)use(&$walk,&$nodes):void{
+                if(isset($node['table_name']))$nodes[]=array_intersect_key($node,array_flip(['table_name','access_type','key','used_key_parts','rows_examined_per_scan','rows_produced_per_join','filtered']));
+                foreach($node as $value)if(is_array($value))$walk($value);
+            };
+            $walk($plan);
+            $plans[$kind]=$nodes;
+        }
+        return ['median_ms'=>round($times[4],3),'max_ms'=>round(max($times),3),'plans'=>$plans];
+    };
+    $beforeIndex=$measure();
+    $pdo->exec('CREATE INDEX decoration_messages_sender ON messages(conversation_id,sender_type,direction,id)');
+    $withIndex=$measure();
+    $pdo->exec('DROP INDEX decoration_messages_sender ON messages');
+    $restored=$measure();
+    decorationCheck('native index experiment preserves Mine result and covers summary/task plans',isset($beforeIndex['plans']['latest_summary'],$beforeIndex['plans']['tasks'],$withIndex['plans']['latest_summary'],$withIndex['plans']['tasks']));
+    echo 'MINE_INDEX_EXPERIMENT '.json_encode(['mixed_messages_added'=>24000,'samples_per_variant'=>9,'baseline'=>$beforeIndex,'candidate'=>$withIndex,'restored'=>$restored,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+}
 
 echo 'TOTAL '.$passed.' | PASS '.$passed.' | FAIL 0'."\n";
