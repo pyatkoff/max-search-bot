@@ -453,7 +453,7 @@ def write_private_review(root, records):
 
 
 def compare_context(port, worker, root, save_review=False, use_focus=False, limit=5, app_ssh=False):
-    if save_review:
+    if save_review or app_ssh:
         require_private_root(root)
     focus = read_context_focus(root) if use_focus else {}
     cases = context_cases(worker, root, focus, limit)
