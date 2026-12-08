@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a94b81a8d50053099fe6f525b825b272992fedc8
+          ref: 85117fcdfafbc5648570ca451339247fa33ac224
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -208,7 +208,8 @@ jobs:
           php -l services/AnyTourArchiveQwenReplayReader.php
           node - <<'JS'
           const assert = require("node:assert/strict");
-          const {API_ROOT, qwenArchiveRunContext} = require("./tools/deployment_release.js");
+          const {API_ROOT} = require("./tools/deployment_release.js");
+          const {qwenArchiveRunContext} = require("./tools/qwen_archive_diagnostics_release.js");
           const source = "a".repeat(40);
           const branch = "ops/qwen-archive-context-" + source;
           const repository = {full_name: "pyatkoff/max-search-bot", id: 1342493152};
@@ -267,4 +268,4 @@ jobs:
       - name: Read canonical production admission for PR 1904
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/release_priority.js --admit 1904 a94b81a8d50053099fe6f525b825b272992fedc8 f848a1e6d0c9ebccec85b18cf8585b46a662e19e
+        run: node tools/release_priority.js --admit 1904 85117fcdfafbc5648570ca451339247fa33ac224 f848a1e6d0c9ebccec85b18cf8585b46a662e19e
