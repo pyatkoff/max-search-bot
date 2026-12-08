@@ -11,7 +11,7 @@ final class AnyTourArchiveBenchmarkPilot
     private const PAGE = 32;
     private const ROW_LIMIT = 2400;
     private const TIME_LIMIT_NS = 30_000_000_000;
-    private const CATEGORIES = ['initial_request', 'changed_requirements', 'details', 'incomplete', 'no_contact'];
+    public const CATEGORIES = ['initial_request', 'changed_requirements', 'details', 'incomplete', 'no_contact'];
 
     public static function evalPeer(string $peer, string $secret): bool
     {
@@ -21,24 +21,47 @@ final class AnyTourArchiveBenchmarkPilot
     }
 
     /** Source positions and the withheld comparison answer never enter model messages. */
-    public static function collect(callable $scan, callable $read, string $secret, int $target, int $after = 0): array
+    public static function collect(callable $scan, callable $read, string $secret, int $target, int $after = 0,
+        array $cases = [], ?callable $clock = null
+    ): array
     {
         if ($target < 20 || $target > 50 || $target % count(self::CATEGORIES) !== 0 || $after < 0) {
             throw new InvalidArgumentException('benchmark_pilot_limits');
         }
         $quota = intdiv($target, count(self::CATEGORIES));
         $counts = array_fill_keys(self::CATEGORIES, 0);
-        $rejected = array_fill_keys(['ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
-            'redaction', 'quota_full', 'source_changed'], 0);
-        $rows = [];
+        $totals = $counts;
         $seen = [];
+        $fallback = 0;
+        $unresolved = 0;
+        foreach ($cases as $entry) {
+            $totals[$entry['category']]++;
+            $fallback += (int)$entry['fallback'];
+            if ($entry['peer'] === null) {
+                $unresolved++;
+            } else {
+                $seen[$entry['peer']] = true;
+            }
+        }
+        $recovering = $unresolved > 0;
+        $addedFallback = 0;
+        $rejected = array_fill_keys(['ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
+            'redaction', 'quota_full', 'source_changed', 'legacy_lookup'], 0);
+        $rows = [];
         $scanned = 0;
-        $started = hrtime(true);
-        $stop = 'source_exhausted';
-        do {
+        $clock ??= static fn(): int => hrtime(true);
+        $started = $clock();
+        $stop = count($cases) === $target && !$recovering ? 'quota_reached' : 'source_exhausted';
+        $hasMore = $stop !== 'quota_reached';
+        while ($hasMore) {
+            if ($clock() - $started >= self::TIME_LIMIT_NS || $scanned >= self::ROW_LIMIT) {
+                $stop = 'scan_budget';
+                break;
+            }
             $page = $scan($after, self::PAGE);
+            $hasMore = $page['source_ids'] && $page['has_more'];
             foreach ($page['source_ids'] as $id) {
-                if (hrtime(true) - $started >= self::TIME_LIMIT_NS || $scanned >= self::ROW_LIMIT) {
+                if ($clock() - $started >= self::TIME_LIMIT_NS || $scanned >= self::ROW_LIMIT) {
                     $stop = 'scan_budget';
                     break 2;
                 }
@@ -56,7 +79,24 @@ final class AnyTourArchiveBenchmarkPilot
                     $rejected['future_train']++;
                     continue;
                 }
-                if (isset($seen[$peer])) {
+                $caseId = self::caseId($peer, $step, $secret);
+                if ($recovering) {
+                    if (isset($cases[$caseId]) && $cases[$caseId]['peer'] === null) {
+                        if (isset($seen[$peer]) || $source !== $read($id)) {
+                            throw new RuntimeException('benchmark_legacy_identity_conflict');
+                        }
+                        $cases[$caseId]['peer'] = $peer;
+                        $seen[$peer] = true;
+                        $unresolved--;
+                    }
+                    $rejected['legacy_lookup']++;
+                    if ($unresolved === 0) {
+                        $stop = 'legacy_reconciled';
+                        break 2;
+                    }
+                    continue;
+                }
+                if (isset($seen[$peer]) || isset($cases[$caseId])) {
                     $rejected['duplicate_peer']++;
                     continue;
                 }
@@ -64,17 +104,14 @@ final class AnyTourArchiveBenchmarkPilot
                     $rejected['no_pair']++;
                     continue;
                 }
-                $category = self::category($source);
-                if ($category === null) {
-                    $rejected['uncategorized']++;
-                    continue;
-                }
-                if ($counts[$category] >= $quota) {
+                $classified = self::category($source);
+                $category = $classified ?? 'details';
+                if ($totals[$category] >= $quota) {
                     $rejected['quota_full']++;
                     continue;
                 }
                 try {
-                    $row = self::project($source, $category, $peer, $step, $secret);
+                    $row = self::project($source, $category, $caseId);
                 } catch (InvalidArgumentException $invalidText) {
                     $row = null;
                 }
@@ -89,18 +126,30 @@ final class AnyTourArchiveBenchmarkPilot
                 $seen[$peer] = true;
                 $rows[] = $row;
                 $counts[$category]++;
-                if (count($rows) === $target) {
+                $totals[$category]++;
+                $cases[$caseId] = ['category' => $category, 'peer' => $peer, 'fallback' => $classified === null];
+                $addedFallback += (int)($classified === null);
+                if (count($cases) === $target) {
                     $stop = 'quota_reached';
                     break 2;
                 }
             }
-        } while ($page['source_ids'] && $page['has_more']);
+        }
+        if ($recovering && $stop === 'source_exhausted') {
+            throw new RuntimeException('benchmark_legacy_identity_unresolved');
+        }
         return [
             'rows' => $rows,
+            'after' => $after,
+            'cases' => $cases,
             'summary' => [
                 'target' => $target, 'per_category_quota' => $quota, 'scanned' => $scanned,
                 'accepted' => count($rows), 'categories' => $counts, 'rejected' => $rejected, 'stop' => $stop,
-                'elapsed_ms' => intdiv(hrtime(true) - $started, 1_000_000),
+                'details_fallback' => $addedFallback,
+                'total_details_fallback' => $fallback + $addedFallback,
+                'total_categories' => $totals,
+                'total_accepted' => count($cases),
+                'elapsed_ms' => intdiv($clock() - $started, 1_000_000),
             ],
         ];
     }
@@ -142,7 +191,12 @@ final class AnyTourArchiveBenchmarkPilot
         return null;
     }
 
-    private static function project(array $source, string $category, string $peer, string $step, string $secret): ?array
+    private static function caseId(string $peer, string $step, string $secret): string
+    {
+        return hash_hmac('sha256', "anytour.archive.benchmark.case.v1\n" . $peer . "\n" . $step, $secret);
+    }
+
+    private static function project(array $source, string $category, string $caseId): ?array
     {
         $payload = $source['payload'];
         $messages = [];
@@ -182,7 +236,7 @@ final class AnyTourArchiveBenchmarkPilot
             'messages' => $messages, 'origin_post' => $post, 'verified_company_facts' => $facts,
         ];
         return [
-            'case_id' => hash_hmac('sha256', "anytour.archive.benchmark.case.v1\n" . $peer . "\n" . $step, $secret),
+            'case_id' => $caseId,
             'category' => $category,
             'frozen_payload' => [
                 ['role' => 'system', 'content' => ManagerQwenShadowService::systemInstruction()],
