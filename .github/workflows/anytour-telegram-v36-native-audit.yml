@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '395344012305b7e920f34805caa9f7fce1e83c8d' && github.event.created == false && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '7c9c8a17a2ce1d8ac9ab07d0cab8084ec4bacd1f' && github.event.created == false && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -65,6 +65,8 @@ jobs:
           ob_start();
           try {
               require_once $root.'/config.php';
+              require_once $root.'/services/ProjectConfig.php';
+              require_once $root.'/services/ConversationDb.php';
           } finally {
               ob_end_clean();
           }
