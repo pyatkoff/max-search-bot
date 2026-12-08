@@ -524,3 +524,23 @@ or hotel content. Forward migration 078 creates the audit tables; runtime does
 not create schema. Rollback must preserve and honor any recorded permit,
 entry, association and accepted receipt.
 
+
+## Collector snapshot delivery
+
+The existing HOTEL cron observes one approved desired snapshot in
+`/var/www/anytoour/data/private/hotel-collector-ssh`. The release producer
+places an immutable mode-0600 `v<VERSION>-<SHA256>.json` in that private
+directory before atomically publishing mode-0600 `approved-release.json`.
+The manifest contains exactly `schema: hotel-collector-release-v1`,
+`version`, `sha256` and `bytes`. Its source must be the authorized dossier
+snapshot. A manifest is a delivery instruction, not approval of any fact for
+the serving catalogue.
+
+The cron sends verified bytes with the existing forced-command SSH key and
+records the outcome in `delivery-receipt.json`. The same version is confirmed
+only by exact VPS version and digest readback. A lost acknowledgement leaves
+the operation awaiting readback. HOTEL status reports the bounded receipt.
+
+An authorized server-side release producer remains responsible for placing the
+snapshot and manifest. Until they appear, the collection cron continues with
+its active VPS snapshot.

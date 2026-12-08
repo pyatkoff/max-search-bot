@@ -4,6 +4,7 @@ require_once dirname(__DIR__).'/services/HotelWorkHealth.php';
 require_once dirname(__DIR__).'/services/HotelWorkCronVerifier.php';
 require_once dirname(__DIR__).'/services/HotelServerRuntimeConfig.php';
 require_once dirname(__DIR__).'/services/HotelServerPrivateUpload.php';
+require_once dirname(__DIR__).'/services/HotelCollectorDelivery.php';
 
 $tmp=sys_get_temp_dir().'/hotel-health-'.bin2hex(random_bytes(6));mkdir($tmp,0700);
 DiagnosticLogger::setFile($tmp.'/structured.log');$file=$tmp.'/hotel_work_health.json';$passed=0;
@@ -55,10 +56,47 @@ try {
     hotelHealthCheck('symlink neither read nor overwritten',!HotelWorkHealth::snapshot()['available']&&file_get_contents($tmp.'/sentinel')==='unchanged');
     unlink($file);unlink($tmp.'/sentinel');
 
+    $collectorDir=$tmp.'/collector';mkdir($collectorDir,0700);
+    $snapshotBytes='{"schema":"anytour_hotel_dossier_prep_v1","dossiers":[]}';
+    $snapshotSha=hash('sha256',$snapshotBytes);
+    $collectorVersion=214;$collectorHash=str_repeat('a',64);$sends=0;
+    $collector=new HotelCollectorDelivery($collectorDir,
+        static function()use(&$collectorVersion,&$collectorHash):array {
+            return ['version'=>$collectorVersion,'sha256'=>$collectorHash];
+        },
+        static function(int $version,string $sha256,$source)use(&$sends,$snapshotBytes,$snapshotSha):bool {
+            if ($version!==219 || $sha256!==$snapshotSha || stream_get_contents($source)!==$snapshotBytes)
+                throw new RuntimeException('collector sent unexpected bytes');
+            ++$sends;return false;
+        });
+    $collector->tick();
+    hotelHealthCheck('no approved collector release results in no send',$sends===0);
+    $request=['schema'=>'hotel-collector-release-v1','version'=>219,'sha256'=>$snapshotSha,'bytes'=>strlen($snapshotBytes)];
+    $descriptor=$collectorDir.'/approved-release.json';
+    file_put_contents($descriptor,json_encode($request));chmod($descriptor,0600);
+    $lookup=static fn()=>json_decode(file_get_contents($collectorDir.'/delivery-receipt.json'),true);
+    $collector->tick();
+    hotelHealthCheck('approved release waits for the private snapshot bytes',$sends===0&&$lookup()['state']==='waiting_for_snapshot');
+    $asset=$collectorDir.'/v219-'.$snapshotSha.'.json';
+    file_put_contents($asset,str_repeat('x',strlen($snapshotBytes)));chmod($asset,0600);
+    $collector->tick();
+    hotelHealthCheck('digest mismatch never reaches the collector',$sends===0&&$lookup()['state']==='invalid_snapshot');
+    file_put_contents($asset,$snapshotBytes);
+    $collector->tick();
+    hotelHealthCheck('one attempt pins an unacknowledged release',$sends===1&&$lookup()['state']==='awaiting_readback');
+    $collector->tick();
+    hotelHealthCheck('the same release does not resend after an unknown result',$sends===1&&$lookup()['state']==='awaiting_readback');
+    $collectorVersion=219;$collectorHash=$snapshotSha;
+    $collector->tick();$collector->tick();
+    hotelHealthCheck('the original attempt is closed by exact readback',$sends===1&&$lookup()['state']==='confirmed');
+    $request['version']=218;file_put_contents($descriptor,json_encode($request));
+    $collector->tick();
+    hotelHealthCheck('an old descriptor cannot replace the accepted version',$sends===1&&$lookup()['version']===219);
+
     // Execute the real CLI in a synthetic application; no production bootstrap.
     $app=$tmp.'/app';mkdir($app,0700);mkdir($app.'/tools',0700);mkdir($app.'/services',0700);
     copy(dirname(__DIR__).'/tools/hotel_work.php',$app.'/tools/hotel_work.php');
-    foreach (['HotelWorkHealth','DiagnosticLogger','HotelServerCronRuntime','HotelServerRuntimeConfig','HotelServerCycle','HotelServerCorrection','HotelServerInputs','HotelRetainedBaseline','HotelServerLane','HotelServerProvider'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
+    foreach (['HotelWorkHealth','DiagnosticLogger','HotelServerCronRuntime','HotelServerRuntimeConfig','HotelServerCycle','HotelServerCorrection','HotelServerInputs','HotelRetainedBaseline','HotelServerLane','HotelServerProvider','HotelCollectorStatus','HotelCollectorDelivery'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
     foreach (['ProjectAccessService','HotelWorkEventService'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
     file_put_contents($app.'/config.php', <<<'PHP'
 <?php
