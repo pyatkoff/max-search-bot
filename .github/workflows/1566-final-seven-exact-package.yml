@@ -1,0 +1,64 @@
+name: "#1566 Verify exact final-seven pack and one-time guard"
+on:
+  push:
+    branches: ['ops/1566-final-seven-16219794842']
+    paths:
+      - '.github/workflows/1566-final-seven-exact-package.yml'
+      - 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact authorized artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p pub
+          artifact=/repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842
+          gh api /repos/$GITHUB_REPOSITORY/actions/runs/48166954296 |
+            jq -e '.conclusion=="success" and .head_sha=="da72214587ebcb592a7b6965b0d4c26f45e0c0d7" and .run_attempt==1' >/dev/null
+          gh api "$artifact" | jq -e '.workflow_run.id==48166954296 and .digest=="sha256:108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884" and .expired==false' >/dev/null
+          gh api "$artifact/zip" > pub/16219794842.zip
+          printf '%s  pub/16219794842.zip\n' 108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884 | sha256sum --check
+      - name: Exercise the one-time guard without production access
+        run: |
+          php -l tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
+          php <<'PHP'
+          <?php
+          define('MAX_FINAL_SEVEN_LIBRARY_ONLY', true);
+          require 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php';
+          [$zipHash, $inputHash, $rows, $receipt] = readFinalSevenArtifact('pub/16219794842.zip');
+          finalSevenAdmission($zipHash, $inputHash, $rows, false);
+          requireProof(MAIN_CHANNEL === '-68765999669267', 'incorrect_destination');
+          $reject = static function (callable $call, string $reason): void {
+              try {
+                  $call();
+              } catch (RuntimeException $error) {
+                  requireProof($error->getMessage() === $reason, 'wrong_rejection_reason');
+                  return;
+              }
+              throw new RuntimeException('unexpectedly_admitted');
+          };
+          $reject(static fn()=>finalSevenAdmission(str_repeat('a',64), $inputHash, $rows, false), 'max_batch_publication_disabled');
+          $reject(static fn()=>finalSevenAdmission($zipHash, str_repeat('b',64), $rows, false), 'max_batch_publication_disabled');
+          $reject(static fn()=>finalSevenAdmission($zipHash, $inputHash, array_reverse($rows), false), 'max_batch_publication_disabled');
+          $reject(static fn()=>finalSevenAdmission($zipHash, $inputHash, array_slice($rows,0,6), false), 'max_batch_publication_disabled');
+          $reject(static fn()=>finalSevenAdmission($zipHash, $inputHash, $rows, true), 'final_seven_already_claimed_no_retry');
+          $liveFixture=$receipt;
+          $liveFixture['observed_at']=gmdate(DATE_ATOM);
+          $encoded=json_encode($liveFixture, JSON_THROW_ON_ERROR);
+          putenv('MAX_NATIVE_SHA='.hash('sha256',$encoded));
+          $disabled=rejectPreparedPublication($rows,FINAL_SEVEN_ORIGIN_APP,$inputHash,$encoded);
+          requireProof($disabled === ['ok'=>false,'reason'=>'max_batch_publication_disabled','production_writes'=>0], 'broad_entry_changed');
+          echo "FINAL_SEVEN_CONTRACT_VERIFIED exact_artifact=16219794842 rows=7 negative_checks=6 provider_writes=0\n";
+          PHP
