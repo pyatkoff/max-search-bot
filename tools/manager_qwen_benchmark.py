@@ -4,6 +4,8 @@
 Synthetic API baseline: python3 tools/manager_qwen_benchmark.py api
 Private paired replay: python3 tools/manager_qwen_benchmark.py compare-archive WORKER ROOT
 CPU comparison: python3 tools/manager_qwen_benchmark.py cpu /path/to/llama-bench /path/to/model.gguf
+Add --quick for a short screening run. Incomplete CPU runs report validated rows
+and return a nonzero exit status.
 Run the CPU matrix when there is headroom for another model mapping. The tool
 does not start or reconfigure the running llama-server or change the cron.
 Private replay inputs and responses are never included in the output.
@@ -217,27 +219,47 @@ def compare_archive(port, worker, root):
     return {"mode": "compare-archive", "cases": rows}
 
 
-def cpu_benchmark(binary, model):
-    command = [binary, "-m", model, "-ngl", "0", "-r", "3", "-o", "json",
-               "-p", ",".join(map(str, PROMPT_LENGTHS)), "-n", str(GENERATED_LENGTH),
+def cpu_benchmark(binary, model, quick=False):
+    prompt_lengths, generation_length = ((384,), 48) if quick else (PROMPT_LENGTHS, GENERATED_LENGTH)
+    repeats = 1 if quick else 3
+    command = ["stdbuf", "-oL", binary, "-m", model, "-ngl", "0", "-r", str(repeats), "-o", "jsonl",
+               "-p", ",".join(map(str, prompt_lengths)), "-n", str(generation_length),
                "-t", ",".join(map(str, THREADS))]
-    completed = subprocess.run(command, capture_output=True, check=True, text=True, timeout=900)
-    output = json.loads(completed.stdout)
-    expected = {(threads, prompt, 0) for threads in THREADS for prompt in PROMPT_LENGTHS}
-    expected.update((threads, 0, GENERATED_LENGTH) for threads in THREADS)
+    if quick:
+        command.append("--no-warmup")
+    try:
+        completed = subprocess.run(command, capture_output=True, timeout=510 if quick else 900)
+        stdout, returncode = completed.stdout, completed.returncode
+        status = "failed" if returncode else "complete"
+    except subprocess.TimeoutExpired as error:
+        stdout, returncode, status = error.stdout or b"", None, "timeout"
+
+    # A terminated process can leave an unterminated JSON fragment. Keep only
+    # whole records in that case, and validate every row we retain.
+    lines = stdout.splitlines(keepends=True)
+    if status != "complete" and lines and not lines[-1].endswith(b"\n"):
+        lines.pop()
+    output = [json.loads(line) for line in lines if line.strip()]
+    expected = {(threads, prompt, 0) for threads in THREADS for prompt in prompt_lengths}
+    expected.update((threads, 0, generation_length) for threads in THREADS)
     scores = {}
+    builds = set()
     for row in output:
         key = (row["n_threads"], row["n_prompt"], row["n_gen"])
         if key not in expected or key in scores or not positive_number(row["avg_ts"]):
             raise ValueError("invalid or duplicate llama-bench result")
         scores[key] = round(row["avg_ts"], 3)
-    if scores.keys() != expected:
-        raise ValueError("incomplete llama-bench matrix")
+        builds.add(row["build_commit"])
+    if len(builds) > 1:
+        raise ValueError("mixed llama-bench builds")
+    if status == "complete" and scores.keys() != expected:
+        status = "incomplete"
     matrix = [
         {"threads": threads, "prompt_tokens": prompt, "generated_tokens": generated, "tokens_per_second": speed}
         for (threads, prompt, generated), speed in sorted(scores.items())
     ]
-    return {"mode": "cpu", "build_commit": output[0]["build_commit"], "matrix": matrix}
+    return {"mode": "cpu", "status": status, "exit_code": returncode, "repeats": repeats,
+            "build_commit": next(iter(builds), None), "matrix": matrix}
 
 
 def main():
@@ -252,6 +274,7 @@ def main():
     cpu = modes.add_parser("cpu", help="run the CPU thread matrix with llama-bench")
     cpu.add_argument("binary")
     cpu.add_argument("model")
+    cpu.add_argument("--quick", action="store_true", help="screen threads on 384 prompt and 48 generation tokens")
     args = parser.parse_args()
     if args.mode in ("api", "compare-archive") and not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
@@ -261,13 +284,13 @@ def main():
         elif args.mode == "compare-archive":
             report = compare_archive(args.port, args.worker, args.root)
         else:
-            report = cpu_benchmark(args.binary, args.model)
+            report = cpu_benchmark(args.binary, args.model, args.quick)
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, TypeError, ValueError, KeyError) as error:
         # Neither the provider response nor paths should be published in receipts.
         print(f"benchmark_failed: {type(error).__name__}", file=sys.stderr)
         return 1
     print(json.dumps(report, allow_nan=False))
-    return 0
+    return 1 if args.mode == "cpu" and report["status"] != "complete" else 0
 
 
 if __name__ == "__main__":
