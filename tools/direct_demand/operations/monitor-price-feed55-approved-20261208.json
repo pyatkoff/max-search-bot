@@ -1,0 +1,1943 @@
+{
+  "schema_version": 1,
+  "source_run": 48061210170,
+  "rows": [
+    {
+      "key": "commercial-hotel-236-v1",
+      "hotel_id": 236,
+      "tourvisor_hotel_id": 236,
+      "logical_id": "commercial-hotel-236-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-58-v1",
+      "original_text_sha256": "701f581cc70cb428459a4ae230871faf7337c7f618b9b4baf9d213beee551dbe",
+      "cover_sha256": "3c9abb0e524db1645413daea30badd02ed9be6b973c2e7e60f255ccf26a28872",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1110",
+        "max": "https://max.ru/channel_anytour/AaHsBQznQBg"
+      },
+      "expected_text_sha256": {
+        "telegram": "701f581cc70cb428459a4ae230871faf7337c7f618b9b4baf9d213beee551dbe",
+        "max": "701f581cc70cb428459a4ae230871faf7337c7f618b9b4baf9d213beee551dbe"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Grand Rotana Resort & Spa\n📍 Шарм-эль-Шейх, Египет.\n\nС пирсов можно выйти к коралловому рифу, а для купания у берега есть песчаные лагуны. В центре курорта большой бассейн среди пальм. Удобно чередовать плавание с маской и отдых у бассейна.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Grand Rotana Resort & Spa\n📍 Шарм-эль-Шейх, Египет.\n\nС пирсов можно выйти к коралловому рифу, а для купания у берега есть песчаные лагуны. В центре курорта большой бассейн среди пальм. Удобно чередовать плавание с маской и отдых у бассейна.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 236,
+        "offer_ids": {
+          "max": "max_236",
+          "telegram": "tg_236"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1110",
+          "max": "https://max.ru/channel_anytour/AaHsBQznQBg"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYzdiM2VjMGM3YjI0Njk2ZjFiMjY5MWJlYjk3YzdlYjUiLCJvZmZlcl9pZCI6Im1heF8yMzYifQ",
+          "telegram": "https://t.me/any_toour/1110"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-331-v1",
+      "hotel_id": 331,
+      "tourvisor_hotel_id": 331,
+      "logical_id": "commercial-hotel-331-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-46-v1",
+      "original_text_sha256": "e8e617c2e3f25535dc18ae69c8edfc70a22d68edda5795d8a4b01bf6e8cddc9f",
+      "cover_sha256": "2bb318695652df951f274f1e632d18e4992c46f021325a4a94edcc62986dd1de",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1055",
+        "max": "https://max.ru/channel_anytour/AaHryeoXTB8"
+      },
+      "expected_text_sha256": {
+        "telegram": "e8e617c2e3f25535dc18ae69c8edfc70a22d68edda5795d8a4b01bf6e8cddc9f",
+        "max": "e8e617c2e3f25535dc18ae69c8edfc70a22d68edda5795d8a4b01bf6e8cddc9f"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Mövenpick Resort El Quseir\n📍 Эль-Кусейр, Египет.\n\nДля снорклинга не нужно далеко ехать: у курорта собственный риф. После купания можно вернуться в бунгало с купольными потолками и побыть на берегу до заката. Подойдёт тем, кто едет в Египет прежде всего за подводным миром.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Mövenpick Resort El Quseir\n📍 Эль-Кусейр, Египет.\n\nДля снорклинга не нужно далеко ехать: у курорта собственный риф. После купания можно вернуться в бунгало с купольными потолками и побыть на берегу до заката. Подойдёт тем, кто едет в Египет прежде всего за подводным миром.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 331,
+        "offer_ids": {
+          "max": "max_331",
+          "telegram": "tg_331"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1055",
+          "max": "https://max.ru/channel_anytour/AaHryeoXTB8"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfNTFjOWQzZDAxODc4Mjk2NjIxMDk2NmRkOGQ4ZGE0ODMiLCJvZmZlcl9pZCI6Im1heF8zMzEifQ",
+          "telegram": "https://t.me/any_toour/1055"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-1589-v1",
+      "hotel_id": 1589,
+      "tourvisor_hotel_id": 1589,
+      "logical_id": "commercial-hotel-1589-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-57-v1",
+      "original_text_sha256": "ca7aa5c64782ae3c4f6fda0e7022e255f54e1f96bcb08fd1101fdee8b6205c2e",
+      "cover_sha256": "0e5f025daecceb0ee39d48d3decfd57c264061899cff57ee29e79c42bfb62e65",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1106",
+        "max": "https://max.ru/channel_anytour/AaHsBMPlXHw"
+      },
+      "expected_text_sha256": {
+        "telegram": "ca7aa5c64782ae3c4f6fda0e7022e255f54e1f96bcb08fd1101fdee8b6205c2e",
+        "max": "ca7aa5c64782ae3c4f6fda0e7022e255f54e1f96bcb08fd1101fdee8b6205c2e"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Swandor Topkapi Palace\n📍 Анталья, Турция.\n\nКурорт напоминает османский дворец. За его корпусами песчаный берег с пирсами, просторные бассейны и аквапарк. Большая территория удобна для отдыха с детьми.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Swandor Topkapi Palace\n📍 Анталья, Турция.\n\nКурорт напоминает османский дворец. За его корпусами песчаный берег с пирсами, просторные бассейны и аквапарк. Большая территория удобна для отдыха с детьми.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 1589,
+        "offer_ids": {
+          "max": "max_1589",
+          "telegram": "tg_1589"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1106",
+          "max": "https://max.ru/channel_anytour/AaHsBMPlXHw"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZDI4ZWEzYzMzZmYxOTM0YmI5YmE2YzZkZWRlMDE4ZWQiLCJvZmZlcl9pZCI6Im1heF8xNTg5In0",
+          "telegram": "https://t.me/any_toour/1106"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2335-v1",
+      "hotel_id": 2335,
+      "tourvisor_hotel_id": 2335,
+      "logical_id": "commercial-hotel-2335-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "07b5a68d79a3b532cdcce3e766412dd51894cd786ce5924707bfd692501ccc0d",
+      "cover_sha256": "5d84f9929524bd59fcf0879cca11338b9e56b697fe61538580cb33088181aee7",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1023",
+        "max": "https://max.ru/channel_anytour/AaHrdoapUS4"
+      },
+      "expected_text_sha256": {
+        "telegram": "07b5a68d79a3b532cdcce3e766412dd51894cd786ce5924707bfd692501ccc0d",
+        "max": "07b5a68d79a3b532cdcce3e766412dd51894cd786ce5924707bfd692501ccc0d"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Kayumanis Nusa Dua Private Villa & Spa\n📍 Нуса-Дуа, Индонезия.\n\nУ виллы с одной спальней отдельный жилой павильон и свой бассейн. Завтрак здесь подают в удобное для гостей время. Можно провести утро вдвоём в саду, а после завтрака дойти пешком до песчаного пляжа Нуса-Дуа.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Kayumanis Nusa Dua Private Villa & Spa\n📍 Нуса-Дуа, Индонезия.\n\nУ виллы с одной спальней отдельный жилой павильон и свой бассейн. Завтрак здесь подают в удобное для гостей время. Можно провести утро вдвоём в саду, а после завтрака дойти пешком до песчаного пляжа Нуса-Дуа.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2335,
+        "offer_ids": {
+          "max": "max_2335",
+          "telegram": "tg_2335"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1023",
+          "max": "https://max.ru/channel_anytour/AaHrdoapUS4"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYTY5M2ZkZjYzZDY2ZTI0MzM4ZjFhYzRjMjI2YjQ4MmUiLCJvZmZlcl9pZCI6Im1heF8yMzM1In0",
+          "telegram": "https://t.me/any_toour/1023"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2404-v1",
+      "hotel_id": 2404,
+      "tourvisor_hotel_id": 2404,
+      "logical_id": "commercial-hotel-2404-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "a194c0f57f1005219037ec231945a5d7d24686491ce0c7a0c9569bddc470c312",
+      "cover_sha256": "cad36d3bea0e28fa76960a930122ab96c194a22e8c6e939e042ea20afb002174",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1030",
+        "max": "https://max.ru/channel_anytour/AaHrhrpoaps"
+      },
+      "expected_text_sha256": {
+        "telegram": "a194c0f57f1005219037ec231945a5d7d24686491ce0c7a0c9569bddc470c312",
+        "max": "a194c0f57f1005219037ec231945a5d7d24686491ce0c7a0c9569bddc470c312"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в The Westin Resort Nusa Dua, Bali\n📍 Нуса-Дуа, Индонезия.\n\nЗдесь удобно чередовать пляж Нуса-Дуа и дни у бассейна. Взрослые могут поплавать в бассейне с морской водой, а дети провести время в Westin Family Kids Club или покататься с горки в детском бассейне. Всё это рядом, поэтому каждый может отдыхать в своём темпе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в The Westin Resort Nusa Dua, Bali\n📍 Нуса-Дуа, Индонезия.\n\nЗдесь удобно чередовать пляж Нуса-Дуа и дни у бассейна. Взрослые могут поплавать в бассейне с морской водой, а дети провести время в Westin Family Kids Club или покататься с горки в детском бассейне. Всё это рядом, поэтому каждый может отдыхать в своём темпе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2404,
+        "offer_ids": {
+          "max": "max_2404",
+          "telegram": "tg_2404"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1030",
+          "max": "https://max.ru/channel_anytour/AaHrhrpoaps"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfMTcwMGQzOGJhMzU0NWQ0NGJlZDY3MzllY2ZhMmYwOWYiLCJvZmZlcl9pZCI6Im1heF8yNDA0In0",
+          "telegram": "https://t.me/any_toour/1030"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2522-v1",
+      "hotel_id": 2522,
+      "tourvisor_hotel_id": 2522,
+      "logical_id": "commercial-hotel-2522-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "51d77e5e203fbaeab5b0e17c431b460b4b9c9ec761baf03f5c267e690dd8f8f8",
+      "cover_sha256": "a44f50ce07f439708ec217ff337815331c901acde409c0169cb2bd5111b2e624",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1049",
+        "max": "https://max.ru/channel_anytour/AaHryOR8K-k"
+      },
+      "expected_text_sha256": {
+        "telegram": "51d77e5e203fbaeab5b0e17c431b460b4b9c9ec761baf03f5c267e690dd8f8f8",
+        "max": "51d77e5e203fbaeab5b0e17c431b460b4b9c9ec761baf03f5c267e690dd8f8f8"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Beach Rotana\n📍 Абу-Даби, ОАЭ.\n\nМожно совместить городской отдых с купанием: у отеля есть частный пляжный клуб и бассейн. Абу-Даби Молл рядом, поэтому после пляжа удобно сходить за покупками или поужинать в городе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Beach Rotana\n📍 Абу-Даби, ОАЭ.\n\nМожно совместить городской отдых с купанием: у отеля есть частный пляжный клуб и бассейн. Абу-Даби Молл рядом, поэтому после пляжа удобно сходить за покупками или поужинать в городе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2522,
+        "offer_ids": {
+          "max": "max_2522",
+          "telegram": "tg_2522"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1049",
+          "max": "https://max.ru/channel_anytour/AaHryOR8K-k"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYzU5NzE3YjhiZGMzMjA5ZWY1YTM4YTZkM2JkNmEzODciLCJvZmZlcl9pZCI6Im1heF8yNTIyIn0",
+          "telegram": "https://t.me/any_toour/1049"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2602-v1",
+      "hotel_id": 2602,
+      "tourvisor_hotel_id": 2602,
+      "logical_id": "commercial-hotel-2602-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "41233bf15fae95026402d1201b80243b45c0b73b30635c3ee14851e639c4a0fd",
+      "cover_sha256": "545396f6eb08d6306fa191fe144c4e37fc901b7f03d766cf327897220cb9f9c9",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1031",
+        "max": "https://max.ru/channel_anytour/AaHrhsP3ZH0"
+      },
+      "expected_text_sha256": {
+        "telegram": "41233bf15fae95026402d1201b80243b45c0b73b30635c3ee14851e639c4a0fd",
+        "max": "41233bf15fae95026402d1201b80243b45c0b73b30635c3ee14851e639c4a0fd"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Le Méridien Mina Seyahi Beach Resort & Waterpark\n📍 Дубай, ОАЭ.\n\nВ Jungle Bay есть водные горки и игровые зоны, так что с детьми можно провести часть дня в аквапарке, а потом вернуться к морю. Удобный вариант для семьи, которая хочет совместить пляж и водные развлечения в одном отеле.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Le Méridien Mina Seyahi Beach Resort & Waterpark\n📍 Дубай, ОАЭ.\n\nВ Jungle Bay есть водные горки и игровые зоны, так что с детьми можно провести часть дня в аквапарке, а потом вернуться к морю. Удобный вариант для семьи, которая хочет совместить пляж и водные развлечения в одном отеле.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2602,
+        "offer_ids": {
+          "max": "max_2602",
+          "telegram": "tg_2602"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1031",
+          "max": "https://max.ru/channel_anytour/AaHrhsP3ZH0"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfNjc4YTA3Yjg5OTIxOTA4ZWMyMWVjNjIyOWRiZmYzMjciLCJvZmZlcl9pZCI6Im1heF8yNjAyIn0",
+          "telegram": "https://t.me/any_toour/1031"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2603-v1",
+      "hotel_id": 2603,
+      "tourvisor_hotel_id": 2603,
+      "logical_id": "commercial-hotel-2603-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "5e4d42ce093375953fb1be88d753d1a865d975bf7042fb9dc80a52ba3f98f5fe",
+      "cover_sha256": "7139ef49971c363bbf34a4a72609f9ba39de6b3851311b105a612d54710b4c27",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1026",
+        "max": "https://max.ru/channel_anytour/AaHrhpRoZFA"
+      },
+      "expected_text_sha256": {
+        "telegram": "5e4d42ce093375953fb1be88d753d1a865d975bf7042fb9dc80a52ba3f98f5fe",
+        "max": "5e4d42ce093375953fb1be88d753d1a865d975bf7042fb9dc80a52ba3f98f5fe"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Le Royal Méridien Beach Resort & Spa\n📍 Дубай, ОАЭ.\n\nК пляжу Джумейры можно выйти прямо из сада отеля. После моря удобно перебраться к одному из трёх бассейнов, а когда захочется городских прогулок, рядом квартал JBR. Хороший выбор для тех, кто хочет пожить у моря и гулять по Дубаю без долгих поездок.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Le Royal Méridien Beach Resort & Spa\n📍 Дубай, ОАЭ.\n\nК пляжу Джумейры можно выйти прямо из сада отеля. После моря удобно перебраться к одному из трёх бассейнов, а когда захочется городских прогулок, рядом квартал JBR. Хороший выбор для тех, кто хочет пожить у моря и гулять по Дубаю без долгих поездок.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2603,
+        "offer_ids": {
+          "max": "max_2603",
+          "telegram": "tg_2603"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1026",
+          "max": "https://max.ru/channel_anytour/AaHrhpRoZFA"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfN2U4YmY2MTc5Y2YwYjkzZjE3MjExMGUzMjcwYWNmMDQiLCJvZmZlcl9pZCI6Im1heF8yNjAzIn0",
+          "telegram": "https://t.me/any_toour/1026"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2685-v1",
+      "hotel_id": 2685,
+      "tourvisor_hotel_id": 2685,
+      "logical_id": "commercial-hotel-2685-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "70f23c888fae56c775d1ae7ab1f69357fc2497bbf22d7f0ec7a1eeae9e17bd65",
+      "cover_sha256": "721ddda3573b365cd77e2755a231bae49abcacbcab3a290ba60f208c5820109e",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1021",
+        "max": "https://max.ru/channel_anytour/AaHrdnHyYWQ"
+      },
+      "expected_text_sha256": {
+        "telegram": "70f23c888fae56c775d1ae7ab1f69357fc2497bbf22d7f0ec7a1eeae9e17bd65",
+        "max": "70f23c888fae56c775d1ae7ab1f69357fc2497bbf22d7f0ec7a1eeae9e17bd65"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в The Ritz-Carlton, Dubai\n📍 Дубай, ОАЭ.\n\nУтром можно выйти через сад на собственный песчаный пляж, а вечером отправиться пешком на набережную The Walk. С детьми удобно чередовать море и занятия в Ritz Kids. Взрослым остаётся время на спа или спокойный обед у воды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в The Ritz-Carlton, Dubai\n📍 Дубай, ОАЭ.\n\nУтром можно выйти через сад на собственный песчаный пляж, а вечером отправиться пешком на набережную The Walk. С детьми удобно чередовать море и занятия в Ritz Kids. Взрослым остаётся время на спа или спокойный обед у воды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2685,
+        "offer_ids": {
+          "max": "max_2685",
+          "telegram": "tg_2685"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1021",
+          "max": "https://max.ru/channel_anytour/AaHrdnHyYWQ"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZjVmMmYzZWYxNGNhZjA5OTgwNDMzMTM3ZGNiMTBkNjQiLCJvZmZlcl9pZCI6Im1heF8yNjg1In0",
+          "telegram": "https://t.me/any_toour/1021"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2686-v1",
+      "hotel_id": 2686,
+      "tourvisor_hotel_id": 2686,
+      "logical_id": "commercial-hotel-2686-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-58-v1",
+      "original_text_sha256": "a5b2f71a35dd3aaef3b9d726a537db71e4d74e2b068c9bb40b1349f0c15ad8f8",
+      "cover_sha256": "7baea934aa22cc0aaf83f68fa2b9ac2c74d7a6d23635b416053220116399aa3f",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1114",
+        "max": "https://max.ru/channel_anytour/AaHsBTM2I54"
+      },
+      "expected_text_sha256": {
+        "telegram": "a5b2f71a35dd3aaef3b9d726a537db71e4d74e2b068c9bb40b1349f0c15ad8f8",
+        "max": "a5b2f71a35dd3aaef3b9d726a537db71e4d74e2b068c9bb40b1349f0c15ad8f8"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в The Westin Dubai Mina Seyahi\n📍 Дубай, ОАЭ.\n\nДень начинается на песчаном пляже у Dubai Marina, а у детей есть аквапарк Jungle Bay. Подходит семьям, которые хотят проводить время у моря и выбираться в город.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в The Westin Dubai Mina Seyahi\n📍 Дубай, ОАЭ.\n\nДень начинается на песчаном пляже у Dubai Marina, а у детей есть аквапарк Jungle Bay. Подходит семьям, которые хотят проводить время у моря и выбираться в город.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2686,
+        "offer_ids": {
+          "max": "max_2686",
+          "telegram": "tg_2686"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1114",
+          "max": "https://max.ru/channel_anytour/AaHsBTM2I54"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfMDJiNWZjNWJjY2Q3ZjczNGU5ZThlM2Q1NTVlYTdlZjEiLCJvZmZlcl9pZCI6Im1heF8yNjg2In0",
+          "telegram": "https://t.me/any_toour/1114"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-2794-v1",
+      "hotel_id": 2794,
+      "tourvisor_hotel_id": 2794,
+      "logical_id": "commercial-hotel-2794-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-46-v1",
+      "original_text_sha256": "aa38cc43bdb9aa3c55f1aabad93ae9bbcedf3c8919c0ca9e1f597a6cd80caf51",
+      "cover_sha256": "7c78176df1e91d7a571d0c6a0e7cc057fe4d49732388cc4a225ae6b1988a78f0",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1056",
+        "max": "https://max.ru/channel_anytour/AaHryfPyPm8"
+      },
+      "expected_text_sha256": {
+        "telegram": "aa38cc43bdb9aa3c55f1aabad93ae9bbcedf3c8919c0ca9e1f597a6cd80caf51",
+        "max": "aa38cc43bdb9aa3c55f1aabad93ae9bbcedf3c8919c0ca9e1f597a6cd80caf51"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Cinnamon Bentota Beach\n📍 Бентота, Шри-Ланка.\n\nЗдесь легко чередовать море и прогулки по реке. На Бентхаре организуют водные лыжи и катание на надувных кругах, а в другой день можно съездить в сад Лунуганга, который создал архитектор Джеффри Бава.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Cinnamon Bentota Beach\n📍 Бентота, Шри-Ланка.\n\nЗдесь легко чередовать море и прогулки по реке. На Бентхаре организуют водные лыжи и катание на надувных кругах, а в другой день можно съездить в сад Лунуганга, который создал архитектор Джеффри Бава.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 2794,
+        "offer_ids": {
+          "max": "max_2794",
+          "telegram": "tg_2794"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1056",
+          "max": "https://max.ru/channel_anytour/AaHryfPyPm8"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYzkyY2ZhYzBlNzExZTNjMWRiMjg1YjNjMTdhZjM2OTUiLCJvZmZlcl9pZCI6Im1heF8yNzk0In0",
+          "telegram": "https://t.me/any_toour/1056"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-4533-v1",
+      "hotel_id": 4533,
+      "tourvisor_hotel_id": 4533,
+      "logical_id": "commercial-hotel-4533-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-50-v1",
+      "original_text_sha256": "f2a98a31e91ac84d3341b4718f118b34fb94c0636a5de72e424387dc9ebddc20",
+      "cover_sha256": "6d694ac83fe514b163c393d5a0817af309b66620e42258703b0e53a0e7ed2a14",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1095",
+        "max": "https://max.ru/channel_anytour/AaHr2IPwdFM"
+      },
+      "expected_text_sha256": {
+        "telegram": "f2a98a31e91ac84d3341b4718f118b34fb94c0636a5de72e424387dc9ebddc20",
+        "max": "f2a98a31e91ac84d3341b4718f118b34fb94c0636a5de72e424387dc9ebddc20"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Address Montgomerie\n📍 Дубай, ОАЭ.\n\nИз открытого бассейна видно 18-ю лунку и клубный дом. Если едете ради гольфа, удобно жить прямо у поля. А тем, кто не играет, здесь подойдут спокойные дни у воды с видом на зелень Emirates Hills.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Address Montgomerie\n📍 Дубай, ОАЭ.\n\nИз открытого бассейна видно 18-ю лунку и клубный дом. Если едете ради гольфа, удобно жить прямо у поля. А тем, кто не играет, здесь подойдут спокойные дни у воды с видом на зелень Emirates Hills.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 4533,
+        "offer_ids": {
+          "max": "max_4533",
+          "telegram": "tg_4533"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1095",
+          "max": "https://max.ru/channel_anytour/AaHr2IPwdFM"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZGUxZTYxOTAyM2VmZTY3NDQxMDA3ZTc5MjM2NDkxMDYiLCJvZmZlcl9pZCI6Im1heF80NTMzIn0",
+          "telegram": "https://t.me/any_toour/1095"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-8859-v1",
+      "hotel_id": 8859,
+      "tourvisor_hotel_id": 8859,
+      "logical_id": "commercial-hotel-8859-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "3e17d36215f26f49980a7d518087cdcf66d15c00363898116722d75a6ccf4e08",
+      "cover_sha256": "e48bb1dab9f90d9ca8205d763cc423c38aede581a2bd196ec5418fb5b62fffac",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1022",
+        "max": "https://max.ru/channel_anytour/AaHrdn0ld-M"
+      },
+      "expected_text_sha256": {
+        "telegram": "3e17d36215f26f49980a7d518087cdcf66d15c00363898116722d75a6ccf4e08",
+        "max": "3e17d36215f26f49980a7d518087cdcf66d15c00363898116722d75a6ccf4e08"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в The Ritz-Carlton Ras Al Khaimah, Al Wadi Desert\n📍 Рас-эль-Хайма, ОАЭ.\n\nНа террасе виллы свой бассейн, а за ним видны песчаные дюны заповедника Аль-Вади. Здесь можно отправиться верхом по пустыне, попробовать стрельбу из лука или остаться на террасе до темноты, когда над дюнами появляются звёзды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в The Ritz-Carlton Ras Al Khaimah, Al Wadi Desert\n📍 Рас-эль-Хайма, ОАЭ.\n\nНа террасе виллы свой бассейн, а за ним видны песчаные дюны заповедника Аль-Вади. Здесь можно отправиться верхом по пустыне, попробовать стрельбу из лука или остаться на террасе до темноты, когда над дюнами появляются звёзды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 8859,
+        "offer_ids": {
+          "max": "max_8859",
+          "telegram": "tg_8859"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1022",
+          "max": "https://max.ru/channel_anytour/AaHrdn0ld-M"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYTViNDU0NTQxZGQ3MWI1MDFkOTEyNmM4MmU5YWU0N2EiLCJvZmZlcl9pZCI6Im1heF84ODU5In0",
+          "telegram": "https://t.me/any_toour/1022"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-8987-v1",
+      "hotel_id": 8987,
+      "tourvisor_hotel_id": 8987,
+      "logical_id": "commercial-hotel-8987-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "cb5271e42215ce8bed256ce38566b89b4ac49e58758aee0a786d6eb0e68bd9ff",
+      "cover_sha256": "9b9de70951cbda656a62dbb0546817693d4df03a896d74556307c8d250ed16ed",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1020",
+        "max": "https://max.ru/channel_anytour/AaHrdmiLM3c"
+      },
+      "expected_text_sha256": {
+        "telegram": "cb5271e42215ce8bed256ce38566b89b4ac49e58758aee0a786d6eb0e68bd9ff",
+        "max": "cb5271e42215ce8bed256ce38566b89b4ac49e58758aee0a786d6eb0e68bd9ff"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в The Ritz-Carlton, Dubai International Financial Centre\n📍 Дубай, ОАЭ.\n\nДля знакомства с современным Дубаем удобно жить в квартале DIFC. Рядом галереи Gate Village с фотографией, живописью и скульптурой. После прогулки можно подняться на крышу отеля и поплавать в открытом бассейне с подогревом.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в The Ritz-Carlton, Dubai International Financial Centre\n📍 Дубай, ОАЭ.\n\nДля знакомства с современным Дубаем удобно жить в квартале DIFC. Рядом галереи Gate Village с фотографией, живописью и скульптурой. После прогулки можно подняться на крышу отеля и поплавать в открытом бассейне с подогревом.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 8987,
+        "offer_ids": {
+          "max": "max_8987",
+          "telegram": "tg_8987"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1020",
+          "max": "https://max.ru/channel_anytour/AaHrdmiLM3c"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZjA3MmI0NTNjMWI3MzM2MTI3NzMyNzZiNTZiNzhjOTMiLCJvZmZlcl9pZCI6Im1heF84OTg3In0",
+          "telegram": "https://t.me/any_toour/1020"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11751-v1",
+      "hotel_id": 11751,
+      "tourvisor_hotel_id": 11751,
+      "logical_id": "commercial-hotel-11751-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "7126c5977b0f4ebc0ac32db5da4aff880eadd78cfbb9b4bbc91c1a9e7e96db62",
+      "cover_sha256": "1703b093e936266960767279eb7cabaefdda3eee11fd63e49610e45695e91078",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1032",
+        "max": "https://max.ru/channel_anytour/AaHrhs2cFoI"
+      },
+      "expected_text_sha256": {
+        "telegram": "7126c5977b0f4ebc0ac32db5da4aff880eadd78cfbb9b4bbc91c1a9e7e96db62",
+        "max": "7126c5977b0f4ebc0ac32db5da4aff880eadd78cfbb9b4bbc91c1a9e7e96db62"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Hilton Mauritius Resort & Spa\n📍 Флик-ан-Флак, Маврикий.\n\nНа западном берегу Маврикия день приятно закончить прямо на пляже, глядя, как солнце садится над океаном. Для тихого отдыха вдвоём есть отдельный панорамный бассейн только для взрослых, а на ужин можно выбрать столик у воды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Hilton Mauritius Resort & Spa\n📍 Флик-ан-Флак, Маврикий.\n\nНа западном берегу Маврикия день приятно закончить прямо на пляже, глядя, как солнце садится над океаном. Для тихого отдыха вдвоём есть отдельный панорамный бассейн только для взрослых, а на ужин можно выбрать столик у воды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11751,
+        "offer_ids": {
+          "max": "max_11751",
+          "telegram": "tg_11751"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1032",
+          "max": "https://max.ru/channel_anytour/AaHrhs2cFoI"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfMjQ4NjMzYzA3MDhhMmVhNDM2MGIwZmNmYzZjZTAwMjciLCJvZmZlcl9pZCI6Im1heF8xMTc1MSJ9",
+          "telegram": "https://t.me/any_toour/1032"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11753-v1",
+      "hotel_id": 11753,
+      "tourvisor_hotel_id": 11753,
+      "logical_id": "commercial-hotel-11753-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "0dea3fbf84d0be62d43a103aaf80fcdaa898ef1781f31101f7ac3919ade46e05",
+      "cover_sha256": "627bba78b4438a72c41f5126afd6c1ce2889a34c3d9a579924cd5773fd6ca64b",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1051",
+        "max": "https://max.ru/channel_anytour/AaHryPd4AI4"
+      },
+      "expected_text_sha256": {
+        "telegram": "0dea3fbf84d0be62d43a103aaf80fcdaa898ef1781f31101f7ac3919ade46e05",
+        "max": "0dea3fbf84d0be62d43a103aaf80fcdaa898ef1781f31101f7ac3919ade46e05"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в InterContinental Resort Mauritius\n📍 Балаклава, Маврикий.\n\nОтель выходит прямо к пляжу Балаклава. Когда хочется сменить море на бассейн, за ним не нужно выезжать с курорта. После перелёта можно отвести время на спа, а следующий день провести у океана.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в InterContinental Resort Mauritius\n📍 Балаклава, Маврикий.\n\nОтель выходит прямо к пляжу Балаклава. Когда хочется сменить море на бассейн, за ним не нужно выезжать с курорта. После перелёта можно отвести время на спа, а следующий день провести у океана.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11753,
+        "offer_ids": {
+          "max": "max_11753",
+          "telegram": "tg_11753"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1051",
+          "max": "https://max.ru/channel_anytour/AaHryPd4AI4"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYzA3MWFiNTA2MGQ4MmE4M2I2MWVjNGQ3NjgxYTBlYTIiLCJvZmZlcl9pZCI6Im1heF8xMTc1MyJ9",
+          "telegram": "https://t.me/any_toour/1051"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11775-v1",
+      "hotel_id": 11775,
+      "tourvisor_hotel_id": 11775,
+      "logical_id": "commercial-hotel-11775-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "b36d62e32886c6dbcae935ebf39ee07f3e68defe3b806b32e4726ccffa021239",
+      "cover_sha256": "b8255336c7dada19796cb58b2720c6f1eebbb78eff09d747fb46fdd8a05671a3",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1033",
+        "max": "https://max.ru/channel_anytour/AaHrhtZ3c8U"
+      },
+      "expected_text_sha256": {
+        "telegram": "b36d62e32886c6dbcae935ebf39ee07f3e68defe3b806b32e4726ccffa021239",
+        "max": "b36d62e32886c6dbcae935ebf39ee07f3e68defe3b806b32e4726ccffa021239"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Maritim Resort & Spa Mauritius\n📍 Балаклава, Маврикий.\n\nУтром можно искупаться в Черепашьей бухте, а после пляжа прогуляться по тропическому саду к руинам Балаклавы XVIII века. На территории устраивают пикники в саду и ужины на берегу. Подойдёт тем, кому на острове интересны и море, и история.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Maritim Resort & Spa Mauritius\n📍 Балаклава, Маврикий.\n\nУтром можно искупаться в Черепашьей бухте, а после пляжа прогуляться по тропическому саду к руинам Балаклавы XVIII века. На территории устраивают пикники в саду и ужины на берегу. Подойдёт тем, кому на острове интересны и море, и история.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11775,
+        "offer_ids": {
+          "max": "max_11775",
+          "telegram": "tg_11775"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1033",
+          "max": "https://max.ru/channel_anytour/AaHrhtZ3c8U"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfN2UwNWUwMTg3ODVmMmEzNDIwYTExM2YyMDZkOTM5MWIiLCJvZmZlcl9pZCI6Im1heF8xMTc3NSJ9",
+          "telegram": "https://t.me/any_toour/1033"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11791-v1",
+      "hotel_id": 11791,
+      "tourvisor_hotel_id": 11791,
+      "logical_id": "commercial-hotel-11791-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "6dcdf7cefdb8c0c4de5b605b23fb093e4b9534c1d67cfd0de12af5db0ea40611",
+      "cover_sha256": "241c0ad613812b8ed261931269bdd3c164fc1a163e0766fe58311892cf08c5e2",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1047",
+        "max": "https://max.ru/channel_anytour/AaHryNICXpg"
+      },
+      "expected_text_sha256": {
+        "telegram": "6dcdf7cefdb8c0c4de5b605b23fb093e4b9534c1d67cfd0de12af5db0ea40611",
+        "max": "6dcdf7cefdb8c0c4de5b605b23fb093e4b9534c1d67cfd0de12af5db0ea40611"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Sofitel Mauritius L’Impérial Resort & Spa\n📍 Флик-ан-Флак, Маврикий.\n\nНа западном побережье Маврикия можно начать день с купания, а потом провести время между пляжем и садом. Сюда удобно приехать вдвоём за прогулками у океана и тихими вечерами во Флик-ан-Флаке.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Sofitel Mauritius L’Impérial Resort & Spa\n📍 Флик-ан-Флак, Маврикий.\n\nНа западном побережье Маврикия можно начать день с купания, а потом провести время между пляжем и садом. Сюда удобно приехать вдвоём за прогулками у океана и тихими вечерами во Флик-ан-Флаке.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11791,
+        "offer_ids": {
+          "max": "max_11791",
+          "telegram": "tg_11791"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1047",
+          "max": "https://max.ru/channel_anytour/AaHryNICXpg"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfNWM4NWFhOTAxNzVjZjk5MWU3MDc2MGZjYTM2NTJkNWIiLCJvZmZlcl9pZCI6Im1heF8xMTc5MSJ9",
+          "telegram": "https://t.me/any_toour/1047"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11836-v1",
+      "hotel_id": 11836,
+      "tourvisor_hotel_id": 11836,
+      "logical_id": "commercial-hotel-11836-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "58960518466fce3032c3aecd1c4c133ff5f09fcd553ad1a98d1860d9da2cbc75",
+      "cover_sha256": "0f9e3250e497ba563b9577042650d8aebcf0535e32aa67c94c81a8362b2defae",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1016",
+        "max": "https://max.ru/channel_anytour/AaHrdkK5bek"
+      },
+      "expected_text_sha256": {
+        "telegram": "58960518466fce3032c3aecd1c4c133ff5f09fcd553ad1a98d1860d9da2cbc75",
+        "max": "58960518466fce3032c3aecd1c4c133ff5f09fcd553ad1a98d1860d9da2cbc75"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Four Seasons Resort Seychelles at Desroches Island\n📍 остров Дерош, Сейшелы.\n\nЗдесь к пляжу едут на велосипеде по песчаным дорожкам. Берег тянется на 14 километров. у Madame Zabre можно поплавать с маской, а у Aquarium Beach выйти на воду на каяке. По дороге стоит заглянуть в заповедник гигантских черепах.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Four Seasons Resort Seychelles at Desroches Island\n📍 остров Дерош, Сейшелы.\n\nЗдесь к пляжу едут на велосипеде по песчаным дорожкам. Берег тянется на 14 километров. у Madame Zabre можно поплавать с маской, а у Aquarium Beach выйти на воду на каяке. По дороге стоит заглянуть в заповедник гигантских черепах.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11836,
+        "offer_ids": {
+          "max": "max_11836",
+          "telegram": "tg_11836"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1016",
+          "max": "https://max.ru/channel_anytour/AaHrdkK5bek"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfOWM3OGNlMDVkYjc1MjcxMmY2MWYwNWM3MzhlMjUwNTkiLCJvZmZlcl9pZCI6Im1heF8xMTgzNiJ9",
+          "telegram": "https://t.me/any_toour/1016"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11842-v1",
+      "hotel_id": 11842,
+      "tourvisor_hotel_id": 11842,
+      "logical_id": "commercial-hotel-11842-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "8dfc336a0590fba5859aafe9fd6715da04638ad08b492c69c87e1af7922dfdee",
+      "cover_sha256": "0f37cc1a6a17fec5d9e5d4e2635f20fa314c2bc3d1129de486b2f201dc70888a",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1018",
+        "max": "https://max.ru/channel_anytour/AaHrdlWgcbk"
+      },
+      "expected_text_sha256": {
+        "telegram": "8dfc336a0590fba5859aafe9fd6715da04638ad08b492c69c87e1af7922dfdee",
+        "max": "8dfc336a0590fba5859aafe9fd6715da04638ad08b492c69c87e1af7922dfdee"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Four Seasons Resort Seychelles\n📍 остров Маэ, Сейшелы.\n\nС террасы Ocean-View Villa видны сразу бухта Петит-Анс и тропический лес. Виллы стоят на склоне, у каждой виллы этой категории свой бассейн. Утро можно провести наверху вдвоём, а днём спуститься к воде в бухте.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Four Seasons Resort Seychelles\n📍 остров Маэ, Сейшелы.\n\nС террасы Ocean-View Villa видны сразу бухта Петит-Анс и тропический лес. Виллы стоят на склоне, у каждой виллы этой категории свой бассейн. Утро можно провести наверху вдвоём, а днём спуститься к воде в бухте.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11842,
+        "offer_ids": {
+          "max": "max_11842",
+          "telegram": "tg_11842"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1018",
+          "max": "https://max.ru/channel_anytour/AaHrdlWgcbk"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZGFlOTgzYWZiYTliN2JjNzAzMDM4MjZkOWNmYzVlYTgiLCJvZmZlcl9pZCI6Im1heF8xMTg0MiJ9",
+          "telegram": "https://t.me/any_toour/1018"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11847-v1",
+      "hotel_id": 11847,
+      "tourvisor_hotel_id": 11847,
+      "logical_id": "commercial-hotel-11847-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-46-v1",
+      "original_text_sha256": "4f333ef88f0d038c3b21621542f3496c573b6c7301256000ce286745bd86a022",
+      "cover_sha256": "a039eb92cfd32a31f34b5c899f08ce932d00d0cdf1b9932593772c01ea4e7034",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1059",
+        "max": "https://max.ru/channel_anytour/AaHryhBQBrA"
+      },
+      "expected_text_sha256": {
+        "telegram": "4f333ef88f0d038c3b21621542f3496c573b6c7301256000ce286745bd86a022",
+        "max": "4f333ef88f0d038c3b21621542f3496c573b6c7301256000ce286745bd86a022"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Hilton Seychelles Northolme Resort & Spa\n📍 остров Маэ, Сейшелы.\n\nВместо обычного номера здесь отдельная вилла с балконом над Индийским океаном. Можно начать день с кофе на своей террасе и провести его в тишине у воды. Отель принимает семьи с детьми старше 13 лет.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Hilton Seychelles Northolme Resort & Spa\n📍 остров Маэ, Сейшелы.\n\nВместо обычного номера здесь отдельная вилла с балконом над Индийским океаном. Можно начать день с кофе на своей террасе и провести его в тишине у воды. Отель принимает семьи с детьми старше 13 лет.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11847,
+        "offer_ids": {
+          "max": "max_11847",
+          "telegram": "tg_11847"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1059",
+          "max": "https://max.ru/channel_anytour/AaHryhBQBrA"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfMDIwOGJiZDQyMjEyODQ2YjcyMDkyMzk5NmQyZDQyZjkiLCJvZmZlcl9pZCI6Im1heF8xMTg0NyJ9",
+          "telegram": "https://t.me/any_toour/1059"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11851-v1",
+      "hotel_id": 11851,
+      "tourvisor_hotel_id": 11851,
+      "logical_id": "commercial-hotel-11851-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-46-v1",
+      "original_text_sha256": "bff5c213a634d29345d31e365d77c4433b6d9b49ad10c45bdc9e545322f523b8",
+      "cover_sha256": "301677137e250133afede3500a87e59536ee8706163c36333308a9a682c4fa57",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1060",
+        "max": "https://max.ru/channel_anytour/AaHryhveIY4"
+      },
+      "expected_text_sha256": {
+        "telegram": "bff5c213a634d29345d31e365d77c4433b6d9b49ad10c45bdc9e545322f523b8",
+        "max": "bff5c213a634d29345d31e365d77c4433b6d9b49ad10c45bdc9e545322f523b8"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Kempinski Seychelles Resort Baie Lazare\n📍 остров Маэ, Сейшелы.\n\nУ курорта есть и лагуна, и выход к океану. Когда захочется сменить пляж на прогулку, можно пройти по ботанической тропе. Она выводит на точку с видом на бухту Бэ-Лазар.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Kempinski Seychelles Resort Baie Lazare\n📍 остров Маэ, Сейшелы.\n\nУ курорта есть и лагуна, и выход к океану. Когда захочется сменить пляж на прогулку, можно пройти по ботанической тропе. Она выводит на точку с видом на бухту Бэ-Лазар.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11851,
+        "offer_ids": {
+          "max": "max_11851",
+          "telegram": "tg_11851"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1060",
+          "max": "https://max.ru/channel_anytour/AaHryhveIY4"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfODU2ZTNjOTNlNTkxMmRlYzg2OTU1ZTE2NTlhM2RmZTkiLCJvZmZlcl9pZCI6Im1heF8xMTg1MSJ9",
+          "telegram": "https://t.me/any_toour/1060"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-11882-v1",
+      "hotel_id": 11882,
+      "tourvisor_hotel_id": 11882,
+      "logical_id": "commercial-hotel-11882-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "3ff6ff871f3e9461bf56b293048cb880a1812d292571d99f1f0bb8672e2a78ce",
+      "cover_sha256": "b97d60e21a063dbe8fd64ad681a9ae339bfe4ba957ef0330bcb4a213f58dcc45",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1019",
+        "max": "https://max.ru/channel_anytour/AaHrdl7dGz8"
+      },
+      "expected_text_sha256": {
+        "telegram": "3ff6ff871f3e9461bf56b293048cb880a1812d292571d99f1f0bb8672e2a78ce",
+        "max": "3ff6ff871f3e9461bf56b293048cb880a1812d292571d99f1f0bb8672e2a78ce"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Raffles Seychelles\n📍 остров Праслин, Сейшелы.\n\nС Праслина можно отправиться всей семьёй на соседний остров Кюрьёз. Там вместе с рейнджером гости знакомятся с гигантскими черепахами и узнают, как за ними ухаживают. Между выездами можно отдыхать на пляже Анс-Такамака, а для тихих вечеров выбрать виллу с бассейном и видом на океан.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Raffles Seychelles\n📍 остров Праслин, Сейшелы.\n\nС Праслина можно отправиться всей семьёй на соседний остров Кюрьёз. Там вместе с рейнджером гости знакомятся с гигантскими черепахами и узнают, как за ними ухаживают. Между выездами можно отдыхать на пляже Анс-Такамака, а для тихих вечеров выбрать виллу с бассейном и видом на океан.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 11882,
+        "offer_ids": {
+          "max": "max_11882",
+          "telegram": "tg_11882"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1019",
+          "max": "https://max.ru/channel_anytour/AaHrdl7dGz8"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfMTJlZmE0YjZiM2EwYmE2ZTU1NmQyYjk4MDU0Y2EwNTIiLCJvZmZlcl9pZCI6Im1heF8xMTg4MiJ9",
+          "telegram": "https://t.me/any_toour/1019"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-12104-v1",
+      "hotel_id": 12104,
+      "tourvisor_hotel_id": 12104,
+      "logical_id": "commercial-hotel-12104-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-58-v1",
+      "original_text_sha256": "993286c5683ea2bc9c203fb1bb0fb194a134e332fbcd5ed8584d53a8cb7b137c",
+      "cover_sha256": "0a24165224bceff6c2bae80afd405dd6e7dc16ccf13015a5bc7437fafe6661dd",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1113",
+        "max": "https://max.ru/channel_anytour/AaHsBSm6StY"
+      },
+      "expected_text_sha256": {
+        "telegram": "993286c5683ea2bc9c203fb1bb0fb194a134e332fbcd5ed8584d53a8cb7b137c",
+        "max": "993286c5683ea2bc9c203fb1bb0fb194a134e332fbcd5ed8584d53a8cb7b137c"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Concorde Moreen Beach\n📍 Марса-Алам, Египет.\n\nНевысокие корпуса стоят среди садов, за ними собственный песчаный пляж. В Марса-Аламе можно чередовать спокойные дни у воды с выездами на дайвинг.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Concorde Moreen Beach\n📍 Марса-Алам, Египет.\n\nНевысокие корпуса стоят среди садов, за ними собственный песчаный пляж. В Марса-Аламе можно чередовать спокойные дни у воды с выездами на дайвинг.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 12104,
+        "offer_ids": {
+          "max": "max_12104",
+          "telegram": "tg_12104"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1113",
+          "max": "https://max.ru/channel_anytour/AaHsBSm6StY"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYjY0MjlhODVkMWZmYmNhOWI2MDFkZjFhYTg2N2IyNjAiLCJvZmZlcl9pZCI6Im1heF8xMjEwNCJ9",
+          "telegram": "https://t.me/any_toour/1113"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-12126-v1",
+      "hotel_id": 12126,
+      "tourvisor_hotel_id": 12126,
+      "logical_id": "commercial-hotel-12126-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "10aaaac0843edff8a5c0394e604f299bde4d3f77fb7888b04030de0701690a59",
+      "cover_sha256": "26b44e15fbb6cdc78246f86130eeab13ae1d70a622092bf381b0934ff3609e7e",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1034",
+        "max": "https://max.ru/channel_anytour/AaHrht-PM28"
+      },
+      "expected_text_sha256": {
+        "telegram": "10aaaac0843edff8a5c0394e604f299bde4d3f77fb7888b04030de0701690a59",
+        "max": "10aaaac0843edff8a5c0394e604f299bde4d3f77fb7888b04030de0701690a59"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в LUX* South Ari Atoll\n📍 Южный Ари, Мальдивы.\n\nОстров можно объехать на велосипеде, останавливаясь у пляжа и лагуны. Для более активного дня отель организует выход на традиционной лодке дони с морским биологом на поиски китовых акул. Хороший выбор, если на Мальдивах хочется провести время и на берегу, и под водой.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в LUX* South Ari Atoll\n📍 Южный Ари, Мальдивы.\n\nОстров можно объехать на велосипеде, останавливаясь у пляжа и лагуны. Для более активного дня отель организует выход на традиционной лодке дони с морским биологом на поиски китовых акул. Хороший выбор, если на Мальдивах хочется провести время и на берегу, и под водой.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 12126,
+        "offer_ids": {
+          "max": "max_12126",
+          "telegram": "tg_12126"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1034",
+          "max": "https://max.ru/channel_anytour/AaHrht-PM28"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZjZlMzZmMjJkYjQwMzFhNGU2YTMwZmFmNzlkNWZjMzQiLCJvZmZlcl9pZCI6Im1heF8xMjEyNiJ9",
+          "telegram": "https://t.me/any_toour/1034"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-13853-v1",
+      "hotel_id": 13853,
+      "tourvisor_hotel_id": 13853,
+      "logical_id": "commercial-hotel-13853-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-58-v1",
+      "original_text_sha256": "4f2a8d40320f75317ac68510ca5c4530cc99b638c35458105444aed798e36b30",
+      "cover_sha256": "b1c576fa8077fdc33081c5b7280061123874dc9c406336af41ba3dedf562c4f8",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1111",
+        "max": "https://max.ru/channel_anytour/AaHsBRYzZ3M"
+      },
+      "expected_text_sha256": {
+        "telegram": "4f2a8d40320f75317ac68510ca5c4530cc99b638c35458105444aed798e36b30",
+        "max": "4f2a8d40320f75317ac68510ca5c4530cc99b638c35458105444aed798e36b30"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Bahi Ajman Palace\n📍 Аджман, ОАЭ.\n\nПесчаный пляж перед отелем и открытый бассейн во дворе. Здесь удобно устроить несколько дней у моря в Аджмане и оставить городские выезды на свободные вечера.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Bahi Ajman Palace\n📍 Аджман, ОАЭ.\n\nПесчаный пляж перед отелем и открытый бассейн во дворе. Здесь удобно устроить несколько дней у моря в Аджмане и оставить городские выезды на свободные вечера.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 13853,
+        "offer_ids": {
+          "max": "max_13853",
+          "telegram": "tg_13853"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1111",
+          "max": "https://max.ru/channel_anytour/AaHsBRYzZ3M"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZTYzMjAyZTEyNDI5YTRhYjM2MjYwYTIwYTJkNTBiY2IiLCJvZmZlcl9pZCI6Im1heF8xMzg1MyJ9",
+          "telegram": "https://t.me/any_toour/1111"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-15910-v1",
+      "hotel_id": 15910,
+      "tourvisor_hotel_id": 15910,
+      "logical_id": "commercial-hotel-15910-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "0fc2a10b417c9171b5d23a7a475baff42d92ae14993715fb285f0c00751d026b",
+      "cover_sha256": "0535828c14c404f17337ff493815d0f4ccd32ef079c8052619b6d2abf2f9ba45",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1054",
+        "max": "https://max.ru/channel_anytour/AaHryRTpGfc"
+      },
+      "expected_text_sha256": {
+        "telegram": "0fc2a10b417c9171b5d23a7a475baff42d92ae14993715fb285f0c00751d026b",
+        "max": "0fc2a10b417c9171b5d23a7a475baff42d92ae14993715fb285f0c00751d026b"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Azure Villas by Cornelia\n📍 Белек, Турция.\n\nФормат для тех, кто хочет больше пространства на отдыхе. Можно выбрать виллу с двумя спальнями и проводить время у бассейна, а за ресторанами и развлечениями отправляться в расположенный рядом Cornelia Diamond.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Azure Villas by Cornelia\n📍 Белек, Турция.\n\nФормат для тех, кто хочет больше пространства на отдыхе. Можно выбрать виллу с двумя спальнями и проводить время у бассейна, а за ресторанами и развлечениями отправляться в расположенный рядом Cornelia Diamond.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 15910,
+        "offer_ids": {
+          "max": "max_15910",
+          "telegram": "tg_15910"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1054",
+          "max": "https://max.ru/channel_anytour/AaHryRTpGfc"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYWE5Njg0MDkxMzNjNjhhMjM1ZDFlM2ZjMzUyOGM2NWEiLCJvZmZlcl9pZCI6Im1heF8xNTkxMCJ9",
+          "telegram": "https://t.me/any_toour/1054"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-17608-v1",
+      "hotel_id": 17608,
+      "tourvisor_hotel_id": 17608,
+      "logical_id": "commercial-hotel-17608-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-46-v1",
+      "original_text_sha256": "95865f7bfccae416063deb8bd4c5bc076be4cbaf3afae7d110744461cb967ef7",
+      "cover_sha256": "3c14172ef01fb630978fa4ae71f756de4586330d225f8ce309f5e6fbd48906e3",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1061",
+        "max": "https://max.ru/channel_anytour/AaHryiUrDVM"
+      },
+      "expected_text_sha256": {
+        "telegram": "95865f7bfccae416063deb8bd4c5bc076be4cbaf3afae7d110744461cb967ef7",
+        "max": "95865f7bfccae416063deb8bd4c5bc076be4cbaf3afae7d110744461cb967ef7"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Royal Atlantis Spa & Resort\n📍 Сиде, Турция.\n\nДни можно чередовать между песчаным пляжем и бассейнами. У отеля есть зоны для взрослых и детей, так что удобно ехать семьёй, когда одним хочется плавать, а другим играть у воды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Royal Atlantis Spa & Resort\n📍 Сиде, Турция.\n\nДни можно чередовать между песчаным пляжем и бассейнами. У отеля есть зоны для взрослых и детей, так что удобно ехать семьёй, когда одним хочется плавать, а другим играть у воды.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 17608,
+        "offer_ids": {
+          "max": "max_17608",
+          "telegram": "tg_17608"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1061",
+          "max": "https://max.ru/channel_anytour/AaHryiUrDVM"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYmQ4OTA0MjY0ODZmZDZmYjI0MjU1NDBhNGFmYWUzZWMiLCJvZmZlcl9pZCI6Im1heF8xNzYwOCJ9",
+          "telegram": "https://t.me/any_toour/1061"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-26844-v1",
+      "hotel_id": 26844,
+      "tourvisor_hotel_id": 26844,
+      "logical_id": "commercial-hotel-26844-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "6fa46ff040db85fa2f33adce2e461097b7cba731a1814778055c1c3344ae66f2",
+      "cover_sha256": "afdbdcb60a51798851eaa9da37eda52db663c348184d3f824b88354dfe2285b3",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1048",
+        "max": "https://max.ru/channel_anytour/AaHryNtrBug"
+      },
+      "expected_text_sha256": {
+        "telegram": "6fa46ff040db85fa2f33adce2e461097b7cba731a1814778055c1c3344ae66f2",
+        "max": "6fa46ff040db85fa2f33adce2e461097b7cba731a1814778055c1c3344ae66f2"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в OUTRIGGER Mauritius Beach Resort\n📍 Бель-Омбр, Маврикий.\n\nВ детском клубе Coral знакомят с местными танцами и устраивают игры. Рядом отдельный детский бассейн с горкой. Удобно, когда взрослым хочется провести часть дня на пляже, а детям уже надоело просто купаться.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в OUTRIGGER Mauritius Beach Resort\n📍 Бель-Омбр, Маврикий.\n\nВ детском клубе Coral знакомят с местными танцами и устраивают игры. Рядом отдельный детский бассейн с горкой. Удобно, когда взрослым хочется провести часть дня на пляже, а детям уже надоело просто купаться.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 26844,
+        "offer_ids": {
+          "max": "max_26844",
+          "telegram": "tg_26844"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1048",
+          "max": "https://max.ru/channel_anytour/AaHryNtrBug"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfNGUxZjE2ZGQ2NWE3ODVjODkyNDI0NjZhODliZjJlOTIiLCJvZmZlcl9pZCI6Im1heF8yNjg0NCJ9",
+          "telegram": "https://t.me/any_toour/1048"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-33531-v1",
+      "hotel_id": 33531,
+      "tourvisor_hotel_id": 33531,
+      "logical_id": "commercial-hotel-33531-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-46-v1",
+      "original_text_sha256": "ed9367443aa93a5b82964acdc35e77a3a4bd9dbd63962d0eab6154f573f1baa6",
+      "cover_sha256": "aa86bac4c20a3ac029a24d39dd2915b13a8a565bc501151c81a28b6967c7d71e",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1057",
+        "max": "https://max.ru/channel_anytour/AaHryf1LGsY"
+      },
+      "expected_text_sha256": {
+        "telegram": "ed9367443aa93a5b82964acdc35e77a3a4bd9dbd63962d0eab6154f573f1baa6",
+        "max": "ed9367443aa93a5b82964acdc35e77a3a4bd9dbd63962d0eab6154f573f1baa6"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Savoy Seychelles Resort & Spa\n📍 Бо-Валлон, Сейшелы.\n\nУтром можно искупаться у пляжа Бо-Валлон, а после солнца вернуться к большому бассейну в саду. Для спокойного вечера вдвоём в спа есть отдельные кабинеты для пар.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Savoy Seychelles Resort & Spa\n📍 Бо-Валлон, Сейшелы.\n\nУтром можно искупаться у пляжа Бо-Валлон, а после солнца вернуться к большому бассейну в саду. Для спокойного вечера вдвоём в спа есть отдельные кабинеты для пар.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 33531,
+        "offer_ids": {
+          "max": "max_33531",
+          "telegram": "tg_33531"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1057",
+          "max": "https://max.ru/channel_anytour/AaHryf1LGsY"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfODQxZGVkOWI1NWE4MTYxYWQ3NzdhMWJjMjFhYThjMWQiLCJvZmZlcl9pZCI6Im1heF8zMzUzMSJ9",
+          "telegram": "https://t.me/any_toour/1057"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-57682-v1",
+      "hotel_id": 57682,
+      "tourvisor_hotel_id": 57682,
+      "logical_id": "commercial-hotel-57682-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-58-v1",
+      "original_text_sha256": "a990721d913772ba1703ebf18ed87dfa580a5f8b64b193f71540c487deb5c751",
+      "cover_sha256": "81e080e85411c248fba2c06f30b0d5862f48dc066ae4edc35b5c7f126df75f3c",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1117",
+        "max": "https://max.ru/channel_anytour/AaHsBU-ZRvM"
+      },
+      "expected_text_sha256": {
+        "telegram": "a990721d913772ba1703ebf18ed87dfa580a5f8b64b193f71540c487deb5c751",
+        "max": "a990721d913772ba1703ebf18ed87dfa580a5f8b64b193f71540c487deb5c751"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в InterContinental Fujairah Resort\n📍 Фуджейра, ОАЭ.\n\nПляж Аль-Ака с видом на Хаджарские горы. Утро можно провести у воды, а после обеда отдохнуть у бассейна или в спа. Вариант для спокойного отдыха на восточном побережье.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в InterContinental Fujairah Resort\n📍 Фуджейра, ОАЭ.\n\nПляж Аль-Ака с видом на Хаджарские горы. Утро можно провести у воды, а после обеда отдохнуть у бассейна или в спа. Вариант для спокойного отдыха на восточном побережье.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 57682,
+        "offer_ids": {
+          "max": "max_57682",
+          "telegram": "tg_57682"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1117",
+          "max": "https://max.ru/channel_anytour/AaHsBU-ZRvM"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfNTg0MjdiMDkxZGRmMDg4YjMyYTAwY2ZmYWMzMzAxYjIiLCJvZmZlcl9pZCI6Im1heF81NzY4MiJ9",
+          "telegram": "https://t.me/any_toour/1117"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-58744-v1",
+      "hotel_id": 58744,
+      "tourvisor_hotel_id": 58744,
+      "logical_id": "commercial-hotel-58744-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-42-v1",
+      "original_text_sha256": "c30b055dd25af00ce0d92fb65208563a7a204fdb5a9e5282a4079fd182a58591",
+      "cover_sha256": "b4e4cd606b3168558faa2a2b35819c5e0b4cf8ca730dbd6efbf641c9363a54ab",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1024",
+        "max": "https://max.ru/channel_anytour/AaHrdpBOfDc"
+      },
+      "expected_text_sha256": {
+        "telegram": "c30b055dd25af00ce0d92fb65208563a7a204fdb5a9e5282a4079fd182a58591",
+        "max": "c30b055dd25af00ce0d92fb65208563a7a204fdb5a9e5282a4079fd182a58591"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Jumeirah Olhahali Island\n📍 атолл Северный Мале, Мальдивы.\n\nС нижней террасы Lagoon Villa спускаются прямо в лагуну поплавать с маской. Наверху у виллы ещё одна терраса, откуда удобно смотреть на океан. А когда хочется остаться у себя, рядом с гостиной есть собственный бассейн.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Jumeirah Olhahali Island\n📍 атолл Северный Мале, Мальдивы.\n\nС нижней террасы Lagoon Villa спускаются прямо в лагуну поплавать с маской. Наверху у виллы ещё одна терраса, откуда удобно смотреть на океан. А когда хочется остаться у себя, рядом с гостиной есть собственный бассейн.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 58744,
+        "offer_ids": {
+          "max": "max_58744",
+          "telegram": "tg_58744"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1024",
+          "max": "https://max.ru/channel_anytour/AaHrdpBOfDc"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfOTVlODQ4ZTI0YjIxY2ZjMDFhMzA1ZTFjYzQzZTdkYTAiLCJvZmZlcl9pZCI6Im1heF81ODc0NCJ9",
+          "telegram": "https://t.me/any_toour/1024"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-64330-v1",
+      "hotel_id": 64330,
+      "tourvisor_hotel_id": 64330,
+      "logical_id": "commercial-hotel-64330-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-58-v1",
+      "original_text_sha256": "0051bdea9c36e29b365cc066423f6fd084e70c94ce1ce0c8be7a6b404fb5461c",
+      "cover_sha256": "26d04338d0ea21c33d20060f633f5ff8637594cf7718f6b5ff5fd672be248b5a",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1116",
+        "max": "https://max.ru/channel_anytour/AaHsBUYkdXo"
+      },
+      "expected_text_sha256": {
+        "telegram": "0051bdea9c36e29b365cc066423f6fd084e70c94ce1ce0c8be7a6b404fb5461c",
+        "max": "0051bdea9c36e29b365cc066423f6fd084e70c94ce1ce0c8be7a6b404fb5461c"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Pickalbatros Sea World Marsa Alam\n📍 Марса-Алам, Египет.\n\nСемейный курорт с целым каскадом бассейнов и аквапарком. У берега длинный песчаный пляж с понтоном. На каждый день можно выбрать новое место для купания.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Pickalbatros Sea World Marsa Alam\n📍 Марса-Алам, Египет.\n\nСемейный курорт с целым каскадом бассейнов и аквапарком. У берега длинный песчаный пляж с понтоном. На каждый день можно выбрать новое место для купания.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 64330,
+        "offer_ids": {
+          "max": "max_64330",
+          "telegram": "tg_64330"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1116",
+          "max": "https://max.ru/channel_anytour/AaHsBUYkdXo"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZmEyYmRmMzMzOTkyZmExNjRiYzMwMDA4YzEyMzExZjciLCJvZmZlcl9pZCI6Im1heF82NDMzMCJ9",
+          "telegram": "https://t.me/any_toour/1116"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-64918-v1",
+      "hotel_id": 64918,
+      "tourvisor_hotel_id": 64918,
+      "logical_id": "commercial-hotel-64918-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "692e904ed5a837fd983b0b2fbd8306f3643ab4680b8227787a43d865c5789eac",
+      "cover_sha256": "8f75c8855c15ae82aca8b4e1e1705086c6169ee56e4fff588cfe892f5fae19d7",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1046",
+        "max": "https://max.ru/channel_anytour/AaHryMfSWo0"
+      },
+      "expected_text_sha256": {
+        "telegram": "692e904ed5a837fd983b0b2fbd8306f3643ab4680b8227787a43d865c5789eac",
+        "max": "692e904ed5a837fd983b0b2fbd8306f3643ab4680b8227787a43d865c5789eac"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в You & Me Maldives\n📍 атолл Раа, Мальдивы.\n\nВ ресторане H2O ужинают под водой: за панорамными окнами видна жизнь рифа. Курорт только для взрослых, так что сюда удобно ехать вдвоём за спокойными днями у океана и одним необычным вечером.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в You & Me Maldives\n📍 атолл Раа, Мальдивы.\n\nВ ресторане H2O ужинают под водой: за панорамными окнами видна жизнь рифа. Курорт только для взрослых, так что сюда удобно ехать вдвоём за спокойными днями у океана и одним необычным вечером.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 64918,
+        "offer_ids": {
+          "max": "max_64918",
+          "telegram": "tg_64918"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1046",
+          "max": "https://max.ru/channel_anytour/AaHryMfSWo0"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYmUyODJkNjk5YTZiZTM1NjhmYThkYWNmODU3ZjM0MzUiLCJvZmZlcl9pZCI6Im1heF82NDkxOCJ9",
+          "telegram": "https://t.me/any_toour/1046"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-73082-v1",
+      "hotel_id": 73082,
+      "tourvisor_hotel_id": 73082,
+      "logical_id": "commercial-hotel-73082-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "599761e7d6fc45a5122920a1f79c6dee7b63467bf6f4822b7113d035a72946b7",
+      "cover_sha256": "070cb7ff44be9c4190fe26fefe575728e2542f0b406c2b14adc863beb45eef2f",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1025",
+        "max": "https://max.ru/channel_anytour/AaHrhor5d2o"
+      },
+      "expected_text_sha256": {
+        "telegram": "599761e7d6fc45a5122920a1f79c6dee7b63467bf6f4822b7113d035a72946b7",
+        "max": "599761e7d6fc45a5122920a1f79c6dee7b63467bf6f4822b7113d035a72946b7"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Hilton Abu Dhabi Yas Island\n📍 остров Яс, ОАЭ.\n\nДнём можно отправиться в Ferrari World или Warner Bros. World, а вечером вернуться к бассейну на набережной Яс-Бей. За каждую ночь проживания зарегистрированным гостям доступен один из тематических парков острова. Удобный вариант для поездки с детьми, когда в планах больше одного парка.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Hilton Abu Dhabi Yas Island\n📍 остров Яс, ОАЭ.\n\nДнём можно отправиться в Ferrari World или Warner Bros. World, а вечером вернуться к бассейну на набережной Яс-Бей. За каждую ночь проживания зарегистрированным гостям доступен один из тематических парков острова. Удобный вариант для поездки с детьми, когда в планах больше одного парка.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 73082,
+        "offer_ids": {
+          "max": "max_73082",
+          "telegram": "tg_73082"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1025",
+          "max": "https://max.ru/channel_anytour/AaHrhor5d2o"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfZGE2Zjc5OGYxNTljNmVlODBiODM1M2FiMDllMjYyZWYiLCJvZmZlcl9pZCI6Im1heF83MzA4MiJ9",
+          "telegram": "https://t.me/any_toour/1025"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-76288-v1",
+      "hotel_id": 76288,
+      "tourvisor_hotel_id": 76288,
+      "logical_id": "commercial-hotel-76288-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-46-v1",
+      "original_text_sha256": "0494ad1f96e82608ee3d16ba4cbc28be7bb1397086032126d4683a8e13c3f528",
+      "cover_sha256": "9096ff2393aeaa91a7dff7c02625e0196b8e26ce252b79a5227aca600fcde5fd",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1063",
+        "max": "https://max.ru/channel_anytour/AaHryjhHSms"
+      },
+      "expected_text_sha256": {
+        "telegram": "0494ad1f96e82608ee3d16ba4cbc28be7bb1397086032126d4683a8e13c3f528",
+        "max": "0494ad1f96e82608ee3d16ba4cbc28be7bb1397086032126d4683a8e13c3f528"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Mango House Seychelles\n📍 остров Маэ, Сейшелы.\n\nОтель стоит у небольшой бухты Анс-о-Пуль-Блё на юге Маэ. Для поездки семьёй или компанией можно выбрать Bay House с тремя спальнями и собственным небольшим бассейном, где удобно собираться после купания в океане.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Mango House Seychelles\n📍 остров Маэ, Сейшелы.\n\nОтель стоит у небольшой бухты Анс-о-Пуль-Блё на юге Маэ. Для поездки семьёй или компанией можно выбрать Bay House с тремя спальнями и собственным небольшим бассейном, где удобно собираться после купания в океане.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 76288,
+        "offer_ids": {
+          "max": "max_76288",
+          "telegram": "tg_76288"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1063",
+          "max": "https://max.ru/channel_anytour/AaHryjhHSms"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYjBhMzQyMjBlOTQ3YjJiZDMzNTljYjFmNjA3NGFhZDIiLCJvZmZlcl9pZCI6Im1heF83NjI4OCJ9",
+          "telegram": "https://t.me/any_toour/1063"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-77685-v1",
+      "hotel_id": 77685,
+      "tourvisor_hotel_id": 77685,
+      "logical_id": "commercial-hotel-77685-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "fbbdca6e1a932aa7b839ff20cd24f2c3e2078818dbb5de14efa3258c4ff69445",
+      "cover_sha256": "f976b0883977aa436627953d3eb84d167f26c874fec0b7f1e5468cfb8ae1742b",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1053",
+        "max": "https://max.ru/channel_anytour/AaHryQszDN8"
+      },
+      "expected_text_sha256": {
+        "telegram": "fbbdca6e1a932aa7b839ff20cd24f2c3e2078818dbb5de14efa3258c4ff69445",
+        "max": "fbbdca6e1a932aa7b839ff20cd24f2c3e2078818dbb5de14efa3258c4ff69445"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Hilton Dubai Palm Jumeirah\n📍 Дубай, ОАЭ.\n\nОтель выходит к Palm West Beach. Утром можно плавать и отдыхать на пляже, а вечером гулять вдоль воды, глядя на высотки Дубай-Марины. Для поездки с детьми пригодится детский клуб.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Hilton Dubai Palm Jumeirah\n📍 Дубай, ОАЭ.\n\nОтель выходит к Palm West Beach. Утром можно плавать и отдыхать на пляже, а вечером гулять вдоль воды, глядя на высотки Дубай-Марины. Для поездки с детьми пригодится детский клуб.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 77685,
+        "offer_ids": {
+          "max": "max_77685",
+          "telegram": "tg_77685"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1053",
+          "max": "https://max.ru/channel_anytour/AaHryQszDN8"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfNWJmOTM2NDI0ZjM3N2NiNTgwNjA3YmYwZTBmM2JhOTEiLCJvZmZlcl9pZCI6Im1heF83NzY4NSJ9",
+          "telegram": "https://t.me/any_toour/1053"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-79460-v1",
+      "hotel_id": 79460,
+      "tourvisor_hotel_id": 79460,
+      "logical_id": "commercial-hotel-79460-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "b216d83a6d7cd7c617fc73ab77d53fc6bfcd2dc66c56350f22936cc334fb46df",
+      "cover_sha256": "82ce1eebd25dfdc5e96a8322eadb687ea4bf687c69e2655f9a602c4761d2ad75",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1028",
+        "max": "https://max.ru/channel_anytour/AaHrhqeKEfg"
+      },
+      "expected_text_sha256": {
+        "telegram": "b216d83a6d7cd7c617fc73ab77d53fc6bfcd2dc66c56350f22936cc334fb46df",
+        "max": "b216d83a6d7cd7c617fc73ab77d53fc6bfcd2dc66c56350f22936cc334fb46df"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Renaissance Bali Nusa Dua Resort\n📍 Нуса-Дуа, Индонезия.\n\nОтель стоит на холме над Нуса-Дуа, откуда открывается вид на побережье. Дети могут провести время в Lava Land и поплавать в своём бассейне, пока взрослые отдыхают у воды или выбирают балийский массаж в спа.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Renaissance Bali Nusa Dua Resort\n📍 Нуса-Дуа, Индонезия.\n\nОтель стоит на холме над Нуса-Дуа, откуда открывается вид на побережье. Дети могут провести время в Lava Land и поплавать в своём бассейне, пока взрослые отдыхают у воды или выбирают балийский массаж в спа.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 79460,
+        "offer_ids": {
+          "max": "max_79460",
+          "telegram": "tg_79460"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1028",
+          "max": "https://max.ru/channel_anytour/AaHrhqeKEfg"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfNzhmY2Q4ZGMwNGZkMDhmZjE3MzQ4ZGM4ZTVjMzk4ZGYiLCJvZmZlcl9pZCI6Im1heF83OTQ2MCJ9",
+          "telegram": "https://t.me/any_toour/1028"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-82504-v1",
+      "hotel_id": 82504,
+      "tourvisor_hotel_id": 82504,
+      "logical_id": "commercial-hotel-82504-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-45-v1",
+      "original_text_sha256": "d65f55db898937ac285bb96b4ea31f8bd84837e87127558b604c1bfe14154a24",
+      "cover_sha256": "271bdd2281361dd77f203c1d81473c252a9a9ae6c57bce46efe771e70b76a29a",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1045",
+        "max": "https://max.ru/channel_anytour/AaHryL5vM3o"
+      },
+      "expected_text_sha256": {
+        "telegram": "d65f55db898937ac285bb96b4ea31f8bd84837e87127558b604c1bfe14154a24",
+        "max": "d65f55db898937ac285bb96b4ea31f8bd84837e87127558b604c1bfe14154a24"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Madifushi Private Island\n📍 атолл Мииму, Мальдивы.\n\nВыберите Sunset Aqua Pool Villa, если хочется встречать закат на своей террасе. Здесь есть собственный бассейн и ступени прямо в лагуну: можно спуститься поплавать и вернуться к закату над океаном.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Madifushi Private Island\n📍 атолл Мииму, Мальдивы.\n\nВыберите Sunset Aqua Pool Villa, если хочется встречать закат на своей террасе. Здесь есть собственный бассейн и ступени прямо в лагуну: можно спуститься поплавать и вернуться к закату над океаном.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 82504,
+        "offer_ids": {
+          "max": "max_82504",
+          "telegram": "tg_82504"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1045",
+          "max": "https://max.ru/channel_anytour/AaHryL5vM3o"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfM2JhMTM2YjkyNmE3M2E3ZmQxODQxYmZiNWM0ZWNjYTMiLCJvZmZlcl9pZCI6Im1heF84MjUwNCJ9",
+          "telegram": "https://t.me/any_toour/1045"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-109586-v1",
+      "hotel_id": 109586,
+      "tourvisor_hotel_id": 109586,
+      "logical_id": "commercial-hotel-109586-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261117-43-v1",
+      "original_text_sha256": "8d1a55aabec0fbdd7dee665d2176aca1c8ef25309587f60f250941325c395b29",
+      "cover_sha256": "dd6f221e4a7d8aa1c24351a2907e20e226b3fab3da176383e311e9114fde21fa",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1029",
+        "max": "https://max.ru/channel_anytour/AaHrhrE3FZ8"
+      },
+      "expected_text_sha256": {
+        "telegram": "8d1a55aabec0fbdd7dee665d2176aca1c8ef25309587f60f250941325c395b29",
+        "max": "8d1a55aabec0fbdd7dee665d2176aca1c8ef25309587f60f250941325c395b29"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Vida Creek Beach\n📍 Дубай, ОАЭ.\n\nУ бассейна с видом на лагуну видно высотки Дубай-Крик-Харбора. Можно провести утро у воды, а вечером взять велосипед и покататься по району. Этот вариант подойдёт тем, кто хочет совместить отдых у бассейна и прогулки по современному Дубаю.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Vida Creek Beach\n📍 Дубай, ОАЭ.\n\nУ бассейна с видом на лагуну видно высотки Дубай-Крик-Харбора. Можно провести утро у воды, а вечером взять велосипед и покататься по району. Этот вариант подойдёт тем, кто хочет совместить отдых у бассейна и прогулки по современному Дубаю.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 109586,
+        "offer_ids": {
+          "max": "max_109586",
+          "telegram": "tg_109586"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1029",
+          "max": "https://max.ru/channel_anytour/AaHrhrE3FZ8"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYzQ0ZWRiMDI1ZmFhNzRlMmRmMmYwMWFiZjQwY2U3MjUiLCJvZmZlcl9pZCI6Im1heF8xMDk1ODYifQ",
+          "telegram": "https://t.me/any_toour/1029"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-113978-v1",
+      "hotel_id": 113978,
+      "tourvisor_hotel_id": 113978,
+      "logical_id": "commercial-hotel-113978-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-50-v1",
+      "original_text_sha256": "1a93a8b765ea14c030f5acb023ea042a28e17e59e71ce9eb6e018139802245fe",
+      "cover_sha256": "58d4db4d710960f8e085a93ca7b4850ddae9c909e1b83a4b24f0c9974bbc5699",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1096",
+        "max": "https://max.ru/channel_anytour/AaHr2I2vV7Y"
+      },
+      "expected_text_sha256": {
+        "telegram": "1a93a8b765ea14c030f5acb023ea042a28e17e59e71ce9eb6e018139802245fe",
+        "max": "1a93a8b765ea14c030f5acb023ea042a28e17e59e71ce9eb6e018139802245fe"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в TUI BLUE Olhuveli Romance\n📍 атолл Южный Мале, Мальдивы.\n\nНа острове Romance у Sun Siyam Olhuveli отдыхают гости от 16 лет. Здесь можно выбрать водную виллу или виллу на пляже, проводить день у лагуны и встречать вечер вдвоём на террасе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в TUI BLUE Olhuveli Romance\n📍 атолл Южный Мале, Мальдивы.\n\nНа острове Romance у Sun Siyam Olhuveli отдыхают гости от 16 лет. Здесь можно выбрать водную виллу или виллу на пляже, проводить день у лагуны и встречать вечер вдвоём на террасе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 113978,
+        "offer_ids": {
+          "max": "max_113978",
+          "telegram": "tg_113978"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1096",
+          "max": "https://max.ru/channel_anytour/AaHr2I2vV7Y"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfMjQwNmEwYWY1ODA0ZTJkZTk4MjA5YjNjZjE2YzNlZDgiLCJvZmZlcl9pZCI6Im1heF8xMTM5NzgifQ",
+          "telegram": "https://t.me/any_toour/1096"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-115677-v1",
+      "hotel_id": 115677,
+      "tourvisor_hotel_id": 115677,
+      "logical_id": "commercial-hotel-115677-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-57-v1",
+      "original_text_sha256": "16950cc2efe8906d6afb74c34871b8923f49068ebc0dd0594c21e07b2b79bce6",
+      "cover_sha256": "051a0416180c734f7aa7f8dc539db3a679a95b33246e72744c96747f5a9a003f",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1108",
+        "max": "https://max.ru/channel_anytour/AaHsBNaUKCw"
+      },
+      "expected_text_sha256": {
+        "telegram": "16950cc2efe8906d6afb74c34871b8923f49068ebc0dd0594c21e07b2b79bce6",
+        "max": "16950cc2efe8906d6afb74c34871b8923f49068ebc0dd0594c21e07b2b79bce6"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в Palace Dubai Creek Harbour\n📍 Дубай, ОАЭ.\n\nИскупаться в панорамном бассейне, а к закату выйти гулять по набережной Dubai Creek Harbour. Для поездки вдвоём, когда хочется вида на воду и вечеров в городе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в Palace Dubai Creek Harbour\n📍 Дубай, ОАЭ.\n\nИскупаться в панорамном бассейне, а к закату выйти гулять по набережной Dubai Creek Harbour. Для поездки вдвоём, когда хочется вида на воду и вечеров в городе.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 115677,
+        "offer_ids": {
+          "max": "max_115677",
+          "telegram": "tg_115677"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1108",
+          "max": "https://max.ru/channel_anytour/AaHsBNaUKCw"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfMGE1YTRhZWJlODRlYTU3YmZiZDc4NWI4NjM1YjJmNGMiLCJvZmZlcl9pZCI6Im1heF8xMTU2NzcifQ",
+          "telegram": "https://t.me/any_toour/1108"
+        }
+      }
+    },
+    {
+      "key": "commercial-hotel-127349-v1",
+      "hotel_id": 127349,
+      "tourvisor_hotel_id": 127349,
+      "logical_id": "commercial-hotel-127349-v1",
+      "original_publication_operation": "commercial-hotel-batch-20261118-57-v1",
+      "original_text_sha256": "38a37dff3b95bbe6b0bb6878181a133d484b9fa595a3f644a2bb5a5c1b126a80",
+      "cover_sha256": "9e75d3f494f41f15f2d9b8c182c2b8b9312da3de6a5812995a9f57615eea6b17",
+      "posts": {
+        "telegram": "https://t.me/any_toour/1107",
+        "max": "https://max.ru/channel_anytour/AaHsBM1yFks"
+      },
+      "expected_text_sha256": {
+        "telegram": "38a37dff3b95bbe6b0bb6878181a133d484b9fa595a3f644a2bb5a5c1b126a80",
+        "max": "38a37dff3b95bbe6b0bb6878181a133d484b9fa595a3f644a2bb5a5c1b126a80"
+      },
+      "templates": {
+        "telegram": "✈️ Туры в DoubleTree Mangroovy El Gouna\n📍 Эль-Гуна, Египет.\n\nУтро у бассейна или на собственном песчаном пляже, вечером прогулка по Эль-Гуне. Отель даёт спокойную базу для отдыха на Красном море и выездов на набережную.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура",
+        "max": "✈️ Туры в DoubleTree Mangroovy El Gouna\n📍 Эль-Гуна, Египет.\n\nУтро у бассейна или на собственном песчаном пляже, вечером прогулка по Эль-Гуне. Отель даёт спокойную базу для отдыха на Красном море и выездов на набережную.\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура"
+      },
+      "feed_binding": {
+        "tourvisor_hotel_id": 127349,
+        "offer_ids": {
+          "max": "max_127349",
+          "telegram": "tg_127349"
+        },
+        "posts": {
+          "telegram": "https://t.me/any_toour/1107",
+          "max": "https://max.ru/channel_anytour/AaHsBM1yFks"
+        },
+        "destinations": {
+          "max": "https://max.ru/id9704048781_2_bot?startapp={yclid}_region_{region_id}_campaign_{campaign_id}_ctx1_eyJwb3N0X2lkIjoiaDFfYmY4NTAyNDEyNWNhZTg5MGE3YmVkMWQ3M2NlZGE0YTUiLCJvZmZlcl9pZCI6Im1heF8xMjczNDkifQ",
+          "telegram": "https://t.me/any_toour/1107"
+        }
+      }
+    }
+  ],
+  "original_receipts": {
+    "11836": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2185,
+        "max": 2195
+      }
+    ],
+    "11842": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2187,
+        "max": 2197
+      }
+    ],
+    "11882": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2188,
+        "max": 2198
+      }
+    ],
+    "8987": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2189,
+        "max": 2199
+      }
+    ],
+    "2685": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2190,
+        "max": 2200
+      }
+    ],
+    "8859": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2191,
+        "max": 2201
+      }
+    ],
+    "2335": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2192,
+        "max": 2202
+      }
+    ],
+    "58744": [
+      14372083310,
+      "d7a45fe2732711072f720dfbf451a643911d84011b5ca5a2885e3bc2cae8a88f",
+      "83a4930f3dd77504c07a8eb9788c5367a1c6306d0f4f1c670e3f7156c5fb69e8",
+      {
+        "telegram": 2193,
+        "max": 2203
+      }
+    ],
+    "73082": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2204,
+        "max": 2214
+      }
+    ],
+    "2603": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2205,
+        "max": 2215
+      }
+    ],
+    "79460": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2207,
+        "max": 2217
+      }
+    ],
+    "109586": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2208,
+        "max": 2218
+      }
+    ],
+    "2404": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2209,
+        "max": 2219
+      }
+    ],
+    "2602": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2210,
+        "max": 2220
+      }
+    ],
+    "11751": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2211,
+        "max": 2221
+      }
+    ],
+    "11775": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2212,
+        "max": 2222
+      }
+    ],
+    "12126": [
+      14374865792,
+      "2da232aa6602fd113351107feeb62cad2bc4b3604780c62909aac5a6e25d5e9a",
+      "2bcd1d0903a86aa06ff26fb6fad61275ef10febe2cb531119f6aa1981091cd7e",
+      {
+        "telegram": 2213,
+        "max": 2223
+      }
+    ],
+    "82504": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2244,
+        "max": 2254
+      }
+    ],
+    "64918": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2245,
+        "max": 2255
+      }
+    ],
+    "11791": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2246,
+        "max": 2256
+      }
+    ],
+    "26844": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2247,
+        "max": 2257
+      }
+    ],
+    "2522": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2248,
+        "max": 2258
+      }
+    ],
+    "11753": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2250,
+        "max": 2260
+      }
+    ],
+    "77685": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2252,
+        "max": 2262
+      }
+    ],
+    "15910": [
+      14379078087,
+      "6666050ce66f347e18d6ffe2ddd26126f7ca1cacff481347c3a361b74d4e8823",
+      "a945872369c6da1ebba97d5613c9991e30bdf025e09bb23837cbdcd1be9925bb",
+      {
+        "telegram": 2253,
+        "max": 2263
+      }
+    ],
+    "331": [
+      14380765022,
+      "da153d0d6e6913e5dd1340d679a7cf56d9d14bb5854d98182dcec2688c11a45d",
+      "d2542b59ef3f432a014e92fc2d447e6a5f28ffa7a150edae7bbfb585abc2c44f",
+      {
+        "telegram": 2264,
+        "max": 2274
+      }
+    ],
+    "2794": [
+      14380765022,
+      "da153d0d6e6913e5dd1340d679a7cf56d9d14bb5854d98182dcec2688c11a45d",
+      "d2542b59ef3f432a014e92fc2d447e6a5f28ffa7a150edae7bbfb585abc2c44f",
+      {
+        "telegram": 2265,
+        "max": 2275
+      }
+    ],
+    "33531": [
+      14380765022,
+      "da153d0d6e6913e5dd1340d679a7cf56d9d14bb5854d98182dcec2688c11a45d",
+      "d2542b59ef3f432a014e92fc2d447e6a5f28ffa7a150edae7bbfb585abc2c44f",
+      {
+        "telegram": 2266,
+        "max": 2276
+      }
+    ],
+    "11847": [
+      14380765022,
+      "da153d0d6e6913e5dd1340d679a7cf56d9d14bb5854d98182dcec2688c11a45d",
+      "d2542b59ef3f432a014e92fc2d447e6a5f28ffa7a150edae7bbfb585abc2c44f",
+      {
+        "telegram": 2268,
+        "max": 2278
+      }
+    ],
+    "11851": [
+      14380765022,
+      "da153d0d6e6913e5dd1340d679a7cf56d9d14bb5854d98182dcec2688c11a45d",
+      "d2542b59ef3f432a014e92fc2d447e6a5f28ffa7a150edae7bbfb585abc2c44f",
+      {
+        "telegram": 2269,
+        "max": 2279
+      }
+    ],
+    "17608": [
+      14380765022,
+      "da153d0d6e6913e5dd1340d679a7cf56d9d14bb5854d98182dcec2688c11a45d",
+      "d2542b59ef3f432a014e92fc2d447e6a5f28ffa7a150edae7bbfb585abc2c44f",
+      {
+        "telegram": 2270,
+        "max": 2280
+      }
+    ],
+    "76288": [
+      14380765022,
+      "da153d0d6e6913e5dd1340d679a7cf56d9d14bb5854d98182dcec2688c11a45d",
+      "d2542b59ef3f432a014e92fc2d447e6a5f28ffa7a150edae7bbfb585abc2c44f",
+      {
+        "telegram": 2272,
+        "max": 2282
+      }
+    ],
+    "4533": [
+      14379089645,
+      "d6ad9079ed908a80e0ec46c169cc1777c85f5d9da78cbce1b268158b46fdf6fb",
+      "075fd7a523eedfb00ac999b4088bd0057c20e325a11be54f8ab7d9692348dcc3",
+      {
+        "telegram": 2344,
+        "max": 2347
+      }
+    ],
+    "113978": [
+      14379089645,
+      "d6ad9079ed908a80e0ec46c169cc1777c85f5d9da78cbce1b268158b46fdf6fb",
+      "075fd7a523eedfb00ac999b4088bd0057c20e325a11be54f8ab7d9692348dcc3",
+      {
+        "telegram": 2345,
+        "max": 2348
+      }
+    ],
+    "1589": [
+      14384311288,
+      "d8eeb4d067186c9e81964290be37d636af3a4fd4bbe339989c946aeeaa214532",
+      "b505c9819de2d1898c484b8c86d9cf4d0788da8b5c27eb01bd96e1e81c66f6f1",
+      {
+        "telegram": 2360,
+        "max": 2378
+      }
+    ],
+    "127349": [
+      14384311288,
+      "d8eeb4d067186c9e81964290be37d636af3a4fd4bbe339989c946aeeaa214532",
+      "b505c9819de2d1898c484b8c86d9cf4d0788da8b5c27eb01bd96e1e81c66f6f1",
+      {
+        "telegram": 2361,
+        "max": 2379
+      }
+    ],
+    "115677": [
+      14384311288,
+      "d8eeb4d067186c9e81964290be37d636af3a4fd4bbe339989c946aeeaa214532",
+      "b505c9819de2d1898c484b8c86d9cf4d0788da8b5c27eb01bd96e1e81c66f6f1",
+      {
+        "telegram": 2362,
+        "max": 2380
+      }
+    ],
+    "236": [
+      14384490756,
+      "0836f62f8c1e5a5dbd4e098554a4a7bf08617dd1d8a47309568b181fcc0f9776",
+      "5226c0e6173b65bf404645c6a1d81e59ec9c54b8ce798d1370e5538ae88b3827",
+      {
+        "telegram": 2370,
+        "max": 2382
+      }
+    ],
+    "13853": [
+      14384490756,
+      "0836f62f8c1e5a5dbd4e098554a4a7bf08617dd1d8a47309568b181fcc0f9776",
+      "5226c0e6173b65bf404645c6a1d81e59ec9c54b8ce798d1370e5538ae88b3827",
+      {
+        "telegram": 2371,
+        "max": 2383
+      }
+    ],
+    "12104": [
+      14384490756,
+      "0836f62f8c1e5a5dbd4e098554a4a7bf08617dd1d8a47309568b181fcc0f9776",
+      "5226c0e6173b65bf404645c6a1d81e59ec9c54b8ce798d1370e5538ae88b3827",
+      {
+        "telegram": 2373,
+        "max": 2385
+      }
+    ],
+    "2686": [
+      14384490756,
+      "0836f62f8c1e5a5dbd4e098554a4a7bf08617dd1d8a47309568b181fcc0f9776",
+      "5226c0e6173b65bf404645c6a1d81e59ec9c54b8ce798d1370e5538ae88b3827",
+      {
+        "telegram": 2374,
+        "max": 2386
+      }
+    ],
+    "64330": [
+      14384490756,
+      "0836f62f8c1e5a5dbd4e098554a4a7bf08617dd1d8a47309568b181fcc0f9776",
+      "5226c0e6173b65bf404645c6a1d81e59ec9c54b8ce798d1370e5538ae88b3827",
+      {
+        "telegram": 2376,
+        "max": 2388
+      }
+    ],
+    "57682": [
+      14384490756,
+      "0836f62f8c1e5a5dbd4e098554a4a7bf08617dd1d8a47309568b181fcc0f9776",
+      "5226c0e6173b65bf404645c6a1d81e59ec9c54b8ce798d1370e5538ae88b3827",
+      {
+        "telegram": 2377,
+        "max": 2389
+      }
+    ]
+  }
+}

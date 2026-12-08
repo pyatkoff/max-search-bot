@@ -770,8 +770,9 @@ function hook_native_require_window(array $binding,callable $read,?array &$permi
     if (isset($binding['standing_policy_sha256'])) {
         $main = $read('main');
         $feed = $read('feed');
-        $expiry = monitor_hook_native_standing_permit($read('handoff'), $feed, $main, $binding, time());
-        $permit = [];
+        $handoff = $read('handoff');
+        $expiry = monitor_hook_native_standing_permit($handoff, $feed, $main, $binding, time());
+        $permit = monitor_hook_feed55_approved($handoff) ? ['feed55_approved'=>true] : [];
         return $expiry;
     }
     // Read the lease last so a handoff changed during the other reads also stops the writer.
@@ -925,6 +926,7 @@ try{
     hook_need($inspect||$history['trailing_blank_lines']===0,'hook_journal_trailing_blank_stop');
     $out['journal_read']=$history['pin'];
     $state=$history['state']??['schema'=>1,'pending'=>null,'completed'=>[]];
+    $feed55Approved=null;
     if($native){
         hook_need(is_resource($lock)&&time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
         $binding=['receipt_sha256'=>$nativeReceipt['receipt_sha256'],'workflow_sha'=>$argv[3],
@@ -932,8 +934,11 @@ try{
         $binding += $standing
             ? ['standing_policy_sha256'=>$argv[4], 'receipt_cutoff'=>$nativeReceipt['deadline'] - 300]
             : ['handoff_updated_at'=>$argv[4]];
-        $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt):int{
+        $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt,&$feed55Approved):int{
             $expiry=hook_native_require_window($binding,'hook_native_authority',$permit);
+            $approved=($permit['feed55_approved']??false)===true;
+            hook_need($feed55Approved===null||$feed55Approved===$approved,'hook_feed55_scope_changed_stop');
+            $feed55Approved=$approved;
             hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
             return $expiry;
         };
@@ -1016,6 +1021,16 @@ try{
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $registry=new ChannelPostRegistryService(ConversationDb::connection());$roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
     hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
+    if($feed55Approved===true){
+        $packed=base64_decode(HOOK_FEED55_SCOPE_B64,true);
+        $scope=is_string($packed)?gzdecode($packed,1048576):false;
+        hook_need(is_string($scope)&&hash_equals(HOOK_FEED55_SCOPE_SHA256,hash('sha256',$scope)),'hook_feed55_source_changed_stop');
+        $extra=json_decode($scope,true,64,JSON_THROW_ON_ERROR)['rows'];
+        $roster=array_merge($roster,$extra);
+        hook_need(count($extra)===43&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT+43,
+            'hook_feed55_roster_changed_stop');
+        $out['feed55_admitted_pairs']=count($extra);
+    }
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
     $roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today) {

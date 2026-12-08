@@ -639,7 +639,7 @@ function monitor_hook_preflight_progress_valid(array $progress):bool {
     if(array_keys($progress)!==['roster_pairs','updated_pairs','unchanged_pairs','eligible_pairs','held_pairs','scanned_pairs',
         'remaining_unscanned_pairs','duration_seconds','recorded_at'])return false;
     foreach(['roster_pairs','updated_pairs','unchanged_pairs','eligible_pairs','held_pairs','scanned_pairs','remaining_unscanned_pairs'] as $key)
-        if(!is_int($progress[$key])||$progress[$key]<0||$progress[$key]>1000)return false;
+        if(!is_int($progress[$key])||$progress[$key]<0||$progress[$key]>1043)return false;
     return $progress['roster_pairs']>0&&$progress['scanned_pairs']>0&&$progress['eligible_pairs']>0
         &&$progress['scanned_pairs']<=$progress['roster_pairs']&&$progress['eligible_pairs']<=$progress['scanned_pairs']
         &&$progress['updated_pairs']<=$progress['eligible_pairs']
@@ -1418,8 +1418,8 @@ function monitor_hook_nightly_gate(array $state,int $now,?string $collectionStar
 }
 /** Stop admitting new pairs early enough to finish the current original pair. No writer is killed. */
 function monitor_hook_pass_policy(bool $nightly,int $rosterCount,int $startedAt):array {
-    monitor_price_require($rosterCount>=1&&$rosterCount<=1000,'hook_roster_scope_changed');
-    return ['pair_limit'=>$nightly?$rosterCount:30,'budget_seconds'=>$nightly?1800:480,
+    monitor_price_require(($rosterCount>=1&&$rosterCount<=1000)||($nightly&&$rosterCount===1043),'hook_roster_scope_changed');
+    return ['pair_limit'=>$nightly?min($rosterCount,1000):30,'budget_seconds'=>$nightly?1800:480,
         'finish_reserve_seconds'=>$nightly?300:0,'admit_until'=>$startedAt+($nightly?1500:480)];
 }
 function monitor_hook_can_start_pair(array $policy,int $now,int $updatedPairs):bool {

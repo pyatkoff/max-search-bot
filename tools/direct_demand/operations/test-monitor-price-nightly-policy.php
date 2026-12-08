@@ -9,6 +9,15 @@ function rejects(callable $fn,string $reason):void {
     throw new RuntimeException('accepted: '.$reason);
 }
 function instant(string $date):int {return (int)strtotime($date);}
+define('HOOK_FEED55_SCOPE_SHA256',hash_file('sha256',__DIR__.'/monitor-price-feed55-approved-20261208.json'));
+$feed55Grant='PRICE_NATIVE_FEED55 '.HOOK_FEED55_SCOPE_SHA256;
+check(!monitor_hook_feed55_approved(['body'=>'standing authorization only']),'base authorization does not include FEED55');
+check(monitor_hook_feed55_approved(['body'=>"existing authorization\n".$feed55Grant]),'exact FEED55 scope enabled');
+rejects(fn()=>monitor_hook_feed55_approved(['body'=>$feed55Grant."\n".$feed55Grant]),'hook_feed55_scope_changed_stop');
+rejects(fn()=>monitor_hook_feed55_approved(['body'=>'PRICE_NATIVE_FEED55 '.str_repeat('f',64)]),'hook_feed55_scope_changed_stop');
+check(monitor_hook_pass_policy(true,1043,0)['pair_limit']===1000,'extension keeps the existing normal write ceiling');
+rejects(fn()=>monitor_hook_pass_policy(false,1043,0),'hook_roster_scope_changed');
+rejects(fn()=>monitor_hook_pass_policy(true,1044,0),'hook_roster_scope_changed');
 $now=instant('2026-11-11T21:20:00Z');$collection='2026-11-11T21:00:00Z';$run='43205530035';
 $gate=monitor_hook_nightly_gate([],$now,$collection,$run);
 check($gate['due']&&$gate['night_date']==='2026-11-12'&&$gate['cycle']['state']==='started','Moscow midnight starts one cycle, not UTC date');

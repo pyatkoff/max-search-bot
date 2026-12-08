@@ -48,3 +48,16 @@ function monitor_hook_native_standing_permit(array $handoff, array $feed, array 
     monitor_price_require($now < $expiry, 'hook_native_permit_expired_stop');
     return $expiry;
 }
+
+/** The existing standing handoff can opt into the exact reviewed FEED55 subset. */
+function monitor_hook_feed55_approved(array $handoff): bool {
+    $prefix = 'PRICE_NATIVE_FEED55 ';
+    $grants = [];
+    foreach (explode("\n", (string) ($handoff['body'] ?? '')) as $line) {
+        if (str_starts_with($line, $prefix)) $grants[] = substr($line, strlen($prefix));
+    }
+    if ($grants === []) return false;
+    monitor_price_require(count($grants) === 1 && defined('HOOK_FEED55_SCOPE_SHA256')
+        && hash_equals(HOOK_FEED55_SCOPE_SHA256, $grants[0]), 'hook_feed55_scope_changed_stop');
+    return true;
+}

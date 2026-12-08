@@ -1,5 +1,5 @@
 """Bundle the existing editor/writer verbatim for the existing collector's CLI hook."""
-import base64, gzip, hashlib, json, pathlib, re, sys
+import base64, gzip, hashlib, io, json, pathlib, re, sys
 
 root = pathlib.Path(__file__).parent
 prefix = '<?php\ndeclare(strict_types=1);\n'
@@ -31,9 +31,23 @@ assert 1 <= len(rows) <= 1000
 assert len({r['tourvisor_hotel_id'] for r in rows}) == len(rows)
 assert len({r['posts'][c] for r in rows for c in ['max','telegram']}) == 2 * len(rows)
 assert all(isinstance(r['tourvisor_hotel_id'], int) and r['tourvisor_hotel_id'] > 0 for r in rows)
+feed55_path = root / 'monitor-price-feed55-approved-20261208.json'
+feed55_scope = feed55_path.read_bytes()
+feed55_sha = hashlib.sha256(feed55_scope).hexdigest()
+assert feed55_sha == '178cbce4cabe82cc84a6d6b9ccf2f40882987193283d4667bae584ab1ef6b8e3'
+addon = json.loads(feed55_scope)
+extra_rows = addon['rows']
+assert addon['schema_version'] == 1 and addon['source_run'] == 48061210170
+assert len(extra_rows) == 43 and len({r['tourvisor_hotel_id'] for r in rows + extra_rows}) == len(rows) + 43
+assert len({r['posts'][c] for r in rows + extra_rows for c in ('max','telegram')}) == 2 * (len(rows) + 43)
+compressed_feed55 = io.BytesIO()
+with gzip.GzipFile(fileobj=compressed_feed55, mode='wb', mtime=0) as archive:
+    archive.write(feed55_scope)
 values = {'HOOK_ACCEPTED_BASE': '8164359eba9a633f3f25d743e534386ecffe622f',
           'HOOK_ROSTER_COUNT': len(rows),
           'HOOK_ROSTER_GZIP_B64': base64.b64encode(packed_roster).decode(),
+          'HOOK_FEED55_SCOPE_SHA256': feed55_sha,
+          'HOOK_FEED55_SCOPE_B64': base64.b64encode(compressed_feed55.getvalue()).decode(),
           'HOOK_RUNTIME_PINS_B64': base64.b64encode(json.dumps(pins).encode()).decode(),
           'HOOK_CONTRACT_B64': base64.b64encode(contract.encode()).decode(),
           'HOOK_EDITOR_B64': base64.b64encode(editor.encode()).decode(),
