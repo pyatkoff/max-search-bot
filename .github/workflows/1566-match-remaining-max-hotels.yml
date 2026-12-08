@@ -1,4 +1,4 @@
-name: "#1566 Shortlist named hotel posts in the second MAX archive"
+name: "#1566 Prepare six old second-channel hotel pairs and classify its full archive"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '3675f31ca1b9665d0b234b5f09bbd627e5da5f48' &&
+      github.event.before == '33ca086d683e1c8758455e8774d871ceedf498a2' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -41,7 +41,7 @@ jobs:
               } finally { ob_end_clean(); }
               $db = ConversationDb::connection();
               $db->exec('START TRANSACTION READ ONLY');
-              $registered = $db->prepare("SELECT pp.external_message_id, v.snapshot_json, v.receipt_json, v.state FROM post_channels pc
+              $registered = $db->prepare("SELECT pp.id AS publication_id, v.id AS version_id, pp.external_message_id, v.snapshot_json, v.receipt_json, v.state FROM post_channels pc
                   JOIN projects p ON p.id=pc.project_id JOIN post_publications pp ON pp.post_channel_id=pc.id
                   JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
                   WHERE p.project_key='anytour' AND pc.platform='max' AND pc.channel_id=?");
@@ -50,6 +50,12 @@ jobs:
               $lists = [];
           $archiveRows = [];
           $maxNames = [];
+          $targetPosts = [];
+          $exactNativeSources = [];
+          $exactSourceRows = json_decode('[{"tv":116932,"source":"https://max.ru/channel_anytour/AaG15qI5McY"},{"tv":123757,"source":"https://max.ru/channel_anytour/AaG3WZNSBGM"},{"tv":1586,"source":"https://max.ru/channel_anytour/AaG3o9ayEyo"},{"tv":4522,"source":"https://max.ru/channel_anytour/AaHqDm5kaKc"},{"tv":73257,"source":"https://max.ru/channel_anytour/AaHqSnDwB0M"},{"tv":33531,"source":"https://max.ru/channel_anytour/AaHryf1LGsY"}]',true,32,JSON_THROW_ON_ERROR);
+          $six = json_decode('[{"tv":116932,"url":"https://max.ru/channel_anytoour/AaI8AoecS9g","name":"Chateau Du Village"},{"tv":4522,"url":"https://max.ru/channel_anytoour/AaH0TQLCUBw","name":"Crowne Plaza Dubai Jumeirah"},{"tv":73257,"url":"https://max.ru/channel_anytoour/AaELdQ77VAQ","name":"Pullman Phu Quoc Beach Resort"},{"tv":33531,"url":"https://max.ru/channel_anytoour/AZ9avfZoZ1w","name":"Savoy Seychelles Resort & Spa"},{"tv":123757,"url":"https://max.ru/channel_anytoour/AZ6TIK9-ZiM","name":"Seher Side Quality Resort & Spa"},{"tv":1586,"url":"https://max.ru/channel_anytoour/AZ3UYNvwO0A","name":"White City Beach"}]',true,32,JSON_THROW_ON_ERROR);
+          $sourceExpected = array_column($exactSourceRows,'tv','source');
+          $targetExpected = array_column($six,'tv','url');
           $sourceMap = json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
           if (($sourceMap['channel_id'] ?? null) !== '-80492244209683') throw new RuntimeException('source_channel_changed');
           $sourceUrls = [];
@@ -90,7 +96,8 @@ jobs:
                       $s = json_decode((string)$row['snapshot_json'],true) ?: [];
                       $r = json_decode((string)$row['receipt_json'],true) ?: [];
                       $tv = (int)($s['metadata']['hotel_catalog_id'] ?? $r['hotel_id'] ?? 0);
-                      if ($tv <= 0) continue;
+                      $localVersion[$name][$mid][] = [(int)$row['publication_id'],(int)$row['version_id']];
+              if ($tv <= 0) continue;
                       $byMid[$mid]['ids'][$tv] = true;
                       if (($r['public_readback_verified'] ?? false) === true || ($r['public_readback_verified'] ?? null) === 1) {
                           $byMid[$mid]['verified'][$tv] = true;
@@ -121,6 +128,21 @@ jobs:
                           $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message) ?? [];
                           $caption = trim((string)($snapshot['text'] ?? ''));
                           $attachments = (array)($snapshot['attachments'] ?? []);
+                  if ($name === 'channel_anytoour') {
+                      $targetPosts[$url ?: $mid] = ['mid'=>$mid,'url'=>$url,'published_ms'=>$stamp,'has_caption'=>$caption!=='',
+                          'media'=>array_column($attachments,'type'),'known_tv'=>array_map('intval',array_keys($byMid[$mid]['ids']??[]))];
+                  }
+                  if (isset($sourceExpected[$url]) || isset($targetExpected[$url])) {
+                      $stableMedia = [];
+                      foreach ($attachments as $entry) $stableMedia[] = [(string)($entry['type']??''),(string)($entry['photo_id']??$entry['video_id']??'')];
+                      $proof = ['mid'=>$mid,'published_ms'=>$stamp,'first_lines'=>mb_substr(implode("\n",array_slice(explode("\n",$caption),0,3)),0,220),
+                          'versions'=>$localVersion[$name][$mid]??[],'media_types'=>array_column($attachments,'type'),
+                          'stable_media'=>count($stableMedia)>0 && !in_array('',array_column($stableMedia,1),true),
+                          'snapshot_sha256'=>hash('sha256',json_encode([$mid,$stamp,$caption,$stableMedia,$snapshot['keyboard']??[],$snapshot['markup']??[]],JSON_THROW_ON_ERROR)),
+                          'keyboard_rows'=>count($snapshot['keyboard']??[]),'canonical_source_map_tv'=>$sourceUrls[$url]??null];
+                      if (isset($sourceExpected[$url])) $exactNativeSources[$sourceExpected[$url]] = $proof;
+                      if (isset($targetExpected[$url])) $targetVerified[$targetExpected[$url]] = $proof;
+                  }
                   if ($name === 'channel_anytoour' && $caption !== '' && str_starts_with($url,'https://max.ru/'.$name.'/')) {
                       $archiveRows[$url] = ['caption'=>$caption,'media'=>array_column($attachments,'type')];
                   }
@@ -242,13 +264,14 @@ jobs:
               $name = $normalize($core);
               if (mb_strlen($name,'UTF-8') >= 10 && str_contains($name,' ')) $catalog[$name][$tv] = (string)$core;
           }
-          $hits = []; $multi = 0; $protectedDuplicate = [];
+          $hits = []; $multi = 0; $protectedDuplicate = []; $captionHits = [];
           foreach ($archiveRows as $url=>$post) {
               $caption = $normalize($post['caption']);
               $matched = [];
               foreach ($catalog as $name=>$hotelIds) {
                   if (str_contains(' '.$caption.' ',' '.$name.' ')) $matched += $hotelIds;
               }
+              $captionHits[$url] = array_map('intval',array_keys($matched));
               if (count($matched) > 1) { $multi++; continue; }
               if (count($matched) !== 1) continue;
               $tv = array_key_first($matched);
@@ -259,6 +282,31 @@ jobs:
           $out['named_candidate_scan'] = ['feed_titles'=>count($maxNames),'distinct_full_names'=>count($catalog),
               'multi_hotel_posts_excluded'=>$multi,'duplicate_old_channel_tv_excluded'=>count($protectedDuplicate),
               'unique_candidates'=>count($shortlist),'candidates'=>array_map(static fn(array $entries)=>$entries[0],array_slice($shortlist,0,45))];
+          $out['first_six_pair_checks'] = [];
+          foreach ($six as $row) {
+              $tv = $row['tv']; $proof = $targetVerified[$tv]??null; $src = $exactNativeSources[$tv]??null;
+              $out['first_six_pair_checks'][] = ['tv'=>$tv,'target'=>$row['url'],'target_proof'=>$proof,'source_proof'=>$src,
+                  'overlaps_old_channel'=>isset($tvSets['anytour'][$tv]),
+                  'exact_caption_catalog_tv'=>($captionHits[$row['url']]??[])===[$tv]];
+          }
+          $classCounts = [];
+          $inventory = [];
+          foreach ($targetPosts as $row) {
+              $candidateTv = $captionHits[$row['url']]??[];
+              $isMulti = count($candidateTv)>1;
+              $class = 'other_or_unidentified';
+              if ($isMulti) $class = 'multi_hotel_exact_mentions';
+              elseif ($row['media'] === ['image']) $class = 'single_photo';
+              elseif ($row['media'] === ['video'] && count($candidateTv)===1) $class = 'named_single_video';
+              elseif ($row['media'] === ['video'] && !$row['has_caption']) $class = 'captionless_video';
+              elseif ($row['media'] === ['video']) $class = 'captioned_video_hotel_unconfirmed';
+              if (!isset($targetExpected[$row['url']])) $classCounts[$class] = ($classCounts[$class]??0)+1;
+              $inventory[] = ['url'=>$row['url'],'mid'=>$row['mid'],'category'=>$class,'catalog_name_match_tv'=>$candidateTv,
+                  'accepted_in_first_channel'=>array_values(array_filter($candidateTv,static fn(int $tv)=>isset($tvSets['anytour'][$tv]))),
+                  'first_wave'=>isset($targetExpected[$row['url']])];
+          }
+          $out['remaining_archive_class_counts'] = $classCounts;
+          echo 'SECOND_MAX_ARCHIVE_ROWS ',json_encode($inventory,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
           $out['observed_at'] = gmdate(DATE_ATOM);
               $out['ok'] = true;
           } catch (Throwable $e) {
