@@ -137,6 +137,28 @@ decorationCheck('empty input and zero limit read no summaries',ManagerLeadInboxS
 echo 'MINE_PAGE_FIXTURE '.json_encode(['candidates'=>count($candidates),'page'=>count($mine),'before'=>$fullWork,'after'=>$mineWork])."\n";
 echo 'QUEUE_PAGE_FIXTURE '.json_encode(['candidates'=>count($candidates),'page'=>count($page),'before'=>$fullWork,'after'=>$pageWork])."\n";
 
+// Compare the previous Mine path against the new page selection, alternating
+// order to limit warm-cache bias. Timing is evidence, not a flaky CI gate.
+$beforeMs=[];$afterMs=[];
+$oldMine=static fn()=>array_slice(ManagerLeadInboxService::sortMine(
+    ManagerLeadInboxService::filter(ManagerLeadInboxService::decorate($candidates,7))),0,100);
+$newMine=static fn()=>ManagerLeadInboxService::decoratePageCandidates($candidates,7,'mine','','','',100);
+for($i=0;$i<9;++$i){
+    foreach($i%2===0?['before','after']:['after','before'] as $variant){
+        $started=hrtime(true);
+        $result=$variant==='before'?$oldMine():$newMine();
+        $elapsed=(hrtime(true)-$started)/1e6;
+        if($result!==$mine)throw new RuntimeException('paired_mine_page_mismatch');
+        if($variant==='before')$beforeMs[]=$elapsed;else$afterMs[]=$elapsed;
+    }
+}
+sort($beforeMs);sort($afterMs);
+echo 'MINE_PAIRED_FIXTURE '.json_encode(['driver'=>$pdo->getAttribute(PDO::ATTR_DRIVER_NAME),
+    'samples'=>count($beforeMs),'before_median_ms'=>round($beforeMs[4],3),'after_median_ms'=>round($afterMs[4],3),
+    'before_max_ms'=>round(max($beforeMs),3),'after_max_ms'=>round(max($afterMs),3),'production_speedup'=>null])."\n";
+decorationCheck('nine paired Mine runs preserve the exact page',count($beforeMs)===9&&count($afterMs)===9);
+
+
 // Native CI and local paired runs load the exact pinned pre-change source.
 $baselinePath=getenv('MANAGER_INBOX_DECORATION_BASELINE_FILE');
 if(is_string($baselinePath)&&$baselinePath!==''){
