@@ -89,6 +89,20 @@ checkSplit('replies cannot call the hotel collector',
 $badCollector=rpcSplit('tools/call',['name'=>'hotel_work_collector_status','arguments'=>['command'=>'id']]);
 checkSplit('collector status permits no caller-selected operation',
     ($services['hotels']->handle($badCollector,1,$h['connection_id'],$h['scopes'])['error']['code']??0)===-32602);
+$sourceRpc=rpcSplit('tools/call',['name'=>'hotel_work_collector_submit_source','arguments'=>[
+    'version'=>219,'sha256'=>str_repeat('a',64),'bytes'=>123,
+    'source_url'=>'https://sdmntprexample.oaiusercontent.com/private/file?test=synthetic']]);
+checkSplit('replies cannot submit a collector source',
+    ($services['replies']->handle($sourceRpc,1,$r['connection_id'],$r['scopes'])['error']['code']??0)===-32601);
+$sourceResponse=$services['hotels']->handle($sourceRpc,1,$h['connection_id'],$h['scopes']);
+checkSplit('the hotel grant cannot authorize a different snapshot pin',
+    ($sourceResponse['result']['structuredContent']['state']??null)==='release_not_authorized');
+$sourceRpc['params']['arguments']['bytes']=272707918;
+$sourceRpc['params']['arguments']['sha256']='674e1282315a0592dc84436ff9841c1e564dbf7715488fe8d17d0324fa2c7fe7';
+$sourceResponse=$services['hotels']->handle($sourceRpc,1,$h['connection_id'],$h['scopes']);
+checkSplit('hotel input is confined to the production APP path and does not touch the queue store',
+    ($sourceResponse['result']['structuredContent']['state']??null)==='input_unavailable'
+    && count($calls)===$beforeCollectorCalls);
 // Delivery repair stays on the same hotel OAuth owner and never gains a host capability.
 $repairCalls=[];
 $repairStore=static function(string $operation,array $arguments)use(&$repairCalls):array {

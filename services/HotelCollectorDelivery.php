@@ -1,17 +1,21 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/HotelCollectorStatus.php';
+require_once __DIR__.'/HotelCollectorInput.php';
 
 /** One approved desired snapshot, carried by the existing HOTEL cron. */
 final class HotelCollectorDelivery
 {
     private const LIMIT = 536870912;
     private const APP_ROOT = '/var/www/anytoour/data/www/app.anytoour.ru';
+    private const BOOTSTRAP_RELEASE = ['version'=>219,'bytes'=>272707918,
+        'sha256'=>'674e1282315a0592dc84436ff9841c1e564dbf7715488fe8d17d0324fa2c7fe7'];
 
     public function __construct(
         private string $directory,
         private Closure $current,
         private Closure $stage,
+        private ?Closure $openSource = null,
     ) {}
 
     private static function directory(string $appRoot): ?string
@@ -25,11 +29,27 @@ final class HotelCollectorDelivery
     public static function onCron(string $appRoot): void
     {
         $directory = self::directory($appRoot);
-        if ($directory===null || !is_file($directory.'/approved-release.json')) return;
+        if ($directory===null) return;
         $delivery = new self($directory,
             static fn()=>HotelCollectorStatus::snapshot($appRoot),
             static fn(int $version,string $sha256,$source)=>HotelCollectorStatus::stage($appRoot,$version,$sha256,$source));
         $delivery->tick();
+    }
+
+    public static function submitSource(string $appRoot, array $fields): array
+    {
+        foreach (self::BOOTSTRAP_RELEASE as $key=>$expected) {
+            if (($fields[$key]??null)!==$expected) return ['ok'=>false,'state'=>'release_not_authorized'];
+        }
+        $directory = self::directory($appRoot);
+        return $directory===null ? ['ok'=>false,'state'=>'input_unavailable']
+            : HotelCollectorInput::submit($directory,$fields,time());
+    }
+
+    public static function inputStatus(string $appRoot): ?array
+    {
+        $directory = self::directory($appRoot);
+        return $directory===null ? null : HotelCollectorInput::status($directory,time());
     }
 
     public static function latest(string $appRoot): ?array
@@ -48,7 +68,7 @@ final class HotelCollectorDelivery
     public function tick(): void
     {
         $manifest = $this->directory.'/approved-release.json';
-        if (!is_file($manifest)) return;
+        if (!is_file($manifest) && !is_file($this->directory.'/pending-source.json')) return;
         $lockPath = $this->directory.'/delivery.lock';
         if (is_link($lockPath)) return;
         $mask = umask(0077);
@@ -56,6 +76,7 @@ final class HotelCollectorDelivery
         if (!is_resource($lock)) return;
         try {
             if (!flock($lock,LOCK_EX|LOCK_NB)) return;
+            if (HotelCollectorInput::prepare($this->directory,time(),$this->openSource)) return;
             $release = self::smallJson($manifest);
             if (!self::validRelease($release)) return;
             $version = $release['version'];
