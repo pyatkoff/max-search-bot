@@ -1,0 +1,24 @@
+name: Find unused historical Telegram photos and read TV2457 ROUTE
+on:
+  push:
+    branches: [audit/telegram-new-reserves-route2457-20261208]
+permissions:
+  contents: read
+jobs:
+  public-evidence:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read public archive and installed Telegram offer
+        run: python3 audit/tg-mass-reserve-scan.py
+      - name: Retain archive and resolver evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegram-mass-reserve-proof
+          path: telegram-mass-reserve-proof.json
+          if-no-files-found: error
