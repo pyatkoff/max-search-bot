@@ -7,13 +7,18 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $inspect = $argc === 2 && $argv[1] === '--status';
-if (!$inspect && ($argc > 3 || ($argc >= 2 && preg_match('/\A(?:20|25|30|35|40|45|50)\z/D', $argv[1]) !== 1)
+$resume = ($argv[1] ?? null) === '--resume';
+if ($resume && ($argc > 3 || ($argc === 3 && !preg_match('/\A(?:20|25|30|35|40|45|50)\z/D', $argv[2])))) {
+    fwrite(STDERR, "Usage: php tools/anytour_archive_benchmark_pilot.php --resume [20|25|30|35|40|45|50]\n");
+    exit(2);
+}
+if (!$inspect && !$resume && ($argc > 3 || ($argc >= 2 && preg_match('/\A(?:20|25|30|35|40|45|50)\z/D', $argv[1]) !== 1)
     || ($argc === 3 && (filter_var($argv[2], FILTER_VALIDATE_INT) === false || (int)$argv[2] < 0)))) {
-    fwrite(STDERR, "Usage: php tools/anytour_archive_benchmark_pilot.php [20|25|30|35|40|45|50] [after_row] or --status\n");
+    fwrite(STDERR, "Usage: php tools/anytour_archive_benchmark_pilot.php [20|25|30|35|40|45|50] [after_row] or --status or --resume\n");
     exit(2);
 }
 
-require_once dirname(__DIR__) . '/services/AnyTourArchiveBenchmarkPilot.php';
+require_once dirname(__DIR__) . '/services/AnyTourArchiveBenchmarkCheckpoint.php';
 require_once dirname(__DIR__) . '/services/VirtualReplySourceReader.php';
 require_once dirname(__DIR__) . '/services/VirtualReplySampling.php';
 
@@ -29,6 +34,11 @@ function archiveBenchmarkOutputState(string $directory): string
     if ($files === false) return 'unknown';
     $found = false;
     foreach ($files as $name) {
+        if (in_array($name, ['state.json', 'state.pending.json'], true)) {
+            if (!ManagerQwenShadowLedger::privateFile($directory . '/' . $name)) return 'unknown';
+            $found = true;
+            continue;
+        }
         if (!str_starts_with($name, 'pilot-')) continue;
         if (preg_match('/\Apilot-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}\.jsonl\z/D', $name) !== 1
             || !ManagerQwenShadowLedger::privateFile($directory . '/' . $name)) return 'unknown';
@@ -46,7 +56,10 @@ try {
         echo 'ARCHIVE_BENCHMARK_STATE ' . archiveBenchmarkOutputState($private) . "\n";
         exit;
     }
-    if (archiveBenchmarkOutputState($private) === 'unknown') throw new RuntimeException('benchmark_output_unknown');
+    $output = archiveBenchmarkOutputState($private);
+    if ($output === 'unknown' || ($resume && $output !== 'published') || (!$resume && $output === 'published')) {
+        throw new RuntimeException('benchmark_output_guard');
+    }
     $stage = 'app_configuration';
     require_once $root . '/config.php';
     require_once $root . '/services/ProjectAccessService.php';
@@ -72,10 +85,11 @@ try {
         throw new RuntimeException('benchmark_pilot_busy');
     }
     $stage = 'output_guard';
-    if (archiveBenchmarkOutputState($private) !== 'empty') throw new RuntimeException('benchmark_output_exists');
+    $output = archiveBenchmarkOutputState($private);
+    if ($output !== ($resume ? 'published' : 'empty')) throw new RuntimeException('benchmark_output_guard');
     $stage = 'split_key';
     $keyPath = $private . '/split.key';
-    if (@lstat($keyPath) === false && file_put_contents($keyPath, random_bytes(32), LOCK_EX) !== 32) {
+    if (@lstat($keyPath) === false && ($resume || file_put_contents($keyPath, random_bytes(32), LOCK_EX) !== 32)) {
         throw new RuntimeException('benchmark_key_write');
     }
     if (!ManagerQwenShadowLedger::privateFile($keyPath)) throw new RuntimeException('benchmark_key_mode');
@@ -84,27 +98,28 @@ try {
 
     $allows = static fn(string $peer): bool => AnyTourArchiveBenchmarkPilot::evalPeer($peer, $key)
         && $sampling->allowsArchiveDevelopmentReplay($peer);
+    $target = (int)($argv[$resume ? 2 : 1] ?? 40);
+    $stage = 'checkpoint_load';
+    $checkpoint = new AnyTourArchiveBenchmarkCheckpoint($private, AnyTourArchiveBenchmarkCheckpoint::contract($key), $target);
+    $loaded = $checkpoint->load($resume, $resume ? 0 : (int)($argv[2] ?? 0));
+    $state = $loaded['state'];
     $stage = 'archive_scan';
     $result = AnyTourArchiveBenchmarkPilot::collect(
         static fn(int $after, int $limit): array => $reader->scan('telegram_archive', $after, $limit),
         static fn(int $id): ?array => $reader->archiveBenchmarkPair($id, $allows),
-        $key, (int)($argv[1] ?? 40), (int)($argv[2] ?? 0)
+        $key, $target, max($state['last_scanned_id'], $state['legacy_after']), $state['cases']
     );
-    $written = false;
-    if ($result['rows']) {
-        $stage = 'private_write';
-        $path = $private . '/pilot-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(6)) . '.jsonl';
-        $temporary = $path . '.tmp';
-        $bytes = implode("\n", array_map(ManagerQwenShadowLedger::json(...), $result['rows'])) . "\n";
-        if (file_put_contents($temporary, $bytes, LOCK_EX) !== strlen($bytes)
-            || !ManagerQwenShadowLedger::privateFile($temporary) || !rename($temporary, $path)) {
-            @unlink($temporary);
-            throw new RuntimeException('benchmark_jsonl_write');
-        }
-        $written = true;
-    }
-    echo ManagerQwenShadowLedger::json($result['summary'] + ['private_jsonl_written' => $written]) . "\n";
+    $stage = 'checkpoint_commit';
+    $checkpoint->commit($loaded, $result);
+    echo ManagerQwenShadowLedger::json(
+        $result['summary'] + ['private_jsonl_written' => $result['summary']['total_accepted'] > 0]
+    ) . "\n";
 } catch (Throwable $ignored) {
+    if ($stage === 'checkpoint_load' && $ignored instanceof RuntimeException
+        && $ignored->getMessage() === 'benchmark_contract_changed') {
+        $stage = 'checkpoint_contract';
+    }
     fwrite(STDERR, 'archive_pilot_stage=' . $stage . "\n");
     exit(1);
 }
+

@@ -18,7 +18,7 @@ jobs:
       group: anytour-archive-jsonl-pilot
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 23
     steps:
       - name: Check out the exact installed source
         uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node tools/anytour_archive_benchmark_launch.js >> "$GITHUB_OUTPUT"
 
-      - name: Run the private pilot and print only aggregate counts
+      - name: Run bounded APP ticks and print only aggregate counts
         env:
           TARGET_SHA: ${{ steps.release.outputs.application_sha }}
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -75,7 +75,7 @@ jobs:
               "cd '$root' || { echo archive_pilot_stage=app_root >&2; exit 92; }; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || { echo archive_pilot_stage=app_revision >&2; exit 93; }; /usr/bin/timeout 70s /usr/bin/php tools/anytour_archive_benchmark_pilot.php $argument" \
               > "$summary" 2> "$errors" || {
                 local rc=$?
-                grep -E '^archive_pilot_stage=(app_root|app_revision|output_guard|app_configuration|app_project|app_access|database_scope|private_directory|private_lock|split_key|archive_scan|private_write)$' "$errors" | tail -n 1 >&2 || true
+                grep -E '^archive_pilot_stage=(app_root|app_revision|output_guard|app_configuration|app_project|app_access|database_scope|private_directory|private_lock|split_key|checkpoint_load|checkpoint_contract|archive_scan|checkpoint_commit)$' "$errors" | tail -n 1 >&2 || true
                 printf 'archive_pilot_app_command_failed exit=%d\n' "$rc" >&2
                 return "$rc"
               }
@@ -84,18 +84,20 @@ jobs:
           case "$(cat "$summary")" in
             'ARCHIVE_BENCHMARK_STATE absent'|'ARCHIVE_BENCHMARK_STATE empty')
               echo 'ARCHIVE_BENCHMARK_PREVIOUS no_private_export'
+              argument=40
               ;;
             'ARCHIVE_BENCHMARK_STATE published')
               echo 'ARCHIVE_BENCHMARK_PREVIOUS private_export_exists'
-              exit 0
+              argument=--resume
               ;;
             *)
               echo 'archive_pilot_previous_output_unresolved' >&2
               exit 1
               ;;
           esac
-          archive_on_app 40
-          python3 - "$summary" <<'PY'
+          for ((tick=1; tick<=24; tick++)); do
+            archive_on_app "$argument"
+            status="$(python3 - "$summary" <<'PY'
           import json, pathlib, sys
           path = pathlib.Path(sys.argv[1])
           def check(condition):
@@ -106,11 +108,12 @@ jobs:
               data = json.loads(path.read_text())
               counts = ('initial_request', 'changed_requirements', 'details', 'incomplete', 'no_contact')
               rejections = ('ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
-                            'redaction', 'quota_full', 'source_changed')
+                            'redaction', 'quota_full', 'source_changed', 'legacy_lookup')
               def bounded(value, cap):
                   return type(value) is int and 0 <= value <= cap
               check(type(data) is dict and set(data) == {'target', 'per_category_quota', 'scanned', 'accepted',
-                    'elapsed_ms', 'categories', 'rejected', 'stop', 'private_jsonl_written'})
+                    'elapsed_ms', 'categories', 'rejected', 'stop', 'private_jsonl_written', 'details_fallback',
+                    'total_details_fallback', 'total_categories', 'total_accepted'})
               check(type(data['target']) is int and data['target'] == 40
                     and type(data['per_category_quota']) is int and data['per_category_quota'] == 8)
               check(bounded(data['accepted'], 40) and bounded(data['scanned'], 2400)
@@ -121,9 +124,30 @@ jobs:
                     and all(bounded(data['rejected'][key], 2400) for key in rejections))
               check(data['accepted'] == sum(data['categories'].values())
                     and data['scanned'] == data['accepted'] + sum(data['rejected'].values()))
-              check(data['stop'] in ('quota_reached', 'source_exhausted', 'scan_budget')
-                    and data['private_jsonl_written'] is (data['accepted'] > 0))
+              check(type(data['total_categories']) is dict and set(data['total_categories']) == set(counts)
+                    and all(bounded(data['total_categories'][key], 8)
+                            and data['total_categories'][key] >= data['categories'][key] for key in counts))
+              check(bounded(data['total_accepted'], 40)
+                    and data['total_accepted'] == sum(data['total_categories'].values()))
+              check(bounded(data['details_fallback'], data['categories']['details'])
+                    and bounded(data['total_details_fallback'], data['total_categories']['details'])
+                    and data['details_fallback'] <= data['total_details_fallback'])
+              check(data['stop'] in ('quota_reached', 'source_exhausted', 'scan_budget', 'legacy_reconciled')
+                    and (data['stop'] == 'quota_reached') == (data['total_accepted'] == 40)
+                    and data['private_jsonl_written'] is (data['total_accepted'] > 0))
           except (ValueError, KeyError, TypeError, OSError):
               sys.exit('archive_pilot_summary_unavailable')
-          print('ARCHIVE_BENCHMARK_PILOT ' + json.dumps(data, ensure_ascii=True, separators=(',', ':')))
+          print('ARCHIVE_BENCHMARK_PILOT ' + json.dumps(data, ensure_ascii=True, separators=(',', ':')), file=sys.stderr)
+          print(data['stop'])
           PY
+            )"
+            case "$status" in
+              quota_reached|source_exhausted)
+                printf 'ARCHIVE_BENCHMARK_STOP %s\n' "$status"
+                exit 0
+                ;;
+              scan_budget|legacy_reconciled) argument=--resume ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo 'ARCHIVE_BENCHMARK_STOP workflow_tick_budget'
