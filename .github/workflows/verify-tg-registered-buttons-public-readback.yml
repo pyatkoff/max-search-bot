@@ -1,0 +1,47 @@
+name: Read public Telegram button results
+run-name: Read public Telegram button results for 48053742605
+on:
+  push:
+    branches: [audit/tg-registered-buttons-public-readback-48053742605]
+    paths: [.github/workflows/verify-tg-registered-buttons-public-readback.yml]
+permissions:
+  contents: read
+jobs:
+  public-readback:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact installed verifier
+        uses: actions/checkout@v4
+        with:
+          ref: f80b2003c52770c70f3e6dd58827271e696e4be7
+          persist-credentials: false
+      - name: Verify the button and unchanged public content
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f80b2003c52770c70f3e6dd58827271e696e4be7'
+          php <<'PHP'
+          <?php
+          require 'tools/anytour_existing_post_batch.php';
+          $plan = AnyTourPublisherHotelButtonWave::plan(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST);
+          if (array_column($plan['rows'], 'target_message_id') !== ['1725','1706','1056','1077']) {
+              exit(2);
+          }
+          foreach ($plan['rows'] as $entry) {
+              $observations = [];
+              foreach (['new' => $entry['button_url'], 'prior' => null] as $expected => $url) {
+                  try {
+                      AnyTour\ExistingPostBatch\publisherHotelButtonWaveTarget($entry, $url);
+                      $observations[$expected] = 'verified';
+                      break;
+                  } catch (RuntimeException $error) {
+                      $reason = $error->getMessage();
+                      $observations[$expected] = preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed';
+                  }
+              }
+              echo json_encode(['message_id'=>$entry['target_message_id'], 'hotel_id'=>$entry['hotel_id'],
+                  'observations'=>$observations], JSON_THROW_ON_ERROR), PHP_EOL;
+          }
+          PHP
