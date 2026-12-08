@@ -1,199 +1,23 @@
-name: "#1566 Release exactly artifact 16219794842 in the big MAX channel"
+name: "#1566 Confirm retirement of the one-time MAX sender"
 on:
   push:
     branches: ['ops/1566-final-seven-16219794842']
-    paths: ['tools/direct_demand/operations/max-existing-photo/activate-final-seven-16219794842.json']
+    paths:
+      - '.github/workflows/1566-final-seven-exact-package-release.yml'
+      - 'tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php'
 permissions:
   contents: read
-  actions: read
-concurrency:
-  group: anytour-authorized-channel-publication
-  cancel-in-progress: false
 jobs:
-  publish:
-    if: >-
-      github.repository == 'pyatkoff/max-search-bot' &&
-      github.event.sender.id == 226193297 &&
-      github.event.before == 'ba53aafca88d6fb053b344d0ff2aa5cf5cd9dad7' &&
-      github.event.created == false && github.event.forced == false &&
-      github.run_attempt == 1
+  verify_retired:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Verify the exact activation, original release and green fresh preparation
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Confirm the retired branch has no sender
         run: |
           set -euo pipefail
-          jq -e --arg app '349604d708c18125dd338900eb12aefe9d020bb3' '.artifact_id==16219794842 and .sha256=="108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884" and .tv_ids==[15917,1493,37168,37364,970,75040,17669] and .channel=="-68765999669267" and .app==$app and .prior_preflight==48168618989 and .release_slot==48168363682' tools/direct_demand/operations/max-existing-photo/activate-final-seven-16219794842.json >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48168618989" |
-            jq -e '.conclusion=="success" and .run_attempt==1 and .head_sha=="ba53aafca88d6fb053b344d0ff2aa5cf5cd9dad7"' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48168618989/jobs" |
-            jq -e 'any(.jobs[]; .id==147840344454 and .conclusion=="success")' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/48168363682" |
-            jq -e '.conclusion=="success" and .head_sha=="349604d708c18125dd338900eb12aefe9d020bb3" and .run_attempt==1' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" | jq -e '.object.sha=="349604d708c18125dd338900eb12aefe9d020bb3"' >/dev/null
-          gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
-            jq -e '.user.id==226193297 and .body=="PR1920: установлено, выпуск свободен"' >/dev/null
-      - name: Authenticate immutable package and validate its entry point
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p pub
-          artifact=/repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842
-          gh api /repos/$GITHUB_REPOSITORY/actions/runs/48166954296 |
-            jq -e '.conclusion=="success" and .head_sha=="da72214587ebcb592a7b6965b0d4c26f45e0c0d7" and .run_attempt==1' >/dev/null
-          gh api "$artifact" | jq -e '.workflow_run.id==48166954296 and .digest=="sha256:108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884" and .expired==false' >/dev/null
-          gh api "$artifact/zip" > pub/16219794842.zip
-          printf '%s  pub/16219794842.zip\n' 108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884 | sha256sum --check
           php -l tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
-          php -l tools/direct_demand/operations/max-existing-photo/read-final-seven.php
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Apply the exact seven once under the production editor lease
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
-                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          mkdir -p pub/packet
-          cp pub/16219794842.zip tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php tools/direct_demand/operations/max-existing-photo/read-final-seven.php pub/packet/
-          tar -C pub/packet -cf - 16219794842.zip prepare-new-photos.php read-final-seven.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; umask 077; d=$(mktemp -d /tmp/anytour-final-seven-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=349604d708c18125dd338900eb12aefe9d020bb3 NATIVE_RUN_ID='${GITHUB_RUN_ID}' php "$d/prepare-new-photos.php" --apply-final-seven "$d/16219794842.zip"' > pub/apply.json || test -s pub/apply.json
-          jq -c . pub/apply.json
-          jq -e '.ok and .state=="native_complete_pending_independent_readback" and (.rows|length)==7' pub/apply.json
-      - name: Save apply receipt
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1566-final-seven-apply
-          path: pub/apply.json
-          retention-days: 30
-          if-no-files-found: warn
-      - name: Remove runner-only connection files
-        if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
-
-  independent_readback:
-    needs: publish
-    if: always() && needs.publish.result != 'skipped' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Fetch the authorized input for independent verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p pub
-          artifact=/repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842
-          gh api /repos/$GITHUB_REPOSITORY/actions/runs/48166954296 |
-            jq -e '.conclusion=="success" and .head_sha=="da72214587ebcb592a7b6965b0d4c26f45e0c0d7" and .run_attempt==1' >/dev/null
-          gh api "$artifact" | jq -e '.workflow_run.id==48166954296 and .digest=="sha256:108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884" and .expired==false' >/dev/null
-          gh api "$artifact/zip" > pub/16219794842.zip
-          printf '%s  pub/16219794842.zip\n' 108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884 | sha256sum --check
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Read the original receipts and independently verify each public post
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
-                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          mkdir -p pub/packet
-          cp pub/16219794842.zip tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php tools/direct_demand/operations/max-existing-photo/read-final-seven.php pub/packet/
-          tar -C pub/packet -cf - 16219794842.zip prepare-new-photos.php read-final-seven.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; umask 077; d=$(mktemp -d /tmp/anytour-final-seven-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=349604d708c18125dd338900eb12aefe9d020bb3 NATIVE_RUN_ID='${GITHUB_RUN_ID}' php "$d/read-final-seven.php" "$d/16219794842.zip"' > pub/readback.json || test -s pub/readback.json
-          jq -c . pub/readback.json
-          jq -e '.ok and .provider_writes==0 and .db_writes==0' pub/readback.json
-      - name: Save readback receipt
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1566-final-seven-readback
-          path: pub/readback.json
-          retention-days: 30
-          if-no-files-found: warn
-      - name: Remove runner-only connection files
-        if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
-
+          grep -F "'reason'=>'max_batch_publication_disabled'" tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
+          ! grep -Eq 'applyFinalSevenOnce|apply-final-seven|MaxTransport::request' tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php
