@@ -1,5 +1,5 @@
 name: Read-only archive release admission
-run-name: Read-only admission PR 1911 2e9132df4567ce78950d577051ae71e8d2ba314f
+run-name: Read-only admission PR 1913 348ceeaf9541f8ae445ff5101d516bbc05eb50d1
 
 on:
   push:
@@ -21,12 +21,12 @@ jobs:
       - name: Checkout the exact current release policy
         uses: actions/checkout@v4
         with:
-          ref: 94cad533a93598ea17b0fcdbaf2063f95d1c9f2b
+          ref: b89282dac723177cc56848477a38af305e78a397
           persist-credentials: false
-      - name: Run the canonical final admission for PR 1911
+      - name: Run the canonical final admission for PR 1913
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '94cad533a93598ea17b0fcdbaf2063f95d1c9f2b'
-          node tools/release_priority.js --admit 1911 '2e9132df4567ce78950d577051ae71e8d2ba314f' '94cad533a93598ea17b0fcdbaf2063f95d1c9f2b'
+          test "$(git rev-parse HEAD)" = 'b89282dac723177cc56848477a38af305e78a397'
+          node tools/release_priority.js --admit 1913 '348ceeaf9541f8ae445ff5101d516bbc05eb50d1' 'b89282dac723177cc56848477a38af305e78a397'
