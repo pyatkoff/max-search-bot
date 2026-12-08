@@ -3642,7 +3642,36 @@ async function heartbeat1751JobVisibilityCases() {
   await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_job_invalid');
 }
 
-async function main(){await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
+async function archivePilotRunVisibilityCases() {
+  const {verifyOriginalRun} = require('../tools/anytour_archive_benchmark_launch');
+  const sha = H('archive resume');
+  const branch = 'ops/anytour-archive-jsonl-pilot-' + sha;
+  const run = {id: 771, workflow_id: 552, head_sha: sha, head_branch: branch, event: 'create', run_attempt: 1};
+  const inventory = (...workflow_runs) => ({total_count: workflow_runs.length, workflow_runs});
+  const other = {...run, id: 772, workflow_id: 553};
+  const expectedPath = '/actions/runs?branch=' + encodeURIComponent(branch) + '&event=create&per_page=100';
+  const responses = [inventory(), inventory(other), inventory(other, run)];
+  const waits = [];
+  await verifyOriginalRun(async path => {
+    equal(path, expectedPath);
+    return responses.shift();
+  }, branch, run, async ms => { waits.push(ms); });
+  equal(waits, [2000, 2000], 'wait for indexing only while the matching workflow is absent');
+  await refuses(() => verifyOriginalRun(async () => inventory({...run, id: 773}), branch, run),
+    'archive_pilot_repeat_forbidden');
+  await refuses(() => verifyOriginalRun(async () => inventory(run, {...run, id: 773}), branch, run),
+    'archive_pilot_repeat_forbidden');
+  await refuses(() => verifyOriginalRun(async () => inventory({...run, run_attempt: 2}), branch, run),
+    'archive_pilot_repeat_forbidden');
+  await refuses(() => verifyOriginalRun(async () => ({total_count: 2, workflow_runs: [run]}), branch, run),
+    'archive_pilot_run_inventory_incomplete');
+  let reads = 0;
+  await refuses(() => verifyOriginalRun(async () => { reads++; return inventory(); }, branch, run, async () => {}),
+    'archive_pilot_run_not_indexed');
+  equal(reads, 8, 'the branch listing must appear within the fixed read budget');
+}
+
+async function main(){await archivePilotRunVisibilityCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
