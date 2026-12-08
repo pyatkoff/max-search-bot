@@ -499,6 +499,8 @@ $history = ['source_kind' => 'desktop_import', 'bot_key' => null, 'connection_id
 $caseAt = 1792490400;
 $unsafe = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур в "@ab"', $caseAt, $history, 'anytour', 100, $evalChats[0]);
 sourceArchive($benchmarkDb, 2, 'manager', 'Подберу варианты.', $caseAt + 1, $history, 'anytour', 100, $evalChats[0]);
+sourceArchive($benchmarkDb, 3, 'customer', 'Хочу тур на июнь', $caseAt + 2, $history, 'anytour', 100, $evalChats[0]);
+sourceArchive($benchmarkDb, 4, 'manager', 'Уточню, контакт @ab', $caseAt + 3, $history, 'anytour', 100, $evalChats[0]);
 $withheld = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур на следующие выходные', $caseAt, $history, 'anytour', 100, $trainChat);
 sourceArchive($benchmarkDb, 2, 'manager', 'Посмотрю варианты.', $caseAt + 1, $history, 'anytour', 100, $trainChat);
 $scenario = [
@@ -531,18 +533,36 @@ sourceCheck('benchmark pair stops the frozen prefix before the observed manager 
 sourceCheck('benchmark pair does not retrieve the answer outside the eval peer split',
     !isset($benchmarkReader->archiveBenchmarkPair($withheld, $allowedPeer)['human_manager_reply']));
 
+$readBenchmark = static function (int $id) use ($benchmarkReader, $allowedPeer, $questionIds): ?array {
+    $source = $benchmarkReader->archiveBenchmarkPair($id, $allowedPeer);
+    if ($source !== null && $id === $questionIds[0]) {
+        $source['payload']['origin_post'] = [
+            'title' => 'Подбор @fixture_post',
+            'caption' => 'Связь +7 (900) 000-00-00',
+            'source_id' => 'PRIVATE_POST_SOURCE',
+        ];
+        $source['payload']['verified_company_facts'] = [
+            ['text' => 'Справки person@example.test', 'source' => 'PRIVATE_FACT_SOURCE'],
+        ];
+    }
+    return $source;
+};
 $pilot = AnyTourArchiveBenchmarkPilot::collect(
     static fn(int $after, int $limit): array => $benchmarkReader->scan('telegram_archive', $after, $limit),
-    static fn(int $id): ?array => $benchmarkReader->archiveBenchmarkPair($id, $allowedPeer),
-    $secret, 20
+    $readBenchmark, $secret, 20
 );
 sourceCheck('synthetic pilot meets all five quotas with disjoint peers',
     $pilot['summary']['accepted'] === 20 && $pilot['summary']['stop'] === 'quota_reached'
     && array_values($pilot['summary']['categories']) === [4,4,4,4,4]
-    && $pilot['summary']['rejected']['redaction'] === 1 && $pilot['summary']['rejected']['duplicate_peer'] === 1
+    && $pilot['summary']['rejected']['redaction'] === 2 && $pilot['summary']['rejected']['duplicate_peer'] === 1
     && $pilot['summary']['rejected']['future_train'] === 1);
 $line = ManagerQwenShadowLedger::json($pilot['rows'][0]);
 $restored = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+$firstInput = json_decode($restored['frozen_payload'][1]['content'], true, 16, JSON_THROW_ON_ERROR);
+sourceCheck('benchmark redacts and allowlists the origin post and company facts',
+    $firstInput['origin_post'] === ['title'=>'Подбор [аккаунт скрыт]', 'caption'=>'Связь [телефон скрыт]', 'current_offer_verified'=>false]
+    && $firstInput['verified_company_facts'] === ['Справки [email скрыт]']
+    && !str_contains($line, 'PRIVATE_'));
 sourceCheck('serialized rows hide original identifiers and isolate the actual answer from the model',
     array_keys($restored) === ['case_id','category','frozen_payload','human_manager_reply']
     && preg_match('/\A[a-f0-9]{64}\z/D', $restored['case_id']) === 1
