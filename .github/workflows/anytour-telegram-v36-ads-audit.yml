@@ -1,8 +1,8 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: Check exact historical photo replacements /1708 and /1721
+run-name: Check exact next Telegram v40 photo rows for active advertising
 on:
   push:
-    branches: [audit/anytour-telegram-v36-ads-20261208-17081721]
+    branches: [audit/anytour-telegram-v36-ads-20261209-09681583]
     paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
 permissions:
   contents: read
@@ -25,9 +25,9 @@ jobs:
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           READER_SHA256: cb72e93355b52b99b47aeb23a42acee91411a97b21ee142ffa1614df41f52886
-          TARGET_LIST_SHA256: f4c3d9b73021cdc7c01b22f6968a166f986f3f9646027a6462a8d4dd85a0d619
-          TARGET_COUNT: "100"
-          TARGET_SCOPE: tg-v38-two-replacement-targets
+          TARGET_LIST_SHA256: 2a59572f8740316b603a9e907ae866060f4d5f283e9f18dc1bfbe334393cff94
+          TARGET_COUNT: "70"
+          TARGET_SCOPE: tg-v40-next-tv241-tv57066
         run: |
           set -euo pipefail
           printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
