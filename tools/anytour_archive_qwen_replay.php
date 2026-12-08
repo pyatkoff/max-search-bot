@@ -6,9 +6,8 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
-$compareLocal = $argv === [$argv[0], '--compare-local'];
-if ($argc !== 1 && !$compareLocal) {
-    fwrite(STDERR, "Usage: php tools/anytour_archive_qwen_replay.php [--compare-local]\n");
+if ($argc !== 1) {
+    fwrite(STDERR, "Usage: php tools/anytour_archive_qwen_replay.php\n");
     exit(2);
 }
 
@@ -51,7 +50,7 @@ try {
         $sampling->allowsArchiveDevelopmentReplay(...),
         static fn(string $payload): ?string => $ssh('/v1/chat/completions', $payload, 80000),
         $now,
-        $compareLocal
+        AnyTourArchiveQwenReplay::comparisonEnabled($ledger)
     );
     echo ManagerQwenShadowLedger::json(['observed_at'=>$now] + $result) . "\n";
 } catch (Throwable $ignored) {
