@@ -1,4 +1,4 @@
-name: "#1566 Find exact small-channel sources for selected old MAX hotels"
+name: "#1566 Compare old MAX inventory with the exact source reserve"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '0b321f1eaf25904f58004ee6f7e16420b54fd7f1' &&
+      github.event.before == 'bdf204de8486d1ce522937ebea163e61ace75856' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -25,89 +25,13 @@ jobs:
           cat > pub/read-only.php <<'PHP'
           <?php
           declare(strict_types=1);
-
+          
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
           $sha = '736b7f73ff3c0a1e271716463fe1a781338cd832';
-          $pairs = json_decode('[[2,167672,["adalya beyond"]],[15,73347,["riu dubai"]],[22,76213,["centara mirage beach resort dubai"]],[26,162750,["titanic pearl"]],[32,68024,["hampton by hilton marjan island","hampton by hilton marjan"]],[33,119045,["sugar marina resort lagoon villas","sugar marina lagoon villas"]],[34,160504,["chateau vintage"]],[37,102139,["delta hotels by marriott city center doha"]],[41,0,["smart akman beach"]],[49,0,["nova life 5","nova life hotel","nova life resort"]]]', true, 16, JSON_THROW_ON_ERROR);
-          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0, 'rows' => []];
-
-          function urlsForEvidence($value, array &$urls): void
-          {
-              if (is_array($value)) {
-                  foreach ($value as $item) {
-                      urlsForEvidence($item, $urls);
-                  }
-              } elseif (is_string($value)) {
-                  preg_match_all('~https?://[^\s<>"\']+~u', html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches);
-                  foreach ($matches[0] as $url) {
-                      $urls[] = rtrim($url, '.,;)');
-                  }
-              }
-          }
-          
-          function exactEvidence(PDOStatement $stmt, string $mid, string $chat, int $dbChannel): array
-          {
-              if (!preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid)) {
-                  throw new RuntimeException('invalid_mid');
-              }
-              $r = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/' . $mid, [], null);
-              $m = $r['data'] ?? null;
-              $http = (int)($r['http'] ?? 0);
-              if ($http === 429) {
-                  throw new RuntimeException('provider_rate_limit');
-              }
-              if ($http !== 200 || !is_array($m) || !empty($r['transport_error'])
-                  || ($m['body']['mid'] ?? '') !== $mid || ($m['recipient']['chat_type'] ?? '') !== 'channel'
-                  || (string)($m['recipient']['chat_id'] ?? '') !== $chat) {
-                  return ['mid' => $mid, 'native_verified' => false, 'http' => $http];
-              }
-              $snapshot = ChannelPostIncomingAdapter::maxSnapshot($m);
-              $stmt->execute([$dbChannel, $mid]);
-              $registry = [];
-              foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                  $stored = json_decode((string)$row['snapshot_json'], true);
-                  $registry[] = [
-                      'publication_id' => (int)$row['id'], 'version_id' => (int)$row['version_id'],
-                      'hotel_id' => (int)($stored['metadata']['hotel_catalog_id'] ?? 0),
-                  ];
-              }
-              $stmt->closeCursor();
-              $captionUrls = [];
-              urlsForEvidence($m['body']['text'] ?? '', $captionUrls);
-              urlsForEvidence($m['body']['markup'] ?? [], $captionUrls);
-              $links = [];
-              foreach (array_unique($captionUrls) as $url) {
-                  $parts = parse_url($url);
-                  $host = strtolower((string)($parts['host'] ?? ''));
-                  if (!in_array($host, ['anytoour.ru', 'app.anytoour.ru', 'anytour.online', 'tourvisor.ru'], true)) {
-                      continue;
-                  }
-                  $query = [];
-                  parse_str($parts['query'] ?? '', $query);
-                  $ids = [];
-                  foreach (['hotel', 'hotelId', 'hotelid', 'hotel_id', 'hotels'] as $name) {
-                      if (isset($query[$name]) && is_string($query[$name]) && ctype_digit($query[$name])) {
-                          $ids[] = (int)$query[$name];
-                      }
-                  }
-                  $path = (string)($parts['path'] ?? '');
-                  $salePath = preg_match('~\A/poisk-turov(?:-tg|-max)?/[A-Za-z0-9_-]{1,32}/?\z~D', $path) ? $path : null;
-                  $links[] = ['host' => $host, 'hotel_ids' => array_values(array_unique($ids)), 'sale_path' => $salePath, 'url_sha256' => hash('sha256', $url)];
-              }
-              $buttons = [];
-              foreach ($snapshot['keyboard'] ?? [] as $row) {
-                  foreach ($row as $button) {
-                      $url = $button['url'] ?? '';
-                      $buttons[] = $url === '' ? null : hash('sha256', $url);
-                  }
-              }
-              return ['mid' => $mid, 'native_verified' => true, 'registry' => $registry, 'caption_links' => $links,
-                  'heading' => mb_substr(trim(preg_replace('/\s+/u', ' ', (string)($m['body']['text'] ?? ''))), 0, 330),
-                  'button_hashes' => $buttons, 'media' => array_values(array_filter(
-                      array_column($m['body']['attachments'] ?? [], 'type'), static fn($type) => $type !== 'inline_keyboard'
-                  ))];
-          }
-          
+          $priorTime = 1796557881000;
+          $known = array_fill_keys(json_decode('["mid.ffffc1752b045fed01a24686c5cf3b0f","mid.ffffc1752b045fed01a2411c783e5c96","mid.ffffc1752b045fed01a23c05bf9e4bd8","mid.ffffc1752b045fed01a236eaab2876e6","mid.ffffc1752b045fed01a2317fbe605712","mid.ffffc1752b045fed01a22cc516411081","mid.ffffc1752b045fed01a217c9934956ba","mid.ffffc1752b045fed01a20d8de8d10cd4","mid.ffffc1752b045fed01a2088530b23b30","mid.ffffc1752b045fed01a1fe56784d7997","mid.ffffc1752b045fed01a1f44fc171501c","mid.ffffc1752b045fed01a1f3377e2b0fa4","mid.ffffc1752b045fed01a1ef07318b24ee","mid.ffffc1752b045fed01a1e9ef8cdd4596","mid.ffffc1752b045fed01a1e4b7278932fa","mid.ffffc1752b045fed01a1df40b5a908f6","mid.ffffc1752b045fed01a1d51e37477878","mid.ffffc1752b045fed01a1cfb1885120f5","mid.ffffc1752b045fed01a1c591172e2c73","mid.ffffc1752b045fed01a1c04060c20915","mid.ffffc1752b045fed01a1bb757a6057c4","mid.ffffc1752b045fed01a1abbb6f18476e","mid.ffffc1752b045fed01a1a61701d56e34","mid.ffffc1752b045fed01a1a19b3bef0f11","mid.ffffc1752b045fed01a19c183f535af2","mid.ffffc1752b045fed01a191dcf7090fc0","mid.ffffc1752b045fed01a18bd9660f01fa","mid.ffffc1752b045fed01a186f75b4c5d6b","mid.ffffc1752b045fed01a1829e5e8c6a3e","mid.ffffc1752b045fed01a17763803462fe","mid.ffffc1752b045fed01a172aaccdc0caa","mid.ffffc1752b045fed01a1680c13675aa8","mid.ffffc1752b045fed01a1639bb063798b","mid.ffffc1752b045fed01a15d98d24637f5","mid.ffffc1752b045fed01a1545719463d38","mid.ffffc1752b045fed01a14f252c090523","mid.ffffc1752b045fed01a14512156a053f","mid.ffffc1752b045fed01a13f8dded1740d","mid.ffffc1752b045fed01a0ed2fa0f23a78","mid.ffffc1752b045fed01a0d351cefa761f","mid.ffffc1752b045fed01a0616513d132de","mid.ffffc1752b045fed01a0333776707dc5","mid.ffffc1752b045fed01a000436dba6794","mid.ffffc1752b045fed019fe69b01e37904","mid.ffffc1752b045fed019fe696f02a29b7","mid.ffffc1752b045fed019fa7b14aea5ee5","mid.ffffc1752b045fed019f9df682123d5c","mid.ffffc1752b045fed019f83ac39637cf2","mid.ffffc1752b045fed019f83aa64501c5f","mid.ffffc1752b045fed019f6a2627a001b2","mid.ffffc1752b045fed019f5aa89db010e8","mid.ffffc1752b045fed019f3bef2b1e37c6","mid.ffffc1752b045fed019f0d5c5c1d7732","mid.ffffc1752b045fed019edeb1059c170f","mid.ffffc1752b045fed019ebadec62531e8","mid.ffffc1752b045fed019ea669e9811e09","mid.ffffc1752b045fed019ea665df5c3f56","mid.ffffc1752b045fed019e931e37c94ef4","mid.ffffc1752b045fed019e6e7d6d766da7","mid.ffffc1752b045fed019e550da9155d07","mid.ffffc1752b045fed019dfcb7664b5819","mid.ffffc1752b045fed019dce5edd66311d","mid.ffffc1752b045fed019d8b79260c4e08","mid.ffffc1752b045fed019d4d781d0966f7","mid.ffffc1752b045fed019d07130b9b2604","mid.ffffc1752b045fed019cdd28e89b2788","mid.ffffc1752b045fed019cb43a61517461","mid.ffffc1752b045fed019cb3ff4ab06241","mid.ffffc1752b045fed019ca9fdb2016b72"]', true, 16, JSON_THROW_ON_ERROR), true);
+          $reserve = json_decode('[[70289,881,"https://max.ru/channel_anytour/AaG3WYqQZnE",["Alexia Resort & Spa (Adults Only 16+)","ALEXIA RESORT & SPA ADULTS ONLY 16+"]],[1452,921,"https://max.ru/channel_anytour/AaG3fpyfESM",["Rixos Sungate","RIXOS SUNGATE THE LAND OF LEGENDS FREE ACCESS"]],[75041,661,"https://max.ru/channel_anytour/AaG2keIrBrw",["Rubi Platinum Sign"]],[956,923,"https://max.ru/channel_anytour/AaG3fq6oDvM",["Akka Hotels Claros","AKKA CLAROS HOTEL"]],[70233,754,"https://max.ru/channel_anytour/AaG3ADXrVTM",["Crystal World Of Colours Comfort Collection","Crystal World Of Colours"]],[1139,788,"https://max.ru/channel_anytour/AaG3GGdwULg",["Crystal Admiral Aqua Collection","CRYSTAL ADMIRAL AQUA COLLECTION (EX. CRYSTAL ADMIRAL RESORT SUITES & SPA)","Crystal Admiral","CRYSTAL ADMIRAL RESORT SUITES & SPA"]],[1140,636,"https://max.ru/channel_anytour/AaG2eC1wANs",["Crystal De Luxe Comfort Collection","CRYSTAL DE LUXE COMFORT COLLECTION (EX. CRYSTAL DE LUXE RESORT & SPA)","CRYSTAL DE LUXE RESORT & SPA"]],[15872,789,"https://max.ru/channel_anytour/AaG3GHDVRYI",["Crystal Waterworld Aqua Collection","CRYSTAL WATERWORLD AQUA COLLECTION (EX. CRYSTAL WATERWORLD RESORT & SPA)","CRYSTAL WATERWORLD RESORT & SPA"]],[1141,790,"https://max.ru/channel_anytour/AaG3GHnoT_M",["Crystal Family Comfort Collection","CRYSTAL FAMILY COMFORT COLLECTION (EX. CRYSTAL FAMILY RESORT & SPA)","Crystal Family Resort & Spa"]],[64371,924,"https://max.ru/channel_anytour/AaG3fregTnc",["Crystal Boutique Comfort Collection (Adults Only)","CRYSTAL BOUTIQUE COMFORT COLLECTION ADULTS ONLY 16+"]],[1029,863,"https://max.ru/channel_anytour/AaG3R8y9MrE",["Crystal Tat Beach Pearl Collection","CRYSTAL TAT BEACH PEARL COLLECTION (EX. CRYSTAL TAT BEACH GOLF RESORT & SPA)"]],[1331,864,"https://max.ru/channel_anytour/AaG3R9WhIGA",["Crystal Prestige Pearl Collection","CRYSTAL PRESTIGE PEARL COLLECTION (EX. CRYSTAL PRESTIGE ELITE HOTEL)"]],[1293,770,"https://max.ru/channel_anytour/AaG3EIr9LT8",["Crystal Centro Pearl Collection"]],[1585,870,"https://max.ru/channel_anytour/AaG3SAvcEDI",["A Good Life Utopia Family Resort"]],[969,502,"https://max.ru/channel_anytour/AaG10xu2ENI",["Gural Premier Tekirova","GURAL PREMIER TEKIROVA"]],[1145,729,"https://max.ru/channel_anytour/AaG2_BAhBYc",["Miarosa Kemer Beach","MIAROSA KEMER BEACH (EX. DAIMA RESORT)","DAIMA RESORT"]],[990,831,"https://max.ru/channel_anytour/AaG3NY7MVQ4",["Arabella World Hotel"]],[81578,865,"https://max.ru/channel_anytour/AaG3R969dm0",["Arcanus Hotels Trendline Side","ARCANUS HOTELS TRENDLINE SIDE (EX. ARCANUS TRENDLINE RESORT)"]],[2222,936,"https://max.ru/channel_anytour/AaG3gaMfEwg",["Narcia Resort Hotel","NARCIA RESORT"]],[15917,938,"https://max.ru/channel_anytour/AaG3gbTuHlg",["Tac Premier Hotel","TAC PREMIER HOTEL & SPA"]],[1493,939,"https://max.ru/channel_anytour/AaG3gb3UWPg",["Mc Beach Park Resort","MC BEACH RESORT"]],[37168,771,"https://max.ru/channel_anytour/AaG3EJPaCaY",["Litore Resort Hotel & Spa"]],[37364,730,"https://max.ru/channel_anytour/AaG2_BkRQ18",["Water Side Resort & Spa"]],[970,941,"https://max.ru/channel_anytour/AaG3gdAhS-Y",["Ali Bey Resort","ALI BEY RESORT SORGUN"]],[75040,943,"https://max.ru/channel_anytour/AaG3geKbJzs",["Grand Kolibri Prestige Hotel","GRAND KOLIBRI PRESTIGE & SPA"]],[17669,731,"https://max.ru/channel_anytour/AaG2_CH5Xco",["Ramada Resort By Wyndham Side","RAMADA RESORT BY WYNDHAM SIDE (EX. RAMADA RESORT SIDE)","RAMADA RESORT SIDE"]],[37527,714,"https://max.ru/channel_anytour/AaG2zigHLzM",["Kimeros Park Holiday Village"]],[1380,985,"https://max.ru/channel_anytour/AaG3oYGfVHM",["Mirada Del Mar Hotel","MIRADA DEL MAR"]],[1483,987,"https://max.ru/channel_anytour/AaG3oZO-Yqw",["Seher Resort & Spa Hotel","SEHER RESORT & SPA"]],[69184,772,"https://max.ru/channel_anytour/AaG3EJzVd24",["Lonicera Premium"]],[1051,989,"https://max.ru/channel_anytour/AaG3oaW-MPo",["Blue Fish Hotel","BLUE FISH"]],[1070,810,"https://max.ru/channel_anytour/AaG3Mj8UNo0",["Cesars Side","CESARS SIDE (EX.CESARS RESORT)"]],[53514,990,"https://max.ru/channel_anytour/AaG3oa6FOpM",["Royal Seginus Hotel","ROYAL SEGINUS"]],[45199,476,"https://max.ru/channel_anytour/AaG1rrR-DFE",["Side Star Park","SIDE STAR PARK"]],[1183,736,"https://max.ru/channel_anytour/AaG2_E8DOuw",["Fame Residence Kemer & Spa"]],[1287,757,"https://max.ru/channel_anytour/AaG3AFF_e9Y",["Kemer Dream Hotel"]],[1189,993,"https://max.ru/channel_anytour/AaG3ocnWfBg",["Flora Garden Beach Hotel (Adults Only 16+)","FLORA GARDEN BEACH ADULTS ONLY 16+"]],[123757,882,"https://max.ru/channel_anytour/AaG3WZNSBGM",["Seher Side Quality Resort & Spa (Adults Only 16+)","SEHER SIDE QUALITY RESORT & SPA ADULTS ONLY 16+"]],[1410,994,"https://max.ru/channel_anytour/AaG3odK-HZs",["Ozkaymak Marina Hotel","OZKAYMAK MARINA"]],[1339,1004,"https://max.ru/channel_anytour/AaG3o82NB0U",["Limak Limra Hotels & Resort","LIMAK LIMRA HOTEL & RESORT"]],[1586,1005,"https://max.ru/channel_anytour/AaG3o9ayEyo",["White City Beach Hotel (Adults Only 16+)","WHITE CITY BEACH ADULTS ONLY 16+"]],[55925,1006,"https://max.ru/channel_anytour/AaG3o9-xTb0",["Villa Sunflower Hotel","VILLA SUNFLOWER APARTS & SUITES"]],[1436,1008,"https://max.ru/channel_anytour/AaG3o_FYBiA",["Porto Bello Hotel Resort & Spa","PORTO BELLO"]],[53578,1009,"https://max.ru/channel_anytour/AaG3o_pIVEI",["Kahya Hotel"]],[1004,1011,"https://max.ru/channel_anytour/AaG3pAxRYIY",["Sealife Buket Resort & Beach","SEALIFE BUKET BEACH (EX. ASKA BUKET RESORT & SPA)"]],[15905,677,"https://max.ru/channel_anytour/AaG2uSoXDfs",["Royal Garden Beach Hotel","ROYAL GARDEN BEACH HOTEL (EX. ROYAL GARDEN SELECT & SUITE)","ROYAL GARDEN SELECT & SUITE"]],[54621,1023,"https://max.ru/channel_anytour/AaG3r_LKHY0",["Green Garden Resort & Spa Hotel","GREEN GARDEN RESORT HOTEL"]],[3434,832,"https://max.ru/channel_anytour/AaG3NZg2BQw",["Diamond Excellence Resort & Spa","DIAMOND EXCELLENCE RESORT & SPA (EX. CRYSTAL PALACE LUXURY)"]],[1579,1024,"https://max.ru/channel_anytour/AaG3sASuY_8",["Orange County Alanya","ORANGE COUNTY RESORT HOTEL ALANYA"]]]', true, 32, JSON_THROW_ON_ERROR);
+          $out = ['ok' => false, 'provider_writes' => 0, 'db_writes' => 0, 'new_posts' => 0];
           $db = null;
           try {
               if (getcwd() !== $root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $sha
@@ -118,7 +42,6 @@ jobs:
               try {
                   require $root . '/config.php';
                   require_once $root . '/services/ChannelPostRuntime.php';
-                  require_once $root . '/services/DestinationCatalogRepository.php';
               } finally {
                   ob_end_clean();
               }
@@ -126,45 +49,104 @@ jobs:
               if ($db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY') === false || !$db->beginTransaction()) {
                   throw new RuntimeException('read_only_registry_unavailable');
               }
-              $stmt = $db->prepare('SELECT p.id, v.id AS version_id, v.snapshot_json FROM post_publications p
-                  LEFT JOIN post_versions v ON v.id = p.current_version_id
-                  WHERE p.post_channel_id = ? AND p.external_message_id = ? ORDER BY p.id');
-              $match = $db->prepare("SELECT p.external_message_id AS mid
-                  FROM post_publications p JOIN post_versions v ON v.id = p.current_version_id
-                  WHERE p.post_channel_id = 9 AND (LOWER(CONVERT(v.snapshot_json USING utf8mb4)) LIKE ?
-                  OR (? > 0 AND CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')) AS UNSIGNED) = ?))
-                  ORDER BY p.id DESC LIMIT 10");
-              $bound = $db->prepare("SELECT p.id AS publication_id, p.external_message_id AS mid, v.id AS version_id
-                  FROM post_publications p JOIN post_versions v ON v.id = p.current_version_id
-                  WHERE p.post_channel_id = 4 AND CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')) AS UNSIGNED) = ?");
-              foreach ($pairs as [$inventory, $tv, $names]) {
-                  $row = ['inventory_row' => $inventory, 'tv' => $tv, 'sources' => []];
-                  if ($tv === 0) {
-                      $q = $inventory === 41 ? 'AKMAN BEACH' : 'NOVA LIFE';
-                      $row['catalog'] = array_map(static fn(array $h): array => array_intersect_key($h, array_flip(['UF_HID', 'UF_NAME'])),
-                          DestinationCatalogRepository::query(6, ['%UF_NAME' => $q], [], 16));
-                  }
-                  $sourceMids = [];
-                  foreach ($names as $name) {
-                      $match->execute(['%' . $name . '%', $tv, $tv]);
-                      foreach ($match->fetchAll(PDO::FETCH_COLUMN) as $mid) {
-                          $sourceMids[$mid] = true;
+              $registry = $db->query("SELECT p.post_channel_id AS channel, p.id, p.external_message_id AS mid, v.id AS version_id,
+                  CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json, '$.metadata.hotel_catalog_id')) AS UNSIGNED) AS tv
+                  FROM post_publications p LEFT JOIN post_versions v ON v.id = p.current_version_id
+                  WHERE p.post_channel_id IN (4, 9) AND p.external_message_id IS NOT NULL")->fetchAll(PDO::FETCH_ASSOC);
+              $large = [];
+              $small = [];
+              $busy = [];
+              foreach ($registry as $p) {
+                  if ((int)$p['channel'] === 4) {
+                      $large[$p['mid']][] = $p;
+                      if ((int)$p['tv'] > 0) {
+                          $busy[(int)$p['tv']] = true;
                       }
-                      $match->closeCursor();
+                  } else {
+                      $small[(int)$p['id']] = $p;
                   }
-                  foreach (array_slice(array_keys($sourceMids), 0, 8) as $mid) {
-                      $row['sources'][] = exactEvidence($stmt, $mid, '-80492244209683', 9);
-                  }
-                  if ($tv > 0) {
-                      $bound->execute([$tv]);
-                      $row['existing_large_hotel_placements'] = $bound->fetchAll(PDO::FETCH_ASSOC);
-                      $bound->closeCursor();
-                  }
-                  $out['rows'][] = $row;
               }
-              $out['ok'] = true;
+              $map = json_decode(file_get_contents($root . '/resources/max2-common-v2/canonical-map-v1055.json'), true, 32, JSON_THROW_ON_ERROR);
+              $mapped = [];
+              foreach ($reserve as [$tv, $id, $url, $aliases]) {
+                  $b = $map['bindings_by_post_id'][(string)$id] ?? null;
+                  if (!isset($busy[$tv]) && isset($small[$id]) && is_array($b) && (int)$b['hotel_id'] === $tv
+                      && $b['offer_id'] === 'max_' . $tv && $b['post_url'] === $url) {
+                      $mapped[$tv] = ['source' => $small[$id], 'aliases' => $aliases];
+                  }
+              }
+              $archive = [];
+              $cursor = (int)floor(microtime(true) * 1000);
+              $complete = false;
+              for ($page = 1; $page <= 10; $page++) {
+                  $reply = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages',
+                      ['chat_id' => '-68765999669267', 'from' => $cursor, 'to' => 1, 'count' => 100], null);
+                  $messages = $reply['data']['messages'] ?? null;
+                  if (($reply['http'] ?? 0) !== 200 || !empty($reply['transport_error'])
+                      || !is_array($messages) || !array_is_list($messages) || count($messages) > 100) {
+                      throw new RuntimeException('archive_unavailable');
+                  }
+                  $oldest = $cursor;
+                  foreach ($messages as $m) {
+                      $mid = $m['body']['mid'] ?? '';
+                      $ts = $m['timestamp'] ?? null;
+                      if (!is_int($ts) || $ts <= 0 || $ts > $cursor || !preg_match('/\Amid\.[0-9a-f]{32}\z/D', $mid)) {
+                          throw new RuntimeException('malformed_archive');
+                      }
+                      $oldest = min($oldest, $ts);
+                      $archive[$mid] = $m;
+                  }
+                  if (count($messages) < 100) {
+                      $complete = true;
+                      break;
+                  }
+                  if ($oldest >= $cursor) {
+                      throw new RuntimeException('stalled_archive');
+                  }
+                  $cursor = $oldest;
+              }
+              if (!$complete) {
+                  throw new RuntimeException('incomplete_archive');
+              }
               $out['application_sha'] = $sha;
+              $out['archive_posts'] = count($archive);
+              $out['known_residual_mids_present'] = count(array_intersect_key($archive, $known));
+              $out['after_prior_archive'] = 0;
+              $out['old_single_photo_without_registry_hotel'] = 0;
+              $out['reserve_candidates'] = [];
+              $out['newly_unbound_old_single_photo'] = [];
+              foreach ($archive as $mid => $m) {
+                  if ($m['timestamp'] > $priorTime) {
+                      $out['after_prior_archive']++;
+                      continue;
+                  }
+                  $p = $large[$mid] ?? [];
+                  $types = array_values(array_filter(array_column($m['body']['attachments'] ?? [], 'type'),
+                      static fn($type) => $type !== 'inline_keyboard'));
+                  if (count($p) > 1 || (int)($p[0]['tv'] ?? 0) > 0 || $types !== ['image']) {
+                      continue;
+                  }
+                  $caption = trim(preg_replace('/\s+/u', ' ', strip_tags((string)($m['body']['text'] ?? ''))));
+                  $out['old_single_photo_without_registry_hotel']++;
+                  $meta = ['mid' => $mid, 'publication_id' => $p[0]['id'] ?? null, 'url' => $m['url'] ?? null,
+                      'heading' => mb_substr($caption, 0, 170)];
+                  if (!isset($known[$mid])) {
+                      $out['newly_unbound_old_single_photo'][] = $meta;
+                  }
+                  foreach ($mapped as $tv => $r) {
+                      foreach ($r['aliases'] as $alias) {
+                          if (mb_stripos($caption, $alias) !== false) {
+                              $out['reserve_candidates'][] = $meta + ['tv' => $tv, 'source' => $r['source']];
+                              break;
+                          }
+                      }
+                  }
+              }
+              $out['reserve_catalog_rows_checked'] = count($reserve);
+              $out['reserve_mapped_without_existing_large_registry'] = array_keys($mapped);
+              $out['registered_unique_hotels'] = count($busy);
               $out['observed_at'] = gmdate(DATE_ATOM);
+              $out['ok'] = true;
           } catch (Throwable $e) {
               $out['error_type'] = get_class($e);
               if ($e instanceof RuntimeException && preg_match('/\A[a-z_]{3,48}\z/D', $e->getMessage())) {
@@ -211,7 +193,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read the selected small-channel sources and catalog
+      - name: Read the old archive delta and source reserve
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -223,12 +205,12 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
-          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_REMAINING_EXACT_EVIDENCE " + json.dumps(d,ensure_ascii=False))'
+          python3 -c 'import json; d=json.load(open("pub/registry.json")); assert d["ok"] and d["provider_writes"] == d["db_writes"] == 0; print("MAX_OLD_ARCHIVE_RESERVE_DELTA " + json.dumps(d,ensure_ascii=False))'
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-small-channel-hotel-sources
+          name: issue-1566-inventory-delta-and-reserve
           path: pub/registry.json
           retention-days: 7
           if-no-files-found: warn
