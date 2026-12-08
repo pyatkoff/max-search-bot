@@ -29,6 +29,17 @@ PROMPT;
         return $hour < 3 || $hour >= 22;
     }
 
+    public static function comparisonEnabled(string $ledgerDirectory): bool
+    {
+        $path = $ledgerDirectory . '/local-comparison.json';
+        if (!ManagerQwenShadowLedger::present($path)) return false;
+        $config = ManagerQwenShadowLedger::read($path, 128);
+        if (array_keys($config) !== ['enabled'] || !is_bool($config['enabled'])) {
+            throw new RuntimeException('archive_comparison_config_invalid');
+        }
+        return $config['enabled'];
+    }
+
     public static function tick(ManagerQwenShadowLedger $ledger, callable $scan, callable $snapshot,
         callable $allowsReplay, callable $request, int $now, bool $compareLocal = false): array
     {
