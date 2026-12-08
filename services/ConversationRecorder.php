@@ -131,8 +131,8 @@ class ConversationRecorder
             if($projectKey==='anytour'&&$type==='message'&&trim((string)($incoming['text']??''))!==''
                 &&ctype_digit($inputId)&&(int)$inputId>0&&!$pdo->inTransaction()){
                 try {
-                    require_once __DIR__.'/ManagerAutomaticDraftService.php';
-                    ManagerAutomaticDraftService::dispatchInbound($pdo,$conversationId,(int)$inputId);
+                    require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
+                    ManagerAutomaticDraftDispatch::dispatchInbound($pdo,$conversationId,(int)$inputId);
                 }catch(Throwable $ignored){/* Input is already stored. The minute tick can recover. */}
             }
             return true;

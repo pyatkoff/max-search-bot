@@ -3,28 +3,13 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ManagerPreparedReplyService.php';
+require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
 require_once __DIR__.'/ManagerQwenShadowService.php';
 require_once __DIR__.'/ManagerQwenSshTransport.php';
 
 /** AnyTour draft worker. No customer delivery, request text in process arguments, or logging. */
 final class ManagerAutomaticDraftService
 {
-    public static function dispatchInbound(PDO $pdo, int $conversationId, int $touristMessageId): void
-    {
-        $q=$pdo->prepare("SELECT 1 FROM conversations WHERE id=? AND project_key='anytour'
-            AND status='manager' AND manager_id>0 AND is_test=0");
-        $q->execute([$conversationId]);
-        if($q->fetchColumn())self::dispatch($conversationId,$touristMessageId);
-    }
-
-    public static function dispatch(int $conversationId, int $touristMessageId = 0): void
-    {
-        if(!is_executable('/usr/bin/php')||!function_exists('exec'))return;
-        $script=escapeshellarg(dirname(__DIR__).'/tools/manager_prepared_replies.php');
-        // The minute tick is the recovery route when spawning is disabled by the host.
-        @exec('/usr/bin/php '.$script.' open '.max(0,$conversationId).' '.max(0,$touristMessageId).' </dev/null >/dev/null 2>&1 &');
-    }
-
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
     public static function request(int $conversationId, int $expectedTouristId = 0): ?string
     {
@@ -58,7 +43,7 @@ final class ManagerAutomaticDraftService
         $q=ConversationDb::connection()->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=?
             AND status='pending' AND worker_started_at IS NULL AND expires_at>?");
         $q->execute([$job,gmdate('Y-m-d H:i:s')]);
-        if($q->fetchColumn())self::dispatch($cid);
+        if($q->fetchColumn())ManagerAutomaticDraftDispatch::dispatch($cid);
         return ['ok'=>true,'preparation_state'=>ManagerPreparedReplyService::automaticCurrent($job)?'pending':'unavailable'];
     }
 
