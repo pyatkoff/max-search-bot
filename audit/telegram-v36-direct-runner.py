@@ -93,7 +93,7 @@ def public_summary(report):
     def feed(item):
         if not isinstance(item, dict):
             return {"state": "unavailable"}
-        return {key: item[key] for key in ("state", "type", "offers", "collections", "status", "items", "publisher", "source_read", "route_coverage") if key in item} | {"literal_matches": mids(item.get("literal", [])), "resolved_posts": mids(item.get("resolved_posts", []))}
+        return {key: item[key] for key in ("state", "type", "offers", "collections", "status") if key in item}
     return {
         "schema": 1,
         "wave": "v36-2-101",
@@ -105,7 +105,8 @@ def public_summary(report):
         "active_campaigns": direct.get("active_campaigns"),
         "inspected": direct.get("inspected"),
         "route_states": direct.get("route_states"),
-        "direct_matching_mids": mids(list(direct.get("matches", {})) + list(direct.get("literal_matches", {}))),
+        "direct_matching_mids": mids([mid for mid, evidence in direct.get("matches", {}).items() if evidence]
+                                    + [mid for mid, evidence in direct.get("literal_matches", {}).items() if evidence]),
         "source_states": {str(key): feed(item) for key, item in (direct.get("feeds") or {}).items()},
         "source_serving_cache_read": direct.get("serving_cache_read"),
         "known_telegram_feed": feed((direct.get("separate_telegram_feed") or {}).get("metadata")),

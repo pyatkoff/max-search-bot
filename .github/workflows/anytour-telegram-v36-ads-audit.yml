@@ -2,7 +2,7 @@ name: Audit active Direct and XML destinations for Telegram v36
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261208]
-    paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml]
+    paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
 permissions:
   contents: read
 concurrency:
