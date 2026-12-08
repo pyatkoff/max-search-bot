@@ -1,10 +1,11 @@
-name: "#1566 Read ten exact prepared old MAX pairs on installed APP #1897"
+name: "#1566 Prepare ten exact MAX pairs and compare two held plans on APP #1907"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
     paths: ['.github/workflows/1566-match-remaining-max-hotels.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: anytour-issue-1566-registry-read
   cancel-in-progress: false
@@ -14,7 +15,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'f302b1879d4906f63d7815e18e9b3b301b6730bc' &&
+      github.event.before == 'dbea9d7958e390f806dee917c90aae37658b2902' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -36,7 +37,7 @@ jobs:
           <?php
           declare(strict_types=1);
           ini_set('display_errors','0'); ini_set('log_errors','0');
-          const EXPECTED_APP='f848a1e6d0c9ebccec85b18cf8585b46a662e19e';
+          const EXPECTED_APP='0d949849e802a6d4531f5df2718cda91d39c503e';
           $out=['ok'=>false,'state'=>'read_only','application_sha'=>EXPECTED_APP,'provider_writes'=>0,'db_writes'=>0,
             'new_posts'=>0,'ad_clicks'=>0];
           try {
@@ -70,6 +71,7 @@ jobs:
             $used=array_fill_keys(array_map('intval',$usedQ->fetchAll(PDO::FETCH_COLUMN)),true);
             $read=static function(string $mid,string $chat):array {
               $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+              if((int)($r['http']??0)===429) throw new LogicException('native_rate_limited');
               $m=$r['data']??null;
               if(($r['http']??0)!==200||!empty($r['transport_error'])||!is_array($m)
                 ||($m['body']['mid']??'')!==$mid||(string)($m['recipient']['chat_id']??'')!==$chat
@@ -83,9 +85,12 @@ jobs:
               return true;
             };
             $approvedTargets=json_decode('[{"id":4175,"mid":"mid.ffffc1752b045fed01a23c05bf9e4bd8","url":"https://max.ru/anytour/AaI8Bb-eS9g","hotel":15872,"source_url":"https://max.ru/channel_anytour/AaG3GHDVRYI","plan_sha256":"4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"},{"id":4171,"mid":"mid.ffffc1752b045fed01a236eaab2876e6","url":"https://max.ru/anytour/AaI26qsoduY","hotel":15871,"source_url":"https://max.ru/channel_anytour/AaG2IoR8C5g","plan_sha256":"03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"},{"id":3749,"mid":"mid.ffffc1752b045fed01a20d8de8d10cd4","url":"https://max.ru/anytour/AaINjejRDNQ","hotel":1141,"source_url":"https://max.ru/channel_anytour/AaG3GHnoT_M","plan_sha256":"81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"},{"id":3708,"mid":"mid.ffffc1752b045fed01a2088530b23b30","url":"https://max.ru/anytour/AaIIhTCyOzA","hotel":64371,"source_url":"https://max.ru/channel_anytour/AaG3fregTnc","plan_sha256":"37d58231294d3de82a507a66e4cd83f59f529392257b4b0c86a408d014a2ed08"},{"id":3698,"mid":"mid.ffffc1752b045fed01a1fe56784d7997","url":"https://max.ru/anytour/AaH-VnhNeZc","hotel":1029,"source_url":"https://max.ru/channel_anytour/AaG3R8y9MrE","plan_sha256":"e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"},{"id":3638,"mid":"mid.ffffc1752b045fed01a1f44fc171501c","url":"https://max.ru/anytour/AaH0T8FxUBw","hotel":1331,"source_url":"https://max.ru/channel_anytour/AaG3R9WhIGA","plan_sha256":"5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"},{"id":332,"mid":"mid.ffffc1752b045fed01a1a19b3bef0f11","url":"https://max.ru/anytour/AaGhmzvvDxE","hotel":1293,"source_url":"https://max.ru/channel_anytour/AaG3EIr9LT8","plan_sha256":"60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"},{"id":84,"mid":"mid.ffffc1752b045fed01a1829e5e8c6a3e","url":"https://max.ru/anytour/AaGCnl6Maj4","hotel":969,"source_url":"https://max.ru/channel_anytour/AaG10xu2ENI","plan_sha256":"d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"},{"id":64,"mid":"mid.ffffc1752b045fed01a17763803462fe","url":"https://max.ru/anytour/AaF3Y4A0Yv4","hotel":1145,"source_url":"https://max.ru/channel_anytour/AaG2_BAhBYc","plan_sha256":"748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"},{"id":17,"mid":"mid.ffffc1752b045fed01a14f252c090523","url":"https://max.ru/anytour/AaFPJSwJBSM","hotel":81578,"source_url":"https://max.ru/channel_anytour/AaG3R969dm0","plan_sha256":"819d2943246b458420d97e980eac5bfa6de04983cf73ef64793e40324dd8f61e"}]',true,32,JSON_THROW_ON_ERROR);
-            $approvedByHotel=array_column($approvedTargets,null,'hotel');
+            $diagnosticTargets=json_decode('[{"id":86,"mid":"mid.ffffc1752b045fed01a186f75b4c5d6b","url":"https://max.ru/anytour/AaGG91tMXWs","hotel":1585,"source_url":"https://max.ru/channel_anytour/AaG3SAvcEDI","plan_sha256":"1fa71f36540e99a14be13dc7875bbd63fe666f148757f9323b24f9c879890ae9"},{"id":54,"mid":"mid.ffffc1752b045fed01a172aaccdc0caa","url":"https://max.ru/anytour/AaFyqszcDKo","hotel":990,"source_url":"https://max.ru/channel_anytour/AaG3NY7MVQ4","plan_sha256":"f93bb56cadaadd8ac8a1ff29888e0f2a3929e4cf87ee32c2b27872f7d016a4be"}]',true,32,JSON_THROW_ON_ERROR);
+            $diagnosticHotels=array_fill_keys(array_column($diagnosticTargets,'hotel'),true);
+            $diagnosticPublications=array_fill_keys(array_column($diagnosticTargets,'id'),true);
+            $approvedByHotel=array_column(array_merge($approvedTargets,$diagnosticTargets),null,'hotel');
             $targets=[]; $rejected=[]; $configVersions=[];
-            foreach($approvedTargets as $approvedTarget) {
+            foreach($approvedByHotel as $approvedTarget) {
               $publicationId=$approvedTarget['id']; $mid=$approvedTarget['mid'];
               try {
                 $p=$registry->publication($publicationId);
@@ -149,7 +154,7 @@ jobs:
                 'source_content_hash'=>$p['content_hash'],'source_mid'=>$p['message_id'],'source_url'=>$m['source_max_url'],
                 'source_photo_sha256'=>hash('sha256',$livePhoto),'source_receipt'=>$m['original_source_receipt']];
             }
-            $pairs=[];
+            $pairs=[]; $planDrift=[];
             foreach($targets as $hotelId=>$t) {
               $approved=$approvedByHotel[$hotelId];
               if(!isset($candidates[$hotelId])) {
@@ -167,6 +172,12 @@ jobs:
                 'target_version_id'=>$t['version_id'],'target_content_hash'=>$t['content_hash'],
                 'target_button_sha256'=>$t['button_sha256']];
               $raw=maxEditJson($plan); $sha=hash('sha256',$raw); $path=__DIR__.'/plan-'.$c['hotel_id'].'.json';
+              if(isset($diagnosticHotels[$hotelId])) {
+                $planDrift[]=['hotel_id'=>$hotelId,'publication_id'=>$t['publication_id'],'mid'=>$t['mid'],
+                  'approved_sha256'=>$approved['plan_sha256'],'current_sha256'=>$sha,
+                  'field_sha256'=>array_map(static fn($v):string=>hash('sha256',maxEditJson([$v])),$plan)];
+                continue;
+              }
               if(!hash_equals($approved['plan_sha256'],$sha)) {
                 $rejected[]=['publication_id'=>$t['publication_id'],'mid'=>$t['mid'],
                   'hotel_id'=>$hotelId,'reason'=>'approved_plan_sha256_changed'];
@@ -187,15 +198,20 @@ jobs:
             }
             $db->rollBack();
             $out['ok']=count($pairs)>0; $out['observed_at']=gmdate(DATE_ATOM);
-            $out['registry_unbound_total']=count($approvedTargets); $out['safe_targets']=count($targets);
-            $out['rejected_scanned']=count($rejected); $out['rejected']=$rejected; $out['exact_sources_reconfirmed']=count($candidates);
+            $diagnosticRejected=array_values(array_filter($rejected,static fn($row)=>isset($diagnosticPublications[$row['publication_id']])));
+            $rejected=array_values(array_filter($rejected,static fn($row)=>!isset($diagnosticPublications[$row['publication_id']])));
+            $out['registry_unbound_total']=count($approvedTargets); $out['safe_targets']=count(array_diff_key($targets,$diagnosticHotels));
+            $out['rejected_scanned']=count($rejected); $out['rejected']=$rejected;
+            $out['exact_sources_reconfirmed']=count(array_diff_key($candidates,$diagnosticHotels));
             $out['channel_config_versions']=array_map('intval',array_keys($configVersions));
             $out['pairs']=$pairs;
           } catch(Throwable $e) {
             if(isset($db)&&$db instanceof PDO&&$db->inTransaction()) $db->rollBack();
-            $out['reason']=$e instanceof RuntimeException?$e->getMessage():get_class($e);
+            $out['reason']=$e instanceof LogicException&&$e->getMessage()==='native_rate_limited'
+              ? 'native_rate_limited' : ($e instanceof RuntimeException?$e->getMessage():get_class($e));
           }
           echo 'MAX_NEXT_SAFE_EXISTING_PREP '.json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          echo 'MAX_HELD_PLAN_DRIFT '.json_encode(['rows'=>$planDrift??[],'rejected'=>$diagnosticRejected??[]],JSON_THROW_ON_ERROR),PHP_EOL;
           exit(($out['ok']??false)?0:2);
           PHP
           php -l pub/packet/read.php
@@ -234,10 +250,14 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           tar -C pub/packet -cf - read.php materials.json editor.php |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; d=$(mktemp -d /tmp/anytour-max-next-safe-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/read.php"' > pub/registry.log || test -s pub/registry.log
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; d=$(mktemp -d /tmp/anytour-max-next-safe-XXXXXXXX); trap "rm -rf -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/read.php"' > pub/native.log || test -s pub/native.log
           python3 - <<'PY'
-          import json
-          line=open('pub/registry.log').read().strip()
+          import json,pathlib
+          lines=pathlib.Path('pub/native.log').read_text().splitlines()
+          assert len(lines)==2 and lines[1].startswith('MAX_HELD_PLAN_DRIFT ')
+          line=lines[0]
+          pathlib.Path('pub/registry.log').write_text(line+'\n')
+          pathlib.Path('pub/held-field-hashes.json').write_text(lines[1].split(' ',1)[1]+'\n')
           assert line.startswith('MAX_NEXT_SAFE_EXISTING_PREP ')
           r=json.loads(line.split(' ',1)[1])
           print('MAX_NEXT_SAFE_EXISTING_PREP '+json.dumps({k:v for k,v in r.items() if k!='pairs'},ensure_ascii=False))
@@ -251,11 +271,66 @@ jobs:
         run: |
           set -euo pipefail
           cat > pub/registered-scope.json <<'SCOPE'
-          {"application_sha":"f848a1e6d0c9ebccec85b18cf8585b46a662e19e","rows":[[15872,"max_15872","https://max.ru/channel_anytour/AaG3GHDVRYI","mid.ffffc1752b045fed01a23c05bf9e4bd8","https://max.ru/anytour/AaI8Bb-eS9g","4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"],[15871,"max_15871","https://max.ru/channel_anytour/AaG2IoR8C5g","mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY","03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"],[1141,"max_1141","https://max.ru/channel_anytour/AaG3GHnoT_M","mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ","81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"],[64371,"max_64371","https://max.ru/channel_anytour/AaG3fregTnc","mid.ffffc1752b045fed01a2088530b23b30","https://max.ru/anytour/AaIIhTCyOzA","37d58231294d3de82a507a66e4cd83f59f529392257b4b0c86a408d014a2ed08"],[1029,"max_1029","https://max.ru/channel_anytour/AaG3R8y9MrE","mid.ffffc1752b045fed01a1fe56784d7997","https://max.ru/anytour/AaH-VnhNeZc","e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"],[1331,"max_1331","https://max.ru/channel_anytour/AaG3R9WhIGA","mid.ffffc1752b045fed01a1f44fc171501c","https://max.ru/anytour/AaH0T8FxUBw","5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"],[1293,"max_1293","https://max.ru/channel_anytour/AaG3EIr9LT8","mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE","60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"],[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"],[1145,"max_1145","https://max.ru/channel_anytour/AaG2_BAhBYc","mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4","748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"],[81578,"max_81578","https://max.ru/channel_anytour/AaG3R969dm0","mid.ffffc1752b045fed01a14f252c090523","https://max.ru/anytour/AaFPJSwJBSM","819d2943246b458420d97e980eac5bfa6de04983cf73ef64793e40324dd8f61e"]]}
+          {"application_sha":"0d949849e802a6d4531f5df2718cda91d39c503e","rows":[[15872,"max_15872","https://max.ru/channel_anytour/AaG3GHDVRYI","mid.ffffc1752b045fed01a23c05bf9e4bd8","https://max.ru/anytour/AaI8Bb-eS9g","4d6ec62a798f60fda9b25f690faf9eb234bc5259a6e853a45bece72ffe96f66c"],[15871,"max_15871","https://max.ru/channel_anytour/AaG2IoR8C5g","mid.ffffc1752b045fed01a236eaab2876e6","https://max.ru/anytour/AaI26qsoduY","03339d73f3fd0d3c6fd2a5200ec9804028d8819366c358a5c0c00b0886b51655"],[1141,"max_1141","https://max.ru/channel_anytour/AaG3GHnoT_M","mid.ffffc1752b045fed01a20d8de8d10cd4","https://max.ru/anytour/AaINjejRDNQ","81dfe07bcab8dec6a73eb515bc3ccb8f356ecd0b2b05ad9c77fb2dd1851f2618"],[64371,"max_64371","https://max.ru/channel_anytour/AaG3fregTnc","mid.ffffc1752b045fed01a2088530b23b30","https://max.ru/anytour/AaIIhTCyOzA","37d58231294d3de82a507a66e4cd83f59f529392257b4b0c86a408d014a2ed08"],[1029,"max_1029","https://max.ru/channel_anytour/AaG3R8y9MrE","mid.ffffc1752b045fed01a1fe56784d7997","https://max.ru/anytour/AaH-VnhNeZc","e2a5e9badbf1e3c1029d9b4a218134b0c43210a945c3482110791f22b847b7c2"],[1331,"max_1331","https://max.ru/channel_anytour/AaG3R9WhIGA","mid.ffffc1752b045fed01a1f44fc171501c","https://max.ru/anytour/AaH0T8FxUBw","5db5c4ad5744191a95dd46a1302431131ed0f68f0691f8d55d2c63ef77d05614"],[1293,"max_1293","https://max.ru/channel_anytour/AaG3EIr9LT8","mid.ffffc1752b045fed01a1a19b3bef0f11","https://max.ru/anytour/AaGhmzvvDxE","60104b79562972ee2c3d093d56635e546745a2da642f9fd73c24dcca41726930"],[969,"max_969","https://max.ru/channel_anytour/AaG10xu2ENI","mid.ffffc1752b045fed01a1829e5e8c6a3e","https://max.ru/anytour/AaGCnl6Maj4","d7f0fde2357dea6fda7359ca9699eb3cdf0eeddbeee31e2d151ca4b0d56cc490"],[1145,"max_1145","https://max.ru/channel_anytour/AaG2_BAhBYc","mid.ffffc1752b045fed01a17763803462fe","https://max.ru/anytour/AaF3Y4A0Yv4","748632c3fdec7075316e4b1c05c768d8f8acc03f5d1359773465273f3b9d0504"],[81578,"max_81578","https://max.ru/channel_anytour/AaG3R969dm0","mid.ffffc1752b045fed01a14f252c090523","https://max.ru/anytour/AaFPJSwJBSM","819d2943246b458420d97e980eac5bfa6de04983cf73ef64793e40324dd8f61e"]]}
           SCOPE
           php tools/direct_demand/operations/max-existing-photo/editor.php --check-registered-preparation \
             pub/registry.log "$(sha256sum pub/registry.log | cut -d' ' -f1)" \
-            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" f848a1e6d0c9ebccec85b18cf8585b46a662e19e
+            pub/registered-scope.json "$(sha256sum pub/registered-scope.json | cut -d' ' -f1)" 0d949849e802a6d4531f5df2718cda91d39c503e
+      - name: Read the pinned prior native preparation for comparison
+        if: ${{ !cancelled() && hashFiles('pub/held-field-hashes.json') != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          repository: pyatkoff/max-search-bot
+          run-id: 47960983062
+          name: issue-1566-next-safe-existing-commercial-preparation
+          path: ${{ runner.temp }}/approved-registered-input
+      - name: Compare the two held plans and save only the technical delta
+        if: ${{ !cancelled() && hashFiles('pub/held-field-hashes.json') != '' }}
+        run: |
+          set -euo pipefail
+          php <<'PHP' > pub/held-plan-delta.json
+          <?php
+          $expected=['990'=>'f93bb56cadaadd8ac8a1ff29888e0f2a3929e4cf87ee32c2b27872f7d016a4be','1585'=>'1fa71f36540e99a14be13dc7875bbd63fe666f148757f9323b24f9c879890ae9'];
+          $oldLine=trim(file_get_contents(getenv('RUNNER_TEMP').'/approved-registered-input/registry.log'));
+          $prefix='MAX_NEXT_SAFE_EXISTING_PREP ';
+          if(!str_starts_with($oldLine,$prefix)) throw new RuntimeException('prior_receipt_marker_changed');
+          $old=json_decode(substr($oldLine,strlen($prefix)),true,32,JSON_THROW_ON_ERROR);
+          if(($old['application_sha']??'')!=='faaa5fed9025eeb952c633d66414be8ffdfbe71d'||count($old['pairs']??[])!==12)
+            throw new RuntimeException('prior_receipt_scope_changed');
+          $current=json_decode(file_get_contents('pub/held-field-hashes.json'),true,32,JSON_THROW_ON_ERROR);
+          $encode=static fn(array $v):string=>json_encode($v,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+          $baseline=[];
+          foreach($old['pairs'] as $row) {
+            $id=$row['plan']['hotel']??0;
+            if(!isset($expected[$id])) continue;
+            if(isset($baseline[$id])||($row['sha256']??'')!==$expected[$id]||hash('sha256',$encode($row['plan']))!==$expected[$id])
+              throw new RuntimeException('prior_plan_hash_changed');
+            $baseline[$id]=$row['plan'];
+          }
+          if(count($baseline)!==2) throw new RuntimeException('prior_plan_missing');
+          $diff=[];
+          foreach($current['rows'] as $row) {
+            $id=$row['hotel_id'];
+            if(!isset($baseline[$id])||isset($diff[$id])||$row['approved_sha256']!==$expected[$id]
+              ||$row['mid']!==$baseline[$id]['target_mid']||$row['publication_id']!==$baseline[$id]['target_publication_id'])
+              throw new RuntimeException('current_plan_scope_changed');
+            $previous=array_map(static fn($v):string=>hash('sha256',$encode([$v])),$baseline[$id]);
+            $fields=array_keys(array_merge(array_diff_assoc($previous,$row['field_sha256']),array_diff_assoc($row['field_sha256'],$previous)));
+            unset($row['field_sha256']);
+            $diff[$id]=$row+['changed_fields'=>$fields];
+          }
+          echo json_encode(['application_sha'=>'0d949849e802a6d4531f5df2718cda91d39c503e','state'=>'read_only','write_admission'=>false,
+            'rows'=>array_values($diff),'rejected'=>$current['rejected']],JSON_THROW_ON_ERROR),PHP_EOL;
+          PHP
+          cat pub/held-plan-delta.json
+      - name: Save the separate held plan diagnostic
+        if: ${{ !cancelled() && hashFiles('pub/held-plan-delta.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-held-plan-delta
+          path: pub/held-plan-delta.json
+          retention-days: 7
       - name: Save the exact preparation receipt
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
