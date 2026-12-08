@@ -1,0 +1,218 @@
+name: AnyTour archive v3 one-time resume
+
+on:
+  push:
+    branches: [ops/anytour-v3-resume-349604d7]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: anytour-archive-jsonl-pilot
+  cancel-in-progress: false
+
+jobs:
+  resume:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out the exact single-file launch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Authenticate unchanged APP source and accepted release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 349604d708c18125dd338900eb12aefe9d020bb3
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/anytour-v3-resume-once.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const source = env.TARGET_SHA;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/anytour-v3-resume-349604d7' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff', 'comparison_launch_identity');
+            const checkRef = async () => {
+              R.requireValue((await get('/git/ref/heads/main')).object.sha === source &&
+                (await get('/git/ref/heads/ops/anytour-v3-resume-349604d7')).object.sha === env.GITHUB_SHA,
+                'comparison_launch_source_changed');
+            };
+            await checkRef();
+            let location, result;
+            for (let attempt = 0; attempt < 30; attempt++) {
+              location = await R.readRecord(api);
+              R.requireValue(location.record.sha === source &&
+                String(location.record.run_id) === '48166723272', 'comparison_deployment_changed');
+              if (location.record.repository_release?.phase === 'pending_terminal') {
+                result = await R.resolveCurrent(api, {sha: source}, location, {defer: true});
+                if (result.ready) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 12000));
+            }
+            R.requireValue(result?.ready, 'comparison_release_pending');
+            const fresh = await R.readRecord(api);
+            R.requireValue(result.ready && result.perform_actions &&
+              result.application_sha === source && fresh.blob === location.blob &&
+              fresh.record_digest === location.record_digest, 'comparison_release_unconfirmed');
+            await checkRef();
+          })().catch(error => {
+            process.stderr.write('comparison_admission_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Run bounded APP ticks and print only aggregate counts
+        env:
+          TARGET_SHA: 349604d708c18125dd338900eb12aefe9d020bb3
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/archive_pilot_key"
+          pin="$RUNNER_TEMP/archive_pilot_known_hosts"
+          summary="$RUNNER_TEMP/archive_pilot_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+
+          # Same established APP host fingerprint as the restricted registry reader.
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          errors="$RUNNER_TEMP/archive_pilot_errors"
+          trap 'rm -f "$key" "$pin" "$summary" "$errors"' EXIT
+          archive_on_app() {
+            local argument="$1"
+            timeout 100s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+              "cd '$root' || { echo archive_pilot_stage=app_root >&2; exit 92; }; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || { echo archive_pilot_stage=app_revision >&2; exit 93; }; /usr/bin/timeout 70s /usr/bin/php tools/anytour_archive_benchmark_pilot.php $argument" \
+              > "$summary" 2> "$errors" || {
+                local rc=$?
+                grep -E '^archive_pilot_stage=(app_root|app_revision|output_guard|app_configuration|app_project|app_access|database_scope|private_directory|private_lock|split_key|checkpoint_load|checkpoint_contract|archive_scan|checkpoint_commit)$' "$errors" | tail -n 1 >&2 || true
+                printf 'archive_pilot_app_command_failed exit=%d\n' "$rc" >&2
+                return "$rc"
+              }
+          }
+          archive_on_app --status
+          test "$(cat "$summary")" = 'ARCHIVE_BENCHMARK_STATE published'
+          argument=--resume
+          echo 'ARCHIVE_BENCHMARK_PREVIOUS private_export_exists'
+          for ((tick=1; tick<=24; tick++)); do
+            archive_on_app "$argument"
+            status="$(python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          def check(condition):
+              if not condition:
+                  raise ValueError()
+          try:
+              check(path.stat().st_size <= 4096)
+              data = json.loads(path.read_text())
+              counts = ('initial_request', 'changed_requirements', 'details', 'incomplete', 'no_contact')
+              rejections = ('ineligible', 'future_train', 'no_pair', 'duplicate_peer', 'uncategorized',
+                            'redaction', 'quota_full', 'source_changed', 'legacy_lookup', 'greeting_only_reply', 'hidden_offer_reply')
+              ineligible_details = (
+                  'ineligible_snapshot',
+                  'ineligible_missing_or_deleted',
+                  'ineligible_not_customer_text',
+                  'ineligible_timestamp',
+                  'ineligible_permission',
+                  'ineligible_source',
+                  'ineligible_live_source',
+                  'ineligible_identity',
+                  'ineligible_revised_question',
+                  'ineligible_focal_text',
+              )
+              no_pair_details = (
+                  'no_pair_no_outbound',
+                  'no_pair_bot_reply',
+                  'no_pair_non_text',
+                  'no_pair_unverified_sender',
+                  'no_pair_unverified_customer',
+                  'no_pair_sampling_permission',
+                  'no_pair_reply_permission',
+                  'no_pair_unavailable',
+                  'no_pair_timestamp',
+                  'no_pair_reply_window',
+                  'no_pair_revised_reply',
+                  'no_pair_scan_limit',
+                  'no_pair_unspecified',
+              )
+              def bounded(value, cap):
+                  return type(value) is int and 0 <= value <= cap
+              check(type(data) is dict and set(data) == {'target', 'per_category_quota', 'scanned', 'accepted',
+                    'elapsed_ms', 'categories', 'rejected', 'stop', 'private_jsonl_written', 'details_fallback',
+                    'total_details_fallback', 'total_categories', 'total_accepted', 'rejection_details'})
+              check(type(data['target']) is int and data['target'] == 40
+                    and type(data['per_category_quota']) is int and data['per_category_quota'] == 8)
+              check(bounded(data['accepted'], 40) and bounded(data['scanned'], 2400)
+                    and bounded(data['elapsed_ms'], 70000))
+              check(type(data['categories']) is dict and set(data['categories']) == set(counts)
+                    and all(bounded(data['categories'][key], 8) for key in counts))
+              check(type(data['rejected']) is dict and set(data['rejected']) == set(rejections)
+                    and all(bounded(data['rejected'][key], 2400) for key in rejections))
+              detail = data['rejection_details']
+              check(type(detail) is dict and set(detail) == set(ineligible_details + no_pair_details)
+                    and all(bounded(value, 2400) for value in detail.values()))
+              check(sum(detail[key] for key in ineligible_details) == data['rejected']['ineligible']
+                    and sum(detail[key] for key in no_pair_details) == data['rejected']['no_pair'])
+              check(data['accepted'] == sum(data['categories'].values())
+                    and data['scanned'] == data['accepted'] + sum(data['rejected'].values()))
+              check(type(data['total_categories']) is dict and set(data['total_categories']) == set(counts)
+                    and all(bounded(data['total_categories'][key], 8)
+                            and data['total_categories'][key] >= data['categories'][key] for key in counts))
+              check(bounded(data['total_accepted'], 40)
+                    and data['total_accepted'] == sum(data['total_categories'].values()))
+              check(bounded(data['details_fallback'], data['categories']['details'])
+                    and bounded(data['total_details_fallback'], data['total_categories']['details'])
+                    and data['details_fallback'] <= data['total_details_fallback'])
+              check(data['stop'] in ('quota_reached', 'source_exhausted', 'scan_budget', 'legacy_reconciled')
+                    and (data['stop'] == 'quota_reached') == (data['total_accepted'] == 40)
+                    and data['private_jsonl_written'] is (data['total_accepted'] > 0))
+          except (ValueError, KeyError, TypeError, OSError):
+              sys.exit('archive_pilot_summary_unavailable')
+          print('ARCHIVE_BENCHMARK_PILOT ' + json.dumps(data, ensure_ascii=True, separators=(',', ':')), file=sys.stderr)
+          print(data['stop'])
+          PY
+            )"
+            case "$status" in
+              quota_reached|source_exhausted)
+                printf 'ARCHIVE_BENCHMARK_STOP %s\n' "$status"
+                exit 0
+                ;;
+              scan_budget|legacy_reconciled) argument=--resume ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo 'ARCHIVE_BENCHMARK_STOP workflow_tick_budget'
