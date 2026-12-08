@@ -460,6 +460,49 @@ try {
     $pinnedReads=inboxNativeKeyReads($pdo,$before['sql'],$before['args']);
     echo 'PREVIEW_READS '.json_encode(['driver'=>'mysql','policy'=>'same_current_queue','candidate_rows'=>count($afterReads['rows']),'four_projections'=>$beforeReads['handler_read_key'],'one_join'=>$afterReads['handler_read_key'],'production_latency'=>null],JSON_THROW_ON_ERROR)."\n";
     echo 'TOTAL_POLICY_READS '.json_encode(['pinned_legacy_policy'=>$pinnedReads['handler_read_key'],'current_policy'=>$afterReads['handler_read_key'],'improvement_claimed'=>false],JSON_THROW_ON_ERROR)."\n";
+    // Experiment only: the full Mine query repeats the same legacy request
+    // timestamp in its projection, first-reply check (twice) and wait age.
+    // Materialize it once AFTER the original reply-ranked 200-candidate cap.
+    // Do not change runtime SQL until native equality and cost are known.
+    $requestExpr="(SELECT MAX(er.created_at) FROM conversation_events er WHERE er.conversation_id=c.id AND er.event_type='waiting_manager')";
+    $innerStart='FROM (SELECT c.id,';
+    $innerEnd=') inbox_page JOIN conversations c ON c.id=inbox_page.id';
+    $fixedNow="CAST('2026-12-08 12:00:00' AS DATETIME)";
+    $requestBaseline=str_replace('NOW()',$fixedNow,$after['sql']);
+    if(substr_count($requestBaseline,$requestExpr)!==4||substr_count($requestBaseline,$innerStart)!==1||substr_count($requestBaseline,$innerEnd)!==1)
+        throw new RuntimeException('unreviewed_mine_request_projection_shape');
+    $requestOnce=str_replace($requestExpr,'inbox_page.manager_request_at',$requestBaseline);
+    $start=strpos($requestOnce,$innerStart)+strlen('FROM (');
+    $end=strpos($requestOnce,$innerEnd,$start);
+    $ranked=substr($requestOnce,$start,$end-$start);
+    $projected='SELECT ranked.id,ranked.awaiting_manager_reply,'.str_replace('er.conversation_id=c.id','er.conversation_id=ranked.id',$requestExpr)
+        .' AS manager_request_at FROM ('.$ranked.') ranked LIMIT 200';
+    $requestOnce=substr_replace($requestOnce,$projected,$start,$end-$start);
+    $requestSqls=['before'=>$requestBaseline,'once'=>$requestOnce];
+    $requestEvidence=[];$requestExpected=null;
+    foreach($requestSqls as $variant=>$sql){
+        $reads=inboxNativeKeyReads($pdo,$sql,$after['args']);
+        if($requestExpected===null)$requestExpected=$reads['rows'];
+        inboxNativeCheck('request timestamp experiment exact raw page '.$variant,$reads['rows']===$requestExpected&&count($reads['rows'])===200);
+        $requestEvidence[$variant]=['handler_read_key'=>$reads['handler_read_key'],'plan'=>inboxNativePlan($pdo,$sql,$after['args']),'samples_ms'=>[]];
+    }
+    // Alternate order. Exclude EXPLAIN and status reads from latency samples.
+    for($i=0;$i<7;++$i){
+        foreach($i%2===0?['before','once']:['once','before'] as $variant){
+            $started=hrtime(true);
+            $q=$pdo->prepare($requestSqls[$variant]);$q->execute($after['args']);$rows=$q->fetchAll();$q->closeCursor();
+            $requestEvidence[$variant]['samples_ms'][]=(hrtime(true)-$started)/1e6;
+            if($rows!==$requestExpected)throw new RuntimeException('request_timestamp_experiment_page_mismatch');
+        }
+    }
+    foreach($requestEvidence as &$entry){
+        $entry['median_ms']=round(inboxNativeMedian($entry['samples_ms']),3);
+        $entry['max_ms']=round(max($entry['samples_ms']),3);
+        $entry['samples']=count($entry['samples_ms']);unset($entry['samples_ms']);
+    }unset($entry);
+    echo 'MINE_REQUEST_TIMESTAMP_EXPERIMENT '.json_encode(['candidates'=>count($requestExpected),'exact_raw_rows'=>true,'baseline_expressions'=>4,'candidate_expressions'=>1,'variants'=>$requestEvidence,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+    inboxNativeCheck('request timestamp experiment preserves all manager state',inboxNativeReadState($pdo)===$initialReads&&$pdo->query('SELECT id,status,manager_id FROM conversations ORDER BY id')->fetchAll()===$businessBefore);
+
     // Two warmups each, then alternating order against exactly the same rows.
     for ($warm = 0; $warm < 2; ++$warm) foreach ([BaselineManagerConversationService::class,ManagerConversationService::class] as $class) inboxNativeRun($pdo,$class,$arguments);
     $samples = ['before'=>[],'after'=>[]]; $execSamples = $samples; $counts = $samples;
