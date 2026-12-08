@@ -1,0 +1,32 @@
+name: Read-only Telegram button release admission
+run-name: Read-only admission PR 1914 298c86fadeb673e143a69ba0be9a3b676f93612d
+
+on:
+  push:
+    branches: [ops/verify-tg-1914-release-admission-20261208]
+    paths: [.github/workflows/verify-tg-1914-release-admission.yml]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the exact current release policy
+        uses: actions/checkout@v4
+        with:
+          ref: ef98c27f0852d807c06bf2851cc6cd63ce76341d
+          persist-credentials: false
+      - name: Run the canonical final admission for PR 1914
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'ef98c27f0852d807c06bf2851cc6cd63ce76341d'
+          node tools/release_priority.js --admit 1914 '298c86fadeb673e143a69ba0be9a3b676f93612d' 'ef98c27f0852d807c06bf2851cc6cd63ce76341d'
