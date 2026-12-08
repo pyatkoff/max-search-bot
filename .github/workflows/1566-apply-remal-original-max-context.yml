@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'bcebd32ace87bedc6f3b7f29c4cc13d72087fed9' &&
+      github.event.before == 'fddb3546119d5922be00ad447e4d328738d798f6' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pub/packet
-          cp tools/direct_demand/operations/max-existing-photo/{editor.php,bind_existing_context_batch.php,legacy-original-context.php,legacy-remal-context-20261207.json} pub/packet/
+          cp tools/direct_demand/operations/max-existing-photo/{editor.php,bind_existing_context_batch.php,legacy-original-context.php,legacy-original-context-20261207.json,legacy-remal-context-20261207.json} pub/packet/
           git diff --exit-code HEAD^ HEAD -- tools/direct_demand/operations/max-existing-photo
           printf '%s  pub/packet/editor.php\n' 'fd555c6d56c058943656ae2f8af534426e00f96b8c4208f7b4154ddae0bfaf2e' | sha256sum --check
           php -l pub/packet/legacy-original-context.php
@@ -44,7 +44,7 @@ jobs:
           {"state":"returned_to_hotel_content","shared_editor":{"owner":"MAX HOTEL/CONTENT","records":{"7320449705":{"updated_at":"2026-12-06T17:31:13Z","body_sha256":"25c3f91138fbb570848ffd82ecf1566c5e678b3f67db1d4c4c1f76fdd1d71066"},"7528160660":{"updated_at":"2026-12-08T19:13:12Z","body_sha256":"f978d2b09d7013e1dfa0310cbe09fff457bbfa469ba7b93862ba0ba9a7c16227"},"6975336312":{"updated_at":"2026-12-08T13:12:15Z","body_sha256":"df007ec6cfd0bc4fdf8c0269f80f36495af4644f9ff47a7cfe26572bba4099a0"},"7336465222":{"updated_at":"2026-12-06T22:40:51Z","body_sha256":"69dcee397a7b74687dd28b4becc612f958e45c661232a40db62066307adeb249"}},"issue_comment_count":339,"issue_body_sha256":"c497223b7f714cedfd54b2604d3fc03d7e71bc45da11532c73c38ad1f0a42d28"},"route_proof":{"observed_at":"2026-12-08T20:03:10+00:00","route_writes":0,"post_writes":0,"ad_clicks":0,"unread_feeds":[],"rows":[{"hotel_id":496,"offer_id":"max_496","target_mid":"mid.ffffc1752b045fed01a13f8dded1740d","target_url":"https://max.ru/anytour/AaE_jd7RdA0","source_url":"https://max.ru/channel_anytour/AaF1AfZ8WV0","feed_status":{"hotel-posts-max.xml":"absent","hotel-posts-all.xml":"absent"},"static_matches":[{"post_id":"59","post_url":"https://max.ru/channel_anytour/AaF1AfZ8WV0"}],"route_history":[],"canonical_origin":null,"current_by_region":[],"observations":["CANONICAL_OFFER_UNVERIFIED"]}],"proof_url":"https://github.com/pyatkoff/tour-max/actions/runs/48149197031/job/147771385718"},"rows":{"496":"8495a816d31b3f15488c13ed7724abf32dc8efe5c0dd2ca73575748886221463"}}
           JSON
           jq -e '.state=="returned_to_hotel_content" and (.rows|type=="object" and length>0)' pub/admission-envelope.json > /dev/null
-          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = 'bcebd32ace87bedc6f3b7f29c4cc13d72087fed9'
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = 'fddb3546119d5922be00ad447e4d328738d798f6'
           gh api "/repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
             jq -e '.user.id==226193297 and .body=="PR1923: установлено, выпуск свободен"' > /dev/null
           gh api "/repos/$GITHUB_REPOSITORY/pulls/1885" |
@@ -161,8 +161,8 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          tar -C pub/packet -cf - editor.php bind_existing_context_batch.php legacy-original-context.php legacy-remal-context-20261207.json admission.json |
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-write-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/bind_existing_context_batch.php\" \"$d/legacy-original-context.php\" \"$d/legacy-remal-context-20261207.json\" \"$d/admission.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/bind_existing_context_batch.php" --apply-legacy-form 736b7f73ff3c0a1e271716463fe1a781338cd832 "$d/legacy-remal-context-20261207.json" "$d/admission.json"; php "$d/bind_existing_context_batch.php" --check-legacy-form 736b7f73ff3c0a1e271716463fe1a781338cd832 "$d/legacy-remal-context-20261207.json"' > pub/batch-read.ndjson
+          tar -C pub/packet -cf - editor.php bind_existing_context_batch.php legacy-original-context.php legacy-original-context-20261207.json legacy-remal-context-20261207.json admission.json |
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; umask 077; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM GIT_CONFIG_GLOBAL; d=$(mktemp -d /tmp/anytour-max-context-write-XXXXXXXX); trap "rm -f -- \"$d/editor.php\" \"$d/bind_existing_context_batch.php\" \"$d/legacy-original-context.php\" \"$d/legacy-remal-context-20261207.json\" \"$d/admission.json\"; rmdir -- \"$d\"" EXIT; tar -xf - -C "$d"; cd /var/www/anytoour/data/www/app.anytoour.ru; php "$d/bind_existing_context_batch.php" --apply-legacy-form 736b7f73ff3c0a1e271716463fe1a781338cd832 "$d/legacy-remal-context-20261207.json" "$d/admission.json"; php "$d/bind_existing_context_batch.php" --check-legacy-form 736b7f73ff3c0a1e271716463fe1a781338cd832 "$d/legacy-remal-context-20261207.json"' > pub/batch-read.ndjson || { cat pub/batch-read.ndjson; exit 2; }
           sed -n '1p' pub/batch-read.ndjson > pub/registry.json
           sed -n '2p' pub/batch-read.ndjson > pub/readback.json
           python3 - <<'PY'
@@ -191,6 +191,7 @@ jobs:
         with:
           name: issue-1566-remal-original-max-context-result
           path: |
+            pub/batch-read.ndjson
             pub/registry.json
             pub/readback.json
           retention-days: 7
