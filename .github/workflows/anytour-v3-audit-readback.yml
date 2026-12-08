@@ -1,0 +1,166 @@
+name: AnyTour archive v3 first sixteen audit readback
+
+on:
+  push:
+    branches: [ops/anytour-v3-audit-readback-349604d7]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: anytour-archive-v3-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact single-file launch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Authenticate unchanged APP source and accepted release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 349604d708c18125dd338900eb12aefe9d020bb3
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/anytour-v3-audit-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const source = env.TARGET_SHA;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/anytour-v3-audit-readback-349604d7' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff', 'comparison_launch_identity');
+            const checkRef = async () => {
+              R.requireValue((await get('/git/ref/heads/main')).object.sha === source &&
+                (await get('/git/ref/heads/ops/anytour-v3-audit-readback-349604d7')).object.sha === env.GITHUB_SHA,
+                'comparison_launch_source_changed');
+            };
+            await checkRef();
+            let location, result;
+            for (let attempt = 0; attempt < 30; attempt++) {
+              location = await R.readRecord(api);
+              R.requireValue(location.record.sha === source &&
+                String(location.record.run_id) === '48166723272', 'comparison_deployment_changed');
+              if (location.record.repository_release?.phase === 'pending_terminal') {
+                result = await R.resolveCurrent(api, {sha: source}, location, {defer: true});
+                if (result.ready) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 12000));
+            }
+            R.requireValue(result?.ready, 'comparison_release_pending');
+            const fresh = await R.readRecord(api);
+            R.requireValue(result.ready && result.perform_actions &&
+              result.application_sha === source && fresh.blob === location.blob &&
+              fresh.record_digest === location.record_digest, 'comparison_release_unconfirmed');
+            await checkRef();
+          })().catch(error => {
+            process.stderr.write('comparison_admission_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Check only encoding and masked-offer indicators in the first sixteen exported rows
+        env:
+          TARGET_SHA: 349604d708c18125dd338900eb12aefe9d020bb3
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/archive_pilot_key"
+          pin="$RUNNER_TEMP/archive_pilot_known_hosts"
+          summary="$RUNNER_TEMP/archive_pilot_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+
+          # Same established APP host fingerprint as the restricted registry reader.
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          errors="$RUNNER_TEMP/archive_pilot_errors"
+          trap 'rm -f "$key" "$pin" "$summary" "$errors"' EXIT
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 45s /usr/bin/php -f /dev/stdin" \
+            > "$summary" 2> "$errors" <<'PHP'
+          <?php
+          declare(strict_types=1);
+          ini_set('display_errors', '0');
+          ini_set('log_errors', '0');
+          try {
+              $dir = '/var/www/anytoour/data/private/anytour-archive-benchmark-v3';
+              $f = glob($dir . '/pilot-*.jsonl');
+              if (!is_array($f) || count($f) !== 1 || realpath($dir) !== $dir || is_link($f[0])
+                  || (fileperms($dir) & 0777) !== 0700 || (fileperms($f[0]) & 0777) !== 0600) exit(3);
+              $file = fopen($f[0], 'rb');
+              if ($file === false) exit(3);
+              $metrics = ['rows'=>16,'mojibake_rows'=>[],'prior_hidden_offer_rows'=>[],'reply_hidden_offer_rows'=>[]];
+              $encoding = '/[ÐÑ][\x{0080}-\x{00bf}\x{2000}-\x{214f}]/u';
+              $markers = '/\[[^\]\n]*(?:ссылка на подборку не прочитана|цена скрыта|стоимость скрыта)[^\]\n]*\]/ui';
+              for ($n = 1; $n <= 16; $n++) {
+                  $line = fgets($file, 1048577);
+                  if ($line === false || !str_ends_with($line, "\n")) exit(4);
+                  $row = json_decode($line, true, 32, JSON_THROW_ON_ERROR);
+                  $ctx = json_decode($row['frozen_payload'][1]['content'], true, 32, JSON_THROW_ON_ERROR);
+                  $reply = $row['human_manager_reply'] ?? null;
+                  if (!is_string($reply) || !is_array($ctx['messages'] ?? null)) exit(4);
+                  $prefix = implode("\n", array_column($ctx['messages'], 'text'));
+                  if (preg_match($encoding, $prefix . "\n" . $reply) === 1) $metrics['mojibake_rows'][] = $n;
+                  if (preg_match($markers, $prefix) === 1) $metrics['prior_hidden_offer_rows'][] = $n;
+                  if (preg_match($markers, $reply) === 1) $metrics['reply_hidden_offer_rows'][] = $n;
+              }
+              fclose($file);
+              echo json_encode($metrics, JSON_THROW_ON_ERROR), "\n";
+          } catch (Throwable $ignored) { exit(4); }
+          PHP
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          try:
+              if path.stat().st_size > 1024:
+                  raise ValueError()
+              data = json.loads(path.read_text())
+              expected = {'mojibake_rows','prior_hidden_offer_rows','reply_hidden_offer_rows'}
+              if type(data) is not dict or set(data) != expected | {'rows'} or data['rows'] != 16:
+                  raise ValueError()
+              for key in expected:
+                  values = data[key]
+                  if type(values) is not list or any(type(n) is not int or not 1 <= n <= 16 for n in values):
+                      raise ValueError()
+          except (ValueError, KeyError, TypeError, OSError):
+              sys.exit('audit_summary_invalid')
+          print('V3_AUDIT_NUMERIC ' + json.dumps(data, separators=(',', ':')))
+          PY
