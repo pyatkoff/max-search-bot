@@ -224,7 +224,11 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     target.chmod(0o700)
                 text = (ROOT / ".github/workflows" / workflow).read_text()
                 block = text.split("      - name: " + step, 1)[1].split("      - name: " + next_step, 1)[0]
-                self.assertIn("timeout-minutes: 45", block)
+                if workflow == "deploy.yml":
+                    self.assertIn("checkout_deadline=$(( $(date +%s) + 45 * 60 ))", block)
+                    self.assertNotIn("timeout-minutes: 45", block)
+                else:
+                    self.assertIn("timeout-minutes: 45", block)
                 self.assertIn("ServerAliveInterval=15", block)
                 self.assertIn("ServerAliveCountMax=4", block)
                 script = "\n".join(line[10:] for line in block.split("        run: |\n", 1)[1].splitlines())

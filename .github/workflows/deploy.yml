@@ -233,7 +233,6 @@ jobs:
         id: sync
         if: steps.bundle.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 45
         env:
           DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -243,6 +242,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          checkout_deadline=$(( $(date +%s) + 45 * 60 ))
           key_file="$RUNNER_TEMP/deploy_key"
           bundle_file="$RUNNER_TEMP/production-deploy.bundle"
           remote_bundle="/tmp/max-search-production-$EXPECTED_SHA.bundle"
@@ -377,8 +377,10 @@ jobs:
             cat tools/deploy_locked_migrations.sh
             printf 'deploy_locked_migrations %s\n' "$EXPECTED_SHA"
           } > "$sync_script"
-          scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
-          python3 tools/run_deploy_sync.py "$sync_script" "$RUNNER_TEMP/locked-migrations.receipt" "$EXPECTED_SHA" \
+          transfer_seconds=$(( checkout_deadline - $(date +%s) ))
+          (( transfer_seconds > 0 ))
+          timeout "$transfer_seconds" scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
+          python3 tools/run_deploy_sync.py "$sync_script" "$RUNNER_TEMP/locked-migrations.receipt" "$EXPECTED_SHA" "$checkout_deadline" \
             "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST"
 
       - name: Apply database migrations and fence the old hotel contour
