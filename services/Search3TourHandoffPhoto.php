@@ -23,6 +23,8 @@ final class Search3TourHandoffPhoto
             if ($image===null) return null;
             // A stable hotel namespace reuses the existing bounded private byte cache.
             $key=substr(hash('sha256','search3-ui-hotel:'.$id),0,32);
+            $cached=TourSelectionPhotoStore::cached($key,0,0,$image);
+            if ($cached!==null) return $cached;
             TourSelectionPhotoStore::image($key,0,0,$image,$download);
             return TourSelectionPhotoStore::cached($key,0,0,$image);
         } catch (Throwable $ignored) {return null;}
