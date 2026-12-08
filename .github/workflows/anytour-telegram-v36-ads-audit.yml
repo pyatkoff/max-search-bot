@@ -1,8 +1,8 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: Read current Telegram advertising exclusions for the PR1923 transfer
+run-name: Refresh active ad and XML destinations before transferring the four restored Telegram sources
 on:
   push:
-    branches: [audit/anytour-telegram-v36-ads-20261208-15510100]
+    branches: [audit/anytour-telegram-v36-ads-20261208-110d1324]
     paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
 permissions:
   contents: read
