@@ -1,0 +1,50 @@
+name: AnyTour archive v3 PR1920 read-only release admission
+
+on:
+  push:
+    branches: [ops/anytour-1920-admission-98d06aeb]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - name: Check out the exact accepted release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: 7e8725f2cdadebcf90570cdda687563e6027df49
+          persist-credentials: false
+      - name: Wait for the exact regression and guard runs, then run native admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((attempt=0;attempt<45;attempt++)); do
+            p=$(gh api repos/pyatkoff/max-search-bot/pulls/1920)
+            test "$(jq -r .head.sha <<< "$p")" = '98d06aebbefd084704a5cdc9129683255b1015dd'
+            test "$(jq -r .base.sha <<< "$p")" = '7e8725f2cdadebcf90570cdda687563e6027df49'
+            guard=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48165274118)
+            test "$(jq -r .head_sha <<< "$guard")" = '98d06aebbefd084704a5cdc9129683255b1015dd'
+            if [[ "$(jq -r .status <<< "$guard")" == completed ]]; then
+              test "$(jq -r .conclusion <<< "$guard")" = success
+            fi
+            ci=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48165274250)
+            test "$(jq -r .head_sha <<< "$ci")" = '98d06aebbefd084704a5cdc9129683255b1015dd'
+            if [[ "$(jq -r .status <<< "$ci")" == completed && "$(jq -r .status <<< "$guard")" == completed ]]; then
+              test "$(jq -r .conclusion <<< "$ci")" = success
+              node tools/release_priority.js --admit 1920 '98d06aebbefd084704a5cdc9129683255b1015dd' '7e8725f2cdadebcf90570cdda687563e6027df49'
+              exit
+            fi
+            sleep 18
+          done
+          echo required_ci_still_running
+          exit 1
