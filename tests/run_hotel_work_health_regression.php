@@ -93,10 +93,46 @@ try {
     $collector->tick();
     hotelHealthCheck('an old descriptor cannot replace the accepted version',$sends===1&&$lookup()['version']===219);
 
+    $incoming=$tmp.'/incoming';mkdir($incoming,0700);
+    $sourceUrl='https://sdmntprexample.oaiusercontent.com/private/file?test=synthetic';
+    $sourceRequest=['version'=>219,'sha256'=>$snapshotSha,'bytes'=>strlen($snapshotBytes),'source_url'=>$sourceUrl];
+    $now=time();
+    $rejected=false;
+    try {HotelCollectorInput::submit($incoming,array_replace($sourceRequest,['source_url'=>'https://example.test/a?token=synthetic']),$now);}
+    catch(InvalidArgumentException $expected) {$rejected=true;}
+    hotelHealthCheck('a collector source outside the authorized storage service is rejected',$rejected);
+    $submitted=HotelCollectorInput::submit($incoming,$sourceRequest,$now);
+    hotelHealthCheck('the bounded input status has no source credential',$submitted['state']==='source_pending'
+        && HotelCollectorInput::status($incoming,$now)===['state'=>'source_pending','version'=>219,'sha256'=>$snapshotSha]);
+    $different=HotelCollectorInput::submit($incoming,array_replace($sourceRequest,['sha256'=>str_repeat('f',64)]),$now);
+    hotelHealthCheck('the same version cannot be repinned to different bytes',$different['state']==='input_conflict');
+    $downloads=0;$delivered=0;
+    $fromInput=new HotelCollectorDelivery($incoming,
+        static fn()=>['version'=>214,'sha256'=>str_repeat('a',64)],
+        static function(int $version,string $sha256,$source)use(&$delivered,$snapshotBytes,$snapshotSha):bool {
+            if ($version!==219 || $sha256!==$snapshotSha || stream_get_contents($source)!==$snapshotBytes) return false;
+            ++$delivered;return true;
+        },
+        static function(string $url)use(&$downloads,$snapshotBytes,$sourceUrl) {
+            if ($url!==$sourceUrl) throw new RuntimeException('unexpected collector source');
+            $stream=fopen('php://temp','w+b');
+            fwrite($stream,++$downloads===1 ? str_repeat('x',strlen($snapshotBytes)) : $snapshotBytes);
+            rewind($stream);
+            return $stream;
+        });
+    $fromInput->tick();
+    hotelHealthCheck('incorrect downloaded bytes never create a release',$downloads===1&&$delivered===0
+        && !file_exists($incoming.'/approved-release.json'));
+    $fromInput->tick();
+    hotelHealthCheck('the next ordinary tick stages exact bytes and removes the private lease',$downloads===2&&$delivered===0
+        && is_file($incoming.'/approved-release.json') && !is_file($incoming.'/pending-source.json'));
+    $fromInput->tick();$fromInput->tick();
+    hotelHealthCheck('the existing delivery sends the verified snapshot only once',$downloads===2&&$delivered===1);
+
     // Execute the real CLI in a synthetic application; no production bootstrap.
     $app=$tmp.'/app';mkdir($app,0700);mkdir($app.'/tools',0700);mkdir($app.'/services',0700);
     copy(dirname(__DIR__).'/tools/hotel_work.php',$app.'/tools/hotel_work.php');
-    foreach (['HotelWorkHealth','DiagnosticLogger','HotelServerCronRuntime','HotelServerRuntimeConfig','HotelServerCycle','HotelServerCorrection','HotelServerInputs','HotelRetainedBaseline','HotelServerLane','HotelServerProvider','HotelCollectorStatus','HotelCollectorDelivery'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
+    foreach (['HotelWorkHealth','DiagnosticLogger','HotelServerCronRuntime','HotelServerRuntimeConfig','HotelServerCycle','HotelServerCorrection','HotelServerInputs','HotelRetainedBaseline','HotelServerLane','HotelServerProvider','HotelCollectorStatus','HotelCollectorDelivery','HotelCollectorInput'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
     foreach (['ProjectAccessService','HotelWorkEventService'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
     file_put_contents($app.'/config.php', <<<'PHP'
 <?php
