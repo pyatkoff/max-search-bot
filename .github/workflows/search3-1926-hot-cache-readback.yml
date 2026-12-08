@@ -1,0 +1,205 @@
+name: Search3 PR1926 paired hot cover cache measurement
+
+on:
+  push:
+    branches: [ops/search3-1926-hot-cache-0e4c854a]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: search3-cover-1926-readback
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact single-file launch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Authenticate unchanged APP source and accepted release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 0e4c854ac6e1ff850a0a0204c62de1866d01fb71
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/search3-1926-hot-cache-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const source = env.TARGET_SHA;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/search3-1926-hot-cache-0e4c854a' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff', 'comparison_launch_identity');
+            const checkRef = async () => {
+              R.requireValue((await get('/git/ref/heads/main')).object.sha === source &&
+                (await get('/git/ref/heads/ops/search3-1926-hot-cache-0e4c854a')).object.sha === env.GITHUB_SHA,
+                'comparison_launch_source_changed');
+            };
+            await checkRef();
+            let location, result;
+            for (let attempt = 0; attempt < 30; attempt++) {
+              location = await R.readRecord(api);
+              R.requireValue(location.record.sha === source &&
+                String(location.record.run_id) === '48186405910', 'comparison_deployment_changed');
+              if (location.record.repository_release?.phase === 'pending_terminal') {
+                result = await R.resolveCurrent(api, {sha: source}, location, {defer: true});
+                if (result.ready) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 12000));
+            }
+            R.requireValue(result?.ready, 'comparison_release_pending');
+            const fresh = await R.readRecord(api);
+            R.requireValue(result.ready && result.perform_actions &&
+              result.application_sha === source && fresh.blob === location.blob &&
+              fresh.record_digest === location.record_digest, 'comparison_release_unconfirmed');
+            await checkRef();
+          })().catch(error => {
+            process.stderr.write('comparison_admission_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Measure both reviewed cover paths with one isolated warm cache
+        env:
+          TARGET_SHA: 0e4c854ac6e1ff850a0a0204c62de1866d01fb71
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/search3_cover_1926_key"
+          pin="$RUNNER_TEMP/search3_cover_1926_known_hosts"
+          summary="$RUNNER_TEMP/search3_cover_1926_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+
+          # Same established APP host fingerprint as the restricted registry reader.
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          if timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr" \
+            > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          umask(0077);
+          $stage = 'bootstrap';
+          try {
+              $root = getcwd();
+              require_once $root . '/config.php';
+              require_once $root . '/services/Search3TourHandoffPhoto.php';
+              $spec = escapeshellarg('149bf1d92163e445d05ba6937dbecf52a19b5352:services/Search3TourHandoffPhoto.php');
+              if (trim((string)shell_exec('/usr/bin/git rev-parse ' . $spec)) !== '87ff51fbcfafadf14d4ca10c42a5f20203bcd43b') exit(51);
+              $oldSource=shell_exec('/usr/bin/git show ' . $spec);
+              if (!is_string($oldSource)||!str_starts_with($oldSource,'<?php')||strlen($oldSource)>12000
+                  ||substr_count($oldSource,'class Search3TourHandoffPhoto')!==1) exit(51);
+              $oldSource=str_replace(['class Search3TourHandoffPhoto','__DIR__'],
+                  ['class Previous1926Cover',var_export($root.'/services',true)],substr($oldSource,5));
+              eval($oldSource);
+              $stage = 'fixture';
+              $tmp = sys_get_temp_dir().'/search3-1926-cover-'.bin2hex(random_bytes(12));
+              if (!mkdir($tmp,0700)) exit(52);
+              DiagnosticLogger::setFile($tmp.'/events.log');
+              if (DiagnosticLogger::filePath() !== $tmp.'/events.log') exit(52);
+              register_shutdown_function(static function() use ($tmp): void {
+                  foreach (glob($tmp.'/tour-selection-photos/*')?:[] as $file) if (is_file($file)) unlink($file);
+                  if (is_dir($tmp.'/tour-selection-photos')) rmdir($tmp.'/tour-selection-photos');
+                  if (is_file($tmp.'/events.log')) unlink($tmp.'/events.log');
+                  rmdir($tmp);
+              });
+              $id = 123; $url = 'https://photos.example.org/hotel.jpg';
+              $catalog=['ok'=>true,'source'=>'anytour-local-tv-catalog-v1','catalog'=>'local-tv','requestedIds'=>[$id],'missingIds'=>[],
+                  'links'=>[['oldLocalId'=>$id,'tourvisorHotelId'=>987]],'items'=>[['id'=>987,'catalog'=>'local-tv','revision'=>1,'primaryImage'=>$url,'images'=>[]]]];
+              $snap=['binding'=>['record_id'=>'anex_online:'.str_repeat('a',64),'revision'=>3],
+                  'observation'=>['schema'=>1,'kind'=>'search3_browser_observation','capturedAt'=>time()*1000,'source'=>'anex',
+                  'hotel'=>['uiId'=>$id,'namespace'=>'search3-ui','name'=>'Synthetic selected hotel','resort'=>'Лара'],
+                  'trip'=>['origin'=>'Москва','countryUiId'=>'4','departure'=>'2027-06-12','nights'=>7,'stayEnd'=>'2027-06-19','stayEndBasis'=>'shown-stay-end','adults'=>2,'childAges'=>[0,0,12]],
+                  'stay'=>['room'=>'Family sea view','meal'=>'Всё включено','placement'=>'2+3','operator'=>'ANEX'],
+                  'flights'=>['state'=>'selected','outward'=>[['label'=>'Outward selected 10:00 synthetic']],'inward'=>[['label'=>'Inward selected 19:00 synthetic']]],
+                  'price'=>['amount'=>'231456.50','currency'=>'RUB','state'=>'checked','description'=>'Source observation only','expiresAt'=>time()+600,'basis'=>'selected-pair','finalPriceVerified'=>false,'authority'=>'browser-observation-only']]];
+              $body=json_encode($catalog, JSON_THROW_ON_ERROR);
+              $reads=0; $downloads=0;
+              $read=static function()use(&$reads,$body): array { ++$reads; return ['status'=>200,'type'=>'application/json','body'=>$body]; };
+              $bytes=file_get_contents($root.'/assets/owner-tour-cards/compact-v1/cover.jpg');
+              if (!is_string($bytes)||$bytes==='') exit(52);
+              $warm=Search3TourHandoffPhoto::image($snap,$read,static fn()=>$bytes);
+              if (!is_array($warm)||!str_starts_with($warm['path'],$tmp.'/')||$warm['sha256']!==hash('sha256',$bytes)) exit(52);
+              $stage='warm'; $reads=0;
+              $noDownload=static function()use(&$downloads): never { ++$downloads; throw new RuntimeException('Cache miss'); };
+              $arm=['old'=>[Previous1926Cover::class,'image'],'installed'=>[Search3TourHandoffPhoto::class,'image']];
+              $elapsed=['old'=>[],'installed'=>[]];
+              for ($i=0;$i<40;$i++) {
+                  $order = $i%2===0 ? ['old','installed'] : ['installed','old'];
+                  foreach ($order as $key) {
+                      $start=hrtime(true);
+                      $out=$arm[$key]($snap,$read,$noDownload);
+                      $elapsed[$key][]=(hrtime(true)-$start)/1000000;
+                      if ($out!==$warm) exit(53);
+                  }
+              }
+              if ($downloads!==0||$reads!==80) exit(53);
+              $percentiles=[];
+              foreach ($elapsed as $key=>$samples) { sort($samples,SORT_NUMERIC);
+                  $percentiles[$key]=['p50_ms'=>round(($samples[19]+$samples[20])/2,4),'p90_ms'=>round($samples[35],4)]; }
+              echo json_encode(['scope'=>'isolated_hot_cache_on_app','app'=>'0e4c854ac6e1ff850a0a0204c62de1866d01fb71','old'=>'149bf1d92163e445d05ba6937dbecf52a19b5352',
+                  'samples_per_arm'=>40,'file_bytes'=>strlen($bytes),'catalog_fixture_reads'=>$reads,'downloads_during_measurement'=>$downloads,
+                  'ms'=>$percentiles], JSON_THROW_ON_ERROR), "\n";
+          } catch (Throwable $e) { fwrite(STDOUT,"MEASUREMENT_REFUSED=$stage\n"); exit(54); }
+          PHP
+          then
+            :
+          else
+            rc=$?
+            sed -n '/^MEASUREMENT_REFUSED=\(bootstrap\|fixture\|warm\)$/p' "$summary"
+            printf 'search3_hot_cache_measurement_failed exit=%d\n' "$rc" >&2
+            exit "$rc"
+          fi
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if p.stat().st_size > 1024: raise SystemExit('search3_cover_receipt_size')
+          r = json.loads(p.read_bytes())
+          def check(v):
+              if not v: raise SystemExit('search3_cover_receipt_invalid')
+          check(set(r) == {'scope','app','old','samples_per_arm','file_bytes','catalog_fixture_reads','downloads_during_measurement','ms'})
+          check(r['scope']=='isolated_hot_cache_on_app' and r['app']=='0e4c854ac6e1ff850a0a0204c62de1866d01fb71' and r['old']=='149bf1d92163e445d05ba6937dbecf52a19b5352')
+          check(r['samples_per_arm']==40 and 0<r['file_bytes']<=2097152 and r['catalog_fixture_reads']==80 and r['downloads_during_measurement']==0)
+          check(set(r['ms'])=={'old','installed'})
+          for result in r['ms'].values():
+              check(set(result)=={'p50_ms','p90_ms'} and all(type(t) in (float,int) and 0<=t<2000 for t in result.values()))
+          print('SEARCH3_HOT_COVER_PAIRED ' + json.dumps(r, separators=(',', ':')))
+          PY
