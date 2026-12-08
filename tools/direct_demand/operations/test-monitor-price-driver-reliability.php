@@ -83,7 +83,15 @@ function hook_snapshots(array $rows,DateTimeImmutable $today,?callable $callback
     }
     return $snapshots;
 }
-function hook_journal(string $operation):array { return ['operation'=>$operation,'complete'=>true]; }
+function hook_journal(string $operation):array {
+    global $fixture;
+    return $fixture['attempt_journals'][$operation]??['operation'=>$operation,'complete'=>true];
+}
+function hook_attempt_readback(array $artifact,string $operation,?int $deadline):array {
+    global $fixture;
+    $fixture['events'][]='readback:'.$operation;
+    return $fixture['attempt_readback'];
+}
 function hook_get(string $url,int $max=4000000,int $timeout=40):string {
     global $fixture;
     check($url==='https://app.anytoour.ru/feed/hotel-posts-all.xml'&&$max===4000000,'unexpected_fixture_public_read');
@@ -374,5 +382,42 @@ try {
 } finally {
     chdir($cwd);unlink($dbRoot.'/data.php');unlink($dbRoot.'/app/config.php');unlink($dbRoot.'/app/services/ChannelPostRuntime.php');
     rmdir($dbRoot.'/app/services');rmdir($dbRoot.'/app');rmdir($dbRoot.'/private');rmdir($dbRoot);
+}
+$attemptDriver=source_function($driver,'hook_resolve_local_attempt');
+define_source($attemptDriver);
+$hotel=901;
+$record=str_repeat('8',64);
+$operation='commercial-monitor-price-h'.$hotel.'-'.$record;
+$binding=['tourvisor_hotel_id'=>$hotel,'posts'=>['max'=>'original-max','telegram'=>'original-telegram']];
+$child=['operation'=>$operation,'manifest_hash'=>str_repeat('9',64),'configs'=>[],'feed_binding'=>$binding,
+    'posts'=>['max:hotel'=>['state'=>'text_edit_returned','provider_write_attempts'=>1,'edit_request_start_ms'=>900,
+        'plan'=>['platform'=>'max','post_url'=>'original-max','monitor_price'=>['tourvisor_hotel_id'=>$hotel,'record_id'=>$record]]]]];
+$original=['pending'=>['tourvisor_hotel_id'=>$hotel,'operation'=>$operation,'phase'=>'post_started',
+    'attempt_readback'=>['manifest_hash'=>$child['manifest_hash'],'binding'=>$binding]],'holds'=>[],'completed'=>[]];
+$feeds=array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old');
+$continue=source_between($driver,"        if (\$localOutcome!==null && \$localOutcome!=='complete')", "        \$out['updated_pairs']++;");
+$held=source_between($driver,"        if(isset(\$state['holds'][\$tv])){", "        try{\n            if (\$native && \$snapshots[\$tv]===null)");
+foreach (['old'=>'unconfirmed_provider_attempt_unchanged','target'=>'partial_write_or_readback_unavailable'] as $maxState=>$reason) {
+    $head=str_repeat('e',40);
+    reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));
+    $fixture['attempt_journals'][$operation]=$child;
+    $fixture['attempt_readback']=[['max'=>$maxState,'telegram'=>'old'],$feeds];
+    $state=$original;
+    $lock=null;
+    $out=['held_pairs'=>0,'held_ids'=>[],'deferred'=>[]];
+    $writes=[];
+    eval('foreach ([$hotel,902] as $tv) {
+        $localOutcome=$tv===$hotel?hook_resolve_local_attempt($state,$lock,$head,null,null):null;'
+        .$continue.'$writes[]=$tv;}');
+    check($writes===[902] && $state['pending']===null && $state['holds'][$hotel]['reason']===$reason,
+        'address_failure_does_not_stop_next_pair');
+    check($fixture['attempt_journals'][$operation]===$child && $out['held_ids']===[$hotel],
+        'original_provider_intent_unchanged');
+    $state=json_decode(json_encode($fixture['appends'][0],JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
+    $native=false;
+    $writes=[];
+    eval('foreach ([$hotel,903] as $tv) {'.$held.'$writes[]=$tv;}');
+    check($writes===[903] && $state['holds'][$hotel]['reason']===$reason,
+        'restart_skips_any_provider_write_for_held_hotel');
 }
 echo 'MONITOR_PRICE_DRIVER_RELIABILITY_OK cases='.$cases."\n";

@@ -416,12 +416,139 @@ function monitor_hook_apply_abandonment(array $state,array $journal):?array {
 }
 /** A held hotel is independent of any newer recordId; removal needs explicit reconciliation. */
 function monitor_hook_hold_reason(int $tv,array $hold,?array $journal):string {
+    if (in_array($hold['reason']??null,['unconfirmed_provider_attempt_unchanged','partial_write_or_readback_unavailable'],true)) {
+        monitor_price_require(is_array($journal) && ($hold['operation']??null)===($journal['operation']??null)
+            && preg_match('/\Acommercial-monitor-price-h'.$tv.'-[a-f0-9]{64}\z/D',(string)$hold['operation'])===1
+            && ($hold['evidence_sha256']??null)===monitor_hook_attempt_evidence_hash($journal)
+            && monitor_hook_preflight_utc_time($hold['created_at']??null)!==null,'hook_hold_evidence_changed_stop');
+        return $hold['reason'];
+    }
     monitor_price_require($tv>0&&is_array($journal)&&($hold['reason']??null)==='abandoned_before_write'
         &&($journal['terminal']['state']??null)==='abandoned_before_write'&&($hold['operation']??null)===($journal['operation']??null)
         &&preg_match('/\Acommercial-monitor-price-h'.$tv.'-[a-f0-9]{64}\z/D',(string)$hold['operation'])===1
         &&is_string($journal['_terminal_journal_sha256']??null)&&($hold['terminal_journal_sha256']??null)===$journal['_terminal_journal_sha256']
         &&($hold['at']??null)===($journal['terminal']['recorded_at']??null),'hook_hold_evidence_changed_stop');
     return 'abandoned_before_write';
+}
+
+/** Only explicit address-level failures may cross the continuation boundary. */
+function monitor_hook_local_attempt_failure(string $phase, string $error, ?array $child): bool {
+    if ($phase==='post_started') {
+        return $error==='hook_child_failed_read_original_journal' && ($child['exit_code']??null)===2
+            && in_array($child['error']??null,[
+                'max_content_edit_readback_mismatch','max_read_failed','max_final_photo_body_button_mismatch',
+                'max_price_link_not_verified_no_retry','max_final_price_link_not_verified_no_retry',
+                'telegram_edit_readback_mismatch','telegram_edit_not_confirmed_no_retry','telegram_body_photo_button_mismatch',
+                'telegram_price_link_not_verified_no_retry',
+            ],true);
+    }
+    return $phase==='feed_started' && (
+        in_array($error,['hook_feed_outcome_unresolved_stop','hook_public_feed_readback_pending'],true)
+        || ($error==='hook_child_failed_read_original_journal' && ($child['exit_code']??null)===2
+            && in_array($child['error']??null,['static_atomic_rename_failed','static_final_hash_changed'],true))
+    );
+}
+
+/** Only the original editor's durable per-platform intents count as attempts. */
+function monitor_hook_attempt_evidence_hash(array $journal): string {
+    $tv=$journal['feed_binding']['tourvisor_hotel_id']??null;
+    $operation=$journal['operation']??'';
+    monitor_price_require(is_int($tv) && $tv>0
+        && preg_match('/\Acommercial-monitor-price-h'.$tv.'-[a-f0-9]{64}\z/D',$operation)===1
+        && preg_match('/\A[a-f0-9]{64}\z/D',$journal['manifest_hash']??'')===1
+        && ($journal['configs']??null)===[] && !isset($journal['terminal'])
+        && is_array($journal['posts']??null) && count($journal['posts'])>=1 && count($journal['posts'])<=2,
+        'hook_attempt_evidence_invalid_stop');
+    $attempts=[];
+    foreach ($journal['posts'] as $entry) {
+        $plan=$entry['plan']??[];
+        $platform=$plan['platform']??null;
+        monitor_price_require(in_array($platform,['max','telegram'],true) && !isset($attempts[$platform])
+            && ($entry['provider_write_attempts']??null)===1 && is_int($entry['edit_request_start_ms']??null)
+            && $entry['edit_request_start_ms']>0 && ($plan['post_url']??null)===($journal['feed_binding']['posts'][$platform]??null)
+            && ($plan['monitor_price']['tourvisor_hotel_id']??null)===$tv
+            && ($plan['monitor_price']['record_id']??null)===substr($operation,-64),'hook_attempt_evidence_invalid_stop');
+        $attempts[$platform]=true;
+    }
+    return hash('sha256',json_encode($journal,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+}
+
+/** The five readback states are scoped to this hotel's publications and offer blocks. */
+function monitor_hook_attempt_outcome(array $posts, array $feeds, bool $complete): string {
+    monitor_price_require(array_keys($posts)===['max','telegram']
+        && array_keys($feeds)===['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],
+        'hook_attempt_readback_scope_changed_stop');
+    $states=array_merge(array_values($posts),array_values($feeds));
+    monitor_price_require(array_diff($states,['old','target','both','other','unavailable'])===[],'hook_attempt_readback_state_invalid_stop');
+    if ($complete && array_diff($states,['target','both'])===[]) return 'complete';
+    return array_diff($states,['old','both'])===[]
+        ? 'unconfirmed_provider_attempt_unchanged' : 'partial_write_or_readback_unavailable';
+}
+
+function monitor_hook_apply_attempt_readback(array $state, array $child, array $posts, array $feeds, int $now): array {
+    $pending=$state['pending']??[];
+    $tv=$pending['tourvisor_hotel_id']??null;
+    $operation=$pending['operation']??null;
+    $artifact=$pending['attempt_readback']??[];
+    $evidence=monitor_hook_attempt_evidence_hash($child);
+    monitor_price_require(is_int($tv) && $tv===($child['feed_binding']['tourvisor_hotel_id']??null)
+        && $operation===($child['operation']??null) && ($artifact['manifest_hash']??null)===($child['manifest_hash']??null)
+        && ($artifact['binding']??null)===($child['feed_binding']??null)
+        && !isset($state['holds'][$tv]) && ($state['completed'][$tv]['operation']??null)!==$operation,
+        'hook_attempt_binding_changed_stop');
+    $complete=($child['complete']??false)===true && ($pending['phase']??null)==='feed_started'
+        && is_string($pending['feed_operation']??null);
+    $reason=monitor_hook_attempt_outcome($posts,$feeds,$complete);
+    $at=gmdate('c',$now);
+    if ($reason==='complete') {
+        $state['completed'][$tv]=['operation'=>$operation,'feed_operation'=>$pending['feed_operation'],'at'=>$at];
+    } else {
+        $hold=['reason'=>$reason,'operation'=>$operation,'created_at'=>$at,'evidence_sha256'=>$evidence];
+        if ($reason==='unconfirmed_provider_attempt_unchanged') {
+            $hold['recheck_after_cycles']=2;
+            $hold['recheck_cycles']=[];
+            $hold['readback']=$artifact;
+        }
+        $state['holds'][$tv]=$hold;
+    }
+    $state['pending']=null;
+    return $state;
+}
+
+function monitor_hook_attempt_recovery_cycle_valid(array $cycle): bool {
+    $r=$cycle['attempt_recovery']??[];
+    $tv=$r['tourvisor_hotel_id']??null;
+    return ($cycle['state']??null)==='interrupted_address_reconciled'
+        && is_int($tv) && $tv>0
+        && monitor_hook_preflight_cycle_identity_valid(monitor_hook_preflight_cycle_identity($cycle))
+        && preg_match('/\Acommercial-monitor-price-h'.$tv.'-[a-f0-9]{64}\z/D',$r['operation']??'')===1
+        && preg_match('/\A[a-f0-9]{64}\z/D',$r['evidence_sha256']??'')===1
+        && in_array($r['result']??null,['complete','unconfirmed_provider_attempt_unchanged','partial_write_or_readback_unavailable'],true)
+        && ($r['post_writes']??null)===0 && ($r['feed_writes']??null)===0
+        && monitor_hook_preflight_utc_time($r['at']??null)!==null;
+}
+
+function monitor_hook_close_interrupted_attempt(array $state, array $pending, array $child, string $result, int $now): array {
+    $cycle=$state['nightly_cycle']??[];
+    monitor_price_require(($cycle['state']??null)==='started'
+        && ($pending['collector_cycle']??null)===monitor_hook_preflight_cycle_identity($cycle),'hook_attempt_recovery_cycle_changed_stop');
+    $cycle['state']='interrupted_address_reconciled';
+    $cycle['attempt_recovery']=['tourvisor_hotel_id'=>$pending['tourvisor_hotel_id'],'operation'=>$pending['operation'],
+        'result'=>$result,'evidence_sha256'=>monitor_hook_attempt_evidence_hash($child),'at'=>gmdate('c',$now),
+        'post_writes'=>0,'feed_writes'=>0];
+    monitor_price_require(monitor_hook_attempt_recovery_cycle_valid($cycle),'hook_attempt_recovery_cycle_changed_stop');
+    $state['nightly_cycle']=$cycle;
+    return $state;
+}
+
+/** Visit on distinct admitted cycles. A readback never removes an address hold. */
+function monitor_hook_attempt_recheck_due(array &$hold, string $cycle): bool {
+    if (($hold['reason']??null)!=='unconfirmed_provider_attempt_unchanged'
+        || isset($hold['rechecked_at']) || isset($hold['recheck_cycles'][$cycle])) return false;
+    monitor_price_require(($hold['recheck_after_cycles']??null)===2 && is_array($hold['recheck_cycles']??null)
+        && count($hold['recheck_cycles'])<2,'hook_hold_evidence_changed_stop');
+    $hold['recheck_cycles'][$cycle]=true;
+    return count($hold['recheck_cycles'])===2;
 }
 
 /** Exact original collector identity, or null for a standalone bounded pass. */
@@ -1193,6 +1320,7 @@ function monitor_hook_attempted_collector_runs(array $journalLines,?array $tv158
                 ||monitor_hook_reconciled_cycle_valid($cycle)||monitor_hook_expired_reconciled_cycle_valid($cycle)
                 ||monitor_hook_preflight_cycle_valid($cycle)||monitor_hook_price27316_cycle_valid($cycle)||monitor_hook_price81173_cycle_valid($cycle)
                 ||monitor_hook_saved_read_failure_cycle_valid($cycle)||monitor_hook_tv109_recovered_cycle_valid($cycle)||monitor_hook_tv95159_recovered_cycle_valid($cycle)||monitor_hook_tv630_held_cycle_valid($cycle)
+                ||monitor_hook_attempt_recovery_cycle_valid($cycle)
                 ||($tv1582ClosedCycle!==null && $cycle===$tv1582ClosedCycle && (monitor_tv1582_cycle_valid($cycle)||($cycle['state']??null)==='interrupted_superseded'))),'hook_nightly_history_invalid');
         $runs['run:'.$cycle['collector_run_id']]=true;
     }
@@ -1269,6 +1397,7 @@ function monitor_hook_nightly_gate(array $state,int $now,?string $collectionStar
             &&(in_array($prior['state']??null,['started','completed','budget_exhausted'],true)||monitor_hook_reconciled_cycle_valid($prior)
                 ||monitor_hook_expired_reconciled_cycle_valid($prior)||monitor_hook_preflight_cycle_valid($prior)||monitor_hook_price27316_cycle_valid($prior)||monitor_hook_price81173_cycle_valid($prior)
                 ||monitor_hook_saved_read_failure_cycle_valid($prior)||monitor_hook_tv109_recovered_cycle_valid($prior)||monitor_hook_tv95159_recovered_cycle_valid($prior)||monitor_hook_tv630_held_cycle_valid($prior)||monitor_tv1582_cycle_valid($prior)
+                ||monitor_hook_attempt_recovery_cycle_valid($prior)
                 ||(($prior['state']??null)==='interrupted_superseded' && ($prior['collector_run_id']??null)===MONITOR_TV1582_RUN
                     && isset($state['tv1582_hold']) && $state['tv1582_hold']===($prior['tv1582_hold']??null)))
             &&monitor_hook_cycle_id_valid($prior['collector_run_id']??null,$prior['collection_started_at']??null)

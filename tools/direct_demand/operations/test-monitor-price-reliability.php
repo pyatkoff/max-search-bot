@@ -110,4 +110,48 @@ $negative=$out;$negative['updated_pairs']=-1;$negative['unchanged_pairs']=4;
 reliability_check(monitor_hook_result_summary($negative)['result_status']==='partial','invalid_counts_claimed_completion');
 $missing=$out;unset($missing['held_pairs']);
 reliability_check(monitor_hook_result_summary($missing)['result_status']==='partial','missing_hold_count_became_zero');
+$attemptId=901;
+$attemptRecord=str_repeat('a',64);
+$attemptOp='commercial-monitor-price-h'.$attemptId.'-'.$attemptRecord;
+$attemptBinding=['tourvisor_hotel_id'=>$attemptId,'posts'=>['max'=>'max-post','telegram'=>'telegram-post']];
+$attemptChild=['operation'=>$attemptOp,'manifest_hash'=>str_repeat('b',64),'configs'=>[],
+    'feed_binding'=>$attemptBinding,'posts'=>['max:hotel'=>['state'=>'text_edit_returned','provider_write_attempts'=>1,
+        'edit_request_start_ms'=>1234,'plan'=>['platform'=>'max','post_url'=>'max-post','monitor_price'=>[
+            'tourvisor_hotel_id'=>$attemptId,'record_id'=>$attemptRecord]]]]];
+$attemptParent=['schema'=>1,'completed'=>[899=>['operation'=>'kept']],'holds'=>[],
+    'pending'=>['tourvisor_hotel_id'=>$attemptId,'operation'=>$attemptOp,'phase'=>'post_started',
+        'attempt_readback'=>['manifest_hash'=>$attemptChild['manifest_hash'],'binding'=>$attemptBinding]]];
+$oldPosts=['max'=>'old','telegram'=>'old'];
+$oldFeeds=array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old');
+$unmodified=monitor_hook_apply_attempt_readback($attemptParent,$attemptChild,$oldPosts,$oldFeeds,1700000000);
+$hold=$unmodified['holds'][$attemptId];
+reliability_check($unmodified['pending']===null && $unmodified['completed']===$attemptParent['completed']
+    && $hold['recheck_after_cycles']===2
+    && monitor_hook_hold_reason($attemptId,$hold,$attemptChild)==='unconfirmed_provider_attempt_unchanged','unchanged_attempt_held');
+$mixed=monitor_hook_apply_attempt_readback($attemptParent,$attemptChild,['max'=>'target','telegram'=>'old'],$oldFeeds,1700000000);
+reliability_check($mixed['pending']===null && $mixed['holds'][$attemptId]['reason']==='partial_write_or_readback_unavailable'
+    && !isset($mixed['holds'][$attemptId]['recheck_after_cycles']),'partial_attempt_held');
+$unread=monitor_hook_apply_attempt_readback($attemptParent,$attemptChild,['max'=>'unavailable','telegram'=>'old'],$oldFeeds,1700000000);
+reliability_check($unread['holds'][$attemptId]['reason']==='partial_write_or_readback_unavailable','unread_attempt_held');
+reliability_check(!monitor_hook_attempt_recheck_due($hold,'4001') && !monitor_hook_attempt_recheck_due($hold,'4001')
+    && monitor_hook_attempt_recheck_due($hold,'4002'),'only_two_distinct_cycles_trigger_readonly');
+reliability_check(isset($unmodified['holds'][$attemptId]),'recheck_does_not_remove_hold');
+$badAttempt=$attemptChild;
+$badAttempt['posts']['max:hotel']['provider_write_attempts']=2;
+reliability_reject(fn()=>monitor_hook_hold_reason($attemptId,$hold,$badAttempt),'hook_attempt_evidence_invalid_stop');
+reliability_check(monitor_hook_local_attempt_failure('post_started','hook_child_failed_read_original_journal',
+    ['exit_code'=>2,'error'=>'max_content_edit_readback_mismatch']),'address_error_admitted');
+foreach (['hook_runtime_changed','channel_preflight_blocked_before_write','hook_native_deadline_elapsed','hook_journal_changed_stop'] as $systemError) {
+    reliability_check(!monitor_hook_local_attempt_failure('post_started','hook_child_failed_read_original_journal',
+        ['exit_code'=>2,'error'=>$systemError]) && !monitor_hook_local_attempt_failure('feed_started',$systemError,null),'system_stop_preserved');
+}
+$attemptParent['pending']['phase']='feed_started';
+$attemptParent['pending']['feed_operation']='original-feed';
+$attemptChild['complete']=true;
+$attemptChild['posts']['telegram:hotel']=['provider_write_attempts'=>1,'edit_request_start_ms'=>1235,'plan'=>[
+    'platform'=>'telegram','post_url'=>'telegram-post','monitor_price'=>['tourvisor_hotel_id'=>$attemptId,'record_id'=>$attemptRecord]]];
+$finished=monitor_hook_apply_attempt_readback($attemptParent,$attemptChild,array_fill_keys(array_keys($oldPosts),'target'),
+    array_fill_keys(array_keys($oldFeeds),'target'),1700000000);
+reliability_check($finished['pending']===null && $finished['holds']===[]
+    && $finished['completed'][$attemptId]['feed_operation']==='original-feed','exact_five_surface_readback_complete');
 echo 'MONITOR_PRICE_RELIABILITY_OK checks='.$checks.' history_bytes='.$largeBytes." local_fixture_only=1 production_writes=0\n";
