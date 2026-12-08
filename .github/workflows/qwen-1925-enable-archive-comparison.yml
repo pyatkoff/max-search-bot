@@ -1,0 +1,191 @@
+name: AnyTour archive comparison activation PR1925
+
+on:
+  push:
+    branches: [ops/qwen-1925-enable-6b4d132d]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: anytour-qwen-1925-archive-comparison-activation
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact single-file launch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Authenticate the installed APP source and release terminal
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 6b4d132d3b7198537b33f9b734bb0aa32b179ec9
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git rev-parse HEAD:tools/anytour_qwen_model.py)" = "72a58cf54fda901fed627bf3b5d04af7cd2a6805"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/qwen-1925-enable-archive-comparison.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const source = env.TARGET_SHA;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/qwen-1925-enable-6b4d132d' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff', 'comparison_launch_identity');
+            const checkRef = async () => {
+              R.requireValue((await get('/git/ref/heads/main')).object.sha === source &&
+                (await get('/git/ref/heads/ops/qwen-1925-enable-6b4d132d')).object.sha === env.GITHUB_SHA,
+                'comparison_launch_source_changed');
+            };
+            await checkRef();
+            let location, result;
+            for (let attempt = 0; attempt < 30; attempt++) {
+              location = await R.readRecord(api);
+              R.requireValue(location.record.sha === source &&
+                String(location.record.run_id) === '48174947883', 'comparison_deployment_changed');
+              if (location.record.repository_release?.phase === 'pending_terminal') {
+                result = await R.resolveCurrent(api, {sha: source}, location, {defer: true});
+                if (result.ready) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 12000));
+            }
+            R.requireValue(result?.ready, 'comparison_release_pending');
+            const fresh = await R.readRecord(api);
+            R.requireValue(result.ready && result.perform_actions &&
+              result.application_sha === source && fresh.blob === location.blob &&
+              fresh.record_digest === location.record_digest, 'comparison_release_unconfirmed');
+            await checkRef();
+          })().catch(error => {
+            process.stderr.write('comparison_admission_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Verify the three VPS routes and turn on the existing archive worker
+        env:
+          TARGET_SHA: 6b4d132d3b7198537b33f9b734bb0aa32b179ec9
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_comparison_key"
+          pin="$RUNNER_TEMP/qwen_comparison_known_hosts"
+          summary="$RUNNER_TEMP/qwen_activation_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+
+          # Same established APP host fingerprint as the restricted registry reader.
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          if timeout 145s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 125s /usr/bin/php -d display_errors=stderr" \
+            > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require_once getcwd() . '/services/AnyTourArchiveQwenReplay.php';
+          require_once getcwd() . '/services/ManagerQwenSshTransport.php';
+          umask(0077);
+          $private = dirname(getcwd(), 2) . '/private';
+          $directory = $private . '/anytour-archive-qwen-replay';
+          $bridge = $private . '/manager-qwen-shadow';
+          $uid = posix_geteuid();
+          if ($uid <= 0 || !ManagerQwenShadowLedger::privateDirectory($directory) || fileowner($directory) !== $uid) exit(41);
+          $transport = ManagerQwenSshTransport::fromFiles($bridge . '/bridge_ed25519', $bridge . '/bridge_known_hosts');
+          if ($transport === null) exit(42);
+          $models = [];
+          foreach (AnyTourArchiveQwenReplay::MODELS as $model) {
+              $body = ManagerQwenShadowLedger::json([
+                  'model'=>$model, 'temperature'=>0, 'max_tokens'=>32, 'stream'=>false,
+                  'chat_template_kwargs'=>['enable_thinking'=>false],
+                  'response_format'=>['type'=>'json_object'],
+                  'messages'=>[['role'=>'user', 'content'=>'Return only the JSON object {"ok":true}.']],
+              ]);
+              $raw = $transport('/v1/chat/completions', $body, 35000);
+              if (!is_string($raw)) exit(43);
+              $reply = json_decode($raw, true, 12, JSON_THROW_ON_ERROR);
+              if (($reply['model'] ?? null) !== $model || !is_string($reply['choices'][0]['message']['content'] ?? null)) exit(44);
+              $models[] = $model;
+          }
+          if (trim((string) shell_exec('git rev-parse HEAD')) !== '6b4d132d3b7198537b33f9b734bb0aa32b179ec9') exit(49);
+          $ledger = new ManagerQwenShadowLedger($directory);
+          $lock = $ledger->lock();
+          if ($lock === false) exit(45);
+          $config = $directory . '/local-comparison.json';
+          if (!ManagerQwenShadowLedger::present($config)) {
+              $temporary = $directory . '/.local-comparison-' . bin2hex(random_bytes(16)) . '.tmp';
+              $bytes = "{\"enabled\":true}\n";
+              $file = fopen($temporary, 'xb');
+              if ($file === false) exit(46);
+              try {
+                  $written = ManagerQwenShadowLedger::privateFile($temporary)
+                      && fwrite($file, $bytes) === strlen($bytes)
+                      && fflush($file) && fsync($file) && link($temporary, $config);
+              } finally {
+                  fclose($file);
+                  unlink($temporary);
+              }
+              if (!$written) exit(46);
+          }
+          if (!ManagerQwenShadowLedger::privateFile($config) || fileowner($config) !== $uid
+              || !AnyTourArchiveQwenReplay::comparisonEnabled($directory)) exit(47);
+          fclose($lock);
+          echo ManagerQwenShadowLedger::json(['enabled'=>true,'mode'=>'0600','uid'=>$uid,
+              'bridge_source_sha256'=>hash_file('sha256', getcwd() . '/tools/anytour_qwen_model.py'),
+              'routes'=>$models,'confirmed_at'=>gmdate(DATE_ATOM)]) . "\n";
+          PHP
+          then
+            :
+          else
+            rc=$?
+            printf 'archive_comparison_activation_failed exit=%d\n' "$rc" >&2
+            exit "$rc"
+          fi
+          python3 - "$summary" <<'PY'
+          import json, pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          if p.stat().st_size > 1024:
+              raise SystemExit('archive_comparison_receipt_size')
+          r = json.loads(p.read_bytes())
+          if (set(r) != {'enabled', 'mode', 'uid', 'bridge_source_sha256', 'routes', 'confirmed_at'}
+              or r['enabled'] is not True or r['mode'] != '0600' or type(r['uid']) is not int or r['uid'] <= 0
+              or r['routes'] != ['qwen4-anytour', 'qwen35-4B', 'qwen35-9B']
+              or not re.fullmatch('[a-f0-9]{64}', r['bridge_source_sha256'])
+              or not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00', r['confirmed_at'])):
+              raise SystemExit('archive_comparison_receipt_invalid')
+          print('ARCHIVE_LOCAL_COMPARISON ' + json.dumps(r, separators=(',', ':')))
+          PY
