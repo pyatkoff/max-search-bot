@@ -1,0 +1,23 @@
+name: Admit the exact Telegram ROUTE release
+on:
+  push:
+    branches: [audit/route2457-release-admission-20261208]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6f7553d86d696b6ea4514fb8dceece2b61c808c0
+          persist-credentials: false
+      - name: Authenticate current publisher and route PR before release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/release_priority.js --admit 1924 12a48f3e804b76cc7fe4af5d117db8c9191eb9d5 6f7553d86d696b6ea4514fb8dceece2b61c808c0
