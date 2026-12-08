@@ -358,6 +358,18 @@ $externalRedactionCases = [
         'ФИО: [имя скрыто]. Бронь 2027-06-18. Бронь 120000 ₽.',
     ],
     [
+        'Паспорт 12 3456789. СНИЛС 123-456-789 00. Оплату по заявке #ZX12345 проверим.',
+        'Паспорт [номер скрыт]. СНИЛС [номер скрыт]. Оплату по заявке [номер скрыт] проверим.',
+    ],
+    [
+        "Здравствуйте, Ayşe! ФИО: IVANOV IVAN, дата рождения 12.04.1988.\nС уважением, Sarah Jones",
+        "Здравствуйте, [имя скрыто]! ФИО: [имя скрыто], дата рождения [дата рождения скрыта].\nС уважением, [имя скрыто]",
+    ],
+    [
+        'Rixos Sungate, Barut Hemera, Анталья, Кемер, Пхукет. Вылет 15.06.2027, 2 взр + 1 реб 5 лет, 150 000 руб или 2500$; предел 2000000 ₽.',
+        'Rixos Sungate, Barut Hemera, Анталья, Кемер, Пхукет. Вылет 15.06.2027, 2 взр + 1 реб 5 лет, 150 000 руб или 2500$; предел 2000000 ₽.',
+    ],
+    [
         'Бронь на 18.06.2027; заявка от 27.01; подборка https://qui-quo.ru/s/example.',
         'Бронь на 18.06.2027; заявка от 27.01; подборка [ссылка на подборку не прочитана]',
     ],
@@ -366,6 +378,18 @@ foreach ($externalRedactionCases as [$raw, $expected]) {
     $projected = ManagerAiTextRedactor::redactForExternalBenchmark($raw);
     qwenShadowAssert($projected === $expected, 'benchmark text masks personal data and preserves trip facts');
     qwenShadowAssert(ManagerAiTextRedactor::redactForExternalBenchmark($projected) === $projected, 'benchmark projection is idempotent');
+}
+foreach ([
+    'Контакт @ab',
+    'Код 1234567',
+    'Здесь 12 34 567890',
+    'IVANOV IVAN',
+    'Иванов Иван Иванович 12.04.1988',
+] as $unresolved) {
+    qwenShadowAssert(
+        ManagerAiTextRedactor::redactForExternalBenchmark($unresolved) === null,
+        'benchmark candidate with unresolved identifying patterns must stay for review'
+    );
 }
 try {
     ManagerAiTextRedactor::redactForExternalBenchmark("\xff");
