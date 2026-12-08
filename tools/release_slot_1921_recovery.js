@@ -99,6 +99,39 @@ function exactRefusal(log,line) {
   check(results.length===1 && results[0].endsWith('Z '+line),'pr1921_refusal_changed');
 }
 
+async function authenticateUpload(api,run,location,job,attempt) {
+  const r=location.record.repository_release;
+  const first=r.phase==='pending_closure' && r.repository_sha===installed && String(run.id)===String(deploy)
+    && location.blob===original.blob && location.record_digest===original.record_digest;
+  const terminal=r.phase==='pending_terminal' && r.closure?.recovery?.kind===kind;
+  if(!first&&!terminal)return null;
+  let prefix, alias, expectedJob, branchName;
+  if(first) {
+    prefix=R.PENDING_BINDING_STEP;
+    alias=prefix+'${{ steps.status.outputs.record_digest || steps.unchanged.outputs.record_digest || steps.resumed_publication.outputs.record_digest }}';
+    expectedJob=147601696176;
+    branchName='main';
+  } else {
+    validateLineage(r);
+    prefix=R.TERMINAL_BINDING_STEP;
+    alias=prefix+'${{ steps.prepared.outputs.record_digest }}';
+    expectedJob=job.id;
+    branchName=branch;
+  }
+  const steps=job.steps.filter(s=>s.name.startsWith(prefix));
+  check(attempt===1 && job.run_attempt===1 && job.id===expectedJob && steps.length===1 && steps[0].name===alias
+    && steps[0].number===(first?10:4) && steps[0].status==='completed' && steps[0].conclusion==='success',
+    'pr1921_publication_step_unconfirmed');
+  const name=R.publicationName(r.phase,String(run.id),1);
+  const artifact=await R.findArtifact(api,run,name,first?16185417475:null);
+  if(first)check(artifact.digest==='sha256:bd934b04042b76bf8faf08cbb8cd5ab29358241ca41c9e297a4ca160b5befe15',
+    'pr1921_original_artifact_changed');
+  const proof=R.validatePublication(await R.artifactJson(api,artifact,R.PUBLICATION_FILE,run,name,{branch:branchName}),location.record);
+  check(proof.commit===location.commit && proof.blob===location.blob && proof.record_digest===location.record_digest,
+    'pr1921_publication_binding_changed');
+  return steps[0];
+}
+
 async function originalEvidence(api) {
   const C=require('./release_slot_close'),get=read(api);
   const c={sha:installed,deploy,run:Number(original.run_id),configure:'skipped',activation:false};
@@ -239,14 +272,22 @@ async function gateProofs(api,source,{wait=false,sleep,now=Date.now}={}) {
       }
       return {path,g,run};
     });
-    if(candidates.every(({run})=>run?.status==='completed'))return Promise.all(candidates.map(async({path,g,run})=>{
-      const jobs=R.boundedList(await get(attemptJobs(run.id)),'jobs','pr1921_recovery_jobs_incomplete');
-      check(jobs.length===1,'pr1921_recovery_jobs_incomplete');
-      attestJob(jobs[0],run,g.name,'success');
-      requireSteps(C,jobs[0],[R.RESOLVER_STEP,sshStep,...g.success],'success');
-      if(g.run===monitor)requireSteps(C,jobs[0],protectedMonitor,'skipped');
-      return {path,run_id:String(run.id),run_attempt:1,head_sha:source,conclusion:'success'};
-    }));
+    if(candidates.every(({run})=>run?.status==='completed')){
+      try {
+        return await Promise.all(candidates.map(async({path,g,run})=>{
+          const jobs=R.boundedList(await get(attemptJobs(run.id)),'jobs','pr1921_recovery_jobs_incomplete');
+          check(jobs.length===1,'pr1921_recovery_jobs_incomplete');
+          attestJob(jobs[0],run,g.name,'success');
+          requireSteps(C,jobs[0],[R.RESOLVER_STEP,sshStep,...g.success],'success');
+          if(g.run===monitor)requireSteps(C,jobs[0],protectedMonitor,'skipped');
+          return {path,run_id:String(run.id),run_attempt:1,head_sha:source,conclusion:'success'};
+        }));
+      } catch(error) {
+        // A completed run can briefly lead its job/step snapshots. Only an
+        // incomplete read of its existing proof may settle before preparation.
+        if(!wait||!['pr1921_recovery_jobs_incomplete','incomplete_job_steps'].includes(error?.code))throw error;
+      }
+    }
     check(wait && now()<deadline,'pr1921_gate_proof_unavailable');
     await sleep(Math.min(5000,deadline-now()));
     runs=R.boundedList(await get('/actions/runs?head_sha='+source+'&per_page=100'),'workflow_runs','pr1921_recovery_runs_incomplete');
@@ -318,4 +359,4 @@ async function close({env,event,api,prepare,proofFile,sleep=ms=>new Promise(r=>s
   return 'released';
 }
 
-module.exports={branch,kind,allowedLog,validateLineage,provesGate,exactRefusal,attestJob,joinGates,originalEvidence,resolveGate,authenticate,close};
+module.exports={branch,kind,allowedLog,validateLineage,provesGate,exactRefusal,attestJob,joinGates,authenticateUpload,originalEvidence,resolveGate,authenticate,close};

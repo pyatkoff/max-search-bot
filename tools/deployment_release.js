@@ -788,11 +788,11 @@ function archiveJson(bytes,wanted) {
   }
   requireValue(at===end&&found!==null,'artifact_member_missing');return found;
 }
-async function artifactJson(api,meta,member,run,expectedName) {
+async function artifactJson(api,meta,member,run,expectedName,{branch='main'}={}) {
   requireValue(positive(meta?.id)&&meta.name===expectedName&&meta.expired===false
     &&Number.isSafeInteger(meta.size_in_bytes)&&meta.size_in_bytes>0&&meta.size_in_bytes<=MAX_ARCHIVE
     &&meta.workflow_run?.id===run.id&&meta.workflow_run.head_sha===run.head_sha
-    &&meta.workflow_run.head_branch==='main'&&typeof meta.digest==='string'
+    &&meta.workflow_run.head_branch===branch&&typeof meta.digest==='string'
     &&/^sha256:[0-9a-f]{64}$/.test(meta.digest)&&stamp(meta.created_at)
     &&Date.parse(meta.created_at)>=Date.parse(run.run_started_at||run.created_at),'untrusted_artifact');
   requireValue(typeof api.artifact==='function','artifact_read_capability_missing');
@@ -808,7 +808,8 @@ async function findArtifact(api,run,name,knownId=null) {
   const matches=rows.filter(a=>a.name===name);
   requireValue(matches.length===1,'publication_artifact_missing');return matches[0];
 }
-async function requirePublicationStep(api,run,r,recordDigest,producerAttempt,closed) {
+async function requirePublicationStep(api,run,location,producerAttempt,closed) {
+  const {record_digest:recordDigest,record:{repository_release:r}}=location;
   const actual=boundedList(await api('GET',API_ROOT+'/actions/runs/'+run.id+
     '/attempts/'+producerAttempt+'/jobs?per_page=100'),'jobs','incomplete_publication_jobs');
   const own=actual.filter(j=>j.name===(r.phase==='pending_terminal'?r.closure.job:'verify'));
@@ -818,6 +819,10 @@ async function requirePublicationStep(api,run,r,recordDigest,producerAttempt,clo
       :own[0].status==='in_progress'&&own[0].conclusion===null),'publication_job_unconfirmed');
   const named=(r.phase==='pending_terminal'?TERMINAL_BINDING_STEP:PENDING_BINDING_STEP)+recordDigest;
   const steps=own[0].steps.filter(s=>s.name===named);
+  if(!steps.length){
+    const retained=await require('./release_slot_1921_recovery').authenticateUpload(api,run,location,own[0],producerAttempt);
+    if(retained)steps.push(retained);
+  }
   requireValue(steps.length===1&&steps[0].status==='completed'&&steps[0].conclusion==='success',
     'publication_step_unconfirmed');
   if(closed){
@@ -849,7 +854,7 @@ async function authenticatePublication(api,location,{closed=false,diagnosticsHea
   // The original successful upload step binds the digest into retained Jobs
   // metadata. Artifact expiry alone cannot invalidate an accepted installation.
   // Run deletion, changed metadata or a missing exact step remain UNKNOWN.
-  await requirePublicationStep(api,run,r,location.record_digest,producer.run_attempt,closed);
+  await requirePublicationStep(api,run,location,producer.run_attempt,closed);
   await requireAncestry(api,location.commit,diagnosticsHead||location.commit);
   if(closed)requireValue(r.phase==='pending_terminal','release_not_closed');
   return {commit:location.commit,blob:location.blob,record_digest:location.record_digest,

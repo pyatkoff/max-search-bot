@@ -290,7 +290,10 @@ The existing TLS, MAX, Telegram and release-health Monitor jobs admit one
 checked fast-forward of `ops/recover-pr1921-terminal-20261208` from the exact installed
 `597ba988608322f5cb73ea878af5f1cc96f87019`. Admission requires the same publisher
 and current main, exact-head CI on #1923, the successful original Deploy and
-its digest-bound publication, and the original pre-SSH failures. The classifier
+its digest-bound publication, and the original pre-SSH failures. If the Jobs API retains the literal upload
+step expression, the exact completed upload and its verified, run-scoped ZIP
+must additionally prove the record commit, blob and SHA-256. The original
+pending artifact is pinned by ID and archive digest. The classifier
 keeps the canonical zero-step activation. The Monitor continuation is health
 only. The original notifications, schedules and installation remain outside it.
 

@@ -3726,6 +3726,14 @@ async function pr1921ContinuationCases(){
   assert.doesNotThrow(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'),refusal)); assertions++;
   await refuses(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'+T+' '+refusal+'\n'),refusal),'pr1921_refusal_changed');
   await refuses(()=>X.resolveGate({env:{},event:{},api:()=>{throw Error('unexpected read');}}),'pr1921_recovery_context_refused');
+  const loc={record:rec,commit:'b'.repeat(40),blob:'c'.repeat(40),record_digest:R.digest(rec)};
+  const uploader={id:1,run_attempt:1,steps:[{name:R.TERMINAL_BINDING_STEP+'${{ steps.prepared.outputs.record_digest }}',
+    number:4,status:'completed',conclusion:'success'}]};
+  const bad={...uploader,steps:[{...uploader.steps[0],name:R.TERMINAL_BINDING_STEP}]};
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,bad,1),
+    'pr1921_publication_step_unconfirmed');
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,uploader,2),
+    'pr1921_publication_step_unconfirmed');
 }
 
 async function main(){await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
