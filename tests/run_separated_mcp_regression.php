@@ -78,6 +78,17 @@ $result=$services['replies']->handle(rpcSplit('tools/call',['name'=>'get_reply_c
 checkSplit('allowed reply command reaches existing store',!isset($result['error'])&&end($calls)==='context');
 $result=$services['hotels']->handle(rpcSplit('tools/call',['name'=>'hotel_work_create','arguments'=>['queue_id'=>'SYNTHETIC','baseline_sha256'=>str_repeat('a',64)]]),1,$h['connection_id'],$h['scopes']);
 checkSplit('allowed hotel command reaches existing store',!isset($result['error'])&&end($calls)==='create');
+$collectorRpc=rpcSplit('tools/call',['name'=>'hotel_work_collector_status','arguments'=>[]]);
+$beforeCollectorCalls=count($calls);
+$collector=$services['hotels']->handle($collectorRpc,1,$h['connection_id'],$h['scopes']);
+checkSplit('collector status uses the hotel grant without touching the queue store',
+    !isset($collector['error']) && count($calls)===$beforeCollectorCalls
+    && in_array($collector['result']['structuredContent']['collector']['state']??null,['unavailable','reachable'],true));
+checkSplit('replies cannot call the hotel collector',
+    ($services['replies']->handle($collectorRpc,1,$r['connection_id'],$r['scopes'])['error']['code']??0)===-32601);
+$badCollector=rpcSplit('tools/call',['name'=>'hotel_work_collector_status','arguments'=>['command'=>'id']]);
+checkSplit('collector status permits no caller-selected operation',
+    ($services['hotels']->handle($badCollector,1,$h['connection_id'],$h['scopes'])['error']['code']??0)===-32602);
 // Delivery repair stays on the same hotel OAuth owner and never gains a host capability.
 $repairCalls=[];
 $repairStore=static function(string $operation,array $arguments)use(&$repairCalls):array {
