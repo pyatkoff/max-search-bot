@@ -206,7 +206,7 @@ jobs:
           }
           Reader\transferRuntime($root, $app);
           echo json_encode(['schema'=>1,'scope'=>'tv233-reserve-1099','application_sha'=>$app,'asof'=>gmdate('c'),
-              'target_list_sha256'=>'0ca04c8f73e5fe46fd92ee78c58cadc3669f3aa73a1f3a5bd298d26d3ff91f81d',
+              'target_list_sha256'=>'57ff3c4fe2ecccdd17be12a2a54ea8f0c542d7fc246eb246f2bfe729bf911154',
               'provider_writes'=>0,'production_writes'=>0,'rows'=>$result],JSON_THROW_ON_ERROR), PHP_EOL;
           PHP
           jq -c '{scope,application_sha,asof,provider_writes,production_writes,n:(.rows|length),status_counts:(.rows | group_by(.reason // .state) | map({status:(.[0].reason // .[0].state),count:length}))}' v36-native-preflight.json
