@@ -1,0 +1,48 @@
+name: AnyTour visit-proof PR1689 read-only release admission
+
+on:
+  push:
+    branches: [ops/visit-proof-1689-admission-4e7ced76]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact accepted release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: 933f5373de84b58823aabbbf9f2c19bc0e95c08f
+          persist-credentials: false
+      - name: Wait for the exact regression and guard runs, then run native admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((attempt=0;attempt<30;attempt++)); do
+            p=$(gh api repos/pyatkoff/max-search-bot/pulls/1689)
+            test "$(jq -r .head.sha <<< "$p")" = '4e7ced76bafcde0c8c2019ce3e3114c47e6d40c2'
+            test "$(jq -r .base.sha <<< "$p")" = '933f5373de84b58823aabbbf9f2c19bc0e95c08f'
+            guard=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48179990979)
+            test "$(jq -r .head_sha <<< "$guard")" = '4e7ced76bafcde0c8c2019ce3e3114c47e6d40c2'
+            test "$(jq -r .conclusion <<< "$guard")" = success
+            ci=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48179991064)
+            test "$(jq -r .head_sha <<< "$ci")" = '4e7ced76bafcde0c8c2019ce3e3114c47e6d40c2'
+            if [[ "$(jq -r .status <<< "$ci")" == completed ]]; then
+              test "$(jq -r .conclusion <<< "$ci")" = success
+              node tools/release_priority.js --admit 1689 '4e7ced76bafcde0c8c2019ce3e3114c47e6d40c2' '933f5373de84b58823aabbbf9f2c19bc0e95c08f'
+              exit
+            fi
+            sleep 18
+          done
+          echo required_ci_still_running
+          exit 1
