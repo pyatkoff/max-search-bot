@@ -1,7 +1,7 @@
 name: Check locked APP migration on staging
 on:
   push:
-    branches: [review/anytour-locked-migration-recheck-20261208]
+    branches: [review/anytour-locked-migration-verify-20261208]
 permissions:
   contents: read
 jobs:

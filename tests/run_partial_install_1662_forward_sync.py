@@ -156,6 +156,8 @@ class ProductionSync(unittest.TestCase):
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def check_run(self, succeeds, **kwargs):
+        # Each simulated workflow gets a fresh runner receipt.
+        (self.root / "locked-migrations.receipt").unlink(missing_ok=True)
         p = subprocess.run(**self.options(**kwargs), timeout=8)
         self.assertEqual(p.returncode == 0, succeeds, p.stdout + p.stderr)
         calls = self.calls.read_text().splitlines()
