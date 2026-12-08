@@ -1,0 +1,93 @@
+name: Manager Qwen context benchmark fixture
+on:
+  push:
+    branches: [codex/verify-manager-qwen-context-1904]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate archive projection and probe orchestration
+        run: |
+          python3 -B - <<'PY'
+          import json
+          import runpy
+          import stat
+          import tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          
+          benchmark = runpy.run_path("tools/manager_qwen_benchmark.py")
+          env = benchmark["compare_context"].__globals__
+          rows = [
+              {"role": "bot", "text": "Добрый день!"},
+              {"role": "customer", "text": "Египет, 11 июня, бюджет 170 тыс. ₽."},
+              {"role": "bot", "text": "Добрый день!", "event_type": "handoff"},
+              {"role": "customer", "text": "Вылет из Казани, двое взрослых."},
+              {"role": "manager", "text": "Поняла, даты и бюджет записала."},
+              {"role": "customer", "text": "Теперь Турция, 17 июня и бюджет 190 тыс. ₽."},
+          ]
+          system = "synthetic benchmark policy"
+          def encode(messages):
+              return json.dumps({"messages": messages, "verified_company_facts": ["synthetic confirmed fact"]},
+                                ensure_ascii=False)
+          prior, current = encode(rows[:2]), encode(rows)
+          compact = json.loads(benchmark["compact_context"](current))
+          assert compact["messages"] == [
+              ["customer", rows[1]["text"]],
+              ["bot", rows[2]["text"], {"event_type": "handoff"}],
+              ["customer", rows[3]["text"]],
+              ["manager", rows[4]["text"]],
+              ["customer", rows[5]["text"]],
+          ]
+          assert compact["verified_company_facts"] == ["synthetic confirmed fact"]
+          assert benchmark["source_change_cues"](current) == ["dates", "budget", "destination"]
+          focus = {"keep": [3], "conditions": {"dates": {"turn": 5, "quote": "17 июня"},
+                                            "budget": {"turn": 5, "quote": "190 тыс. ₽"},
+                                            "destination": {"turn": 5, "quote": "Турция"}}}
+          focused = json.loads(benchmark["focused_context"](current, focus))
+          assert focused["history_incomplete"] is True
+          assert focused["current_conditions"] == {"dates": "17 июня", "budget": "190 тыс. ₽", "destination": "Турция"}
+          assert focused["messages"][1][1] == rows[3]["text"]
+          try:
+              benchmark["focused_context"](current, {"keep": [], "conditions": {
+                  "dates": {"turn": 4, "quote": "даты"}}})
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("A manager turn must not anchor a current customer condition")
+          
+          calls = []
+          def fixture_sample(port, instructions, prompt, thinking, max_tokens, *, cache_prompt):
+              calls.append((instructions, prompt, cache_prompt))
+              assert not thinking and max_tokens == 420
+              return {"valid": True, "cached_prompt_tokens": 44 if cache_prompt else 0}, {
+                  "next_action": "prepare_selection", "draft": "private synthetic draft", "rationale": "review fixture"}
+          jobs = [("fixture", 1, system, prior), ("fixture", 2, system, current)]
+          with (
+              patch.dict(env, {"archive_case_bank": lambda worker, root: [("fixture.json", jobs)],
+                               "measure_api": lambda *args: {}, "stream_sample": fixture_sample}),
+              tempfile.TemporaryDirectory() as temp_dir,
+          ):
+              root = Path(temp_dir).resolve()
+              report = benchmark["compare_context"](8088, Path("fixture"), root, save_review=True)
+              assert report["status"] == "complete" and len(report["cases"]) == 2
+              assert report["quality_review"] == "pending"
+              assert report["next_step_cache"]["cold"]["cached_prompt_tokens"] == 0
+              assert report["next_step_cache"]["warm"]["cached_prompt_tokens"] == 44
+              assert [flag for _, _, flag in calls] == [False, False, False, True, True, False, False, False]
+              assert calls[3][0] == calls[4][0] and calls[3][1] != calls[4][1]
+              result = json.dumps(report)
+              assert "private synthetic draft" not in result and "Казани" not in result
+              review_path = root / report["private_review_file"]
+              assert stat.S_IMODE(review_path.stat().st_mode) == 0o600
+              review = json.loads(review_path.read_text())
+              assert review[0]["original_context"]["messages"] == rows
+              assert review[0]["proposals"]["current"]["draft"] == "private synthetic draft"
+          print("MANAGER_QWEN_CONTEXT_FIXTURE_OK")
+          PY
