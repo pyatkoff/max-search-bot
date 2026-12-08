@@ -51,3 +51,110 @@ Use the existing AnyTour MCP connection with `archive:read`.
 Counts cover this APP worker's durable receipts. The separately preloaded VPS
 batches retain their own older receipts. Quality reviews, model comparison and
 weight training are outside these two read-only operations.
+
+## Manager2 model comparison
+
+The existing archive CLI accepts `--compare-local`. Use the same APP archive
+cron and receipt directory if this mode is approved for rollout. A worker
+invocation without the argument still runs the original Qwen4 path. The
+comparison shares the archive cursor, file lock, model bridge, age limit and
+one-attempt-per-two-minute slot. It schedules Qwen4, 4B and 9B on consecutive
+available slots for the same archive step. At full utilization the window
+permits 150 attempts, or at most 50 new three-model steps each night before
+discovery work and failures. Earlier Qwen4 claims can be used after the archive
+cursor wraps if the source revision and canonical request hash still match.
+A claim with an interrupted model call is recorded as unknown. Other models
+can continue, and the interrupted call is never repeated automatically.
+
+All three models receive the same prefix and instructions through the fixed
+transport routes from #1922. A model sees neither peer proposals nor the next
+manager reply. If an archive edit, reimport or instruction change would make
+the requests incomparable, the runner will not produce a paired attempt.
+Nightly MCP status reports distinct ready steps and dialogs, per-model counts,
+and p50/p90 elapsed wall time from ready receipts. Outcome counts by model are
+based on available completed cron log lines. Recovered unknown attempts are
+shown separately. These measures give coverage and latency. Each draft still
+requires a review to establish quality.
+
+## Continuous quality review
+
+[VKirill's MoA design](https://github.com/VKirill/bb-plugin-moa/blob/main/docs/architecture.md)
+uses the same input for independently generated proposals, records the input
+revision and each attempt, and can continue after a failed participant. In
+Manager2 the existing prepared-answer path can show a ready draft while
+comparison proceeds in the background. Keep review and any synthesis off the
+button and message paths. Process one model attempt independently, with its own
+budget, result and timing. Never grant a comparison model message-send tools or
+replace a draft after a new customer message. Read existing source revisions at
+selection and again at writeback. Carry the time and version of any grounded
+tour facts. Archived offer data needs evidence that it existed at the reference
+time. Current search results cannot substantiate a past price or availability.
+
+For live comparisons, reuse the existing minute preparation and Qwen shadow
+ledgers. Key coverage by the eligible customer step, source revision, exact
+model and instruction version. Count eligible steps before attempting models
+and track reasons for unavailable or unattempted models, including budget,
+redaction, unavailable transport and context length. For archive throughput,
+persist the existing source cursor and report coverage over the actually
+admitted development cohort. The separate JSONL pilot (#1913 and #1920) supplies
+blinded comparisons with a historical manager response and can be evaluated
+without feeding that response to any proposal model.
+
+Use the existing private review and lesson store. Hide model and manager labels,
+shuffle candidates per case, and review against the admitted prefix and facts.
+Record each of these dimensions independently:
+
+- Factual accuracy: flag invented price, availability, inclusions, eligibility
+  and promises. Mark absent evidence explicitly and never reward guessing.
+- Trip requirements: check destination, dates and flexibility, departure city,
+  budget, passengers and children, lodging and meal preferences, and the
+  distinction between multiple trips. Record each new or changed condition
+  that is lost or misapplied.
+- Helpfulness: score whole answers, relevant clarification and a usable next
+  action. A request to do a search without supporting facts is not an offer.
+- Commercial usefulness: score whether the answer advances the booking
+  conversation without unsupported promises. Track actual manager adoption and
+  downstream booking separately on existing approved channels. Historical
+  booking after a human answer is not proof of lift from an unshown candidate.
+- Response time: record launch-to-completion per attempt, and separately
+  step-to-first-draft for the existing Manager2 path. Report sample sizes,
+  validity, failures, timeouts, p50 and p90 for comparable cohorts.
+
+Use hard factual and trip-condition checks before choosing the best answer.
+If all drafts fail, store a corrected answer only after independent verification.
+Track weekly per-model scores and the change on the same held-out dialogs for
+each profile version. Keep deduplicated counts for accepted, corrected and
+excluded examples. Keep one closed, versioned dataset on APP, using the
+external-benchmark redactor and the existing stable group split. Reject residual
+identifiers and unresolved link-dependent offers. Never use holdout dialog
+steps to generate training rows, even if a different step was reviewed. Keep
+the rejected draft and reason as structured feedback when privacy checks pass.
+Exclude raw handles, document details, IDs, hidden candidate order and future
+turns from training inputs. Preserve date, budget and trip constraints.
+
+## Adapting the models
+
+For local models, first compare frozen base and proposed instructional profiles
+on the same evaluation dialogs. For LoRA, pin a compatible base checkpoint and
+tokenizer, use supervised completion-only loss on accepted or corrected
+answers, and keep the adapters versioned separately. Start a bounded experiment
+on 4B or 9B only once the training corpus and holdout are reviewed and the
+existing hardware budget admits the job. For distillation, use the same
+verified reference answer as a teacher target for 4B and 9B. Train on correct
+answers from any source that passes review, including a corrected human or
+model answer. Keep negatives and their error labels for evaluation. Compare
+each merged or loaded adapter against its base using identical prefixes,
+runtime quantization and generation settings. Record peak memory, p50/p90,
+critical fact error rates and reviewed usable-draft rates before choosing a
+candidate. [PEFT LoRA](https://huggingface.co/docs/peft/main/en/conceptual_guides/lora) ·
+[TRL supervised fine-tuning](https://huggingface.co/docs/trl/main/en/sft_trainer)
+
+For Terra and Sol, apply and version changes to the instructions and context
+selector, then replay baseline and candidate on the same held-out prefixes.
+Start with corrected trip requirements and source-grounded price rules.
+External cases require the existing privacy admission and a verified remaining
+budget. Reuse an existing authorized model invocation when available. Run
+additional calls only within an explicitly confirmed existing allocation.
+Budget-excluded model steps remain visible in coverage. No new cloud calls,
+trainer, proof of model quality or customer-facing path are added by the archive
+comparison CLI.
