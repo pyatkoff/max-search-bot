@@ -1,0 +1,156 @@
+name: AnyTour v3 independent blind benchmark
+
+on:
+  push:
+    branches: [ops/anytour-v3-external-review-6b4d132d]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: anytour-v3-external-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - name: Check out the exact blinded review
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Authenticate unchanged APP source and accepted release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 6b4d132d3b7198537b33f9b734bb0aa32b179ec9
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s\n' '.github/workflows/anytour-v3-external-review.yml' 'ops/anytour-v3-external-review.php')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const source = env.TARGET_SHA;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/anytour-v3-external-review-6b4d132d' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff', 'comparison_launch_identity');
+            const checkRef = async () => {
+              R.requireValue((await get('/git/ref/heads/main')).object.sha === source &&
+                (await get('/git/ref/heads/ops/anytour-v3-external-review-6b4d132d')).object.sha === env.GITHUB_SHA,
+                'comparison_launch_source_changed');
+            };
+            await checkRef();
+            let location, result;
+            for (let attempt = 0; attempt < 65; attempt++) {
+              location = await R.readRecord(api);
+              if (location.record.sha === source && String(location.record.run_id) === '48174947883' &&
+                location.record.repository_release?.phase === 'pending_terminal') {
+                result = await R.resolveCurrent(api, {sha: source}, location, {defer: true});
+                if (result.ready) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 12000));
+            }
+            R.requireValue(result?.ready, 'comparison_release_pending');
+            const fresh = await R.readRecord(api);
+            R.requireValue(result.ready && result.perform_actions &&
+              result.application_sha === source && fresh.blob === location.blob &&
+              fresh.record_digest === location.record_digest, 'comparison_release_unconfirmed');
+            await checkRef();
+          })().catch(error => {
+            process.stderr.write('comparison_admission_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Check rubric fixture without access to APP data
+        run: |
+          php -l ops/anytour-v3-external-review.php
+          php ops/anytour-v3-external-review.php --self-test
+      - name: Score only the stored anonymous drafts and accept only aggregate counts
+        env:
+          TARGET_SHA: 6b4d132d3b7198537b33f9b734bb0aa32b179ec9
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_comparison_key"
+          pin="$RUNNER_TEMP/qwen_comparison_known_hosts"
+          summary="$RUNNER_TEMP/qwen_comparison_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+
+          # Same established APP host fingerprint as the restricted registry reader.
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          errors="$RUNNER_TEMP/qwen_comparison_errors"
+          trap 'rm -f "$key" "$pin" "$summary" "$errors"' EXIT
+          if timeout 4700s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 4600s /usr/bin/php -f /dev/stdin" \
+            < 'ops/anytour-v3-external-review.php' > "$summary" 2> "$errors"; then
+            :
+          else
+            rc=$?
+            grep -xE 'blind_v3_failed stage=(input|provider_preflight|candidate_generation|result)|blind_v3_unavailable_profile (gpt-6\.1-terra|gpt-6\.2-sol|gpt-6-astra)' "$errors" | tail -n 1 >&2 || true
+            printf 'blind_judge_execution_failed exit=%d\n' "$rc" >&2
+            exit "$rc"
+          fi
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          def check(value):
+              if not value:
+                  raise ValueError()
+          try:
+              check(path.stat().st_size <= 4096)
+              data = json.loads(path.read_text())
+              check(type(data) is dict and set(data) == {'cases','scored','excluded','scores','latency'})
+              check(type(data['cases']) is int and data['cases'] == 15)
+              check(all(type(data[key]) is int and 0 <= data[key] <= 15 for key in ('scored','excluded')))
+              check(data['scored'] + data['excluded'] == 15)
+              models = {'qwen4-anytour','gpt-6.1-terra','gpt-6.2-sol'}
+              check(type(data['scores']) is dict and set(data['scores']) == models | {'manager'})
+              check(type(data['latency']) is dict and set(data['latency']) == models)
+              for row in data['scores'].values():
+                  check(type(row) is dict and set(row) == {'conditions','questions','grounding','completeness','sendable'})
+                  check(all(type(k) is int and 0 <= k <= data['scored'] for k in row.values()))
+              for row in data['latency'].values():
+                  check(type(row) is dict and set(row) == {'valid','p50_ms','p90_ms'})
+                  check(type(row['valid']) is int and data['scored'] <= row['valid'] <= 15)
+                  check(all(row[k] is None or (type(row[k]) is int and 0 <= row[k] <= 95000)
+                            for k in ('p50_ms','p90_ms')))
+          except (ValueError, KeyError, TypeError, OSError):
+              sys.exit('external_benchmark_aggregate_invalid')
+          print('V3_EXTERNAL_BLIND ' + json.dumps(data, separators=(',', ':')))
+          PY
