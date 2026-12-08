@@ -17,7 +17,7 @@ jobs:
         with:
           ref: f80b2003c52770c70f3e6dd58827271e696e4be7
           persist-credentials: false
-      - name: Verify the button and unchanged public content
+      - name: Compare embed and archive separately for the held post
         shell: bash
         run: |
           set -euo pipefail
@@ -29,19 +29,30 @@ jobs:
           if (array_column($plan['rows'], 'target_message_id') !== ['1725','1706','1056','1077']) {
               exit(2);
           }
-          foreach ($plan['rows'] as $entry) {
-              $observations = [];
-              foreach (['new' => $entry['button_url'], 'prior' => null] as $expected => $url) {
-                  try {
-                      AnyTour\ExistingPostBatch\publisherHotelButtonWaveTarget($entry, $url);
-                      $observations[$expected] = 'verified';
-                      break;
-                  } catch (RuntimeException $error) {
-                      $reason = $error->getMessage();
-                      $observations[$expected] = preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed';
+          $entry = $plan['rows'][0];
+          $mid = $entry['target_message_id'];
+          foreach (['embed'=>"https://t.me/anytour/$mid?embed=1&mode=tme",
+              'archive'=>'https://t.me/s/anytour?before='.((int)$mid + 1)] as $surface => $link) {
+              try {
+                  $html = AnyTour\ExistingPostBatch\readTransferPublicUrl($link);
+                  $public = AnyTour\ExistingPostBatch\parseTransferPublicWidget($html, 'anytour', $mid, false, $surface === 'embed');
+                  $buttons = [];
+                  foreach ($public['buttons'] as $button) {
+                      $kind = $button['hotel_url'] === $entry['button_url'] ? 'planned_hotel'
+                          : ($button['url_sha256'] === hash('sha256', $entry['prior_keyboard'][0][0]['url']) ? 'prior' : 'different');
+                      $buttons[] = ['kind'=>$kind, 'expected_text'=>$button['text'] === AnyTourPublisherHotelButtonWave::BUTTON];
                   }
+                  echo json_encode(['surface'=>$surface, 'message_id'=>$mid, 'buttons'=>$buttons,
+                      'caption_preserved'=>$public['caption_sha256'] === $entry['next_caption_sha256'],
+                      'date_preserved'=>$public['published_unixtime'] === $entry['target_published_unixtime'],
+                      'single_photo'=>$public['single_photo'],
+                      'photo_preserved'=>$public['photo_marker_sha256'] === $entry['registered_target']['public_photo_marker_sha256']],
+                      JSON_THROW_ON_ERROR), PHP_EOL;
+              } catch (RuntimeException $error) {
+                  $reason = $error->getMessage();
+                  echo json_encode(['surface'=>$surface, 'message_id'=>$mid,
+                      'error'=>preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed'],
+                      JSON_THROW_ON_ERROR), PHP_EOL;
               }
-              echo json_encode(['message_id'=>$entry['target_message_id'], 'hotel_id'=>$entry['hotel_id'],
-                  'observations'=>$observations], JSON_THROW_ON_ERROR), PHP_EOL;
           }
           PHP
