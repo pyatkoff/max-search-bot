@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e2f545a0ab0108b4d0d99593edf9e79299827e24
+          ref: 1cdb44ba8b698ec9840cbb8f0e7001829b7ff438
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -122,8 +122,17 @@ jobs:
           with (
               patch.object(env["subprocess"], "run", run_app),
               patch.dict(env, {"archive_case_bank": lambda worker, root: [("fixture.json", jobs)]}),
+              tempfile.TemporaryDirectory() as app_dir,
           ):
-              app_report = benchmark["compare_context"](8088, Path("fixture"), Path("."), app_ssh=True)
+              private_app = Path(app_dir).resolve()
+              app_report = benchmark["compare_context"](8088, Path("fixture"), private_app, app_ssh=True)
+              private_app.chmod(0o755)
+              try:
+                  benchmark["compare_context"](8088, Path("fixture"), private_app, app_ssh=True)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("APP inputs must reside in an owner-private directory")
           assert len(app_calls) == 7
           assert app_report["transport"] == "app_ssh" and app_report["cache_control"] == "provider_default"
           assert app_report["next_step_cache"] is None
