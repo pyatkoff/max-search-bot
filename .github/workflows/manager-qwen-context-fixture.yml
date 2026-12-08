@@ -11,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: f951b3bba8c9af720aa4e523ecd89f15fcdde953
           persist-credentials: false
       - name: Validate archive projection and probe orchestration
         run: |
@@ -89,5 +90,15 @@ jobs:
               review = json.loads(review_path.read_text())
               assert review[0]["original_context"]["messages"] == rows
               assert review[0]["proposals"]["current"]["draft"] == "private synthetic draft"
+          def changes(before, after):
+              return benchmark["source_change_cues"](encode([
+                  {"role": "customer", "text": before},
+                  {"role": "manager", "text": "Подбираю варианты."},
+                  {"role": "customer", "text": after},
+              ]))
+          assert changes("Дата вылета 03.07", "Можно с 04.07?") == ["dates"]
+          assert changes("Бюджет 210 тыс. ₽", "Есть варианты за тыс. 170?") == ["budget"]
+          assert changes("Рассматриваем Египет", "А если Турция?") == ["destination"]
+          assert changes("Рассматриваем Египет", "Спасибо!") == []
           print("MANAGER_QWEN_CONTEXT_FIXTURE_OK")
           PY
