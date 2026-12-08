@@ -5,6 +5,7 @@ namespace AnyTour\ExistingPostBatch;
 
 use AnyTourPublisherBotConnection;
 use AnyTourPublisherV36WavePlan;
+use AnyTourRankedHotelTransfer46;
 use ChannelPostButtonTransport;
 use ChannelPostIncomingAdapter;
 use ChannelPostMediaService;
@@ -94,17 +95,25 @@ function v36PhotoPayload(ChannelPostMediaService $media, array $row, array $keyb
         'photo'=>['base64'=>base64_encode($bytes),'sha256'=>hash('sha256',$bytes)]];
 }
 
+function v36RegistryRow(array $entry): array
+{
+    $fields = array_fill_keys(AnyTourRankedHotelTransfer46::REGISTRY_FIELDS, null);
+    return array_replace($fields, array_intersect_key([
+        'target_config_version'=>2, 'button_text'=>AnyTourPublisherV36WavePlan::BUTTON,
+        'bot_url'=>'https://t.me/anyru_bot', 'price_record_id'=>null,
+    ] + $entry, $fields));
+}
+
 function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPostMediaService $media,
     AnyTourPublisherBotConnection $publisher, int $actor, int $version, array $channel,
     array $entry, string $digest, string $app, string $run, int $latest): array
 {
     $mid = $entry['target_message_id'];
-    $row = transferRegistryRow(['target_config_version'=>2, 'button_text'=>AnyTourPublisherV36WavePlan::BUTTON,
-        'bot_url'=>'https://t.me/anyru_bot', 'price_record_id'=>null] + $entry);
+    $row = v36RegistryRow($entry);
     $base = ['position'=>$entry['position'], 'message_id'=>$mid, 'hotel_id'=>$entry['hotel_id']];
-    $operation = 'anytour-issue1566-historical-tg-media-'.$mid.'-v1';
-    $directory = POST_OPS.'/'.$operation;
-    $path = $directory.'/receipt.jsonl';
+    $path = AnyTourPublisherV36WavePlan::transferJournalPath($mid);
+    $directory = dirname($path);
+    $operation = basename($directory);
     $record = null;
     $lock = $pdo->prepare('SELECT GET_LOCK(?,0)');
     $lock->execute([$operation]);
@@ -126,7 +135,8 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
             requirePost(mkdir($directory, 0700), 'transfer_operation_creation_failed');
             $record = fopen($path, 'x+b');
             requirePost(is_resource($record) && flock($record, LOCK_EX | LOCK_NB), 'transfer_journal_unavailable');
-            transferJournal($record, ['state'=>'split_intent','plan_sha256'=>$digest,'row'=>$row,'native_run_id'=>$run]);
+            transferJournal($record, ['state'=>'split_intent','plan_sha256'=>$digest,'row'=>$row,
+                'prior_keyboard'=>$keyboard,'native_run_id'=>$run]);
             $reservation = $registry->reserveTelegramHotelTransfer($row, $digest,
                 static fn(array $candidate, string $hash): bool => $candidate === $row && $hash === $digest);
             transferJournal($record, ['state'=>'identity_reserved','reservation'=>$reservation]);
@@ -144,7 +154,7 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
         requirePost(is_array($events['identity_reserved']['reservation'] ?? null),
             'transfer_previous_operation_do_not_replay');
         $reservation = $events['identity_reserved']['reservation'];
-        transferNoDuplicateHotel($pdo, $row);
+        transferNoDuplicateHotel($pdo, $row, $reservation['publication_id']);
         $verify = static function (array $binding, callable $request) use ($channel): void {
             $proof = (new ChannelPostButtonTransport($request))->verifyPublisher($channel, $binding);
             requirePost(($proof['state'] ?? null) === 'ready' && ($proof['receipt']['write_attempts'] ?? null) === 0,
@@ -157,7 +167,7 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
                 static function (array $binding, callable $request) use ($verify, $row, $keyboard, $record, $photo, &$writes): array {
                     $verify($binding, $request);
                     v36Public($row, $keyboard, true);
-                    transferJournal($record, ['state'=>'photo_write_started','photo_sha256'=>$photo['photo']['sha256']]);
+                    transferJournal($record, ['state'=>'photo_write_started','started_at'=>time(),'photo_sha256'=>$photo['photo']['sha256']]);
                     ++$writes;
                     return $request('telegram', 'POST', 'editMessageMedia', [], $photo);
                 });
