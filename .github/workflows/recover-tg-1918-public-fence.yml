@@ -33,7 +33,7 @@ jobs:
           jq -e --arg sha "$APP_SHA" '.run_attempt == 1 and .head_sha == $sha and .event == "push" and .status == "completed" and .conclusion == "failure"' <<< "$release" >/dev/null
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48067060882/jobs")
           jq -e '.jobs[] | select(.id == 147482651270 and .name == "deploy" and .conclusion == "failure")' <<< "$jobs" >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/147482651270/logs" > "$RUNNER_TEMP/original-deploy.log"
+          gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/147482651270/logs" > "$RUNNER_TEMP/original-deploy.log"
           grep -F "production_sha=$APP_SHA" "$RUNNER_TEMP/original-deploy.log" >/dev/null
           grep -F 'public_runtime_log_fence path=structured_events.log attempt=2 curl_exit=28 http=000' "$RUNNER_TEMP/original-deploy.log" >/dev/null
       - name: Recheck the public protection with the unchanged production command
