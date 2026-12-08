@@ -1,0 +1,515 @@
+name: Accept three saved Telegram button responses
+run-name: Accept saved Telegram button results for 1706, 1056 and 1077
+on:
+  push:
+    branches: [ops/tg-accept-three-saved-buttons-48055483949]
+    paths: [.github/workflows/accept-tg-three-saved-buttons.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  journal-read:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Authenticate the original publisher attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48055483949" | jq -e '(.id == 48055483949 and .run_attempt == 1 and .event == "push" and .actor.id == 226193297 and .triggering_actor.id == 226193297 and .head_branch == "ops/tg-continue-three-buttons-48053742605" and .head_sha == "5635248628a88429033a3ab153ff856d11a5c36e" and .path == ".github/workflows/continue-tg-three-registered-buttons.yml" and .status == "completed" and .conclusion == "success")' >/dev/null
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Register the publicly verified saved result for 1706
+        continue-on-error: true
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; test "$(GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD)" = "f80b2003c52770c70f3e6dd58827271e696e4be7"; php' <<'PHP'
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $path = '/var/www/anytoour/data/channel-post-operations/anytour-issue1566-historical-tg-button-1706-v2/receipt.jsonl';
+          if (realpath($path) !== $path || !is_file($path) || filesize($path) > 250000) {
+              throw new RuntimeException('original_journal_unavailable');
+          }
+          $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+          if ($lines === false || count($lines) < 4 || count($lines) > 30) {
+              throw new RuntimeException('original_journal_unavailable');
+          }
+          $events = array_map(static fn(string $line): array => json_decode($line, true, 32, JSON_THROW_ON_ERROR), $lines);
+          $unique = static function(string $state) use ($events): array {
+              $rows = array_values(array_filter($events, static fn(array $row): bool => ($row['state'] ?? null) === $state));
+              if (count($rows) !== 1) {
+                  throw new RuntimeException('original_journal_phase_unconfirmed');
+              }
+              return $rows[0];
+          };
+          $intent = $unique('intent_saved');
+          $request = $unique('request_prepared')['request'];
+          $response = $unique('provider_response_saved')['response'];
+          if (($intent['execution']['native_run_id'] ?? null) !== '48055483949' ||
+              ($intent['execution']['application_sha'] ?? null) !== 'f80b2003c52770c70f3e6dd58827271e696e4be7' ||
+              ($intent['row']['hotel_id'] ?? null) !== 54914 || ($request['message_id'] ?? null) !== '1706') {
+              throw new RuntimeException('original_journal_identity_changed');
+          }
+          $url = $request['reply_markup']['inline_keyboard'][0][0]['url'];
+          if (!is_string($url) || !preg_match('~^https://t[.]me/anyru_bot[?]start=p_[A-Za-z0-9_-]{24}$~D', $url)) {
+              throw new RuntimeException('original_journal_button_invalid');
+          }
+          $provider = $response['data']['result'] ?? null;
+          $binding = [
+              'message_id' => '1706', 'hotel_id' => 54914, 'http' => $response['http'] ?? null,
+              'provider_ok' => ($response['data']['ok'] ?? false) === true,
+              'provider_message_matches' => is_array($provider) && ($provider['message_id'] ?? null) === 1706,
+              'provider_keyboard_matches_request' => is_array($provider) && ($provider['reply_markup'] ?? null) === $request['reply_markup'],
+              'journal_terminal' => end($events)['state'] ?? null,
+          ];
+          $configured = AnyTourPublisherHotelButtonWave::row(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST, '1706');
+          foreach (['embed'=>'https://t.me/anytour/1706?embed=1&mode=tme', 'archive'=>'https://t.me/s/anytour?before=1707'] as $surface=>$publicUrl) {
+              try {
+                  $html = Reader\readTransferPublicUrl($publicUrl);
+                  $public = Reader\parseTransferPublicWidget($html, 'anytour', '1706', false, $surface === 'embed');
+                  $binding[$surface] = [
+                      'button_count'=>count($public['buttons']),
+                      'keyboard_matches_request'=>count($public['buttons']) === 1 &&
+                          $public['buttons'][0]['url_sha256'] === hash('sha256', $url) &&
+                          $public['buttons'][0]['text'] === $request['reply_markup']['inline_keyboard'][0][0]['text'],
+                      'caption_preserved'=>$public['caption_sha256'] === $configured['next_caption_sha256'],
+                      'date_preserved'=>$public['published_unixtime'] === $configured['target_published_unixtime'],
+                      'photo_preserved'=>$public['photo_marker_sha256'] === $configured['registered_target']['public_photo_marker_sha256'],
+                  ];
+              } catch (RuntimeException $error) {
+                  $reason = $error->getMessage();
+                  $binding[$surface] = ['error'=>preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed'];
+              }
+          }
+          if (!$binding['provider_ok'] || $binding['http'] !== 200 || !$binding['provider_message_matches'] ||
+              !$binding['provider_keyboard_matches_request'] || $binding['journal_terminal'] !== 'response_saved_completion_requires_readback' ||
+              ($binding['archive']['keyboard_matches_request'] ?? false) !== true) {
+              throw new RuntimeException('original_button_evidence_unconfirmed');
+          }
+          $journalDigest = hash_file('sha256', $path);
+          $row = $intent['row'];
+          $digest = AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST;
+          if (($intent['plan_sha256'] ?? null) !== $digest ||
+              ($unique('provider_edit_started')['provider_write_attempts'] ?? null) !== 1) {
+              throw new RuntimeException('original_button_journal_unconfirmed');
+          }
+          $reserved = $unique('identity_reserved')['reservation'];
+          if (($reserved['button_url'] ?? null) !== $url || ($reserved['publication_id'] ?? null) !== 4256) {
+              throw new RuntimeException('original_button_reservation_unconfirmed');
+          }
+          $leasePath = Reader\POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+          if (realpath($leasePath) !== $leasePath || !is_file($leasePath)) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          $lease = fopen($leasePath, 'rb');
+          if ($lease === false) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          try {
+              if (!Reader\acquireRankedPriceLease($lease, $leasePath, 240_000)) {
+                  throw new RuntimeException('transfer_content_editor_busy');
+              }
+              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+              Reader\transferRuntime($root, 'f80b2003c52770c70f3e6dd58827271e696e4be7');
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally {
+                  ob_end_clean();
+              }
+              if (ProjectConfig::projectId() !== 'anytour') {
+                  throw new RuntimeException('transfer_project_changed');
+              }
+              $pdo = ConversationDb::connection();
+              if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql' || $pdo->inTransaction()) {
+                  throw new RuntimeException('transfer_native_database_required');
+              }
+              $target = 'anytour-issue1566-historical-tg-button-1706-v1';
+              $lock = $pdo->prepare('SELECT GET_LOCK(?,0)');
+              $lock->execute([$target]);
+              $locked = Reader\transferTargetLockAcquired($lock->fetchColumn());
+              $lock->closeCursor();
+              if (!$locked) {
+                  throw new RuntimeException('transfer_target_editor_busy');
+              }
+              try {
+                  if (!is_string($journalDigest) || !hash_equals($journalDigest, hash_file('sha256', $path))) {
+                      throw new RuntimeException('original_button_journal_changed');
+                  }
+                  $fresh = Reader\publisherHotelButtonWaveTarget($configured, $url);
+                  if (($fresh['photo_marker_sha256'] ?? null) !== $configured['registered_target']['public_photo_marker_sha256']) {
+                      throw new RuntimeException('publisher_button_wave_content_changed');
+                  }
+                  $registry = new ChannelPostRegistryService($pdo);
+                  $accepted = $registry->completePublisherHotelButtonTransfer($reserved, $row, $digest, $response);
+                  $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $accepted['start_payload']);
+                  if (!is_array($resolved) || $resolved['publication_id'] !== 4256 ||
+                      $resolved['version_id'] !== $accepted['version_id'] ||
+                      ($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? null) !== 54914) {
+                      throw new RuntimeException('transfer_target_context_unconfirmed');
+                  }
+                  echo json_encode(['message_id'=>'1706','hotel_id'=>54914,'publication_id'=>4256,
+                      'version_id'=>$resolved['version_id'],'public_and_registry_verified'=>true,
+                      'original_run_id'=>'48055483949','provider_writes'=>0], JSON_THROW_ON_ERROR), PHP_EOL;
+              } finally {
+                  $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                  $release->execute([$target]);
+                  $release->closeCursor();
+              }
+          } finally {
+              fclose($lease);
+          }
+          PHP
+      - name: Register the publicly verified saved result for 1056
+        continue-on-error: true
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; test "$(GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD)" = "f80b2003c52770c70f3e6dd58827271e696e4be7"; php' <<'PHP'
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $path = '/var/www/anytoour/data/channel-post-operations/anytour-issue1566-historical-tg-button-1056-v2/receipt.jsonl';
+          if (realpath($path) !== $path || !is_file($path) || filesize($path) > 250000) {
+              throw new RuntimeException('original_journal_unavailable');
+          }
+          $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+          if ($lines === false || count($lines) < 4 || count($lines) > 30) {
+              throw new RuntimeException('original_journal_unavailable');
+          }
+          $events = array_map(static fn(string $line): array => json_decode($line, true, 32, JSON_THROW_ON_ERROR), $lines);
+          $unique = static function(string $state) use ($events): array {
+              $rows = array_values(array_filter($events, static fn(array $row): bool => ($row['state'] ?? null) === $state));
+              if (count($rows) !== 1) {
+                  throw new RuntimeException('original_journal_phase_unconfirmed');
+              }
+              return $rows[0];
+          };
+          $intent = $unique('intent_saved');
+          $request = $unique('request_prepared')['request'];
+          $response = $unique('provider_response_saved')['response'];
+          if (($intent['execution']['native_run_id'] ?? null) !== '48055483949' ||
+              ($intent['execution']['application_sha'] ?? null) !== 'f80b2003c52770c70f3e6dd58827271e696e4be7' ||
+              ($intent['row']['hotel_id'] ?? null) !== 1313 || ($request['message_id'] ?? null) !== '1056') {
+              throw new RuntimeException('original_journal_identity_changed');
+          }
+          $url = $request['reply_markup']['inline_keyboard'][0][0]['url'];
+          if (!is_string($url) || !preg_match('~^https://t[.]me/anyru_bot[?]start=p_[A-Za-z0-9_-]{24}$~D', $url)) {
+              throw new RuntimeException('original_journal_button_invalid');
+          }
+          $provider = $response['data']['result'] ?? null;
+          $binding = [
+              'message_id' => '1056', 'hotel_id' => 1313, 'http' => $response['http'] ?? null,
+              'provider_ok' => ($response['data']['ok'] ?? false) === true,
+              'provider_message_matches' => is_array($provider) && ($provider['message_id'] ?? null) === 1056,
+              'provider_keyboard_matches_request' => is_array($provider) && ($provider['reply_markup'] ?? null) === $request['reply_markup'],
+              'journal_terminal' => end($events)['state'] ?? null,
+          ];
+          $configured = AnyTourPublisherHotelButtonWave::row(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST, '1056');
+          foreach (['embed'=>'https://t.me/anytour/1056?embed=1&mode=tme', 'archive'=>'https://t.me/s/anytour?before=1057'] as $surface=>$publicUrl) {
+              try {
+                  $html = Reader\readTransferPublicUrl($publicUrl);
+                  $public = Reader\parseTransferPublicWidget($html, 'anytour', '1056', false, $surface === 'embed');
+                  $binding[$surface] = [
+                      'button_count'=>count($public['buttons']),
+                      'keyboard_matches_request'=>count($public['buttons']) === 1 &&
+                          $public['buttons'][0]['url_sha256'] === hash('sha256', $url) &&
+                          $public['buttons'][0]['text'] === $request['reply_markup']['inline_keyboard'][0][0]['text'],
+                      'caption_preserved'=>$public['caption_sha256'] === $configured['next_caption_sha256'],
+                      'date_preserved'=>$public['published_unixtime'] === $configured['target_published_unixtime'],
+                      'photo_preserved'=>$public['photo_marker_sha256'] === $configured['registered_target']['public_photo_marker_sha256'],
+                  ];
+              } catch (RuntimeException $error) {
+                  $reason = $error->getMessage();
+                  $binding[$surface] = ['error'=>preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed'];
+              }
+          }
+          if (!$binding['provider_ok'] || $binding['http'] !== 200 || !$binding['provider_message_matches'] ||
+              !$binding['provider_keyboard_matches_request'] || $binding['journal_terminal'] !== 'response_saved_completion_requires_readback' ||
+              ($binding['archive']['keyboard_matches_request'] ?? false) !== true) {
+              throw new RuntimeException('original_button_evidence_unconfirmed');
+          }
+          $journalDigest = hash_file('sha256', $path);
+          $row = $intent['row'];
+          $digest = AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST;
+          if (($intent['plan_sha256'] ?? null) !== $digest ||
+              ($unique('provider_edit_started')['provider_write_attempts'] ?? null) !== 1) {
+              throw new RuntimeException('original_button_journal_unconfirmed');
+          }
+          $reserved = $unique('identity_reserved')['reservation'];
+          if (($reserved['button_url'] ?? null) !== $url || ($reserved['publication_id'] ?? null) !== 4257) {
+              throw new RuntimeException('original_button_reservation_unconfirmed');
+          }
+          $leasePath = Reader\POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+          if (realpath($leasePath) !== $leasePath || !is_file($leasePath)) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          $lease = fopen($leasePath, 'rb');
+          if ($lease === false) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          try {
+              if (!Reader\acquireRankedPriceLease($lease, $leasePath, 240_000)) {
+                  throw new RuntimeException('transfer_content_editor_busy');
+              }
+              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+              Reader\transferRuntime($root, 'f80b2003c52770c70f3e6dd58827271e696e4be7');
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally {
+                  ob_end_clean();
+              }
+              if (ProjectConfig::projectId() !== 'anytour') {
+                  throw new RuntimeException('transfer_project_changed');
+              }
+              $pdo = ConversationDb::connection();
+              if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql' || $pdo->inTransaction()) {
+                  throw new RuntimeException('transfer_native_database_required');
+              }
+              $target = 'anytour-issue1566-historical-tg-button-1056-v1';
+              $lock = $pdo->prepare('SELECT GET_LOCK(?,0)');
+              $lock->execute([$target]);
+              $locked = Reader\transferTargetLockAcquired($lock->fetchColumn());
+              $lock->closeCursor();
+              if (!$locked) {
+                  throw new RuntimeException('transfer_target_editor_busy');
+              }
+              try {
+                  if (!is_string($journalDigest) || !hash_equals($journalDigest, hash_file('sha256', $path))) {
+                      throw new RuntimeException('original_button_journal_changed');
+                  }
+                  $fresh = Reader\publisherHotelButtonWaveTarget($configured, $url);
+                  if (($fresh['photo_marker_sha256'] ?? null) !== $configured['registered_target']['public_photo_marker_sha256']) {
+                      throw new RuntimeException('publisher_button_wave_content_changed');
+                  }
+                  $registry = new ChannelPostRegistryService($pdo);
+                  $accepted = $registry->completePublisherHotelButtonTransfer($reserved, $row, $digest, $response);
+                  $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $accepted['start_payload']);
+                  if (!is_array($resolved) || $resolved['publication_id'] !== 4257 ||
+                      $resolved['version_id'] !== $accepted['version_id'] ||
+                      ($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? null) !== 1313) {
+                      throw new RuntimeException('transfer_target_context_unconfirmed');
+                  }
+                  echo json_encode(['message_id'=>'1056','hotel_id'=>1313,'publication_id'=>4257,
+                      'version_id'=>$resolved['version_id'],'public_and_registry_verified'=>true,
+                      'original_run_id'=>'48055483949','provider_writes'=>0], JSON_THROW_ON_ERROR), PHP_EOL;
+              } finally {
+                  $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                  $release->execute([$target]);
+                  $release->closeCursor();
+              }
+          } finally {
+              fclose($lease);
+          }
+          PHP
+      - name: Register the publicly verified saved result for 1077
+        continue-on-error: true
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; test "$(GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD)" = "f80b2003c52770c70f3e6dd58827271e696e4be7"; php' <<'PHP'
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $path = '/var/www/anytoour/data/channel-post-operations/anytour-issue1566-historical-tg-button-1077-v2/receipt.jsonl';
+          if (realpath($path) !== $path || !is_file($path) || filesize($path) > 250000) {
+              throw new RuntimeException('original_journal_unavailable');
+          }
+          $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+          if ($lines === false || count($lines) < 4 || count($lines) > 30) {
+              throw new RuntimeException('original_journal_unavailable');
+          }
+          $events = array_map(static fn(string $line): array => json_decode($line, true, 32, JSON_THROW_ON_ERROR), $lines);
+          $unique = static function(string $state) use ($events): array {
+              $rows = array_values(array_filter($events, static fn(array $row): bool => ($row['state'] ?? null) === $state));
+              if (count($rows) !== 1) {
+                  throw new RuntimeException('original_journal_phase_unconfirmed');
+              }
+              return $rows[0];
+          };
+          $intent = $unique('intent_saved');
+          $request = $unique('request_prepared')['request'];
+          $response = $unique('provider_response_saved')['response'];
+          if (($intent['execution']['native_run_id'] ?? null) !== '48055483949' ||
+              ($intent['execution']['application_sha'] ?? null) !== 'f80b2003c52770c70f3e6dd58827271e696e4be7' ||
+              ($intent['row']['hotel_id'] ?? null) !== 28509 || ($request['message_id'] ?? null) !== '1077') {
+              throw new RuntimeException('original_journal_identity_changed');
+          }
+          $url = $request['reply_markup']['inline_keyboard'][0][0]['url'];
+          if (!is_string($url) || !preg_match('~^https://t[.]me/anyru_bot[?]start=p_[A-Za-z0-9_-]{24}$~D', $url)) {
+              throw new RuntimeException('original_journal_button_invalid');
+          }
+          $provider = $response['data']['result'] ?? null;
+          $binding = [
+              'message_id' => '1077', 'hotel_id' => 28509, 'http' => $response['http'] ?? null,
+              'provider_ok' => ($response['data']['ok'] ?? false) === true,
+              'provider_message_matches' => is_array($provider) && ($provider['message_id'] ?? null) === 1077,
+              'provider_keyboard_matches_request' => is_array($provider) && ($provider['reply_markup'] ?? null) === $request['reply_markup'],
+              'journal_terminal' => end($events)['state'] ?? null,
+          ];
+          $configured = AnyTourPublisherHotelButtonWave::row(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST, '1077');
+          foreach (['embed'=>'https://t.me/anytour/1077?embed=1&mode=tme', 'archive'=>'https://t.me/s/anytour?before=1078'] as $surface=>$publicUrl) {
+              try {
+                  $html = Reader\readTransferPublicUrl($publicUrl);
+                  $public = Reader\parseTransferPublicWidget($html, 'anytour', '1077', false, $surface === 'embed');
+                  $binding[$surface] = [
+                      'button_count'=>count($public['buttons']),
+                      'keyboard_matches_request'=>count($public['buttons']) === 1 &&
+                          $public['buttons'][0]['url_sha256'] === hash('sha256', $url) &&
+                          $public['buttons'][0]['text'] === $request['reply_markup']['inline_keyboard'][0][0]['text'],
+                      'caption_preserved'=>$public['caption_sha256'] === $configured['next_caption_sha256'],
+                      'date_preserved'=>$public['published_unixtime'] === $configured['target_published_unixtime'],
+                      'photo_preserved'=>$public['photo_marker_sha256'] === $configured['registered_target']['public_photo_marker_sha256'],
+                  ];
+              } catch (RuntimeException $error) {
+                  $reason = $error->getMessage();
+                  $binding[$surface] = ['error'=>preg_match('/^[a-z0-9_]{1,80}$/D', $reason) ? $reason : 'read_failed'];
+              }
+          }
+          if (!$binding['provider_ok'] || $binding['http'] !== 200 || !$binding['provider_message_matches'] ||
+              !$binding['provider_keyboard_matches_request'] || $binding['journal_terminal'] !== 'response_saved_completion_requires_readback' ||
+              ($binding['archive']['keyboard_matches_request'] ?? false) !== true) {
+              throw new RuntimeException('original_button_evidence_unconfirmed');
+          }
+          $journalDigest = hash_file('sha256', $path);
+          $row = $intent['row'];
+          $digest = AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST;
+          if (($intent['plan_sha256'] ?? null) !== $digest ||
+              ($unique('provider_edit_started')['provider_write_attempts'] ?? null) !== 1) {
+              throw new RuntimeException('original_button_journal_unconfirmed');
+          }
+          $reserved = $unique('identity_reserved')['reservation'];
+          if (($reserved['button_url'] ?? null) !== $url || ($reserved['publication_id'] ?? null) !== 4254) {
+              throw new RuntimeException('original_button_reservation_unconfirmed');
+          }
+          $leasePath = Reader\POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+          if (realpath($leasePath) !== $leasePath || !is_file($leasePath)) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          $lease = fopen($leasePath, 'rb');
+          if ($lease === false) {
+              throw new RuntimeException('transfer_price_lease_unknown');
+          }
+          try {
+              if (!Reader\acquireRankedPriceLease($lease, $leasePath, 240_000)) {
+                  throw new RuntimeException('transfer_content_editor_busy');
+              }
+              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+              Reader\transferRuntime($root, 'f80b2003c52770c70f3e6dd58827271e696e4be7');
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally {
+                  ob_end_clean();
+              }
+              if (ProjectConfig::projectId() !== 'anytour') {
+                  throw new RuntimeException('transfer_project_changed');
+              }
+              $pdo = ConversationDb::connection();
+              if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql' || $pdo->inTransaction()) {
+                  throw new RuntimeException('transfer_native_database_required');
+              }
+              $target = 'anytour-issue1566-historical-tg-button-1077-v1';
+              $lock = $pdo->prepare('SELECT GET_LOCK(?,0)');
+              $lock->execute([$target]);
+              $locked = Reader\transferTargetLockAcquired($lock->fetchColumn());
+              $lock->closeCursor();
+              if (!$locked) {
+                  throw new RuntimeException('transfer_target_editor_busy');
+              }
+              try {
+                  if (!is_string($journalDigest) || !hash_equals($journalDigest, hash_file('sha256', $path))) {
+                      throw new RuntimeException('original_button_journal_changed');
+                  }
+                  $fresh = Reader\publisherHotelButtonWaveTarget($configured, $url);
+                  if (($fresh['photo_marker_sha256'] ?? null) !== $configured['registered_target']['public_photo_marker_sha256']) {
+                      throw new RuntimeException('publisher_button_wave_content_changed');
+                  }
+                  $registry = new ChannelPostRegistryService($pdo);
+                  $accepted = $registry->completePublisherHotelButtonTransfer($reserved, $row, $digest, $response);
+                  $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $accepted['start_payload']);
+                  if (!is_array($resolved) || $resolved['publication_id'] !== 4254 ||
+                      $resolved['version_id'] !== $accepted['version_id'] ||
+                      ($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? null) !== 28509) {
+                      throw new RuntimeException('transfer_target_context_unconfirmed');
+                  }
+                  echo json_encode(['message_id'=>'1077','hotel_id'=>28509,'publication_id'=>4254,
+                      'version_id'=>$resolved['version_id'],'public_and_registry_verified'=>true,
+                      'original_run_id'=>'48055483949','provider_writes'=>0], JSON_THROW_ON_ERROR), PHP_EOL;
+              } finally {
+                  $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                  $release->execute([$target]);
+                  $release->closeCursor();
+              }
+          } finally {
+              fclose($lease);
+          }
+          PHP
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
