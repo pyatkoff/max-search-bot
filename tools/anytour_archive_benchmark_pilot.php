@@ -49,7 +49,7 @@ function archiveBenchmarkOutputState(string $directory): string
 
 $root = dirname(__DIR__);
 $legacyPrivate = dirname($root, 2) . '/private/anytour-archive-benchmark';
-$private = $legacyPrivate . '-v2';
+$private = $legacyPrivate . '-v3';
 $stage = 'output_guard';
 try {
     umask(0077);
@@ -92,10 +92,13 @@ try {
     $keyPath = $private . '/split.key';
     if (@lstat($keyPath) === false) {
         if ($resume) throw new RuntimeException('benchmark_key_write');
-        $legacyKey = $legacyPrivate . '/split.key';
+        $previousPrivate = ManagerQwenShadowLedger::present($legacyPrivate . '-v2')
+            ? $legacyPrivate . '-v2'
+            : $legacyPrivate;
+        $legacyKey = $previousPrivate . '/split.key';
         $seed = random_bytes(32);
         if (ManagerQwenShadowLedger::present($legacyKey)) {
-            if (!ManagerQwenShadowLedger::privateDirectory($legacyPrivate)
+            if (!ManagerQwenShadowLedger::privateDirectory($previousPrivate)
                 || !ManagerQwenShadowLedger::privateFile($legacyKey)) {
                 throw new RuntimeException('benchmark_key_mode');
             }

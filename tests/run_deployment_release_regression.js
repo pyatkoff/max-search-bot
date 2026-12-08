@@ -1852,10 +1852,41 @@ async function scheduledActivationCases(){
   equal(clock,18*60*1000,'missing original proof does not extend the wait or dispatch another run');
   equal(f.calls.some(c=>c.method!=='GET'),false,'late original activation retains the untouched publisher');
 
+  function previousScheduledActivation() {
+    const f=fixture(a),e=scheduledActivation(f),previous='b'.repeat(40);
+    e.parent.head_sha=previous;
+    e.parent.head_commit.id=previous;
+    e.parent.created_at='2026-11-06T05:59:59Z';
+    e.parent.conclusion='failure';
+    f.runs.delete(e.parent.id); // Old source is visible by exact run ID, not in the current head's list.
+    const commit={sha:a,parents:[{sha:previous}]};
+    f.hook=({path:p})=>p.endsWith('/actions/runs/5000')?e.parent:
+      p.endsWith('/git/commits/'+a)?commit:undefined;
+    return {f,e,commit};
+  }
+  const previous=previousScheduledActivation();
+  const previousPrepared=await C.closeRelease({...previous.f.options(),prepare:true});
+  previous.f.bindTerminal(previousPrepared.record_digest);
+  equal(await C.closeRelease(previous.f.options()),'released','previous-main zero-step child preserves the canonical tail');
+  equal(previous.f.record.repository_release.closure.gates.some(r=>['5000','5001'].includes(r.run_id)),false,
+    'only the canonical deployment activation is recorded');
+
+  for(const [label,change,reason] of [
+    ['non-first parent',x=>x.commit.parents.unshift({sha:'c'.repeat(40)}),'untrusted_previous_scheduled_monitor'],
+    ['late previous-source parent',x=>x.e.parent.created_at=x.f.wave.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['child attributed before main moved',x=>x.e.child.created_at=x.e.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['previous-source child with executed step',x=>x.e.job.steps.push(step('Protected operation')),'independent_activation_executed']
+  ]){
+    const x=previousScheduledActivation();
+    change(x);
+    await refuses(()=>C.closeRelease({...x.f.options(),prepare:true}),reason,label);
+    equal(x.f.calls.some(c=>c.method!=='GET'),false,label+' retains diagnostics and publisher');
+  }
+
   const invalid=[
     ['parent fork',x=>x.parent.head_repository.full_name='other/repository','untrusted_run'],
     ['child fork',x=>x.child.head_repository.full_name='other/repository','untrusted_run'],
-    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'untrusted_run'],
+    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'independent_monitor_unconfirmed'],
     ['child rerun',x=>x.child.run_attempt=2,'untrusted_run'],
     ['parent rerun',x=>x.parent.run_attempt=2,'untrusted_run'],
     ['parent commit',x=>x.parent.head_commit.id='b'.repeat(40),'independent_monitor_unconfirmed'],
@@ -3656,7 +3687,56 @@ async function heartbeat1751JobVisibilityCases() {
   await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_job_invalid');
 }
 
-async function main(){await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
+async function pr1921ContinuationCases(){
+  const X=require('../tools/release_slot_1921_recovery');
+  const app='597ba988608322f5cb73ea878af5f1cc96f87019', source='a'.repeat(40);
+  const rec=installed(app,'48100029586'),r=rec.repository_release;
+  const slot={pr:1921,head_sha:'c9c18b2c3f0bcb9f2f2f0c2c1010f86a4de7635d',
+    comment_id:6930365076,owner_id:226193297,updated_at:'2026-12-08T15:56:04Z'};
+  const gatePaths=['max-tls-preflight.yml','max-production-health.yml',
+    'telegram-production-health.yml','modeled-conversion-monitor.yml'].map(name=>R.PREFIX+name);
+  const proofs=gatePaths.map((path,i)=>({path,run_id:String(2000+i),run_attempt:1,head_sha:source,conclusion:'success'}));
+  const originals=C.REQUIRED.map(([name],i)=>({path:R.PREFIX+name,run_id:String(1000+i),
+    run_attempt:1,head_sha:app,conclusion:name===C.ACTIVATION.file?'skipped':'success'}));
+  const recovery={kind:X.kind,source_sha:source,original_commit:'f2678cb82337bc04f0c8fa77caed4126f11922bc',
+    original_blob:'977cdceb4cc38935e1543b58bf1df1057818ee1f',
+    original_record_digest:'767c1e8a63f1d885bce51f860a29848c98d2ced0adc7b83517f2ba13b5805de0',
+    original_run_id:'48101784001',original_job_id:147602753262};
+  r.phase='pending_terminal';
+  r.closure={run_id:'3000',run_attempt:1,job:'release-slot-recovery',terminal_step:R.TERMINAL_STEP,
+    binding:slot,expected_terminal:R.terminalBody('installed',1921),gates:X.joinGates(originals,proofs),recovery};
+  equal(R.validateRelease(rec).release.closure.recovery,recovery,'typed continuation preserves exact original lineage');
+  equal(R.recoveryBranch(r),X.branch,'continuation must be a push of the one owner branch');
+  equal(r.closure.gates.filter(g=>g.head_sha===source),proofs,'the continuation replaces only the four unstarted proofs');
+  equal(r.closure.gates.find(g=>g.path.endsWith(C.ACTIVATION.file)).head_sha,app,'activation still belongs to original Deploy');
+  await refuses(()=>X.joinGates(originals,proofs.slice(1)),'pr1921_gate_proof_unavailable');
+  for(const [mutate,reason] of [
+    [x=>x.closure.binding.owner_id++,'invalid_pr1921_recovery'],
+    [x=>x.closure.recovery.original_run_id='1000','invalid_pr1921_recovery'],
+    [x=>x.closure.gates[0].head_sha=source,'invalid_gate_reference'],
+    [x=>x.closure.gates.find(g=>g.path===proofs[0].path).run_attempt=2,'invalid_gate_reference'],
+  ]){
+    const changed=copy(rec);
+    mutate(changed.repository_release);
+    await refuses(()=>R.validateRelease(changed),reason);
+  }
+  equal([147602751874,147602752842,147602750054,147602752420,147602753262,1].map(X.allowedLog),
+    [true,true,true,true,true,false],'first-attempt incident job logs are the only newly admitted read paths');
+  const refusal='deployment_release=refused reason=deployment_metadata_deadline';
+  assert.doesNotThrow(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'),refusal)); assertions++;
+  await refuses(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'+T+' '+refusal+'\n'),refusal),'pr1921_refusal_changed');
+  await refuses(()=>X.resolveGate({env:{},event:{},api:()=>{throw Error('unexpected read');}}),'pr1921_recovery_context_refused');
+  const loc={record:rec,commit:'b'.repeat(40),blob:'c'.repeat(40),record_digest:R.digest(rec)};
+  const uploader={id:1,run_attempt:1,steps:[{name:R.TERMINAL_BINDING_STEP+'${{ steps.prepared.outputs.record_digest }}',
+    number:4,status:'completed',conclusion:'success'}]};
+  const bad={...uploader,steps:[{...uploader.steps[0],name:R.TERMINAL_BINDING_STEP}]};
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,bad,1),
+    'pr1921_publication_step_unconfirmed');
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,uploader,2),
+    'pr1921_publication_step_unconfirmed');
+}
+
+async function main(){await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

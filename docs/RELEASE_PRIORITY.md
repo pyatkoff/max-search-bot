@@ -284,6 +284,26 @@ ordered as before; failed/UNKNOWN writes hold without replay. After actual FREE,
 the protocol source is installed through ordinary fresh admission.
 
 
+## PR1921 post-install gate continuation
+
+The existing TLS, MAX, Telegram and release-health Monitor jobs admit one
+checked fast-forward of `ops/recover-pr1921-terminal-20261208` from the exact installed
+`597ba988608322f5cb73ea878af5f1cc96f87019`. Admission requires the same publisher
+and current main, exact-head CI on #1923, the successful original Deploy and
+its digest-bound publication, and the original pre-SSH failures. If the Jobs API retains the literal upload
+step expression, the exact completed upload and its verified, run-scoped ZIP
+must additionally prove the record commit, blob and SHA-256. The original
+pending artifact is pinned by ID and archive digest. The classifier
+keeps the canonical zero-step activation. The Monitor continuation is health
+only. The original notifications, schedules and installation remain outside it.
+
+The existing metadata-only terminal job binds the four new native producers and
+the unchanged original successful gates to the original installation. It
+publishes the digest-bound terminal proof before the single slot update. Missing
+or ambiguous evidence, source changes and an unknown write outcome retain the
+existing ownership. The original failed checks and closer remain failed in
+GitHub history.
+
 ## Automatic terminal update
 
 PR1529 has a separately owner-authorised, fixed metadata-only continuation after
@@ -352,8 +372,12 @@ and skipped the protected operations. No new live probe or acceptance is run.
 A same-source scheduled monitor may independently create a skipped activation
 while the original deployment tail is running. The closer classifies that child
 separately: the exact origin ID must identify a completed original scheduled
-monitor with a `success` or `failure` conclusion in this repository, on main and
-at the same source; the child must retain that exact origin. Only a completed
+monitor with a `success` or `failure` conclusion in this repository and on main.
+The child must retain that exact origin and the current source. If GitHub
+attributed the child to main after a push, the monitor source must be the current
+deploy commit's first parent. The monitor must have started before the current
+deploy was created, and the child must have been created at or after the deploy.
+Only a completed
 child with one original `activate` job,
 explicitly skipped and with zero steps, is excluded from release candidates.
 The original deployment monitor's activation remains mandatory and is the only
@@ -364,7 +388,7 @@ refusing a still-pending release cannot make its harmless child a new closure
 gate. Cancelled, pending and unknown parent outcomes still refuse. A pending
 independent child shares the existing finite metadata wait; it cannot silently
 permit closure. Duplicate
-origins, wrong repository/source/attempt, failed or executed jobs, incomplete
+origins, unproved source transitions, wrong repository or attempt, failed or executed jobs, incomplete
 metadata and API failures retain the publisher. This classification starts no
 monitor, activation, installation or retry and changes no workflow or schedule.
 
