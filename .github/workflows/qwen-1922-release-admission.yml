@@ -1,0 +1,48 @@
+name: Qwen benchmark PR1922 read-only release admission
+
+on:
+  push:
+    branches: [ops/qwen-1922-admission-85fe1a87]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact accepted release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: 736b7f73ff3c0a1e271716463fe1a781338cd832
+          persist-credentials: false
+      - name: Wait for the exact regression and guard runs, then run native admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((attempt=0;attempt<30;attempt++)); do
+            p=$(gh api repos/pyatkoff/max-search-bot/pulls/1922)
+            test "$(jq -r .head.sha <<< "$p")" = '85fe1a87a04356ac70fb13f679fa6986cdf4fcc8'
+            test "$(jq -r .base.sha <<< "$p")" = '736b7f73ff3c0a1e271716463fe1a781338cd832'
+            guard=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48156120812)
+            test "$(jq -r .head_sha <<< "$guard")" = '85fe1a87a04356ac70fb13f679fa6986cdf4fcc8'
+            test "$(jq -r .conclusion <<< "$guard")" = success
+            ci=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48156120844)
+            test "$(jq -r .head_sha <<< "$ci")" = '85fe1a87a04356ac70fb13f679fa6986cdf4fcc8'
+            if [[ "$(jq -r .status <<< "$ci")" == completed ]]; then
+              test "$(jq -r .conclusion <<< "$ci")" = success
+              node tools/release_priority.js --admit 1922 '85fe1a87a04356ac70fb13f679fa6986cdf4fcc8' '736b7f73ff3c0a1e271716463fe1a781338cd832'
+              exit
+            fi
+            sleep 18
+          done
+          echo required_ci_still_running
+          exit 1
