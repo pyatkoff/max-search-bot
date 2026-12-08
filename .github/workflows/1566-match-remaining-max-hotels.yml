@@ -1,4 +1,4 @@
-name: "#1566 Prepare the exact seven MAX candidates with the current read-only publisher guard"
+name: "#1566 Identify captionless existing MAX videos without editing"
 on:
   push:
     branches: [audit/1566-match-remaining-max-hotels-20261206]
@@ -10,29 +10,88 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'be2568382d69b5d47f94613051b6a679500c6cf6' &&
+      github.event.before == 'da72214587ebcb592a7b6965b0d4c26f45e0c0d7' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 6b6f9c3484e1da6a2e564384b134033435191809
-          persist-credentials: false
-          sparse-checkout: tools/direct_demand/operations/max-existing-photo
-      - name: Pin the seven-row input and validate shape
+      - name: Prepare exact old-post and catalog reads
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p pub
-          cp tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php pub/preparation.php
-          cat > pub/input.json <<'JSON'
-          {"issue":1566,"destination":"https://max.ru/anytour","state":"read_only_final_seven_candidates","rows":[{"hotel_id":15917,"hotel_name":"Tac Premier Hotel & Spa","aliases":["Tac Premier Hotel","TAC PREMIER HOTEL & SPA"],"offer_id":"max_15917","source_max_url":"https://max.ru/channel_anytour/AaG3gbTuHlg","source_max_publication_id":938,"source_tg_url":"https://t.me/any_toour/415","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/15917.png","photo_sha256":"16f4b236c9e85bb3ebf2e09eb89a32975e0221b84f626954ca43154a7ff61e52","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-tac-premier-15917-v1","caption_without_price":"✈️ Tac Premier Hotel & Spa\n📍 Аланья, Турция\n\nПуть к пляжу через дорогу. Шезлонги, зонты и пляжный бар оплачиваются отдельно.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":1493,"hotel_name":"MC Beach Resort","aliases":["Mc Beach Park Resort","MC BEACH RESORT"],"offer_id":"max_1493","source_max_url":"https://max.ru/channel_anytour/AaG3gb3UWPg","source_max_publication_id":939,"source_tg_url":"https://t.me/any_toour/416","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/1493.png","photo_sha256":"763ecea8e293e7f3d6c77ba7dbe22f5419723821128f210249261a79cd5c4fbe","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-mc-beach-1493-v1","caption_without_price":"✈️ MC Beach Resort\n📍 Аланья, Турция\n\nСемейный отдых на первой линии в Конаклы: пляж, занятия на территории и вечерние шоу.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":37168,"hotel_name":"Litore Resort Hotel & Spa","aliases":["Litore Resort Hotel & Spa"],"offer_id":"max_37168","source_max_url":"https://max.ru/channel_anytour/AaG3EJPaCaY","source_max_publication_id":771,"source_tg_url":"https://t.me/any_toour/331","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/f9982557533b6c1dbe983f85d2aa28ffaa671fbf/.github/traffic-publish/commercial-batch-20261107-23/37168.png","photo_sha256":"714aefd4348c235a30a4728c4dc5899a50e1ba5b005cc4a59778b4d2c548ea5f","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-23-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42396580643/job/128475171852","source_logical_id":"commercial-litore-37168-v1","caption_without_price":"✈️ Litore Resort Hotel & Spa\n📍 Окурджалар\n\nСобственный пляж с песком и галькой, пляжный шаттл.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":37364,"hotel_name":"Water Side Resort & Spa","aliases":["Water Side Resort & Spa"],"offer_id":"max_37364","source_max_url":"https://max.ru/channel_anytour/AaG2_BkRQ18","source_max_publication_id":730,"source_tg_url":"https://t.me/any_toour/310","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-21/37364.png","photo_sha256":"4b47e4981d2506e516738ad804c2c03a5e368d6859491d8097a15d2c33dbc5f7","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-21-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42394732750/job/128469555652","source_logical_id":"commercial-water-side-37364-v1","caption_without_price":"✈️ Water Side Resort & Spa\n📍 Сиде\n\nЧастный песчаный пляж и шаттл к нему.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":970,"hotel_name":"Ali Bey Resort Sorgun","aliases":["Ali Bey Resort","ALI BEY RESORT SORGUN"],"offer_id":"max_970","source_max_url":"https://max.ru/channel_anytour/AaG3gdAhS-Y","source_max_publication_id":941,"source_tg_url":"https://t.me/any_toour/418","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/970.png","photo_sha256":"34def1de2686bb3c0c8a8cddd91a8f09211d94381fb40de7492ad2b9d54196eb","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-ali-bey-sorgun-970-v1","caption_without_price":"✈️ Ali Bey Resort Sorgun\n📍 Сиде, Турция\n\nСобственный песчаный пляж на первой линии.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":75040,"hotel_name":"Grand Kolibri Prestige & Spa","aliases":["Grand Kolibri Prestige Hotel","GRAND KOLIBRI PRESTIGE & SPA"],"offer_id":"max_75040","source_max_url":"https://max.ru/channel_anytour/AaG3geKbJzs","source_max_publication_id":943,"source_tg_url":"https://t.me/any_toour/420","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/930fc44cdf87eab80c154d6ca6bcc0699288d0ba/.github/traffic-publish/commercial-batch-20261107-32/75040.png","photo_sha256":"f7ff58c8ed3951687dc1c88df3d40782c495e4b1d1157ed18e7765fc02fe4b13","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-32-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42406782620/job/128506077526","source_logical_id":"commercial-grand-kolibri-75040-v1","caption_without_price":"✈️ Grand Kolibri Prestige & Spa\n📍 Аланья, Турция\n\nНа берегу есть галька и каменистые участки.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"},{"hotel_id":17669,"hotel_name":"Ramada Resort By Wyndham Side","aliases":["Ramada Resort By Wyndham Side","RAMADA RESORT BY WYNDHAM SIDE (EX. RAMADA RESORT SIDE)","RAMADA RESORT SIDE"],"offer_id":"max_17669","source_max_url":"https://max.ru/channel_anytour/AaG2_CH5Xco","source_max_publication_id":731,"source_tg_url":"https://t.me/any_toour/311","photo_url":"https://raw.githubusercontent.com/pyatkoff/max-search-bot/dc9a5ddc63525b0808edca5f0c934644a3f1fe8f/.github/traffic-publish/commercial-batch-20261107-21/17669.png","photo_sha256":"6da9d4e57720ed7f7907d069ae0c9983154903f44dd99748bf1381ab667b600f","photo_provenance":"https://github.com/pyatkoff/max-search-bot/blob/54a30f96c0d20fa917ee667302bb183053a012b4/tools/direct_demand/operations/commercial-batch-20261107-21-manifest.json","original_source_receipt":"https://github.com/pyatkoff/max-search-bot/actions/runs/42394732750/job/128469555652","source_logical_id":"commercial-ramada-side-17669-v1","caption_without_price":"✈️ Ramada Resort By Wyndham Side\n📍 Сиде\n\nБесплатный шаттл к пляжу по расписанию.\n\nПодберём тур на ваши даты.","button_label":"Рассчитать на мои даты"}]}
-          JSON
-          php -l pub/preparation.php
-          MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$(sha256sum pub/input.json | cut -d' ' -f1)" MAX_PREPARE_PACKET="$(base64 -w0 pub/input.json)" php pub/preparation.php | jq -e '.ok and .rows==7 and .production_writes==0'
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $sha = '349604d708c18125dd338900eb12aefe9d020bb3';
+          $list = json_decode('[["mid.ffffc1752b045fed01a0ed2fa0f23a78","https://max.ru/anytour/AaDtL6DyOng"],["mid.ffffc1752b045fed019fe696f02a29b7","https://max.ru/anytour/AZ_mlvAqKbc"],["mid.ffffc1752b045fed019f9df682123d5c","https://max.ru/anytour/AZ-d9oISPVw"],["mid.ffffc1752b045fed019f5aa89db010e8","https://max.ru/anytour/AZ9aqJ2wEOg"],["mid.ffffc1752b045fed019f3bef2b1e37c6","https://max.ru/anytour/AZ877yseN8Y"],["mid.ffffc1752b045fed019f0d5c5c1d7732","https://max.ru/anytour/AZ8NXFwddzI"],["mid.ffffc1752b045fed019edeb1059c170f","https://max.ru/anytour/AZ7esQWcFw8"],["mid.ffffc1752b045fed019ebadec62531e8","https://max.ru/anytour/AZ663sYlMeg"],["mid.ffffc1752b045fed019e931e37c94ef4","https://max.ru/anytour/AZ6THjfJTvQ"],["mid.ffffc1752b045fed019e6e7d6d766da7","https://max.ru/anytour/AZ5ufW12bac"],["mid.ffffc1752b045fed019e550da9155d07","https://max.ru/anytour/AZ5VDakVXQc"],["mid.ffffc1752b045fed019dfcb7664b5819","https://max.ru/anytour/AZ38t2ZLWBk"],["mid.ffffc1752b045fed019d8b79260c4e08","https://max.ru/anytour/AZ2LeSYMTgg"]]',true,8,JSON_THROW_ON_ERROR);
+          $out=['ok'=>false,'provider_writes'=>0,'rows'=>[]];
+          try {
+              if(getcwd()!==$root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))!==$sha) {
+                  throw new RuntimeException('installed_app_changed');
+              }
+              ob_start();
+              try {
+                  require $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRuntime.php';
+              } finally { ob_end_clean(); }
+              foreach($list as [$mid,$url]) {
+                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+                  $m=$r['data']??[];
+                  $b=$m['body']??[];
+                  $videos=array_values(array_filter($b['attachments']??[],static fn($x)=>($x['type']??'')==='video'));
+                  $row=['mid'=>$mid,'url'=>$url,'message_http'=>(int)($r['http']??0),'status'=>'unconfirmed'];
+                  if(($r['http']??0)!==200 || ($b['mid']??null)!==$mid || (string)($m['recipient']['chat_id']??'')!=='-68765999669267'
+                      || trim((string)($b['text']??''))!=='' || count($videos)!==1 || count($b['attachments']??[])!==1) {
+                      $row['status']='target_changed_or_inaccessible';
+                      $out['rows'][]=$row;
+                      continue;
+                  }
+                  $row['published_ms']=$m['timestamp']??null;
+                  $token=$videos[0]['payload']['token']??'';
+                  if(!is_string($token)||!preg_match('/\A[a-zA-Z0-9_-]{1,2048}\z/D',$token)) {
+                      $row['status']='video_token_unconfirmed';
+                      $out['rows'][]=$row;
+                      continue;
+                  }
+                  $v=ChannelPostApiTransport::buttonRequest('max','GET','/videos/'.rawurlencode($token),[],null);
+                  $d=$v['data']??[];
+                  $row['video_http']=(int)($v['http']??0);
+                  $row['duration']=$d['duration']??null;
+                  $row['video_id']=(string)($d['video_id']??$videos[0]['payload']['video_id']??'');
+                  $row['title']=mb_substr(trim((string)($d['title']??$videos[0]['payload']['title']??'')),0,160);
+                  $thumb=$d['thumbnail']['url']??$videos[0]['payload']['thumbnail']['url']??'';
+                  $parsed=parse_url((string)$thumb);
+                  $host=is_array($parsed)?strtolower((string)($parsed['host']??'')):'';
+                  $row['thumbnail_host']=$host;
+                  $row['status']='metadata_read';
+                  if(is_array($parsed)&&($parsed['scheme']??'')==='https'&&!isset($parsed['user'],$parsed['pass'])
+                      && !isset($parsed['port']) && preg_match('~(?:\A|\.)(?:max\.ru|max-cdn\.ru|userapi\.com|vk\.com|vk\.ru|vkcdn\.ru|okcdn\.ru|mycdn\.me|vkuservideo\.net|vkvideo\.ru)\z~D',$host)) {
+                      $h=curl_init((string)$thumb);
+                      curl_setopt_array($h,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_TIMEOUT=>5,
+                          CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_MAXFILESIZE=>450000,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS]);
+                      $bytes=curl_exec($h);
+                      $result=curl_getinfo($h,CURLINFO_RESPONSE_CODE);
+                      curl_close($h);
+                      if($result===200&&is_string($bytes)&&strlen($bytes)<=450000&&@getimagesizefromstring($bytes)!==false) {
+                          $row['preview_base64']=base64_encode($bytes);
+                      }
+                  }
+                  $out['rows'][]=$row;
+              }
+              $out['ok']=true;
+              $out['application_sha']=$sha;
+              $out['observed_at']=gmdate(DATE_ATOM);
+          } catch(Throwable $e) {
+              $out['reason']=$e instanceof RuntimeException&&preg_match('/\A[a-z_]{3,48}\z/D',$e->getMessage())?$e->getMessage():'evidence_unavailable';
+          }
+          echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),"\n";
+          exit($out['ok']?0:2);
+          PHP
+          php -l pub/read-only.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -65,7 +124,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Verify the seven original sources and target eligibility
+      - name: Classify the remaining addressable targets
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -76,28 +135,38 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          packet=$(base64 -w0 pub/input.json)
-          digest=$(sha256sum pub/input.json | cut -d' ' -f1)
-          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=7e8725f2cdadebcf90570cdda687563e6027df49 MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote" < pub/preparation.php > pub/native.json || test -s pub/native.json
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || test -s pub/registry.json
           python3 - <<'PY'
-          import json
-          d=json.load(open('pub/native.json'))
-          print('MAX_FINAL_SEVEN_NATIVE_PREPARATION '+json.dumps(d,ensure_ascii=False))
-          assert d['ok'] and d['production_writes']==0
-          assert [r['hotel_id'] for r in d['rows']]==[15917,1493,37168,37364,970,75040,17669]
+          import base64, io, json
+          from PIL import Image,ImageDraw,ImageOps
+          d=json.load(open('pub/registry.json'))
+          sheet=Image.new('RGB',(960,210*5),'#161c24')
+          draw=ImageDraw.Draw(sheet)
+          for i,row in enumerate(d.get('rows',[])):
+              col=i%3
+              x=col*320
+              y=(i//3)*210
+              data=row.pop('preview_base64',None)
+              if data:
+                  with Image.open(io.BytesIO(base64.b64decode(data,validate=True))) as raw:
+                      thumb=ImageOps.contain(raw.convert('RGB'),(310,180))
+                      sheet.paste(thumb,(x+(320-thumb.width)//2,y))
+              row['preview_available']=bool(data)
+              draw.text((x+10,y+184),f"{i+1}: {row['url'].rsplit('/',1)[-1]}",fill='white')
+          sheet.save('pub/contact.jpg',quality=78)
+          print('MAX_EMPTY_VIDEO_METADATA '+json.dumps(d,ensure_ascii=False))
+          print('MAX_EMPTY_VIDEO_CONTACT '+base64.b64encode(open('pub/contact.jpg','rb').read()).decode())
+          assert d['ok'] and d['provider_writes']==0
           PY
       - name: Save the bounded source matches
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-final-seven-read-only-packet
-          path: |
-            pub/input.json
-            pub/native.json
+          name: issue-1566-captionless-video-previews
+          path: pub/contact.jpg
           retention-days: 7
           if-no-files-found: warn
       - name: Remove transient connection files
         if: always()
         shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/preparation.php
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
