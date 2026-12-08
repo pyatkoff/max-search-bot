@@ -1,0 +1,19 @@
+name: "#1566 Verify the scoped second-channel existing-video editor"
+on:
+  push:
+    branches: [prep/1566-second-max-two-exact-video-editor-20261209]
+permissions:
+  contents: read
+jobs:
+  editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          php -l tools/direct_demand/operations/max-existing-photo/editor.php
+          php -l tools/direct_demand/operations/max-existing-photo/observe_pair.php
+          php tests/run_second_max_existing_video_editor_regression.php
+          php tests/run_registered_max_source_fence_regression.php

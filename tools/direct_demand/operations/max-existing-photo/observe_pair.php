@@ -23,7 +23,7 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
         $before = $read['snapshot'];
         maxEditOrderedPreimage($read, $r);
     } elseif ($preserveMedia) {
-        $read = maxEditRead($r['target_mid'], MAIN_MAX);
+        $read = maxEditRead($r['target_mid'], maxEditTargetChannel($r));
         $target = $read['message'];
         $before = $read['snapshot'];
         $media = maxEditRequireMediaPreimage($read, $r);
@@ -48,12 +48,12 @@ function maxBatchObservePair(PDO $pdo, ChannelPostRegistryService $registry, arr
     $binding = $publication['snapshot']['metadata']['hotel_catalog_id'] ?? null;
     $button = ChannelPostButtonTransport::buttonUrl($publication);
     $resolved = ChannelPostEntryService::resolve('max',$publication['start_payload'],$registry);
-    $q=$pdo->prepare('SELECT COUNT(*) FROM post_publications WHERE post_channel_id=4 AND external_message_id=?');
-    $q->execute([$r['target_mid']]); $occupied=(int)$q->fetchColumn();$q->closeCursor();
+    $q=$pdo->prepare('SELECT COUNT(*) FROM post_publications WHERE post_channel_id=? AND external_message_id=?');
+    $q->execute([(int)$channel['id'],$r['target_mid']]); $occupied=(int)$q->fetchColumn();$q->closeCursor();
     $q=$pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
     $q->execute([$r['source_id']]);$claimed=(int)$q->fetchColumn();$q->closeCursor();
-    $q=$pdo->prepare("SELECT COUNT(*) FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id=4 AND (JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=? OR p.external_message_id=?)");
-    $q->execute([(string)$id,$r['target_mid']]);$conflicts=(int)$q->fetchColumn();$q->closeCursor();
+    $q=$pdo->prepare("SELECT COUNT(*) FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id IN (4,?) AND (JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=? OR p.external_message_id=?)");
+    $q->execute([(int)$channel['id'],(string)$id,$r['target_mid']]);$conflicts=(int)$q->fetchColumn();$q->closeCursor();
     $nativeText=$snap['text'];$reg=$publication['snapshot'];
     $buttons=[];foreach ($snap['keyboard']??[] as $buttonRow) foreach ($buttonRow as $key) $buttons[]=$key;
     $oneRegistryUrl=count($buttons)===1 && $button!=='' && ($buttons[0]['url']??'')===$button
