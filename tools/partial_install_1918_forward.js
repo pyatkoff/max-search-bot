@@ -18,6 +18,7 @@ const DEPLOY = 48067060882;
 const INSTALLER = 147482651270;
 const FINAL_VERIFY = 147484358608;
 const BIND = {"comment_id":6930365076,"head_sha":"4865305c0f1541909acaa48564715b12f51e9375","owner_id":226193297,"updated_at":"2026-12-08T13:08:53Z"};
+const MANIFEST_BLOB = "0da8c7a0c5c311318e98ec6474ce0cc00a62b952";
 const INSTALLER_LOG = "bc7a6905462e194a9ed8e83c4adbfc9017ae7ed86eed199d28db72005d24f44e";
 const CHILDREN = [
   [
@@ -125,6 +126,7 @@ const ORIGINAL_FILES = [
 ];
 const FILES = {
   ".github/workflows/deploy.yml": "modified",
+  "resources/max2-common-v2/release-manifest.json": "modified",
   "tests/run_partial_install_1662_forward_sync.py": "modified",
   "tools/deployment_release.js": "modified",
   "tools/partial_install_1721_forward.js": "modified",
@@ -133,14 +135,14 @@ const FILES = {
 };
 
 const AUDIT = Object.freeze({
-  "run": 48069454468,
-  "job": 147488086518,
+  "run": 48082673651,
+  "job": 147534640461,
   "workflow": 445543836,
-  "source": "09fc62d622346fd70e2a4ebaffabee1682048e07",
-  "branch": "audit/pr1918-partial-install-preflight-20261208",
+  "source": "dcc088636e4a4495b235595f065d5a00622edfba",
+  "branch": "audit/pr1918-partial-install-preflight-recovered-20261208",
   "path": ".github/workflows/pr1918-partial-install-preflight.yml",
-  "blob": "670177bce8badcf237ed5ef8e37ec33b68d0f63b",
-  "digest": "ec1fbda6d236dcd13d1d5c099593d45c07f343d9eaab7395d1b2864a08812dc7"
+  "blob": "f6c940363cd8622b3be8d35900dfff1a5390decf",
+  "digest": "e005e45293e0b619d8b0b81988918d715b42994771c71da5b87cd01958028acc"
 });
 
 function must(value, reason) {
@@ -244,7 +246,7 @@ async function checkedHistory(api, read) {
 function proveForward(options) {
   return proveCheckedSuccessor(options, {
     previousPr:1918, main:MAIN, head:HEAD, binding:BIND, pr:options.pr, branch:BRANCH,
-    files:FILES, diagnostics:DIAGNOSTICS, baselineBytes,
+    files:FILES, manifestBlob:MANIFEST_BLOB, diagnostics:DIAGNOSTICS, baselineBytes,
     history:read => checkedHistory(options.api, read)
   });
 }
