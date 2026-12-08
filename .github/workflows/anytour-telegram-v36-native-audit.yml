@@ -1,4 +1,4 @@
-name: Read the four restored Telegram sources and their historical targets
+name: Verify the distinct hotels in the four held Telegram targets
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261208-110d1324]
@@ -197,6 +197,10 @@ jobs:
                   $held = $item + ['state'=>'held_before_provider',
                       'reason'=>preg_match('/^[a-z0-9_]{1,90}$/D',$code) ? $code : 'preflight_unconfirmed'];
                   if ($diagnostic !== null) $held['source_diagnostic'] = $diagnostic;
+                  if ($code === 'target_is_multi_hotel_selection') {
+                      $held['hotel_lines'] = array_values($offeredHotels);
+                      $held['caption_excerpt'] = mb_substr($post['caption'], 0, 1300, 'UTF-8');
+                  }
                   $result[] = $held;
               }
           }
