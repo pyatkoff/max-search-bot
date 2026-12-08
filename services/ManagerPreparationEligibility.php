@@ -45,6 +45,12 @@ final class ManagerPreparationEligibility
     /** One source row, not a full conversation/photo/knowledge snapshot. */
     public static function input(PDO $pdo,int $cid,?string $now=null): ?string
     {
+        return self::source($pdo,$cid,$now)['revision'] ?? null;
+    }
+
+    /** Source identity is distinct from the last transcript event. */
+    public static function source(PDO $pdo,int $cid,?string $now=null): ?array
+    {
         $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
         $q=$pdo->prepare('SELECT mi.id,mi.text,mi.created_at,mi.channel,mi.metadata_json FROM messages mi WHERE mi.conversation_id=? AND mi.id='
             .self::latestSql('mi.conversation_id',$driver).' AND '.self::currentSql('mi','mi.conversation_id'));
@@ -52,7 +58,7 @@ final class ManagerPreparationEligibility
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
         $row['id']=(int)$row['id'];
-        return hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR));
+        return ['id'=>$row['id'],'revision'=>hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR))];
     }
 
     /** Completed input stays handled after TTL or reference/instruction changes. */

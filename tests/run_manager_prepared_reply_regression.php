@@ -606,6 +606,7 @@ function preparedReplyRun(): void
     preparationControlsCases();
     if(getenv('PREPARATION_CONTROLS_ONLY')==='1'){echo 'PREPARATION CONTROLS PASS '.($preparedReplyPassed-$startedWith)."\n";return;}
     preparedReplyAutomaticFreshness();
+    preparedReplySolAutomatic();
     require_once __DIR__.'/support/manager-supervision-regression.php';
     managerSupervisorRegression();
     preparedReplyOpenRequests();
@@ -819,6 +820,76 @@ function preparedReplyRun(): void
 }
 
 /** The source message age, not today's queue capture, defines automatic work. */
+function preparedReplySolAutomatic(): void
+{
+    $pdo=preparedReplyFixture();
+    $before=preparedReplySourceState($pdo);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('inbound and cron share one private job',
+        is_string($job)&&$job===ManagerAutomaticDraftService::request(101,2)
+        && ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['queue']['inserted']===0
+        && ManagerPreparedReplyService::pending()['jobs']===[]
+        && ManagerPreparedReplyService::pending(automatic:true)['jobs'][0]['job_id']===$job);
+
+    $calls=0;
+    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls):array {
+        ++$calls;
+        $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
+        preparedReplyCheck('fast Sol has stable prompt prefix, low reasoning and no rationale schema',
+            $fast&&$wire['model']==='gpt-6.2-sol'&&$wire['reasoning']['effort']==='low'
+            &&$wire['max_output_tokens']===80
+            &&str_starts_with($wire['input'][0]['content'][0]['text'],ManagerAiDraftService::instructions())
+            &&array_keys($wire['text']['format']['schema']['properties'])===['draft','next_action']);
+        return ['next_action'=>'clarify','draft'=>'Подскажите, из какого города планируете вылет?'];
+    };
+    $run=ManagerAutomaticDraftService::run($job,true,$sol);
+    $duplicate=ManagerAutomaticDraftService::run($job,true,$sol);
+    $ready=ManagerAutomaticDraftService::suggestion(101,1,2);
+    preparedReplyCheck('only one call and authorized opening gets the current draft',
+        $run['state']==='ready'&&$duplicate['calls']===0&&$calls===1
+        &&$ready['state']==='ready'&&$ready['last_tourist_message_id']===2
+        &&ManagerAutomaticDraftService::suggestion(101,3,2)===null
+        &&preparedReplySourceState($pdo)===$before);
+
+    require_once dirname(__DIR__).'/services/ManagerQwenShadowBaselineReader.php';
+    $baseline=(new ManagerQwenShadowBaselineReader($pdo,'all'))->next(static fn(array $candidate):bool=>false,time());
+    preparedReplyCheck('parallel Qwen can pair against successful Sol using the closed input receipt',
+        ($baseline['baseline_id']??null)===$job&&($baseline['baseline_proposal']['draft']??null)===$ready['draft']);
+
+    $pdo=preparedReplyFixture();
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $newJob=null;
+    $run=ManagerAutomaticDraftService::run($job,true,static function()use($pdo,&$newJob):array {
+        $at=gmdate('Y-m-d H:i:s',time()-1);
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Вылет из Москвы.','$at','telegram',NULL,'synthetic','synthetic')");
+        $newJob=ManagerAutomaticDraftService::request(101,3);
+        return ['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+    });
+    preparedReplyCheck('second tourist message drops the late response and has its own job',
+        $run['state']==='stale'&&is_string($newJob)&&$newJob!==$job
+        &&ManagerAutomaticDraftService::suggestion(101,1,2)===null
+        &&ManagerPreparedReplyService::pending(automatic:true)['jobs'][0]['job_id']===$newJob);
+    $run=ManagerAutomaticDraftService::run($newJob,true,
+        static fn():array=>['next_action'=>'no_contact','draft'=>null]);
+    preparedReplyCheck('no_contact never appears as a suggestion',
+        $run['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,3)===null);
+
+    $pdo=preparedReplyFixture();
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $run=ManagerAutomaticDraftService::run($job,false,
+        static function(string $instructions,array $context,array $images,bool $fast):array {
+            $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
+            preparedReplyCheck('background Sol returns full diagnostic contract',
+                !$fast&&isset($wire['text']['format']['schema']['properties']['reason']));
+            return ['_error'=>'provider_timeout'];
+        },
+        static fn():array=>['next_action'=>'clarify','draft'=>'Какие даты вам подходят?','rationale'=>'Нужно уточнить даты.']);
+    preparedReplyCheck('Sol timeout uses Qwen once without feeding its own fallback into training comparison',
+        $run===['state'=>'ready','calls'=>2,'fallback'=>1]
+        &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Какие даты вам подходят?'
+        &&ManagerPreparedInputService::linked($pdo,$job)===null);
+}
+
 function preparedReplyAutomaticFreshness(): void
 {
     foreach (['archive','answered','callback','start','bot_started'] as $case) {

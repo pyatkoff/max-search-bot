@@ -156,7 +156,7 @@ final class ManagerDraftClient
         }catch(Throwable $ignored){return ['_error'=>'provider_metadata_unavailable'];}
     }
 
-    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192): array
+    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=20): array
     {
         if (!defined('OPENAI_API_KEY') || !is_string(OPENAI_API_KEY) || trim(OPENAI_API_KEY)===''
             || OPENAI_API_KEY==='PASTE_OPENAI_API_KEY_HERE' || strlen(OPENAI_API_KEY)>4096
@@ -171,7 +171,7 @@ final class ManagerDraftClient
             try {
                 $configured=curl_setopt_array($handle,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$encoded,
                     CURLOPT_HTTPHEADER=>['Authorization: Bearer '.OPENAI_API_KEY,'Content-Type: application/json'],
-                    CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,
+                    CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>$timeout,CURLOPT_FOLLOWLOCATION=>false,
                     CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
                     CURLOPT_PROXY=>'',CURLOPT_RETURNTRANSFER=>false,
                     CURLOPT_WRITEFUNCTION=>static function($ignored,string $chunk) use (&$bytes,&$oversized,$development,$developmentResponseLimit): int {
@@ -204,6 +204,31 @@ final class ManagerDraftClient
             if ($success===false || $errno!==0) return ['_error'=>'provider_unavailable'];
             return $hotel?self::parseHotelResponse($bytes,$status,$metadataObserver):self::parseResponse($bytes,$status,$metadataObserver);
         } catch (Throwable $ignored) {return ['_error'=>'provider_unavailable'];}
+    }
+
+    public const AUTOMATIC_FAST_SUFFIX = "\n\nFor this fast suggestion, override the output format above. Return only next_action and draft. Keep the draft brief; use null when a safe reply is unavailable, including for no_contact.";
+
+    public static function automaticBody(string $instructions, array $context, array $images, bool $fast): array
+    {
+        $body = self::buildRequestBody(
+            $instructions.($fast ? self::AUTOMATIC_FAST_SUFFIX : ''), $context, $images, 'gpt-6.2-sol', 'low', 'default'
+        );
+        if ($fast) {
+            $properties = array_intersect_key(self::responseSchema()['properties'], array_flip(['next_action','draft']));
+            $body['text']['format']['name'] = 'manager_fast_suggestion';
+            $body['text']['format']['schema'] = [
+                'type'=>'object','properties'=>$properties,'required'=>array_keys($properties),'additionalProperties'=>false,
+            ];
+            $body['max_output_tokens'] = 80;
+        }
+        return $body;
+    }
+
+    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast): array
+    {
+        return self::requestPreparedJson(
+            self::automaticBody($instructions, $context, $images, $fast), ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES), timeout: 6
+        );
     }
 
     /** No credentials in this pure request projection; usable by offline regression/evaluation. */
