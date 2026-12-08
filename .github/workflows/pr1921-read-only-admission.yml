@@ -1,7 +1,7 @@
 name: Prove the exact PR1921 recovery before and after the shared publisher handoff
 on:
   push:
-    branches: [audit/pr1921-release-admission-c9c18b2]
+    branches: [audit/pr1921-release-admission-c9c18b2-restored-20261208]
 permissions:
   actions: read
   contents: read
@@ -22,6 +22,8 @@ jobs:
         with:
           ref: c9c18b2c3f0bcb9f2f2f0c2c1010f86a4de7635d
           persist-credentials: false
+      - name: Observe public HTTPS before release admission
+        run: bash tools/check_public_runtime_log_fence.sh structured_events.log
       - name: Wait for the checked head and ready pull request
         shell: bash
         run: |
