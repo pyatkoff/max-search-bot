@@ -6,6 +6,9 @@ final class AnyTourPublisherV36WavePlan
 {
     public const OPERATION = 'hotel_publisher_v36_split';
     public const BUTTON = '✈️ Рассчитать на мои даты';
+    public const PHOTO = 'photo';
+    public const VIDEO = 'video_caption';
+    public const BUTTON_ONLY = 'button_only';
     public const MAX_BYTES = 1000000;
     private const JOURNAL_ROOT = '/var/www/anytoour/data/channel-post-operations';
 
@@ -49,7 +52,7 @@ final class AnyTourPublisherV36WavePlan
             if (isset($ready[$mid]) || isset($hotels[$hotel])) {
                 throw new RuntimeException('telegram_v36_duplicate_approved_row');
             }
-            $ready[$mid] = ['photo_from_current_source'=>true] + $entry;
+            $ready[$mid] = ['photo_from_current_source'=>self::method($entry) === self::PHOTO] + $entry;
             $hotels[$hotel] = true;
         }
 
@@ -58,8 +61,32 @@ final class AnyTourPublisherV36WavePlan
         return $plan;
     }
 
+    public static function method(array $row): string
+    {
+        return $row['edit_method'] ?? self::PHOTO;
+    }
+
     private static function validateReady(array $row): void
     {
+        $method = $row['edit_method'] ?? self::PHOTO;
+        if (!in_array($method, [self::PHOTO, self::VIDEO, self::BUTTON_ONLY], true)
+            || (array_key_exists('edit_method', $row) && $row['edit_method'] !== $method)) {
+            throw new RuntimeException('telegram_v36_invalid_row');
+        }
+        $video = $method === self::VIDEO || ($method === self::BUTTON_ONLY
+            && (array_key_exists('target_video_preimage_sha256', $row) || array_key_exists('target_video_duration', $row)));
+        if ($video && (!self::hash($row['target_video_preimage_sha256'] ?? null)
+            || !is_int($row['target_video_duration'] ?? null) || $row['target_video_duration'] < 1
+            || ($row['target_photo_marker_sha256'] ?? null) !== $row['target_video_preimage_sha256'])) {
+            throw new RuntimeException('telegram_v36_invalid_row');
+        }
+        if ($method === self::PHOTO && (isset($row['target_video_preimage_sha256']) || isset($row['target_video_duration']))) {
+            throw new RuntimeException('telegram_v36_invalid_row');
+        }
+        if ($method === self::BUTTON_ONLY && (!self::hash($row['target_caption_markup_sha256'] ?? null)
+            || ($row['next_caption_sha256'] ?? null) !== ($row['target_caption_sha256'] ?? null))) {
+            throw new RuntimeException('telegram_v36_invalid_row');
+        }
         if (($row['advertising'] ?? null) !== 'clear_exact'
             || !is_int($row['hotel_id'] ?? null) || $row['hotel_id'] < 1
             || !is_int($row['source_publication_id'] ?? null) || $row['source_publication_id'] < 1
@@ -69,7 +96,7 @@ final class AnyTourPublisherV36WavePlan
             || !is_string($row['next_caption'] ?? null) || trim($row['next_caption']) === ''
             || !mb_check_encoding($row['next_caption'], 'UTF-8')
             || strlen(mb_convert_encoding($row['next_caption'], 'UTF-16LE', 'UTF-8')) > 2048
-            || preg_match('/₽|💰\s*От\s+\d|Цена найдена мониторингом/iu', $row['next_caption']) !== 0
+            || ($method !== self::BUTTON_ONLY && preg_match('/₽|💰\s*От\s+\d|Цена найдена мониторингом/iu', $row['next_caption']) !== 0)
             || !is_array($row['prior_keyboard'] ?? null) || !array_is_list($row['prior_keyboard'])
             || count($row['prior_keyboard']) > 3) {
             throw new RuntimeException('telegram_v36_invalid_row');
@@ -166,6 +193,48 @@ final class AnyTourPublisherV36WavePlan
             $expected = array_column($result['photo'], 'file_unique_id');
             return $expected !== [] && ($result['edit_date'] ?? null) === $message['edit_date']
                 && array_column($message['photo'], 'file_unique_id') === $expected;
+        } finally {
+            fclose($file);
+        }
+    }
+
+    /** Admit the webhook observation only for the exact journaled one-shot edit. */
+    public static function matchesPreservingVideoObservation(array $message): bool
+    {
+        if (($message['chat']['type'] ?? null) !== 'channel'
+            || (string)($message['chat']['id'] ?? '') !== '-1001845835645'
+            || ($message['chat']['username'] ?? null) !== 'anytour'
+            || !self::mid($mid = (string)($message['message_id'] ?? ''))
+            || !is_int($message['edit_date'] ?? null)) return false;
+        $path = self::transferJournalPath($mid);
+        if (realpath($path) !== $path || !is_file($path)) return false;
+        $file = @fopen($path, 'rb');
+        if (!is_resource($file)) return false;
+        try {
+            $records = [];
+            foreach (['split_intent', 'identity_reserved', 'preserving_write_started'] as $state) {
+                $line = fgets($file, 65536);
+                $record = is_string($line) && str_ends_with($line, "\n") ? json_decode($line, true, 32) : null;
+                if (($record['state'] ?? null) !== $state) return false;
+                $records[$state] = $record;
+            }
+            $intent = $records['split_intent'];
+            $row = $intent['row'] ?? [];
+            $reservation = $records['identity_reserved']['reservation'] ?? [];
+            $started = $records['preserving_write_started'];
+            return self::hash($intent['plan_sha256'] ?? null)
+                && $intent['plan_sha256'] === ($reservation['plan_digest'] ?? null)
+                && ($row['target_message_id'] ?? null) === $mid && ($reservation['target_message_id'] ?? null) === $mid
+                && is_int($started['video_duration'] ?? null) && $started['video_duration'] > 0
+                && ($message['video']['duration'] ?? null) === $started['video_duration']
+                && ($message['date'] ?? null) === ($row['target_published_unixtime'] ?? null)
+                && is_string($message['caption'] ?? null) && $message['caption'] === ($row['next_caption'] ?? null)
+                && is_int($started['started_at'] ?? null)
+                && $message['edit_date'] >= $started['started_at'] - 3 && $message['edit_date'] <= $started['started_at'] + 30
+                && is_string($reservation['button_url'] ?? null)
+                && ($message['reply_markup']['inline_keyboard'] ?? []) === [[[
+                    'text'=>self::BUTTON, 'url'=>$reservation['button_url'],
+                ]]];
         } finally {
             fclose($file);
         }
