@@ -1,0 +1,99 @@
+name: Read-only proof of the original unbound APP PR1933
+on:
+  push:
+    branches: [ops/pr1933-unbound-deploy-readback-db07796]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  verify:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: db07796cfe423d6b6af0d4daa0907084b87c3dbc
+          persist-credentials: false
+      - name: Authenticate native install outputs and explicitly skipped release binding
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const C = require('./tools/release_slot_close');
+          const p = {"number":1933,"source":"db07796cfe423d6b6af0d4daa0907084b87c3dbc","head":"fb8bf5f4a685fd04b32718e6adfd40defbd5b1be","blob":"54b025e376b3c23d34dbd682a0523c04d74ac876","deploy":48327421828,"closer":48329447001,"closerJob":148393536496,"pullUpdatedAt":"2026-12-09T14:43:47Z"};
+          const refusal = code => { throw new Error(code); };
+          async function verifyUnboundPredecessor(api, location, native) {
+            const R = require('./deployment_release');
+            const C = require('./release_slot_close');
+            const get = resource => api('GET', R.API_ROOT + resource);
+            const assertOriginalPull = async () => {
+              const pull = await get('/pulls/'+p.number);
+              if (pull?.number !== p.number || pull.head?.sha !== p.head || pull.updated_at !== p.pullUpdatedAt ||
+                  C.binding(pull, p.source) !== null) refusal('previous_unbound_pull_changed');
+            };
+            const r = R.validateRelease(location.record).release;
+            if (location.blob !== p.blob || r.kind !== 'installed' || native.id !== p.deploy ||
+                native.run_attempt !== 1 || native.head_commit?.id !== p.source ||
+                typeof native.head_commit.message !== 'string' || native.head_commit.message.includes(C.ACTIVATION.marker))
+              refusal('previous_unbound_installation_changed');
+            await assertOriginalPull();
+            await R.authenticatePublication(api, location);
+            await R.requireOps(api, p.source);
+          
+            const c = { sha: p.source, deploy: p.deploy, run: p.closer, configure: 'skipped',
+              activation: false, skippedTerminal: true };
+            const snapshot = await C.selectReleaseRuns(await get('/actions/runs?head_sha=' + p.source + '&per_page=100'), c, get);
+            if (snapshot.waiting || C.gateState(snapshot.runs, c) !== 'ready') refusal('previous_unbound_gates_pending');
+            const activation = snapshot.runs.workflow_runs.find(run => run.path === R.PREFIX + C.ACTIVATION.file && run.event === 'workflow_run');
+            const monitor = snapshot.runs.workflow_runs.find(run => run.path === R.PREFIX + 'modeled-conversion-monitor.yml' && run.event === 'workflow_run');
+            const readJobs = run => get('/actions/runs/' + run + '/attempts/1/jobs?per_page=100');
+            C.verifyActivation(await readJobs(activation.id), activation, c, monitor.id);
+            const response = await readJobs(p.closer);
+            const jobs = R.boundedList(response, 'jobs', 'previous_unbound_jobs_incomplete');
+            if (jobs.length !== 3 || jobs.some(job => job.run_id !== p.closer || job.run_attempt !== 1 ||
+                job.head_sha !== p.source || job.status !== 'completed' || !Array.isArray(job.steps)))
+              refusal('previous_unbound_jobs_incomplete');
+            C.verifyConfigure(response, c);
+            const recovery = jobs.find(job => job.name === 'release-slot-recovery');
+            const configure = jobs.find(job => job.name === 'configure');
+            const closer = jobs.find(job => job.name === 'release-slot');
+            if (configure.steps.length !== 0 || recovery?.conclusion !== 'skipped' || recovery.steps.length !== 0 ||
+                closer?.id !== p.closerJob || closer.conclusion !== 'success') refusal('previous_unbound_closer_changed');
+            const steps = [
+              ['Prepare the exact release proof before terminal publication', 'success'],
+              [R.TERMINAL_BINDING_STEP, 'skipped'],
+              [R.TERMINAL_STEP, 'skipped'],
+            ];
+            let previous = 0;
+            for (const [name, conclusion] of steps) {
+              const matches = closer.steps.filter(step => step.name === name);
+              if (matches.length !== 1 || matches[0].status !== 'completed' || matches[0].conclusion !== conclusion ||
+                  !Number.isSafeInteger(matches[0].number) || matches[0].number <= previous)
+                refusal('previous_unbound_terminal_changed');
+              previous = matches[0].number;
+            }
+            const artifacts = R.boundedList(await get('/actions/runs/' + p.closer + '/artifacts?per_page=100'),
+              'artifacts', 'previous_unbound_artifacts_incomplete');
+            if (artifacts.length) refusal('previous_unbound_publication_found');
+          
+            await assertOriginalPull();
+            const fresh = await R.readRecord(api);
+            if (fresh.blob !== location.blob || fresh.record_digest !== location.record_digest)
+              refusal('previous_release_changed');
+            if ((await get('/git/ref/heads/main'))?.object?.sha !== p.source) refusal('base_changed');
+          }
+          (async () => {
+            const api = R.makeReadApi(process.env.GITHUB_TOKEN);
+            const native = await api('GET', R.API_ROOT + '/actions/runs/' + p.deploy);
+            R.runIdentity(native, {id:p.deploy, attempt:1, head:p.source, workflow:R.DEPLOY, event:'push'});
+            await verifyUnboundPredecessor(api, await R.readRecord(api), native);
+            process.stdout.write('APP_ORIGINAL_UNBOUND_RELEASE_VERIFIED ' + JSON.stringify(p) + '\n');
+          })().catch(error => {
+            process.stderr.write('APP_ORIGINAL_UNBOUND_RELEASE_REFUSED ' + (error.code || error.message) + '\n');
+            process.exitCode = 1;
+          });
+          NODE
