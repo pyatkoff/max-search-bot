@@ -493,7 +493,6 @@ jobs:
         shell: bash
         run: node .trusted-editor/tools/resolve_telegram_v36_wave.js >> "$GITHUB_OUTPUT"
       - name: Validate the positional input and the read-only evidence
-        id: input
         env:
           GH_TOKEN: ${{ github.token }}
           PACKET_PATH: ${{ steps.v36.outputs.packet_path }}
@@ -515,9 +514,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$NATIVE_ARTIFACT/zip" > "$RUNNER_TEMP/v36-native.zip"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ADS_ARTIFACT/zip" > "$RUNNER_TEMP/v36-ads.zip"
           python3 .trusted-editor/tools/verify_telegram_v36_wave.py "$RUNNER_TEMP/v36-plan.json" "$RUNNER_TEMP/v36-native.zip" "$NATIVE_SHA" "$RUNNER_TEMP/v36-ads.zip" "$ADS_SHA"
-          result=$(php .trusted-editor/tools/anytour_telegram_v36_transfer.php --check "$PACKET_SHA" "$APPLICATION_SHA" "$GITHUB_RUN_ID" 0 < "$RUNNER_TEMP/v36-plan.json")
-          chunks=$(jq -er 'select(.ok == true and .provider_writes == 0) | .chunks | select(. >= 10 and . <= 20)' <<< "$result")
-          printf 'chunks=%s\n' "$chunks" >> "$GITHUB_OUTPUT"
+          php .trusted-editor/tools/anytour_telegram_v36_transfer.php --check-wave "$PACKET_SHA" "$APPLICATION_SHA" "$GITHUB_RUN_ID" 0 < "$RUNNER_TEMP/v36-plan.json"
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -551,17 +548,16 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Run existing publisher in five-row portions and retain both edit receipts
+      - name: Run one Telegram wave under the shared editor lease and retain both edit receipts
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
           APPLICATION_SHA: ${{ steps.v36.outputs.application_sha }}
           PACKET_SHA: ${{ steps.v36.outputs.packet_sha }}
-          CHUNKS: ${{ steps.input.outputs.chunks }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$CHUNKS" =~ ^(1[0-9]|20)$ && "$PACKET_SHA" =~ ^[a-f0-9]{64}$ && "$APPLICATION_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$PACKET_SHA" =~ ^[a-f0-9]{64}$ && "$APPLICATION_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           umask 077
           mkdir -p v36-receipts
@@ -569,9 +565,7 @@ jobs:
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           remote='set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru'
-          for ((batch=0; batch<CHUNKS; batch++)); do
-            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote; php tools/anytour_telegram_v36_transfer.php --apply $PACKET_SHA $APPLICATION_SHA $GITHUB_RUN_ID $batch" < "$RUNNER_TEMP/v36-plan.json" | tee "v36-receipts/$batch.jsonl"
-          done
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote; php tools/anytour_telegram_v36_transfer.php --apply-wave $PACKET_SHA $APPLICATION_SHA $GITHUB_RUN_ID 0" < "$RUNNER_TEMP/v36-plan.json" | tee "v36-receipts/0.jsonl"
       - name: Retain the sanitized phase outcomes
         if: always()
         uses: actions/upload-artifact@v4
