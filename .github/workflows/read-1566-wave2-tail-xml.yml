@@ -1,0 +1,62 @@
+name: "#1566 Wave 2 W2_078 through W2_100 public XML check"
+on:
+  push:
+    branches: [ops/1566-wave2-tail-xml-read-20261210]
+permissions:
+  contents: read
+jobs:
+  public-feed-check:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' &&
+      github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Compare original bytes and deduplicate the eligible tail
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import re
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import subprocess
+          import xml.etree.ElementTree as ET
+
+          scope = [["W2_078",8999],["W2_080",56236],["W2_081",110597],["W2_082",2519],["W2_083",2591],["W2_084",2936],["W2_085",8945],["W2_086",13837],["W2_088",80431],["W2_089",78845],["W2_090",8918],["W2_091",2435],["W2_092",2481],["W2_093",24744],["W2_094",50261],["W2_095",78006],["W2_096",26043],["W2_097",2922],["W2_098",64130]]
+          names = ['telegram', 'max', 'all']
+          def read(name):
+              url = 'https://app.anytoour.ru/feed/hotel-posts-' + name + '.xml'
+              raw = subprocess.check_output(['curl','-fsS','--max-time','20','--max-filesize','20000000',url], timeout=23)
+              assert not re.search(br'<!DOCTYPE|<!ENTITY', raw, re.I)
+              root = ET.fromstring(raw)
+              rows = [node.attrib['id'] for node in root.findall('./shop/offers/offer')]
+              assert rows and len(rows) == len(set(rows))
+              assert all(re.fullmatch(r'(?:tg|max)_[1-9][0-9]*', row) for row in rows)
+              return {'offers':len(rows),'ids':set(rows),'sha256':hashlib.sha256(raw).hexdigest()}
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              feeds = dict(zip(names, pool.map(read, names)))
+          tg, mx, union = (feeds[k]['ids'] for k in names)
+          assert all(x.startswith('tg_') for x in tg) and all(x.startswith('max_') for x in mx)
+          assert {x[3:] for x in tg} == {x[4:] for x in mx}
+          assert tg | mx == union
+          rows = [{'work_id':work,'hotel_id':ident,'telegram':('tg_'+str(ident)) in tg,'max':('max_'+str(ident)) in mx,'all':all((p+str(ident)) in union for p in ('tg_','max_'))} for work,ident in scope]
+          receipt = {'observed_at':datetime.now(timezone.utc).isoformat(),'feeds':{k:{i:v for i,v in feed.items() if i!='ids'} for k,feed in feeds.items()},'rows':rows,'eligible_ids':[r['hotel_id'] for r in rows if not (r['telegram'] or r['max'] or r['all'])],'provider_calls':0,'sender_calls':0,'feed_writes':0}
+          data = (json.dumps(receipt,sort_keys=True,ensure_ascii=False)+'\n').encode()
+          Path('wave2-tail-readback.json').write_bytes(data)
+          print(data.decode(), end='')
+          print('receipt_sha256='+hashlib.sha256(data).hexdigest())
+          PY
+      - name: Retain the public-only receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-wave2-tail-public-readback
+          path: wave2-tail-readback.json
+          retention-days: 7
+          if-no-files-found: error
