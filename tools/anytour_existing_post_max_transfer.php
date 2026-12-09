@@ -434,7 +434,8 @@ function maxSecondChannelPrepareWave(string $root, string $applicationSha): arra
     $open = [];
     foreach ($started ? $targets : [MAX2_FIRST_MID=>$targets[MAX2_FIRST_MID]] as $mid=>$target) {
         $existing = isset($registered[$mid]) ? $registry->publication((int)$registered[$mid]) : null;
-        if (isset($registered[$mid]) && (!is_array($existing) || !ChannelPostRegistryService::reviewedMax2UnboundTarget($existing))) continue;
+        if (isset($registered[$mid]) && (!is_array($existing) || !ChannelPostRegistryService::reviewedMax2UnboundTarget($existing)
+            || $registry->reviewedMax2AcceptedVersion($existing['publication_id']) !== null)) continue;
         $open[] = $target + ['target_previous_version_id'=>$existing['version_id'] ?? 0];
     }
     usort($open, static fn(array $a, array $b): int => [$b['published_timestamp'], $b['mid']] <=> [$a['published_timestamp'], $a['mid']]);
@@ -456,6 +457,66 @@ function maxSecondChannelPrepareWave(string $root, string $applicationSha): arra
     return ['ok'=>count($rows) > 0, 'mode'=>'max2_wave_prepare', 'provider_write_attempts'=>0,
         'archive_singletons'=>count($targets), 'available_singletons'=>count($open), 'first_hotel_verified'=>$started,
         'plan_sha256'=>hash('sha256', $bytes), 'plan_json'=>$bytes];
+}
+
+/** Restore a native binding from its latest accepted revision and an independent GET. */
+function maxSecondChannelReconcileBindings(string $root, string $applicationSha): array
+{
+    transferRuntime($root, $applicationSha);
+    [$pdo, $registry, $channel] = maxSecondChannelWaveContext($root);
+    $channelId = $channel['channel_id'];
+    $priceLock = POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+    requirePost(realpath(POST_OPS) === POST_OPS && is_file($priceLock) && !is_link($priceLock),
+        'max_transfer_shared_lease_unconfirmed');
+    $lease = fopen($priceLock,'rb');
+    requirePost(is_resource($lease), 'max_transfer_shared_lease_unconfirmed');
+    $rows = [];
+    try {
+        requirePost(flock($lease,LOCK_EX|LOCK_NB), 'max_transfer_content_editor_busy');
+        $q = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=? ORDER BY id');
+        $q->execute([(int)$channel['id']]);
+        $ids = $q->fetchAll(PDO::FETCH_COLUMN);
+        $q->closeCursor();
+        foreach ($ids as $id) {
+            if (count($rows) >= 25) break;
+            $current = $registry->publication((int)$id);
+            if (($current['state'] ?? '') !== 'sent' || ($current['write_attempts'] ?? -1) !== 0
+                || !empty($current['snapshot']['metadata']['hotel_catalog_id'])) continue;
+            $origin = $registry->reviewedMax2AcceptedVersion((int)$id);
+            if ($origin === null) continue;
+            $mid = $current['external_message_id'];
+            $lock = ChannelPostRegistryService::reviewedMaxMediaLockName($mid,$channelId);
+            $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
+            $q->execute([$lock]);
+            $owned = (int)$q->fetchColumn() === 1;
+            $q->closeCursor();
+            if (!$owned) {
+                $rows[] = ['mid'=>$mid,'state'=>'hold','reason'=>'max2_wave_target_busy'];
+                continue;
+            }
+            try {
+                requirePost($registry->publication((int)$id) === $current, 'max2_wave_target_changed');
+                $accepted = json_decode($origin['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
+                $url = $accepted['post_url'] ?? '';
+                [$message] = maxTransferRead(['message_id'=>$mid,'channel_id'=>$channelId,'url'=>$url],['image','video']);
+                transferRuntime($root,$applicationSha);
+                $saved = $registry->registerProviderObservation('anytour',$channel['bot_key'],$channel,$message,1,true);
+                requirePost(($saved['snapshot']['metadata']['reviewed_max2_origin_version_id'] ?? null) === (int)$origin['id']
+                    && ($saved['snapshot']['metadata']['hotel_catalog_id'] ?? null) === ($accepted['metadata']['hotel_catalog_id'] ?? null),
+                    'max2_native_binding_unconfirmed');
+                $rows[] = ['mid'=>$mid,'state'=>'reconciled','tvid'=>$saved['snapshot']['metadata']['hotel_catalog_id'],
+                    'publication_id'=>(int)$id,'version_id'=>$saved['version_id']];
+            } catch (RuntimeException $error) {
+                $rows[] = ['mid'=>$mid,'state'=>'hold','reason'=>transferReason($error)];
+            } finally {
+                $q = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                $q->execute([$lock]);
+                $q->closeCursor();
+            }
+        }
+    } finally { fclose($lease); }
+    return ['ok'=>count(array_filter($rows,static fn(array $r):bool=>$r['state']==='hold')) === 0,
+        'mode'=>'max2_bindings_reconcile','provider_write_attempts'=>0,'rows'=>$rows];
 }
 
 /** Verify an immutable MAX2 wave against the existing canonical source map and native posts. */
@@ -549,7 +610,8 @@ function maxSecondChannelWave(string $root, string $applicationSha, string $path
                 }
                 $available = $existingId === 0 ? $row['target_previous_version_id'] === 0
                     : is_array($existing) && $existing['version_id'] === $row['target_previous_version_id']
-                        && ChannelPostRegistryService::reviewedMax2UnboundTarget($existing);
+                        && ChannelPostRegistryService::reviewedMax2UnboundTarget($existing)
+                        && $registry->reviewedMax2AcceptedVersion($existingId) === null;
                 requirePost($available, 'max2_wave_target_already_registered');
                 requirePost(!$registry->reviewedMaxHotelAlreadyBound($hotel), 'max2_wave_hotel_not_available');
                 $slug = rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=');
@@ -587,11 +649,13 @@ function maxSecondChannelWave(string $root, string $applicationSha, string $path
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     ini_set('display_errors', '0');
     ini_set('log_errors', '0');
-    if (($argv[1] ?? '') === '--prepare-max2-wave') {
-        $result = ['ok'=>false, 'mode'=>'max2_wave_prepare', 'provider_write_attempts'=>0];
+    if (in_array($argv[1] ?? '', ['--prepare-max2-wave','--reconcile-max2-bindings'], true)) {
+        $reconcile = $argv[1] === '--reconcile-max2-bindings';
+        $result = ['ok'=>false, 'mode'=>$reconcile ? 'max2_bindings_reconcile' : 'max2_wave_prepare', 'provider_write_attempts'=>0];
         try {
             requirePost(count($argv) === 3, 'max2_wave_command_invalid');
-            $result = maxSecondChannelPrepareWave(dirname(__DIR__), $argv[2]);
+            $result = $reconcile ? maxSecondChannelReconcileBindings(dirname(__DIR__),$argv[2])
+                : maxSecondChannelPrepareWave(dirname(__DIR__),$argv[2]);
         } catch (Throwable $error) {
             $result['reason'] = transferReason($error);
         }
