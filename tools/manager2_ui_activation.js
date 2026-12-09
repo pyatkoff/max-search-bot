@@ -14,7 +14,7 @@ const DIGEST = /^[a-f0-9]{64}$/;
 const CONTRACT = 'manager2-ui-operation-v1';
 const digest = value => createHash('sha256').update(value).digest('hex');
 
-function packageFiles(directory, approved, application) {
+function packageFiles(directory, approved) {
   privateDirectory(directory);
   const names = ['manifest.json', ...ASSETS];
   requireThat(fs.readdirSync(directory).sort().join('\n') === names.sort().join('\n'),
@@ -23,7 +23,7 @@ function packageFiles(directory, approved, application) {
   requireThat(digest(wire) === approved, 'manager2_package_digest_changed');
   const manifest = JSON.parse(wire);
   requireThat(manifest?.schema === 'anytour.manager2-ui.v1' &&
-    manifest.base === application && SHA.test(manifest.source) && manifest.source !== application &&
+    SHA.test(manifest.base) && SHA.test(manifest.source) && manifest.source !== manifest.base &&
     manifest.assets && Object.keys(manifest.assets).join('\n') === ASSETS.join('\n'),
   'manager2_package_contract_changed');
   const files = new Map([['manifest.json', wire]]);
@@ -32,14 +32,14 @@ function packageFiles(directory, approved, application) {
     requireThat(data.length > 0 && digest(data) === manifest.assets[name], 'manager2_asset_digest_changed');
     files.set(name, data);
   }
-  return files;
+  return {files, manifest};
 }
 
-function verifyVersion(releases, version, application) {
-  if (version === 'bundled') return;
-  requireThat(VERSION.test(version) && version.endsWith('-' + digest(application)),
-    'manager2_version_requires_core');
-  packageFiles(path.join(releases, version), version.slice(0, 64), application);
+function verifyVersion(releases, version) {
+  requireThat(VERSION.test(version), 'manager2_version_requires_core');
+  const {manifest} = packageFiles(path.join(releases, version), version.slice(0, 64));
+  requireThat(version.endsWith('-' + digest(manifest.base)), 'manager2_version_requires_core');
+  return manifest;
 }
 
 function storeVersion(releases, version, files) {
@@ -58,6 +58,24 @@ function storeVersion(releases, version, files) {
   }
 }
 
+function verifyCompatible(app, candidate, releases, version) {
+  if (version === 'bundled') return;
+  const manifest = verifyVersion(releases, version);
+  if (manifest.base === candidate) return;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const git = (...args) => execFileSync('git', ['-C', app, ...args],
+    {env, timeout:10000, maxBuffer:4 * 1024 * 1024, stdio:['ignore','pipe','pipe']});
+  // Absorbing the deployed bytes into a normally checked CORE package is always possible.
+  if (ASSETS.every(file => digest(git('show', candidate + ':manager2/assets/' + file)) === manifest.assets[file])) {
+    return;
+  }
+  // Serve an independent overlay across unrelated updates only if its shared runtime contract is unchanged.
+  const changed = git('diff', '--name-only', '-z', manifest.base, candidate, '--',
+    'manager', 'manager2', 'services', 'migrations', 'ai', 'config.php').toString('utf8')
+    .split('\0').filter(file => file && file !== 'manager2/README.md');
+  requireThat(changed.length === 0, 'manager2_ui_incompatible_core');
+}
+
 function coreCompatible(app, candidate) {
   requireThat(path.isAbsolute(app) && fs.realpathSync(app) === app &&
     SHA.test(candidate), 'invalid_manager2_core_candidate');
@@ -68,23 +86,7 @@ function coreCompatible(app, candidate) {
     'manager2_ui_release_pending');
   const version = currentVersion(releases);
   if (version === 'bundled') return {state:'bundled'};
-  const directory = path.join(releases, version);
-  privateDirectory(directory);
-  const manifest = JSON.parse(readFile(path.join(directory, 'manifest.json'), 8192));
-  requireThat(SHA.test(manifest?.base), 'manager2_package_contract_changed');
-  verifyVersion(releases, version, manifest.base);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-  const git = (...args) => execFileSync('git', ['-C', app, ...args],
-    {env, timeout:10000, maxBuffer:4 * 1024 * 1024, stdio:['ignore','pipe','pipe']});
-  // Absorbing the deployed bytes into a normally checked CORE package is always possible.
-  if (ASSETS.every(file => digest(git('show', candidate + ':manager2/assets/' + file)) === manifest.assets[file])) {
-    return {state:'compatible', version};
-  }
-  // Serve an independent overlay across unrelated updates only if its shared runtime contract is unchanged.
-  const changed = git('diff', '--name-only', '-z', manifest.base, candidate, '--',
-    'manager', 'manager2', 'services', 'migrations', 'ai', 'config.php').toString('utf8')
-    .split('\0').filter(file => file && file !== 'manager2/README.md');
-  requireThat(changed.length === 0, 'manager2_ui_incompatible_core');
+  verifyCompatible(app, candidate, releases, version);
   return {state:'compatible', version};
 }
 
@@ -114,10 +116,12 @@ function run(args) {
     checkApplication(app, application);
     const actual = currentVersion(releases);
     if (!activate) {
-      requireThat(prior?.state === 'activated' && prior.request.application === application &&
+      requireThat(prior?.state === 'activated' && prior.request?.operation === previous &&
         VERSION.test(prior.to) && (actual === prior.to || (pending && actual === prior.from)),
       'invalid_manager2_activation_receipt');
-      verifyVersion(releases, prior.from, application);
+      requireThat(verifyVersion(releases, prior.to).base === prior.request.application,
+        'invalid_manager2_activation_receipt');
+      verifyCompatible(app, application, releases, prior.from);
       return {contract:CONTRACT, request, from:prior.to, to:prior.from, state:'rolled_back'};
     }
 
@@ -126,13 +130,14 @@ function run(args) {
     const version = approved + '-' + digest(application);
     requireThat(previous !== version && (actual === previous || (pending && actual === version)),
       'manager2_ui_selection_changed');
-    verifyVersion(releases, previous, application);
-    const files = packageFiles(directory, approved, application);
+    verifyCompatible(app, application, releases, previous);
+    const {files, manifest} = packageFiles(directory, approved);
+    requireThat(manifest.base === application, 'manager2_package_contract_changed');
     if (!fs.lstatSync(path.join(releases, version), {throwIfNoEntry:false})) {
       requireThat(!pending, 'manager2_ui_version_missing');
       storeVersion(releases, version, files);
     }
-    verifyVersion(releases, version, application);
+    verifyVersion(releases, version);
     return {contract:CONTRACT, request, from:previous, to:version, state:'activated'};
   });
 }

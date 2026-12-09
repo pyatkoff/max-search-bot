@@ -122,3 +122,33 @@ test('CORE needs compatibility proof while Manager2 is selected', t => {
   }
   assert.equal(reading(commit()).status, 0);
 });
+
+test('Manager2 can replace and roll back an overlay after an unrelated CORE release', t => {
+  const f = fixture(t);
+  const first = f.command(...f.args);
+  assert.equal(first.status, 0, first.stderr);
+  fs.writeFileSync(path.join(f.app, 'README.md'), 'unrelated CORE update');
+  f.git(['add','.']);
+  f.git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','successor']);
+  const successor = f.git(['rev-parse','HEAD']);
+  assert.equal(f.command('core-compatible', f.app, successor).status, 0);
+
+  const file = path.join(f.input, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  manifest.base = successor;
+  manifest.source = 'e'.repeat(40);
+  const wire = JSON.stringify(manifest) + '\n';
+  fs.writeFileSync(file, wire);
+  const approved = digest(wire);
+  const secondOperation = 'manager2-fixture-successor';
+  const second = f.command('activate', f.app, successor, f.version, f.input, approved, secondOperation);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(JSON.parse(second.stdout).from, f.version);
+  const firstRollback = f.command('rollback', f.app, successor, secondOperation, 'manager2-fixture-back-to-overlay');
+  assert.equal(firstRollback.status, 0, firstRollback.stderr);
+  assert.equal(JSON.parse(firstRollback.stdout).to, f.version);
+  const bundled = f.command('rollback', f.app, successor, f.args.at(-1), 'manager2-fixture-back-to-bundled');
+  assert.equal(bundled.status, 0, bundled.stderr);
+  assert.equal(JSON.parse(bundled.stdout).to, 'bundled');
+  assert.throws(() => fs.lstatSync(path.join(f.releases, 'current')), {code:'ENOENT'});
+});
