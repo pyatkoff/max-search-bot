@@ -1309,7 +1309,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       || require('./partial_install_1918_forward').allowedLog(job)
       || ([147602751874,147602752842,147602750054,147602752420,147602753262].includes(job)
         &&require('./release_slot_1921_recovery').allowedLog(job))
-      || [require('./manager2_style_1938_forward').JOB, require('./manager2_style_1938_forward').ROLLBACK_JOB].includes(job)
+      || [148280082813,148284036209].includes(job)
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
     const response=await request('https://api.github.com'+API_ROOT+'/actions/jobs/'+job+'/logs',headers(false),'manual',2*1024*1024);
@@ -1889,8 +1889,8 @@ async function admitForwardInstallation(api,c,event) {
   const commit=await get('/commits/'+c.sha);
   requireValue(commit?.sha===c.sha&&Array.isArray(commit.parents)&&commit.parents.length>=1&&commit.parents.length<=2
     &&commit.parents.every(parent=>sha(parent.sha)),'forward_source_unconfirmed');
-  const style1938 = require('./manager2_style_1938_forward');
-  if (event.before === style1938.BASE || commit.parents.some(parent => parent.sha === style1938.BASE)) {
+  if (event.before === 'b1dba2b40091e2539d14a51893f18dd36d255a81' || commit.parents.some(parent => parent.sha === 'b1dba2b40091e2539d14a51893f18dd36d255a81')) {
+    const style1938 = require('./manager2_style_1938_forward');
     requireValue(c.event === 'push' && c.attempt === 1 && event.forced === false &&
       event.before === style1938.BASE && event.after === c.sha && commit.parents.length === 2 &&
       commit.parents[0].sha === style1938.BASE, 'invalid_style_1938_successor');

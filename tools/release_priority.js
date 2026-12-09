@@ -272,8 +272,8 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       result.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
     return;
   }
-  const style1938 = require('./manager2_style_1938_forward');
-  if (context.baseSha === style1938.BASE) {
+  if (context.baseSha === 'b1dba2b40091e2539d14a51893f18dd36d255a81') {
+    const style1938 = require('./manager2_style_1938_forward');
     const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
     if (target?.head?.ref === style1938.BRANCH) {
       const proof = await style1938.proveForward({api, pr: context.prNumber, head: context.headSha,
