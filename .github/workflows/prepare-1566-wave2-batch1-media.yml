@@ -1,0 +1,91 @@
+name: "#1566 Wave 2 Batch 1 source and cover preparation"
+on:
+  push:
+    branches: [ops/1566-wave2-batch1-media-20261210]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  media:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' &&
+      github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Authenticate the server read and original sources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir pub
+          gh api repos/pyatkoff/max-search-bot/actions/runs/48404887152 --jq '.conclusion' | grep -Fxq success
+          gh api repos/pyatkoff/max-search-bot/actions/artifacts/16336246192/zip > pub/registry.zip
+          echo '93cd50cb2bec2dfb107c53b835732a52db513b66b81dd735cf08cb12d6b4649c  pub/registry.zip' | sha256sum -c
+          unzip -p pub/registry.zip registry.json > pub/registry.json
+          echo '71893ba5c89bc83eb087b0cd1cd09fe9955263e0ce46dd529a48cafbb9d3320d  pub/registry.json' | sha256sum -c
+          git_api() {
+            gh api "repos/pyatkoff/max-search-bot/contents/$1?ref=26171ec67ada13822f140aa0ed6b870617263ee4" --jq .content | base64 -d
+          }
+          git_api 'tools/direct_demand/operations/commercial-expansion-wave2-100-native-candidates-20261117.json' > wave2-candidates.json
+          git_api 'tools/direct_demand/operations/prepare-paid-tourvisor-cover-batch-20261117.py' > render.py
+          git_api '.github/traffic-publish/brand/anytour-logo-white.png' > logo.png
+          test "$(git hash-object wave2-candidates.json)" = 6eac42f5f9a64cb7b3d9c941af95479d19ec3a0f
+          test "$(git hash-object render.py)" = 7e6a25519abcf5c796b8e59f700043f98257a5b3
+          echo 'b27cda894047b1ecb4125eea2ecf0db9d1e1674472cad62f70edf1ef1a6c968f  logo.png' | sha256sum -c
+      - name: Read exact catalog details without searches
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check pillow==11.3.0 requests==2.32.5
+          python3 'tools/direct_demand/operations/wave2-batch1-media-read-20261210.py'
+      - name: Render branded cover candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(jq '.rows|length' pub/cover-input.json)" -eq 0 ]]; then exit 0; fi
+          freeze='.github/traffic-publish/commercial-wave2-batch1-20261210'
+          mkdir -p "$freeze"
+          python3 render.py --input pub/cover-input.json --logo logo.png --out "$freeze" \
+            --expected-input-git-blob "$(git hash-object pub/cover-input.json)"
+          jq -c '{prepared,rows: [.rows[] | {hotel_id,status,png_sha256,path}]}' "$freeze/cover-preparation-receipt.json"
+          python3 - "$freeze" <<'PY'
+          from pathlib import Path
+          import sys
+          from PIL import Image, ImageDraw
+          root = Path(sys.argv[1])
+          photos = sorted(root.glob("*.png"))
+          if photos:
+              sheet = Image.new("RGB", (1100, 480), "#ffffff")
+              draw = ImageDraw.Draw(sheet)
+              for i, photo in enumerate(photos):
+                  x, y = 220 * (i % 5), 240 * (i // 5)
+                  with Image.open(photo) as img:
+                      assert img.size == (1080, 1080)
+                      sheet.paste(img.resize((216, 216)), (x, y))
+                  draw.text((x+4, y+218), photo.stem, fill="#000000")
+              sheet.save(root / "review.jpg", quality=90)
+          PY
+          cp pub/media-read.json "$freeze/media-read.json"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$freeze"
+          git commit -m 'ops(#1566): freeze Wave 2 cover candidates for visual review'
+          git push origin "HEAD:refs/heads/ops/1566-wave2-batch1-media-20261210"
+          echo "COVER_FREEZE_COMMIT=$(git rev-parse HEAD)"
+      - name: Keep source and rendering receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-wave2-batch1-media-review
+          path: |
+            pub/media-read.json
+            pub/cover-input.json
+            .github/traffic-publish/commercial-wave2-batch1-20261210/
+          retention-days: 7
+          if-no-files-found: warn
