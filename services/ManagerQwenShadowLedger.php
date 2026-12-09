@@ -74,9 +74,10 @@ final class ManagerQwenShadowLedger
 
     /** @param null|array{reason: string, body: string} $rejection */
     public function finish(string $key, string $state, int $now, ?int $elapsedMs, ?array $proposal = null,
-        ?string $baselineAction = null, ?array $rejection = null): void
+        ?string $baselineAction = null, ?array $rejection = null, array $inferenceMetrics = []): void
     {
         $receipt = ['state'=>$state, 'finished_at'=>$now, 'elapsed_ms'=>$elapsedMs];
+        if ($inferenceMetrics !== []) $receipt['inference_metrics'] = $inferenceMetrics;
         if ($proposal !== null) {
             $day = intdiv($now, 86400);
             $resultDirectory = $this->ensureResultDirectory($day);

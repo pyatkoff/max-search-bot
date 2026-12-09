@@ -176,7 +176,8 @@ try {
         $calls[] = [$model, $message];
         if ($model === 'qwen35-4B') throw new RuntimeException('fixture_compact_interruption');
         $draft = json_encode(['next_action'=>'clarify', 'draft'=>'Когда хотите вылететь?', 'rationale'=>'Дат нет.']);
-        return json_encode(['model'=>$model, 'choices'=>[['finish_reason'=>'stop','message'=>['content'=>$draft]]]]);
+        return json_encode(['model'=>$model, 'choices'=>[['finish_reason'=>'stop','message'=>['content'=>$draft]]],
+            'usage'=>['completion_tokens'=>122], 'timings'=>['predicted_per_second'=>9.25, 'prompt_ms'=>1600]]);
     };
     $compareTick = static fn(int $now, bool $enabled = true): array => AnyTourArchiveQwenReplay::tick(
         $compareLedger, $compareScan, $compareSnapshot, $allows, $compareRequest, $now, $enabled
@@ -203,6 +204,11 @@ try {
     $compactKey = hash('sha256', "anytour-archive-replay-model-v1\n" . $stepKey . "\nqwen35-9B");
     $compactRef = $compactKey . '.' . hash_hmac('sha256', "anytour.archive.qwen.review.v1\n" . $compactKey, $reviewKey);
     $compactReceipt = ManagerQwenShadowLedger::read($compareDirectory.'/'.$compactKey.'.receipt.json',2048);
+    archiveReplayExpect($compactReceipt['inference_metrics'] === [
+        'request_ms'=>$compactReceipt['inference_metrics']['request_ms'],
+        'completion_tokens'=>122, 'generation_tokens_per_second'=>9.25,
+    ] && is_int($compactReceipt['inference_metrics']['request_ms']),
+        'capture only explicit generation throughput and completion tokens');
     $compareReader = new AnyTourArchiveQwenReplayReader($compareDirectory);
     $compareAllowed = static fn(string $id, array $claim): bool =>
         AnyTourArchiveQwenReplay::caseSourceMatches($id, $claim, $compareSnapshot($claim['source_id']), $allows);
@@ -221,7 +227,8 @@ try {
     $localStatusLedger->claim($stepKey, ['dialogue_key'=>str_repeat('a',64), 'model'=>'qwen4-anytour']);
     $localStatusLedger->claim($compactKey, ['dialogue_key'=>str_repeat('a',64), 'step_key'=>$stepKey, 'model'=>'qwen35-9B']);
     $localStatusLedger->finish($stepKey, 'ready', $night+10, 600, $detail['proposal']);
-    $localStatusLedger->finish($compactKey, 'ready', $night+120, 700, $compactRead['proposal']);
+    $localStatusLedger->finish($compactKey, 'ready', $night+120, 700, $compactRead['proposal'],
+        inferenceMetrics: ['request_ms'=>610, 'completion_tokens'=>122, 'generation_tokens_per_second'=>9.25]);
     file_put_contents($localStatusDirectory.'/cron.log', ManagerQwenShadowLedger::json([
         'observed_at'=>$night+120, 'state'=>'invalid_response', 'model'=>'qwen35-4B',
     ])."\n");
@@ -229,7 +236,19 @@ try {
     archiveReplayExpect($localStatus['ready_steps'] === 1 && count($localStatus['recent_ready']) === 2
         && $localStatus['models']['qwen35-9B']['ready_elapsed_ms_p90'] === 700
         && $localStatus['models']['qwen35-4B']['recorded_terminal_ticks']['invalid_response'] === 1
-        && $localStatus['models']['qwen35-4B']['ready_elapsed_ms_p50'] === null, 'unique step coverage and per-model timing');
+        && $localStatus['models']['qwen35-4B']['ready_elapsed_ms_p50'] === null
+        && $localStatus['ready_steps_all_local_models'] === 0
+        && $localStatus['models']['qwen4-anytour']['generation_tokens_per_second']['samples'] === 0
+        && $localStatus['models']['qwen35-9B']['generation_tokens_per_second'] === [
+            'samples'=>1, 'p50'=>9.25, 'p90'=>9.25,
+        ], 'partial step coverage and timing samples keep missing provider data explicit');
+
+    $mediumKey = hash('sha256', "anytour-archive-replay-model-v1\n" . $stepKey . "\nqwen35-4B");
+    $localStatusLedger->claim($mediumKey, ['dialogue_key'=>str_repeat('a',64), 'step_key'=>$stepKey, 'model'=>'qwen35-4B']);
+    $localStatusLedger->finish($mediumKey, 'ready', $night+180, 800, $detail['proposal']);
+    $fullStatus = (new AnyTourArchiveQwenReplayReader($localStatusDirectory))->status($night+240, $reviewKey);
+    archiveReplayExpect($fullStatus['ready_steps'] === 1 && $fullStatus['ready_steps_all_local_models'] === 1,
+        'complete coverage requires ready receipts from all three models on the same step');
 
     // Exercise the real entry point with a configuration file that loads no PHP classes.
     $cliRoot = $directory . '/www/app';

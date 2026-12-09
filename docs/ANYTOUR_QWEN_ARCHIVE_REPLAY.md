@@ -82,7 +82,12 @@ transport routes from #1922. A model sees neither peer proposals nor the next
 manager reply. If an archive edit, reimport or instruction change would make
 the requests incomparable, the runner will not produce a paired attempt.
 Nightly MCP status reports distinct ready steps and dialogs, per-model counts,
-and p50/p90 elapsed wall time from ready receipts. Outcome counts by model are
+and p50/p90 elapsed wall time from ready receipts. It also reports how many
+steps have ready receipts from all three models in that window. The same
+receipts separately report request wall time, completion tokens and provider
+generation tokens per second with sample counts. The non-streaming bridge
+cannot measure time to first content. Where the provider omits timing data,
+the corresponding percentile has no sample. Outcome counts by model are
 based on available completed cron log lines. Recovered unknown attempts are
 shown separately. These measures give coverage and latency. Each draft still
 requires a review to establish quality.
