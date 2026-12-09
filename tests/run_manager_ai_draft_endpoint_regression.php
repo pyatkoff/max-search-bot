@@ -26,7 +26,7 @@ try {
     foreach ([$tmp,$tmp.'/manager',$tmp.'/manager/lib',$tmp.'/services',$tmp.'/sessions'] as $directory) mkdir($directory,0700);
     $loader = "<?php\nrequire_once ".var_export($fixture,true).";\n";
     file_put_contents($tmp.'/config.php', $loader.'$GLOBALS["manager_ai_http_fixture_directory"] = '.var_export($tmp,true).";\n");
-    foreach (['ManagerAuthService','ManagerConversationAccessPolicy','ManagerAiDraftContextService','ManagerAiDraftService','ManagerAiDraftFeedbackService','ManagerPreparedReplyService','ManagerPreparationMcpService'] as $service) file_put_contents($tmp.'/services/'.$service.'.php',$loader);
+    foreach (['ManagerAuthService','ManagerConversationAccessPolicy','ManagerAiDraftContextService','ManagerAiDraftService','ManagerAiDraftFeedbackService','ManagerPreparedReplyService','ManagerAutomaticDraftService','ManagerPreparationMcpService'] as $service) file_put_contents($tmp.'/services/'.$service.'.php',$loader);
     foreach (['manager/ai-draft.php','manager/lib/ManagerHttp.php','services/ManagerRequestContext.php','services/ManagerAiReplyAdmission.php','services/ManagerAiDraftInputEvidence.php','services/ManagerAiDraftProposal.php','services/ManagerPromiseCandidates.php'] as $source) copy($root.'/'.$source,$tmp.'/'.$source);
     managerAiEndpointCheck('isolated app executes exact current endpoint bytes',hash_file('sha256',$root.'/manager/ai-draft.php') === hash_file('sha256',$tmp.'/manager/ai-draft.php'));
     file_put_contents($tmp.'/manager/fixture-session.php', '<?php require dirname(__DIR__)."/config.php";require __DIR__."/lib/ManagerHttp.php";ManagerHttp::startJson();$_SESSION["manager_id"]=7;$_SESSION["csrf"]="synthetic-csrf";ManagerHttp::respond(["ok"=>true]);');
@@ -267,6 +267,13 @@ try {
     managerAiEndpointCheck('already ready request avoids another worker event',
         $request($ensure,$cookie)['json']===(['ok'=>true,'requested'=>true,'queued'=>false,'preparation_state'=>'ready']+$policyProjection)
         &&!in_array('preparation_event',array_column($events(),'event'),true));
+    $writeState(['project_key'=>'anytour','preparation_connected'=>false]);$clearEvents();
+    $native=$request($ensure+['manager_id'=>888],$cookie);
+    $nativeEvents=$events();
+    managerAiEndpointCheck('AnyTour schedules the native fast worker with trusted owner and no subscription',
+        $native['status']===200&&($native['json']['preparation_state']??null)==='pending'
+        &&array_column($nativeEvents,'event')===['initialize_read_only','auth','snapshot','native_preparation_requested','snapshot']
+        &&$nativeEvents[3]['owner_id']===7&&$nativeEvents[3]['session_closed']);
     $writeState(['preparation_connected'=>false]);$clearEvents();
     $expectError('disconnected preparation fails truthfully',$request($ensure,$cookie),503,'preparation_unavailable');
     managerAiEndpointCheck('disconnected preparation creates no work or provider call',

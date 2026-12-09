@@ -43,14 +43,14 @@ try {
     $app=$tmp.'/app';mkdir($app,0700);mkdir($app.'/tools',0700);mkdir($app.'/services',0700);
     copy(dirname(__DIR__).'/tools/manager_prepared_replies.php',$app.'/tools/manager_prepared_replies.php');
     foreach (['ManagerPreparationHealth','DiagnosticLogger'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
-    foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerPreparationMcpService'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
+    foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerAutomaticDraftService','ManagerPreparationMcpService'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
     $fixture= <<<'PHP'
 <?php
 $mode=$argv[0]; // mode is supplied by an isolated fixture file, never a production option.
 if (is_file(__DIR__.'/fail')) throw new RuntimeException('PRIVATE BOOTSTRAP ERROR');
 class ConversationDb {public static function connection(){return new class {function prepare($sql){return new class {function execute($args){} function fetchAll($mode){return [1];}};}};}}
 class ProjectAccessService {public static function initializeReadOnly(){}}
-class ProjectConfig {public static function projectId(){return 'anytour';}}
+class ProjectConfig {public static function projectId(){return is_file(__DIR__.'/native')?'anytour':'legacy';}}
 class ManagerPreparationOAuth {
     public function __construct($pdo=null){}
     public function eventConnectionAuthorizedAcrossProfiles(string $domain,string $connection,int $admin):bool {
@@ -63,18 +63,20 @@ class ManagerPreparationMcpService {
     public function __construct($pdo=null,private $connectionActive=null){if(!is_callable($connectionActive))throw new RuntimeException('PRIVATE MISSING AUTHORITY');}
     public function hasActiveSubscriptions(){return ($this->connectionActive)(str_repeat('a',32),1)&&!is_file(__DIR__.'/waiting');}public function deliverPending(){return ['subscriptions'=>1,'accepted'=>0,'retried'=>0,'stopped'=>0,'unchanged'=>1];}}
 class ManagerDraftPilotCollector {public static function collect($pdo,$cohort,$limit){return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'conversations'=>[]];}}
-class ManagerPreparedReplyService {public static function collectAndEnqueue($cohort){if(is_file(__DIR__.'/enqueuefail'))return ['ok'=>false,'stage'=>'enqueue'];if(is_file(__DIR__.'/collectionfail'))return ['ok'=>false];return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'queue'=>['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0]];}}
+class ManagerPreparedReplyService {public static function collectAndEnqueue($cohort,$automatic=false){if(is_file(__DIR__.'/enqueuefail'))return ['ok'=>false,'stage'=>'enqueue'];if(is_file(__DIR__.'/collectionfail'))return ['ok'=>false];return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'queue'=>['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0]];}public static function pending($automatic=false){return ['ok'=>true,'jobs'=>[['job_id'=>'synthetic']]];}}
+class ManagerAutomaticDraftService {public static function run($job,$fast){if($job!=='synthetic'||$fast)throw new RuntimeException('PRIVATE BAD WORK');return ['state'=>'ready','calls'=>1,'fallback'=>0];}}
 PHP;
     file_put_contents($app.'/config.php',$fixture);
     $checkpoint=$tmp.'/max-search-bot-private-logs/manager_preparation_health.json';
-    foreach (['ok'=>0,'waiting'=>0,'authfail'=>1,'collectionfail'=>1,'enqueuefail'=>1,'fail'=>1] as $mode=>$expected) {
+    foreach (['ok'=>0,'native'=>0,'waiting'=>0,'authfail'=>1,'collectionfail'=>1,'enqueuefail'=>1,'fail'=>1] as $mode=>$expected) {
         if ($mode!=='ok') file_put_contents($app.'/'.$mode,'1');
         $out=[];$code=-1;exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($app.'/tools/manager_prepared_replies.php').' tick 2>&1',$out,$code);
         $row=json_decode((string)file_get_contents($checkpoint),true);
-        $state=['ok'=>'ok','waiting'=>'awaiting_connection','authfail'=>'failed','collectionfail'=>'failed','enqueuefail'=>'failed','fail'=>'failed'][$mode];
+        $state=['ok'=>'ok','native'=>'ok','waiting'=>'awaiting_connection','authfail'=>'failed','collectionfail'=>'failed','enqueuefail'=>'failed','fail'=>'failed'][$mode];
         healthCheck('real CLI records '.$mode.' without exposing private error',$code===$expected && ($row['state']??null)===$state && !str_contains(implode("\n",$out),'PRIVATE'));
         if (in_array($mode,['collectionfail','enqueuefail'],true)) healthCheck('real CLI distinguishes '.$mode,($row['stage']??null)===($mode==='enqueuefail'?'enqueue':'collection'));
         if ($mode==='authfail') healthCheck('unknown authority is not a healthy disconnected reply worker',($row['stage']??null)==='subscription');
+        if ($mode==='native') healthCheck('AnyTour generates in background without a subscription', (json_decode(implode('',$out),true)['provider_calls']??null)===1);
         if ($mode==='fail') healthCheck('real CLI catches configuration failure at bootstrap',($row['stage']??null)==='bootstrap');
         if ($mode!=='ok') unlink($app.'/'.$mode);
     }
