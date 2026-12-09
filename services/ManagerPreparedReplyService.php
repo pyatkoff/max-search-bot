@@ -598,7 +598,8 @@ final class ManagerPreparedReplyService
                 $pdo->commit();$started=false;return $result+['input_provenance'=>$captureUnknown?'unknown':($linked===null?'not_captured':'server_issued_context')];
             }
             if($row['status']!=='pending'||$linked!==null)return self::failure('completion_conflict');
-            if(!ManagerPreparationPolicy::matchesJob($pdo,$row))return self::failure('stale_context');
+            if(!ManagerPreparationPolicy::matchesJob($pdo,$row)
+                &&(!$automatic||self::waitingTakeOwner($pdo,$row,true)===null))return self::failure('stale_context');
             $now=time();
             $q=$pdo->prepare("UPDATE manager_prepared_replies SET status='ready',proposal_json=?,proposal_sha256=?,prepared_at=?,expires_at=? WHERE job_id=? AND status='pending' AND context_revision=? AND instruction_revision=? AND expires_at>?");
             $q->execute([$json,$hash,self::utc($now),self::utc($now+self::TTL_SECONDS),$jobId,$expectedRevision,self::instructionRevision(),self::utc($now)]);
@@ -790,6 +791,14 @@ final class ManagerPreparedReplyService
             && !hash_equals($row['job_id'],self::automaticJobId((int)$row['conversation_id'],$source['id'])))return null;
         $owner=$takenOwner??(int)$row['manager_id'];
         $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner);
+        if($owner===0&&empty($snapshot['ok'])){
+            // A take can commit between the policy read and the first snapshot.
+            $takenOwner=self::waitingTakeOwner($pdo,$row);
+            if($takenOwner!==null){
+                $owner=$takenOwner;
+                $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner);
+            }
+        }
         if($takenOwner!==null){
             $snapshot['revision']=$snapshot['preparation_revision']??null;
             if(self::waitingTakeOwner($pdo,$row)!==$takenOwner)return null;
