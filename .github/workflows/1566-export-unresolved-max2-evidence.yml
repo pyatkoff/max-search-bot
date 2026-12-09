@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'db07796cfe423d6b6af0d4daa0907084b87c3dbc' &&
+      github.event.before == 'fd3d364266bdc1ff0f4202a56b41549e6e572acf' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -439,6 +439,9 @@ jobs:
               'other': [row for row in rows if row['media'] not in (['image'], ['video'])],
               'unresolved': [row for row in rows if row['hold_reason'] == 'identity_unconfirmed'],
               'catalog': result['catalog_export'],
+              'exact_source_matches': result['exact_canonical_source_matches']['channel_anytoour'],
+              'exact_caption_media_pairs': result['exact_caption_media_pairs'],
+              'copied_candidates_with_old_registry_tv': result['copied_candidates_with_old_registry_tv'],
           }
           Path('pub/max-archive-registry.json').write_text(json.dumps(output, ensure_ascii=False, indent=2) + '\n')
           print('MAX_ARCHIVE_REGISTRY ' + json.dumps({key: value for key, value in output.items()
