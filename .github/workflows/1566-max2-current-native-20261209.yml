@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'c1ecff4003b8775012f08c20d6a4b71738203af7'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '1db5875d1de3977f94475b79e5418370271f6b49'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -89,7 +89,157 @@ jobs:
                   JOIN (SELECT vv.publication_id,MAX(vv.id) AS original_version
                         FROM post_versions vv JOIN post_publications p ON p.id=vv.publication_id
                         WHERE p.post_channel_id=? AND vv.write_attempts=1
-                          AND JSON_UNQUOTE(JSON_EXTRACT(vv.snapshot_json,'$.metadata.reviewed_max2_wave_sha256')) REGEXP '^[a-f0-9]{64}$'
+                          AND (JSON_UNQUOTE(JSON_EXTRACT(vv.snapshot_json,'$.metadata.reviewed_max2_wave_sha256')) REGEXP '^[a-f0-9]{64}
+                          AND ((vv.state='sent' AND JSON_UNQUOTE(JSON_EXTRACT(vv.receipt_json,'$.verified'))='true')
+                               OR (vv.id=25722 AND p.id=4429 AND vv.state='unknown' AND vv.error_reason='max2_wave_readback_required'))
+                        GROUP BY vv.publication_id) originals ON originals.original_version=v.id
+                  WHERE pp.post_channel_id=? ORDER BY pp.id");
+              $historical->execute([(int)$channel['id'],(int)$channel['id']]);
+              $rows=$historical->fetchAll(PDO::FETCH_ASSOC);
+              $historical->closeCursor();
+              Reader\requirePost(count($rows)===218,'max2_original_scope_changed_'.count($rows));
+              $leasePath = Reader\POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+              $lease = null;
+              if ($apply) {
+                  Reader\requirePost(realpath($leasePath)===$leasePath && is_file($leasePath),'max2_editor_mutex_missing');
+                  $lease=fopen($leasePath,'rb');
+                  Reader\requirePost(is_resource($lease) && Reader\acquireRankedPriceLease($lease,$leasePath,175000),'max_transfer_content_editor_busy');
+              }
+              $seen = [];
+              $out = [];
+              $verify = static function (array $candidate,array $observed,string $mode): array {
+                  return ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($candidate,$observed,$mode);
+              };
+              foreach ($rows as $item) {
+                  $id=(int)$item['publication_id'];
+                  $version=(int)$item['version_id'];
+                  $mid=$item['external_message_id'];
+                  $original=json_decode($item['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+                  $priorReceipt=json_decode($item['receipt_json'],true,64,JSON_THROW_ON_ERROR);
+                  $hotel=$original['metadata']['hotel_catalog_id']??null;
+                  Reader\requirePost(is_int($hotel) && $hotel>0 && !isset($seen[$hotel]),'max2_original_hotel_duplicate');
+                  $seen[$hotel]=true;
+                  $rec=['mid'=>$mid,'tvid'=>$hotel,'publication_id'=>$id,'original_version'=>$version];
+                  $lock=null;
+                  try {
+                      if ($apply) {
+                          $lockName=ChannelPostRegistryService::reviewedMaxMediaLockName($mid,$channelId);
+                          $sql=$pdo->prepare('SELECT GET_LOCK(?,0)');
+                          $sql->execute([$lockName]);
+                          $locked=(int)$sql->fetchColumn()===1;
+                          $sql->closeCursor();
+                          Reader\requirePost($locked,'max2_target_busy');
+                          $lock=$lockName;
+                      }
+                      $current=$registry->publication($id);
+                      Reader\requirePost(is_array($current)&&$current['channel_id']===$channelId
+                          && $current['external_message_id']===$mid,'max2_registry_identity_changed');
+                      $activeHotel=(int)($current['snapshot']['metadata']['hotel_catalog_id']??0);
+                      if ($activeHotel===$hotel && $current['state']==='sent' && $item['state']==='sent') {
+                          $out[]=$rec+['state'=>'already_bound','active_version'=>$current['version_id']];
+                          continue;
+                      }
+                      Reader\requirePost(in_array($activeHotel,[0,$hotel],true)&&$current['state']==='sent'
+                          && ($current['claim_token']??null)===null && ($current['claimed_at']??null)===null,
+                          'max2_current_binding_changed');
+                      Reader\requirePost($activeHotel===$hotel||!$registry->reviewedMaxHotelAlreadyBound($hotel),'max2_current_hotel_duplicate');
+                      $publishedMode=array_column($original['attachments']??[],'type')===['video']?'scoped_media_button':'media_caption';
+                      $expected=$current;
+                      $expected['snapshot']=$original;
+                      $expected['publication_button_text']=ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA;
+                      $button=ChannelPostButtonTransport::buttonUrl($expected);
+                      $help=['channel_id'=>$channelId,'message_id'=>$mid,
+                          'url'=>'https://max.ru/channel_anytoour/'.rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=')];
+                      [, $observed]=Reader\maxTransferRead($help,array_column($original['attachments']??[],'type'));
+                      $proof=$verify($expected,$observed,$publishedMode);
+                      Reader\requirePost(ChannelPostIncomingAdapter::contentFingerprint($current['snapshot'],$button,$channel['bot_url'])
+                          === ChannelPostIncomingAdapter::contentFingerprint($observed,$button,$channel['bot_url'])
+                          && ChannelPostIncomingAdapter::containsOnlyButton($current['snapshot'],$button,
+                              ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA),'max2_current_native_content_changed');
+                      if (!$apply) {
+                          $out[]=$rec+['state'=>'preview_ready','active_version'=>$current['version_id']];
+                          continue;
+                      }
+                      $checkedVersion=$current['version_id'];
+                      $pdo->beginTransaction();
+                      try {
+                          $q=$pdo->prepare("SELECT current_version_id FROM post_publications WHERE id=? AND post_channel_id=? AND external_message_id=? FOR UPDATE");
+                          $q->execute([$id,(int)$channel['id'],$mid]);
+                          $same=(int)$q->fetchColumn()===$checkedVersion;
+                          $q->closeCursor();
+                          Reader\requirePost($same,'max2_current_version_changed');
+                          $q=$pdo->prepare("SELECT id,state,claim_token,claimed_at,content_hash,snapshot_json
+                              FROM post_versions WHERE publication_id=? AND id=? FOR UPDATE");
+                          $q->execute([$id,$checkedVersion]);
+                          $lockedCurrent=$q->fetch(PDO::FETCH_ASSOC);
+                          $q->closeCursor();
+                          Reader\requirePost(is_array($lockedCurrent)&&$lockedCurrent['state']==='sent'
+                              && $lockedCurrent['claim_token']===null && $lockedCurrent['claimed_at']===null
+                              && hash_equals($current['content_hash'],$lockedCurrent['content_hash'])
+                              && $current['snapshot_json']===$lockedCurrent['snapshot_json'],'max2_current_version_changed');
+                          Reader\requirePost($activeHotel===$hotel||!$registry->reviewedMaxHotelAlreadyBound($hotel),'max2_current_hotel_duplicate');
+                          $now=gmdate('Y-m-d H:i:s');
+                          if ($item['state']==='unknown') {
+                              Reader\requirePost($id===4429&&$version===25722&&$hotel===1494,'max2_original_receipt_unconfirmed');
+                              $matchedOriginal=$proof+['verified'=>true,'button_verified'=>true,'content_preserved'=>true,
+                                  'write_attempts'=>1,'reconciled'=>true,'reconciliation_provider_writes'=>0,
+                                  'plan_digest'=>$original['metadata']['reviewed_max2_wave_sha256']];
+                              $q=$pdo->prepare("UPDATE post_versions SET state='sent',error_reason='',receipt_json=?,updated_at=?
+                                  WHERE id=? AND publication_id=? AND state='unknown' AND write_attempts=1 AND claim_token IS NULL
+                                  AND error_reason='max2_wave_readback_required'");
+                              $q->execute([json_encode($matchedOriginal,JSON_THROW_ON_ERROR),$now,$version,$id]);
+                              Reader\requirePost($q->rowCount()===1,'max2_original_receipt_unconfirmed');
+                          }
+                          $q=$pdo->prepare('SELECT MAX(version_number) FROM post_versions WHERE publication_id=?');
+                          $q->execute([$id]);
+                          $versionNumber=(int)$q->fetchColumn()+1;
+                          $q->closeCursor();
+                          $snapshot=$current['snapshot'];
+                          $snapshot['metadata']['hotel_catalog_id']=$hotel;
+                          $snapshot['metadata']['max2_reconciled_original_version']=$version;
+                          $receipt=$proof+['verified'=>true,'button_verified'=>true,'content_preserved'=>true,'write_attempts'=>0,
+                              'reconciled_original_version'=>$version,'adopted_from_version_id'=>$checkedVersion,
+                              'plan_digest'=>$original['metadata']['reviewed_max2_wave_sha256']];
+                          $q=$pdo->prepare("INSERT INTO post_versions
+                              (publication_id,version_number,content_hash,snapshot_json,state,write_attempts,error_reason,receipt_json,created_at,updated_at)
+                              VALUES (?,?,?,?,'sent',0,'',?,?,?)");
+                          $q->execute([$id,$versionNumber,$lockedCurrent['content_hash'],
+                              json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),
+                              json_encode($receipt,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$now,$now]);
+                          $new=(int)$pdo->lastInsertId();
+                          $q=$pdo->prepare('UPDATE post_publications SET current_version_id=? WHERE id=? AND current_version_id=?');
+                          $q->execute([$new,$id,$checkedVersion]);
+                          Reader\requirePost($q->rowCount()===1,'max2_current_version_changed');
+                          $pdo->commit();
+                      } finally { if ($pdo->inTransaction()) $pdo->rollBack(); }
+                      $verified=$registry->publication($id);
+                      Reader\requirePost(($verified['state']??null)==='sent'
+                          && (int)($verified['snapshot']['metadata']['hotel_catalog_id']??0)===$hotel,
+                          'max2_reconciled_binding_readback_missing');
+                      $out[]=$rec+['state'=>'reconciled','active_version'=>$verified['version_id']];
+                  } catch (Throwable $e) {
+                      $reason=$e->getMessage();
+                      $out[]=$rec+['state'=>'hold','reason'=>preg_match('/\A[a-z0-9_]{3,100}\z/D',$reason)?$reason:Reader\transferReason($e)];
+                  } finally {
+                      if ($lock!==null) {
+                          $unlock=$pdo->prepare('SELECT RELEASE_LOCK(?)');
+                          $unlock->execute([$lock]);
+                          $unlock->closeCursor();
+                      }
+                  }
+              }
+              if (is_resource($lease)) fclose($lease);
+              echo json_encode(['provider_writes'=>0,'apply'=>$apply,'report'=>$out],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          } catch (Throwable $e) {
+              echo json_encode(['provider_writes'=>0,'exception'=>get_class($e),'error'=>Reader\transferReason($e)],JSON_THROW_ON_ERROR),PHP_EOL;
+              exit(2);
+          }
+          PHP
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+
+                               OR (p.id=4305 AND vv.id=25308))
                           AND ((vv.state='sent' AND JSON_UNQUOTE(JSON_EXTRACT(vv.receipt_json,'$.verified'))='true')
                                OR (vv.id=25722 AND p.id=4429 AND vv.state='unknown' AND vv.error_reason='max2_wave_readback_required'))
                         GROUP BY vv.publication_id) originals ON originals.original_version=v.id
