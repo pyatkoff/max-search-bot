@@ -496,10 +496,12 @@ final class ManagerPreparedReplyService
         $pdo=ConversationDb::connection();
         $row=self::load($pdo,$jobId);
         if($row===null||$row['status']!=='pending'||!self::currentRow($row))return null;
-        $q=$pdo->prepare("SELECT metadata_json FROM messages WHERE id=? AND conversation_id=? AND direction='inbound' AND sender_type='customer'");
-        $q->execute([(int)$row['latest_message_id'],(int)$row['conversation_id']]);
-        $recorded=ConversationRecordClock::read($q->fetchColumn());
-        $q->closeCursor();
+        $cid=(int)$row['conversation_id'];
+        $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $q=$pdo->prepare('SELECT id,metadata_json FROM messages WHERE id='.ManagerPreparationEligibility::latestSql('?',$driver));
+        $q->execute([$cid]);$input=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        if(!$input||self::automaticJobId($cid,(int)$input['id'])!==$jobId)return null;
+        $recorded=ConversationRecordClock::read($input['metadata_json']);
         if($recorded!==null&&time()<$recorded+2)return null;
         return (int)$row['conversation_id'];
     }
@@ -730,7 +732,7 @@ final class ManagerPreparedReplyService
         $id=self::automaticJobId($cid,$input['id']);
         $row=self::lockedJob($pdo,$id);
         $ready=false;
-        if($row&&$last===$input['id']&&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===$input['id']
+        if($row&&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===$last
             &&$row['status']==='ready'&&self::currentRow($row)&&self::readyTimes($row)
             &&($row['customer_input_revision']??null)===$input['revision']
             &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)){

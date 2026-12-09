@@ -13,10 +13,12 @@ final class ManagerGhostTextTelemetry
     public static function record(int $cid,int $manager,int $message,string $event): bool
     {
         if(ProjectConfig::projectId()!=='anytour'||!in_array($event,self::UI,true)||$cid<1||$manager<1||$message<1)return false;
-        $suggestion=ManagerAutomaticDraftService::suggestion($cid,$manager,$message);
-        if(($suggestion['last_tourist_message_id']??null)!==$message)return false;
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())return false;
+        $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
+        $latest->execute([$cid]);$displayedLatest=(int)$latest->fetchColumn();$latest->closeCursor();
+        $suggestion=ManagerAutomaticDraftService::suggestion($cid,$manager,$displayedLatest);
+        if(($suggestion['last_tourist_message_id']??null)!==$message)return false;
         $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
         $type='manager_ghost_'.$event;
 
@@ -30,7 +32,7 @@ final class ManagerGhostTextTelemetry
 
             $q=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
             $q->execute([$cid]);$latest=(int)$q->fetchColumn();$q->closeCursor();
-            if($latest!==$message||!ManagerPreparationPolicy::effective($pdo,$manager,$cid,'anytour')['allowed'])return false;
+            if($latest!==$displayedLatest||!ManagerPreparationPolicy::effective($pdo,$manager,$cid,'anytour')['allowed'])return false;
 
             $q=$pdo->prepare("SELECT event_type,payload_json FROM conversation_events WHERE conversation_id=?
                 AND actor_type='manager' AND actor_id=? AND event_type IN ('manager_ghost_shown','manager_ghost_accepted','manager_ghost_edited')

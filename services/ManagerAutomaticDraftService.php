@@ -171,7 +171,7 @@ final class ManagerAutomaticDraftService
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
         if(ManagerPreparationEligibility::source($pdo,$conversationId)!==$source)return null;
-        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'draft'=>$proposal['draft'],
+        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
     }
 }

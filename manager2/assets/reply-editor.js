@@ -104,9 +104,13 @@
   reply.addEventListener('input',event=>{
     if(!event.isTrusted||!acceptedGhost)return;
     const latest=S.detail?.messages?.at(-1);
-    if(S.current===acceptedGhost.conversationId&&Number(latest?.id)===acceptedGhost.messageId
-      &&reply.value!==acceptedGhost.text)reportGhost('edited',acceptedGhost);
-    acceptedGhost=null;
+    if(Number(S.current)!==acceptedGhost.conversationId||Number(latest?.id)!==acceptedGhost.latestMessageId){
+      acceptedGhost=null;return;
+    }
+    if(reply.value!==acceptedGhost.text){
+      reportGhost('edited',acceptedGhost);
+      acceptedGhost=null;
+    }
   });
   function currentSuggestion(){
     const detail=S.detail,draft=detail?.draft_suggestion;
@@ -115,12 +119,16 @@
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length||draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
-    const latest=detail.messages?.at(-1),id=Number(latest?.id);
-    if(!Number.isSafeInteger(id)||id<1||latest.sender_type!=='customer'||draft.last_tourist_message_id!==id)return null;
+    const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
+    const id=draft.last_tourist_message_id;
+    if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(latestId))return null;
+    if(draft.latest_message_id===undefined){
+      if(latest.sender_type!=='customer'||id!==latestId)return null;
+    }else if(draft.latest_message_id!==latestId||id>latestId)return null;
     const key=JSON.stringify([S.manager.id,S.current,id]);
     const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
     if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
-    return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id};
+    return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
   }
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';

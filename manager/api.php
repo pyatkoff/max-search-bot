@@ -40,7 +40,7 @@ if($action==='login'){
 // Healthy startup and queue polling need only the existing project metadata.
 // Preserve the legacy startup recovery if the read-only check refuses.
 $startupRead=in_array($action,['me','list','counts'],true);
-if(($startupRead||in_array($action,['detail','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
+if(($startupRead||in_array($action,['detail','ghost_text_event','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
     try{ProjectAccessService::initializeReadOnly();}
     catch(Throwable $ignored){if(!$startupRead)out(['ok'=>false,'error'=>'project_unavailable'],503);}
 }

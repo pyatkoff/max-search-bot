@@ -970,6 +970,8 @@ function preparedReplySolAutomatic(): void
 
     $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
     $post(6,time()-5);
+    $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel)
+        VALUES (7,101,'outbound','ai','Менеджер подключится.','2026-10-19 10:02:00','max')");
     $inFlight=ManagerAutomaticDraftService::request(101,6);
     $result=ManagerAutomaticDraftService::run($inFlight,true,static function()use($take,$draft):array{
         $take();
@@ -977,7 +979,8 @@ function preparedReplySolAutomatic(): void
     });
     preparedReplyCheck('taking the chat during generation keeps the same result and new input invalidates it',
         $result['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,5)===null
-        &&(ManagerAutomaticDraftService::suggestion(101,1,6)['draft']??null)==='Откуда вылет?');
+        &&(ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?'
+        &&(ManagerAutomaticDraftService::suggestion(101,1,7)['last_tourist_message_id']??null)===6);
 }
 
 function preparedReplyAutomaticFreshness(): void
