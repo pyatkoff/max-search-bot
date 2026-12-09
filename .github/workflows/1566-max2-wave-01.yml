@@ -1,4 +1,4 @@
-name: "#1566 Apply MAX2 existing-post wave 01"
+name: "#1566 Apply MAX2 existing-post waves after the first 25"
 on:
   push:
     branches: [ops/1566-max2-wave-01-20261209]
@@ -9,9 +9,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   transfer:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '488ee65560fd581b02be1d64857d61afbc69a8b1' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '8179297d8dd73b3e18f9d6b2a93e791c3faa9815' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 48
     steps:
       - name: Require exact released MAX2 editor and terminal slot
         env:
@@ -82,43 +82,58 @@ jobs:
           dir=$(mktemp -d)
           trap 'rm -rf -- "$dir"' EXIT
           editor=tools/anytour_existing_post_max_transfer.php
-          if ! php "$editor" --prepare-max2-wave "$app" > "$dir/prepared.json"; then
-            cat "$dir/prepared.json"
-            exit 2
-          fi
-          php -r '
-              $data=json_decode(file_get_contents($argv[1]),true,64,JSON_THROW_ON_ERROR);
-              if (($data["ok"]??null)!==true || ($data["first_hotel_verified"]??null)!==true
-                  || !is_string($data["plan_json"]??null) || !is_string($data["plan_sha256"]??null)
-                  || !hash_equals(hash("sha256",$data["plan_json"]),$data["plan_sha256"])) exit(2);
-              $plan=json_decode($data["plan_json"],true,32,JSON_THROW_ON_ERROR);
-              $rows=$plan["rows"]??[];
-              if (!is_array($rows) || !array_is_list($rows) || count($rows)<1 || count($rows)>25) exit(2);
-              if (file_put_contents($argv[2],$data["plan_json"])!==strlen($data["plan_json"])) exit(2);
-              echo $data["plan_sha256"];
-          ' "$dir/prepared.json" "$dir/plan.json" > "$dir/digest"
-          digest=$(cat "$dir/digest")
-          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
-          for attempt in {1..18}; do
-            if php "$editor" --apply-max2-wave "$app" "$dir/plan.json" "$digest" > "$dir/receipt.json"; then
-              cat "$dir/receipt.json"
-              exit 0
-            fi
-            if ! php -r '$v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
-                exit((($v["reason"]??null)==="max_transfer_content_editor_busy" && ($v["provider_write_attempts"]??null)===0 && empty($v["rows"]))?0:1);' "$dir/receipt.json"; then
-              cat "$dir/receipt.json"
+          remaining=192
+          for wave in {2..12}; do
+            limit=$(( remaining < 25 ? remaining : 25 ))
+            if (( limit == 0 )); then break; fi
+            if ! php "$editor" --prepare-max2-wave "$app" > "$dir/prepared.json"; then
+              php -r '$v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
+                  unset($v["plan_json"]); echo json_encode($v,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;' "$dir/prepared.json"
               exit 2
             fi
-            if (( attempt < 18 )); then sleep 10; fi
+            php -r '
+                $data=json_decode(file_get_contents($argv[1]),true,64,JSON_THROW_ON_ERROR);
+                if (($data["ok"]??null)!==true || ($data["first_hotel_verified"]??null)!==true
+                    || !is_string($data["plan_json"]??null) || !is_string($data["plan_sha256"]??null)
+                    || !hash_equals(hash("sha256",$data["plan_json"]),$data["plan_sha256"])) exit(2);
+                $plan=json_decode($data["plan_json"],true,32,JSON_THROW_ON_ERROR);
+                $rows=$plan["rows"]??[];
+                if (!is_array($rows) || !array_is_list($rows) || count($rows)<1 || count($rows)>25) exit(2);
+                $plan["rows"]=array_slice($rows,0,(int)$argv[3]);
+                $bytes=json_encode($plan,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+                if (file_put_contents($argv[2],$bytes)!==strlen($bytes)) exit(2);
+                echo hash("sha256",$bytes);
+            ' "$dir/prepared.json" "$dir/plan.json" "$limit" > "$dir/digest"
+            digest=$(cat "$dir/digest")
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+            printf 'MAX2_WAVE_START %s remaining=%s digest=%s\n' "$wave" "$remaining" "$digest"
+            for attempt in {1..18}; do
+              if php "$editor" --apply-max2-wave "$app" "$dir/plan.json" "$digest" > "$dir/receipt.json"; then break; fi
+              if ! php -r '$v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
+                  exit((($v["reason"]??null)==="max_transfer_content_editor_busy" && ($v["provider_write_attempts"]??null)===0 && empty($v["rows"]))?0:1);' "$dir/receipt.json"; then
+                break
+              fi
+              if (( attempt < 18 )); then sleep 10; fi
+            done
+            cat "$dir/receipt.json"
+            sent=$(php -r '
+                $v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
+                if (($v["mode"]??null)!=="max2_wave_apply" || !empty($v["reason"])) exit(2);
+                $sent=count(array_filter($v["rows"]??[],static fn($r)=>($r["status"]??null)==="sent"));
+                if (($v["provider_write_attempts"]??null)!==$sent) exit(2);
+                echo $sent;
+            ' "$dir/receipt.json")
+            if (( sent == 0 )); then exit 2; fi
+            remaining=$((remaining - sent))
+            printf 'MAX2_WAVE_VERIFIED %s sent=%s remaining=%s\n' "$wave" "$sent" "$remaining"
           done
-          cat "$dir/receipt.json"
-          exit 2
+          test "$remaining" -eq 0
           SERVER
       - name: Retain the original edit receipts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: max2-wave-01-receipts
+          name: max2-remaining-wave-receipts
           path: max2-wave-receipt.jsonl
           if-no-files-found: ignore
       - name: Remove runner connection material
