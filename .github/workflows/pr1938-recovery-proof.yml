@@ -1,0 +1,43 @@
+name: APP exact PR1938 pre-checkout recovery proof
+on:
+  push:
+    branches: [ops/pr1938-recovery-proof-4ef15d1a]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  proof:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact proposed recovery source
+        uses: actions/checkout@v4
+        with:
+          ref: 4ef15d1a41ea4a8bb7e8c8abd695749e5ac066a0
+          persist-credentials: false
+      - name: Verify the original Deploy and terminal state without writes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const api = R.makeReadApi(process.env.GITHUB_TOKEN);
+          const p = R.UNSTARTED_FORWARD_1938;
+          (async () => {
+            R.requireValue((await api('GET', R.API_ROOT + '/git/ref/heads/main')).object.sha === p.sha, 'main_changed');
+            const original = await R.proveUnstartedDeployment(api, p.pr);
+            const location = await R.readRecord(api);
+            R.requireValue(location.blob === p.blob && location.record_digest === p.record_digest &&
+              location.record.sha === p.application_sha, 'previous_diagnostic_changed');
+            const lease = await api('GET', R.API_ROOT + '/issues/comments/' + p.comment_id);
+            R.requireValue(lease.user.id === p.owner_id && lease.updated_at === p.updated_at &&
+              lease.body === 'PR1938: выпуск занят', 'original_lease_changed');
+            process.stdout.write(JSON.stringify(original) + '\n');
+          })().catch(error => {
+            process.stderr.write('recovery_proof_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
