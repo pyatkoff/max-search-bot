@@ -59,7 +59,8 @@ jobs:
               fi
             ')"; then
               printf '%s_BOT_CRON_READ=UNKNOWN\n' "$label" >&2
-              return 1
+              read_failed=1
+              return 0
             fi
             matches="$(printf '%s\n' "$raw" | sed '/^[[:space:]]*#/d' | grep -E '(^|[[:space:]])([^#[:space:]]*/)?(cron_followup\.php|metrika_queue\.php)([[:space:]]|$)' || true)"
             count="$(printf '%s\n' "$matches" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
@@ -67,8 +68,12 @@ jobs:
             printf '%s\n' "$matches" | sed -E 's#(cron_followup\.php|metrika_queue\.php).*#\1#' | sed "s/^/${label}_BOT_CRON=/"
             printf '%s\n' "$count" > "$RUNNER_TEMP/${label,,}_bot_cron_count"
           }
+          read_failed=0
           inspect "$RUNNER_TEMP/prod_key" "$DEPLOY_USER@$DEPLOY_HOST" LEGACY
           inspect "$RUNNER_TEMP/standby_key" "$STANDBY_DEPLOY_USER@$STANDBY_DEPLOY_HOST" NEW
+          if (( read_failed != 0 )); then
+            exit 1
+          fi
 
           legacy="$(cat "$RUNNER_TEMP/legacy_bot_cron_count")"
           new="$(cat "$RUNNER_TEMP/new_bot_cron_count")"
