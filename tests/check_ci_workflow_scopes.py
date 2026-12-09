@@ -477,24 +477,32 @@ check('release-slot-close:v1' in (root/'docs/RELEASE_PRIORITY.md').read_text(),
       'single existing publisher opt-in is documented')
 
 
-# CORE retains its original proof jobs. The Manager2 input prepares only the independent artifact.
+# CORE retains its original proof jobs; UI source refs have a separate, read-only router.
 deployment = load('deploy.yml')
 dj = deployment['jobs']
 core_jobs = {'verify-inventory','verify-syntax','verify-groups','deploy','verify'}
-check(set(dj) == core_jobs | {'manager2-source','manager2-package'},
-      'only the dedicated Manager2 input can add deployment workflow jobs')
+check(set(dj) == core_jobs, 'CORE keeps only its canonical deployment proof jobs')
 deployment_events = deployment.get('on', deployment.get(True))
-check(deployment_events == {'push': {'branches': ['main', 'manager2-release/pr-*']}, 'workflow_dispatch': None},
-      'Manager2 uses the reviewed source ref and CORE keeps its existing inputs')
+check(deployment_events == {'push': {'branches': ['main']}, 'workflow_dispatch': None}
+      and deployment['concurrency'] == {'group':'production-deploy','cancel-in-progress':False},
+      'only main can use the CORE concurrency group')
 check(dj['verify-syntax']['if'] == "github.ref == 'refs/heads/main'"
       and dj['deploy']['needs'] == ['verify-inventory','verify-syntax','verify-groups']
       and dj['deploy']['if'] == "always() && github.ref == 'refs/heads/main'",
       'CORE retains its fatal source aggregate and stays outside Manager2 requests')
-check(dj['manager2-package']['needs'] == 'manager2-source'
-      and dj['manager2-package']['uses'] == './.github/workflows/manager2-ui-package.yml'
-      and dj['manager2-package']['with']['action'] == 'package'
-      and 'secrets' not in dj['manager2-package']
-      and 'write' not in dj['manager2-package']['permissions'].values(),
+routing = load('manager2-ui-route.yml')
+routing_events = routing.get('on', routing.get(True))
+rj = routing['jobs']
+check(routing_events == {'push': {'branches': ['manager2-release/pr-*']}}
+      and routing['concurrency'] == {'group':'manager2-release-routing','cancel-in-progress':False}
+      and set(rj) == {'manager2-source','manager2-package'}
+      and all(level == 'read' for level in routing['permissions'].values()),
+      'Manager2 uses its own reviewed source refs and read-only routing group')
+check(rj['manager2-package']['needs'] == 'manager2-source'
+      and rj['manager2-package']['uses'] == './.github/workflows/manager2-ui-package.yml'
+      and rj['manager2-package']['with']['action'] == 'package'
+      and 'secrets' not in rj['manager2-package']
+      and 'write' not in rj['manager2-package']['permissions'].values(),
       'routing may build one reviewed Manager2 package without production access')
 manager2_release = load('manager2-ui-package.yml')
 manager2_publish = manager2_release['jobs']['publish']
