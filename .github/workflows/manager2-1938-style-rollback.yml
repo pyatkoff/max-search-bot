@@ -1,0 +1,145 @@
+name: Restore bundled Manager2 stylesheet for PR1938
+
+on:
+  push:
+    branches: [ops/manager2-1938-style-rollback-b1dba2b4]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+
+concurrency:
+  group: anytour-manager2-1938-style-readback
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: b1dba2b40091e2539d14a51893f18dd36d255a81
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-1938-style-rollback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-1938-style-rollback-b1dba2b4' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'style_rollback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-1938-style-rollback-b1dba2b4')).object.sha === env.GITHUB_SHA,
+              'style_readback_source_changed');
+            const publisher = await get('/issues/comments/6930365076');
+            const deploy = await get('/actions/runs/48296532289');
+            R.requireValue(publisher.user.id === 226193297 &&
+              publisher.updated_at === '2026-12-09T11:56:23Z' && publisher.body.trim() === 'PR1938: выпуск занят' &&
+              deploy.head_sha === env.TARGET_SHA && deploy.run_attempt === 1 &&
+              deploy.status === 'completed' && deploy.conclusion === 'failure', 'style_rollback_context_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === '61bdbf664ab9bb21ff43f163eed9d753defc525e' && location.record.repository_release?.closure?.binding?.pr === 1946,
+              'style_readback_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('style_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Roll back the exact activation and verify bundled CSS bytes
+        env:
+          TARGET_SHA: 61bdbf664ab9bb21ff43f163eed9d753defc525e
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" bash -s -- "$root" "$TARGET_SHA" <<'REMOTE'
+          set -euo pipefail
+          cd -P -- "$1"
+          app="$PWD"
+          installed="$2"
+          css=698966e6a632cae03a64c3464889f7f986bd69449facdd38bdf5f2c9f561b7c9
+          contract=91edaf8c32dfd758c85c01ce7aa8469aae4e135f58347527692e71d8ba63e704
+          activation=manager2-style-adopt-698966e6-91edaf8c
+          operation=manager2-style-1938-to-bundled-b1dba2b4
+          root="$(dirname "$app")/max-search-bot-private-logs/manager2-style-releases"
+          expected="$root/$css-$contract"
+          test "$(git rev-parse HEAD)" = "$installed"
+          git diff --quiet
+          git diff --cached --quiet
+          test ! -e "$root/pending.json" && test ! -L "$root/pending.json"
+          test "$(readlink "$root/current")" = "$expected"
+          test "$(realpath -e "$expected")" = "$expected"
+          test -f "$expected/style.css" && test ! -L "$expected/style.css"
+          test "$(sha256sum "$expected/style.css" | cut -d' ' -f1)" = "$css"
+          test "$(sha256sum manager2/assets/manager2.css | cut -d' ' -f1)" = "$css"
+          test "$(php -r 'require "services/Manager2WorkspaceStyle.php"; echo Manager2WorkspaceStyle::contractPin(getcwd());')" = "$contract"
+          receipt="$(node tools/manager2_style_release.js rollback "$app" "$installed" "$activation" "$operation" --contract-sha256="$contract")"
+          node -e '
+            const a = require("node:assert/strict");
+            const [wire, css, contract, activation, operation, sha] = process.argv.slice(1);
+            const r = JSON.parse(wire);
+            a.equal(r.contract, "manager2-style-operation-v1");
+            a.equal(r.request.action, "rollback");
+            a.equal(r.request.activation, activation);
+            a.equal(r.request.operation, operation);
+            a.equal(r.from, css + "-" + contract);
+            a.equal(r.to, "bundled");
+            a.equal(r.state, "rolled_back");
+            a.equal(r.contract_sha256, contract);
+            a.equal(r.application_sha, sha);
+          ' "$receipt" "$css" "$contract" "$activation" "$operation" "$installed"
+          test "$(git rev-parse HEAD)" = "$installed"
+          test ! -e "$root/current" && test ! -L "$root/current"
+          test ! -e "$root/pending.json" && test ! -L "$root/pending.json"
+          href="$(php -r 'require "services/Manager2WorkspaceStyle.php"; echo Manager2WorkspaceStyle::href(getcwd());')"
+          [[ "$href" =~ ^/manager2/assets/manager2\.css\?v=[0-9]+$ ]]
+          served="$(curl --fail --silent --show-error --proto '=https' --max-time 12 "https://app.anytoour.ru$href" | sha256sum | cut -d' ' -f1)"
+          test "$served" = "$css"
+          digest="$(printf '%s\n' "$receipt" | sha256sum | cut -d' ' -f1)"
+          printf 'MANAGER2_STYLE_ROLLBACK application=%s stylesheet_sha256=%s receipt_sha256=%s operation=%s current=bundled\n' "$installed" "$served" "$digest" "$operation"
+          REMOTE
