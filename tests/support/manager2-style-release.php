@@ -68,9 +68,9 @@ function manager2StyleReleaseChecks(string $repository): void
         checkManager2('only the bundled stylesheet is selected before activation',
             str_starts_with($bundledLink, '/manager2/assets/manager2.css?v=')
             && $bundledStatus === '200' && $bundledBody === $style);
-        $lock = dirname($releaseRoot).'/hotel-catalogue-releases/operation.lock';
+        $lock = $releaseRoot.'/operation.lock';
         checkManager2('style preflight requires the existing deployment lock without creating it',
-            $run($preflight, 1)[1] === 'ENOENT' && !file_exists($lock) && !file_exists($releaseRoot));
+            $run($preflight, 1)[1] === 'ENOENT' && !file_exists($lock) && !file_exists($releaseRoot.'/operations'));
         $guard($application, 0);
         $first = $receipt($preflight);
         $git([...array_slice($commit, 0, -1), '--allow-empty', '-qm', 'unrelated application release']);
@@ -81,18 +81,28 @@ function manager2StyleReleaseChecks(string $repository): void
             && $second === array_replace($first, ['application_sha' => $next])
             && $second['candidate_version'] === $hash.'-'.Manager2WorkspaceStyle::contractPin($app)
             && $second['previous'] === 'bundled' && $second['css'] === $app.'/'.Manager2WorkspaceStyle::BUNDLED
-            && !file_exists($releaseRoot) && Manager2WorkspaceStyle::href($app) === $bundledLink);
+            && !file_exists($releaseRoot.'/operations') && Manager2WorkspaceStyle::href($app) === $bundledLink);
+        $catalogueLock = fopen(dirname($releaseRoot).'/hotel-catalogue-releases/operation.lock', 'r');
+        if ($catalogueLock === false || !flock($catalogueLock, LOCK_EX | LOCK_NB)) {
+            throw new RuntimeException('style_fixture_catalogue_lock_failed');
+        }
+        try {
+            checkManager2('an occupied catalogue lock allows independent style preflight',
+                $receipt($preflight) === $second && !is_file($releaseRoot.'/pending.json'));
+        } finally {
+            fclose($catalogueLock);
+        }
         $lockHandle = fopen($lock, 'r');
         if ($lockHandle === false || !flock($lockHandle, LOCK_EX | LOCK_NB)) throw new RuntimeException('style_fixture_lock_failed');
         try {
-            checkManager2('style preflight refuses during the existing exclusive writer lock',
-                $run($preflight, 1)[1] === 'catalogue_operation_busy' && !file_exists($releaseRoot));
+            checkManager2('style preflight refuses during its own exclusive activation lock',
+                $run($preflight, 1)[1] === 'catalogue_operation_busy' && !file_exists($releaseRoot.'/operations'));
         } finally {
             fclose($lockHandle);
         }
         checkManager2('style preflight refuses an unapproved stylesheet digest',
             $run([...$cli,'preflight-bundled',$app,str_repeat('0',64)], 1)[1] === 'manager2_style_digest_mismatch'
-            && !file_exists($releaseRoot));
+            && !file_exists($releaseRoot.'/operations'));
         $git(['reset','--hard',$application]);
         $badHash = $apply;
         $badHash[7] = str_repeat('0',64);

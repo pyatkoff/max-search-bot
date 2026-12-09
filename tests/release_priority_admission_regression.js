@@ -307,12 +307,27 @@ module.exports = async function verifyPublisherAdmission(check = assert.equal) {
     content: R.contentSummary(null, '3e63ed046a3cdd5ae0e12ca431ae0bce59beae7b', unboundSource),
     intent: {"checked_commits":1,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},
   });
-  const checkUnbound = async (change = () => {}, candidate = 1631) => {
-    const f = fixture(unboundSource, unboundRecord);
+  const pr1630 = { source: unboundSource, record: unboundRecord, original: 1630, successor: 1631,
+    deploy: 44587916300, closer: 44590757092, closerJob: 135795803154,
+    head: '204afa0f455a227536f62196eb4f84762fe416b3', updatedAt: '2026-11-19T18:26:59Z' };
+  const pr1933Record = R.releaseRecord({
+    ...receipt('db07796cfe423d6b6af0d4daa0907084b87c3dbc', '48327421828'),
+    reported_at: '2026-12-09T14:53:23Z',
+  }, { sha: 'db07796cfe423d6b6af0d4daa0907084b87c3dbc', id: '48327421828', attempt: 1, event: 'push' }, {
+    content: R.contentSummary(null, '32bf2773407eb912785eecd0cc85d3596d85d73e', 'db07796cfe423d6b6af0d4daa0907084b87c3dbc'),
+    intent: { checked_commits: 2, coverage: 'registered_markers_and_reserved_families',
+      matched_commits: [], status: 'no_registered_intent' },
+  });
+  const pr1933 = { source: 'db07796cfe423d6b6af0d4daa0907084b87c3dbc', record: pr1933Record,
+    original: 1933, successor: 1953, deploy: 48327421828, closer: 48329447001,
+    closerJob: 148393536496, head: 'fb8bf5f4a685fd04b32718e6adfd40defbd5b1be',
+    updatedAt: '2026-12-09T14:43:47Z' };
+  const checkUnbound = async (change = () => {}, candidate = 1631, original = pr1630) => {
+    const f = fixture(original.source, original.record);
     f.runs.delete(f.wave.own.id);
-    const wave = f.start(unboundSource, 44587916300, 44590757092, 1630);
-    f.pr = { ...f.pr, body: 'Original PR had no publisher binding', updated_at: '2026-11-19T18:26:59Z',
-      head: { ...f.pr.head, sha: '204afa0f455a227536f62196eb4f84762fe416b3' } };
+    const wave = f.start(original.source, original.deploy, original.closer, original.original);
+    f.pr = { ...f.pr, body: 'Original PR had no publisher binding', updated_at: original.updatedAt,
+      head: { ...f.pr.head, sha: original.head } };
     wave.own.status = 'completed';
     wave.own.conclusion = 'success';
     const closerJob = job('release-slot', wave.own, [
@@ -320,16 +335,21 @@ module.exports = async function verifyPublisherAdmission(check = assert.equal) {
       step(R.TERMINAL_BINDING_STEP, 'skipped'),
       step(R.TERMINAL_STEP, 'skipped'),
     ]);
-    closerJob.id = 135795803154;
+    closerJob.id = original.closerJob;
     f.jobs.set(wave.own.id, [closerJob, job('configure', wave.own, [], 'skipped'),
       job('release-slot-recovery', wave.own, [], 'skipped')]);
     change(f, wave, closerJob);
-    await verifyPreviousRelease({ repository, prNumber: candidate, baseSha: unboundSource }, env.GITHUB_TOKEN,
+    await verifyPreviousRelease({ repository, prNumber: candidate, baseSha: original.source }, env.GITHUB_TOKEN,
       async (url, options) => response(await f.api(options.method || 'GET', url.replace('https://api.github.com', ''),
         undefined, options.headers.Accept === 'application/vnd.github.raw+json')));
-    check(f.calls.every(call => call.method === 'GET'), true, 'PR1630 recognition only reads original receipts');
+    check(f.calls.every(call => call.method === 'GET'), true, 'unbound predecessor recognition only reads original receipts');
   };
   await checkUnbound();
+  await checkUnbound(undefined, pr1933.successor, pr1933);
+  await rejects(() => checkUnbound(undefined, 1954, pr1933), 'previous_release_unclosed',
+    'PR1933 cannot admit PR1954 ahead of installation of the separate lock');
+  await rejects(() => checkUnbound(f => { f.pr.merge_commit_sha = base; }, pr1933.successor, pr1933),
+    'previous_unbound_pull_changed', 'a changed predecessor merge SHA refuses the exact transition');
   await rejects(() => checkUnbound(undefined, 1632), 'previous_release_unclosed',
     'the exact unbound predecessor cannot admit an unrelated PR');
   await rejects(() => checkUnbound(f => { f.pr = { ...f.pr, body: slot({ ...publisher, head_sha: f.pr.head.sha }) }; }),
