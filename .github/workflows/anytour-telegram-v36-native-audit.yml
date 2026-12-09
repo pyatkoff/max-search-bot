@@ -1,4 +1,4 @@
-name: "#1566 prepare the remaining identified Telegram photos"
+name: "#1566 prepare the first new video wave after PRICE #5459"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'b6b4d071582d987026e831fde853d491cbdd263c'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '3bbf2b634a0ea240d9f4498241398cbc95cadf6d'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -20,15 +20,16 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/48386697926"
-          test "$(gh api "$run" --jq .head_sha)" = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c'
-          for attempt in {1..140}; do
+          run="$repo/actions/runs/48398674042"
+          test "$(gh api "$run" --jq .head_sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+          for attempt in {1..190}; do
             metadata=$(gh api "$run")
             state=$(jq -er .status <<< "$metadata")
             if [[ "$state" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
-              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c'
-              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1964: установлено, выпуск свободен' ]]; then
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1966: установлено, выпуск свободен' ]] &&
+                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48398779181' --jq .conclusion) == success ]]; then
                 exit 0
               fi
             fi
@@ -83,7 +84,7 @@ jobs:
           use AnyTour\ExistingPostBatch as Reader;
           require_once 'tools/anytour_existing_post_batch.php';
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $app = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c';
+          $app = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54';
           Reader\transferRuntime($root, $app);
           require_once 'config/AnyTourPublisherV36WavePlan.php';
           ob_start();
@@ -114,9 +115,9 @@ jobs:
           Reader\requirePost(($rights['state'] ?? null) === 'ready' && ($rights['receipt']['write_attempts'] ?? null) === 0,
               'publisher_button_rights_unconfirmed');
           Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
-              === '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200','approved_price_not_installed');
-          $slots = json_decode('[["1104","photo"],["1100","photo"],["1061","photo"],["1049","photo"],["1043","photo"],["1042","photo"],["1016","photo"],["1002","photo"],["966","photo"],["951","photo"],["922","photo"],["921","photo"],["907","photo"],["904","photo"],["899","photo"],["220","photo"],["1749","padding"],["1745","padding"],["1744","padding"],["1741","padding"],["1739","padding"],["1723","padding"],["1722","padding"],["1705","padding"],["1704","padding"],["1700","padding"],["1694","padding"],["1693","padding"],["1639","padding"],["1625","padding"],["1613","padding"],["1596","padding"],["1573","padding"],["1571","padding"],["1559","padding"],["1548","padding"],["1535","padding"],["1210","padding"],["1136","padding"],["1118","padding"],["1115","padding"],["1111","padding"],["1107","padding"],["1818","padding"],["1817","padding"],["1816","padding"],["1815","padding"],["1814","padding"],["1813","padding"],["1812","padding"]]',true,32,JSON_THROW_ON_ERROR);
-          $scope = 'tg-1566-existing-photos-fourth-after-5457';
+              === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e','approved_price_not_installed');
+          $slots = json_decode('[["1664","video_caption"],["1652","video_caption"],["1638","video_caption"],["1633","video_caption"],["1624","video_caption"],["1623","video_caption"],["1622","video_caption"],["1621","video_caption"],["1619","video_caption"],["1618","video_caption"],["1616","video_caption"],["1615","video_caption"],["1614","video_caption"],["1602","video_caption"],["1600","video_caption"],["1599","video_caption"],["1598","video_caption"],["1595","video_caption"],["1593","video_caption"],["1592","video_caption"],["1591","video_caption"],["1589","video_caption"],["1582","video_caption"],["1558","video_caption"],["1557","video_caption"],["1556","video_caption"],["1554","video_caption"],["1553","video_caption"],["1552","video_caption"],["1550","video_caption"],["1547","video_caption"],["1546","video_caption"],["1545","video_caption"],["1543","video_caption"],["1542","video_caption"],["1540","video_caption"],["1539","video_caption"],["1538","video_caption"],["1537","video_caption"],["1536","video_caption"],["1533","video_caption"],["1532","video_caption"],["1530","video_caption"],["1529","video_caption"],["1527","video_caption"],["1525","video_caption"],["1524","video_caption"],["1523","video_caption"],["1522","video_caption"],["1520","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
+          $scope = 'tg-1566-video-wave1-after-5459';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
           $sources = $pdo->query("SELECT p.id FROM post_publications p
@@ -130,13 +131,12 @@ jobs:
              ORDER BY p.id DESC LIMIT 220")->fetchAll(PDO::FETCH_COLUMN);
           $bound = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=6 AND external_message_id=? LIMIT 1');
           $assigned = $result = $adTargets = [];
-          $excludedHotels = array_fill_keys([2447,47026,2846,4454,1675,69077,17569,12143,64582,2625,4514,2484,1590,72203,68217,79154,36541,79279,67004,58676,229,1670,45152,8978,2805],true);
+          $excludedHotels = array_fill_keys([4965,41504,4960,12189,3034,4372,8017,32354,28569,116719,1488,23199,64753,68218,44480,2932,1598,75786,51257,26062,2423,2244,67402,64072,5406],true);
           $cursor = 0;
           foreach ($slots as $offset=>[$mid,$method]) {
               $item = ['position'=>$offset+1,'mid'=>$mid];
               $urls = [];
               try {
-                  Reader\requirePost($method!=='padding','outside_available_photo_slots');
                   Reader\requirePost(count($assigned)<25,'wave_ready_limit');
                   $bound->execute([$mid]);
                   $exists = $bound->fetchColumn() !== false;
