@@ -1,0 +1,44 @@
+name: APP PR1935 read-only release admission
+
+on:
+  push:
+    branches: [ops/admit-pr1935-after-1934-ad369f2]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact accepted release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: 2dc8aff6e7eaf406d4526db98c31a38eaf707bbe
+          persist-credentials: false
+      - name: Verify the exact green GitHub runs and run native admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          slot=$(gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076)
+          test "$(jq -r .user.id <<< "$slot")" = 226193297
+          test "$(jq -r .body <<< "$slot")" = 'PR1934: установлено, выпуск свободен'
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1935)
+          test "$(jq -r .draft <<< "$pr")" = false
+          test "$(jq -r .head.sha <<< "$pr")" = '2dc8aff6e7eaf406d4526db98c31a38eaf707bbe'
+          test "$(jq -r .base.sha <<< "$pr")" = 'ad369f22e76ff283ebbe4654ad1f183aa016e577'
+          for run_id in 48269006890 48269006973; do
+            check=$(gh api repos/pyatkoff/max-search-bot/actions/runs/"$run_id")
+            test "$(jq -r .head_sha <<< "$check")" = '2dc8aff6e7eaf406d4526db98c31a38eaf707bbe'
+            test "$(jq -r .event <<< "$check")" = pull_request
+            test "$(jq -r .conclusion <<< "$check")" = success
+          done
+          node tools/release_priority.js --admit 1935 '2dc8aff6e7eaf406d4526db98c31a38eaf707bbe' 'ad369f22e76ff283ebbe4654ad1f183aa016e577'
