@@ -1,4 +1,4 @@
-name: APP PR1951 read-only release preparation
+name: APP PR1951 release admission
 on:
   push:
     branches: [ops/prepare-pr1951-f50d782]
@@ -8,18 +8,18 @@ permissions:
   issues: read
   pull-requests: read
 jobs:
-  preparation:
+  admission:
     if: github.event.sender.id == 226193297 && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
-      - name: Check out the exact APP base
+      - name: Check out the exact APP candidate
         uses: actions/checkout@v4
         with:
-          ref: f50d78296243f08ae68b5383fb182409dd10f71a
+          ref: 2668e51cbadf7e909fd2219c97eac11c61953f43
           persist-credentials: false
           fetch-depth: 0
-      - name: Produce the canonical read-only preparation result
+      - name: Verify the refreshed release package
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -27,9 +27,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1951)
-          test "$(jq -r .head.sha <<< "$pr")" = '24a348e9092c952d1acb4700572e547d95019c59'
-          test "$(jq -r .base.ref <<< "$pr")" = main
-          test "$(jq -r .draft <<< "$pr")" = false
-          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = 'f50d78296243f08ae68b5383fb182409dd10f71a'
-          node tools/release_preparation.js 1951 'db07796cfe423d6b6af0d4daa0907084b87c3dbc' '24a348e9092c952d1acb4700572e547d95019c59' 'f50d78296243f08ae68b5383fb182409dd10f71a' '24a348e9092c952d1acb4700572e547d95019c59'
+          plan=$(node tools/release_preparation.js 1951 'db07796cfe423d6b6af0d4daa0907084b87c3dbc' '24a348e9092c952d1acb4700572e547d95019c59' 'f50d78296243f08ae68b5383fb182409dd10f71a' '2668e51cbadf7e909fd2219c97eac11c61953f43')
+          jq -e '.action == "reserve_before_final_ci" and .planOnly and (.mergeAuthorized | not)' <<< "$plan" >/dev/null
+          jq -c '{packageDigest,packagePaths,currentHead,currentBase}' <<< "$plan"
+      - name: Wait for the existing exact-head checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 36); do
+            waiting=0
+            for id in 48360102896 48360103067 48360102982; do
+              result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+              test "$(jq -r .head_sha <<< "$result")" = '2668e51cbadf7e909fd2219c97eac11c61953f43'
+              if test "$(jq -r .status <<< "$result")" = completed; then
+                test "$(jq -r .conclusion <<< "$result")" = success
+              else
+                waiting=1
+              fi
+            done
+            if test "$waiting" = 0; then
+              node tools/release_priority.js --admit 1951 '2668e51cbadf7e909fd2219c97eac11c61953f43' 'f50d78296243f08ae68b5383fb182409dd10f71a'
+              exit
+            fi
+            sleep 15
+          done
+          exit 1
