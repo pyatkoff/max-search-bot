@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '608831f1a9e91e447fe27333468e8d98a9eadb4a'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'a89727129da3523b830f4304761a230ba6fab8d2'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -186,7 +186,7 @@ jobs:
                           Reader\requirePost(is_array($lockedCurrent)&&$lockedCurrent['state']==='sent'
                               && $lockedCurrent['claim_token']===null && $lockedCurrent['claimed_at']===null
                               && hash_equals($current['content_hash'],$lockedCurrent['content_hash'])
-                              && $current['snapshot_json']===$lockedCurrent['snapshot_json'],'max2_current_version_changed');
+                              && $current['snapshot']===json_decode($lockedCurrent['snapshot_json'],true,64,JSON_THROW_ON_ERROR),'max2_current_version_changed');
                           Reader\requirePost($activeHotel===$hotel||!$registry->reviewedMaxHotelAlreadyBound($hotel),'max2_current_hotel_duplicate');
                           $now=gmdate('Y-m-d H:i:s');
                           if ($item['state']==='unknown') {
