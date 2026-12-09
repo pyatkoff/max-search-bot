@@ -2,14 +2,14 @@ name: "#1566 Apply successive MAX2 existing-post waves 02–09"
 on:
   push:
     branches: [ops/1566-max2-wave-02-09-20261209]
-    paths: [.github/workflows/1566-max2-wave-01.yml]
+    paths: [.github/workflows/1566-max2-waves-02-09.yml]
 permissions: { contents: read, issues: read, pull-requests: read, actions: read }
 concurrency:
   group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
   transfer:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '488ee65560fd581b02be1d64857d61afbc69a8b1' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '15ce14ee97e2e9859257ffa65e2a577914445f73' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -77,7 +77,8 @@ jobs:
           for wave in {2..9}; do
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$MAX2_APP"
             test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1964: установлено, выпуск свободен'
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "bash -s -- '$MAX2_APP'" <<'SERVER' | tee "$RUNNER_TEMP/max2-current.json"
+          rc=0
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "bash -s -- '$MAX2_APP'" <<'SERVER' | tee "$RUNNER_TEMP/max2-current.json" || rc=$?
           set -euo pipefail
           umask 077
           app=$1
@@ -122,6 +123,7 @@ jobs:
           exit 2
           SERVER
             cat "$RUNNER_TEMP/max2-current.json" >> max2-wave-receipt.jsonl
+            test "$rc" -eq 0
             if jq -e '.mode == "max2_wave_prepare" and .first_hotel_verified and .available_singletons == 0' "$RUNNER_TEMP/max2-current.json" >/dev/null; then break; fi
             jq -e '.ok and .mode=="max2_wave_apply" and .provider_write_attempts<=25 and all(.rows[]; .status=="sent" or .status=="already_sent")' "$RUNNER_TEMP/max2-current.json" >/dev/null
             count=$(jq '[.rows[] | select(.status=="sent")] | length' "$RUNNER_TEMP/max2-current.json")
