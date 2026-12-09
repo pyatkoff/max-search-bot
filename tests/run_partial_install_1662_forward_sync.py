@@ -232,7 +232,8 @@ class ProductionSync(unittest.TestCase):
         calls = self.check_run(True, before=PR1702_MAIN, planned=PR1702_MAIN,
                                responses=["timeout", "403", "timeout", "404"])
         self.assertEqual(calls[:4], ["http", "http", "scp", "ssh"])
-        self.assertEqual(calls[-7:-5], ["http", "http"])
+        migrations = calls.index("migrate083")
+        self.assertEqual(calls[migrations - 2:migrations], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
@@ -240,7 +241,8 @@ class ProductionSync(unittest.TestCase):
 
     def test_connection_failure_after_checkout_retries_only_the_public_probe(self):
         calls = self.check_run(True, before=self.original, planned="", responses=["connect", "403"])
-        self.assertEqual(calls[-7:-5], ["http", "http"])
+        migrations = calls.index("migrate083")
+        self.assertEqual(calls[migrations - 2:migrations], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
