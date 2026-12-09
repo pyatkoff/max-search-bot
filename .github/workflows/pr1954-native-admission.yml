@@ -1,4 +1,4 @@
-name: APP PR1954 ordinary read-only release admission
+name: APP PR1954 bound read-only release admission
 on:
   push:
     branches: [ops/admit-pr1954-manager2-0901bdc3]
@@ -36,5 +36,7 @@ jobs:
             test "$(jq -r .status <<< "$result")" = completed
             test "$(jq -r .conclusion <<< "$result")" = success
           done
-          node tools/release_priority.js --admit 1954 '77f673364ba3b43d2c0320a7941028a9cb234f79' '0901bdc3e26922603ea80a014ca647ce7a3a4718'
+          slot=$(gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076)
+          updated=$(jq -er 'select(.id==6930365076 and .user.id==226193297 and .body=="PR1954: выпуск занят") | .updated_at' <<< "$slot")
+          node tools/release_priority.js --admit 1954 '77f673364ba3b43d2c0320a7941028a9cb234f79' '0901bdc3e26922603ea80a014ca647ce7a3a4718' --publisher 6930365076 226193297 "$updated"
           gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq '{id, owner_id:.user.id, body, updated_at}'
