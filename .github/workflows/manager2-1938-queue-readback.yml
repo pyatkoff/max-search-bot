@@ -1,0 +1,173 @@
+name: Manager2 automatic draft queue read-only check
+
+on:
+  push:
+    branches: [ops/manager2-1938-queue-readback-70849490]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-manager2-1938-queue-readback
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 70849490d1b477676ab5b4830676dbab71c68ad5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-1938-queue-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-1938-queue-readback-70849490' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'manager2_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-1938-queue-readback-70849490')).object.sha === env.GITHUB_SHA,
+              'manager2_readback_source_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === env.TARGET_SHA && location.record.repository_release?.phase === 'pending_terminal' &&
+              location.record.repository_release?.closure?.binding?.pr === 1950,
+              'manager2_readback_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('manager2_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read native scheduler checkpoint and bounded queue counters
+        env:
+          TARGET_SHA: 70849490d1b477676ab5b4830676dbab71c68ad5
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE"             "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr"             > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          $root = getcwd();
+          $from = '2026-12-09 10:25:07';
+          $now = gmdate('Y-m-d H:i:s');
+          $result = ['sampled_at' => gmdate(DATE_ATOM), 'since_backend' => '2026-12-09T10:25:07Z'];
+          $stage = 'bootstrap';
+          try {
+              require_once $root . '/config.php';
+              require_once $root . '/services/ManagerPreparationHealth.php';
+              require_once $root . '/services/ManagerAutomaticDraftService.php';
+              if (ProjectConfig::projectId() !== 'anytour') throw new RuntimeException();
+              $result['minute_tick'] = ManagerPreparationHealth::snapshot();
+              $stage = 'read_only_connection';
+              $pdo = ConversationDb::connection();
+              $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+              ProjectAccessService::initializeReadOnly();
+              $stage = 'automatic_queue';
+              $q = $pdo->prepare("SELECT status, (worker_started_at IS NOT NULL AND worker_started_at>=created_at) AS started,
+                  (expires_at>?) AS current_job, COUNT(*) AS n FROM manager_prepared_replies
+                  WHERE job_id LIKE ? AND project_key='anytour' AND created_at>=? GROUP BY status, started, current_job");
+              $q->execute([$now, ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX . '%', $from]);
+              $rows = $q->fetchAll();
+              $q->closeCursor();
+              $result['automatic_queue_states'] = array_map(static fn(array $r): array => [
+                  'state' => $r['status'], 'worker_claimed' => (int)$r['started'] === 1,
+                  'within_expiry' => (int)$r['current_job'] === 1, 'count' => (int)$r['n'],
+              ], $rows);
+              $stage = 'recent_customer_messages';
+              $predicate = ManagerPreparationEligibility::customerSql('m', 'mysql');
+              $q = $pdo->prepare("SELECT m.id, m.conversation_id, c.status, c.manager_id
+                  FROM messages m FORCE INDEX (idx_messages_created)
+                  STRAIGHT_JOIN conversations c ON c.id=m.conversation_id
+                  WHERE m.created_at>=? AND m.created_at<=? AND c.project_key='anytour' AND c.is_test=0 AND $predicate
+                  ORDER BY m.created_at DESC LIMIT 301");
+              $q->execute([$from, $now]);
+              $rows = $q->fetchAll();
+              $q->closeCursor();
+              $counts = ['inbound_sample' => min(count($rows), 300), 'coverage' => count($rows)<=300?'query_window':'bounded',
+                  'assigned_messages' => 0, 'waiting_messages' => 0, 'current_assigned_checked' => 0,
+                  'current_assigned_eligible' => 0, 'current_waiting_checked' => 0, 'current_waiting_eligible' => 0,
+                  'current_assigned_mapped_to_job' => 0, 'current_waiting_mapped_to_job' => 0];
+              $seen = [];
+              $lookup = $pdo->prepare('SELECT 1 FROM manager_prepared_replies WHERE job_id=?');
+              foreach (array_slice($rows, 0, 300) as $row) {
+                  $lane = $row['status'] === 'manager' && (int)$row['manager_id'] > 0 ? 'assigned'
+                      : ($row['status'] === 'waiting_manager' && $row['manager_id'] === null ? 'waiting' : null);
+                  if ($lane === null) continue;
+                  $counts[$lane . '_messages']++;
+                  $cid = (int)$row['conversation_id'];
+                  if (isset($seen[$cid]) || $counts['current_' . $lane . '_checked'] >= 12) continue;
+                  $seen[$cid] = true;
+                  $counts['current_' . $lane . '_checked']++;
+                  $source = ManagerPreparationEligibility::source($pdo, $cid, $now);
+                  if ($source === null) continue;
+                  $counts['current_' . $lane . '_eligible']++;
+                  $lookup->execute([ManagerPreparedReplyService::automaticJobId($cid, $source['id'])]);
+                  if ($lookup->fetchColumn()) $counts['current_' . $lane . '_mapped_to_job']++;
+                  $lookup->closeCursor();
+              }
+              $result['inbound'] = $counts;
+          } catch (Throwable $ignored) {
+              $result['read_unavailable_stage'] = $stage;
+          }
+          echo json_encode($result, JSON_THROW_ON_ERROR) . "\n";
+          PHP
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if not 0 < p.stat().st_size <= 8192:
+              raise SystemExit('manager2_readback_size')
+          r = json.loads(p.read_bytes())
+          if not {'sampled_at', 'since_backend'} <= r.keys():
+              raise SystemExit('manager2_readback_shape')
+          wire = json.dumps(r, separators=(',', ':'), sort_keys=True)
+          print('MANAGER2_QUEUE_READ_ONLY_STATUS ' + wire)
+          PY
+
