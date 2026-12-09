@@ -1,0 +1,260 @@
+name: Manager2 post-install read-only snapshot
+
+on:
+  push:
+    branches: [ops/manager2-1938-readback-70849490]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-manager2-1938-readback
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 70849490d1b477676ab5b4830676dbab71c68ad5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-1938-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-1938-readback-70849490' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'manager2_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-1938-readback-70849490')).object.sha === env.GITHUB_SHA,
+              'manager2_readback_source_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === env.TARGET_SHA && location.record.repository_release?.phase === 'pending_terminal' &&
+              location.record.repository_release?.closure?.binding?.pr === 1950,
+              'manager2_readback_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('manager2_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read bounded Manager2 production aggregates
+        env:
+          TARGET_SHA: 70849490d1b477676ab5b4830676dbab71c68ad5
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE"             "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr"             > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          $captured = time();
+          $releaseStart = strtotime('2026-12-09T10:25:07Z');
+          $root = getcwd();
+          $result = [
+              'sampled_at' => gmdate(DATE_ATOM, $captured),
+              'since_backend' => gmdate(DATE_ATOM, $releaseStart),
+              'prompt_cache' => ['state' => 'not_persisted_by_automatic_worker'],
+          ];
+          
+          function latencySummary(array $values): array
+          {
+              sort($values, SORT_NUMERIC);
+              $count = count($values);
+              if ($count === 0) return ['n' => 0];
+              return [
+                  'n' => $count,
+                  'p50_seconds' => $values[(int) ceil(0.50 * $count) - 1],
+                  'p95_seconds' => $values[(int) ceil(0.95 * $count) - 1],
+                  'max_seconds' => $values[$count - 1],
+              ];
+          }
+          
+          $stage = 'bootstrap';
+          try {
+              require_once $root . '/config.php';
+              require_once $root . '/services/ManagerAutomaticDraftService.php';
+              if (ProjectConfig::projectId() !== 'anytour') throw new RuntimeException();
+              $stage = 'read_only_connection';
+              $pdo = ConversationDb::connection();
+              $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+              ProjectAccessService::initializeReadOnly();
+          
+              $stage = 'query_automatic_ready_rows';
+              $limit = 400;
+              $query = $pdo->prepare("SELECT r.conversation_id, r.manager_id, r.latest_message_id, r.expires_at,
+                      TIMESTAMPDIFF(SECOND,r.created_at,r.prepared_at) AS end_to_end_s,
+                      TIMESTAMPDIFF(SECOND,r.worker_started_at,r.prepared_at) AS worker_s,
+                      l.receipt_id IS NOT NULL AS linked
+                  FROM manager_prepared_replies r
+                  LEFT JOIN manager_prepared_reply_input_links l ON l.job_id=r.job_id
+                  WHERE r.status='ready' AND r.project_key='anytour' AND r.expires_at>=?
+                      AND r.prepared_at>=? AND r.job_id LIKE ?
+                  ORDER BY r.expires_at DESC, r.job_id DESC LIMIT 401");
+              $query->execute([
+                  gmdate('Y-m-d H:i:s', $releaseStart + ManagerPreparedReplyService::TTL_SECONDS),
+                  gmdate('Y-m-d H:i:s', $releaseStart),
+                  ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX . '%',
+              ]);
+              $rows = $query->fetchAll();
+              $query->closeCursor();
+              $stage = 'lookup_suggestions';
+              $samplesByField = ['end_to_end_s' => [], 'worker_s' => []];
+              $solLinked = 0;
+              $eligibleChecked = 0;
+              $ready = 0;
+              $matchesLatestTourist = 0;
+              $staleRejected = 0;
+              $seen = [];
+              foreach (array_slice($rows, 0, $limit) as $row) {
+                  if ((int) $row['linked'] === 1) {
+                      $solLinked++;
+                      foreach (array_keys($samplesByField) as $field) {
+                          if ($row[$field] !== null && is_numeric($row[$field])
+                              && (int) $row[$field] >= 0 && (int) $row[$field] <= 3600) {
+                              $samplesByField[$field][] = (int) $row[$field];
+                          }
+                      }
+                  }
+                  $cid = (int) $row['conversation_id'];
+                  $owner = (int) $row['manager_id'];
+                  if ($eligibleChecked >= 12 || $owner <= 0 || isset($seen[$cid])
+                      || strcmp($row['expires_at'], gmdate('Y-m-d H:i:s', $captured)) <= 0) continue;
+                  $seen[$cid] = true;
+                  $eligibleChecked++;
+                  $latest = (int) $row['latest_message_id'];
+                  $suggestion = ManagerAutomaticDraftService::suggestion($cid, $owner, $latest);
+                  if (($suggestion['state'] ?? null) === 'ready'
+                      && is_string($suggestion['draft'] ?? null) && trim($suggestion['draft']) !== '') {
+                      $ready++;
+                      if (($suggestion['last_tourist_message_id'] ?? null) === $latest) $matchesLatestTourist++;
+                      if (ManagerAutomaticDraftService::suggestion($cid, $owner, $latest + 1) === null) $staleRejected++;
+                  }
+              }
+              $result['manager2'] = [
+                  'sampled_automatic_ready_rows' => min(count($rows), $limit),
+                  'coverage' => count($rows) <= $limit ? 'query_window' : 'bounded',
+                  'ready_with_sol_evidence' => $solLinked,
+                  'sol_enqueued_to_ready' => latencySummary($samplesByField['end_to_end_s']),
+                  'sol_worker_to_ready' => latencySummary($samplesByField['worker_s']),
+                  'real_dialogues_checked' => $eligibleChecked,
+                  'ready_suggestions' => $ready,
+                  'ready_matching_latest_tourist' => $matchesLatestTourist,
+                  'ready_removed_with_stale_message' => $staleRejected,
+              ];
+          } catch (Throwable $ignored) {
+              $result['manager2'] = ['state' => 'read_unavailable', 'stage' => $stage];
+          }
+          
+          try {
+              require_once $root . '/services/ManagerQwenShadowPilotStatus.php';
+              $result['qwen4_pilot'] = ManagerQwenShadowPilotStatus::read($root);
+              $config = dirname($root, 2) . '/private/manager-qwen-shadow/config.json';
+              $settings = ManagerQwenShadowService::settings(
+                  ManagerQwenShadowLedger::present($config) ? $config : false, $root
+              );
+              if (($settings['manager_ids'] ?? null) === 'all') {
+                  $cutoff = $captured - 86400;
+                  $entries = 0;
+                  $counts = ['added_since_backend' => 0, 'added_last_24h' => 0, 'added_since_frontend' => 0,
+                      'last_ready_at' => null, 'coverage' => 'complete'];
+                  $lastReady = 0;
+                  foreach (new FilesystemIterator($settings['ledger_dir'], FilesystemIterator::SKIP_DOTS) as $file) {
+                      if (++$entries > 10000) {
+                          $counts['coverage'] = 'bounded';
+                          break;
+                      }
+                      if (!preg_match('/\A[a-f0-9]{64}\.receipt\.json\z/D', $file->getFilename())
+                          || $file->getMTime() < $cutoff) continue;
+                      try {
+                          $receipt = ManagerQwenShadowLedger::read($file->getPathname(), 1024);
+                      } catch (RuntimeException $ignored) {
+                          continue;
+                      }
+                      $finished = $receipt['finished_at'] ?? null;
+                      if (($receipt['state'] ?? null) !== 'ready' || !is_int($finished) || $finished > $captured) continue;
+                      $lastReady = max($lastReady, $finished);
+                      if ($finished >= $releaseStart) $counts['added_since_backend']++;
+                      if ($finished >= $cutoff) $counts['added_last_24h']++;
+                      if ($finished >= strtotime('2026-12-09T12:37:08Z')) $counts['added_since_frontend']++;
+                  }
+                  if ($lastReady > 0) $counts['last_ready_at'] = gmdate(DATE_ATOM, $lastReady);
+                  $result['qwen4_ready_comparisons'] = $counts;
+              }
+          } catch (Throwable $ignored) {
+              $result['qwen4_ready_comparisons'] = ['state' => 'read_unavailable'];
+          }
+          
+          echo json_encode($result, JSON_THROW_ON_ERROR) . "\n";
+          PHP
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if not 0 < p.stat().st_size <= 8192:
+              raise SystemExit('manager2_readback_size')
+          r = json.loads(p.read_bytes())
+          if not {'sampled_at', 'since_backend', 'prompt_cache', 'manager2', 'qwen4_pilot'} <= r.keys():
+              raise SystemExit('manager2_readback_shape')
+          wire = json.dumps(r, separators=(',', ':'), sort_keys=True)
+          print('MANAGER2_READ_ONLY_STATUS ' + wire)
+          PY
+
+      - name: Confirm the published stylesheet checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected='016412e55bfab3d2c5c20bd7cac7113e2621c4bf02380a7d7e0a7833c5892183'
+          css="$RUNNER_TEMP/manager2-published.css"
+          curl --fail --silent --show-error --connect-timeout 8 --max-time 15 --max-filesize 131072 \
+            --proto '=https' --header 'Cache-Control: no-cache' \
+            'https://app.anytoour.ru/manager2/assets/manager2.css?release=70849490d1b477676ab5b4830676dbab71c68ad5' --output "$css"
+          read -r actual _ < <(sha256sum "$css")
+          test "$actual" = "$expected"
+          printf 'MANAGER2_STYLESHEET_HTTPS_SHA256 %s\n' "$expected"
