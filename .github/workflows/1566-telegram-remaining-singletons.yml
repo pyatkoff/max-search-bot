@@ -1,0 +1,165 @@
+name: "#1566 select the remaining Telegram single-media slots"
+on:
+  push:
+    branches: [audit/1566-telegram-remaining-singletons-after-1966]
+    paths: [.github/workflows/1566-telegram-remaining-singletons.yml]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+jobs:
+  native-audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Await the verified predecessor of this native observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/48398674042"
+          test "$(gh api "$run" --jq .head_sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+          for attempt in {1..190}; do
+            metadata=$(gh api "$run")
+            state=$(jq -er .status <<< "$metadata")
+            if [[ "$state" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1966: установлено, выпуск свободен' ]] &&
+                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48398779181' --jq .conclusion) == success ]]; then
+                exit 0
+              fi
+            fi
+            sleep 7
+          done
+          exit 2
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Compare exact Telegram identities and current public preimages without a write
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee v36-native-preflight.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54';
+          Reader\transferRuntime($root, $app);
+          require_once 'config/AnyTourPublisherV36WavePlan.php';
+          ob_start();
+          try {
+              require_once $root.'/config.php';
+              require_once $root.'/services/AnyTourPublisherBotConnection.php';
+              require_once $root.'/services/ChannelPostRegistryService.php';
+              require_once $root.'/services/ChannelPostButtonTransport.php';
+          } finally {
+              ob_end_clean();
+          }
+          Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'transfer_project_changed');
+          $pdo = ConversationDb::connection();
+          Reader\requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
+          $registry = new ChannelPostRegistryService($pdo);
+          $source = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1002262666616');
+          $target = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+          Reader\requirePost((int)($source['id'] ?? 0) === 10 && (int)($target['id'] ?? 0) === 6
+              && (int)($target['config_version'] ?? 0) === 2, 'transfer_channel_config_changed');
+          $publisher = new AnyTourPublisherBotConnection();
+          $actor = Reader\publisherKeyboardActor($pdo, static fn(int $id): bool => $publisher->mayConfigure($id));
+          $state = $publisher->status($actor);
+          Reader\requirePost($state['configured'] === true && $state['username'] === AnyTourPublisherBotConnection::USERNAME,
+              'publisher_button_wave_not_configured');
+          $rights = $publisher->withPublisher($actor, (int)$state['version'], static function (array $binding, callable $request) use ($target): array {
+              return (new ChannelPostButtonTransport($request))->verifyPublisher($target, $binding);
+          });
+          Reader\requirePost(($rights['state'] ?? null) === 'ready' && ($rights['receipt']['write_attempts'] ?? null) === 0,
+              'publisher_button_rights_unconfirmed');
+          Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
+              === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e','approved_price_not_installed');
+          $slots = [];
+          $q = $pdo->query("SELECT external_message_id FROM post_publications WHERE post_channel_id=6");
+          $occupied = array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
+          $q->closeCursor();
+          $cursor = 1819;
+          $pages = 0;
+          $seen = [];
+          while ($cursor > 1 && $pages < 120) {
+              $pages++;
+              $body = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.$cursor);
+              $doc = new DOMDocument('1.0','UTF-8');
+              Reader\requirePost(@$doc->loadHTML($body,LIBXML_NONET),'target_archive_html_invalid');
+              $xp = new DOMXPath($doc);
+              $next = $cursor;
+              $page = [];
+              foreach ($xp->query('//*[@data-post]') as $node) {
+                  if (!preg_match('~\Aanytour/([1-9][0-9]{0,3})\z~D',$node->getAttribute('data-post'),$match)) continue;
+                  $mid = $match[1];
+                  if ((int)$mid >= $cursor) continue;
+                  $next = min($next,(int)$mid);
+                  $seen[$mid] = true;
+                  if (isset($occupied[$mid]) || isset($slots[$mid]) || is_dir(dirname(AnyTourPublisherV36WavePlan::transferJournalPath($mid)))) continue;
+                  $photo = $xp->query('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_photo_wrap ")]',$node);
+                  $other = $xp->query('.//video|.//audio|.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_grouped ") or contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_video_thumb ")]',$node);
+                  $video = $xp->query('.//video',$node);
+                  $group = $xp->query('.//audio|.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_grouped ")]',$node);
+                  if (!$photo || !$other || !$video || !$group || $group->length !== 0) continue;
+                  if ($photo->length===1 && $other->length===0) $page[$mid]=[$mid,'photo'];
+                  if ($photo->length===0 && $video->length===1) $page[$mid]=[$mid,'video_caption'];
+              }
+              krsort($page,SORT_NUMERIC);
+              foreach ($page as $mid=>$row) $slots[$mid]=$row;
+              if ($next >= $cursor) break;
+              $cursor=$next;
+          }
+          echo json_encode(['provider_writes'=>0,'pages'=>$pages,'cursor'=>$cursor,'visible_count'=>count($seen),
+              'occupied_count'=>count($occupied),'slots'=>array_values($slots)],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          PHP
+      - name: Retain the exact old post candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-existing-single-media-inventory
+          path: v36-native-preflight.json
+          if-no-files-found: error
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
