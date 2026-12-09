@@ -1,40 +1,40 @@
 {
     "ok": true,
-    "generated_at": "2026-12-09T09:21:48+00:00",
+    "generated_at": "2026-12-09T09:41:57+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 18,
-        "raw_sessions": 18,
+        "sessions": 21,
+        "raw_sessions": 21,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 18,
+            "resolved": 21,
             "unresolved": 0
         },
-        "started": 13,
-        "needs_collected": 4,
-        "tours_opened": 4,
+        "started": 16,
+        "needs_collected": 5,
+        "tours_opened": 5,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 13,
-        "manager_replied": 8,
-        "customer_replied_after_manager": 4,
+        "manager_requested": 16,
+        "manager_replied": 11,
+        "customer_replied_after_manager": 8,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 8,
+            "answered_after_90s": 10,
             "still_unanswered": 1,
-            "measured_responses": 8,
-            "avg_seconds": 13925,
-            "max_seconds": 43938
+            "measured_responses": 10,
+            "avg_seconds": 24550,
+            "max_seconds": 86252
         },
         "drop_points": {
+            "customer_replied_after_manager": 8,
             "manager_requested": 5,
             "started_only": 5,
-            "customer_replied_after_manager": 4,
-            "manager_replied": 4
+            "manager_replied": 3
         },
         "flags": {
             "repeated_callback_input": 2,
@@ -51,11 +51,11 @@
             "post_tour_manager_cta_shown": 0,
             "manager_requested": 8,
             "manager_replied": 4,
-            "customer_replied_after_manager": 1
+            "customer_replied_after_manager": 2
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-09T09:21:48Z",
+        "sampled_at": "2026-12-09T09:41:57Z",
         "available": true,
         "error": null,
         "mode": "send",
