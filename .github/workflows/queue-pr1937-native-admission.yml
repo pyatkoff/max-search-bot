@@ -1,0 +1,66 @@
+name: Native admission for Manager2 PR1937
+
+on:
+  push:
+    branches: [ops/queue-pr1937-admit-dd4f8454]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: queue-pr1937-native-admission
+  cancel-in-progress: false
+
+jobs:
+  admit:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact installed coordinator
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm backend checks and run ordinary final admission
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 1ec88d0a7b70a828f776a38f7eadc914e90c58c9
+          EXPECTED_HEAD: dd4f84540d155a7db4d72888f7db99f705110ffc
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "pyatkoff/max-search-bot"
+          test "$GITHUB_REF" = refs/heads/ops/queue-pr1937-admit-dd4f8454
+          test "$GITHUB_WORKFLOW_REF" = "pyatkoff/max-search-bot/.github/workflows/queue-pr1937-native-admission.yml@$GITHUB_REF"
+          test "$GITHUB_ACTOR" = "pyatkoff"
+          test "$GITHUB_TRIGGERING_ACTOR" = "pyatkoff"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/queue-pr1937-native-admission.yml')"
+          jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" --arg base "$TARGET_SHA" '.created == false and .deleted == false and .forced == false and .before == $base and .after == $sha and .ref == $ref and .repository.full_name == "pyatkoff/max-search-bot"' "$GITHUB_EVENT_PATH" >/dev/null
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/queue-pr1937-admit-dd4f8454')).object.sha === env.GITHUB_SHA,
+              'manager2_admit_source_changed');
+            const checks = [[48275937103,".github/workflows/retired-domain-guard.yml"],[48275937120,".github/workflows/manager-personal-workspace.yml"],[48275937132,".github/workflows/workspace-photo-viewer.yml"],[48275937135,".github/workflows/workspace-sound.yml"],[48275937155,".github/workflows/workspace-v2-visual-qa.yml"],[48275937347,".github/workflows/channel-post-context.yml"],[48275937136,".github/workflows/regression-tests.yml"]];
+            for (const [id, path] of checks) {
+              const run = await get('/actions/runs/' + id);
+              R.requireValue(run.path === path && run.head_sha === env.EXPECTED_HEAD &&
+                run.event === 'pull_request' && run.status === 'completed' && run.conclusion === 'success',
+                'manager2_admit_checks_incomplete');
+            }
+          })().catch(error => {
+            process.stderr.write('manager2_admit_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+          node tools/release_priority.js --admit 1937 "$EXPECTED_HEAD" "$TARGET_SHA"
