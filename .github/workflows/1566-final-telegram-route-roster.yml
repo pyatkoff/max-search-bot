@@ -1,0 +1,121 @@
+name: "#1566 Exact current Telegram receipt roster"
+on:
+  push:
+    paths: [.github/workflows/1566-final-telegram-route-roster.yml]
+    branches: [audit/1566-final-telegram-route-roster-20261210]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' &&
+      github.event.created == false &&
+      github.event.before == '5cccad543ed42aabbec0846ad38d056d411a8c01' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify published release provenance and lint the reader
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected=6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = "$expected"
+          gh api 'repos/pyatkoff/max-search-bot/contents/deploy_status.json?ref=diagnostics' --jq .content |
+            base64 -d |
+            jq -e --arg sha "$expected" '.sha == $sha and .repository_release.application_sha == $sha and (.repository_release.release.run_id | tostring) == "48398674042"' > /dev/null
+          php -l 'tools/direct_demand/operations/read-legacy-hotel-feed-reserve-20261210.php'
+          python3 -m py_compile 'tools/direct_demand/operations/reconcile-legacy-hotel-feed-reserve-20261210.py'
+          mkdir pub
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read current bindings and the retained commercial post summaries
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < 'tools/direct_demand/operations/read-legacy-hotel-feed-reserve-20261210.php' > pub/registry.json
+          sha256sum pub/registry.json
+          jq -c '{observed_at,scanned_current_rows,archive,binding_conflicts,provider_calls,production_writes}' pub/registry.json
+      - name: Extract current Telegram receipt bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from collections import Counter
+          import json, re
+          from pathlib import Path
+          raw = json.loads(Path('pub/registry.json').read_text())
+          assert raw['provider_calls'] == raw['production_writes'] == 0
+          rows = [r for r in raw['rows'] if r['scope'] == 'large_tg' and r['state'] == 'sent'
+                  and r['tvid'] is not None and not r['claimed']
+                  and re.fullmatch(r'[1-9][0-9]*', r['mid']) and r['url'] == 'https://t.me/anytour/'+r['mid']]
+          keys = ('tvid','mid','url','publication_id','version_id','photo','video',
+                  'bot_confirmed','journal_accepted_at','native_transfer_marked')
+          rows = [{key:r[key] for key in keys} for r in rows]
+          by_tvid = Counter(r['tvid'] for r in rows)
+          by_mid = Counter(r['mid'] for r in rows)
+          route = [r for r in rows if r['bot_confirmed'] and (r['photo'] or r['video'])]
+          manifest = {'app':raw['app'],'read_at':raw['observed_at'],'rows':rows,
+                      'tvid_conflicts':[k for k,v in by_tvid.items() if v>1],
+                      'mid_conflicts':[k for k,v in by_mid.items() if v>1]}
+          Path('pub/telegram-roster.json').write_text(json.dumps(manifest, separators=(',',':'))+'\n')
+          print('TG_ROSTER_READBACK '+json.dumps({'bound':len(rows),'unique_tvid':len(by_tvid),'unique_mid':len(by_mid),
+              'transfer_marked':sum(r['native_transfer_marked'] for r in rows),
+              'journal_accepted':sum(bool(r['journal_accepted_at']) for r in rows),
+              'matched_button_media':len(route),
+              'match_with_transfer':sum(r['native_transfer_marked'] for r in route),
+              'match_with_journal':sum(bool(r['journal_accepted_at']) for r in route),
+              'tvid_conflicts':manifest['tvid_conflicts'],'mid_conflicts':manifest['mid_conflicts']},separators=(',',':')))
+          PY
+      - name: Retain the current receipt projection
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-telegram-route-roster
+          path: pub/telegram-roster.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Remove connection material and raw registry input
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/registry.json
