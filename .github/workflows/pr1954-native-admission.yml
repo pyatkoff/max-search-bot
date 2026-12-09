@@ -1,0 +1,40 @@
+name: APP PR1954 ordinary read-only release admission
+on:
+  push:
+    branches: [ops/admit-pr1954-manager2-0901bdc3]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 77f673364ba3b43d2c0320a7941028a9cb234f79
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1954)
+          test "$(jq -r .head.sha <<< "$pr")" = '77f673364ba3b43d2c0320a7941028a9cb234f79'
+          test "$(jq -r .base.sha <<< "$pr")" = '0901bdc3e26922603ea80a014ca647ce7a3a4718'
+          test "$(jq -r .draft <<< "$pr")" = false
+          for id in 48363739806 48363739715 48363739466; do
+            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+            test "$(jq -r .head_sha <<< "$result")" = '77f673364ba3b43d2c0320a7941028a9cb234f79'
+            test "$(jq -r .status <<< "$result")" = completed
+            test "$(jq -r .conclusion <<< "$result")" = success
+          done
+          node tools/release_priority.js --admit 1954 '77f673364ba3b43d2c0320a7941028a9cb234f79' '0901bdc3e26922603ea80a014ca647ce7a3a4718'
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq '{id, owner_id:.user.id, body, updated_at}'
