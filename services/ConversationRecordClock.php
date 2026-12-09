@@ -28,7 +28,7 @@ final class ConversationRecordClock
     /** Only internal column literals are accepted; malformed/unmarked rows remain NULL. */
     public static function sql(string $column, bool $mysql): string
     {
-        if (!in_array($column, ['metadata_json','payload_json','c.metadata_json','s.metadata_json','s.payload_json'], true)) throw new InvalidArgumentException('recording_clock_column');
+        if (!in_array($column, ['metadata_json','payload_json','c.metadata_json','s.metadata_json','s.payload_json', 'fresh_input.metadata_json', 'mi.metadata_json', 'customer_last.metadata_json'], true)) throw new InvalidArgumentException('recording_clock_column');
         $json = "CASE WHEN JSON_VALID($column) THEN $column ELSE '{}' END";
         $get = static fn(string $field): string => $mysql
             ? "JSON_UNQUOTE(JSON_EXTRACT($json,'$._recorded_clock.$field'))"
