@@ -1,40 +1,41 @@
 {
     "ok": true,
-    "generated_at": "2026-12-09T10:01:56+00:00",
+    "generated_at": "2026-12-09T10:25:54+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 15,
-        "raw_sessions": 15,
+        "sessions": 17,
+        "raw_sessions": 17,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 15,
+            "resolved": 17,
             "unresolved": 0
         },
-        "started": 12,
+        "started": 15,
         "needs_collected": 2,
         "tours_opened": 2,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 12,
-        "manager_replied": 10,
-        "customer_replied_after_manager": 7,
+        "manager_requested": 14,
+        "manager_replied": 12,
+        "customer_replied_after_manager": 9,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 9,
+            "answered_after_90s": 11,
             "still_unanswered": 1,
-            "measured_responses": 9,
-            "avg_seconds": 27127,
+            "measured_responses": 11,
+            "avg_seconds": 22497,
             "max_seconds": 86252
         },
         "drop_points": {
-            "customer_replied_after_manager": 7,
-            "started_only": 3,
+            "customer_replied_after_manager": 9,
             "manager_replied": 3,
-            "manager_requested": 2
+            "manager_requested": 2,
+            "started_only": 2,
+            "collecting_needs": 1
         },
         "flags": {
             "manager_requested_no_reply": 1,
@@ -44,7 +45,7 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-09T10:01:56Z",
+        "sampled_at": "2026-12-09T10:25:54Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -63,6 +64,6 @@
         },
         "queue_total": 149
     },
-    "since_utc": "2026-12-09 09:01:56",
+    "since_utc": "2026-12-09 09:25:54",
     "public_redacted": true
 }
