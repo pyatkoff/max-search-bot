@@ -1,0 +1,53 @@
+name: Compare WebKit attachment reload on main and Manager2 PR
+on:
+  push:
+    branches: ['ops/verify-manager2-rollback-cross-core-1954']
+    paths: ['.github/workflows/compare-webkit-manager2-media-1954.yml']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Repeat the unchanged media tests separately at both pinned revisions
+        run: |
+          set -euo pipefail
+          chown "$(id -u):$(id -g)" "$HOME"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          for entry in baseline:db07796cfe423d6b6af0d4daa0907084b87c3dbc candidate:6ae0f2b92e656aab3559ad074498dec59402c0d4; do
+            label="${entry%%:*}"
+            git switch --detach "${entry#*:}"
+            node /opt/manager2-qa/verify-runtime.js --require-source
+            export PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/media-$label.json"
+            set +e
+            npx playwright test tests/visual/manager-media-compose.spec.js --browser=webkit --workers=1 \
+              --grep='attachment restoration waits for current editable authorization:' --repeat-each=12 --retries=0 --reporter=line,json
+            status="$?"
+            set -e
+            python3 - "$label" "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$status" <<'PY'
+          import json, sys
+          label, filename, status = sys.argv[1:]
+          report = json.load(open(filename))
+          stats = report["stats"]
+          assert len(report["errors"]) == 0 and stats["expected"] + stats["unexpected"] == 48
+          assert int(status) == (stats["unexpected"] > 0)
+          print("MEDIA_WEBKIT_COMPARE", label, json.dumps(stats))
+          PY
+          done
