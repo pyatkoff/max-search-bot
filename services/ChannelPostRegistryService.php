@@ -157,10 +157,20 @@ final class ChannelPostRegistryService
         $attachments = (array)($snapshot['attachments'] ?? []);
         $media = array_column($attachments, 'type');
         $singleVideo = count($attachments) === 1 && $media === ['video'];
+        $secondChannelPhoto = false;
         if ($channelId === self::REVIEWED_MAX_SECOND_CHANNEL) {
             $raw = $snapshot['raw_body'] ?? null;
             $slug = rtrim(strtr(base64_encode(hex2bin(substr($messageId, -16))), '+/', '-_'), '=');
-            if (!$singleVideo || !$hotelDatesButton || !is_array($raw)
+            if ($media === ['image'] && is_array($raw)) {
+                $native = ChannelPostIncomingAdapter::maxSnapshot($raw);
+                $photoId = $attachments[0]['photo_id'] ?? '';
+                $secondChannelPhoto = ($attachments[0]['provider'] ?? null) === 'max'
+                    && preg_match('/\A[0-9]+\z/D', (string)$photoId) === 1
+                    && ($native['metadata']['capability'] ?? '') === 'supported'
+                    && array_column($native['attachments'] ?? [], 'type') === ['image']
+                    && (string)($native['attachments'][0]['photo_id'] ?? '') === (string)$photoId;
+            }
+            if ((!$singleVideo && !$secondChannelPhoto) || !$hotelDatesButton || !is_array($raw)
                 || ($raw['body']['mid'] ?? '') !== $messageId
                 || (string)($raw['recipient']['chat_id'] ?? '') !== $channelId
                 || ($raw['recipient']['chat_type'] ?? '') !== 'channel'
@@ -169,7 +179,7 @@ final class ChannelPostRegistryService
             }
         }
         if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
-            || $videos === [] || in_array('', $videos, true)
+            || (!$secondChannelPhoto && ($videos === [] || in_array('', $videos, true)))
             || ($hotelDatesButton && !$singleVideo && !in_array('image', $media, true))) {
             throw new InvalidArgumentException('reviewed_max_media_hotel_invalid');
         }
