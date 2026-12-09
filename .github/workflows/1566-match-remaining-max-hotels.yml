@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'e19221efc417bbcc5ec3aa9990753d17dea59a84' &&
+      github.event.before == '4bce36c496531770233742b06c012e462055530d' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -61,7 +61,7 @@ jobs:
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP'
           <?php
           declare(strict_types=1);
-          $app = 'f50d78296243f08ae68b5383fb182409dd10f71a';
+          $app = '0901bdc3e26922603ea80a014ca647ce7a3a4718';
           if (trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $app
               || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
               throw new RuntimeException('installed_app_changed');
