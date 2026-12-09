@@ -1,0 +1,35 @@
+name: APP PR1951 read-only release preparation
+on:
+  push:
+    branches: [ops/prepare-pr1951-f50d782]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  preparation:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact APP base
+        uses: actions/checkout@v4
+        with:
+          ref: f50d78296243f08ae68b5383fb182409dd10f71a
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Produce the canonical read-only preparation result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1951)
+          test "$(jq -r .head.sha <<< "$pr")" = '24a348e9092c952d1acb4700572e547d95019c59'
+          test "$(jq -r .base.ref <<< "$pr")" = main
+          test "$(jq -r .draft <<< "$pr")" = false
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = 'f50d78296243f08ae68b5383fb182409dd10f71a'
+          node tools/release_preparation.js 1951 'db07796cfe423d6b6af0d4daa0907084b87c3dbc' '24a348e9092c952d1acb4700572e547d95019c59' 'f50d78296243f08ae68b5383fb182409dd10f71a' '24a348e9092c952d1acb4700572e547d95019c59'
