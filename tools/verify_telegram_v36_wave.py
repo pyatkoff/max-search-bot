@@ -13,6 +13,26 @@ SOURCE_KEYS = (
     "source_caption_sha256", "source_file_id_sha256", "source_file_unique_id_sha256",
 )
 TARGET_KEYS = ("target_published_unixtime", "target_caption_sha256", "target_photo_marker_sha256")
+EDIT_METHODS = {"photo", "video_caption", "button_only"}
+PRESERVING_KEYS = ("target_video_preimage_sha256", "target_video_duration", "target_caption_markup_sha256")
+
+
+def target_evidence(observed):
+    method = observed.get("edit_method", "photo")
+    require(method in EDIT_METHODS, "telegram_v36_native_preimage_changed")
+    evidence = {key: observed[key] for key in (*TARGET_KEYS, "prior_keyboard", "next_caption", "next_caption_sha256")}
+    if method != "photo":
+        evidence["edit_method"] = method
+    if method == "video_caption" or "target_video_preimage_sha256" in observed:
+        evidence.update({key: observed[key] for key in PRESERVING_KEYS[:2]})
+        require(evidence["target_video_preimage_sha256"] == evidence["target_photo_marker_sha256"]
+                and type(evidence["target_video_duration"]) is int and evidence["target_video_duration"] > 0,
+                "telegram_v36_native_preimage_changed")
+    if method == "button_only":
+        evidence["target_caption_markup_sha256"] = observed["target_caption_markup_sha256"]
+        require(evidence["target_caption_sha256"] == evidence["next_caption_sha256"],
+                "telegram_v36_native_preimage_changed")
+    return evidence
 
 
 def require(ok, reason):
@@ -70,14 +90,14 @@ def validate(plan, native, ads):
         ready += 1
         require(row["state"] == "ready" and mid not in protected and row["advertising"] == "clear_exact",
                 "telegram_v36_active_advertising_target")
+        evidence = target_evidence(observed)
         require(observed["state"] == "native_preimage_observed"
                 and observed["tvid"] == row["hotel_id"]
                 and observed["source_mid"] == row["source_message_id"]
                 and all(observed["source"][key] == row[key] for key in SOURCE_KEYS)
-                and all(observed[key] == row[key] for key in TARGET_KEYS)
-                and observed["prior_keyboard"] == row["prior_keyboard"]
-                and observed["next_caption"] == row["next_caption"]
-                and observed["next_caption_sha256"] == row["next_caption_sha256"],
+                and all(row.get(key) == value for key, value in evidence.items())
+                and row.get("edit_method", "photo") == evidence.get("edit_method", "photo")
+                and all(key not in row or key in evidence for key in PRESERVING_KEYS),
                 "telegram_v36_native_preimage_changed")
     return {"scope": plan["scope"], "input_rows": len(actual_order), "ready": ready, "protected": len(protected)}
 
@@ -103,7 +123,7 @@ def compose(native, ads, evidence):
         else:
             row.update(state="ready", advertising="clear_exact")
             row.update({key: observed["source"][key] for key in SOURCE_KEYS})
-            row.update({key: observed[key] for key in (*TARGET_KEYS, "prior_keyboard", "next_caption", "next_caption_sha256")})
+            row.update(target_evidence(observed))
             hotels.add(observed["tvid"])
             destinations.add(mid)
         rows.append(row)
