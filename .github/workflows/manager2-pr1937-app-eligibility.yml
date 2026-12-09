@@ -1,0 +1,203 @@
+name: Manager2 PR1937 APP eligibility
+
+on:
+  push:
+    branches: [ops/manager2-pr1937-readback-bfd90d9b-eligibility]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-manager2-pr1937-runtime
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: bfd90d9b8d6021f810285731628fedfb1a14248d
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-pr1937-app-eligibility.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-pr1937-readback-bfd90d9b-eligibility' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'manager2_pr1937_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-pr1937-readback-bfd90d9b-eligibility')).object.sha === env.GITHUB_SHA,
+              'manager2_pr1937_readback_source_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === env.TARGET_SHA,
+              'manager2_pr1937_readback_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('manager2_pr1937_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read bounded Manager2 acceptance counters on APP
+        env:
+          TARGET_SHA: bfd90d9b8d6021f810285731628fedfb1a14248d
+          SINCE: '1796811853'
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE"             "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; MANAGER_VERIFY_SINCE='$SINCE' /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr"             > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          require_once getcwd().'/config.php';
+          require_once getcwd().'/services/ManagerAutomaticDraftService.php';
+          require_once getcwd().'/services/ManagerPreparationHealth.php';
+          require_once getcwd().'/services/ManagerQwenShadowLedger.php';
+          
+          try {
+              $since = getenv('MANAGER_VERIFY_SINCE');
+              if (!is_string($since) || preg_match('/\A[0-9]{10}\z/D', $since) !== 1) exit(20);
+              $since = (int) $since;
+              if (ProjectConfig::projectId() !== 'anytour' || $since > time()) exit(21);
+              ProjectAccessService::initializeReadOnly();
+              $pdo = ConversationDb::connection();
+              $jobs = $pdo->prepare(
+                  "SELECT /*+ MAX_EXECUTION_TIME(2500) */ r.job_id, r.conversation_id, r.manager_id, r.latest_message_id
+                   FROM manager_prepared_replies r
+                   JOIN manager_prepared_reply_input_links l ON l.job_id=r.job_id
+                   JOIN manager_prepared_reply_inputs i ON i.job_id=l.job_id AND i.receipt_id=l.receipt_id
+                   WHERE r.project_key='anytour' AND r.status='ready' AND r.purpose='background'
+                     AND r.job_id LIKE ? AND r.prepared_at>=? AND i.admin_id=0 AND i.connection_id=?
+                   ORDER BY r.prepared_at DESC LIMIT 12");
+              $jobs->execute([ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.'%', gmdate('Y-m-d H:i:s', $since), str_repeat('0', 32)]);
+              $rows = $jobs->fetchAll(PDO::FETCH_ASSOC);
+              $jobs->closeCursor();
+              $matches = 0;
+              $solIds = [];
+              foreach ($rows as $row) {
+                  $solIds[$row['job_id']] = true;
+                  $conversation = (int) $row['conversation_id'];
+                  $owner = (int) $row['manager_id'];
+                  $latest = (int) $row['latest_message_id'];
+                  if ($owner < 1) continue;
+                  $source = ManagerPreparationEligibility::source($pdo, $conversation);
+                  if ($source === null || (int) $source['id'] !== $latest) continue;
+                  $draft = ManagerAutomaticDraftService::suggestion($conversation, $owner, $latest);
+                  if (($draft['state'] ?? null) === 'ready'
+                      && ($draft['last_tourist_message_id'] ?? null) === $latest
+                      && is_string($draft['draft'] ?? null) && trim($draft['draft']) !== '') {
+                      ++$matches;
+                  }
+              }
+          
+              $qwenPairs = 0;
+              $qwenSolPairs = 0;
+              $checked = 0;
+              $complete = true;
+              $private = dirname(getcwd(), 2).'/private/manager-qwen-shadow';
+              $settings = ManagerQwenShadowService::settings($private.'/config.json', getcwd());
+              $directory = $settings['ledger_dir'] ?? null;
+              if (is_string($directory)) {
+                  foreach (new DirectoryIterator($directory) as $entry) {
+                      if (++$checked > 10000) {
+                          $complete = false;
+                          break;
+                      }
+                      if (!preg_match('/\A([a-f0-9]{64})\.receipt\.json\z/D', $entry->getFilename(), $key)
+                          || $entry->getMTime() < $since) continue;
+                      $receipt = ManagerQwenShadowLedger::read($entry->getPathname(), 1024);
+                      if (($receipt['state'] ?? null) !== 'ready'
+                          || !is_int($receipt['finished_at'] ?? null) || $receipt['finished_at'] < $since) continue;
+                      $claim = ManagerQwenShadowLedger::read($directory.'/'.$key[1].'.claim.json', 4096);
+                      if (($claim['model_id'] ?? null) !== 'qwen4-anytour'
+                          || !in_array($claim['lane'] ?? null, ['manual', 'prepared'], true)) continue;
+                      ++$qwenPairs;
+                      if (isset($solIds[$claim['baseline_id'] ?? ''])) ++$qwenSolPairs;
+                  }
+              }
+              require_once getcwd().'/services/ManagerDraftPilotCollector.php';
+              $project = ProjectConfig::projectId();
+              $cohortQuery = $pdo->prepare("SELECT DISTINCT m.id FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id JOIN projects p ON p.id=mp.project_id WHERE m.is_active=1 AND p.is_active=1 AND p.project_key=? ORDER BY m.id");
+              $cohortQuery->execute([$project]);
+              $cohort = array_map('intval', $cohortQuery->fetchAll(PDO::FETCH_COLUMN));
+              $cursorQuery = $pdo->prepare("SELECT after_id FROM manager_preparation_cursors WHERE project_key=? AND lane='waiting'");
+              $cursorQuery->execute([$project]);
+              $cursor = (int) $cursorQuery->fetchColumn();
+              $cursorQuery->closeCursor();
+              $collection = ManagerDraftPilotCollector::collect($pdo, $cohort, 20, null, null, null, true, ['lane'=>'fresh','after_id'=>$cursor]);
+              if ($cursor > 0 && ($collection['candidate_count'] ?? null) === 0) {
+                  $collection = ManagerDraftPilotCollector::collect($pdo, $cohort, 20, null, null, null, true, ['lane'=>'fresh','after_id'=>0]);
+              }
+              if (($collection['ok'] ?? false) !== true) exit(23);
+              $automatic = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(2000) */ status, COUNT(*) AS total FROM manager_prepared_replies WHERE project_key=? AND job_id LIKE ? AND created_at>=? GROUP BY status");
+              $automatic->execute([$project, ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.'%', gmdate('Y-m-d H:i:s', $since)]);
+              $automaticCounts = array_map('intval', $automatic->fetchAll(PDO::FETCH_KEY_PAIR));
+              $sourceSkips = $collection['skipped_by_reason'];
+              $health = ManagerPreparationHealth::snapshot();
+              echo json_encode([
+                  'sol_ready_sample'=>count($rows),
+                  'sol_current_drafts'=>$matches,
+                  'qwen_configured'=>is_string($directory),
+                  'qwen_ready_pairs'=>$qwenPairs,
+                  'qwen_pairs_from_sampled_sol'=>$qwenSolPairs,
+                  'qwen_scan_complete'=>$complete,
+                  'cron_fresh'=>($health['available'] ?? false) && !($health['stale'] ?? true),
+                  'automatic_jobs'=>$automaticCounts,
+                  'source_candidates'=>$collection['candidate_count'],
+                  'source_exported'=>$collection['exported_count'],
+                  'source_skips'=>$sourceSkips,
+              ], JSON_THROW_ON_ERROR).PHP_EOL;
+          } catch (Throwable $ignored) {
+              exit(22);
+          }
+          PHP
+          test "$(wc -c < "$summary")" -le 512
+          jq -e 'type == "object" and (keys | sort) == ["automatic_jobs","cron_fresh","qwen_configured","qwen_pairs_from_sampled_sol","qwen_ready_pairs","qwen_scan_complete","sol_current_drafts","sol_ready_sample","source_candidates","source_exported","source_skips"] and ([.sol_ready_sample,.sol_current_drafts,.qwen_ready_pairs,.qwen_pairs_from_sampled_sol,.source_candidates,.source_exported] | all(type == "number" and . >= 0)) and ([.cron_fresh,.qwen_configured,.qwen_scan_complete] | all(type == "boolean")) and ([.automatic_jobs,.source_skips] | all(type == "object" or . == []))' "$summary" >/dev/null
+          printf 'MANAGER2_PR1937_APP '
+          jq -c . "$summary"
