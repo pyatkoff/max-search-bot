@@ -1,74 +1,21 @@
-name: "#1566 Refresh and validate the approved seven-card MAX pilot without writes"
+name: "#1566 Read only the seven-card MAX permit and one-use marker"
 on:
   push:
     branches: [audit/1566-max-approved-seven-preflight-20261209]
     paths: ['.github/workflows/1566-match-remaining-max-hotels.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
   registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '5020611f8ed681227156bc13278fb0c3a7939fd6' &&
+      github.event.before == 'e19221efc417bbcc5ec3aa9990753d17dea59a84' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 7cfaf24e59a919bc062d66914fb6125468e5be34
-          persist-credentials: false
-          sparse-checkout: tools/direct_demand/operations/max-existing-photo
-      - name: Verify the original artifact and exercise the preparer without a network send
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p pub
-          cp tools/direct_demand/operations/max-existing-photo/prepare-new-photos.php pub/preparation.php
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842/zip" > pub/original.zip
-          printf '%s  %s\n' 108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884 pub/original.zip | sha256sum --check
-          python3 - <<'PY'
-          import json, pathlib, zipfile
-          with zipfile.ZipFile('pub/original.zip') as archive:
-              names = [name for name in archive.namelist() if name.split('/')[-1] == 'input.json']
-              assert len(names) == 1 and archive.getinfo(names[0]).file_size <= 50000
-              body = archive.read(names[0])
-          packet = json.loads(body)
-          assert packet['destination'] == 'https://max.ru/anytour'
-          assert [row['hotel_id'] for row in packet['rows']] == [15917,1493,37168,37364,970,75040,17669]
-          pathlib.Path('pub/input.json').write_bytes(body)
-          PY
-          validate() {
-            local source="$1"
-            MAX_VALIDATE_ONLY=1 MAX_PREPARE_SHA="$(sha256sum "$source" | cut -d' ' -f1)" MAX_PREPARE_PACKET="$(base64 -w0 "$source")" php pub/preparation.php
-          }
-          php -l pub/preparation.php
-          validate pub/input.json | jq -e '.ok and .rows==7 and .production_writes==0'
-          jq '.destination="https://max.ru/channel_anytoour"' pub/input.json > pub/second.json
-          validate pub/second.json | jq -e '.ok and .rows==7 and .production_writes==0'
-          for mode in small oversized; do
-            if [[ "$mode" == small ]]; then
-              jq '.destination="https://max.ru/channel_anytour"' pub/input.json > pub/reject.json
-            else
-              jq '.rows=(.rows+.rows+.rows)' pub/input.json > pub/reject.json
-            fi
-            if validate pub/reject.json > pub/rejected.json; then exit 2; fi
-            jq -e '.reason=="invalid_packet" and .production_writes==0' pub/rejected.json
-          done
-          app=6b4d132d3b7198537b33f9b734bb0aa32b179ec9
-          digest="$(sha256sum pub/input.json | cut -d' ' -f1)"
-          jq -n --arg app "$app" --arg digest "$digest" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile input pub/input.json \
-            '{ok:true,production_writes:0,application_sha:$app,input_sha256:$digest,observed_at:$time,rows:[$input[0].rows[]|{hotel_id}]}' > pub/receipt.json
-          if MAX_APPLY_RECEIPT="$(base64 -w0 pub/receipt.json)" MAX_NATIVE_SHA="$(sha256sum pub/receipt.json | cut -d' ' -f1)" \
-            MAX_APPLICATION_SHA="$app" MAX_PREPARE_SHA="$digest" MAX_PREPARE_PACKET="$(base64 -w0 pub/input.json)" \
-            php pub/preparation.php > pub/rejected.json; then exit 2; fi
-          jq -e '.reason=="max_batch_publication_disabled" and .production_writes==0' pub/rejected.json
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -101,42 +48,55 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Verify the seven original sources and target eligibility
+      - name: Read exact server admission markers under the shared read lock
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          packet=$(base64 -w0 pub/input.json)
-          digest=$(sha256sum pub/input.json | cut -d' ' -f1)
-          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=f50d78296243f08ae68b5383fb182409dd10f71a MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote" < pub/preparation.php > pub/native.json || test -s pub/native.json
-          python3 - <<'PY'
-          import json
-          d=json.load(open('pub/native.json'))
-          print('MAX_FINAL_SEVEN_NATIVE_PREPARATION '+json.dumps(d,ensure_ascii=False))
-          assert d['production_writes']==0
-          assert d['ok'] and d['application_sha']=='f50d78296243f08ae68b5383fb182409dd10f71a'
-          if d['ok']:
-              assert [r['hotel_id'] for r in d['rows']]==[15917,1493,37168,37364,970,75040,17669]
-              assert d['destination']=='https://max.ru/anytour'
-          PY
-      - name: Save the bounded source matches
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1566-approved-seven-fresh-preflight
-          path: |
-            pub/input.json
-            pub/native.json
-          retention-days: 7
-          if-no-files-found: warn
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $app = 'f50d78296243f08ae68b5383fb182409dd10f71a';
+          if (trim((string)shell_exec('git rev-parse HEAD 2>/dev/null')) !== $app
+              || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null')) !== '') {
+              throw new RuntimeException('installed_app_changed');
+          }
+          $dir = '/var/www/anytoour/data/channel-post-operations';
+          $path = $dir.'/monitor-price-after-collection-v1.jsonl';
+          if (realpath($dir) !== $dir || !is_file($path) || is_link($path)) {
+              throw new RuntimeException('shared_editor_lease_missing');
+          }
+          $lease = fopen($path, 'rb');
+          if (!is_resource($lease) || !flock($lease, LOCK_SH | LOCK_NB)) {
+              throw new RuntimeException('editor_busy');
+          }
+          try {
+              $named = lstat($path);
+              $held = fstat($lease);
+              if (!is_array($named) || !is_array($held) || $named['dev'] !== $held['dev'] || $named['ino'] !== $held['ino']) {
+                  throw new RuntimeException('editor_lock_changed');
+              }
+              $permit = $dir.'/approved-max-seven-16219794842.json';
+              $claim = $dir.'/used-max-seven-16219794842';
+              $present = file_exists($permit) || is_link($permit);
+              $shape = realpath($permit) === $permit && is_file($permit)
+                  && (fileperms($permit) & 0777) === 0600 && filesize($permit) > 0 && filesize($permit) <= 8192;
+              echo 'MAX_SEVEN_ADMISSION_STATE ', json_encode([
+                  'application_sha'=>$app, 'observed_at'=>gmdate(DATE_ATOM),
+                  'permit_present'=>$present, 'permit_file_bounds_match'=>$shape,
+                  'claim_present'=>file_exists($claim) || is_link($claim),
+                  'shared_mutex_free'=>true, 'production_writes'=>0
+              ], JSON_THROW_ON_ERROR), PHP_EOL;
+          } finally {
+              fclose($lease);
+          }
+          PHP
       - name: Remove transient connection files
         if: always()
         shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/preparation.php
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
