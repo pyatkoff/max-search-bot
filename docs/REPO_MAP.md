@@ -82,6 +82,30 @@ source-collection stage receipt covers one tick; full initial coverage and
 approval of facts require their own evidence. An absent input receipt leaves the
 next release without intake evidence.
 
+#### Installed evidence and acceptance gaps
+
+The 9 December 2026 checks below are a point-in-time baseline. Recheck the
+native receipt and the actual connector before changing an operational decision.
+The times in this baseline are UTC. Connector wall time includes its transport.
+
+| Surface | Observed operation and provenance | Remaining acceptance |
+| --- | --- | --- |
+| AnyTour Hotels | Two zero-argument `hotel_work_collector_status` calls through the dedicated connector after [Deploy #1945](https://github.com/pyatkoff/max-search-bot/actions/runs/48287057412). Responses took 4.8 s and 3.3 s. VPS snapshot v219 and APP delivery agreed on SHA-256 `674e1282315a0592dc84436ff9841c1e564dbf7715488fe8d17d0324fa2c7fe7`. Two ordinary ticks ended at 15:20:03 and 15:25:03 with `already_prepared`. | The bounded log read contained no matching preparation or source stage. An [earlier VPS readback](https://github.com/pyatkoff/max-search-bot/actions/runs/48186317409/job/147902184306) captured six v219 `prepared` ticks without stage evidence. Confirm initial collection coverage, a new delivery and handler version separately. |
+| AnyTour and AnyTour Replies | Both connectors answered `list_pending_replies` with `limit=1` and an empty result in 0.7 s and 2.4 s respectively. The AnyTour `get_modeled_conversion_status` read returned MCP `-32603` after 6.0 s. | Empty work limits exercise of context and draft operations. Investigate the conversion status error through private server diagnostics. |
+| GitHub | The [#1946 diagnostic](https://github.com/pyatkoff/max-search-bot/actions/runs/48291093477/job/148258453158) recorded `LEGACY_BOT_CRON_READ=UNKNOWN` after SSH authentication failed, then `NEW_BOT_CRON_COUNT=1`. | Confirm legacy ownership using a dedicated read operation. An unreadable host leaves global ownership unknown. Keep the existing schedules. |
+| Advertising | [#861](https://github.com/pyatkoff/yandex-direct-autopilot/pull/861) remained Draft. | Its owner verifies dedicated read grants, installation, socket and project bindings using the existing release path. |
+
+For a handler or MCP upgrade, pin the approved source SHA and artifact digest
+separately. Verify the required tests and the read-only status contract before
+activation. Use the existing owner, lock and release receipt to record the
+previous and new version, exact readback and rollback outcome. Confirm a handler
+rollback against an isolated candidate before enabling automatic production
+updates. Snapshot digest, handler SHA and APP SHA each need their own evidence.
+
+Verify connector writes against test fixtures or an existing dry-run before
+recording them as tested. Tool visibility, a successful read and server-side
+permission for a production write are three distinct observations.
+
 | Runtime | Owner and existing execution path | Operational proof |
 | --- | --- | --- |
 | APP cron and publisher | [Deploy workflow](../.github/workflows/deploy.yml), [cron ownership diagnostic](../.github/workflows/cron-ownership-diagnostic.yml), [operations runbook](OPERATIONS.md) | Installed SHA, original run, mandatory checks and publisher terminal. Cron owner, last tick and interval belong to the relevant runtime evidence. Preserve the service's lock and queue. |
