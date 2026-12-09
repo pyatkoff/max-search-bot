@@ -1,4 +1,4 @@
-name: Queue PR1944 preparation after priority correction
+name: Queue PR1944 exact-head release admission
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   pull-requests: read
 
 jobs:
-  prepare:
+  admit:
     if: github.event.sender.id == 226193297 && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -20,17 +20,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ad369f22e76ff283ebbe4654ad1f183aa016e577
-          fetch-depth: 20
           persist-credentials: false
-      - name: Verify the reviewed package and current predecessor
+      - name: Check both required runs and perform native admission
         env:
+          GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-          REVIEWED_BASE: f778d1bc21135c323c3c32e495465b08f363d808
-          REVIEWED_HEAD: a9722d77f5b2b42a57f98676af58dba6baab2543
-          CURRENT_BASE: ad369f22e76ff283ebbe4654ad1f183aa016e577
-          CURRENT_HEAD: 081e29df81ef6e7230ba884dfa4118c805191a1c
+          EXPECTED_HEAD: 081e29df81ef6e7230ba884dfa4118c805191a1c
+          EXPECTED_BASE: ad369f22e76ff283ebbe4654ad1f183aa016e577
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --depth=20 --no-tags origin "$REVIEWED_BASE" "$REVIEWED_HEAD" "$CURRENT_BASE" "$CURRENT_HEAD"
-          node tools/release_preparation.js 1944 "$REVIEWED_BASE" "$REVIEWED_HEAD" "$CURRENT_BASE" "$CURRENT_HEAD"
+          for run in 48270288263 48270288421; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+            jq -e --arg head "$EXPECTED_HEAD" '.head_sha == $head and .status == "completed" and .conclusion == "success" and .event == "pull_request"' <<< "$result" >/dev/null
+          done
+          node tools/release_priority.js --admit 1944 "$EXPECTED_HEAD" "$EXPECTED_BASE"
