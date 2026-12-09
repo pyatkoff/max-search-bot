@@ -1,24 +1,105 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: #1566 read-only advertising preflight for 32 Telegram photo pairs
+run-name: "#1566 verify the next Telegram wave against Direct and XML"
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261209-1e355b8e]
     paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: yandex-access-owner-20261113
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '74237a8026bac165a7e043ca4617ddd8c03f62d9'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Pin native evidence and load the exact old post destinations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run=48389610641
+          native_id=16327511113
+          native_sha=081d915c04accbfb732997f17cea9a9e6e8761c073a1b8aa534577003882d142
+          gh api "$repo/actions/runs/$run" | jq -e '.head_sha=="fe0d6c71ad1a4187b80b32a18fee506c6c740977" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh api "$repo/actions/runs/$run/artifacts" | jq -e --arg sha "sha256:$native_sha" --argjson id "$native_id" '[.artifacts[] | select(.id==$id and .digest==$sha and .name=="anytour-telegram-v36-native-preflight" and .expired==false)]|length==1' >/dev/null
+          gh api "$repo/actions/artifacts/$native_id/zip" > "$RUNNER_TEMP/native.zip"
+          printf '%s  %s\n' "$native_sha" "$RUNNER_TEMP/native.zip" | sha256sum --check
+          unzip -p "$RUNNER_TEMP/native.zip" v36-native-preflight.json > "$RUNNER_TEMP/native.json"
+          printf '%s  %s\n' d8e93fbedb8930f6e1315a45313ec830b5c70a441582baa3e99a1723090855c0 'audit/telegram-v36-direct-readonly.py' | sha256sum --check
+          python3 - <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          native=json.loads(Path(os.environ['RUNNER_TEMP']+'/native.json').read_bytes())
+          assert native['scope']=='tg-1566-existing-singletons-first-after-5457'
+          assert native['application_sha']=='d87aff3a284e2e191b16ed0d7f7e63254b4d470c'
+          assert native['provider_writes']==native['production_writes']==0
+          targets=native['ad_targets']
+          assert len(targets)==50 and [t['post_id'] for t in targets]==[t['mid'] for t in native['rows']]
+          assert all(re.fullmatch(r'[1-9][0-9]{0,3}',t['post_id']) and int(t['post_id'])<=1818
+                     and all(re.fullmatch(r'https://anytour\.online/poisk-turov-tg/[a-z0-9]+/?',u) for u in t['price_urls']) for t in targets)
+          encoded=json.dumps(targets,ensure_ascii=False,separators=(',',':'))
+          digest=hashlib.sha256(encoded.encode()).hexdigest()
+          assert digest==native['target_list_sha256']=='8ece41e3f4576785c47099e68ba770f453e8b5be532c699a368898574aa62f4c'
+          Path('audit/telegram-v36-targets.json').write_bytes(encoded.encode())
+          reader=Path('audit/telegram-v36-direct-readonly.py')
+          original=reader.read_text()
+          target_line='TARGETS = {row["post_id"]: {price_key(url) for url in row["price_urls"]} for row in json.loads('+repr(encoded)+')}'
+          replaced,count=re.subn(r'^TARGETS = .* Direct account and publisher XML without writes
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          TARGET_COUNT: "50"
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
+          python3 audit/telegram-v36-direct-runner.py
+      - name: Retain the sanitized target evidence
+        id: ads_package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v36-ads
+          path: telegram-v36-ads.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Compose the first 25-or-smaller Telegram wave using the installed verifier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADS_ID: ${{ steps.ads_package.outputs.artifact-id }}
+          ADS_SHA: ${{ steps.ads_package.outputs.artifact-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ADS_ID" =~ ^[1-9][0-9]+$ && "$ADS_SHA" =~ ^[a-f0-9]{64}$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          for attempt in {1..5}; do
+            if gh api "$repo/actions/artifacts/$ADS_ID/zip" > "$RUNNER_TEMP/ads.zip"; then break; fi
+            sleep 4
+          done
+          printf '%s  %s\n' "$ADS_SHA" "$RUNNER_TEMP/ads.zip" | sha256sum --check
+          gh api "$repo/contents/tools/verify_telegram_v36_wave.py?ref=d87aff3a284e2e191b16ed0d7f7e63254b4d470c" --jq .content | base64 --decode > "$RUNNER_TEMP/verify.py"
+          digest=$(python3 "$RUNNER_TEMP/verify.py" --compose "$RUNNER_TEMP/native.zip" 48389610641 16327511113 081d915c04accbfb732997f17cea9a9e6e8761c073a1b8aa534577003882d142 "$RUNNER_TEMP/ads.zip" "$GITHUB_RUN_ID" "$ADS_ID" "$ADS_SHA" "$RUNNER_TEMP/packet.json")
+          printf 'V36_PACKET_DIGEST %s\n' "$digest"
+          jq -c '{ready:([.rows[]|select(.state=="ready")]|length),skip:([.rows[]|select(.state=="held")]|length)}' "$RUNNER_TEMP/packet.json"
+          base64 --wrap 512 "$RUNNER_TEMP/packet.json" | sed 's/^/V36_PACKET_BYTES /'
+,lambda _:target_line,original,flags=re.M)
+          assert count==1
+          reader.write_text(replaced)
+          with open(os.environ['GITHUB_ENV'],'a') as env:
+              print('TARGET_LIST_SHA256='+digest,file=env)
+              print('TARGET_SCOPE='+native['scope'],file=env)
+              print('READER_SHA256='+hashlib.file_digest(reader.open('rb'),'sha256').hexdigest(),file=env)
+          PY
       - name: Read existing Direct account and publisher XML without writes
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
