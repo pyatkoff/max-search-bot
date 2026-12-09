@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7a82e9b4a454fe4764f52f1fd092a7b18cdbc7d1'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'e39486bcbf437e4038fe1d290894cc7996f97192'
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -27,15 +27,15 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run=48399356747
-          for attempt in {1..54}; do
+          run=48401929460
+          for attempt in {1..100}; do
             info=$(gh api "$repo/actions/runs/$run")
-            jq -e '.head_sha=="dc76006ce3dee76a036d8c857035879ad51f5c4e" and .run_attempt==1' <<< "$info" >/dev/null
+            jq -e '.head_sha=="0b44c0ab27fb89da7bd3b4e827f450c52a18a585" and .run_attempt==1' <<< "$info" >/dev/null
             if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$info" >/dev/null
               break
             fi
-            test "$attempt" -lt 54
+            test "$attempt" -lt 100
             sleep 10
           done
           item=$(gh api "$repo/actions/runs/$run/artifacts" | jq -cer '[.artifacts[] | select(.name=="anytour-telegram-v36-native-preflight" and .expired==false)] | if length==1 then .[0] else error("native_artifact_missing") end')
