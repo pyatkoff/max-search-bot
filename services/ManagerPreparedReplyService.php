@@ -43,7 +43,7 @@ final class ManagerPreparedReplyService
 
     // The production PDO is non-persistent. A disconnected request releases its
     // lease without holding a transaction or delaying ordinary dialogue writes.
-    private static array $sqliteGenerationLocks=[];
+    private static array $localGenerationLocks=[];
 
     private static function generationKey(int $cid, bool $automatic): string
     {
@@ -56,21 +56,28 @@ final class ManagerPreparedReplyService
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())throw new RuntimeException('generation_transaction');
         $key=self::generationKey($cid, $automatic);
-        if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
-            if(isset(self::$sqliteGenerationLocks[$key]))return false;
-            self::$sqliteGenerationLocks[$key]=true;
-            return true;
+        $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+        $localKey = spl_object_id($pdo).':'.$key;
+        if (($automatic || $sqlite) && isset(self::$localGenerationLocks[$localKey])) return false;
+        if (!$sqlite) {
+            $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
+            $q->execute([$key]);
+            $value = $q->fetchColumn();
+            $q->closeCursor();
+            if ($value === null || $value === false) throw new RuntimeException('generation_lock_unavailable');
+            if ((int)$value !== 1) return false;
         }
-        $q=$pdo->prepare('SELECT GET_LOCK(?,0)');$q->execute([$key]);
-        $value=$q->fetchColumn();$q->closeCursor();
-        if($value===null||$value===false)throw new RuntimeException('generation_lock_unavailable');
-        return (int)$value===1;
+        // MySQL named locks are reentrant on one connection. Automatic work is not.
+        if ($automatic || $sqlite) self::$localGenerationLocks[$localKey] = true;
+        return true;
     }
 
     public static function releaseGeneration(int $cid, bool $automatic = false): void
     {
         $pdo=ConversationDb::connection();$key=self::generationKey($cid, $automatic);
-        if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){unset(self::$sqliteGenerationLocks[$key]);return;}
+        $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+        if ($automatic || $sqlite) unset(self::$localGenerationLocks[spl_object_id($pdo).':'.$key]);
+        if ($sqlite) return;
         $q=$pdo->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$key]);$q->closeCursor();
     }
 
