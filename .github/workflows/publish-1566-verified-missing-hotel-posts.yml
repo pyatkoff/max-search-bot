@@ -110,6 +110,42 @@ jobs:
           jq -e '.ok == false and .reason == "max_batch_publication_disabled" and .production_writes == 0' pub/prepare/negative-write.json
           rm pub/prepare/negative-write.json
           rm pub/prepare/negative.json pub/prepare/negative-result.json
+  validate_approved_max_seven:
+    if: >-
+      github.event_name == 'pull_request' && github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.repo.full_name == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.ref == 'prep/1566-max-approved-new-waves-20261209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the exact ZIP, packet and one-use contract
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory='tools/direct_demand/operations/max-existing-photo'
+          archive="$RUNNER_TEMP/approved-max-seven.zip"
+          digest=108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884
+          artifact="/repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842"
+          gh api "$artifact" | jq -e --arg digest "sha256:$digest" \
+            '.id == 16219794842 and .workflow_run.id == 48166954296 and .digest == $digest and .expired == false' >/dev/null
+          gh api "$artifact/zip" > "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
+          unzip -p "$archive" input.json > "$RUNNER_TEMP/approved-max-seven-input.json"
+          printf '%s  %s\n' 267cf2889e76fc06cb1f04e85008dafd5bac8a18c4478c7d81c4e9516dcdabc9 \
+            "$RUNNER_TEMP/approved-max-seven-input.json" | sha256sum --check
+          jq -e '.destination == "https://max.ru/anytour" and [.rows[].hotel_id] == [15917,1493,37168,37364,970,75040,17669]' \
+            "$RUNNER_TEMP/approved-max-seven-input.json" >/dev/null
+          php -l "$directory/prepare-new-photos.php"
+          php -l "$directory/approved-seven-admission.php"
+          php "$directory/test-approved-seven-admission.php"
   telegram:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
