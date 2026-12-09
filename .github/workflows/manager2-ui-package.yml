@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/manager2-ui-package.yml'
       - 'tools/manager2_ui_package.py'
+      - 'tools/manager2_ui_retained.py'
+      - 'tools/manager2_ui_require_ci.sh'
+      - 'tests/run_manager2_ui_retained_regression.py'
       - 'tools/manager2_ui_activation.js'
       - 'services/Manager2WorkspaceAssets.php'
       - 'manager2/assets/release.php'
@@ -31,6 +34,15 @@ on:
         required: false
       source_sha:
         description: 'Exact 40-character checked PR head'
+        type: string
+        required: false
+
+      retained_run_id:
+        description: 'Optional original manual package run for activation'
+        type: string
+        required: false
+      retained_artifact_id:
+        description: 'Exact artifact ID from the retained package run'
         type: string
         required: false
 
@@ -74,6 +86,18 @@ jobs:
           coverage: none
       - run: python3 -B tests/run_manager2_ui_package_regression.py
       - run: node --test tests/run_manager2_ui_activation_regression.js
+      - run: python3 -B tests/run_manager2_ui_retained_regression.py
+      - name: Validate the requested package mode
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ACTION: ${{ inputs.action }}
+          RETAINED_RUN: ${{ inputs.retained_run_id }}
+          RETAINED_ID: ${{ inputs.retained_artifact_id }}
+        run: |
+          if [[ -n "$RETAINED_RUN$RETAINED_ID" ]]; then
+            [[ "$ACTION" == activate && "$RETAINED_RUN" =~ ^[1-9][0-9]{0,14}$ &&
+               "$RETAINED_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          fi
 
   package:
     if: >-
@@ -83,8 +107,8 @@ jobs:
     needs: test
     outputs:
       version: ${{ steps.artifact.outputs.version }}
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      artifact_id: ${{ steps.retained.outputs.artifact_id || steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.retained.outputs.artifact_digest || steps.upload.outputs.artifact-digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -99,44 +123,40 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
           CORE_SHA: ${{ inputs.core_sha || github.sha }}
         shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$CORE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          repo="repos/$GITHUB_REPOSITORY"
-          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA"
-          gh api "$repo/pulls/$PR_NUMBER" | jq -e --arg repo "$GITHUB_REPOSITORY" \
-            --arg base "$CORE_SHA" --arg source "$SOURCE_SHA" '
-              .state=="open" and .draft==false and .mergeable==true
-              and .head.repo.full_name==$repo and .head.sha==$source
-              and .base.repo.full_name==$repo and .base.ref=="main" and .base.sha==$base' >/dev/null
-          check() {
-            local workflow="$1" required="$2" run
-            run="$(gh api "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$SOURCE_SHA&per_page=100" |
-              jq -er --arg repo "$GITHUB_REPOSITORY" --arg base "$CORE_SHA" --arg source "$SOURCE_SHA" \
-                --argjson pr "$PR_NUMBER" '
-                  select(.total_count == (.workflow_runs|length)) | [.workflow_runs[]
-                  | select(.head_sha==$source and .head_repository.full_name==$repo and .event=="pull_request"
-                    and any(.pull_requests[]; .number==$pr and .base.sha==$base and .head.sha==$source))]
-                  | sort_by(.id) | last | select(.status=="completed" and .conclusion=="success") | .id')"
-            gh api "$repo/actions/runs/$run/jobs?filter=latest&per_page=100" |
-              jq -e --arg required "$required" '
-              .total_count == (.jobs|length) and
-              ([.jobs[] | select(.name==$required)] | length==1 and all(.[]; .conclusion=="success"))' >/dev/null
-            printf 'Verified %s run %s, job %s\n' "$workflow" "$run" "$required"
-          }
-          check retired-domain-guard.yml guard
-          check regression-tests.yml regression
-          check regression-tests.yml 'required / manager'
-          check workspace-v2-visual-qa.yml screenshots
+        run: bash tools/manager2_ui_require_ci.sh
       - uses: actions/checkout@v4
         with:
           path: candidate
           ref: refs/pull/${{ inputs.pr_number }}/head
           fetch-depth: 0
           persist-credentials: false
-      - name: Route the reviewed change and build the versioned artifact
+      - name: Authenticate the original retained package
+        if: inputs.retained_run_id != ''
+        id: retained
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETAINED_RUN: ${{ inputs.retained_run_id }}
+          RETAINED_ID: ${{ inputs.retained_artifact_id }}
+          CORE_SHA: ${{ inputs.core_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RETAINED_RUN" =~ ^[1-9][0-9]{0,14}$ && "$RETAINED_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          dir="$RUNNER_TEMP/manager2-retained"
+          mkdir "$dir"
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/actions/runs/$RETAINED_RUN" > "$dir/run.json"
+          gh api "$repo/actions/runs/$RETAINED_RUN/attempts/1/jobs?per_page=100" > "$dir/jobs.json"
+          gh api "$repo/actions/artifacts/$RETAINED_ID" > "$dir/artifact.json"
+          python3 -B tools/manager2_ui_retained.py receipt --run "$dir/run.json" --jobs "$dir/jobs.json" \
+            --artifact "$dir/artifact.json" --run-id "$RETAINED_RUN" --artifact-id "$RETAINED_ID" \
+            --current-run "$GITHUB_RUN_ID" --core "$CORE_SHA" > "$dir/receipt.json"
+          printf 'artifact_id=%s\nartifact_digest=%s\n' "$RETAINED_ID" \
+            "$(jq -er .archive_sha256 "$dir/receipt.json")" >> "$GITHUB_OUTPUT"
+      - name: Route the reviewed change and select the versioned artifact
         id: artifact
         env:
+          RETAINED_RUN: ${{ inputs.retained_run_id }}
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -151,12 +171,17 @@ jobs:
             echo 'This change requires CORE; no Manager2 artifact was built.'
             exit 1
           fi
-          version="$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$CORE_SHA" \
-            --source "$SOURCE_SHA" --output "$RUNNER_TEMP/manager2-ui")"
+          if [[ -n "$RETAINED_RUN" ]]; then
+            version="$(jq -er .manifest_sha256 "$RUNNER_TEMP/manager2-retained/receipt.json")"
+          else
+            version="$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$CORE_SHA" \
+              --source "$SOURCE_SHA" --output "$RUNNER_TEMP/manager2-ui")"
+          fi
           [[ "$version" =~ ^[a-f0-9]{64}$ ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         id: upload
+        if: inputs.retained_run_id == ''
         with:
           name: manager2-ui-${{ steps.artifact.outputs.version }}
           path: ${{ runner.temp }}/manager2-ui/
@@ -164,8 +189,8 @@ jobs:
           retention-days: 7
       - name: Record the retained Manager2 package
         env:
-          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          ARTIFACT_ID: ${{ steps.retained.outputs.artifact_id || steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.retained.outputs.artifact_digest || steps.upload.outputs.artifact-digest }}
           VERSION: ${{ steps.artifact.outputs.version }}
           CORE_SHA: ${{ inputs.core_sha || github.sha }}
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -218,11 +243,30 @@ jobs:
         run: |
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
       - uses: actions/download-artifact@v4
-        if: inputs.action == 'activate'
+        if: inputs.action == 'activate' && inputs.retained_run_id == ''
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/manager2-ui
+      - name: Verify the original archive and refresh exact PR checks under the activation lock
+        if: inputs.action == 'activate' && inputs.retained_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.package.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.package.outputs.artifact_digest }}
+          VERSION: ${{ needs.package.outputs.version }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CORE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          archive="$RUNNER_TEMP/manager2-original.zip"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" |
+            head -c "$(python3 -B -c 'import sys; sys.path.insert(0, "tools"); from manager2_ui_retained import MAX_ZIP_BYTES; print(MAX_ZIP_BYTES + 1)')" > "$archive"
+          python3 -B tools/manager2_ui_retained.py extract --archive "$archive" --output "$RUNNER_TEMP/manager2-ui" \
+            --archive-sha256 "$ARTIFACT_DIGEST" --version "$VERSION" --core "$CORE_SHA" --source "$SOURCE_SHA"
+          bash tools/manager2_ui_require_ci.sh
       - name: Switch or roll back using the installed Manager2 activation command
         env:
           ACTION: ${{ inputs.action }}

@@ -156,8 +156,8 @@ test('Manager2 can replace and roll back an overlay after an unrelated CORE rele
 test('workflow activates only the immutable artifact ID from its package upload', () => {
   const workflow = fs.readFileSync(path.resolve(__dirname, '../.github/workflows/manager2-ui-package.yml'), 'utf8');
   const [packaging, publication] = workflow.split('\n  publish:\n');
-  assert.match(packaging, /artifact_id: \$\{\{ steps\.upload\.outputs\.artifact-id \}\}/);
-  assert.match(packaging, /artifact_digest: \$\{\{ steps\.upload\.outputs\.artifact-digest \}\}/);
+  assert.match(packaging, /artifact_id: \$\{\{ steps\.retained\.outputs\.artifact_id \|\| steps\.upload\.outputs\.artifact-id \}\}/);
+  assert.match(packaging, /artifact_digest: \$\{\{ steps\.retained\.outputs\.artifact_digest \|\| steps\.upload\.outputs\.artifact-digest \}\}/);
   assert.match(packaging, /- uses: actions\/upload-artifact@v4\n        id: upload/);
   const bytes = publication.match(/- name: Require the exact uploaded Manager2 artifact\n([\s\S]*?)      - uses: actions\/download-artifact@v4\n([\s\S]*?)      - name:/);
   assert.ok(bytes, 'validate the native package identity before downloading');
