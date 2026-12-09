@@ -1,0 +1,45 @@
+name: APP PR1962 read-only release admission
+on:
+  push:
+    branches: [ops/admit-pr1962-manager2-1e588bc3]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 6b9d069409874bc65fa712e8dab1e05e20991d60
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1962)
+          test "$(jq -r .head.sha <<< "$pr")" = '6b9d069409874bc65fa712e8dab1e05e20991d60'
+          test "$(jq -r .base.sha <<< "$pr")" = '1e588bc3a3a742abbd49ea99d14cb765d849347c'
+          test "$(jq -r .draft <<< "$pr")" = false
+          for id in 48371561900 48371561894 48371561901; do
+            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+            test "$(jq -r .head_sha <<< "$result")" = '6b9d069409874bc65fa712e8dab1e05e20991d60'
+            test "$(jq -r .status <<< "$result")" = completed
+            test "$(jq -r .conclusion <<< "$result")" = success
+          done
+          slot=$(gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076)
+          updated=$(jq -er 'select(.id==6930365076 and .user.id==226193297 and .body=="PR1954: установлено, выпуск свободен") | .updated_at' <<< "$slot")
+          node tools/release_priority.js --admit 1962 '6b9d069409874bc65fa712e8dab1e05e20991d60' '1e588bc3a3a742abbd49ea99d14cb765d849347c'
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 \
+            | jq -e --arg updated "$updated" 'select(.id==6930365076 and .user.id==226193297
+                and .body=="PR1954: установлено, выпуск свободен"
+                and .updated_at==$updated) | {id,owner_id:.user.id,body,updated_at}'
