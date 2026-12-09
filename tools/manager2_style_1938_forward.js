@@ -18,6 +18,7 @@ const BASELINE_BLOB = '5936cd75be0c58880e9a95018ea8d37d9decca15';
 const BASELINE_DIGEST = 'c5ac7737f5b69a18c87ce46725e76b071db0b8aa0f10266b93e650885c97f26f';
 const MANIFEST_BLOB = '818ac5e438218df9f3d317b695777d92ec3642d3';
 const FILES = {
+  '.github/workflows/deploy.yml': 'modified',
   'resources/max2-common-v2/release-manifest.json': 'modified',
   'tests/run_deployment_release_regression.js': 'modified',
   'tools/deployment_release.js': 'modified',
