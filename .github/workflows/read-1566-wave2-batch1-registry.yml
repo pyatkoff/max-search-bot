@@ -1,42 +1,18 @@
 name: "#1566 Wave 2 Batch 1 registry read"
 on:
   push:
-    branches: [ops/1566-wave2-batch1-registry-read-20261209]
+    branches: [ops/1566-wave2-batch1-app1966-read-20261210]
 permissions:
   contents: read
   actions: read
 jobs:
-  price-window:
+  registry:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
       github.event.created == true &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 105
-    steps:
-      - name: Wait for the admitted time and the original PRICE observation
-        shell: bash
-        run: |
-          set -euo pipefail
-          earliest=1796850900
-          deadline=1796852700
-          while (( $(date -u +%s) < earliest )); do sleep 25; done
-          while (( $(date -u +%s) < deadline )); do
-            result=$(curl --fail --silent --show-error --max-time 12 \
-              https://api.github.com/repos/pyatkoff/poisk-turov-test/actions/runs/48390265071 || true)
-            if [[ -n "$result" ]]; then
-              terminal=$(jq -er 'select(.id == 48390265071 and .run_attempt == 1 and .head_sha == "cbc2bc26014a3950ab68c451d9422d6a1c638b0a" and .status == "completed") | .conclusion' <<< "$result" || true)
-              if [[ "$terminal" == success ]]; then exit 0; fi
-              if [[ -n "$terminal" ]]; then exit 1; fi
-            fi
-            sleep 35
-          done
-          exit 1
-
-  registry:
-    needs: price-window
     runs-on: ubuntu-latest
     concurrency:
       group: anytour-issue-1566-registry-read
@@ -49,17 +25,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          expected=d87aff3a284e2e191b16ed0d7f7e63254b4d470c
+          expected=6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
           test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = "$expected"
           gh api 'repos/pyatkoff/max-search-bot/contents/deploy_status.json?ref=diagnostics' --jq .content |
             base64 -d |
             jq -e --arg sha "$expected" '
               .sha == $sha and .repository_release.application_sha == $sha and
               .repository_release.repository_sha == $sha and
-              (.repository_release.release.run_id | tostring) == "48386697926"
+              (.repository_release.release.run_id | tostring) == "48398674042"
             ' > /dev/null
           gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body |
-            grep -Fxq 'PR1964: установлено, выпуск свободен'
+            grep -Fxq 'PR1966: установлено, выпуск свободен'
       - name: Prepare the bounded SQL observation
         shell: bash
         run: |
@@ -71,7 +47,7 @@ jobs:
           declare(strict_types=1);
           
           const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
-          const EXPECTED_APP = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c';
+          const EXPECTED_APP = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54';
           const PRIMARY = [56002, 55750, 165997, 76393, 1633, 114913, 165597, 319, 75593, 110287];
           const RESERVE = [110288, 131935, 152750, 133426, 76638, 116691, 169957, 2523, 4498, 77792, 2632, 2631, 13835, 77684];
           const HOLD = [59118, 81233];
@@ -101,12 +77,33 @@ jobs:
           
           $pdo = null;
           $priceLock = null;
+          $timerLock = null;
           $phase = 'application';
           try {
-              requireRead(time() >= 1796850900, 'too_early');
+              requireRead(time() < 1796853300, 'window_closed');
               verifyApp();
           
               $phase = 'price_window';
+              $timer = '/var/www/anytoour/data/hotel-price-monitor/timer.lock';
+              requireRead(realpath($timer) === $timer && is_file($timer) && !is_link($timer), 'price_timer_lock_missing');
+              $timerLock = fopen($timer, 'rb');
+              requireRead(is_resource($timerLock) && flock($timerLock, LOCK_SH | LOCK_NB), 'price_timer_busy');
+              $bundle = file_get_contents('/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php', false, null, 0, 1000001);
+              requireRead(is_string($bundle) && hash('sha256', $bundle) === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e', 'price_bundle_changed');
+              requireRead(preg_match('/const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+\/=]+)";/', $bundle, $pinsMatch) === 1, 'price_pins_missing');
+              $pins = json_decode(base64_decode($pinsMatch[1], true), true, 32, JSON_THROW_ON_ERROR);
+              requireRead(is_array($pins) && count($pins) === 23, 'price_hook_pins_invalid');
+              $pins += [
+                  'services/PromotedHotelPriceMaintenance.php' => 'd317d34587c69c0d24b07d2d2478ca61a3c5e37e',
+                  'services/PromotedHotelPriceWriter.php' => '3f0eab4a96af1396bf45b4df6174c9514f9d4537',
+                  'tools/prepare_promoted_hotel_prices.py' => '15c9e8fd248d46ffe1c84a5bb28d0ef4c2e331ea',
+                  'config/promoted_hotel_price_targets.json' => 'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093',
+              ];
+              requireRead(count($pins) === 27, 'price_pins_invalid');
+              foreach ($pins as $file => $expected) {
+                  $contents = file_get_contents(APP . '/' . $file);
+                  requireRead(is_string($contents) && sha1('blob ' . strlen($contents) . "\0" . $contents) === $expected, 'price_pin_changed');
+              }
               $path = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
               requireRead(realpath($path) === $path && is_file($path) && !is_link($path), 'price_lease_missing');
               $priceLock = fopen($path, 'r');
@@ -165,6 +162,7 @@ jobs:
                   'operation' => '1566-wave2-batch1-registry-read',
                   'application_sha' => EXPECTED_APP,
                   'observed_at_utc' => gmdate(DATE_ATOM),
+                  'price_pins_confirmed' => 27,
                   'production_writes' => 0,
                   'provider_writes' => 0,
                   'supplier_calls' => 0,
@@ -179,6 +177,9 @@ jobs:
               }
               if (is_resource($priceLock)) {
                   fclose($priceLock);
+              }
+              if (is_resource($timerLock)) {
+                  fclose($timerLock);
               }
           }
           PHP
@@ -231,7 +232,7 @@ jobs:
             .production_writes == 0 and .provider_writes == 0 and .supplier_calls == 0 and
             ([.rows[].hotel_id] == [56002,55750,165997,76393,1633,114913,165597,319,75593,110287,110288,131935,152750,133426,76638,116691,169957,2523,4498,77792,2632,2631,13835,77684,59118,81233])' pub/registry.json > /dev/null
           sha256sum pub/registry.json
-          jq -c '{observed_at_utc, registry_clear: [.rows[] | select(.clear_in_registry) | .hotel_id], matches: [.rows[] | select(.matches != [])]}' pub/registry.json
+          jq -c '{observed_at_utc, price_pins_confirmed, registry_clear: [.rows[] | select(.clear_in_registry) | .hotel_id], matches: [.rows[] | select(.matches != [])]}' pub/registry.json
       - name: Retain the read-only receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
