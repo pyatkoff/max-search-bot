@@ -491,6 +491,40 @@ try {
     $releaseLock->closeCursor();
 }
 
+$secondMaxOldMid = 'mid.ffffbe59992f6fed01234567890abce0';
+$secondMaxOldPhoto = $secondMaxPhoto;
+$secondMaxOldPhoto['url'] = 'https://max.ru/channel_anytoour/' . rtrim(strtr(
+    base64_encode(hex2bin(substr($secondMaxOldMid, -16))), '+/', '-_'), '=');
+$secondMaxOldPhoto['body']['mid'] = $secondMaxOldMid;
+$secondMaxOldSnapshot = ChannelPostIncomingAdapter::maxSnapshot($secondMaxOldPhoto);
+$oldUnbound = $registry->registerPublication('anytour', 'max', 'id9704048781_1_bot',
+    $secondMaxChannel, $secondMaxOldMid, $secondMaxOldSnapshot);
+nativePostCheck('existing unbound photo is eligible for an exact second MAX wave',
+    is_array($oldUnbound) && ChannelPostRegistryService::reviewedMax2UnboundTarget($oldUnbound));
+nativePostCheck('unknown prior write is ineligible for a second MAX wave',
+    !ChannelPostRegistryService::reviewedMax2UnboundTarget(array_replace($oldUnbound, ['state'=>'unknown'])));
+$oldTargetLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxOldMid, $secondMaxChannel);
+$getLock->execute([$oldTargetLock]);
+nativePostCheck('existing unbound photo requires a target lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $secondMaxOldSnapshot['metadata']['hotel_catalog_id'] = 920175;
+    $secondMaxOldSnapshot['metadata']['reviewed_max2_wave_sha256'] = str_repeat('a', 64);
+    $secondMaxOldSnapshot['metadata']['reviewed_max2_wave_previous_version_id'] = $oldUnbound['version_id'] + 1;
+    nativePostCheck('existing unbound photo rejects a changed version',
+        $registry->registerReviewedMaxMediaPublication($secondMaxOldMid, $secondMaxOldSnapshot, true, $secondMaxChannel) === null);
+    $secondMaxOldSnapshot['metadata']['reviewed_max2_wave_previous_version_id'] = $oldUnbound['version_id'];
+    $secondMaxRepurposed = $registry->registerReviewedMaxMediaPublication(
+        $secondMaxOldMid, $secondMaxOldSnapshot, true, $secondMaxChannel);
+    nativePostCheck('same old MAX2 publication receives a distinct reviewed version and canonical CTA',
+        is_array($secondMaxRepurposed) && $secondMaxRepurposed['publication_id'] === $oldUnbound['publication_id']
+        && $secondMaxRepurposed['version_id'] !== $oldUnbound['version_id']
+        && $secondMaxRepurposed['publication_button_text'] === ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA);
+} finally {
+    $releaseLock->execute([$oldTargetLock]);
+    $releaseLock->closeCursor();
+}
+
 $secondMaxMedia = ChannelPostIncomingAdapter::maxSnapshot($secondMaxMessage);
 $secondMaxMedia['metadata']['hotel_catalog_id'] = 920173;
 $secondMaxLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxMid,$secondMaxChannel);

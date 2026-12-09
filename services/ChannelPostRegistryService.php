@@ -215,6 +215,20 @@ final class ChannelPostRegistryService
         return (int)($row['owns_lock'] ?? 0) === 1;
     }
 
+    /** Existing unbound MAX2 posts can retain their publication identity in a reviewed archive wave. */
+    public static function reviewedMax2UnboundTarget(array $operation): bool
+    {
+        $metadata = $operation['snapshot']['metadata'] ?? [];
+        return self::reviewedMaxMediaChannel($operation)
+            && ($operation['channel_id'] ?? '') === self::REVIEWED_MAX_SECOND_CHANNEL
+            && empty($metadata['hotel_catalog_id'])
+            && ($metadata['observation_kind'] ?? '') !== self::REVIEWED_MAX_MEDIA
+            && ($operation['claim_token'] ?? null) === null && ($operation['claimed_at'] ?? null) === null
+            && (($operation['state'] ?? '') === 'sent'
+                || (in_array($operation['state'] ?? '', ['pending','requires_attention'], true)
+                    && ($operation['write_attempts'] ?? -1) === 0));
+    }
+
     /** Both reviewed channels share the editor lease. The registry also refuses an existing TVID. */
     public function reviewedMaxHotelAlreadyBound(int $hotelId): bool
     {
@@ -269,7 +283,13 @@ final class ChannelPostRegistryService
     {
         if (!self::reviewedMaxMediaChannel($channel)) return null;
         if ($versionNumber > 1) {
-            $original = $this->fetch('SELECT snapshot_json FROM post_versions WHERE publication_id=? AND version_number=1', [$publicationId]);
+            if (($channel['channel_id'] ?? '') === self::REVIEWED_MAX_SECOND_CHANNEL) {
+                $original = $this->fetch("SELECT snapshot_json FROM post_versions WHERE publication_id=?
+                    AND snapshot_json LIKE ? ORDER BY version_number LIMIT 1",
+                    [$publicationId, '%"observation_kind":"' . self::REVIEWED_MAX_MEDIA . '"%']);
+            } else {
+                $original = $this->fetch('SELECT snapshot_json FROM post_versions WHERE publication_id=? AND version_number=1', [$publicationId]);
+            }
             $snapshot = json_decode((string)($original['snapshot_json'] ?? ''), true) ?: [];
         }
         $metadata = $snapshot['metadata'] ?? [];
@@ -1540,7 +1560,23 @@ final class ChannelPostRegistryService
             $channel = $this->channel($projectKey, $platform, $botKey, $channelId, true, true);
             if (!$channel || ($providerConfigVersion !== null && (int)$channel['config_version'] !== $providerConfigVersion)) return null;
             $publication = $this->fetch('SELECT * FROM post_publications WHERE post_channel_id=? AND external_message_id=?' . $this->lock(), [(int)$channel['id'], $messageId]);
-            if ($reviewedMaxMedia && ($publication || !$this->ownsReviewedMaxMediaLock($messageId, $channelId))) return null;
+            $reviewedMax2Existing = false;
+            if ($reviewedMaxMedia) {
+                if (!$this->ownsReviewedMaxMediaLock($messageId, $channelId)) return null;
+                if ($publication) {
+                    $expectedVersion = $snapshot['metadata']['reviewed_max2_wave_previous_version_id'] ?? null;
+                    $wave = $snapshot['metadata']['reviewed_max2_wave_sha256'] ?? '';
+                    $current = $this->publication((int)$publication['id']);
+                    $reviewedMax2Existing = $channelId === self::REVIEWED_MAX_SECOND_CHANNEL
+                        && is_int($expectedVersion) && $expectedVersion > 0
+                        && (int)$publication['current_version_id'] === $expectedVersion
+                        && is_string($wave) && preg_match('/\A[a-f0-9]{64}\z/D', $wave) === 1
+                        && is_array($current) && self::reviewedMax2UnboundTarget($current);
+                    if (!$reviewedMax2Existing) return null;
+                } elseif (!empty($snapshot['metadata']['reviewed_max2_wave_previous_version_id'])) {
+                    return null;
+                }
+            }
             if ($reviewedMaxMedia && $channelId === self::REVIEWED_MAX_SECOND_CHANNEL
                 && $this->reviewedMaxHotelAlreadyBound((int)$snapshot['metadata']['hotel_catalog_id'])) return null;
             if (!$publication) {
@@ -1629,7 +1665,7 @@ final class ChannelPostRegistryService
                 $hash = ChannelPostIncomingAdapter::contentFingerprint($snapshot, '', (string)$channel['bot_url']);
                 if ($previous) $albumOperation = ChannelPostTelegramAlbum::successorOperation($previous + ['snapshot' => $priorSnapshot], $snapshot, (bool)$merged['anchor_event']);
             }
-            if ($previous && !$album && $providerConfigVersion === null) {
+            if ($previous && !$album && $providerConfigVersion === null && !$reviewedMax2Existing) {
                 $priorSnapshot = json_decode((string)$previous['snapshot_json'], true) ?: [];
                 $incomingTime = self::revisionTime($snapshot);
                 $priorTime = self::revisionTime($priorSnapshot);
@@ -1665,7 +1701,7 @@ final class ChannelPostRegistryService
                     rtrim((string)$channel['bot_url'], '/') . '?start=' . rawurlencode((string)$publication['start_payload']),
                     $buttonText);
             // Album observations also append immutable per-member clocks when the body is unchanged.
-            if ($album || $keyboardCorrection || $manualContextChanged || !$previous || !hash_equals($previousHash, $hash)
+            if ($reviewedMax2Existing || $album || $keyboardCorrection || $manualContextChanged || !$previous || !hash_equals($previousHash, $hash)
                 || ($publisherKeyboardHold && $sourceEventKey !== null)) {
                 $version = $previous ? (int)$previous['version_number'] + 1 : 1;
                 $now = self::now();

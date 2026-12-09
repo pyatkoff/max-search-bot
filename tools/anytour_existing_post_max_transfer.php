@@ -281,6 +281,7 @@ function maxSecondChannelApplyRow(ChannelPostRegistryService $registry, array $r
     }
     $desired['metadata']['hotel_catalog_id'] = $row['tvid'];
     $desired['metadata']['reviewed_max2_wave_sha256'] = $digest;
+    $desired['metadata']['reviewed_max2_wave_previous_version_id'] = $row['target_previous_version_id'];
 
     $publication = $registry->registerReviewedMaxMediaPublication($row['mid'], $desired, true, $target['channel_id']);
     requirePost(is_array($publication), 'max2_wave_reservation_refused');
@@ -430,7 +431,12 @@ function maxSecondChannelPrepareWave(string $root, string $applicationSha): arra
     }
     requirePost($complete, 'max2_wave_archive_incomplete');
     if (!$started) requirePost(isset($targets[MAX2_FIRST_MID]), 'max2_wave_anchor_not_in_archive');
-    $open = $started ? array_values(array_diff_key($targets, $registered)) : [$targets[MAX2_FIRST_MID]];
+    $open = [];
+    foreach ($started ? $targets : [MAX2_FIRST_MID=>$targets[MAX2_FIRST_MID]] as $mid=>$target) {
+        $existing = isset($registered[$mid]) ? $registry->publication((int)$registered[$mid]) : null;
+        if (isset($registered[$mid]) && (!is_array($existing) || !ChannelPostRegistryService::reviewedMax2UnboundTarget($existing))) continue;
+        $open[] = $target + ['target_previous_version_id'=>$existing['version_id'] ?? 0];
+    }
     usort($open, static fn(array $a, array $b): int => [$b['published_timestamp'], $b['mid']] <=> [$a['published_timestamp'], $a['mid']]);
 
     $rows = [];
@@ -448,7 +454,7 @@ function maxSecondChannelPrepareWave(string $root, string $applicationSha): arra
     $bytes = json_encode(['schema'=>'anytour-max2-existing-post-wave-v1', 'channel_config_version'=>$config, 'rows'=>$rows],
         JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     return ['ok'=>count($rows) > 0, 'mode'=>'max2_wave_prepare', 'provider_write_attempts'=>0,
-        'archive_singletons'=>count($targets), 'unregistered_singletons'=>count($open), 'first_hotel_verified'=>$started,
+        'archive_singletons'=>count($targets), 'available_singletons'=>count($open), 'first_hotel_verified'=>$started,
         'plan_sha256'=>hash('sha256', $bytes), 'plan_json'=>$bytes];
 }
 
@@ -482,6 +488,7 @@ function maxSecondChannelWave(string $root, string $applicationSha, string $path
         requirePost(is_string($mid) && preg_match('/\Amid\.ffffbe59992f6fed[0-9a-f]{16}\z/D', $mid) === 1
             && is_int($hotel) && $hotel > 0 && is_int($sourceId) && $sourceId > 0
             && is_int($row['source_version_id'] ?? null) && $row['source_version_id'] > 0
+            && is_int($row['target_previous_version_id'] ?? null) && $row['target_previous_version_id'] >= 0
             && is_int($row['published_timestamp'] ?? null) && $row['published_timestamp'] > 0
             && in_array($media, ['image', 'video'], true)
             && is_string($row['target_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $row['target_sha256']) === 1,
@@ -540,7 +547,10 @@ function maxSecondChannelWave(string $root, string $applicationSha, string $path
                         'publication_id'=>$existingId, 'version_id'=>$existing['version_id']];
                     continue;
                 }
-                requirePost($existingId === 0, 'max2_wave_target_already_registered');
+                $available = $existingId === 0 ? $row['target_previous_version_id'] === 0
+                    : is_array($existing) && $existing['version_id'] === $row['target_previous_version_id']
+                        && ChannelPostRegistryService::reviewedMax2UnboundTarget($existing);
+                requirePost($available, 'max2_wave_target_already_registered');
                 requirePost(!$registry->reviewedMaxHotelAlreadyBound($hotel), 'max2_wave_hotel_not_available');
                 $slug = rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=');
                 [, $card] = maxSecondChannelCanonicalCard($registry, $bindings[$sourceId] ?? [],
