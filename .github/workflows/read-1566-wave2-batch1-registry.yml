@@ -1,0 +1,245 @@
+name: "#1566 Wave 2 Batch 1 registry read"
+on:
+  push:
+    branches: [ops/1566-wave2-batch1-registry-read-20261209]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  price-window:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' &&
+      github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    steps:
+      - name: Wait for the admitted time and the original PRICE observation
+        shell: bash
+        run: |
+          set -euo pipefail
+          earliest=1796850900
+          deadline=1796852700
+          while (( $(date -u +%s) < earliest )); do sleep 25; done
+          while (( $(date -u +%s) < deadline )); do
+            result=$(curl --fail --silent --show-error --max-time 12 \
+              https://api.github.com/repos/pyatkoff/poisk-turov-test/actions/runs/48390265071 || true)
+            if [[ -n "$result" ]]; then
+              terminal=$(jq -er 'select(.id == 48390265071 and .run_attempt == 1 and .head_sha == "cbc2bc26014a3950ab68c451d9422d6a1c638b0a" and .status == "completed") | .conclusion' <<< "$result" || true)
+              if [[ "$terminal" == success ]]; then exit 0; fi
+              if [[ -n "$terminal" ]]; then exit 1; fi
+            fi
+            sleep 35
+          done
+          exit 1
+
+  registry:
+    needs: price-window
+    runs-on: ubuntu-latest
+    concurrency:
+      group: anytour-issue-1566-registry-read
+      cancel-in-progress: false
+    timeout-minutes: 6
+    steps:
+      - name: Confirm accepted APP release before accessing the server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=d87aff3a284e2e191b16ed0d7f7e63254b4d470c
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = "$expected"
+          gh api 'repos/pyatkoff/max-search-bot/contents/deploy_status.json?ref=diagnostics' --jq .content |
+            base64 -d |
+            jq -e --arg sha "$expected" '
+              .sha == $sha and .repository_release.application_sha == $sha and
+              .repository_release.repository_sha == $sha and
+              (.repository_release.release.run_id | tostring) == "48386697926"
+            ' > /dev/null
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body |
+            grep -Fxq 'PR1964: установлено, выпуск свободен'
+      - name: Prepare the bounded SQL observation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
+          const EXPECTED_APP = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c';
+          const PRIMARY = [56002, 55750, 165997, 76393, 1633, 114913, 165597, 319, 75593, 110287];
+          const RESERVE = [110288, 131935, 152750, 133426, 76638, 116691, 169957, 2523, 4498, 77792, 2632, 2631, 13835, 77684];
+          const HOLD = [59118, 81233];
+          
+          ini_set('display_errors', '0');
+          ini_set('log_errors', '0');
+          
+          function requireRead(bool $condition, string $reason): void
+          {
+              if (!$condition) {
+                  throw new RuntimeException($reason);
+              }
+          }
+          
+          function verifyApp(): void
+          {
+              requireRead(PHP_SAPI === 'cli' && getcwd() === APP && realpath(APP) === APP, 'application_root_changed');
+              foreach ([
+                  'GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false rev-parse HEAD' => EXPECTED_APP,
+                  'GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false status --porcelain --untracked-files=no' => '',
+              ] as $command => $expected) {
+                  $lines = [];
+                  exec($command . ' 2>/dev/null', $lines, $status);
+                  requireRead($status === 0 && implode("\n", $lines) === $expected, 'application_source_changed');
+              }
+          }
+          
+          $pdo = null;
+          $priceLock = null;
+          $phase = 'application';
+          try {
+              requireRead(time() >= 1796850900, 'too_early');
+              verifyApp();
+          
+              $phase = 'price_window';
+              $path = '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              requireRead(realpath($path) === $path && is_file($path) && !is_link($path), 'price_lease_missing');
+              $priceLock = fopen($path, 'r');
+              requireRead(is_resource($priceLock) && flock($priceLock, LOCK_SH | LOCK_NB), 'price_editor_busy');
+          
+              $phase = 'registry';
+              ob_start();
+              require APP . '/config.php';
+              require_once APP . '/services/ChannelPostRuntime.php';
+              ob_end_clean();
+          
+              $pdo = ConversationDb::connection();
+              requireRead($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql', 'mysql_required');
+              $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+              $pdo->beginTransaction();
+          
+              $registry = new ChannelPostRegistryService($pdo);
+              $tg = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
+              requireRead(is_array($tg) && (int) $tg['id'] === 6, 'main_telegram_identity_changed');
+              $max = $pdo->query("SELECT pc.channel_id FROM post_channels pc JOIN projects p ON p.id=pc.project_id
+                  WHERE p.project_key='anytour' AND pc.platform='max' AND pc.id=4")->fetchColumn();
+              requireRead((string) $max === '-68765999669267', 'main_max_identity_changed');
+          
+              $statement = $pdo->prepare("SELECT pp.id AS publication_id,
+                  pc.platform, pc.id AS post_channel_id, pp.external_message_id AS mid,
+                  v.id AS version_id, v.state, v.write_attempts
+                  FROM post_publications pp
+                  JOIN post_channels pc ON pc.id=pp.post_channel_id
+                  JOIN projects p ON p.id=pc.project_id
+                  JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+                  WHERE p.project_key='anytour' AND pc.platform IN ('telegram','max')
+                  AND (
+                      JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) = ?
+                      OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.tourvisor_hotel_id')) = ?
+                      OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.logical_id')) IN (?,?)
+                  )
+                  ORDER BY pp.id LIMIT 101");
+              $rows = [];
+              foreach ([...PRIMARY, ...RESERVE, ...HOLD] as $hotel) {
+                  $statement->execute([(string) $hotel, (string) $hotel, "commercial-hotel-$hotel-v1", "commercial-main-hotel-$hotel-v1"]);
+                  $matches = $statement->fetchAll(PDO::FETCH_ASSOC);
+                  requireRead(count($matches) <= 100, 'registry_results_incomplete');
+          
+                  $available = !in_array($hotel, HOLD, true) && $matches === [] && !$registry->reviewedMaxHotelAlreadyBound($hotel);
+                  $rows[] = [
+                      'hotel_id' => $hotel,
+                      'operator_hold' => in_array($hotel, HOLD, true),
+                      'clear_in_registry' => $available,
+                      'matches' => $matches,
+                  ];
+              }
+          
+              $pdo->rollBack();
+              verifyApp();
+              echo json_encode([
+                  'operation' => '1566-wave2-batch1-registry-read',
+                  'application_sha' => EXPECTED_APP,
+                  'observed_at_utc' => gmdate(DATE_ATOM),
+                  'production_writes' => 0,
+                  'provider_writes' => 0,
+                  'supplier_calls' => 0,
+                  'rows' => $rows,
+              ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
+          } catch (Throwable $e) {
+              fwrite(STDERR, 'registry_read_stopped:' . $phase . "\n");
+              exit(1);
+          } finally {
+              if ($pdo instanceof PDO && $pdo->inTransaction()) {
+                  $pdo->rollBack();
+              }
+              if (is_resource($priceLock)) {
+                  fclose($priceLock);
+              }
+          }
+          PHP
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Observe only the approved registry rows
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
+          jq -e '.operation == "1566-wave2-batch1-registry-read" and
+            .production_writes == 0 and .provider_writes == 0 and .supplier_calls == 0 and
+            ([.rows[].hotel_id] == [56002,55750,165997,76393,1633,114913,165597,319,75593,110287,110288,131935,152750,133426,76638,116691,169957,2523,4498,77792,2632,2631,13835,77684,59118,81233])' pub/registry.json > /dev/null
+          sha256sum pub/registry.json
+          jq -c '{observed_at_utc, registry_clear: [.rows[] | select(.clear_in_registry) | .hotel_id], matches: [.rows[] | select(.matches != [])]}' pub/registry.json
+      - name: Retain the read-only receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-wave2-batch1-registry-read
+          path: pub/registry.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php
