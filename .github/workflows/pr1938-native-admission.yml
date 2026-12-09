@@ -1,0 +1,38 @@
+name: APP PR1938 read-only release admission
+on:
+  push:
+    branches: [ops/admit-pr1938-b667585-61bdbf6]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: b66758537e3f1262cece198ebce0300a75ac6069
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1938)
+          test "$(jq -r .head.sha <<< "$pr")" = 'b66758537e3f1262cece198ebce0300a75ac6069'
+          test "$(jq -r .base.sha <<< "$pr")" = '61bdbf664ab9bb21ff43f163eed9d753defc525e'
+          for id in 48293414895 48293414928 48293414916 48293415263 48293414927 48293414969; do
+            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+            test "$(jq -r .head_sha <<< "$result")" = 'b66758537e3f1262cece198ebce0300a75ac6069'
+            test "$(jq -r .status <<< "$result")" = completed
+            test "$(jq -r .conclusion <<< "$result")" = success
+          done
+          node tools/release_priority.js --admit 1938 'b66758537e3f1262cece198ebce0300a75ac6069' '61bdbf664ab9bb21ff43f163eed9d753defc525e'
