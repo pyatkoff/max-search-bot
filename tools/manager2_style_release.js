@@ -71,11 +71,10 @@ function main(args) {
   const root = path.join(path.dirname(app), 'max-search-bot-private-logs');
   privateDirectory(root);
   const releases = path.join(root, 'manager2-style-releases');
-  const lockRoot = path.join(root, 'hotel-catalogue-releases');
   if (preflight) {
     const approved = application_sha;
     requireThat(SHA256.test(approved), 'invalid_manager2_style_operation');
-    return withLock(lockRoot, () => {
+    return withLock(releases, () => {
       const installed = applicationHead(app);
       if (fs.lstatSync(releases, {throwIfNoEntry:false})) {
         privateDirectory(releases);
@@ -100,7 +99,7 @@ function main(args) {
   const request = activate ? {action, operation, ...scope, previous, package_sha256}
     : {action, operation, ...scope, activation:previous};
   fs.mkdirSync(releases, {recursive:true, mode:0o700});
-  return transact({releases, lockRoot, contract:RECEIPT, request}, (pending, prior) => {
+  return transact({releases, contract:RECEIPT, request}, (pending, prior) => {
     checkApplication(app, application_sha);
     const contract_sha256 = contractPin(app);
     requireThat(approvedContract === null || contract_sha256 === approvedContract, 'manager2_style_contract_changed');
