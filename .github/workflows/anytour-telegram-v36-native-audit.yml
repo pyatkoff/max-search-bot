@@ -1,4 +1,4 @@
-name: "#1566 verify prior Telegram video webhook receipts read-only"
+name: "#1566 read the original unconfirmed Telegram photo attempt /899"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-c262d6a6]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'cb688de23a5fb21013c5cbcf13c1e9f80cb60ece'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '3114ef53d28ae5845ae4913f86d522cdc1fee3f7'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -61,7 +61,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read only the original Telegram registry webhook outcomes
+      - name: Read only the original native photo response for /899
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -80,31 +80,25 @@ jobs:
           Reader\transferRuntime($root, $app);
           try {
               require_once 'tools/anytour_telegram_v36_transfer.php';
-              require_once 'integrations/ChannelPostIncomingAdapter.php';
-              $targets = json_decode('[["1714",null],["1740",18],["1726",72],["1699",29],["1698",28],["1697",50],["1692",9],["1690",38],["1676",16]]',true,32,JSON_THROW_ON_ERROR);
-              ob_start();
+              $path=AnyTourPublisherV36WavePlan::transferJournalPath('899');
+              Reader\requirePost(realpath($path)===$path && is_file($path),'transfer_journal_missing');
+              $file=fopen($path,'rb');
+              Reader\requirePost(is_resource($file)&&flock($file,LOCK_SH|LOCK_NB),'transfer_journal_busy');
               try {
-                  require_once $root.'/config.php';
-                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
-                  require_once $root.'/services/ChannelPostRegistryService.php';
-                  require_once $root.'/services/ChannelPostButtonTransport.php';
-              } finally { ob_end_clean(); }
-              $pdo=ConversationDb::connection();
-              $pdo->exec('START TRANSACTION READ ONLY');
-              $query=$pdo->prepare("SELECT pp.id AS publication_id,
-                    (SELECT COUNT(*) FROM post_versions z WHERE z.publication_id=pp.id) AS history_count,
-                    v.id AS version_id,v.state,v.error_reason,v.write_attempts,
-                    JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.capability_reason')) AS capability_reason,
-                    JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.source_sequence_scope')) AS sequence_scope
-                  FROM post_publications pp LEFT JOIN post_versions v ON v.id=pp.current_version_id
-                  WHERE pp.post_channel_id=6 AND pp.external_message_id=? LIMIT 2");
-              foreach ($targets as [$mid,$duration]) {
-                  $query->execute([$mid]);
-                  $record=$query->fetch(PDO::FETCH_ASSOC)?:[];
-                  $query->closeCursor();
-                  echo json_encode(['mid'=>$mid,'provider_writes'=>0]+$record,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
-              }
-              $pdo->exec('ROLLBACK');
+                  $first=json_decode(fgets($file,65536),true,64,JSON_THROW_ON_ERROR);
+                  $digest='d6492c8038af6301890782acfcfa4c33ca6a7ab2da2d3f9e952dcc8e5f309b74';
+                  $row=$first['row'];
+                  Reader\requirePost($row['target_message_id']==='899'&&$row['hotel_id']===12141,'transfer_original_identity_changed');
+                  $events=Reader\v36Events($file,$row,$digest,false);
+              } finally { fclose($file); }
+              $response=$events['photo_response_saved']['response']??[];
+              $raw=$response['data']['result']??[];
+              echo json_encode(['mid'=>'899','tvid'=>12141,'provider_writes'=>0,
+                  'http'=>$response['http']??null,'provider_ok'=>$response['data']['ok']??null,
+                  'provider_error_code'=>$response['data']['error_code']??null,
+                  'caption_matches'=>($raw['caption']??null)===$row['next_caption'],
+                  'native_photo_seen'=>is_array($raw['photo']??null)&&!empty($raw['photo']),
+                  'states'=>array_keys($events)],JSON_THROW_ON_ERROR),PHP_EOL;
           } catch (Throwable $e) {
               echo json_encode(['provider_writes'=>0,'exception'=>get_class($e),'error'=>Reader\transferReason($e)],JSON_THROW_ON_ERROR),PHP_EOL;
               exit(2);
