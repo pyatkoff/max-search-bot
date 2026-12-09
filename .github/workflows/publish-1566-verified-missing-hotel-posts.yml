@@ -8,9 +8,6 @@ on:
       - .github/workflows/publish-1566-verified-missing-hotel-posts.yml
 permissions:
   contents: read
-concurrency:
-  group: anytour-authorized-channel-publication
-  cancel-in-progress: false
 jobs:
   verify_original_new_max_preparation:
     if: >-
@@ -171,6 +168,9 @@ jobs:
           jq -c '.destination = "https://max.ru/channel_anytoour"' "$input" > "$wrong_channel"
           expect_block "$wrong_channel" max_batch_publication_disabled MAX_APPROVED_MAX_ARCHIVE="$(base64 -w0 "$archive")"
   telegram:
+    concurrency:
+      group: anytour-authorized-channel-publication
+      cancel-in-progress: false
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.actor == 'pyatkoff' &&
@@ -726,7 +726,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '5f2cb7fe4ffb978cc8ce8ddc1d8923b05be809da' &&
+      github.event.before == '57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5' &&
       github.run_attempt == 1
     permissions:
       contents: write
@@ -737,6 +737,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          persist-credentials: true
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: media/1142-telegram-expansion-219-20261210
+          path: cover-data-checkout
           persist-credentials: true
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -761,18 +766,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          assets=.github/traffic-publish/telegram-expansion-219
+          assets=cover-data-checkout/.github/traffic-publish/telegram-expansion-219
+          test "$(git -C cover-data-checkout rev-parse HEAD)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
           expansion/venv/bin/python tools/direct_demand/operations/telegram-expansion-covers.py \
             expansion/renderer.py expansion/logo.png expansion/font.ttf "$assets" expansion/cover-results.json
           if compgen -G "$assets/*.png" >/dev/null; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -- "$assets"
-            git commit -m 'Freeze approved Telegram expansion cover bytes'
-            ref="refs/heads/media/1142-telegram-expansion-$GITHUB_RUN_ID"
-            git push origin "HEAD:$ref"
-            head="$(git rev-parse HEAD)"
-            test "$(git ls-remote origin "$ref" | cut -f1)" = "$head"
+            git -C cover-data-checkout config user.name 'github-actions[bot]'
+            git -C cover-data-checkout config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git -C cover-data-checkout add -- .github/traffic-publish/telegram-expansion-219
+            test "$(git -C cover-data-checkout diff --cached --name-only | grep -c '^.github/traffic-publish/telegram-expansion-219/[0-9][0-9]*[.]png$')" -gt 0
+            test -z "$(git -C cover-data-checkout diff --cached --name-only | grep -v '^.github/traffic-publish/telegram-expansion-219/[0-9][0-9]*[.]png$' || true)"
+            git -C cover-data-checkout commit -m 'Freeze approved Telegram expansion cover bytes'
+            ref=refs/heads/media/1142-telegram-expansion-219-20261210
+            git -C cover-data-checkout push origin "HEAD:$ref"
+            head="$(git -C cover-data-checkout rev-parse HEAD)"
+            test "$(git -C cover-data-checkout ls-remote origin "$ref" | cut -f1)" = "$head"
             printf 'cover_commit=%s\n' "$head" >> "$GITHUB_OUTPUT"
           fi
       - name: Keep the cover verification outcomes
@@ -789,17 +797,38 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '5f2cb7fe4ffb978cc8ce8ddc1d8923b05be809da' &&
+      github.event.before == '57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5' &&
       github.run_attempt == 1
     permissions:
       contents: read
-      actions: read
+      actions: write
     runs-on: ubuntu-latest
     timeout-minutes: 110
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Stop the superseded own wait before any provider writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="/repos/$GITHUB_REPOSITORY"
+          old=48432658629
+          run="$(gh api "$repo/actions/runs/$old")"
+          jq -e '.id==48432658629 and .head_sha=="57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5" and .run_attempt==1' <<<"$run" >/dev/null
+          if jq -e '.status=="completed" and .conclusion=="cancelled"' <<<"$run" >/dev/null; then exit 0; fi
+          gh api "$repo/actions/runs/$old/jobs" | jq -e '
+            any(.jobs[]; .name=="telegram_expansion_covers" and .status=="completed" and .conclusion=="failure") and
+            any(.jobs[]; .name=="telegram_expansion_pilot_gate" and .status=="in_progress") and
+            all(.jobs[]; .name!="telegram_expansion_publish_remaining" or .status=="queued")' >/dev/null
+          gh api --method POST "$repo/actions/runs/$old/cancel" >/dev/null
+          for n in {1..20}; do
+            if gh api "$repo/actions/runs/$old" | jq -e '.status=="completed" and .conclusion=="cancelled"' >/dev/null; then exit 0; fi
+            sleep 5
+          done
+          exit 1
       - name: Validate source and wait for the original 10+50 terminal
         env:
           GH_TOKEN: ${{ github.token }}
@@ -849,15 +878,19 @@ jobs:
           if-no-files-found: warn
 
   telegram_expansion_publish_remaining:
+    concurrency:
+      group: anytour-authorized-channel-publication
+      cancel-in-progress: false
     needs: [telegram_expansion_covers, telegram_expansion_pilot_gate]
     if: >-
       always() &&
       needs.telegram_expansion_pilot_gate.result == 'success' &&
+      needs.telegram_expansion_covers.result == 'success' &&
       github.event_name == 'push' &&
       github.repository == 'pyatkoff/max-search-bot' &&
       github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '5f2cb7fe4ffb978cc8ce8ddc1d8923b05be809da' &&
+      github.event.before == '57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5' &&
       github.run_attempt == 1
     permissions:
       contents: read
