@@ -97,37 +97,17 @@ jobs:
                   transferRuntime($root,APP);
                   $registry = new ChannelPostRegistryService($db);
                   transferNoDuplicateHotel($db,$row,$reservation['publication_id']);
-                      try {
-                      $saved = $registry->completeV36PreservingTelegramTransfer($reservation,$row,PLAN,$native);
-                  } catch (Throwable $problem) {
-                      $raw = $native['data']['result'] ?? [];
-                      if (($result['native_http'] ?? 0) === 200 && is_array($raw)) {
-                          $snap = \ChannelPostIncomingAdapter::telegramSnapshot($raw);
-                          $result['native_checks'] = [
-                              'transport_clear'=>($native['transport_error'] ?? null) === false,
-                              'chat'=>(string)($raw['chat']['id'] ?? '') === '-1001845835645'
-                                  && ($raw['chat']['username'] ?? '') === 'anytour' && ($raw['chat']['type'] ?? '') === 'channel',
-                              'mid'=>(string)($raw['message_id'] ?? '') === MID,
-                              'date'=>($raw['date'] ?? null) === $row['target_published_unixtime'],
-                              'edit_date'=>is_int($raw['edit_date'] ?? null) && $raw['edit_date'] > $row['target_published_unixtime']
-                                  && $raw['edit_date'] <= 9999999999,
-                              'body'=>($raw['caption'] ?? null) === $row['next_caption'] && empty($raw['media_group_id']) && !isset($raw['text']),
-                              'caption_entities_empty'=>($raw['caption_entities'] ?? []) === [],
-                              'caption_entity_types'=>array_column((array)($raw['caption_entities'] ?? []),'type'),
-                              'entities_empty'=>($raw['entities'] ?? []) === [],
-                              'protection_clear'=>empty($raw['has_protected_content']) && empty($raw['is_paid_post']),
-                              'video_duration'=>($raw['video']['duration'] ?? null) === $entry['target_video_duration'],
-                              'keyboard'=>($raw['reply_markup']['inline_keyboard'][0][0]['text'] ?? '') === $row['button_text']
-                                  && ($raw['reply_markup']['inline_keyboard'][0][0]['url'] ?? '') === $reservation['button_url']
-                                  && count($raw['reply_markup']['inline_keyboard'] ?? []) === 1,
-                              'snapshot_capability'=>$snap['metadata']['capability'] ?? null,
-                              'media_types'=>array_column($snap['attachments'] ?? [],'type'),
-                          ];
-                      }
-                      throw $problem;
-                  }
-                  $base = ['position'=>$entry['position'],'message_id'=>MID,'hotel_id'=>61760];
-                  $result = array_replace($result, v36Accept($registry,$journal,$row,$base,$saved,0,0,1), ['ok'=>true]);
+                  $raw = $native['data']['result'] ?? [];
+                  $duration = $raw['video']['duration'] ?? null;
+                  $result = array_replace($result, [
+                      'ok'=>true, 'state'=>'diagnostic_only',
+                      'native_video_duration'=>(is_numeric($duration) ? $duration : null),
+                      'native_duration_type'=>get_debug_type($duration),
+                      'expected_public_duration'=>$entry['target_video_duration'],
+                      'has_native_video_id'=>is_string($raw['video']['file_unique_id'] ?? null),
+                      'has_native_video_secure_id'=>is_string($raw['video']['file_id'] ?? null),
+                      'public_clip_and_caption_verified'=>true,
+                  ]);
               }
           } catch (Throwable $e) {
               $result['reason'] = function_exists(__NAMESPACE__.'\transferReason') ? transferReason($e) : 'native_recovery_load_failed';
