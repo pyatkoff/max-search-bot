@@ -233,7 +233,6 @@ jobs:
         id: sync
         if: steps.bundle.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 45
         env:
           DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -243,6 +242,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          checkout_deadline=$(( $(date +%s) + 45 * 60 ))
           key_file="$RUNNER_TEMP/deploy_key"
           bundle_file="$RUNNER_TEMP/production-deploy.bundle"
           remote_bundle="/tmp/max-search-production-$EXPECTED_SHA.bundle"
@@ -373,38 +373,26 @@ jobs:
           fi
           PR1662_CHECKOUT
             fi
-            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; exec 8<&-; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
+            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
+            cat tools/deploy_locked_migrations.sh
+            printf 'deploy_locked_migrations %s\n' "$EXPECTED_SHA"
           } > "$sync_script"
-          scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' < "$sync_script"
-          bash tools/check_public_runtime_log_fence.sh structured_events.log
+          transfer_seconds=$(( checkout_deadline - $(date +%s) ))
+          (( transfer_seconds > 0 ))
+          timeout "$transfer_seconds" scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
+          python3 tools/run_deploy_sync.py "$sync_script" "$RUNNER_TEMP/locked-migrations.receipt" "$EXPECTED_SHA" "$checkout_deadline" \
+            "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST"
 
       - name: Apply database migrations and fence the old hotel contour
         id: migration
         if: steps.sync.outcome == 'success'
         continue-on-error: true
         env:
-          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          EXPECTED_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" '
-            set -e
-            cd /var/www/anytoour/data/www/app.anytoour.ru
-            run_hotel_op() {
-              rc=0
-              /usr/bin/php tools/hotel_retirement_ops.php "$1" || rc=$?
-              if [ "$rc" -eq 3 ] && [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-                sudo -n -- /usr/bin/php tools/hotel_retirement_ops.php "$1"
-              else
-                return "$rc"
-              fi
-            }
-            run_hotel_op migrate083
-            php tools/conversation_db.php migrate
-            run_hotel_op retire-old
-          '
+          test "$(cat "$RUNNER_TEMP/locked-migrations.receipt")" = "app_migration_pending_zero=$EXPECTED_SHA"
 
       - name: Reconcile canonical MAX webhook ownership
         id: max_webhook_reconcile

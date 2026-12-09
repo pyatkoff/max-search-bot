@@ -23,6 +23,13 @@ try {
     }
     if($command==='migration-status'){
         $rows=(new MigrationRunner())->status();
+        if(($argv[2]??'')==='--require-clean'){
+            $pending=count(array_filter($rows,static fn(array $row):bool=>!$row['applied']));
+            $mismatched=count(array_filter($rows,static fn(array $row):bool=>$row['applied']&&!$row['checksum_ok']));
+            if(!$rows){fwrite(STDERR,"ERROR: empty migration inventory\n");exit(1);}
+            echo "PENDING: {$pending}\nCHECKSUM_MISMATCH: {$mismatched}\n";
+            exit($pending===0&&$mismatched===0?0:1);
+        }
         echo "CONVERSATION DB MIGRATION STATUS\n";
         foreach($rows as$r){$state=$r['applied']?($r['checksum_ok']?'APPLIED':'CHECKSUM_MISMATCH'):'PENDING';$base=$r['baseline']?' baseline':'';echo "{$r['version']}: {$state}{$base}".($r['applied_at']?' '.$r['applied_at']:'')."\n";}
         exit(0);

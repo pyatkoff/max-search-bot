@@ -146,12 +146,29 @@ function search3PreviewScenarios(PDO $pdo,string $secret): void
     $logProperty=new ReflectionProperty(DiagnosticLogger::class,'file');$oldLog=$logProperty->getValue();
     $dir=sys_get_temp_dir().'/search3-preview-photo-'.bin2hex(random_bytes(8));mkdir($dir,0700);DiagnosticLogger::setFile($dir.'/events.log');
     try{
-        $photo=Search3TourHandoffPhoto::image($snapshot,static function(string $url)use(&$reads,$body,$id):array{
+        $readCatalog=static function(string $url)use(&$reads,$body,$id):array{
             ++$reads;parse_str((string)parse_url($url,PHP_URL_QUERY),$query);
             if(parse_url($url,PHP_URL_SCHEME)!=='https'||parse_url($url,PHP_URL_HOST)!=='anytoour.ru'||parse_url($url,PHP_URL_PATH)!=='/_preview/search3-next-candidate/data/local-tv-catalog-read-v1.php'||$query!==['oldLocalHotelIds'=>[(string)$id]])throw new LogicException('Unexpected photo reader');
             return ['status'=>200,'type'=>'application/json; charset=utf-8','body'=>$body];
-        },static function()use(&$downloads):string{++$downloads;return file_get_contents(dirname(__DIR__,2).'/assets/owner-tour-cards/compact-v1/cover.jpg');});
+        };
+        $downloadCover=static function()use(&$downloads):string{++$downloads;return file_get_contents(dirname(__DIR__,2).'/assets/owner-tour-cards/compact-v1/cover.jpg');};
+        $photo=Search3TourHandoffPhoto::image($snapshot,$readCatalog,$downloadCover);
         deliveryCheck('accepted LOCAL cover delegates to the existing private image-byte owner',$photo!==null&&is_file($photo['path'])&&$photo['mime']==='image/jpeg'&&$downloads===1);
+
+        $lock=fopen(substr($photo['path'],0,-4).'.lock','r+');
+        deliveryCheck('fixture holds the photo writer lock',flock($lock,LOCK_EX|LOCK_NB));
+        try {
+            $warm=Search3TourHandoffPhoto::image($snapshot,$readCatalog,$downloadCover);
+            deliveryCheck('warm LOCAL cover reads reviewed bytes without the writer lock',$warm===$photo&&$reads===3&&$downloads===1);
+        } finally {
+            flock($lock,LOCK_UN);
+            fclose($lock);
+        }
+
+        $bytes=file_get_contents($photo['path']);
+        file_put_contents($photo['path'],substr($bytes,0,-1).(substr($bytes,-1)==="\x00"?"\x01":"\x00"));
+        $corrupt=Search3TourHandoffPhoto::image($snapshot,$readCatalog,$downloadCover);
+        deliveryCheck('same-length corruption fails the cache hash without a replacement download',$corrupt===null&&$reads===4&&$downloads===1);
     }finally{
         DiagnosticLogger::setFile((string)$oldLog);
         $remove=static function(string $path)use(&$remove):void{if(is_file($path)||is_link($path)){unlink($path);return;}foreach(scandir($path)?:[]as$name)if($name!=='.'&&$name!=='..')$remove($path.'/'.$name);rmdir($path);};$remove($dir);

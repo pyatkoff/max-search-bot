@@ -25,6 +25,54 @@ foreach(['cron_metrika','metrika_offline_queue.csv','metrika_offline_processing.
 cronOwnershipAssert(str_contains($publish,'cp architecture_inventory.json ops_status.json autopilot_snapshot.json metrika_delivery_diagnostic.txt "$out_dir/"'),'fresh Metrika diagnostic must survive diagnostics branch checkout');
 cronOwnershipAssert(str_contains($publish,'path: ${{ runner.temp }}/production-diagnostics-out/metrika_delivery_diagnostic.txt'),'artifact upload must use the fresh staged Metrika diagnostic');
 
+
+$step=explode('      - name: Inspect legacy and new crontabs read-only',$workflow,2)[1]??'';
+cronOwnershipAssert(preg_match('/^        run: \|\n((?:^ {10}[^\n]*\n|^\n)+)/m',$step,$body)===1,'extract cron ownership inspection shell');
+$inspection=preg_replace('/^ {10}/m','',$body[1]);
+$harness=<<<'BASH'
+set -euo pipefail
+export RUNNER_TEMP="$(mktemp -d)"
+trap 'rm -rf "$RUNNER_TEMP"' EXIT
+export DEPLOY_USER=fixture STANDBY_DEPLOY_USER=fixture DEPLOY_HOST=legacy STANDBY_DEPLOY_HOST=new
+export CRON_CASE="$2"
+crontab() {
+  [[ "$#" -eq 1 && "$1" == '-l' ]] || return 9
+  if [[ "$CRON_HOST" == fixture@legacy ]]; then
+    if [[ "$CRON_CASE" == 'read-error' ]]; then
+      printf '%s\n' 'could not read crontab' >&2
+      return 1
+    fi
+    if [[ "$CRON_CASE" == 'no-table' ]]; then
+      printf 'no crontab for %s\n' "$(id -un)" >&2
+      return 1
+    fi
+    printf '%s\n' '  # */5 * * * * /usr/bin/php /srv/cron_followup.php' '# /srv/metrika_queue.php'
+  else
+    printf '%s\n' '*/5 * * * * /usr/bin/php /srv/cron_followup.php'
+  fi
+}
+ssh() {
+  local target="${@: -2:1}"
+  [[ "$target" == fixture@legacy || "$target" == fixture@new ]] || return 9
+  if [[ "$target" == fixture@legacy && "$CRON_CASE" == 'ssh-error' ]]; then return 255; fi
+  CRON_HOST="$target" bash -c "${@: -1}"
+}
+export -f crontab ssh
+bash -c "$1"
+BASH;
+foreach (['comments','no-table','read-error','ssh-error'] as $case) {
+    $lines=[];
+    exec('bash -c '.escapeshellarg($harness).' -- '.escapeshellarg($inspection).' '.escapeshellarg($case).' 2>&1',$lines,$status);
+    $output=implode("\n",$lines);
+    if ($case==='comments'||$case==='no-table') {
+        cronOwnershipAssert($status===0 && str_contains($output,'LEGACY_BOT_CRON_COUNT=0')
+            && str_contains($output,'BOT_CRON_OWNERSHIP=NEW_ONLY'),'verified absence in '.$case);
+    } else {
+        cronOwnershipAssert($status!==0 && str_contains($output,'LEGACY_BOT_CRON_READ=UNKNOWN')
+            && !str_contains($output,'BOT_CRON_OWNERSHIP='),'unreadable crontab stays unknown in '.$case);
+    }
+}
+
 $probe='set -euo pipefail; count="$(printf "" | grep -Ec "cron_followup\\.php" || true)"; [[ "$count" == "0" ]]';
 exec('bash -c '.escapeshellarg($probe),$out,$code);
 cronOwnershipAssert($code===0,'zero-match cron counting behavior remains pipefail-safe');
