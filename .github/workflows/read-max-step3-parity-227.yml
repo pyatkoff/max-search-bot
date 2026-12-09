@@ -1,0 +1,22 @@
+name: Read MAX parity input, public feeds and Telegram source captions
+on:
+  push:
+    branches: [audit/max-step3-parity-227-20261210]
+    paths: [.github/workflows/read-max-step3-parity-227.yml]
+permissions:
+  contents: read
+jobs:
+  public-read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'b891b4b93dc66cb9e6acd4560b3d07b822226d40' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 tools/direct_demand/operations/read-max-step3-parity-227.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: max-step3-parity-source-materials
+          path: max-parity-readback.json
+          if-no-files-found: error
