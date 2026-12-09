@@ -1,34 +1,34 @@
-name: "#1566 Apply MAX2 existing-post waves after the first 25"
+name: "#1566 read MAX2 immutable edit receipts and current versions"
 on:
   push:
     branches: [ops/1566-max2-wave-01-20261209]
     paths: [.github/workflows/1566-max2-wave-01.yml]
-permissions: { contents: read, issues: read, pull-requests: read, actions: read }
-concurrency:
-  group: anytour-authorized-channel-publication
-  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+  issues: read
 jobs:
-  transfer:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '8179297d8dd73b3e18f9d6b2a93e791c3faa9815' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+  native-audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '825cdd672c48de125c418eef684f0bcd53fb9f80'
     runs-on: ubuntu-latest
-    timeout-minutes: 48
+    timeout-minutes: 50
     steps:
-      - name: Require exact released MAX2 editor and terminal slot
+      - name: Await the verified predecessor of this native observation
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          pr=$(gh api "$repo/pulls/1964")
-          test "$(jq -r .merged <<< "$pr")" = true
-          test "$(jq -r .head.sha <<< "$pr")" = '2f5b57061cda7032cb12a9e81c4c0c2a620b2250'
-          app=$(jq -er .merge_commit_sha <<< "$pr")
-          [[ "$app" =~ ^[a-f0-9]{40}$ ]]
-          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$app"
-          test "$(gh api "$repo/issues/comments/6930365076" --jq .body)" = 'PR1964: установлено, выпуск свободен'
-          printf 'MAX2_APP=%s\n' "$app" >> "$GITHUB_ENV"
-      - name: Pin established SSH host continuity
+          for attempt in {1..96}; do
+            test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c'
+            if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1964: установлено, выпуск свободен' ]]; then
+              exit 0
+            fi
+            sleep 7
+          done
+          exit 2
+      - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -49,93 +49,81 @@ jobs:
           ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
           python3 - <<'PY'
           import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
               except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
           assert found,'HOST_PIN_MISMATCH_STOP'
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Prepare and apply the immutable batch using the installed editor
+      - name: Read MAX2 receipt versions and current versions without an edit
         env:
-          GH_TOKEN: ${{ github.token }}
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$MAX2_APP"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1964: установлено, выпуск свободен'
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
-                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "bash -s -- '$MAX2_APP'" <<'SERVER' | tee max2-wave-receipt.jsonl
-          set -euo pipefail
-          umask 077
-          app=$1
-          [[ "$app" =~ ^[a-f0-9]{40}$ ]]
-          cd /var/www/anytoour/data/www/app.anytoour.ru
-          test "$(git rev-parse HEAD)" = "$app"
-          printf '%s  %s\n' '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200' '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php' | sha256sum --check --status
-          dir=$(mktemp -d)
-          trap 'rm -rf -- "$dir"' EXIT
-          editor=tools/anytour_existing_post_max_transfer.php
-          remaining=192
-          for wave in {2..12}; do
-            limit=$(( remaining < 25 ? remaining : 25 ))
-            if (( limit == 0 )); then break; fi
-            if ! php "$editor" --prepare-max2-wave "$app" > "$dir/prepared.json"; then
-              php -r '$v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
-                  unset($v["plan_json"]); echo json_encode($v,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;' "$dir/prepared.json"
-              exit 2
-            fi
-            php -r '
-                $data=json_decode(file_get_contents($argv[1]),true,64,JSON_THROW_ON_ERROR);
-                if (($data["ok"]??null)!==true || ($data["first_hotel_verified"]??null)!==true
-                    || !is_string($data["plan_json"]??null) || !is_string($data["plan_sha256"]??null)
-                    || !hash_equals(hash("sha256",$data["plan_json"]),$data["plan_sha256"])) exit(2);
-                $plan=json_decode($data["plan_json"],true,32,JSON_THROW_ON_ERROR);
-                $rows=$plan["rows"]??[];
-                if (!is_array($rows) || !array_is_list($rows) || count($rows)<1 || count($rows)>25) exit(2);
-                $plan["rows"]=array_slice($rows,0,(int)$argv[3]);
-                $bytes=json_encode($plan,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-                if (file_put_contents($argv[2],$bytes)!==strlen($bytes)) exit(2);
-                echo hash("sha256",$bytes);
-            ' "$dir/prepared.json" "$dir/plan.json" "$limit" > "$dir/digest"
-            digest=$(cat "$dir/digest")
-            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
-            printf 'MAX2_WAVE_START %s remaining=%s digest=%s\n' "$wave" "$remaining" "$digest"
-            for attempt in {1..18}; do
-              if php "$editor" --apply-max2-wave "$app" "$dir/plan.json" "$digest" > "$dir/receipt.json"; then break; fi
-              if ! php -r '$v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
-                  exit((($v["reason"]??null)==="max_transfer_content_editor_busy" && ($v["provider_write_attempts"]??null)===0 && empty($v["rows"]))?0:1);' "$dir/receipt.json"; then
-                break
-              fi
-              if (( attempt < 18 )); then sleep 10; fi
-            done
-            cat "$dir/receipt.json"
-            sent=$(php -r '
-                $v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
-                if (($v["mode"]??null)!=="max2_wave_apply" || !empty($v["reason"])) exit(2);
-                $sent=count(array_filter($v["rows"]??[],static fn($r)=>($r["status"]??null)==="sent"));
-                if (($v["provider_write_attempts"]??null)!==$sent) exit(2);
-                echo $sent;
-            ' "$dir/receipt.json")
-            if (( sent == 0 )); then exit 2; fi
-            remaining=$((remaining - sent))
-            printf 'MAX2_WAVE_VERIFIED %s sent=%s remaining=%s\n' "$wave" "$sent" "$remaining"
-          done
-          test "$remaining" -eq 0
-          SERVER
-      - name: Retain the original edit receipts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: max2-remaining-wave-receipts
-          path: max2-wave-receipt.jsonl
-          if-no-files-found: ignore
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee max2-immutable-receipts.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c';
+          Reader\transferRuntime($root, $app);
+          try {
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+              } finally { ob_end_clean(); }
+              $pdo = ConversationDb::connection();
+              Reader\requirePost(ProjectConfig::projectId()==='anytour' && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql','max2_registry_identity_changed');
+              $registry = new ChannelPostRegistryService($pdo);
+              $channel = $registry->channel('anytour','max','id9704048781_1_bot','-72182945320979');
+              Reader\requirePost(is_array($channel),'max2_registry_identity_changed');
+              $target = json_decode('[["mid.ffffbe59992f6fed01a2558811d90764",68323,4260,25368],["mid.ffffbe59992f6fed01a2509d36d40283",482,4252,25369],["mid.ffffbe59992f6fed01a24684dc7c3b0f",1963,4185,25370],["mid.ffffbe59992f6fed01a24119ffa85c96",269,4180,25371],["mid.ffffbe59992f6fed01a23c02879c4bd8",264,4174,25372],["mid.ffffbe59992f6fed01a236e84ae176e6",73342,4170,25373],["mid.ffffbe59992f6fed01a2317e04e65712",278,4162,25374],["mid.ffffbe59992f6fed01a22cc272621081",13869,4157,25375],["mid.ffffbe59992f6fed01a217c78ff75dc4",267,3881,25376],["mid.ffffbe59992f6fed01a20d8c67ea0cd4",384,3748,25377],["mid.ffffbe59992f6fed01a208828c4d3b30",281,3707,25378],["mid.ffffbe59992f6fed01a1fe54f7b77997",75725,3697,25379],["mid.ffffbe59992f6fed01a1f44d02c2501c",249,3637,25380],["mid.ffffbe59992f6fed01a1ef0574611c6e",315,2658,25381],["mid.ffffbe59992f6fed01a1e9ed0b574596",273,1716,25382],["mid.ffffbe59992f6fed01a1e4b531ff32fa",21477,1429,25383],["mid.ffffbe59992f6fed01a1df3edbe408f6",60589,1385,25384],["mid.ffffbe59992f6fed01a1d51cf2517878",328,1365,25385],["mid.ffffbe59992f6fed01a1cfae4af8099d",282,1171,25386],["mid.ffffbe59992f6fed01a1c59054fc2c73",235,1164,25387],["mid.ffffbe59992f6fed01a1c03e1eea0915",382,1160,25388],["mid.ffffbe59992f6fed01a1bb742369252b",464,1140,25389],["mid.ffffbe59992f6fed01a1b0cf45a62628",103021,449,25390],["mid.ffffbe59992f6fed01a1abb9e541476e",129,445,25391],["mid.ffffbe59992f6fed01a1a616bbe06e34",165,417,25392],["mid.ffffbe59992f6fed01a1a19876c30f11",12116,331,25443],["mid.ffffbe59992f6fed01a19c17752265c8",163,159,25444],["mid.ffffbe59992f6fed01a191dafec70fc0",56091,97,25445],["mid.ffffbe59992f6fed01a18bd890d301fa",103124,91,25446],["mid.ffffbe59992f6fed01a186f578c15d6b",488,85,25447],["mid.ffffbe59992f6fed01a182980aa16a3e",342,83,25448],["mid.ffffbe59992f6fed01a17d1a0a65201a",1291,76,25449],["mid.ffffbe59992f6fed01a17766363c62fe",15869,65,25450],["mid.ffffbe59992f6fed01a172a95a130caa",75377,53,25451],["mid.ffffbe59992f6fed01a1680997285aa8",1582,39,25452],["mid.ffffbe59992f6fed01a1639a90996659",1449,36,25453],["mid.ffffbe59992f6fed01a15d96d24137f5",1453,28,25454],["mid.ffffbe59992f6fed01a1545602a43d38",9432,22,25455],["mid.ffffbe59992f6fed01a14f23bba40523",1583,16,25456],["mid.ffffbe59992f6fed01a14510cd0b053f",1379,10,25457],["mid.ffffbe59992f6fed01a13f8a62c9740d",1133,4,25458],["mid.ffffbe59992f6fed01a13ab062784ae7",27316,4307,25459],["mid.ffffbe59992f6fed01a134a8a0914869",1559,4308,25460],["mid.ffffbe59992f6fed01a13047e3171105",1417,4309,25461],["mid.ffffbe59992f6fed01a125f427e84fc4",1348,4310,25462],["mid.ffffbe59992f6fed01a120ac94823af2",1199,4311,25463],["mid.ffffbe59992f6fed01a11b69b3bd24a9",1464,4312,25464],["mid.ffffbe59992f6fed01a110e4d2b85759",9322,4313,25465],["mid.ffffbe59992f6fed01a10b750efb5404",1672,4314,25466],["mid.ffffbe59992f6fed01a101e8c71174cb",1659,4315,25469],["mid.ffffbe59992f6fed01a0fcc5af690c73",21695,4316,25518],["mid.ffffbe59992f6fed01a0f236f5e03e60",28668,4317,25519],["mid.ffffbe59992f6fed01a0ed2f5e0030ed",55205,4318,25520],["mid.ffffbe59992f6fed01a0ed294fc6484f",1715,4319,25521],["mid.ffffbe59992f6fed01a0e7b9527140ca",1543,4320,25522],["mid.ffffbe59992f6fed01a0e25504b74d78",17480,4321,25523],["mid.ffffbe59992f6fed01a0e251d7713972",78251,4322,25524],["mid.ffffbe59992f6fed01a0d86deb132a94",1216,4323,25525],["mid.ffffbe59992f6fed01a0d34f26a30772",1095,4324,25526],["mid.ffffbe59992f6fed01a0ce28be161ecb",24462,4325,25527],["mid.ffffbe59992f6fed01a0c81529bf50dc",43236,4326,25528],["mid.ffffbe59992f6fed01a0c3f356be4385",101694,4327,25529],["mid.ffffbe59992f6fed01a0b8d6bb93018d",2469,4328,25530],["mid.ffffbe59992f6fed01a0b3e64d231ad9",1352,4329,25531],["mid.ffffbe59992f6fed01a0af7fa65071ab",37360,4330,25532],["mid.ffffbe59992f6fed01a09ff93d02516c",45199,4331,25533],["mid.ffffbe59992f6fed01a09ac1d94b5665",613,4332,25534],["mid.ffffbe59992f6fed01a094bfeb9d0c0f",108146,4333,25535],["mid.ffffbe59992f6fed01a08b2216846483",1362,4334,25536],["mid.ffffbe59992f6fed01a085dfcea14602",1354,4335,25537],["mid.ffffbe59992f6fed01a080c223c47df7",55647,4336,25538],["mid.ffffbe59992f6fed01a07b1ad93e0add",120117,4337,25539],["mid.ffffbe59992f6fed01a076e2ee450796",116932,4338,25540],["mid.ffffbe59992f6fed01a071b917da2719",748,4339,25541],["mid.ffffbe59992f6fed01a0672b2f176fab",140,4340,25544],["mid.ffffbe59992f6fed01a06159c27732de",8053,4341,25593],["mid.ffffbe59992f6fed01a05c17d9af38e5",58987,4342,25594],["mid.ffffbe59992f6fed01a057b3ba5528a3",33313,4343,25595],["mid.ffffbe59992f6fed01a04ce3b1716d47",66555,4344,25596],["mid.ffffbe59992f6fed01a048e60cce69df",110289,4345,25597],["mid.ffffbe59992f6fed01a0436d0b1053f9",103731,4346,25598],["mid.ffffbe59992f6fed01a038c8a76b0bdc",21847,4347,25599],["mid.ffffbe59992f6fed01a0333616b6663b",512,4348,25600],["mid.ffffbe59992f6fed01a02e2387e74007",20971,4349,25601],["mid.ffffbe59992f6fed01a02475360d0574",1653,4350,25602],["mid.ffffbe59992f6fed01a01f19f24e5959",501,4351,25603],["mid.ffffbe59992f6fed01a0196b578d4334",502,4352,25604],["mid.ffffbe59992f6fed01a013c6aeb3379e",95165,4353,25605],["mid.ffffbe59992f6fed01a01043ee901c8a",50659,4354,25606],["mid.ffffbe59992f6fed01a00a116a0a3d6f",69261,4355,25607],["mid.ffffbe59992f6fed01a00040e24050c5",64670,4356,25608],["mid.ffffbe59992f6fed019ffa42a0644f05",4095,4357,25609],["mid.ffffbe59992f6fed019ff56a0f693b74",13941,4358,25610],["mid.ffffbe59992f6fed019ff0dea25911f5",4071,4359,25611],["mid.ffffbe59992f6fed019feba79b6d633d",1337,4360,25612],["mid.ffffbe59992f6fed019fe69961677904",26530,4361,25613],["mid.ffffbe59992f6fed019fe696f0e329b7",964,4362,25614],["mid.ffffbe59992f6fed019fdb548e4e7eab",1026,4363,25615],["mid.ffffbe59992f6fed019fd65caa5f2fc3",55828,4364,25616],["mid.ffffbe59992f6fed019fd10536c25c57",108167,4365,25619],["mid.ffffbe59992f6fed019fcc0b86043bf2",47470,4366,25620],["mid.ffffbe59992f6fed019fc6b357e82353",1258,4367,25621],["mid.ffffbe59992f6fed019fc18da83078d4",66496,4368,25623],["mid.ffffbe59992f6fed019fb765821d1be1",128508,4369,25624],["mid.ffffbe59992f6fed019fb20fcfa52ff4",45516,4370,25626],["mid.ffffbe59992f6fed019fad2b0ebc273c",15905,4371,25628],["mid.ffffbe59992f6fed019fa7b020f25ee5",58473,38,25630],["mid.ffffbe59992f6fed019fa27a72481ea5",1507,4372,25632],["mid.ffffbe59992f6fed019f9dfb08f4003c",65020,4373,25635],["mid.ffffbe59992f6fed019f9df6818a3d5c",83189,4374,25636],["mid.ffffbe59992f6fed019f93400af1001e",95159,4375,25637],["mid.ffffbe59992f6fed019f8e4f53b22638",55721,4376,25640],["mid.ffffbe59992f6fed019f88d8355843c4",16750,4377,25642],["mid.ffffbe59992f6fed019f83a8ec241c5f",340,4378,25644],["mid.ffffbe59992f6fed019f7eef30366e25",28325,4379,25647],["mid.ffffbe59992f6fed019f797e4b133412",37527,4380,25648],["mid.ffffbe59992f6fed019f0d62d9545fd5",127349,4305,25308]]',true,32,JSON_THROW_ON_ERROR);
+              $pdo->exec('START TRANSACTION READ ONLY');
+              $lookup = $pdo->prepare("SELECT pp.external_message_id,pp.current_version_id,
+                ov.id AS original_id,ov.state AS original_state,ov.write_attempts AS original_writes,ov.snapshot_json AS original_snapshot,
+                cv.id AS current_id,cv.state AS current_state,cv.snapshot_json AS current_snapshot
+                FROM post_publications pp
+                LEFT JOIN post_versions ov ON ov.publication_id=pp.id AND ov.id=?
+                LEFT JOIN post_versions cv ON cv.publication_id=pp.id AND cv.id=pp.current_version_id
+                WHERE pp.id=? AND pp.post_channel_id=? LIMIT 1");
+              $reports = [];
+              foreach ($target as [$mid,$tvid,$publicationId,$versionId]) {
+                  $lookup->execute([$versionId,$publicationId,(int)$channel['id']]);
+                  $data = $lookup->fetch(PDO::FETCH_ASSOC) ?: [];
+                  $lookup->closeCursor();
+                  $original = json_decode($data['original_snapshot']??'{}',true,64,JSON_THROW_ON_ERROR);
+                  $current = json_decode($data['current_snapshot']??'{}',true,64,JSON_THROW_ON_ERROR);
+                  $reports[] = ['mid'=>$mid,'tvid'=>$tvid,'publication_id'=>$publicationId,
+                      'old_version_id'=>$versionId,'current_version_id'=>(int)($data['current_id']??0),
+                      'original_verified'=>($data['external_message_id']??null)===$mid
+                          && ($data['original_state']??null)==='sent' && (int)($data['original_writes']??0)===1
+                          && (int)($original['metadata']['hotel_catalog_id']??0)===$tvid,
+                      'current_tvid'=>(int)($current['metadata']['hotel_catalog_id']??0),
+                      'current_state'=>$data['current_state']??null,
+                      'current_kind'=>$current['metadata']['observation_kind']??null,
+                      'current_origin'=>$current['metadata']['source_sequence_scope']??null,
+                      'same_text'=>($current['text']??null)===($original['text']??null),
+                      'same_media'=>array_column($current['attachments']??[],'type')===array_column($original['attachments']??[],'type')];
+              }
+              $pdo->exec('ROLLBACK');
+              echo json_encode(['provider_writes'=>0,'report'=>$reports],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          } catch (Throwable $e) {
+              echo json_encode(['provider_writes'=>0,'exception'=>get_class($e),'error'=>Reader\transferReason($e)],JSON_THROW_ON_ERROR),PHP_EOL;
+              exit(2);
+          }
+          PHP
       - name: Remove runner connection material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
