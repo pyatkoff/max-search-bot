@@ -174,25 +174,38 @@ async function continuePublisher(pulls, context, expected, token, fetchImpl) {
 }
 
 // The original closer for PR1630 finished without a publisher binding. Only
-// PR1631 can use the original installation and explicitly skipped terminal.
-const UNBOUND_PREDECESSOR = Object.freeze({
-  source: 'c9b4d97a945f88e068b71a9af6c948013434e050',
-  head: '204afa0f455a227536f62196eb4f84762fe416b3',
-  blob: '0ec2cf21fa655fc52670d701142529747f5361d3',
-  deploy: 44587916300,
-  closer: 44590757092,
-  closerJob: 135795803154,
-  pullUpdatedAt: '2026-11-19T18:26:59Z',
+// Only these successors may use an original installation with an explicitly skipped terminal.
+const UNBOUND_PREDECESSORS = Object.freeze({
+  1631: Object.freeze({
+    pr: 1630,
+    source: 'c9b4d97a945f88e068b71a9af6c948013434e050',
+    head: '204afa0f455a227536f62196eb4f84762fe416b3',
+    blob: '0ec2cf21fa655fc52670d701142529747f5361d3',
+    deploy: 44587916300,
+    closer: 44590757092,
+    closerJob: 135795803154,
+    pullUpdatedAt: '2026-11-19T18:26:59Z',
+  }),
+  1953: Object.freeze({
+    pr: 1933,
+    source: 'db07796cfe423d6b6af0d4daa0907084b87c3dbc',
+    head: 'fb8bf5f4a685fd04b32718e6adfd40defbd5b1be',
+    blob: '54b025e376b3c23d34dbd682a0523c04d74ac876',
+    deploy: 48327421828,
+    closer: 48329447001,
+    closerJob: 148393536496,
+    pullUpdatedAt: '2026-12-09T14:43:47Z',
+  }),
 });
 
-async function verifyUnboundPredecessor(api, location, native) {
+async function verifyUnboundPredecessor(api, location, native, p) {
   const R = require('./deployment_release');
   const C = require('./release_slot_close');
-  const p = UNBOUND_PREDECESSOR;
   const get = resource => api('GET', R.API_ROOT + resource);
   const assertOriginalPull = async () => {
-    const pull = await get('/pulls/1630');
-    if (pull?.number !== 1630 || pull.head?.sha !== p.head || pull.updated_at !== p.pullUpdatedAt ||
+    const pull = await get('/pulls/' + p.pr);
+    if (pull?.number !== p.pr || pull.merged !== true || pull.merge_commit_sha !== p.source ||
+        pull.head?.sha !== p.head || pull.updated_at !== p.pullUpdatedAt ||
         C.binding(pull, p.source) !== null) refusal('previous_unbound_pull_changed');
   };
   const r = R.validateRelease(location.record).release;
@@ -405,9 +418,9 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       binding = await recovery.verifyClosed(api, location);
       terminal = recovery.TERMINAL;
     } else {
-      if (context.prNumber !== 1631 || context.baseSha !== UNBOUND_PREDECESSOR.source)
-        refusal('previous_release_unclosed');
-      await verifyUnboundPredecessor(api, location, native);
+      const predecessor = UNBOUND_PREDECESSORS[context.prNumber];
+      if (!predecessor || context.baseSha !== predecessor.source) refusal('previous_release_unclosed');
+      await verifyUnboundPredecessor(api, location, native, predecessor);
       return;
     }
   } else {

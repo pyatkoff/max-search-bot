@@ -49,7 +49,9 @@ For a first switch prepared with `preflight-bundled`, compare the reported
 `contract_sha256` with the recorded approval before invoking activation.
 
 The release binds the CSS to its current shell, asset reader and presentation
-code. The common checkout lock prevents a simultaneous core switch. An
+code. Manager2 activation and rollback use their own `manager2-style-releases/operation.lock`.
+CORE takes that same lock before checkout and holds it through migrations. A catalogue
+operation alone does not occupy the Manager2 lock. An
 incoming incompatible shell requires a coordinated style rollback first.
 Operation receipts are private. Reusing the same operation ID after an
 interrupted response recovers its recorded result.

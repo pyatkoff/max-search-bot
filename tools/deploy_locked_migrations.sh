@@ -3,12 +3,19 @@
 
 deploy_check_locked_migration_inodes() {
   deploy_monitor_check_inode
-  local catalogue_lock="$(dirname -- "$(pwd -P)")/max-search-bot-private-logs/hotel-catalogue-releases/operation.lock"
-  local named opened
-  [[ -f "$catalogue_lock" && ! -L "$catalogue_lock" ]] || return 1
-  named="$(stat -Lc '%d:%i' -- "$catalogue_lock")" || return 1
-  opened="$(stat -Lc '%d:%i' -- "/proc/$$/fd/8")" || return 1
-  [[ "$named" == "$opened" ]]
+  local private_root="$(dirname -- "$(pwd -P)")/max-search-bot-private-logs"
+  local lock fd named opened
+  for fd in 8 7; do
+    if [[ "$fd" == 8 ]]; then
+      lock="$private_root/hotel-catalogue-releases/operation.lock"
+    else
+      lock="$private_root/manager2-style-releases/operation.lock"
+    fi
+    [[ -f "$lock" && ! -L "$lock" ]] || return 1
+    named="$(stat -Lc '%d:%i' -- "$lock")" || return 1
+    opened="$(stat -Lc '%d:%i' -- "/proc/$$/fd/$fd")" || return 1
+    [[ "$named" == "$opened" ]] || return 1
+  done
 }
 
 deploy_invalidate_writer_state() {
