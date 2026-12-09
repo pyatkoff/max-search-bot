@@ -2245,6 +2245,26 @@ channelPostCheck('MAX transfer rejects any other historical post before native I
     ['http'=>0, 'data'=>null, 'transport_error'=>true]);
 
 
+
+$max2WaveMid = 'mid.ffffbe59992f6fed019f0d62d9545fd5';
+$max2WaveUrl = 'https://max.ru/id9704048781_1_bot?start=p_'.str_repeat('a', 24);
+$max2WavePhoto = ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'New hotel', 'image',
+    'fixture-photo', $max2WaveUrl);
+channelPostCheck('MAX2 wave builds a caption, one source photo and one scoped keyboard',
+    [$max2WavePhoto['text'], array_column($max2WavePhoto['attachments'], 'type')],
+    ['New hotel', ['image', 'inline_keyboard']]);
+$max2WaveVideo = ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, null, 'video',
+    'fixture-video', $max2WaveUrl);
+channelPostCheck('MAX2 anchor leaves its original caption and uses the existing video token',
+    [array_keys($max2WaveVideo), $max2WaveVideo['attachments'][0]],
+    [['attachments'], ['type'=>'video', 'payload'=>['token'=>'fixture-video']]]);
+channelPostCheck('MAX2 wave rejects another channel, invalid media and unrelated CTA before I/O', [
+    ChannelPostApiTransport::maxSecondChannelWavePayload('mid.ffffc1752b045fed019f0d62d9545fd5', 'Hotel', 'image', 'fixture', $max2WaveUrl),
+    ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'Hotel', 'audio', 'fixture', $max2WaveUrl),
+    ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'Hotel', 'video', 'bad token', $max2WaveUrl),
+    ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'Hotel', 'image', 'fixture', 'https://max.ru/anytour'),
+], [null, null, null, null]);
+
 $maxRecoveryTarget = $maxTransferPlan['target'];
 $oldPublicEnvelope = '<script>message:{id:116775577486376060,link:'
     .json_encode($maxRecoveryTarget['url'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)

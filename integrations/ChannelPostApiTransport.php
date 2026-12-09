@@ -222,6 +222,36 @@ final class ChannelPostApiTransport
         return self::postRequest('max', 'PUT', '/messages', ['message_id'=>$messageId], $body, true);
     }
 
+    /** Existing MAX2 message only. The caller owns the reviewed registry claim. */
+    public static function maxSecondChannelWavePayload(string $mid, ?string $text, string $type,
+        #[\SensitiveParameter] string $token, string $buttonUrl): ?array
+    {
+        if (preg_match('/\Amid\.ffffbe59992f6fed[0-9a-f]{16}\z/D', $mid) !== 1
+            || ($text !== null && (trim($text) === '' || !mb_check_encoding($text, 'UTF-8')
+                || mb_strlen($text, 'UTF-8') > 4000))
+            || !in_array($type, ['image', 'video'], true)
+            || preg_match('/\A[\x21-\x7e]{1,2048}\z/D', $token) !== 1
+            || ($type === 'video' && preg_match('/\A[A-Za-z0-9_-]+\z/D', $token) !== 1)
+            || preg_match('~\Ahttps://max\.ru/id9704048781_1_bot\?start=p_[A-Za-z0-9_-]{24}\z~Di', $buttonUrl) !== 1) {
+            return null;
+        }
+        $attachments = [
+            ['type'=>$type, 'payload'=>['token'=>$token]],
+            ['type'=>'inline_keyboard', 'payload'=>['buttons'=>[[[
+                'type'=>'link', 'text'=>'Рассчитать на мои даты', 'url'=>$buttonUrl,
+            ]]]]],
+        ];
+        return ($text === null ? [] : ['text'=>$text]) + ['attachments'=>$attachments];
+    }
+
+    public static function maxSecondChannelWaveRequest(string $mid, ?string $text, string $type,
+        #[\SensitiveParameter] string $token, string $buttonUrl): array
+    {
+        $body = self::maxSecondChannelWavePayload($mid, $text, $type, $token, $buttonUrl);
+        if ($body === null) return ['http'=>0, 'data'=>null, 'transport_error'=>true];
+        return self::postRequest('max', 'PUT', '/messages', ['message_id'=>$mid], $body, true);
+    }
+
     /** Pure preflight before the editor consumes its once-only write marker. */
     public static function hotelMediaPayload(string $channelId, string $messageId, array $body, bool|string $next = false): ?array
     {
