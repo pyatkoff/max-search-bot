@@ -1,0 +1,36 @@
+name: Queue PR1937 read-only release preparation
+
+on:
+  push:
+    branches: [ops/queue-pr1937-preparation-a2844006]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  prepare:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the installed release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: 745966892875759619805ef836c2353e54c66f5d
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Verify the reviewed package and current predecessor
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REVIEWED_BASE: ad369f22e76ff283ebbe4654ad1f183aa016e577
+          REVIEWED_HEAD: 3a52e16b9d0fa4a0c86e872a29b5b72ad760fdd1
+          CURRENT_BASE: 745966892875759619805ef836c2353e54c66f5d
+          CURRENT_HEAD: a28440069ac6ca9849fe906a79d0aa45b97425e9
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=20 --no-tags origin "$REVIEWED_BASE" "$REVIEWED_HEAD" "$CURRENT_BASE" "$CURRENT_HEAD"
+          node tools/release_preparation.js 1937 "$REVIEWED_BASE" "$REVIEWED_HEAD" "$CURRENT_BASE" "$CURRENT_HEAD"
