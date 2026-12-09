@@ -1,0 +1,77 @@
+name: Read native MAX bindings and publisher rights for the 227 parity candidates
+on:
+  push:
+    branches: [audit/max-step3-parity-227-20261210]
+    paths: [.github/workflows/read-max-step3-parity-native.yml]
+permissions:
+  contents: read
+jobs:
+  native-read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '283521692edc388f563c65c9b8667f28a84adc85' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+
+      - name: Read exact canonical bindings and destination membership
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --max-time 25 -fsS 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/a5616661c1521272d70d10528f8eebba7148f981/tools/direct_demand/operations/AnyTour-Step3-437-TG-218-MAX2-ready-inputs.json' > approved.json
+          echo 'f9f37d96d282e662c3d9f19f39ccc2502be5c7252236a5c418bd6d3d306dc453  approved.json' | sha256sum -c
+          python3 - <<'PY'
+          import base64
+          from pathlib import Path
+          code=Path('tools/direct_demand/operations/read-max-step3-parity-native.php').read_bytes()
+          approved=base64.b64encode(Path('approved.json').read_bytes()).decode('ascii')
+          Path('read-max-parity-exact.php').write_bytes(code+("\nrequire_once APP.'/integrations/ChannelPostApiTransport.php';\nauditMaxParity(base64_decode('%s', true));\n"%approved).encode())
+          PY
+          php -l read-max-parity-exact.php
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < read-max-parity-exact.php > max-parity-native.json
+          jq -c '{app,observed_at,destination_chat_id,canonical_route_source,max_native_bot,destination_bot_admin_can_post,registered_rows,native_archive_counts,bound_archive_counts,live_known_target_tvid,legacy_preparation_quota,matched_tvid:(.evidence_by_tvid|length),production_writes}' max-parity-native.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: max-step3-parity-native-readback
+          path: max-parity-native.json
+          if-no-files-found: error
+      - name: Remove connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" read-max-parity-exact.php
