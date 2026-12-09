@@ -10,7 +10,10 @@ $httpClientVersion=(string)(@filemtime(__DIR__.'/assets/manager-http-client.js')
 $adminJsVersion=(string)(@filemtime(__DIR__.'/assets/admin.js')?:1);
 $adminEditSafetyVersion=(string)(@filemtime(__DIR__.'/assets/admin-edit-safety.js')?:1);
 $adminCssVersion=(string)(@filemtime(__DIR__.'/assets/admin.css')?:1);
-$manager2AdminCssVersion=(string)(@filemtime(dirname(__DIR__).'/manager2/assets/admin.css')?:1);
+if($manager2Admin) {
+    require_once $baseDir.'/services/Manager2WorkspaceAssets.php';
+    $manager2AdminCss=Manager2WorkspaceAssets::href($baseDir,'admin.css',Manager2WorkspaceAssets::active($baseDir));
+}
 ?>
 <!doctype html>
 <html lang="ru">
@@ -20,7 +23,7 @@ $manager2AdminCssVersion=(string)(@filemtime(dirname(__DIR__).'/manager2/assets/
   <?php if($manager2Admin): ?><base href="/manager/"><meta name="theme-color" content="#17483d"><?php endif; ?>
   <title>AnyTour — администрирование</title>
   <link rel="stylesheet" href="assets/admin.css?v=<?=htmlspecialchars($adminCssVersion,ENT_QUOTES,'UTF-8')?>">
-  <?php if($manager2Admin): ?><link rel="stylesheet" href="/manager2/assets/admin.css?v=<?=htmlspecialchars($manager2AdminCssVersion,ENT_QUOTES,'UTF-8')?>"><?php endif; ?>
+  <?php if($manager2Admin): ?><link rel="stylesheet" href="<?=htmlspecialchars($manager2AdminCss,ENT_QUOTES,'UTF-8')?>"><?php endif; ?>
 </head>
 <body<?= $manager2Admin?' class="manager2Admin"':'' ?>>
 <?php if($manager2Admin): ?>

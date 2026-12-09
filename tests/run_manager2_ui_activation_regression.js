@@ -30,7 +30,10 @@ function fixture(t) {
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   }
+  fs.mkdirSync(path.join(app, 'manager2/assets'), {recursive:true});
+  for (const file of ASSETS) fs.writeFileSync(path.join(app, 'manager2/assets', file), 'bundled ' + file);
   git(['init','-q']);
+  git(['add','.']);
   git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','--allow-empty','-qm','base']);
   const base = git(['rev-parse','HEAD']);
   const manifest = {schema:'anytour.manager2-ui.v1', base, source:'f'.repeat(40), assets:{}};
@@ -60,6 +63,13 @@ test('Manager2 activates exact bytes and rolls back under its own lock', t => {
   const current = path.join(f.releases, 'current');
   assert.equal(fs.readlinkSync(current), dir);
   for (const file of ASSETS) assert.deepEqual(fs.readFileSync(path.join(dir, file)), fs.readFileSync(path.join(f.input, file)));
+  const host = path.resolve(__dirname, '../services/Manager2WorkspaceAssets.php');
+  const read = () => spawnSync('php', ['-r',
+    'require $argv[1]; $v=Manager2WorkspaceAssets::active($argv[2]); echo json_encode([$v,Manager2WorkspaceAssets::asset($argv[2],$argv[3],"manager2.js"),Manager2WorkspaceAssets::asset($argv[2],$argv[3],"../../config.php")]);',
+    host, f.app, f.version], {encoding:'utf8'});
+  const selected = read();
+  assert.equal(selected.status, 0, selected.stderr);
+  assert.deepEqual(JSON.parse(selected.stdout), [f.version, 'fixture manager2.js', null]);
   assert.deepEqual(JSON.parse(f.command(...f.args).stdout), receipt);
   const rollback = ['rollback', f.app, f.base, f.args.at(-1), 'manager2-fixture-rollback'];
   const rolledBack = f.command(...rollback);
@@ -67,6 +77,7 @@ test('Manager2 activates exact bytes and rolls back under its own lock', t => {
   assert.equal(JSON.parse(rolledBack.stdout).state, 'rolled_back');
   assert.throws(() => fs.lstatSync(current), {code:'ENOENT'});
   assert.equal(fs.readFileSync(path.join(dir, 'manager2.js'), 'utf8'), 'fixture manager2.js');
+  assert.deepEqual(JSON.parse(read().stdout), [null, 'fixture manager2.js', null]);
   assert.equal(f.git(['rev-parse','HEAD']), f.base);
 });
 
@@ -87,4 +98,27 @@ test('busy Manager2 lock, changed bytes and changed CORE all refuse before switc
   assert.equal(drift.status, 1);
   assert.match(drift.stderr, /catalogue_application_changed/);
   assert.throws(() => fs.lstatSync(path.join(f.releases, 'current')), {code:'ENOENT'});
+});
+
+test('CORE needs compatibility proof while Manager2 is selected', t => {
+  const f = fixture(t);
+  const applied = f.command(...f.args);
+  assert.equal(applied.status, 0, applied.stderr);
+  const reading = candidate => f.command('core-compatible', f.app, candidate);
+  const commit = () => {
+    f.git(['add','.']);
+    f.git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','successor']);
+    return f.git(['rev-parse','HEAD']);
+  };
+  fs.writeFileSync(path.join(f.app, 'README.md'), 'unrelated');
+  assert.equal(reading(commit()).status, 0);
+  fs.mkdirSync(path.join(f.app,'manager'));
+  fs.writeFileSync(path.join(f.app, 'manager/api.php'), 'shared API change');
+  const refused = reading(commit());
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /manager2_ui_incompatible_core/);
+  for (const asset of ASSETS) {
+    fs.copyFileSync(path.join(f.input, asset), path.join(f.app,'manager2/assets',asset));
+  }
+  assert.equal(reading(commit()).status, 0);
 });

@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
+const {execFileSync} = require('node:child_process');
 const {VERSION, OPERATION, readFile, privateDirectory, requireThat, currentVersion,
   checkApplication, syncPath, transact} = require('./catalogue_release_transaction');
 
@@ -23,7 +24,7 @@ function packageFiles(directory, approved, application) {
   const manifest = JSON.parse(wire);
   requireThat(manifest?.schema === 'anytour.manager2-ui.v1' &&
     manifest.base === application && SHA.test(manifest.source) && manifest.source !== application &&
-    manifest.assets && Object.keys(manifest.assets).sort().join('\n') === ASSETS.join('\n'),
+    manifest.assets && Object.keys(manifest.assets).join('\n') === ASSETS.join('\n'),
   'manager2_package_contract_changed');
   const files = new Map([['manifest.json', wire]]);
   for (const name of ASSETS) {
@@ -57,7 +58,38 @@ function storeVersion(releases, version, files) {
   }
 }
 
+function coreCompatible(app, candidate) {
+  requireThat(path.isAbsolute(app) && fs.realpathSync(app) === app &&
+    SHA.test(candidate), 'invalid_manager2_core_candidate');
+  const releases = path.join(path.dirname(app), 'max-search-bot-private-logs', 'manager2-ui-releases');
+  if (!fs.lstatSync(releases, {throwIfNoEntry:false})) return {state:'bundled'};
+  privateDirectory(releases);
+  requireThat(!fs.lstatSync(path.join(releases, 'pending.json'), {throwIfNoEntry:false}),
+    'manager2_ui_release_pending');
+  const version = currentVersion(releases);
+  if (version === 'bundled') return {state:'bundled'};
+  const directory = path.join(releases, version);
+  privateDirectory(directory);
+  const manifest = JSON.parse(readFile(path.join(directory, 'manifest.json'), 8192));
+  requireThat(SHA.test(manifest?.base), 'manager2_package_contract_changed');
+  verifyVersion(releases, version, manifest.base);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const git = (...args) => execFileSync('git', ['-C', app, ...args],
+    {env, timeout:10000, maxBuffer:4 * 1024 * 1024, stdio:['ignore','pipe','pipe']});
+  // Absorbing the deployed bytes into a normally checked CORE package is always possible.
+  if (ASSETS.every(file => digest(git('show', candidate + ':manager2/assets/' + file)) === manifest.assets[file])) {
+    return {state:'compatible', version};
+  }
+  // Serve an independent overlay across unrelated updates only if its shared runtime contract is unchanged.
+  const changed = git('diff', '--name-only', '-z', manifest.base, candidate, '--',
+    'manager', 'manager2', 'services', 'migrations', 'ai', 'config.php').toString('utf8')
+    .split('\0').filter(file => file && file !== 'manager2/README.md');
+  requireThat(changed.length === 0, 'manager2_ui_incompatible_core');
+  return {state:'compatible', version};
+}
+
 function run(args) {
+  if (args[0] === 'core-compatible' && args.length === 3) return coreCompatible(args[1], args[2]);
   const [action, app, application, previous, directory, approved, activateOperation] = args;
   const activate = action === 'activate';
   const operation = activate ? activateOperation : directory;
