@@ -19,8 +19,12 @@ use Throwable;
 require_once __DIR__.'/anytour_existing_post_batch.php';
 require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
 
-function v36Public(array $row, array $keyboard, bool $oldPhoto): array
+function v36Public(array $row, array $keyboard, bool $oldPhoto, array $entry = []): array
 {
+    if ($oldPhoto && isset($entry['target_video_preimage_sha256'])) {
+        v36PreservedPublic($row, $entry, $keyboard);
+        return [];
+    }
     $mid = $row['target_message_id'];
     $embed = readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme');
     $archive = readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1));
@@ -56,15 +60,17 @@ function v36NativePhoto(array $response, array $row, array $keyboard): string
     return $photo['file_unique_id'];
 }
 
-function v36Events($stream, array $row, string $digest): array
+function v36Events($stream, array $row, string $digest, bool $preserveMedia = false): array
 {
     rewind($stream);
     $contents = stream_get_contents($stream, 6000001);
     requirePost(is_string($contents) && strlen($contents) <= 6000000, 'telegram_v36_journal_invalid');
     if ($contents === '') return [];
     requirePost(str_ends_with($contents, "\n"), 'telegram_v36_journal_invalid');
-    $sequence = ['split_intent','identity_reserved','photo_write_started','photo_response_saved','photo_public_verified',
-        'button_write_started','button_response_saved','accepted'];
+    $sequence = $preserveMedia
+        ? ['split_intent','identity_reserved','preserving_write_started','preserving_response_saved','accepted']
+        : ['split_intent','identity_reserved','photo_write_started','photo_response_saved','photo_public_verified',
+            'button_write_started','button_response_saved','accepted'];
     $events = [];
     foreach (explode("\n", rtrim($contents, "\n")) as $offset=>$line) {
         $event = json_decode($line, true, 64, JSON_THROW_ON_ERROR);
@@ -104,12 +110,41 @@ function v36RegistryRow(array $entry): array
     ] + $entry, $fields));
 }
 
+/** Validate the same media before and after the edit, independently of the provider response. */
+function v36PreservedPublic(array $row, array $entry, array $keyboard, ?string $priorMedia = null): string
+{
+    $mid = $row['target_message_id'];
+    $video = isset($entry['target_video_preimage_sha256']);
+    $embed = readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme');
+    $archive = readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1));
+    $left = parseTransferPublicWidget($embed, 'anytour', $mid, false, true, $video);
+    $right = parseTransferPublicWidget($archive, 'anytour', $mid, false, false, $video);
+    $left['inline_keyboard'] = transferPublicUrlKeyboard($embed, $mid, true, 'transfer_target_keyboard_changed');
+    $right['inline_keyboard'] = transferPublicUrlKeyboard($archive, $mid, true, 'transfer_target_keyboard_changed');
+    transferGuardTargetKeyboard($left, $right, $keyboard, $video, $priorMedia !== null);
+    requirePost($right['published_unixtime'] === $row['target_published_unixtime']
+        && $right['caption_sha256'] === $row[$priorMedia === null ? 'target_caption_sha256' : 'next_caption_sha256'],
+        'transfer_target_public_changed');
+    if (AnyTourPublisherV36WavePlan::method($entry) === AnyTourPublisherV36WavePlan::BUTTON_ONLY) {
+        requirePost($right['caption_markup_sha256'] === $entry['target_caption_markup_sha256'],
+            'transfer_target_public_changed');
+    }
+    $media = $video ? $right['video_media_sha256'] : $right['photo_marker_sha256'];
+    $expected = $priorMedia ?? ($video ? $entry['target_video_preimage_sha256'] : $row['target_photo_marker_sha256']);
+    $actual = $priorMedia === null && $video ? $right['video_preimage_sha256'] : $media;
+    requirePost(hash_equals($expected, $actual) && (!$video || $right['video_duration'] === $entry['target_video_duration']),
+        'transfer_target_public_changed');
+    return $media;
+}
+
 function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPostMediaService $media,
     AnyTourPublisherBotConnection $publisher, int $actor, int $version, array $channel,
     array $entry, string $digest, string $app, string $run, int $latest): array
 {
     $mid = $entry['target_message_id'];
     $row = v36RegistryRow($entry);
+    $method = AnyTourPublisherV36WavePlan::method($entry);
+    $preserveMedia = $method !== AnyTourPublisherV36WavePlan::PHOTO;
     $base = ['position'=>$entry['position'], 'message_id'=>$mid, 'hotel_id'=>$entry['hotel_id']];
     $path = AnyTourPublisherV36WavePlan::transferJournalPath($mid);
     $directory = dirname($path);
@@ -129,9 +164,13 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
         if (!file_exists($directory) && !is_link($directory)) {
             transferNoTarget($pdo, $row);
             transferSource($pdo, $registry, $row);
-            v36Public($row, $keyboard, true);
-            // Validate that the source media is readable before reserving a destination.
-            $photo = v36PhotoPayload($media, $row, $keyboard);
+            if ($preserveMedia) {
+                v36PreservedPublic($row, $entry, $keyboard);
+            } else {
+                v36Public($row, $keyboard, true, $entry);
+                // Validate that the source media is readable before reserving a destination.
+                $photo = v36PhotoPayload($media, $row, $keyboard);
+            }
             requirePost(mkdir($directory, 0700), 'transfer_operation_creation_failed');
             $record = fopen($path, 'x+b');
             requirePost(is_resource($record) && flock($record, LOCK_EX | LOCK_NB), 'transfer_journal_unavailable');
@@ -140,13 +179,13 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
             $reservation = $registry->reserveTelegramHotelTransfer($row, $digest,
                 static fn(array $candidate, string $hash): bool => $candidate === $row && $hash === $digest);
             transferJournal($record, ['state'=>'identity_reserved','reservation'=>$reservation]);
-            $events = v36Events($record, $row, $digest);
+            $events = v36Events($record, $row, $digest, $preserveMedia);
         } else {
             requirePost(realpath($directory) === $directory && realpath($path) === $path && is_file($path),
                 'transfer_previous_operation_do_not_replay');
             $record = fopen($path, 'r+b');
             requirePost(is_resource($record) && flock($record, LOCK_EX | LOCK_NB), 'transfer_journal_unavailable');
-            $events = v36Events($record, $row, $digest);
+            $events = v36Events($record, $row, $digest, $preserveMedia);
         }
         if (isset($events['accepted'])) {
             return $base + ['state'=>'already_accepted','provider_writes'=>0,'receipt'=>$events['accepted']['receipt']];
@@ -160,19 +199,53 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
             requirePost(($proof['state'] ?? null) === 'ready' && ($proof['receipt']['write_attempts'] ?? null) === 0,
                 'publisher_button_rights_unconfirmed');
         };
+        if ($preserveMedia) {
+            $newKeyboard = [[['text'=>AnyTourPublisherV36WavePlan::BUTTON,'url'=>$reservation['button_url']]]];
+            if (!isset($events['preserving_write_started'])) {
+                transferSource($pdo, $registry, $row);
+                $registry->assertTelegramHotelTransferReservation($reservation, $row, $digest);
+                $body = ['chat_id'=>'-1001845835645', 'message_id'=>$mid, 'reply_markup'=>['inline_keyboard'=>$newKeyboard]];
+                $videoCaption = $method === AnyTourPublisherV36WavePlan::VIDEO;
+                if ($videoCaption) {
+                    $body += ['caption'=>$row['next_caption'], 'caption_entities'=>[]];
+                }
+                $operation = $videoCaption ? 'editMessageCaption' : 'editMessageReplyMarkup';
+                $lease = $videoCaption ? 'withPublisherV36Caption' : 'withPublisherHotelButton';
+                $response = $publisher->$lease($actor, $version, $digest, $body,
+                    static function (array $binding, callable $request) use (
+                        $verify, $row, $entry, $keyboard, $record, $body, $operation, &$writes
+                    ): array {
+                        $verify($binding, $request);
+                        $marker = v36PreservedPublic($row, $entry, $keyboard);
+                        transferJournal($record, ['state'=>'preserving_write_started','media_marker_sha256'=>$marker,
+                            'started_at'=>time(),'video_duration'=>$entry['target_video_duration'] ?? null]);
+                        ++$writes;
+                        return $request('telegram', 'POST', $operation, [], $body);
+                    });
+                transferJournal($record, ['state'=>'preserving_response_saved','response'=>$response]);
+                $events = v36Events($record, $row, $digest, true);
+            }
+            $state = 'preserving_edit_waiting_readback';
+            $response = $events['preserving_response_saved']['response'] ?? null;
+            requirePost(is_array($response), 'telegram_v36_preserving_outcome_unknown');
+            v36PreservedPublic($row, $entry, $newKeyboard, $events['preserving_write_started']['media_marker_sha256']);
+            $saved = $registry->completeV36PreservingTelegramTransfer($reservation, $row, $digest, $response);
+            return v36Accept($registry, $record, $row, $base, $saved, $writes, 0,
+                $method === AnyTourPublisherV36WavePlan::VIDEO ? 1 : 0);
+        }
         if (!isset($events['photo_write_started'])) {
             $registry->assertTelegramHotelTransferReservation($reservation, $row, $digest);
             $photo ??= v36PhotoPayload($media, $row, $keyboard);
             $response = $publisher->withPublisherV36Photo($actor, $version, $digest, $photo,
-                static function (array $binding, callable $request) use ($verify, $row, $keyboard, $record, $photo, &$writes): array {
+                static function (array $binding, callable $request) use ($verify, $row, $entry, $keyboard, $record, $photo, &$writes): array {
                     $verify($binding, $request);
-                    v36Public($row, $keyboard, true);
+                    v36Public($row, $keyboard, true, $entry);
                     transferJournal($record, ['state'=>'photo_write_started','started_at'=>time(),'photo_sha256'=>$photo['photo']['sha256']]);
                     ++$writes;
                     return $request('telegram', 'POST', 'editMessageMedia', [], $photo);
                 });
             transferJournal($record, ['state'=>'photo_response_saved','response'=>$response]);
-            $events = v36Events($record, $row, $digest);
+            $events = v36Events($record, $row, $digest, $preserveMedia);
         }
         $state = 'photo_waiting_readback';
         requirePost(isset($events['photo_response_saved']['response']), 'telegram_v36_photo_outcome_unknown');
@@ -180,7 +253,7 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
         if (!isset($events['photo_public_verified'])) {
             $photoReadback = v36Public($row, $keyboard, false);
             transferJournal($record, ['state'=>'photo_public_verified','photo_marker_sha256'=>$photoReadback['photo_marker_sha256']]);
-            $events = v36Events($record, $row, $digest);
+            $events = v36Events($record, $row, $digest, $preserveMedia);
         }
         $newKeyboard = [[['text'=>AnyTourPublisherV36WavePlan::BUTTON,'url'=>$reservation['button_url']]]];
         if (!isset($events['button_write_started'])) {
@@ -197,7 +270,7 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
                     return $request('telegram', 'POST', 'editMessageReplyMarkup', [], $body);
                 });
             transferJournal($record, ['state'=>'button_response_saved','response'=>$response]);
-            $events = v36Events($record, $row, $digest);
+            $events = v36Events($record, $row, $digest, $preserveMedia);
         }
 
         $state = 'button_waiting_readback';
@@ -208,15 +281,7 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
         requirePost($public['photo_marker_sha256'] === $events['photo_public_verified']['photo_marker_sha256'],
             'transfer_target_public_changed');
         $saved = $registry->completeLegacyPublisherHotelTransfer($reservation, $row, $digest, $response);
-        $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $saved['start_payload']);
-        requirePost(is_array($resolved) && $resolved['publication_id'] === $saved['publication_id']
-            && $resolved['version_id'] === $saved['version_id']
-            && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $row['hotel_id'],
-            'transfer_target_context_unconfirmed');
-        $receipt = ['publication_id'=>$saved['publication_id'], 'version_id'=>$saved['version_id'],
-            'photo_writes'=>1, 'button_writes'=>1, 'public_readback_verified'=>true];
-        transferJournal($record, ['state'=>'accepted','receipt'=>$receipt]);
-        return $base + ['state'=>'accepted','provider_writes'=>$writes,'receipt'=>$receipt];
+        return v36Accept($registry, $record, $row, $base, $saved, $writes, 1, 0);
     } catch (Throwable $error) {
         return $base + ['state'=>$state,'reason'=>transferReason($error),'provider_writes'=>$writes];
     } finally {
@@ -227,6 +292,21 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
             $release->closeCursor();
         }
     }
+}
+
+function v36Accept(ChannelPostRegistryService $registry, $record, array $row, array $base, array $saved,
+    int $writes, int $photoWrites, int $captionWrites): array
+{
+    $resolved = $registry->resolveToken('anytour', 'telegram', 'anyru_bot', $saved['start_payload']);
+    requirePost(is_array($resolved) && $resolved['publication_id'] === $saved['publication_id']
+        && $resolved['version_id'] === $saved['version_id']
+        && (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $row['hotel_id'],
+        'transfer_target_context_unconfirmed');
+    $receipt = ['publication_id'=>$saved['publication_id'], 'version_id'=>$saved['version_id'],
+        'photo_writes'=>$photoWrites, 'button_writes'=>1, 'public_readback_verified'=>true];
+    if ($captionWrites > 0) $receipt['caption_writes'] = $captionWrites;
+    transferJournal($record, ['state'=>'accepted','receipt'=>$receipt]);
+    return $base + ['state'=>'accepted','provider_writes'=>$writes,'receipt'=>$receipt];
 }
 
 const V36_MAX_WAVE_PAIRS = 25;
