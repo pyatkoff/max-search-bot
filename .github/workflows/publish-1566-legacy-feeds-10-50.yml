@@ -1,0 +1,234 @@
+name: "#1566 Recover ten and append fifty existing hotel pairs after PRICE 02:30"
+on:
+  push:
+    branches: [ops/1566-legacy-feeds-10-50-20261210]
+permissions:
+  contents: read
+  actions: read
+  issues: write
+jobs:
+  source:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' &&
+      github.event.created == true &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Lint the one-shot carrier without production access
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php'
+          python3 -m py_compile 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py'
+      - name: Record a read-only public baseline before the window
+        shell: bash
+        continue-on-error: true
+        run: python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' status
+  price-window:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    steps:
+      - name: Wait until 03:15 MSK and verify the original PRICE terminal
+        shell: bash
+        run: |
+          set -euo pipefail
+          earliest=1796861700
+          deadline=1796863200
+          while (( $(date -u +%s) < earliest )); do sleep 25; done
+          while (( $(date -u +%s) < deadline )); do
+            result=$(curl --fail --silent --show-error --max-time 12 \
+              https://api.github.com/repos/pyatkoff/poisk-turov-test/actions/runs/48421400496 || true)
+            if [[ -n "$result" ]]; then
+              terminal=$(jq -er 'select(.id == 48421400496 and .run_attempt == 1 and .status == "completed") | .conclusion' <<< "$result" || true)
+              if [[ "$terminal" == success ]]; then exit 0; fi
+              if [[ -n "$terminal" ]]; then echo "PRICE original terminal is $terminal"; exit 1; fi
+            fi
+            sleep 35
+          done
+          exit 1
+  write-pilot:
+    needs: price-window
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    concurrency:
+      group: anytour-legacy-feed-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify the accepted APP and free release slot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected=6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = "$expected"
+          gh api 'repos/pyatkoff/max-search-bot/contents/deploy_status.json?ref=diagnostics' --jq .content |
+            base64 -d |
+            jq -e --arg sha "$expected" '.sha == $sha and .repository_release.application_sha == $sha and (.repository_release.release.run_id | tostring) == "48398674042"' > /dev/null
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body |
+            grep -Fxq 'PR1966: установлено, выпуск свободен'
+          for state in queued in_progress waiting; do
+            gh api "repos/pyatkoff/max-search-bot/actions/workflows/deploy.yml/runs?status=$state&per_page=5" --jq .total_count | grep -Fxq 0
+          done
+          php -l 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php'
+          mkdir pilot
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Observe free PRICE and CONTENT locks before choosing rows
+        shell: bash
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cp 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php' pilot/preflight.php
+          printf '\npilotMain("");\n' >> pilot/preflight.php
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          while (( $(date -u +%s) < 1796863200 )); do
+            rc=0
+            ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pilot/preflight.php > pilot/window.json 2> pilot/window.stderr || rc=$?
+            cat pilot/window.stderr
+            if [[ "$rc" -eq 0 ]]; then break; fi
+            grep -Fxq 'pilot_stopped:window:price_or_content_busy:no_xml_write' pilot/window.stderr || exit "$rc"
+            sleep 25
+          done
+          jq -e '.state=="window_observed" and .writes==0' pilot/window.json > /dev/null
+      - name: Bind the original read-only inventory and verify the pilot stopped before writing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/pyatkoff/max-search-bot/actions/runs/48411098711 --jq .conclusion | grep -Fxq success
+          gh api repos/pyatkoff/max-search-bot/actions/artifacts/16338321572/zip > pilot/reserve.zip
+          echo '788cf998e0954b221c5b7a8c9ff7117ac0f259f3aa39e055cc9dc7df52ab9b96  pilot/reserve.zip' | sha256sum -c
+          unzip -p pilot/reserve.zip reserve-outside-feeds.json > pilot/reserve-outside-feeds.json
+          gh api repos/pyatkoff/max-search-bot/actions/runs/48412740716 --jq '.conclusion' | grep -Fxq failure
+          gh api repos/pyatkoff/max-search-bot/actions/artifacts/16344660595/zip > pilot/old-pilot.zip
+          echo 'cef396b5b1e2e0474348d833fbd1d5a8001a13a5ff22fb65d53db5a0a3044461  pilot/old-pilot.zip' | sha256sum -c
+          unzip -p pilot/old-pilot.zip window.stderr | grep -Fxq 'pilot_stopped:window:unexpected_error:no_xml_write'
+      - name: Append 10 pairs under the established locks
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body | grep -Fxq 'PR1966: установлено, выпуск свободен'
+          for state in queued in_progress waiting; do
+            gh api "repos/pyatkoff/max-search-bot/actions/workflows/deploy.yml/runs?status=$state&per_page=5" --jq .total_count | grep -Fxq 0
+          done
+          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' select 10
+          cp 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php' pilot/operation.php
+          printf '\npilotMain("%s");\n' "$(base64 -w0 pilot/input-10.json)" >> pilot/operation.php
+          php -l pilot/operation.php
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pilot/operation.php > pilot/native-10.json 2> pilot/server-10.stderr || { cat pilot/server-10.stderr; exit 1; }
+          cat pilot/server-10.stderr
+          jq -e '.ok and .xml_files_written==3 and .posts_sent==0 and .supplier_searches==0' pilot/native-10.json > /dev/null
+      - name: Read back 10 pairs, prepare the next fifty and record the receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' verify 10
+          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' report 10
+          printf '\n[Запуск и квитанции](https://github.com/%s/actions/runs/%s)\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> pilot/issue-1566-report-10.md
+          gh issue comment 1566 --repo "$GITHUB_REPOSITORY" --body-file pilot/issue-1566-report-10.md || echo 'Pilot report requires reconciliation in issue #1566'
+      - name: Append 50 pairs under the established locks
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body | grep -Fxq 'PR1966: установлено, выпуск свободен'
+          for state in queued in_progress waiting; do
+            gh api "repos/pyatkoff/max-search-bot/actions/workflows/deploy.yml/runs?status=$state&per_page=5" --jq .total_count | grep -Fxq 0
+          done
+          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' select 50
+          cp 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php' pilot/operation.php
+          printf '\npilotMain("%s");\n' "$(base64 -w0 pilot/input-50.json)" >> pilot/operation.php
+          php -l pilot/operation.php
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pilot/operation.php > pilot/native-50.json 2> pilot/server-50.stderr || { cat pilot/server-50.stderr; exit 1; }
+          cat pilot/server-50.stderr
+          jq -e '.ok and .xml_files_written==3 and .posts_sent==0 and .supplier_searches==0' pilot/native-50.json > /dev/null
+      - name: Read back 50 pairs, prepare the next fifty and record the receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' verify 50
+          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' report 50
+          printf '\n[Запуск и квитанции](https://github.com/%s/actions/runs/%s)\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> pilot/issue-1566-report-50.md
+          gh issue comment 1566 --repo "$GITHUB_REPOSITORY" --body-file pilot/issue-1566-report-50.md
+      - name: Retain the pilot receipts and the next prepared fifty
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-existing-hotel-feed-10-and-50
+          path: |
+            pilot/window.json
+            pilot/window.stderr
+            pilot/input-*.json
+            pilot/native-*.json
+            pilot/server-*.stderr
+            pilot/public-receipt-*.json
+            pilot/next-50-after-*.json
+            pilot/issue-1566-report-*.md
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Remove connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pilot/operation.php pilot/preflight.php
