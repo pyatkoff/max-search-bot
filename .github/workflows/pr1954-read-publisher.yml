@@ -1,0 +1,25 @@
+name: APP PR1954 read back the acquired publisher
+on:
+  push:
+    branches: ['ops/read-pr1954-publisher-0901bdc3']
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read the exact owned issuer record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=repos/pyatkoff/max-search-bot
+          test "$(gh api "$root/git/ref/heads/main" --jq .object.sha)" = '0901bdc3e26922603ea80a014ca647ce7a3a4718'
+          gh api "$root/pulls/1954" | jq -e 'select(.state=="open" and .draft==false and .head.sha=="77f673364ba3b43d2c0320a7941028a9cb234f79" and .base.sha=="0901bdc3e26922603ea80a014ca647ce7a3a4718") | .number' >/dev/null
+          gh api "$root/issues/comments/6930365076" |
+            jq -ce 'select(.id==6930365076 and .user.id==226193297 and .body=="PR1954: выпуск занят") | {id,owner_id:.user.id,body,updated_at}'
