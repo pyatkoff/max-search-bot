@@ -7,6 +7,7 @@ require_once __DIR__ . '/ChannelPostReconciliationState.php';
 require_once __DIR__ . '/ChannelPostTelegramAlbum.php';
 require_once __DIR__ . '/ChannelPostMemberDeliveryService.php';
 require_once __DIR__ . '/../integrations/ChannelPostIncomingAdapter.php';
+require_once __DIR__ . '/../config/AnyTourMaxParityPublication.php';
 
 /**
  * Private, project-scoped channel publication registry. Runtime never creates
@@ -195,26 +196,37 @@ final class ChannelPostRegistryService
     }
 
     /** Register a freshly created single photo with the publisher's scoped hotel CTA. */
-    public function registerReviewedMaxPhotoPublication(string $messageId, array $snapshot): ?array
-    {
-        self::reviewedMaxMediaLockName($messageId);
+    public function registerReviewedMaxPhotoPublication(
+        string $messageId,
+        array $snapshot,
+        ?AnyTourMaxParityPublication $approvedParity = null
+    ): ?array {
+        $channelId = $approvedParity === null ? self::REVIEWED_MAX_CHANNEL : self::REVIEWED_MAX_SECOND_CHANNEL;
+        $channelUrl = $approvedParity === null ? 'https://max.ru/anytour' : AnyTourMaxParityPublication::CHANNEL_URL;
+        self::reviewedMaxMediaLockName($messageId, $channelId);
         $attachments = (array)($snapshot['attachments'] ?? []);
         $photo = $attachments[0] ?? [];
         $raw = $snapshot['raw_body'] ?? null;
+        $hotelId = $snapshot['metadata']['hotel_catalog_id'] ?? null;
         $slug = rtrim(strtr(base64_encode(hex2bin(substr($messageId, -16))), '+/', '-_'), '=');
-        if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
+        if (!is_int($hotelId) || $hotelId <= 0
+            || ($approvedParity !== null && !$approvedParity->admitsHotel($hotelId))
             || count($attachments) !== 1 || ($photo['type'] ?? '') !== 'image' || ($photo['provider'] ?? '') !== 'max'
             || preg_match('/\A[0-9]+\z/D', (string)($photo['photo_id'] ?? '')) !== 1
             || !is_array($raw) || ($raw['body']['mid'] ?? '') !== $messageId
-            || (string)($raw['recipient']['chat_id'] ?? '') !== self::REVIEWED_MAX_CHANNEL
+            || (string)($raw['recipient']['chat_id'] ?? '') !== $channelId
             || ($raw['recipient']['chat_type'] ?? '') !== 'channel'
-            || ($snapshot['post_url'] ?? '') !== 'https://max.ru/anytour/' . $slug) {
+            || ($snapshot['post_url'] ?? '') !== $channelUrl . '/' . $slug) {
             throw new InvalidArgumentException('reviewed_max_photo_hotel_invalid');
         }
         $snapshot['metadata']['observation_kind'] = self::REVIEWED_MAX_MEDIA;
         $snapshot['metadata']['reviewed_max_hotel_dates_button'] = true;
+        if ($approvedParity !== null) {
+            $snapshot['metadata']['reviewed_max_parity_manifest_sha256'] = $approvedParity->sourceSha;
+            $snapshot['metadata']['reviewed_max_parity_batch'] = $approvedParity->batch;
+        }
         return $this->registerObservation('anytour', 'max', self::REVIEWED_MAX_BOT,
-            self::REVIEWED_MAX_CHANNEL, $messageId, $snapshot, null, true);
+            $channelId, $messageId, $snapshot, null, true);
     }
 
     private function ownsReviewedMaxMediaLock(string $messageId, string $channelId): bool
@@ -1665,7 +1677,8 @@ final class ChannelPostRegistryService
                 if (!$reviewedMaxMedia && $channelId === self::REVIEWED_MAX_SECOND_CHANNEL
                     && $previous['state'] === 'sent' && (int)$previous['write_attempts'] === 1
                     && ($priorSnapshot['metadata']['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA
-                    && isset($priorSnapshot['metadata']['reviewed_max2_wave_sha256'])) {
+                    && (isset($priorSnapshot['metadata']['reviewed_max2_wave_sha256'])
+                        || isset($priorSnapshot['metadata']['reviewed_max_parity_manifest_sha256']))) {
                     $current = $this->publication((int)$publication['id']);
                     $mode = $current['receipt']['reviewed_readback_mode'] ?? null;
                     if (($current['receipt']['verified'] ?? false) === true && is_string($mode)) {
