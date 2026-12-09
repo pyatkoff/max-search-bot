@@ -146,6 +146,30 @@ jobs:
           php -l "$directory/prepare-new-photos.php"
           php -l "$directory/approved-seven-admission.php"
           php "$directory/test-approved-seven-admission.php"
+          input="$RUNNER_TEMP/approved-max-seven-input.json"
+          application="$(printf '%040d' 1)"
+          native="$(jq -cn --arg sha "$(sha256sum "$input" | cut -d' ' -f1)" --arg app "$application" \
+            --arg observed "$(date -u +%FT%TZ)" --slurpfile input "$input" \
+            '{ok:true,production_writes:0,application_sha:$app,input_sha256:$sha,observed_at:$observed,rows:$input[0].rows}')"
+          expect_block() {
+            local packet="$1" reason="$2"
+            shift 2
+            if env "$@" MAX_PREPARE_SHA="$(sha256sum "$packet" | cut -d' ' -f1)" \
+              MAX_PREPARE_PACKET="$(base64 -w0 "$packet")" MAX_APPLICATION_SHA="$application" \
+              MAX_APPLY_RECEIPT="$(printf '%s' "$native" | base64 -w0)" \
+              MAX_NATIVE_SHA="$(printf '%s' "$native" | sha256sum | cut -d' ' -f1)" \
+              php "$directory/prepare-new-photos.php" > "$RUNNER_TEMP/approved-max-seven-result.json"; then
+              echo "An unauthorized input reached publication"
+              exit 1
+            fi
+            jq -e --arg reason "$reason" '.ok == false and .reason == $reason and .production_writes == 0' \
+              "$RUNNER_TEMP/approved-max-seven-result.json" >/dev/null
+          }
+          expect_block "$input" max_batch_publication_disabled
+          expect_block "$input" single_use_archive_digest_changed MAX_APPROVED_MAX_ARCHIVE=YQ==
+          wrong_channel="$RUNNER_TEMP/approved-max-seven-wrong-channel.json"
+          jq -c '.destination = "https://max.ru/channel_anytoour"' "$input" > "$wrong_channel"
+          expect_block "$wrong_channel" max_batch_publication_disabled MAX_APPROVED_MAX_ARCHIVE="$(base64 -w0 "$archive")"
   telegram:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&

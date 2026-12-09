@@ -410,7 +410,8 @@ function publishPreparedPhoto(array $row, array $proof, ChannelPostRegistryServi
 }
 
 
-function applyApprovedMaxSeven(array $rows, string $destination, string $application, string $digest, string $receiptJson): array
+function applyApprovedMaxSeven(array $rows, string $destination, string $application, string $digest, string $receiptJson,
+    bool &$operationClaimed): array
 {
     require_once __DIR__ . '/approved-seven-admission.php';
     requireProof(approvedMaxSevenScope($destination, $digest, array_column($rows, 'hotel_id')), 'max_batch_publication_disabled');
@@ -456,6 +457,7 @@ function applyApprovedMaxSeven(array $rows, string $destination, string $applica
         verifyApprovedMaxSevenPermit($permit, $application, $run, $preparationSha, time());
         requireProof(function_exists('fsync'), 'single_use_durable_journal_unavailable');
         claimApprovedMaxSeven($attemptDirectory);
+        $operationClaimed = true;
         savePhotoReceipt($attemptDirectory . '/claim.json', [
             'run_id' => $run,
             'application_sha' => $application,
@@ -523,8 +525,7 @@ try {
             require_once __DIR__ . '/approved-seven-admission.php';
             requireProof(approvedMaxSevenScope($destination, $digest, array_column($rows, 'hotel_id')),
                 'max_batch_publication_disabled');
-            $publicationAttempt = true;
-            $out = applyApprovedMaxSeven($rows, $destination, $app, $digest, $native);
+            $out = applyApprovedMaxSeven($rows, $destination, $app, $digest, $native, $publicationAttempt);
         } else {
             verifiedPreparedPublication($rows, $app, $digest, $native);
             $out = ['ok'=>false,'reason'=>'max_batch_publication_disabled','production_writes'=>0];
