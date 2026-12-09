@@ -1,0 +1,41 @@
+name: Audit active Direct and XML destinations for Telegram v36
+run-name: #1566 read-only advertising preflight for 32 Telegram photo pairs
+on:
+  push:
+    branches: [audit/anytour-telegram-v36-ads-20261209-1e355b8e]
+    paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
+permissions:
+  contents: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read existing Direct account and publisher XML without writes
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: d8e93fbedb8930f6e1315a45313ec830b5c70a441582baa3e99a1723090855c0
+          TARGET_LIST_SHA256: 1e355b8e928d1a828e34427928ab09a65b53d8139890d7aa4fc395657d4efa6a
+          TARGET_COUNT: "50"
+          TARGET_SCOPE: tg-1566-photo32-1e355b8e
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
+          python3 audit/telegram-v36-direct-runner.py
+      - name: Retain the sanitized target evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v36-ads
+          path: telegram-v36-ads.json
+          retention-days: 7
+          if-no-files-found: error
