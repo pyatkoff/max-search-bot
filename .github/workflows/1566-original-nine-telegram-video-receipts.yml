@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   readback:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == 'd229e130f9ca9efa8dc93f348e7a7a7fb11a54c3' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -185,8 +185,8 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in {1..70}; do
-            candidate=$(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48398779181')
-            test "$(jq -r .head_sha <<< "$candidate")" = '2ffeebaf68a6f6b5975b6d881fab416f75fb1aec'
+            candidate=$(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48401858027')
+            test "$(jq -r .head_sha <<< "$candidate")" = '56c2acdb7161f0a0c022b8abbe1ab0ed9e4c69d8'
             if test "$(jq -r .status <<< "$candidate")" = completed; then
               test "$(jq -r .conclusion <<< "$candidate")" = success
               break
