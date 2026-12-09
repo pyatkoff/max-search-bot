@@ -1,4 +1,4 @@
-name: Queue PR1946 read-only release preparation
+name: APP PR1946 read-only release admission
 
 on:
   push:
@@ -11,25 +11,31 @@ permissions:
   pull-requests: read
 
 jobs:
-  prepare:
+  admission:
     if: github.event.sender.id == 226193297 && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check out the installed release coordinator
+      - name: Check out the exact accepted release coordinator
         uses: actions/checkout@v4
         with:
-          ref: de942ed2360d6bad3fff299c9c4545b2d57780de
-          fetch-depth: 20
+          ref: 212910d886c82ee4125daaf47dd9b675b8968def
           persist-credentials: false
-      - name: Check the release evidence
+      - name: Verify the exact green GitHub runs and run native admission
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-          EXPECTED_BASE: de942ed2360d6bad3fff299c9c4545b2d57780de
-          EXPECTED_HEAD: 212910d886c82ee4125daaf47dd9b675b8968def
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --depth=20 --no-tags origin "f778d1bc21135c323c3c32e495465b08f363d808" "224bf7383bb86d15d273e257cd33afcd592d0a0f" "$EXPECTED_BASE" "$EXPECTED_HEAD"
-          node tools/release_preparation.js 1946 "f778d1bc21135c323c3c32e495465b08f363d808" "224bf7383bb86d15d273e257cd33afcd592d0a0f" "$EXPECTED_BASE" "$EXPECTED_HEAD"
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1946)
+          test "$(jq -r .draft <<< "$pr")" = false
+          test "$(jq -r .head.sha <<< "$pr")" = '212910d886c82ee4125daaf47dd9b675b8968def'
+          test "$(jq -r .base.sha <<< "$pr")" = 'de942ed2360d6bad3fff299c9c4545b2d57780de'
+          for run_id in 48289160318 48289160246; do
+            check=$(gh api repos/pyatkoff/max-search-bot/actions/runs/"$run_id")
+            test "$(jq -r .head_sha <<< "$check")" = '212910d886c82ee4125daaf47dd9b675b8968def'
+            test "$(jq -r .event <<< "$check")" = pull_request
+            test "$(jq -r .conclusion <<< "$check")" = success
+          done
+          node tools/release_priority.js --admit 1946 '212910d886c82ee4125daaf47dd9b675b8968def' 'de942ed2360d6bad3fff299c9c4545b2d57780de'
