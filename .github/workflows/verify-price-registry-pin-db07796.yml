@@ -1,0 +1,50 @@
+name: Verify exact PRICE registry pin package
+on:
+  push:
+    branches: [ops/verify-price-registry-pin-db07796]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 64735fc8344af33282e85cf97a0554e9ee9bf8bf
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Verify the package delta and run the existing synthetic regressions
+        env:
+          BASE: 5361e9353492d7521417eb2a513130bf63687f20
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PRECISION_ROOT=tools/direct_demand/operations
+          test "$(git diff --name-only "$BASE" HEAD)" = 'tools/direct_demand/operations/update-commercial-price-20261104-remaining1.php'
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASE"
+          php -l "$PRECISION_ROOT/update-commercial-price-20261104-remaining1.php"
+          python3 -B "$RUNNER_TEMP/baseline/$PRECISION_ROOT/build-monitor-price-hook.py" "$RUNNER_TEMP/before.php"
+          python3 -B "$PRECISION_ROOT/build-monitor-price-hook.py" "$RUNNER_TEMP/after.php"
+          php -l "$RUNNER_TEMP/after.php"
+          python3 - "$RUNNER_TEMP/before.php" "$RUNNER_TEMP/after.php" <<'PY'
+          import base64, hashlib, json, pathlib, re, sys
+          before, after = [pathlib.Path(name).read_bytes() for name in sys.argv[1:]]
+          assert hashlib.sha256(before).hexdigest() == '7ef9ab94482470655f3ef1a0d1ac3c99bc83ae3b862ba1646af91bda16ed32d5'
+          pattern = rb'const HOOK_RUNTIME_PINS_B64="([A-Za-z0-9+/=]+)";'
+          old, new = [re.search(pattern, source)[1] for source in (before, after)]
+          a, b = [json.loads(base64.b64decode(v, validate=True)) for v in (old, new)]
+          assert len(a) == len(b) == 23 and a.keys() == b.keys()
+          name = 'services/ChannelPostRegistryService.php'
+          assert {k for k in a if a[k] != b[k]} == {name}
+          assert a[name] == 'a8a968feec5f16b30f73a7a0f6c00e7eeb8014cd' and b[name] == 'd155b5ec7a1c16bd2532c0f0f1c280a3f0cbfee3'
+          assert before.replace(old, new, 1).replace(a[name].encode(), b[name].encode(), 1) == after
+          print('VERIFIED_PRICE_PACKAGE_SHA256',hashlib.sha256(after).hexdigest())
+          PY
+          php "$PRECISION_ROOT/test-monitor-price-reliability.php"
+          php "$PRECISION_ROOT/test-monitor-price-driver-reliability.php"
