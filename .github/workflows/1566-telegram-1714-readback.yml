@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   readback:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '141bb032f0e113fcb49198a368b1845feceb19c3' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -97,7 +97,35 @@ jobs:
                   transferRuntime($root,APP);
                   $registry = new ChannelPostRegistryService($db);
                   transferNoDuplicateHotel($db,$row,$reservation['publication_id']);
-                  $saved = $registry->completeV36PreservingTelegramTransfer($reservation,$row,PLAN,$native);
+                      try {
+                      $saved = $registry->completeV36PreservingTelegramTransfer($reservation,$row,PLAN,$native);
+                  } catch (Throwable $problem) {
+                      $raw = $native['data']['result'] ?? [];
+                      if (($result['native_http'] ?? 0) === 200 && is_array($raw)) {
+                          $snap = \ChannelPostIncomingAdapter::telegramSnapshot($raw);
+                          $result['native_checks'] = [
+                              'transport_clear'=>($native['transport_error'] ?? null) === false,
+                              'chat'=>(string)($raw['chat']['id'] ?? '') === '-1001845835645'
+                                  && ($raw['chat']['username'] ?? '') === 'anytour' && ($raw['chat']['type'] ?? '') === 'channel',
+                              'mid'=>(string)($raw['message_id'] ?? '') === MID,
+                              'date'=>($raw['date'] ?? null) === $row['target_published_unixtime'],
+                              'edit_date'=>is_int($raw['edit_date'] ?? null) && $raw['edit_date'] > $row['target_published_unixtime']
+                                  && $raw['edit_date'] <= 9999999999,
+                              'body'=>($raw['caption'] ?? null) === $row['next_caption'] && empty($raw['media_group_id']) && !isset($raw['text']),
+                              'caption_entities_empty'=>($raw['caption_entities'] ?? []) === [],
+                              'caption_entity_types'=>array_column((array)($raw['caption_entities'] ?? []),'type'),
+                              'entities_empty'=>($raw['entities'] ?? []) === [],
+                              'protection_clear'=>empty($raw['has_protected_content']) && empty($raw['is_paid_post']),
+                              'video_duration'=>($raw['video']['duration'] ?? null) === $entry['target_video_duration'],
+                              'keyboard'=>($raw['reply_markup']['inline_keyboard'][0][0]['text'] ?? '') === $row['button_text']
+                                  && ($raw['reply_markup']['inline_keyboard'][0][0]['url'] ?? '') === $reservation['button_url']
+                                  && count($raw['reply_markup']['inline_keyboard'] ?? []) === 1,
+                              'snapshot_capability'=>$snap['metadata']['capability'] ?? null,
+                              'media_types'=>array_column($snap['attachments'] ?? [],'type'),
+                          ];
+                      }
+                      throw $problem;
+                  }
                   $base = ['position'=>$entry['position'],'message_id'=>MID,'hotel_id'=>61760];
                   $result = array_replace($result, v36Accept($registry,$journal,$row,$base,$saved,0,0,1), ['ok'=>true]);
               }
