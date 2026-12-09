@@ -27,8 +27,6 @@ jobs:
           const p = {"number":1933,"source":"db07796cfe423d6b6af0d4daa0907084b87c3dbc","head":"fb8bf5f4a685fd04b32718e6adfd40defbd5b1be","blob":"54b025e376b3c23d34dbd682a0523c04d74ac876","deploy":48327421828,"closer":48329447001,"closerJob":148393536496,"pullUpdatedAt":"2026-12-09T14:43:47Z"};
           const refusal = code => { throw new Error(code); };
           async function verifyUnboundPredecessor(api, location, native) {
-            const R = require('./deployment_release');
-            const C = require('./release_slot_close');
             const get = resource => api('GET', R.API_ROOT + resource);
             const assertOriginalPull = async () => {
               const pull = await get('/pulls/'+p.number);
