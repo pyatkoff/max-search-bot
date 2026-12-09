@@ -6,7 +6,7 @@ on:
 permissions: { contents: read }
 jobs:
   audit:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == 'b55f8c3268f053f5f7d5b896a28afb3e5f68537e' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -27,7 +27,7 @@ jobs:
               require_once $root.'/tools/anytour_existing_post_max_transfer.php';
               transferRuntime($root,'d87aff3a284e2e191b16ed0d7f7e63254b4d470c');
               ob_start();
-              try { require_once $root.'/config.php'; }
+              try { require_once $root.'/config.php'; require_once $root.'/services/ConversationDb.php'; }
               finally { ob_end_clean(); }
               $pdo = ConversationDb::connection();
               requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
@@ -73,7 +73,7 @@ jobs:
               echo 'MAX2_BINDING_READBACK '.json_encode(['app'=>'d87aff3a284e2e191b16ed0d7f7e63254b4d470c','writes'=>0,'counts'=>$count,'examples'=>$examples],JSON_THROW_ON_ERROR).PHP_EOL;
           } catch (Throwable $e) {
               if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
-              echo 'MAX2_BINDING_READBACK_BLOCKED '.(function_exists(__NAMESPACE__.'\transferReason') ? transferReason($e) : 'native_load_failed').PHP_EOL;
+              echo 'MAX2_BINDING_READBACK_BLOCKED '.(function_exists(__NAMESPACE__.'\transferReason') ? transferReason($e) : 'native_load_failed').' '.get_class($e).PHP_EOL;
               exit(2);
           }
           PHP
