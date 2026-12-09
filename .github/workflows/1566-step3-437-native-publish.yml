@@ -1,0 +1,92 @@
+name: "#1566 Native verification for the complete 437 Telegram release"
+on:
+  push:
+    branches: [ops/1566-step3-437-native-publish-20261210]
+    paths: [.github/workflows/1566-step3-437-native-publish.yml]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  verify-step3:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'a5616661c1521272d70d10528f8eebba7148f981' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Verify the exact cover bytes and approved native release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body | grep -Fxq 'PR1966: установлено, выпуск свободен'
+          curl --proto '=https' --max-time 25 -fsS 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/receipt.json' > covers.json
+          python3 - <<'PY'
+          import base64, concurrent.futures, hashlib, json, pathlib, urllib.request
+          p=pathlib.Path('.')
+          approved=(p/'tools/direct_demand/operations/AnyTour-Step3-437-TG-218-MAX2-ready-inputs.json').read_bytes()
+          covers=(p/'covers.json').read_bytes()
+          assert hashlib.sha256(approved).hexdigest()=='f9f37d96d282e662c3d9f19f39ccc2502be5c7252236a5c418bd6d3d306dc453'
+          rows=json.loads(covers)['covers']
+          assert len(rows)==227
+          def verify(r):
+              assert r['path']=='.github/traffic-publish/step3-437-20261210/'+r['offer_id']+'.png'
+              url='https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/'+r['path']
+              with urllib.request.urlopen(url,timeout=15) as result:
+                  assert result.geturl()==url and result.status==200
+                  b=result.read(3_000_001)
+              assert b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)<=3_000_000 and hashlib.sha256(b).hexdigest()==r['sha256'],r['offer_id']
+          with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+              list(pool.map(verify,rows))
+          builder=(p/'tools/direct_demand/operations/publish-step3-437-approved.php').read_bytes()
+          args=[base64.b64encode(b).decode() for b in (approved,covers)]
+          (p/'step3-exact.php').write_bytes(builder+("\nstep3Build(base64_decode('%s',true),base64_decode('%s',true),'inspect');\n"%tuple(args)).encode())
+          PY
+          php -l step3-exact.php
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < step3-exact.php | tee native.json
+          jq -e '.ok and .telegram_routes==437 and .xml_files_written==0' native.json
+      - name: Remove connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" step3-exact.php
