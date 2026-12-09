@@ -1,4 +1,4 @@
-name: "#1566 prepare a new Telegram existing-media wave"
+name: "#1566 prepare the second new Telegram existing-media wave"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '3c02500386db71940a90c5ec33ff9f830bca7962'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'fe0d6c71ad1a4187b80b32a18fee506c6c740977'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -115,8 +115,8 @@ jobs:
               'publisher_button_rights_unconfirmed');
           Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
               === '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200','approved_price_not_installed');
-          $slots = json_decode('[["1012","photo"],["1033","photo"],["1590","photo"],["1612","photo"],["1620","photo"],["1634","photo"],["1637","photo"],["1677","photo"],["1701","photo"],["1702","photo"],["1707","photo"],["1710","photo"],["1712","photo"],["1713","photo"],["1727","photo"],["1743","photo"],["1746","photo"],["1750","photo"],["1807","video_caption"],["1791","video_caption"],["1786","video_caption"],["1782","video_caption"],["1766","video_caption"],["1740","video_caption"],["1726","video_caption"],["1703","video_caption"],["1699","video_caption"],["1698","video_caption"],["1697","video_caption"],["1692","video_caption"],["1690","video_caption"],["1681","video_caption"],["1680","video_caption"],["1678","video_caption"],["1676","video_caption"],["1664","video_caption"],["1652","video_caption"],["1638","video_caption"],["1633","video_caption"],["1624","video_caption"],["1623","video_caption"],["1622","video_caption"],["1621","video_caption"],["1619","video_caption"],["1618","video_caption"],["1616","video_caption"],["1615","video_caption"],["1614","video_caption"],["1602","video_caption"],["1600","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
-          $scope = 'tg-1566-existing-singletons-first-after-5457';
+          $slots = json_decode('[["1664","video_caption"],["1652","video_caption"],["1638","video_caption"],["1633","video_caption"],["1624","video_caption"],["1623","video_caption"],["1622","video_caption"],["1621","video_caption"],["1619","video_caption"],["1618","video_caption"],["1616","video_caption"],["1615","video_caption"],["1614","video_caption"],["1602","video_caption"],["1600","video_caption"],["1599","video_caption"],["1598","video_caption"],["1595","video_caption"],["1593","video_caption"],["1592","video_caption"],["1591","video_caption"],["1589","video_caption"],["1582","video_caption"],["1558","video_caption"],["1557","video_caption"],["1556","video_caption"],["1554","video_caption"],["1553","video_caption"],["1552","video_caption"],["1550","video_caption"],["1547","video_caption"],["1546","video_caption"],["1545","video_caption"],["1543","video_caption"],["1542","video_caption"],["1540","video_caption"],["1539","video_caption"],["1538","video_caption"],["1537","video_caption"],["1536","video_caption"],["1533","video_caption"],["1532","video_caption"],["1530","video_caption"],["1529","video_caption"],["1527","video_caption"],["1525","video_caption"],["1524","video_caption"],["1523","video_caption"],["1522","video_caption"],["1520","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
+          $scope = 'tg-1566-existing-singletons-second-after-5457';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
           $sources = $pdo->query("SELECT p.id FROM post_publications p
@@ -130,6 +130,7 @@ jobs:
              ORDER BY p.id DESC LIMIT 220")->fetchAll(PDO::FETCH_COLUMN);
           $bound = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=6 AND external_message_id=? LIMIT 1');
           $assigned = $result = $adTargets = [];
+          $excludedHotels = array_fill_keys([4965,41504,4960,12189,3034,4372,8017,32354,28569,116719,1488,23199,64753,68218,44480,2932,1598,75786,51257,26062,2423,2244,67402,64072,5406],true);
           $cursor = 0;
           foreach ($slots as $offset=>[$mid,$method]) {
               $item = ['position'=>$offset+1,'mid'=>$mid];
@@ -189,7 +190,7 @@ jobs:
                           $caption = $publication['snapshot']['text']??null;
                           $sourceMid = $publication['message_id']??null;
                           $media = $publication['snapshot']['attachments']??[];
-                          Reader\requirePost($hotel>0 && !isset($assigned[$hotel]) && is_string($caption)
+                          Reader\requirePost($hotel>0 && !isset($assigned[$hotel]) && !isset($excludedHotels[$hotel]) && is_string($caption)
                               && is_string($sourceMid) && ctype_digit($sourceMid) && count($media)===1
                               && is_string($media[0]['telegram_file_id']??null) && is_string($media[0]['file_unique_id']??null),
                               'source_available_photo_required');
@@ -246,4 +247,4 @@ jobs:
       - name: Remove runner connection material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
-# The 18 retained positions are held; only the 32 owner-selected pairs can enter a photo wave.
+
