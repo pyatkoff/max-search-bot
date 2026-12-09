@@ -96,7 +96,7 @@ final class ManagerAiDraftContextService
         if (!$state['access']) return ['ok'=>false,'error'=>'forbidden'];
         if ($state['context_error'] !== '') return ['ok'=>false,'error'=>$state['context_error']];
         return [
-            'ok'=>true,'project_key'=>'anytour','revision'=>$state['revision'],'latest_message_id'=>$state['latest_message_id'],
+            'ok'=>true,'project_key'=>$state['project_key']??'legacy','revision'=>$state['revision'],'latest_message_id'=>$state['latest_message_id'],
             'company_knowledge'=>ManagerCompanyKnowledge::forProject('anytour', new DateTimeImmutable('2026-10-18T00:00:00Z')),
             'reference_context'=>(object)['synthetic_revision'=>$state['revision']],
             'photo_context'=>new class { public function read(array $context): array { return ['context'=>$context,'images'=>[['type'=>'input_image']]]; } },
@@ -104,6 +104,16 @@ final class ManagerAiDraftContextService
                 'history_incomplete'=>false,'media_unread'=>false,
                 'messages'=>[['id'=>$state['latest_message_id'],'sender_type'=>'customer','text'=>'Нужен отдых на море.']]],
         ];
+    }
+}
+
+final class ManagerAutomaticDraftService
+{
+    public static function requestFromOpen(int $cid,int $owner,array $snapshot): array
+    {
+        managerAiHttpFixtureEvent('native_preparation_requested',['conversation_id'=>$cid,'owner_id'=>$owner,
+            'session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
+        return ['ok'=>true,'preparation_state'=>'pending'];
     }
 }
 

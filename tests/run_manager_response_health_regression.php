@@ -28,5 +28,79 @@ $healthy=ManagerResponseHealth::evaluate([
 ],90,600);
 mrhCheck('sub-warning wait remains healthy',($healthy['ok']??false)===true && ($healthy['overdue_count']??-1)===0);
 
+require_once dirname(__DIR__).'/services/ManagerDeliveryStateService.php';
+require_once __DIR__.'/fixtures/regional_access_schema.php';
+
+final class ManagerResponseHealthFixturePdo extends PDO
+{
+    public int $rosterReads=0;
+    public int $accessReads=0;
+
+    public function query(string $query,?int $fetchMode=null,mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        if(str_starts_with($query,'SELECT id FROM managers WHERE is_active=1 AND is_working=1'))++$this->rosterReads;
+        // Adapt only the MySQL clock expression to the seeded SQLite age.
+        $query=str_replace('TIMESTAMPDIFF(SECOND,r.manager_request_at,NOW())','c.fixture_age',$query);
+        return $fetchMode===null?parent::query($query):parent::query($query,$fetchMode,...$fetchModeArgs);
+    }
+
+    public function prepare(string $query,array $options=[]): PDOStatement|false
+    {
+        if(str_starts_with($query,'SELECT 1 FROM manager_projects mp JOIN projects p'))++$this->accessReads;
+        return parent::prepare($query,$options);
+    }
+}
+
+$pdo=new ManagerResponseHealthFixturePdo('sqlite::memory:',null,null,[
+    PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+]);
+(new ReflectionProperty(ConversationDb::class,'pdo'))->setValue(null,$pdo);
+$pdo->exec(<<<'SQL'
+CREATE TABLE conversations (id INTEGER PRIMARY KEY,project_key TEXT,source_id INTEGER,channel TEXT,status TEXT,manager_id INTEGER,started_at TEXT,last_message_at TEXT,fixture_age INTEGER);
+CREATE TABLE conversation_events (id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,created_at TEXT,payload_json TEXT,actor_type TEXT);
+CREATE TABLE messages (conversation_id INTEGER,direction TEXT,sender_type TEXT,created_at TEXT);
+CREATE TABLE managers (id INTEGER PRIMARY KEY,login TEXT,display_name TEXT,role TEXT,email TEXT,is_active INTEGER,is_working INTEGER);
+CREATE TABLE projects (id INTEGER PRIMARY KEY,project_key TEXT,display_name TEXT,is_active INTEGER);
+CREATE TABLE manager_projects (manager_id INTEGER,project_id INTEGER);
+INSERT INTO managers VALUES (4,'admin','Admin','admin',NULL,1,1),(5,'no-grant','No grant','admin',NULL,1,1),
+    (6,'off-shift','Off shift','admin',NULL,1,0),(7,'inactive','Inactive','admin',NULL,0,1);
+INSERT INTO manager_projects VALUES (4,1),(6,1),(7,1);
+INSERT INTO messages VALUES (4,'outbound','manager','2026-08-25 10:01:00');
+INSERT INTO conversation_events VALUES (10,5,'manager_message_failed','2026-08-25 10:01:00','{"category":"suspended"}','manager');
+SQL);
+regionalAccessFixtureSchema($pdo);
+$project=ProjectConfig::projectId();
+$projectName=(string)ProjectConfig::get('brand.name',$project);
+$pdo->prepare('INSERT INTO projects VALUES (1,?,?,1)')->execute([$project,$projectName!==''?$projectName:$project]);
+ProjectAccessService::initializeReadOnly();
+$insertConversation=$pdo->prepare('INSERT INTO conversations VALUES (?,?,NULL,?,?,?,?,?,?)');
+$insertEvent=$pdo->prepare("INSERT INTO conversation_events VALUES (?,?,'waiting_manager',?,NULL,'system')");
+foreach($rows as &$row){
+    $id=$row['conversation_id'];
+    $row['project_key']=$id===3?'outside-grants':$project;
+    if($id<3)$row['eligible_working_manager_ids']=[4];
+    $requestAt=$row['manager_request_at'];
+    $insertConversation->execute([$id,$row['project_key'],$row['channel'],$row['status'],$row['manager_id'],$requestAt,$requestAt,$row['wait_seconds']]);
+    $insertEvent->execute([$id,$id,$requestAt]);
+}
+unset($row);
+$collected=ManagerResponseHealth::collect($pdo);
+mrhCheck('collection preserves full SLA output and per-conversation authorization',$collected===ManagerResponseHealth::evaluate($rows));
+printf("MANAGER_RESPONSE_HEALTH_READS rows=%d roster=%d access=%d\n",count($rows),$pdo->rosterReads,$pdo->accessReads);
+mrhCheck('one roster read for the whole collection',$pdo->rosterReads===1);
+mrhCheck('answered and suspended rows skip authorization',$pdo->accessReads===6);
+
+$pdo->exec("UPDATE conversations SET status='closed' WHERE id IN (1,2,3)");
+$pdo->rosterReads=$pdo->accessReads=0;
+mrhCheck('answered and suspended only yields no active requests',ManagerResponseHealth::collect($pdo)['pending_count']===0);
+mrhCheck('no roster or access reads when all requests are excluded',$pdo->rosterReads===0&&$pdo->accessReads===0);
+
+$pdo->exec("UPDATE conversations SET status='waiting_manager' WHERE id IN (1,2)");
+$pdo->exec('UPDATE managers SET is_working=0');
+$pdo->rosterReads=$pdo->accessReads=0;
+$unstaffed=ManagerResponseHealth::collect($pdo);
+mrhCheck('empty roster is read once and preserves blocked counts',$pdo->rosterReads===1&&$pdo->accessReads===0&&$unstaffed['routing_blocked_count']===2);
+
 echo "\n--------------------------\nTOTAL ".($passed+$failed)." | PASS {$passed} | FAIL {$failed}\n";
 exit($failed?1:0);

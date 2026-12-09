@@ -1,5 +1,6 @@
 """Exercise the checked-in sync shell with local Git repositories and a real file lock."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import select
@@ -72,7 +73,13 @@ class ProductionSync(unittest.TestCase):
         checked_git(self.checkout, "init", "-q")
         user = ["-c", "user.name=Incident test", "-c", "user.email=incident@example.invalid"]
         (self.checkout / "version").write_text("original\n")
-        checked_git(self.checkout, "add", "version")
+        for folder in ("config", "integrations", "migrations", "services", "tools"):
+            dependency = self.checkout / folder / "dependency"
+            dependency.parent.mkdir()
+            dependency.write_text(folder)
+        issuer = "tools/deploy_app_writer_state.py"
+        (self.checkout / issuer).write_bytes((ROOT / issuer).read_bytes())
+        checked_git(self.checkout, "add", ".")
         checked_git(self.checkout, *user, "commit", "-qm", "original fixture")
         self.original = checked_git(self.checkout, "rev-parse", "HEAD")
         (self.checkout / "version").write_text("successor\n")
@@ -131,12 +138,16 @@ class ProductionSync(unittest.TestCase):
             "php": """
                 if flock --nonblock "$LOCAL_JOURNAL" true; then exit 78; fi
                 if flock --nonblock "$CATALOGUE_LOCK" true; then exit 79; fi
+                if [[ "$*" == "tools/conversation_db.php migration-status --require-clean" ]]; then
+                    echo migration-status >> "$CALLS"
+                    printf 'PENDING: 0\\nCHECKSUM_MISMATCH: 0\\n'
+                    exit 0
+                fi
                 case "$*" in
                     tools/structured_runtime_log_smoke.php) echo smoke ;;
                     "tools/hotel_retirement_ops.php migrate083") echo migrate083 ;;
                     "tools/conversation_db.php migrate") echo migrate ;;
                     "tools/hotel_retirement_ops.php retire-old") echo retire-old ;;
-                    "tools/conversation_db.php migration-status --require-clean") echo migration-status ;;
                     *) exit 80 ;;
                 esac >> "$CALLS"
             """,
@@ -162,8 +173,12 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(p.returncode == 0, succeeds, p.stdout + p.stderr)
         calls = self.calls.read_text().splitlines()
         if succeeds:
-            self.assertEqual(calls[-6:], ["http", "migrate083", "migrate", "retire-old",
-                                          "migration-status", "locked git rev-parse HEAD"])
+            self.assertEqual(calls[-9:-3], ["http", "migrate083", "migrate", "retire-old",
+                                             "migration-status", "locked git rev-parse HEAD"])
+            self.assertIn(" ls-tree -rz --full-tree ", calls[-2])
+            state = json.loads((self.private / "app-writer-state.json").read_text())
+            self.assertEqual(state["app_sha"], self.successor)
+            self.assertEqual(state["pending"], 0)
         return calls
 
     def test_both_allowed_statuses_and_complete_git_sync(self):
@@ -217,7 +232,8 @@ class ProductionSync(unittest.TestCase):
         calls = self.check_run(True, before=PR1702_MAIN, planned=PR1702_MAIN,
                                responses=["timeout", "403", "timeout", "404"])
         self.assertEqual(calls[:4], ["http", "http", "scp", "ssh"])
-        self.assertEqual(calls[-7:-5], ["http", "http"])
+        migrations = calls.index("migrate083")
+        self.assertEqual(calls[migrations - 2:migrations], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
@@ -225,7 +241,8 @@ class ProductionSync(unittest.TestCase):
 
     def test_connection_failure_after_checkout_retries_only_the_public_probe(self):
         calls = self.check_run(True, before=self.original, planned="", responses=["connect", "403"])
-        self.assertEqual(calls[-7:-5], ["http", "http"])
+        migrations = calls.index("migrate083")
+        self.assertEqual(calls[migrations - 2:migrations], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
