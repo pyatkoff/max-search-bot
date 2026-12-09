@@ -1,4 +1,4 @@
-name: Check exact 25-pair Telegram wave limit in the existing publisher
+name: #1566 Check only the replacement Telegram pilot candidates and button pilot without edits
 on:
   push:
     branches: [audit/1566-telegram-archive-batch-20261209]
@@ -6,50 +6,202 @@ on:
 permissions:
   contents: read
 jobs:
-  verify-wave-limit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.before == 'fabf96dd13fd7225bac92e8204036142e9caff47' && github.run_attempt == 1
+  native-audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'b9f82a0c8c9f02b432123a988411fbbbd0c2b513' && github.event.created == false && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Check out the exact Telegram publisher under review
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 7333e5650ef560229708b64a61a556fa68c1c1ef
-          persist-credentials: false
-      - name: Read the validated Telegram plan shape
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 210357400532cc8789b0fd65ec94463e57a4a387
-          sparse-checkout: config/telegram_v36_wave_9a21b4d8c5c18049b89717bf64b2e2bc7d932b111bfde55c2327e2d698813b08.json
-          sparse-checkout-cone-mode: false
-          path: checked-plan
-          persist-credentials: false
-      - name: Assert admissible and refused wave sizes without contacting production
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, subprocess
-          source = next(pathlib.Path('checked-plan/config').glob('telegram_v36_wave_*.json'))
-          original = json.loads(source.read_text())
-          sample = next(row for row in original['rows'] if row['state'] == 'ready')
-          fixture = dict(original)
-          for n in (0, 1, 25, 26):
-              fixture['rows'] = [
-                  dict(sample, position=i+1, target_message_id=str(1100+i), hotel_id=1000+i)
-                  if i < n else dict(position=i+1, target_message_id=str(1100+i), state='held', reason='test_hold')
-                  for i in range(50)
-              ]
-              payload = json.dumps(fixture, separators=(',', ':'), ensure_ascii=False).encode()
-              digest = hashlib.sha256(payload).hexdigest()
-              cmd = ['php', 'tools/anytour_telegram_v36_transfer.php', '--check-wave',
-                     digest, original['application_sha'], os.environ['GITHUB_RUN_ID'], '0']
-              result = subprocess.run(cmd, input=payload, capture_output=True)
-              if n in (1, 25):
-                  assert result.returncode == 0, result.stderr.decode()
-                  proof = json.loads(result.stdout)
-                  assert proof == {'ok': True, 'position_count': 50, 'ready_count': n, 'provider_writes': 0}
-              else:
-                  assert result.returncode == 2 and b'telegram_v36_wave_size_out_of_scope' in result.stderr, result.stderr.decode()
-              print(f'TELEGRAM_WAVE_LIMIT ready={n} exit={result.returncode} provider_writes=0')
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
           PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Check three exact video candidates and the exact button target
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee telegram-archive-batch.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = 'f50d78296243f08ae68b5383fb182409dd10f71a';
+          Reader\transferRuntime($root, $app);
+          ob_start();
+          try {
+              require_once $root.'/config.php';
+              require_once $root.'/services/ProjectConfig.php';
+              require_once $root.'/services/ConversationDb.php';
+          } finally {
+              ob_end_clean();
+          }
+          Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'transfer_project_changed');
+          
+          $rows = json_decode('[{"mid":"1292","tvid":30158,"source_mid":"581","format":"video","scope":"reserve"},{"mid":"1290","tvid":28754,"source_mid":"444","format":"video","scope":"reserve"},{"mid":"1269","tvid":28327,"source_mid":"375","format":"video","scope":"reserve"},{"position":11,"mid":"1700","tvid":82716,"source_mid":"433","scope":"queue"}]', true, 32, JSON_THROW_ON_ERROR);
+          $pdo = ConversationDb::connection();
+          Reader\requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
+          $pdo->exec('START TRANSACTION READ ONLY');
+          try {
+              $q = $pdo->query("SELECT p.post_channel_id, p.external_message_id, v.state,
+                  JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) AS hotel_id,
+                  JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.logical_id')) AS logical_id
+                  FROM post_publications p LEFT JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
+                  WHERE p.post_channel_id IN (6,10) LIMIT 10001");
+              $native = $q->fetchAll(PDO::FETCH_ASSOC);
+              Reader\requirePost(count($native) <= 10000, 'native_registry_read_incomplete');
+          } finally {
+              $pdo->rollBack();
+          }
+          $source = $occupied = $bound = [];
+          foreach ($native as $row) {
+              $mid = $row['external_message_id'];
+              $tv = (int)$row['hotel_id'];
+              if (!$tv && preg_match('/\Acommercial-(?:main-)?hotel-([1-9][0-9]*)-v1\z/D', (string)$row['logical_id'], $m)) {
+                  $tv = (int)$m[1];
+              }
+              if ((int)$row['post_channel_id'] === 6) {
+                  $occupied[$mid][] = $tv;
+                  if ($tv > 0) $bound[$tv][] = $mid;
+              } elseif ($row['state'] === 'sent' && $tv > 0) {
+                  $source[$mid][] = $tv;
+              }
+          }
+          
+          function archivePostIds(string $body): array
+          {
+              $document = new DOMDocument('1.0', 'UTF-8');
+              Reader\requirePost($body !== '' && @$document->loadHTML($body, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING),
+                  'archive_page_unavailable');
+              $xp = new DOMXPath($document);
+              $ids = [];
+              foreach ($xp->query('//*[@data-post]') as $node) {
+                  if (preg_match('~\Aanytour/([1-9][0-9]{0,9})\z~D', $node->getAttribute('data-post'), $m)) $ids[] = (int)$m[1];
+              }
+              $ids = array_values(array_unique($ids));
+              sort($ids, SORT_NUMERIC);
+              return $ids;
+          }
+          
+          $base = 'https://t.me/s/anytour';
+          $latestPage = Reader\readTransferPublicUrl($base);
+          $latest = Reader\transferLatestVisibleMid($latestPage);
+          $public = $failed = [];
+          $pages = 1;
+          foreach ($rows as $item) {
+              $mid = $item['mid'];
+              try {
+                  ++$pages;
+                  $page = Reader\readTransferPublicUrl($base.'?before='.((int)$mid + 1));
+                  if (in_array((int)$mid, archivePostIds($page), true)) $public[$mid] = $page;
+              } catch (RuntimeException $error) {
+                  $failed[$mid] = true;
+              }
+          }
+
+          $protected = array_fill_keys(['1596','1695','923','1713','220','1042','1012','1016','1734'], true);
+          $buttonOnly = array_fill_keys(['1700','1723'], true);
+          $videoTargets = array_fill_keys(['1292','1290','1269'], true);
+          $lists = ['photo'=>[], 'video'=>[], 'button_only'=>[], 'held'=>[]];
+          $counts = [];
+          foreach ($rows as $item) {
+              $mid = $item['mid'];
+              $tv = $item['tvid'];
+              $out = $item + ['write_admitted'=>false];
+              $category = 'held';
+              try {
+                  Reader\requirePost(is_string($mid), $item['hold'] ?? 'target_missing');
+                  Reader\requirePost(!isset($protected[$mid]), 'protected_or_previous_edit');
+                  Reader\requirePost(isset($public[$mid]), isset($failed[$mid]) ? 'archive_page_unavailable' : 'archive_post_unconfirmed');
+                  $proof = Reader\parseTransferPublicWidget($public[$mid], 'anytour', $mid);
+                  $out['caption_sha256'] = $proof['caption_sha256'];
+                  $out['published_unixtime'] = $proof['published_unixtime'];
+                  $out['old_keyboard_buttons'] = count($proof['buttons']);
+                  Reader\requirePost((int)$mid < $latest, 'latest_public_post');
+                  $isVideo = isset($videoTargets[$mid]) || ($item['format'] ?? '') === 'video';
+                  if ($proof['single_photo']) {
+                      $out['photo_marker_sha256'] = $proof['photo_marker_sha256'];
+                      $category = isset($buttonOnly[$mid]) ? 'button_only' : 'photo';
+                  } elseif ($isVideo || $item['scope'] === 'fresh_archive') {
+                      $video = Reader\parseTransferPublicWidget($public[$mid], 'anytour', $mid, false, false, true);
+                      $out['video_duration'] = $video['video_duration'];
+                      $out['video_preimage_sha256'] = $video['video_preimage_sha256'];
+                      $category = 'video';
+                  }
+                  preg_match_all('~^(?:[^\p{L}\d\r\n]{0,8})[\p{L}\d][^\r\n]{3,110}\b[1-5]\h*[*★]~mu', $proof['caption'], $hotelLines);
+                  Reader\requirePost(count(array_unique($hotelLines[0] ?? [])) < 2, 'protected_multi_hotel_target');
+                  $out['hotel_heading_matches'] = count(array_unique($hotelLines[0] ?? []));
+                  if ($isVideo) {
+                      Reader\requirePost($category === 'video' && count($proof['buttons']) === 1,
+                          'single_video_button_unconfirmed');
+                  }
+                  Reader\requirePost(is_int($tv) && $tv > 0 && is_string($item['source_mid']), 'hotel_source_unconfirmed');
+                  Reader\requirePost(array_values(array_unique($source[$item['source_mid']] ?? [])) === [$tv], 'native_source_conflict');
+                  Reader\requirePost(!isset($bound[$tv]), 'hotel_already_in_large_channel');
+                  if ($category === 'button_only') {
+                      Reader\requirePost(count($proof['buttons']) > 0 && !array_filter($occupied[$mid] ?? []), 'button_target_unconfirmed');
+                  } else {
+                      Reader\requirePost(!isset($occupied[$mid]), 'target_occupied');
+                  }
+                  Reader\requirePost($category !== 'held', 'unsupported_media');
+                  $reason = $category === 'photo' ? 'fresh_advertising_admission_pending' : 'media_preserving_pilot_pending';
+              } catch (RuntimeException $error) {
+                  $reason = $error->getMessage();
+                  if ($reason !== 'hotel_source_unconfirmed' || $item['scope'] !== 'fresh_archive') $category = 'held';
+              }
+              $out['reason'] = $reason;
+              $counts[$reason] = ($counts[$reason] ?? 0) + 1;
+              $lists[$category][] = $out;
+          }
+          Reader\transferRuntime($root, $app);
+          echo json_encode(['application_sha'=>$app, 'observed_at'=>gmdate(DATE_ATOM),
+              'queue_rows'=>count($rows), 'queue_rows_with_native_input'=>count($rows), 'archive_new_rows'=>0,
+              'archive_pages'=>$pages, 'production_writes'=>0, 'by_reason'=>$counts, 'lists'=>$lists],
+              JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
+          PHP
+          jq -c '{application_sha, observed_at, queue_rows, queue_rows_with_native_input, archive_new_rows, archive_pages, production_writes, by_reason, lists:(.lists | map_values(length))}' telegram-archive-batch.json
+      - name: Retain the three audit lists and holds
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1566-telegram-pilots-addressed-readback
+          path: telegram-archive-batch.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
