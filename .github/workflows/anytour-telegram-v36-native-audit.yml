@@ -1,4 +1,4 @@
-name: "#1566 prepare replacement wave 2 for old Telegram posts"
+name: "#1566 prepare replacement wave 3 for old Telegram posts"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '0b44c0ab27fb89da7bd3b4e827f450c52a18a585'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'f96f5e555d6d2d4878f20168fdbafee8bb5fc0f4'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -116,8 +116,8 @@ jobs:
               'publisher_button_rights_unconfirmed');
           Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
               === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e','approved_price_not_installed');
-          $slots = json_decode('[["1738","video_caption"],["1675","video_caption"],["1636","video_caption"],["1635","video_caption"],["1617","video_caption"],["1611","video_caption"],["1601","video_caption"],["1597","video_caption"],["1587","video_caption"],["1574","video_caption"],["1555","video_caption"],["1551","video_caption"],["1549","video_caption"],["1544","video_caption"],["1543","video_caption"],["1542","video_caption"],["1541","video_caption"],["1540","video_caption"],["1539","video_caption"],["1538","video_caption"],["1537","video_caption"],["1536","video_caption"],["1533","video_caption"],["1532","video_caption"],["1531","video_caption"],["1530","video_caption"],["1529","video_caption"],["1527","video_caption"],["1525","video_caption"],["1524","video_caption"],["1523","video_caption"],["1522","video_caption"],["1521","video_caption"],["1520","video_caption"],["1519","video_caption"],["1518","video_caption"],["1517","video_caption"],["1516","video_caption"],["1515","video_caption"],["1514","video_caption"],["1513","video_caption"],["1512","video_caption"],["1511","video_caption"],["1508","video_caption"],["1507","video_caption"],["1506","video_caption"],["1505","video_caption"],["1504","video_caption"],["1502","video_caption"],["1501","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
-          $scope = 'tg-1566-video-slot-replacements-wave2';
+          $slots = json_decode('[["1514","video_caption"],["1513","video_caption"],["1512","video_caption"],["1511","video_caption"],["1508","video_caption"],["1507","video_caption"],["1506","video_caption"],["1505","video_caption"],["1504","video_caption"],["1502","video_caption"],["1501","video_caption"],["1500","video_caption"],["1499","video_caption"],["1498","video_caption"],["1497","video_caption"],["1496","video_caption"],["1495","video_caption"],["1493","video_caption"],["1483","video_caption"],["1482","video_caption"],["1481","video_caption"],["1462","video_caption"],["1460","video_caption"],["1459","video_caption"],["1458","video_caption"],["1455","video_caption"],["1454","video_caption"],["1452","video_caption"],["1451","video_caption"],["1437","video_caption"],["1436","video_caption"],["1435","video_caption"],["1433","video_caption"],["1432","video_caption"],["1431","video_caption"],["1430","video_caption"],["1429","video_caption"],["1428","video_caption"],["1427","video_caption"],["1409","video_caption"],["1408","video_caption"],["1407","video_caption"],["1406","video_caption"],["1404","video_caption"],["1401","video_caption"],["1400","video_caption"],["1390","video_caption"],["1379","video_caption"],["1378","video_caption"],["1369","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
+          $scope = 'tg-1566-video-slot-replacements-wave3';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
           $sources = $pdo->query("SELECT p.id FROM post_publications p
@@ -131,7 +131,7 @@ jobs:
              ORDER BY p.id DESC LIMIT 220")->fetchAll(PDO::FETCH_COLUMN);
           $bound = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=6 AND external_message_id=? LIMIT 1');
           $assigned = $result = $adTargets = [];
-          $excludedHotels = array_fill_keys([12141,57680,52217,11829,52872,43657,39191,17368,15788,11755,8953,8892,2434,11796,2507,118530,80894,78714,67096,57332,151010,5390,11760,2868,36549],true);
+          $excludedHotels = array_fill_keys([12141,57680,52217,11829,52872,43657,39191,17368,15788,11755,8953,8892,2434,11796,2507,118530,80894,78714,67096,57332,151010,5390,11760,2868,36549,2273,64066,54252,44409,2856,15794,11821,11748,2693,11767,11758,11800,146570,80074,75746,74239,11876,2855,1635,1385,32571,15916,83646,32213,11866],true);
           $cursor = 0;
           foreach ($slots as $offset=>[$mid,$method]) {
               $item = ['position'=>$offset+1,'mid'=>$mid];
