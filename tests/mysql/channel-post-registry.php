@@ -565,6 +565,39 @@ try {
     nativePostCheck('second MAX completes with an exact proof of its original video and CTA',
         $registry->finishPublication($id,$ver,$claim['claim_token'],'sent','verified',
             $proof+['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true]));
+    $secondMaxMessage['body']['text'] .= ' Caption changed after acceptance.';
+    $nativeObservation = ChannelPostIncomingAdapter::maxSnapshot($secondMaxMessage);
+    $nativeObservation['metadata']['source_event_id'] = 'fixture:max2:native-caption-after-acceptance';
+    $nativeObservation['metadata']['source_revision_ms'] = '1796000001000';
+    $observed = $registry->registerPublication('anytour','max','id9704048781_1_bot',$secondMaxChannel,
+        $secondMaxMid,$nativeObservation);
+    nativePostCheck('a later authenticated MAX2 snapshot preserves accepted TVID without another provider edit',
+        $observed['snapshot']['metadata']['hotel_catalog_id'] === 920173
+        && $observed['state'] === 'sent' && $observed['write_attempts'] === 0);
+    $lostContext = $observed['snapshot'];
+    unset($lostContext['metadata']['hotel_catalog_id'],$lostContext['metadata']['reviewed_max2_origin_version_id']);
+    $stmt = $pdo->prepare('UPDATE post_versions SET snapshot_json=? WHERE id=?');
+    $stmt->execute([json_encode($lostContext,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$observed['version_id']]);
+    nativePostCheck('immutable MAX2 acceptance still reserves the MID and TVID when the current snapshot loses metadata',
+        (int)$registry->reviewedMax2AcceptedVersion($id)['id'] === $ver
+        && $registry->reviewedMaxHotelAlreadyBound(920173));
+    $reuse = $secondMaxMedia;
+    $reuse['metadata']['hotel_catalog_id'] = 920176;
+    $reuse['metadata']['reviewed_max2_wave_sha256'] = str_repeat('b',64);
+    $reuse['metadata']['reviewed_max2_wave_previous_version_id'] = $observed['version_id'];
+    nativePostCheck('a previously accepted MID cannot be reserved for a different hotel',
+        $registry->registerReviewedMaxMediaPublication($secondMaxMid,$reuse,true,$secondMaxChannel) === null);
+    $channel2 = $registry->channel('anytour','max','id9704048781_1_bot',$secondMaxChannel);
+    $unmatched = $secondMaxMessage;
+    $unmatched['body']['attachments'][0]['payload']['id'] = '999';
+    nativePostCheck('reconciliation refuses another clip without changing the saved version',
+        $registry->registerProviderObservation('anytour','id9704048781_1_bot',$channel2,$unmatched,1,true) === null
+        && $registry->publication($id)['version_id'] === $observed['version_id']);
+    $restored = $registry->registerProviderObservation('anytour','id9704048781_1_bot',$channel2,$secondMaxMessage,1,true);
+    nativePostCheck('reconciliation restores the lost binding using the original media and CTA',
+        $restored['snapshot']['metadata']['hotel_catalog_id'] === 920173
+        && $restored['snapshot']['metadata']['reviewed_max2_origin_version_id'] === $ver
+        && $restored['write_attempts'] === 0);
 } finally {
     $releaseLock->execute([$secondMaxLock]);
     $releaseLock->closeCursor();
