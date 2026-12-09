@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '02d5cedf7ca074f869a2b58a42e95eb18e28a8bf'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7b0b3f312669ff7da6461816d1053688a1fd667d'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -133,8 +133,11 @@ jobs:
                   $archive = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid+1));
                   $ek = Reader\transferPublicUrlKeyboard($embed, $mid, true, 'step2_public_button_unconfirmed');
                   $ak = Reader\transferPublicUrlKeyboard($archive, $mid, true, 'step2_archive_button_unconfirmed');
-                  if ($ek !== $ak) { $row['button_state'] = 'public_views_disagree'; continue; }
-                  $buttons = array_merge([], ...$ek);
+                  if ($ek !== [] && $ek !== $ak) { $row['button_state'] = 'public_views_disagree'; continue; }
+                  $buttons = array_merge([], ...$ak);
+                  if ($buttons !== []) {
+                      Reader\transferTargetPublicViews($mid, $embed, $archive, $ak, false, false, true);
+                  }
                   $row['button_count'] = count($buttons);
                   if (count($buttons) !== 1) { $row['button_state'] = 'single_button_missing'; continue; }
                   $url = parse_url($buttons[0]['url'] ?? '');
