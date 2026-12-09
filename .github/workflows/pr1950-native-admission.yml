@@ -1,0 +1,38 @@
+name: APP PR1950 read-only acquired publisher admission
+on:
+  push:
+    branches: [ops/admit-pr1950-held-94516a54]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 94516a54c967a60b283b2e48b921f9e6fe0d0177
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1950)
+          test "$(jq -r .head.sha <<< "$pr")" = '94516a54c967a60b283b2e48b921f9e6fe0d0177'
+          test "$(jq -r .base.sha <<< "$pr")" = 'b1dba2b40091e2539d14a51893f18dd36d255a81'
+          for id in 48300881954 48300881931; do
+            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+            test "$(jq -r .head_sha <<< "$result")" = '94516a54c967a60b283b2e48b921f9e6fe0d0177'
+            test "$(jq -r .status <<< "$result")" = completed
+            test "$(jq -r .conclusion <<< "$result")" = success
+          done
+          node tools/release_priority.js --admit 1950 '94516a54c967a60b283b2e48b921f9e6fe0d0177' 'b1dba2b40091e2539d14a51893f18dd36d255a81' --publisher 6930365076 226193297 '2026-12-09T12:28:41Z'
