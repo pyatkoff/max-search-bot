@@ -521,7 +521,7 @@ async function productionCatalogueScope() {
   check(await selectDeployScope({...observer,git:gitFixture([...telegramChanges,modifiedFile('tools/anytour_existing_post_batch.php')])}),'full','mixed observer release stays full');
   check(reads,2,'a mixed or repeated observer release cannot use baseline evidence');
 }
-productionCatalogueScope().then(() => require('./release_lifecycle_regression')(check)).then(() => {
+productionCatalogueScope().then(() => require('./release_lifecycle_regression')(check)).then(() => require('./release_preparation_regression')(check)).then(() => {
   process.stdout.write('CI scope, release priority and release slot regression: ' + assertions + ' assertions passed\n');
 }).catch(error => { process.stderr.write(String(error.stack || error) + '\n'); process.exitCode = 1; });
 
