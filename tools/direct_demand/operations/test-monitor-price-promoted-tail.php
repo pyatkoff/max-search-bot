@@ -24,6 +24,10 @@ function anytourApplyPromotedPricesUnderPriceLock($lock, Closure $check, ?string
     return $receipt;
 }
 $driver = file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$timing = strpos($driver, 'function hook_measure(');
+$readFile = strpos($driver, 'function hook_read(', $timing);
+hook_need($timing !== false && $readFile !== false, 'missing_driver_metrics');
+eval(substr($driver, $timing, $readFile - $timing));
 $start = strpos($driver, 'function hook_native_require_window(');
 $tail = strpos($driver, 'function hook_native_promoted(', $start);
 $end = strpos($driver, "\n}\n", $tail);
@@ -158,7 +162,7 @@ try {
     }
     $terminal = strpos($driver, "\$out['nightly_cycle_completed']=\$state['nightly_cycle']['state']==='completed'");
     $nativeTail = strpos($driver, "if (\$out['primary_cycle_completed'] || \$reservedTime)");
-    $call = strpos($driver, 'hook_native_promoted($lock, $root, $installed, $checkWindow, $out)');
+    $call = strpos($driver, 'hook_native_promoted($lock, $root, $installed, $checkWindow, $promotedOut)');
     hook_need($terminal !== false && $terminal < $nativeTail && $nativeTail < $call, 'promoted_before_terminal_primary');
     echo 'PROMOTED_NATIVE_TAIL_OK cases='.(count($scenarios)+count($scopes)+2)." primary_receipt_preserved\n";
 } finally {

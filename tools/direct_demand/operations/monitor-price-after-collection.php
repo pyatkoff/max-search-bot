@@ -35,6 +35,11 @@ function hook_measure(array &$out,string $stage,callable $action):mixed {
         $out['timings_ms'][$stage]=($out['timings_ms'][$stage]??0)+(int)round((hrtime(true)-$start)/1000000);
     }
 }
+function hook_fresh_write_permit(array &$out,callable $allow):?array {
+    $permit=null;
+    hook_measure($out,'writer_permit',static function()use($allow,&$permit):void{$allow($permit);});
+    return $permit;
+}
 function hook_read(string $path,int $max=10000000):string {
     hook_need(!is_link($path)&&is_file($path)&&realpath($path)===$path&&filesize($path)<=$max,'hook_receipt_path_invalid');
     $raw=file_get_contents($path);hook_need(is_string($raw),'hook_read_failed');return $raw;
@@ -202,32 +207,93 @@ function hook_caption_source(array $row):array {
     hook_need($cache[$key]['source']===$source,'canonical_original_receipt_mismatch');
     return monitor_price_caption_receipts($row,$cache[$key]['journal']);
 }
-function hook_context(array $row,ChannelPostRegistryService $registry):array {
-    $result=[];
+function hook_original_proofs(array $row):array {
+    static $manifests = [], $legacyJournals = [];
+    $proofs=[];
     $legacyProofs=null;$captionProofs=null;
     if(array_key_exists('legacy_proof',$row)){
         $legacy=monitor_price_legacy_binding($row);
         $dir='/var/www/anytoour/data/channel-post-operations/'.$legacy['prior_price']['operation'];
         hook_need(!is_link(dirname($dir))&&!is_link($dir)&&realpath($dir)===$dir,'canonical_original_receipt_missing');
-        $legacyProofs=monitor_price_legacy_receipts($row,hook_read($dir.'/receipt.jsonl'));
+        $legacyProofs=monitor_price_legacy_receipts($row,$legacyJournals[$dir]??=hook_read($dir.'/receipt.jsonl'));
     }
     if(array_key_exists('caption_proof',$row))$captionProofs=hook_caption_source($row);
     foreach(['max','telegram'] as $platform){
         if($captionProofs!==null){$proof=$captionProofs[$platform];}elseif($legacyProofs!==null){$proof=$legacyProofs[$platform];}else{
         $dir='/var/www/anytoour/data/channel-post-operations/'.$row['original_publication_operation'];
         hook_need(!is_link($dir),'hook_original_directory_invalid');
-        $original=json_decode(hook_read($dir.'/'.$platform.'-'.$row['logical_id'].'-approved.json',1048576),true,64,JSON_THROW_ON_ERROR);$proof=$original['receipt']??[];
+        $path=$dir.'/'.$platform.'-'.$row['logical_id'].'-approved.json';
+        $original=$manifests[$path]??=json_decode(hook_read($path,1048576),true,64,JSON_THROW_ON_ERROR);$proof=$original['receipt']??[];
         hook_need(($original['state']??'')==='confirmed'&&($original['text_sha256']??'')===$row['original_text_sha256']&&($original['photo_sha256']??'')===$row['cover_sha256']
             &&($proof['logical_id']??'')===$row['logical_id']&&(int)($proof['hotel_id']??0)===$row['hotel_id']&&($proof['platform']??'')===$platform
             &&($proof['post_url']??'')===$row['posts'][$platform]&&($proof['body_photo_button_verified']??false)===true,'hook_original_pair_mismatch');
         }
-        $p=$registry->publication((int)$proof['publication_id']);
+        $proofs[$platform]=$proof;
+    }
+    return $proofs;
+}
+
+/** Snapshot only the PRICE context. The pinned editor still reads and compares the live version. */
+function hook_preload_context(array $rows,PDO $db,ChannelPostRegistryService $registry):array {
+    $proofs=[];$errors=[];$ids=[];
+    foreach($rows as $row){
+        $tv=$row['tourvisor_hotel_id'];
+        if(monitor_hook_telegram_redirect($tv)!==null)continue; // resolve the current destination at use
+        try{$proofs[$tv]=hook_original_proofs($row);}
+        catch(Throwable $error){$errors[$tv]=$error;continue;}
+        foreach($proofs[$tv] as $proof){
+            $id=(int)$proof['publication_id'];
+            if($id>0)$ids[$id]=$id;
+        }
+    }
+    $publications=[];$channels=[];
+    foreach(array_chunk(array_values($ids),500) as $chunk){
+        $sql="SELECT pp.id AS publication_id, pp.source_id, pp.external_message_id, pp.start_payload,
+                pc.platform, pc.bot_key, pc.channel_id, p.project_key, s.source_key,
+                v.id AS version_id, v.state, v.claim_token, v.claimed_at, v.snapshot_json
+            FROM post_publications pp
+            JOIN post_channels pc ON pc.id=pp.post_channel_id
+            JOIN projects p ON p.id=pc.project_id
+            JOIN conversation_sources s ON s.id=pp.source_id AND s.project_id=pc.project_id
+            JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+            WHERE p.project_key='anytour' AND pp.id IN (".implode(',',array_fill(0,count($chunk),'?')).')';
+        $query=$db->prepare($sql);
+        $query->execute($chunk);
+        while($p=$query->fetch(PDO::FETCH_ASSOC)){
+            $channelKey=implode(':',[$p['platform'],$p['bot_key'],$p['channel_id']]);
+            if(!array_key_exists($channelKey,$channels)){
+                $channels[$channelKey]=$registry->channel('anytour',$p['platform'],$p['bot_key'],$p['channel_id']);
+            }
+            $channel=$channels[$channelKey];
+            if($channel===null||(int)$p['source_id']!==(int)$channel['source_id'])continue;
+            $p['channel']=$channel;
+            $p['snapshot']=json_decode((string)$p['snapshot_json'],true)?:[];
+            unset($p['snapshot_json']);
+            $publications[(int)$p['publication_id']]=$p;
+        }
+    }
+    return ['proofs'=>$proofs,'publications'=>$publications,'errors'=>$errors];
+}
+
+function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null):array {
+    $tv=$row['tourvisor_hotel_id'];
+    if(isset($preloaded['errors'][$tv]))throw $preloaded['errors'][$tv];
+    $cached=isset($preloaded['proofs'][$tv]);
+    $proofs=$cached?$preloaded['proofs'][$tv]:hook_original_proofs($row);
+    $result=[];$priorJournals=[];$legacy=array_key_exists('legacy_proof',$row);$caption=array_key_exists('caption_proof',$row);
+    foreach($proofs as $platform=>$proof){
+        $id=(int)$proof['publication_id'];
+        $p=$cached?($preloaded['publications'][$id]??null):$registry->publication($id);
         hook_need(is_array($p)&&$p['project_key']==='anytour'&&$p['platform']===$platform&&$p['state']==='sent'
             &&$p['external_message_id']===(string)$proof['message_id']&&($p['snapshot']['post_url']??'')===$row['posts'][$platform],'hook_publication_changed');
-        if($legacyProofs!==null)hook_need(monitor_price_legacy_publication_matches($p,$row,$platform,ChannelPostButtonTransport::buttonUrl($p)),'existing_publication_identity_changed');
-        if($captionProofs!==null)hook_need(monitor_price_caption_publication_matches($p,$row,$platform,ChannelPostButtonTransport::buttonUrl($p),$proof),'existing_publication_identity_changed');
+        if($legacy)hook_need(monitor_price_legacy_publication_matches($p,$row,$platform,ChannelPostButtonTransport::buttonUrl($p)),'existing_publication_identity_changed');
+        if($caption)hook_need(monitor_price_caption_publication_matches($p,$row,$platform,ChannelPostButtonTransport::buttonUrl($p),$proof),'existing_publication_identity_changed');
         $record=$p['snapshot']['metadata']['monitor_price_record_id']??null;$prior=null;
-        if($record!==null){hook_need(is_string($record)&&preg_match('/\A[a-f0-9]{64}\z/D',$record)===1,'hook_record_invalid');$prior=hook_journal('commercial-monitor-price-h'.$row['tourvisor_hotel_id'].'-'.$record);}
+        if($record!==null){
+            hook_need(is_string($record)&&preg_match('/\A[a-f0-9]{64}\z/D',$record)===1,'hook_record_invalid');
+            if(!array_key_exists($record,$priorJournals))$priorJournals[$record]=hook_journal('commercial-monitor-price-h'.$tv.'-'.$record);
+            $prior=$priorJournals[$record];
+        }
         hook_need(monitor_hook_telegram_caption_allowed($p,$row,$platform,$prior),'hook_manual_caption_changed_hold');
         $result[$platform]=$p;
     }return $result;
@@ -242,6 +308,154 @@ function hook_prepare_feed(array $journal,string $installed):array {
         $files[]=['name'=>$name,'sha256'=>hash('sha256',$after),'bytes'=>strlen($after),'rows'=>substr_count($after,'<offer id="'),'expected_previous_sha256'=>hash('sha256',$before),'content_base64'=>base64_encode($after)];
     }
     return ['schema_version'=>3,'operation'=>monitor_hook_feed_operation($journal['operation'],gmdate('Ymd')),'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$at),'price_updates'=>[$binding]];
+}
+
+const HOOK_FEED_BATCH_SIZE = 10;
+
+/** Move a complete editor receipt to the feed phase in the same journal append. */
+function hook_stage_feed_pair(array &$state,$lock,array $journal):void {
+    $pending=$state['pending'];
+    $tv=$pending['tourvisor_hotel_id'];
+    $binding=$journal['feed_binding']+['operation'=>$pending['operation'],'manifest_hash'=>$pending['attempt_readback']['manifest_hash']];
+    monitor_price_confirmed_journal($journal,$binding,monitor_price_time($pending['at']));
+    foreach($journal['posts'] as $entry)hook_need(($entry['provider_write_attempts']??null)===1,'hook_feed_batch_attempt_invalid_stop');
+    $batch=$state['feed_batch']??['cycle'=>$pending['collector_cycle'],'pairs'=>[],'started'=>null];
+    hook_need($batch['cycle']===$pending['collector_cycle']&&$batch['started']===null
+        &&count($batch['pairs'])<HOOK_FEED_BATCH_SIZE&&!isset($batch['pairs'][$tv]),'hook_feed_batch_state_invalid_stop');
+    $batch['pairs'][$tv]=['binding'=>$binding,'post_started_at'=>$pending['at'],'requires_feed55'=>$pending['requires_feed55']];
+    $next=$state;$next['feed_batch']=$batch;$next['pending']=null;
+    hook_append($lock,$next);
+    $state=$next;
+}
+
+function hook_write_feed_batch(array $input,string $installed,?array &$failure):void {
+    $raw=json_encode($input,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    hook_child(base64_decode(HOOK_WRITER_B64,true),['EXPECTED_INSTALLED_SHA'=>$installed,
+        'PUBLIC_STATIC_FEED_OPERATION'=>$input['operation'],'PUBLIC_STATIC_FEED_INPUT_SHA256'=>hash('sha256',$raw),
+        'PUBLIC_STATIC_FEED_INPUT_B64'=>base64_encode($raw)],$failure);
+}
+
+/**
+ * Flush confirmed pairs, or read back the exact bytes of an already started
+ * flush. An ambiguous writer invocation never re-enters either child.
+ */
+function hook_flush_feed_batch(array &$state,$lock,string $installed,array &$out,callable $allow,
+    ?int $deadline,bool $recovering=false,?callable $publication=null):void {
+    if(!isset($state['feed_batch']))return;
+    $batch=$state['feed_batch'];
+    hook_need($state['pending']===null&&count($batch['pairs'])>=1&&count($batch['pairs'])<=HOOK_FEED_BATCH_SIZE
+        &&$batch['cycle']===monitor_hook_preflight_cycle_identity($state['nightly_cycle']),'hook_feed_batch_state_invalid_stop');
+    $confirmed=[];$fresh=[];$deferred=[];$now=time();
+    foreach($batch['pairs'] as $tv=>$pair){
+        $binding=$pair['binding'];$journal=hook_journal($binding['operation']);
+        hook_need(is_array($journal)&&$tv===($binding['tourvisor_hotel_id']??null),'hook_feed_batch_receipt_invalid_stop');
+        $confirmed[$tv]=monitor_price_confirmed_journal($journal,$binding,monitor_price_time($pair['post_started_at']));
+        if($batch['started']!==null)continue;
+        if($now-monitor_price_time($confirmed[$tv]['price']['observed_at'])>=$journal['monitor_snapshot']['observationWindowHours']*3600){
+            $deferred[$tv]='confirmed_posts_price_expired_before_feed';
+            continue;
+        }
+        if($recovering){
+            hook_need($publication!==null,'hook_feed_batch_current_posts_required');
+            foreach($confirmed[$tv]['receipts'] as $receipt){
+                $live=$publication($receipt['publication_id']);
+                if(($live['state']??null)!=='sent'||(int)($live['version_id']??0)!==$receipt['version_id']
+                    ||($live['external_message_id']??null)!==(string)$receipt['message_id']
+                    ||($live['snapshot']['post_url']??null)!==$receipt['post_url']
+                    ||hash('sha256',(string)($live['snapshot']['text']??''))!==$receipt['text_sha256']){
+                    $deferred[$tv]='confirmed_post_version_changed_before_feed';
+                    continue 2;
+                }
+            }
+        }
+        $fresh[$tv]=$confirmed[$tv];
+    }
+    if($batch['started']===null&&$fresh!==[]){
+        $input=hook_measure($out,'feed_prepare',static function()use($fresh,$now):array{
+            $files=[];
+            foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $name){
+                $before=hook_read(getcwd().'/feed/'.$name,4000000);
+                $after=monitor_price_render_feed($before,$fresh,$name,$now);
+                $files[]=['name'=>$name,'sha256'=>hash('sha256',$after),'bytes'=>strlen($after),
+                    'rows'=>substr_count($after,'<offer id="'),'expected_previous_sha256'=>hash('sha256',$before),
+                    'content_base64'=>base64_encode($after)];
+            }
+            $bindings=array_column($fresh,'binding');
+            $operation=monitor_hook_feed_operation(implode("\n",array_column($bindings,'operation')),gmdate('Ymd',$now));
+            return ['schema_version'=>3,'operation'=>$operation,'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$now),
+                'price_updates'=>$bindings];
+        });
+        $permit=hook_fresh_write_permit($out,$allow);
+        foreach($fresh as $tv=>$record){
+            hook_need(!$batch['pairs'][$tv]['requires_feed55']||($permit['feed55_approved']??false)===true,
+                'hook_feed55_scope_changed_stop');
+        }
+        $batch['started']=['operation'=>$input['operation'],'ids'=>array_keys($fresh),'deferred'=>$deferred,
+            'files'=>array_map(static fn($file)=>array_diff_key($file,['content_base64'=>true]),$input['files'])];
+        $next=$state;$next['feed_batch']=$batch;
+        hook_append($lock,$next);
+        $state=$next;
+        $failure=null;
+        $out['feed_write_batches']=($out['feed_write_batches']??0)+1;
+        try{
+            hook_measure($out,'feed_write',static function()use($input,$installed,&$failure):void{
+                hook_write_feed_batch($input,$installed,$failure);
+            });
+        }catch(RuntimeException $error){
+            // The pinned writer checks observation expiry before preparing any destination.
+            if($error->getMessage()==='hook_child_failed_read_original_journal'
+                &&($failure['exit_code']??null)===2&&($failure['error']??null)==='monitor_price_expired'){
+                $next=$state;$next['feed_batch']['started']=null;
+                hook_append($lock,$next);
+                $state=$next;
+            }
+            throw $error;
+        }
+    }
+    if($batch['started']!==null){
+        hook_need(array_column($batch['started']['files'],'name')===['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml']
+            &&array_diff($batch['started']['ids'],array_keys($confirmed))===[],'hook_feed_batch_state_invalid_stop');
+        hook_measure($out,'feed_readback',static function()use($batch,$deadline):void{
+            foreach($batch['started']['files'] as $file){
+                hook_need(hash('sha256',hook_read(getcwd().'/feed/'.$file['name'],4000000))===$file['sha256'],
+                    'hook_feed_batch_outcome_unresolved_stop');
+                hook_verify_public_feed('https://app.anytoour.ru/feed/'.$file['name'],$file['sha256'],$deadline);
+            }
+        });
+        $deferred=$batch['started']['deferred'];
+    }
+    $next=$state;
+    $updates=[];
+    foreach($batch['started']['ids']??[] as $tv){
+        $pair=$confirmed[$tv];
+        $operation=$pair['binding']['operation'];$feedOperation=$batch['started']['operation'];
+        $next['completed'][$tv]=['operation'=>$operation,'at'=>gmdate('c'),'feed_operation'=>$feedOperation];
+        $updates[]=['tourvisor_hotel_id'=>$tv,'operation'=>$operation,'price'=>$pair['price']['price'],
+            'record_id'=>$pair['price']['record_id'],'posts'=>array_values($pair['receipts']),'feed_operation'=>$feedOperation];
+    }
+    if($recovering&&$next['nightly_cycle']['state']==='started'){
+        $next['nightly_cycle']['state']='budget_exhausted';
+        $next['nightly_cycle']['finished_at']=gmdate('c');
+        $next['nightly_cycle']['feed_reconciled_pairs']=count($updates);
+    }
+    unset($next['feed_batch']);
+    hook_append($lock,$next);
+    $state=$next;
+    foreach($deferred as $tv=>$reason)$out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>$reason];
+    if($recovering){
+        $out['reconciled_prior_feed_pairs']=count($updates);
+        $out['reconciled_prior_feed_updates']=$updates;
+    }else{
+        $out['updated_pairs']+=count($updates);
+        array_push($out['updates'],...$updates);
+    }
+    if($batch['started']!==null)$out['verified_feed_batches']=($out['verified_feed_batches']??0)+1;
+}
+
+function hook_phase_metrics(array $timings):array {
+    return ['preflight_batch_ms'=>$timings['preflight_batch']??0,'admission_check_ms'=>$timings['writer_permit']??0,
+        'provider_edit_ms'=>$timings['post_edit']??0,
+        'feed_write_and_verify_ms'=>($timings['feed_prepare']??0)+($timings['feed_write']??0)+($timings['feed_readback']??0)];
 }
 /** Order publication work from the current combined feed. */
 function hook_publication_order(array $rows,string $xml,DateTimeImmutable $today,int $now):array {
@@ -808,9 +1022,9 @@ function hook_native_require_window(array $binding,callable $read,?array &$permi
 
 /** Use the installed large-channel writer under the same live receipt and journal lock. */
 function hook_native_promoted($lock, string $root, string $installed, Closure $checkWindow, array &$out): void {
+    $preflightStarted=hrtime(true);
     $out['promoted_posts'] = ['status'=>'held_before_write'];
-    $permit = null;
-    $checkWindow($permit);
+    $permit=hook_fresh_write_permit($out,$checkWindow);
     hook_need(hook_runtime() === $installed, 'hook_runtime_changed');
     $registry = 'config/promoted_hotel_price_targets.json';
     $targetBlob = hook_git(['rev-parse', $installed.':'.$registry], 'hook_promoted_app_not_installed');
@@ -850,10 +1064,11 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
     $actual = hook_git(array_merge(['hash-object','--'], array_keys($pins)), 'hook_promoted_app_changed');
     hook_need(explode("\n", $actual) === array_values($pins), 'hook_promoted_app_changed');
     require_once $root.'/services/PromotedHotelPriceMaintenance.php';
-    $requireWindow = static function () use ($checkWindow, $installed, $expanded, $targetBlob): void {
+    $out['timings_ms']['preflight_batch']=max(0,(int)round((hrtime(true)-$preflightStarted)/1000000)
+        -($out['timings_ms']['writer_permit']??0));
+    $requireWindow = static function () use ($checkWindow, $installed, $expanded, $targetBlob, &$out): void {
         hook_need(hook_git(['rev-parse','HEAD'], 'hook_runtime_git_failed') === $installed, 'hook_runtime_changed');
-        $currentPermit = null;
-        $checkWindow($currentPermit);
+        $currentPermit=hook_fresh_write_permit($out,$checkWindow);
         hook_need(is_array($currentPermit)
             && array_key_exists('promoted_targets_blob', $currentPermit) === $expanded
             && (!$expanded || $currentPermit['promoted_targets_blob'] === $targetBlob), 'hook_promoted_scope_changed');
@@ -998,6 +1213,15 @@ try{
         }
         $attemptedRuns=$history['attempted_runs'];
         $pending=$state['pending']??[];
+        $newNativeReceipt=$native&&!isset($attemptedRuns['run:'.$collectorRunId])
+            &&($state['nightly_cycle']['collector_run_id']??null)!==$collectorRunId;
+        if($newNativeReceipt&&($pending['defer_feed']??false)===true&&!isset($pending['child_failure'])){
+            $child=hook_journal($pending['operation']);
+            if(($child['complete']??false)===true){
+                hook_stage_feed_pair($state,$lock,$child);
+                $pending=[];
+            }
+        }
         if ($native && is_array($pending['collector_cycle']??null)
             && !isset($attemptedRuns['run:'.$collectorRunId])
             && ($state['nightly_cycle']['collector_run_id']??null)!==$collectorRunId
@@ -1006,6 +1230,22 @@ try{
             hook_resolve_local_attempt($state,$lock,$installed,$checkWindow,$nativeReceipt['deadline'],true);
             $out['reconciled_prior_collector']=['collector_run_id'=>$state['nightly_cycle']['collector_run_id']]
                 +$state['nightly_cycle']['attempt_recovery'];
+        }
+        if(isset($state['feed_batch'])){
+            hook_need($newNativeReceipt&&$state['pending']===null,'hook_feed_batch_pending_stop');
+            // Prove the new receipt would be admitted before touching a prior feed.
+            $previous=$state;
+            if($previous['nightly_cycle']['state']==='started')$previous['nightly_cycle']['state']='budget_exhausted';
+            $recoveryGate=monitor_hook_nightly_gate($previous,time(),$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
+            hook_need($recoveryGate['due'],'hook_feed_batch_recovery_not_due_stop');
+            ob_start();
+            try{
+                require_once $root.'/config.php';
+                require_once $root.'/services/ChannelPostRuntime.php';
+                require_once $root.'/services/ChannelPostAdminService.php';
+            }finally{ob_end_clean();}
+            $recoveryRegistry=new ChannelPostRegistryService(ConversationDb::connection());
+            hook_flush_feed_batch($state,$lock,$installed,$out,$checkWindow,$nativeReceipt['deadline'],true,$recoveryRegistry->publication(...));
         }
         $nightGate=monitor_hook_nightly_gate($state,$native?time():$startedAt,$collectionStartedAt,$collectorRunId,$attemptedRuns,$nativeReceipt);
         if($nightGate['blocked'] && ($state['nightly_cycle']['collector_run_id']??null)===MONITOR_TV1582_RUN
@@ -1031,15 +1271,18 @@ try{
             $out[$reconciled==='held_before_write'?'reconciled_prior_hold':'reconciled_prior_feed']=true;
         }
     }
+    hook_need(!isset($state['feed_batch']),'hook_feed_batch_pending_stop');
     hook_need(!isset($state['holds'])||is_array($state['holds']),'hook_hold_state_invalid');
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
-    $registry=new ChannelPostRegistryService(ConversationDb::connection());$roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
+    $db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);$roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
+    $feed55Ids=[];
     hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
     if($feed55Approved===true){
         $packed=base64_decode(HOOK_FEED55_SCOPE_B64,true);
         $scope=is_string($packed)?gzdecode($packed,1048576):false;
         hook_need(is_string($scope)&&hash_equals(HOOK_FEED55_SCOPE_SHA256,hash('sha256',$scope)),'hook_feed55_source_changed_stop');
         $extra=json_decode($scope,true,64,JSON_THROW_ON_ERROR)['rows'];
+        $feed55Ids=array_fill_keys(array_column($extra,'tourvisor_hotel_id'),true);
         $roster=array_merge($roster,$extra);
         hook_need(count($extra)===43&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT+43,
             'hook_feed55_roster_changed_stop');
@@ -1057,6 +1300,7 @@ try{
     }
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
+    $preloaded=$native?hook_measure($out,'preflight_batch',fn()=>hook_preload_context($roster,$db,$registry)):null;
     // Keep at least 90 seconds for each stage when the native window allows it.
     // Primary work keeps its urgency order and resumes from confirmed pairs next cycle.
     $promotedCutoff = $native && $policy['admit_until'] - time() >= 180 ? $policy['admit_until'] - 90 : null;
@@ -1072,7 +1316,8 @@ try{
         return hook_retained_source($url);
     };
     foreach($roster as $rosterIndex=>$row){
-        if(!$inspect&&!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
+        $admittedPairs=$out['updated_pairs']+count($state['feed_batch']['pairs']??[]);
+        if(!$inspect&&!monitor_hook_can_start_pair($pairPolicy,time(),$admittedPairs)){$out['bounded_pass_stopped']=true;break;}
         $tv=$row['tourvisor_hotel_id'];
         if(($native && !array_key_exists($tv,$snapshots)) || ($nightly && monitor_hook_snapshot_refresh_due($snapshotsFetchedAt,time()))){
             $snapshotsFetchedAt=time();
@@ -1085,7 +1330,7 @@ try{
                 $out['bounded_pass_stopped']=true;
                 break;
             }
-            if(!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
+            if(!monitor_hook_can_start_pair($pairPolicy,time(),$admittedPairs)){$out['bounded_pass_stopped']=true;break;}
         }
         $out['scanned_pairs']++;
         if ($native && $snapshots[$tv]===null) $out['source_unread_ids'][]=$tv;
@@ -1135,7 +1380,7 @@ try{
                     &&($prior['posts']??null)===[]&&($prior['configs']??null)===[]&&($prior['complete']??false)===false,'hook_record_terminal_invalid_stop');
                 $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'abandoned_before_write_record'];continue;
             }
-            $context=$context??hook_measure($out,'post_context',fn()=>hook_context($row,$registry));
+            $context=$context??hook_measure($out,'post_context',fn()=>hook_context($row,$registry,$preloaded));
             if(!$inspect)$out['verified_ids'][]=$tv;
             $knownFailure=monitor_hook_known_failure($row,$price);hook_need($knownFailure===null,$knownFailure??'hook_known_failure');
             if($prior!==null){
@@ -1157,18 +1402,27 @@ try{
             $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'hook_candidate_invalid'];continue;
         }
         $out['eligible_pairs']++;$out['eligible_ids'][]=$tv;if($inspect)continue;
+        $attemptReadback=hook_attempt_before($input,hash('sha256',$raw),$context);
         if($native){
             try{
-                hook_measure($out,'writer_permit',$checkWindow);
+                hook_fresh_write_permit($out,$checkWindow);
             }catch(RuntimeException $e){
                 $out['admission_stop_reason']=$e->getMessage();$out['bounded_pass_stopped']=true;break;
             }
-            if(!monitor_hook_can_start_pair($pairPolicy,time(),$out['updated_pairs'])){$out['bounded_pass_stopped']=true;break;}
+            // Leave time for the last edit and feed verification before the promoted reserve.
+            $nearPromotedReserve=$promotedCutoff!==null&&time()+45>=$promotedCutoff;
+            if(!monitor_hook_can_start_pair($pairPolicy,time(),$admittedPairs)||$nearPromotedReserve){
+                if($nearPromotedReserve)$out['primary_stopped_for_feed_flush']=true;
+                $out['bounded_pass_stopped']=true;break;
+            }
         }
-        $attemptReadback=hook_attempt_before($input,hash('sha256',$raw),$context);
         $state['pending']=['tourvisor_hotel_id'=>$tv,'operation'=>$op,'phase'=>'post_started','at'=>gmdate('c'),
             'collector_cycle'=>$nightly?monitor_hook_preflight_cycle_identity($state['nightly_cycle']):null,
             'attempt_readback'=>$attemptReadback];
+        if($native){
+            $state['pending']['defer_feed']=true;
+            $state['pending']['requires_feed55']=isset($feed55Ids[$tv]);
+        }
         hook_append($lock,$state);
         $failure=null;
         $localOutcome=null;
@@ -1195,6 +1449,16 @@ try{
             }
             if ($localOutcome===null) throw $e;
         }
+        if($native&&$localOutcome===null){
+            $confirmed=hook_journal($op);
+            hook_need(is_array($confirmed),'hook_post_outcome_unresolved_stop');
+            hook_stage_feed_pair($state,$lock,$confirmed);
+            $out['provider_confirmed_pairs']=($out['provider_confirmed_pairs']??0)+1;
+            if(count($state['feed_batch']['pairs'])===HOOK_FEED_BATCH_SIZE){
+                hook_flush_feed_batch($state,$lock,$installed,$out,$checkWindow,$nativeReceipt['deadline']);
+            }
+            continue;
+        }
         if ($localOutcome===null) {
             try {
                 hook_finish_feed($state,$lock,$installed,$out);
@@ -1218,6 +1482,9 @@ try{
         foreach($confirmed['posts'] as $post)$postReceipts[]=$post['receipt'];
         $out['updates'][]=['tourvisor_hotel_id'=>$tv,'operation'=>$op,'price'=>$price['price'],'record_id'=>$price['record_id'],'posts'=>$postReceipts,'feed_operation'=>$state['completed'][$tv]['feed_operation']];
     }
+    if($native&&isset($state['feed_batch'])){
+        hook_flush_feed_batch($state,$lock,$installed,$out,$checkWindow,$nativeReceipt['deadline']);
+    }
     if($nightly){
         $state['nightly_cycle']['state']=!empty($out['bounded_pass_stopped'])?'budget_exhausted':'completed';
         $state['nightly_cycle']['finished_at']=gmdate('c');$state['nightly_cycle']['duration_seconds']=time()-$startedAt;
@@ -1226,26 +1493,43 @@ try{
         $state['nightly_cycle']['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];hook_append($lock,$state);
         $out['nightly_cycle_completed']=$state['nightly_cycle']['state']==='completed';$out['nightly_cycle']=$state['nightly_cycle'];
     }
+    if(isset($out['admission_stop_reason']))throw new RuntimeException($out['admission_stop_reason']);
     if ($native) {
         // The original primary cycle is already terminal and cannot be replayed if the tail stops.
         $out['primary_cycle_completed'] = $out['nightly_cycle_completed'];
         $out['installed_sha'] = $installed;
         $out['promoted_posts'] = ['status'=>'deferred_at_primary_cutoff'];
         $now = time();
-        $reservedTime = $promotedCutoff !== null && $now >= $promotedCutoff && $now+30 < $policy['admit_until']
+        $reservedTime = $promotedCutoff !== null && ($now >= $promotedCutoff || !empty($out['primary_stopped_for_feed_flush']))
+            && $now+30 < $policy['admit_until']
             && empty($out['admission_stop_reason']);
         if ($out['primary_cycle_completed'] || $reservedTime) {
             hook_need($state['pending'] === null, 'hook_pending_operation_requires_reconciliation');
             $out['primary_yielded_for_promoted'] = !$out['primary_cycle_completed'];
-            hook_measure($out, 'promoted_posts', static function () use ($lock, $root, $installed, $checkWindow, &$out) {
-                hook_native_promoted($lock, $root, $installed, $checkWindow, $out);
-            });
+            $promotedOut=[];
+            try{
+                hook_measure($out, 'promoted_posts', static function () use ($lock, $root, $installed, $checkWindow, &$promotedOut) {
+                    hook_native_promoted($lock, $root, $installed, $checkWindow, $promotedOut);
+                });
+            }finally{
+                $out['promoted_posts']=$promotedOut['promoted_posts']??['status'=>'held_before_write'];
+                $out['phase_timings_ms']['promoted']=hook_phase_metrics($promotedOut['timings_ms']??[]);
+                // The pinned APP tail combines plan, provider write and readback.
+                $out['phase_timings_ms']['promoted']['provider_edit_ms']=null;
+                $out['phase_timings_ms']['promoted']['total_ms']=$out['timings_ms']['promoted_posts'];
+            }
         }
     }
     $out['ok']=true;$out['installed_sha']=$installed;$out['roster_pairs']=count($roster);$out['completed_at']=gmdate('c');
     $out['existing_monitor_home_matches']=realpath((string)getenv('HOME').'/www/anytoour.ru/data')==='/var/www/anytoour/data/www/anytoour.ru/data';
 }catch(Throwable $e){$out['error']=preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'hook_failed_read_original_journal';if(is_array($state['pending']['child_failure']??null))$out['child_failure']=$state['pending']['child_failure'];}
 $out['duration_seconds']=time()-$startedAt;
+$out['phase_timings_ms']['primary']=hook_phase_metrics($out['timings_ms']??[]);
+if(isset($state['feed_batch'])){
+    $batchPending=$state['feed_batch'];
+    $out['feed_batch_pending']=['phase'=>$batchPending['started']===null?'awaiting_feed_write':'awaiting_feed_readback',
+        'ids'=>array_keys($batchPending['pairs']),'operation'=>$batchPending['started']['operation']??null];
+}
 $out['remaining_unscanned_pairs']=is_array($roster??null)?count($roster)-$out['scanned_pairs']:($out['remaining_unscanned_pairs']??null);
 $out['deferred_counts']=[];$out['error_counts']=[];
 foreach($out['deferred'] as $item){$reason=$item['reason'];$out['deferred_counts'][$reason]=($out['deferred_counts'][$reason]??0)+1;
