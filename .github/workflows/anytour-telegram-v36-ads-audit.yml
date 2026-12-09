@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '74237a8026bac165a7e043ca4617ddd8c03f62d9'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'cc6e6376cfdf3dcbd63f1d6b60fbf38a26a99ca3'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,7 +54,15 @@ jobs:
           reader=Path('audit/telegram-v36-direct-readonly.py')
           original=reader.read_text()
           target_line='TARGETS = {row["post_id"]: {price_key(url) for url in row["price_urls"]} for row in json.loads('+repr(encoded)+')}'
-          replaced,count=re.subn(r'^TARGETS = .* Direct account and publisher XML without writes
+          replaced,count=re.subn(r'^TARGETS = .*$',lambda _:target_line,original,flags=re.M)
+          assert count==1
+          reader.write_text(replaced)
+          with open(os.environ['GITHUB_ENV'],'a') as env:
+              print('TARGET_LIST_SHA256='+digest,file=env)
+              print('TARGET_SCOPE='+native['scope'],file=env)
+              print('READER_SHA256='+hashlib.file_digest(reader.open('rb'),'sha256').hexdigest(),file=env)
+          PY
+      - name: Read existing Direct account and publisher XML without writes
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -92,32 +100,3 @@ jobs:
           printf 'V36_PACKET_DIGEST %s\n' "$digest"
           jq -c '{ready:([.rows[]|select(.state=="ready")]|length),skip:([.rows[]|select(.state=="held")]|length)}' "$RUNNER_TEMP/packet.json"
           base64 --wrap 512 "$RUNNER_TEMP/packet.json" | sed 's/^/V36_PACKET_BYTES /'
-,lambda _:target_line,original,flags=re.M)
-          assert count==1
-          reader.write_text(replaced)
-          with open(os.environ['GITHUB_ENV'],'a') as env:
-              print('TARGET_LIST_SHA256='+digest,file=env)
-              print('TARGET_SCOPE='+native['scope'],file=env)
-              print('READER_SHA256='+hashlib.file_digest(reader.open('rb'),'sha256').hexdigest(),file=env)
-          PY
-      - name: Read existing Direct account and publisher XML without writes
-        env:
-          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: d8e93fbedb8930f6e1315a45313ec830b5c70a441582baa3e99a1723090855c0
-          TARGET_LIST_SHA256: 1e355b8e928d1a828e34427928ab09a65b53d8139890d7aa4fc395657d4efa6a
-          TARGET_COUNT: "50"
-          TARGET_SCOPE: tg-1566-photo32-1e355b8e
-        run: |
-          set -euo pipefail
-          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
-          python3 audit/telegram-v36-direct-runner.py
-      - name: Retain the sanitized target evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: anytour-telegram-v36-ads
-          path: telegram-v36-ads.json
-          retention-days: 7
-          if-no-files-found: error
-# The 18 retained positions are held; only the 32 owner-selected pairs can enter a photo wave.
