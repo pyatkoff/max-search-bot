@@ -63,6 +63,7 @@ final class AnyTourArchiveQwenReplayReader
             'last_tick'=>$last === null ? null : ['at'=>gmdate(DATE_ATOM, $last['at']), 'state'=>$last['state']],
             'tick_states'=>$counts, 'archive_rows_scanned'=>$scanned, 'interrupted_attempts_recovered'=>$recoveredUnknown,
             'ready_steps'=>count(array_unique(array_column($ready, 'step'))),
+            'ready_steps_all_local_models'=>$this->completeLocalSteps($ready),
             'dialogues_with_ready_steps'=>count(array_unique(array_column($ready, 'dialogue'))),
             'models'=>$this->modelMetrics($ready, $terminalTicks),
             'quality_reviews'=>['status'=>'not_recorded', 'count'=>null],
@@ -74,7 +75,16 @@ final class AnyTourArchiveQwenReplayReader
     {
         $unavailable = ['ok'=>false, 'project_key'=>'anytour', 'status'=>'case_unavailable'];
         $key = substr($reference, 0, 64);
-        if (!ManagerQwenShadowLedger::digest($key) || !hash_equals(self::reference($key, $authorizationKey), $reference)
+        if (!ManagerQwenShadowLedger::digest($key)
+            || !hash_equals(self::reference($key, $authorizationKey), $reference)) return $unavailable;
+        return $this->readRetainedCase($key, $now, $sourceStillAllowed);
+    }
+
+    /** Internal APP callers must supply current source and cohort authorization. */
+    public function readRetainedCase(string $key, int $now, callable $sourceStillAllowed): array
+    {
+        $unavailable = ['ok'=>false, 'project_key'=>'anytour', 'status'=>'case_unavailable'];
+        if (!ManagerQwenShadowLedger::digest($key)
             || !ManagerQwenShadowLedger::present($this->directory)) return $unavailable;
         $this->requireDirectory();
         $receiptPath = $this->directory . '/' . $key . '.receipt.json';
@@ -176,12 +186,21 @@ final class AnyTourArchiveQwenReplayReader
                 if (ManagerQwenShadowLedger::digest($dialogue) && ManagerQwenShadowLedger::digest($step)
                     && in_array($model, AnyTourArchiveQwenReplay::MODELS, true)) {
                     $ready[] = ['key'=>$key, 'at'=>$at, 'dialogue'=>$dialogue, 'step'=>$step, 'model'=>$model,
-                        'elapsed_ms'=>$receipt['elapsed_ms'] ?? null];
+                        'elapsed_ms'=>$receipt['elapsed_ms'] ?? null,
+                        'inference_metrics'=>$receipt['inference_metrics'] ?? []];
                 }
             }
         }
         usort($ready, static fn(array $a, array $b): int => ($b['at'] <=> $a['at']) ?: strcmp($a['key'], $b['key']));
         return $ready;
+    }
+
+    private function completeLocalSteps(array $ready): int
+    {
+        $modelsByStep = [];
+        foreach ($ready as $case) $modelsByStep[$case['step']][$case['model']] = true;
+        return count(array_filter($modelsByStep,
+            static fn(array $models): bool => count($models) === count(AnyTourArchiveQwenReplay::MODELS)));
     }
 
     private function modelMetrics(array $ready, array $terminalTicks): array
@@ -190,20 +209,33 @@ final class AnyTourArchiveQwenReplayReader
         foreach ($ready as $case) $byModel[$case['model']][] = $case;
         $metrics = [];
         foreach ($byModel as $model => $cases) {
-            $samples = array_values(array_filter(array_column($cases, 'elapsed_ms'),
-                static fn(mixed $value): bool => is_int($value) && $value >= 0));
-            sort($samples, SORT_NUMERIC);
-            $count = count($samples);
+            $elapsed = self::percentiles(array_column($cases, 'elapsed_ms'));
+            $inference = array_column($cases, 'inference_metrics');
             $metrics[$model] = [
                 'ready_steps'=>count(array_unique(array_column($cases, 'step'))),
                 'dialogues_with_ready_steps'=>count(array_unique(array_column($cases, 'dialogue'))),
                 'recorded_terminal_ticks'=>$terminalTicks[$model],
-                'timing_samples'=>$count,
-                'ready_elapsed_ms_p50'=>$count ? $samples[(int)ceil($count * 0.5) - 1] : null,
-                'ready_elapsed_ms_p90'=>$count ? $samples[(int)ceil($count * 0.9) - 1] : null,
+                'timing_samples'=>$elapsed['samples'],
+                'ready_elapsed_ms_p50'=>$elapsed['p50'],
+                'ready_elapsed_ms_p90'=>$elapsed['p90'],
+                'request_ms'=>self::percentiles(array_column($inference, 'request_ms')),
+                'completion_tokens'=>self::percentiles(array_column($inference, 'completion_tokens')),
+                'generation_tokens_per_second'=>self::percentiles(array_column($inference, 'generation_tokens_per_second')),
             ];
         }
         return $metrics;
+    }
+
+    /** Missing provider fields leave their own sample count at zero. */
+    private static function percentiles(array $values): array
+    {
+        $samples = array_values(array_filter($values, static fn(mixed $value): bool =>
+            (is_int($value) || is_float($value)) && is_finite($value) && $value >= 0));
+        sort($samples, SORT_NUMERIC);
+        $count = count($samples);
+        return ['samples'=>$count,
+            'p50'=>$count ? $samples[(int)ceil($count * 0.5) - 1] : null,
+            'p90'=>$count ? $samples[(int)ceil($count * 0.9) - 1] : null];
     }
 
     private function claim(string $key): array

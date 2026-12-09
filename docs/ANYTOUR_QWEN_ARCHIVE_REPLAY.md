@@ -75,7 +75,12 @@ transport routes from #1922. A model sees neither peer proposals nor the next
 manager reply. If an archive edit, reimport or instruction change would make
 the requests incomparable, the runner will not produce a paired attempt.
 Nightly MCP status reports distinct ready steps and dialogs, per-model counts,
-and p50/p90 elapsed wall time from ready receipts. Outcome counts by model are
+and p50/p90 elapsed wall time from ready receipts. It also reports how many
+steps have ready receipts from all three models in that window. The same
+receipts separately report request wall time, completion tokens and provider
+generation tokens per second with sample counts. The non-streaming bridge
+cannot measure time to first content. Where the provider omits timing data,
+the corresponding percentile has no sample. Outcome counts by model are
 based on available completed cron log lines. Recovered unknown attempts are
 shown separately. These measures give coverage and latency. Each draft still
 requires a review to establish quality.
@@ -137,6 +142,26 @@ Exclude raw handles, document details, IDs, hidden candidate order and future
 turns from training inputs. Preserve date, budget and trip constraints.
 
 ## Adapting the models
+
+The APP owner can save one reviewed step with
+`php tools/anytour_archive_save_reference.php < private-review.json`. The
+input contains the Qwen4 `step_key`, `source_revision`, `input_sha256`, the
+private review receipt's `review_evidence_sha256`, an already redacted
+`corrected_answer`, and `scores` for the three local model aliases. Each
+model's scores are 0 or 1 for `conditions`, `grounding`, `helpfulness`,
+`next_step`, and `sendable`. The APP operator approves the independent
+review and the corrected answer before submitting. The command records this
+attestation and does not infer a review from a model's technical validity.
+
+The command requires all three retained candidates on the same frozen prefix,
+the canonical manager reply block, and existing archive access. It checks the
+existing split key without modifying the v3 pilot and excludes every holdout
+peer. It writes one private, redacted reference in the current replay ledger.
+An identical submission is idempotent; an altered submission stops. The
+operator must use the retained proposals before their normal expiry. No API
+model call, scheduler change, training, or export is triggered. A future
+training export must recheck the original source scope and the reviewed
+reference before using it.
 
 For local models, first compare frozen base and proposed instructional profiles
 on the same evaluation dialogs. For LoRA, pin a compatible base checkpoint and

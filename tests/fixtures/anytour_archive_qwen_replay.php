@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/services/AnyTourArchiveQwenReplayReader.php';
+require_once dirname(__DIR__, 2) . '/services/AnyTourArchiveTrainingReference.php';
 
 function archiveReplayExpect(bool $condition, string $test): void
 {
@@ -176,7 +177,8 @@ try {
         $calls[] = [$model, $message];
         if ($model === 'qwen35-4B') throw new RuntimeException('fixture_compact_interruption');
         $draft = json_encode(['next_action'=>'clarify', 'draft'=>'Когда хотите вылететь?', 'rationale'=>'Дат нет.']);
-        return json_encode(['model'=>$model, 'choices'=>[['finish_reason'=>'stop','message'=>['content'=>$draft]]]]);
+        return json_encode(['model'=>$model, 'choices'=>[['finish_reason'=>'stop','message'=>['content'=>$draft]]],
+            'usage'=>['completion_tokens'=>122], 'timings'=>['predicted_per_second'=>9.25, 'prompt_ms'=>1600]]);
     };
     $compareTick = static fn(int $now, bool $enabled = true): array => AnyTourArchiveQwenReplay::tick(
         $compareLedger, $compareScan, $compareSnapshot, $allows, $compareRequest, $now, $enabled
@@ -203,6 +205,11 @@ try {
     $compactKey = hash('sha256', "anytour-archive-replay-model-v1\n" . $stepKey . "\nqwen35-9B");
     $compactRef = $compactKey . '.' . hash_hmac('sha256', "anytour.archive.qwen.review.v1\n" . $compactKey, $reviewKey);
     $compactReceipt = ManagerQwenShadowLedger::read($compareDirectory.'/'.$compactKey.'.receipt.json',2048);
+    archiveReplayExpect($compactReceipt['inference_metrics'] === [
+        'request_ms'=>$compactReceipt['inference_metrics']['request_ms'],
+        'completion_tokens'=>122, 'generation_tokens_per_second'=>9.25,
+    ] && is_int($compactReceipt['inference_metrics']['request_ms']),
+        'capture only explicit generation throughput and completion tokens');
     $compareReader = new AnyTourArchiveQwenReplayReader($compareDirectory);
     $compareAllowed = static fn(string $id, array $claim): bool =>
         AnyTourArchiveQwenReplay::caseSourceMatches($id, $claim, $compareSnapshot($claim['source_id']), $allows);
@@ -221,7 +228,8 @@ try {
     $localStatusLedger->claim($stepKey, ['dialogue_key'=>str_repeat('a',64), 'model'=>'qwen4-anytour']);
     $localStatusLedger->claim($compactKey, ['dialogue_key'=>str_repeat('a',64), 'step_key'=>$stepKey, 'model'=>'qwen35-9B']);
     $localStatusLedger->finish($stepKey, 'ready', $night+10, 600, $detail['proposal']);
-    $localStatusLedger->finish($compactKey, 'ready', $night+120, 700, $compactRead['proposal']);
+    $localStatusLedger->finish($compactKey, 'ready', $night+120, 700, $compactRead['proposal'],
+        inferenceMetrics: ['request_ms'=>610, 'completion_tokens'=>122, 'generation_tokens_per_second'=>9.25]);
     file_put_contents($localStatusDirectory.'/cron.log', ManagerQwenShadowLedger::json([
         'observed_at'=>$night+120, 'state'=>'invalid_response', 'model'=>'qwen35-4B',
     ])."\n");
@@ -229,7 +237,96 @@ try {
     archiveReplayExpect($localStatus['ready_steps'] === 1 && count($localStatus['recent_ready']) === 2
         && $localStatus['models']['qwen35-9B']['ready_elapsed_ms_p90'] === 700
         && $localStatus['models']['qwen35-4B']['recorded_terminal_ticks']['invalid_response'] === 1
-        && $localStatus['models']['qwen35-4B']['ready_elapsed_ms_p50'] === null, 'unique step coverage and per-model timing');
+        && $localStatus['models']['qwen35-4B']['ready_elapsed_ms_p50'] === null
+        && $localStatus['ready_steps_all_local_models'] === 0
+        && $localStatus['models']['qwen4-anytour']['generation_tokens_per_second']['samples'] === 0
+        && $localStatus['models']['qwen35-9B']['generation_tokens_per_second'] === [
+            'samples'=>1, 'p50'=>9.25, 'p90'=>9.25,
+        ], 'partial step coverage and timing samples keep missing provider data explicit');
+
+    $mediumKey = hash('sha256', "anytour-archive-replay-model-v1\n" . $stepKey . "\nqwen35-4B");
+    $localStatusLedger->claim($mediumKey, ['dialogue_key'=>str_repeat('a',64), 'step_key'=>$stepKey, 'model'=>'qwen35-4B']);
+    $localStatusLedger->finish($mediumKey, 'ready', $night+180, 800, $detail['proposal']);
+    $fullStatus = (new AnyTourArchiveQwenReplayReader($localStatusDirectory))->status($night+240, $reviewKey);
+    archiveReplayExpect($fullStatus['ready_steps'] === 1 && $fullStatus['ready_steps_all_local_models'] === 1,
+        'complete coverage requires ready receipts from all three models on the same step');
+
+    $trainingDirectory = $directory . '/training';
+    mkdir($trainingDirectory, 0700);
+    $trainingLedger = new ManagerQwenShadowLedger($trainingDirectory);
+    $trainingPair = archiveReplayFixture(21, '81');
+    $trainingPair['human_manager_reply'] = 'Анна, укажите город вылета. Контакт +7 (900) 000-00-00.';
+    $trainingStep = hash('sha256', "anytour-archive-qwen-replay-v1\n" . str_repeat('a',64) . "\n81");
+    $context = ManagerQwenShadowLedger::json([
+        'reference_time'=>'2024-07-12T10:00:00Z', 'history_incomplete'=>false, 'messages'=>[
+            ['role'=>'tourist', 'created_at'=>'2024-07-12T10:00:00Z', 'text'=>'Нужен тур в Бодрум на двоих.'],
+        ],
+    ]);
+    $instruction = hash('sha256', 'fixture instruction');
+    foreach (AnyTourArchiveQwenReplay::localCaseKeys($trainingStep) as $model=>$key) {
+        $wire = ManagerQwenShadowLedger::json(['model'=>$model, 'messages'=>[
+            ['role'=>'system', 'content'=>'fixture instruction'], ['role'=>'user', 'content'=>$context],
+        ]]);
+        $trainingLedger->claim($key, ['source_id'=>21, 'source_revision'=>$trainingPair['source_revision'],
+            'dialogue_key'=>str_repeat('a', 64), 'step_key'=>$trainingStep, 'model'=>$model,
+            'instruction_sha256'=>$instruction, 'input_sha256'=>hash('sha256', $wire)]);
+        $trainingLedger->finish($key, 'ready', $night, 500, ['next_action'=>'clarify',
+            'draft'=>'Из какого города вылет?', 'rationale'=>'Missing departure city.', 'archive_model_input'=>$wire]);
+    }
+    $trainingReview = ['step_key'=>$trainingStep, 'source_revision'=>$trainingPair['source_revision'],
+        'input_sha256'=>$trainingLedger->claimMetadata($trainingStep)['input_sha256'],
+        'review_evidence_sha256'=>hash('sha256', 'fixture approved independent review'),
+        'corrected_answer'=>'Из какого города вам удобно вылететь?',
+        'scores'=>array_fill_keys(AnyTourArchiveQwenReplay::MODELS,
+            array_fill_keys(['conditions','grounding','helpfulness','next_step','sendable'], 1)),
+    ];
+    $loadTraining = static fn(int $id, callable $scope): ?array =>
+        $id === 21 && $scope(str_repeat('a', 64)) ? $trainingPair : null;
+    $referencePath = $trainingDirectory . '/' . $trainingStep . '.reference.json';
+    try {
+        AnyTourArchiveTrainingReference::save($trainingDirectory, $trainingReview, $loadTraining,
+            static fn(string $peer): bool => false, $night+1);
+        throw new LogicException('held-out group was admitted for training');
+    } catch (RuntimeException $error) {
+        archiveReplayExpect($error->getMessage() === 'training_reference_source_unavailable'
+            && !file_exists($referencePath), 'out-of-scope step remains absent');
+    }
+    $reads = 0;
+    $changingPair = static function(int $id, callable $scope) use ($loadTraining, &$reads): ?array {
+        $pair = $loadTraining($id, $scope);
+        if ($pair !== null && ++$reads > 1) $pair['human_manager_reply'] = 'Поездка перенесена.';
+        return $pair;
+    };
+    try {
+        AnyTourArchiveTrainingReference::save($trainingDirectory, $trainingReview, $changingPair, $allows, $night+1);
+        throw new LogicException('changing manager reference was admitted for training');
+    } catch (RuntimeException $error) {
+        archiveReplayExpect($error->getMessage() === 'training_reference_source_changed'
+            && !file_exists($referencePath), 'recheck the later reply before writing');
+    }
+    archiveReplayExpect(AnyTourArchiveTrainingReference::save(
+        $trainingDirectory, $trainingReview, $loadTraining, $allows, $night+1
+    ) === 'saved', 'save a complete reviewed step');
+    archiveReplayExpect(AnyTourArchiveTrainingReference::save(
+        $trainingDirectory, $trainingReview, $loadTraining, $allows, $night+1
+    ) === 'already_saved', 'identical reviewed step is idempotent');
+    $referenceRow = ManagerQwenShadowLedger::read($referencePath, 65536);
+    archiveReplayExpect(count($referenceRow['model_answers']) === 3
+        && count($referenceRow['context']['messages']) === 1
+        && !str_contains($referenceRow['manager_reply'], 'Анна')
+        && !str_contains($referenceRow['manager_reply'], '900')
+        && !isset($referenceRow['source_id'])
+        && $referenceRow['corrected_answer'] === $trainingReview['corrected_answer'],
+        'private reference separates the redacted prefix, candidates, manager and corrected answer');
+    $trainingReview['corrected_answer'] = 'Уточните даты поездки.';
+    try {
+        AnyTourArchiveTrainingReference::save($trainingDirectory, $trainingReview, $loadTraining, $allows, $night+1);
+        throw new LogicException('different review overwrote a saved reference');
+    } catch (RuntimeException $error) {
+        archiveReplayExpect($error->getMessage() === 'ledger_reference_conflict'
+            && ManagerQwenShadowLedger::read($referencePath, 65536) === $referenceRow,
+            'conflicting review leaves the existing reference intact');
+    }
 
     echo "ANYTOUR_ARCHIVE_QWEN_REPLAY_REGRESSION_OK\n";
 } finally {
