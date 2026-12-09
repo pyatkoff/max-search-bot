@@ -1,40 +1,40 @@
 {
     "ok": true,
-    "generated_at": "2026-12-09T16:10:53+00:00",
+    "generated_at": "2026-12-09T17:36:15+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 19,
-        "raw_sessions": 19,
+        "sessions": 18,
+        "raw_sessions": 18,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 19,
+            "resolved": 18,
             "unresolved": 0
         },
-        "started": 13,
-        "needs_collected": 3,
+        "started": 12,
+        "needs_collected": 4,
         "tours_opened": 3,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 1,
-        "manager_requested": 10,
-        "manager_replied": 7,
-        "customer_replied_after_manager": 3,
+        "manager_requested": 9,
+        "manager_replied": 5,
+        "customer_replied_after_manager": 2,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 1,
-            "answered_after_90s": 6,
+            "answered_after_90s": 4,
             "still_unanswered": 2,
-            "measured_responses": 7,
-            "avg_seconds": 734,
+            "measured_responses": 5,
+            "avg_seconds": 616,
             "max_seconds": 1404
         },
         "drop_points": {
             "started_only": 6,
-            "manager_replied": 4,
-            "customer_replied_after_manager": 3,
-            "manager_requested": 3,
+            "manager_requested": 4,
+            "manager_replied": 3,
+            "customer_replied_after_manager": 2,
             "collecting_needs": 2,
             "tours_opened": 1
         },
@@ -48,7 +48,7 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-09T16:10:53Z",
+        "sampled_at": "2026-12-09T17:36:15Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -67,6 +67,6 @@
         },
         "queue_total": 150
     },
-    "since_utc": "2026-12-09 15:10:53",
+    "since_utc": "2026-12-09 16:36:15",
     "public_redacted": true
 }
