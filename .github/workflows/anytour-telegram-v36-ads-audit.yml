@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: "#1566 verify the next Telegram photo wave against Direct and XML"
+run-name: "#1566 verify the remaining identified Telegram photos against Direct and XML"
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261209-1e355b8e]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '8035a5ea9f9b167aed9a1ddc759ac0de227b02e8'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '502ea8e85b2e3889313de49cd6cb5fdfd621f9c6'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,10 +27,10 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run=48393605925
-          native_id=16327788601
-          native_sha=0d6c66ae9c7a91c5ce56cfbedeead6321de8192debf383e12cc693e5d8b68760
-          gh api "$repo/actions/runs/$run" | jq -e '.head_sha=="b6b4d071582d987026e831fde853d491cbdd263c" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          run=48394648469
+          native_id=16328624961
+          native_sha=d5667c6ac9b9188e3519dc102d4b79b4b6e0e2a7b5c5f43519ff3a9a884661f0
+          gh api "$repo/actions/runs/$run" | jq -e '.head_sha=="3bbf2b634a0ea240d9f4498241398cbc95cadf6d" and .conclusion=="success" and .run_attempt==1' >/dev/null
           gh api "$repo/actions/runs/$run/artifacts" | jq -e --arg sha "sha256:$native_sha" --argjson id "$native_id" '[.artifacts[] | select(.id==$id and .digest==$sha and .name=="anytour-telegram-v36-native-preflight" and .expired==false)]|length==1' >/dev/null
           gh api "$repo/actions/artifacts/$native_id/zip" > "$RUNNER_TEMP/native.zip"
           printf '%s  %s\n' "$native_sha" "$RUNNER_TEMP/native.zip" | sha256sum --check
@@ -40,7 +40,7 @@ jobs:
           import hashlib,json,os,re
           from pathlib import Path
           native=json.loads(Path(os.environ['RUNNER_TEMP']+'/native.json').read_bytes())
-          assert native['scope']=='tg-1566-existing-photos-third-after-5457'
+          assert native['scope']=='tg-1566-existing-photos-fourth-after-5457'
           assert native['application_sha']=='d87aff3a284e2e191b16ed0d7f7e63254b4d470c'
           assert native['provider_writes']==native['production_writes']==0
           targets=native['ad_targets']
@@ -49,7 +49,7 @@ jobs:
                      and all(re.fullmatch(r'https://anytour\.online/poisk-turov-tg/[a-z0-9]+/?',u) for u in t['price_urls']) for t in targets)
           encoded=json.dumps(targets,ensure_ascii=False,separators=(',',':'))
           digest=hashlib.sha256(encoded.encode()).hexdigest()
-          assert digest==native['target_list_sha256']=='043f495dbe2799f87a70ee391ae1fffe6086ea61f197e2cdb1cc4bc7c8ad37ac'
+          assert digest==native['target_list_sha256']=='6c7c438bd271661392a7328b305da3f422bbd888067fe1f90dddee0accf934a6'
           Path('audit/telegram-v36-targets.json').write_bytes(encoded.encode())
           reader=Path('audit/telegram-v36-direct-readonly.py')
           original=reader.read_text()
@@ -96,7 +96,7 @@ jobs:
           done
           printf '%s  %s\n' "$ADS_SHA" "$RUNNER_TEMP/ads.zip" | sha256sum --check
           gh api "$repo/contents/tools/verify_telegram_v36_wave.py?ref=d87aff3a284e2e191b16ed0d7f7e63254b4d470c" --jq .content | base64 --decode > "$RUNNER_TEMP/verify.py"
-          digest=$(python3 "$RUNNER_TEMP/verify.py" --compose "$RUNNER_TEMP/native.zip" 48393605925 16327788601 0d6c66ae9c7a91c5ce56cfbedeead6321de8192debf383e12cc693e5d8b68760 "$RUNNER_TEMP/ads.zip" "$GITHUB_RUN_ID" "$ADS_ID" "$ADS_SHA" "$RUNNER_TEMP/packet.json")
+          digest=$(python3 "$RUNNER_TEMP/verify.py" --compose "$RUNNER_TEMP/native.zip" 48394648469 16328624961 d5667c6ac9b9188e3519dc102d4b79b4b6e0e2a7b5c5f43519ff3a9a884661f0 "$RUNNER_TEMP/ads.zip" "$GITHUB_RUN_ID" "$ADS_ID" "$ADS_SHA" "$RUNNER_TEMP/packet.json")
           printf 'V36_PACKET_DIGEST %s\n' "$digest"
           jq -c '{ready:([.rows[]|select(.state=="ready")]|length),skip:([.rows[]|select(.state=="held")]|length)}' "$RUNNER_TEMP/packet.json"
           base64 --wrap 512 "$RUNNER_TEMP/packet.json" | sed 's/^/V36_PACKET_BYTES /'
