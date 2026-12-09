@@ -1,0 +1,2246 @@
+{
+  "app": "6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54",
+  "channel": "-1001845835645",
+  "bot": "anyru_bot",
+  "target_count": 1501,
+  "batches": [
+    [
+      56002,
+      55750,
+      319,
+      152750,
+      76638,
+      77792,
+      2631
+    ],
+    [
+      58808,
+      64061,
+      64124,
+      78938,
+      79690,
+      112266,
+      126132,
+      135442,
+      2635,
+      2921
+    ],
+    [
+      14132,
+      58743,
+      73995,
+      80224,
+      81577,
+      116979,
+      356,
+      843,
+      1517,
+      2424
+    ],
+    [
+      2437,
+      2462,
+      2495,
+      23285,
+      56078,
+      67901,
+      74644,
+      79992,
+      111404,
+      557
+    ],
+    [
+      772,
+      1000,
+      1321,
+      2433,
+      2511,
+      4081,
+      13124,
+      22617,
+      50645,
+      52409
+    ],
+    [
+      59539,
+      67299,
+      71238,
+      73893,
+      74447,
+      76109,
+      76458,
+      78964,
+      82538,
+      682
+    ],
+    [
+      1489,
+      2477,
+      2483,
+      2497,
+      2572,
+      2584,
+      2593,
+      2600,
+      2601,
+      3418
+    ],
+    [
+      4053,
+      27478,
+      42539,
+      57476,
+      64396,
+      68970,
+      73509,
+      76940,
+      78929,
+      129941
+    ],
+    [
+      359,
+      372,
+      677,
+      728,
+      22676,
+      44669,
+      46068,
+      118906,
+      438,
+      1108
+    ],
+    [
+      1554,
+      4920,
+      22619,
+      37225,
+      39260,
+      43649,
+      50834,
+      51002,
+      75042,
+      78385
+    ],
+    [
+      128495,
+      234,
+      307,
+      4040,
+      5545,
+      22770,
+      28470,
+      33324,
+      67099,
+      121821
+    ],
+    [
+      1615,
+      4518,
+      8125,
+      37209,
+      107941,
+      67903,
+      113052,
+      122841,
+      150898,
+      8114
+    ],
+    [
+      24940,
+      60233,
+      76112,
+      78210,
+      537,
+      651,
+      773,
+      4957,
+      23287,
+      28505
+    ],
+    [
+      41150,
+      47468,
+      59604,
+      61579,
+      650,
+      4058,
+      4088,
+      22663,
+      44491,
+      77595
+    ],
+    [
+      129041,
+      581,
+      1428,
+      46727,
+      78317,
+      111406,
+      1083,
+      44442,
+      59084,
+      65342
+    ],
+    [
+      127001,
+      1064,
+      1111,
+      22771,
+      38299,
+      47023,
+      103733,
+      116757,
+      1654,
+      33311
+    ],
+    [
+      16776,
+      66299,
+      59912,
+      66648,
+      81420,
+      103280,
+      110555,
+      122902,
+      8976,
+      17646
+    ],
+    [
+      33714,
+      37202,
+      64952,
+      68664,
+      70264,
+      74433,
+      80068,
+      80679,
+      83849,
+      88323
+    ],
+    [
+      108549,
+      109321,
+      116751,
+      117121,
+      117509,
+      124293,
+      124333,
+      126981,
+      127042,
+      128648
+    ],
+    [
+      128843,
+      129298,
+      129392,
+      129898,
+      133061,
+      133781,
+      134443,
+      586,
+      2048,
+      8200
+    ],
+    [
+      17383,
+      17397,
+      17548,
+      23725,
+      28665,
+      32311,
+      43063,
+      45865,
+      54257,
+      57092
+    ],
+    [
+      58093,
+      59127,
+      60181,
+      60432,
+      61625,
+      61637,
+      69256,
+      70478,
+      71255,
+      71560
+    ],
+    [
+      74434,
+      78202
+    ]
+  ],
+  "rows": [
+    {
+      "tvid": 56002,
+      "catalog_id": 2594,
+      "name": "Club Privé by Rixos Göcek",
+      "text": "✈️ Туры в Club Privé by Rixos Göcek\n📍 Гёджек, Турция.\n\nВиллы с собственным бассейном и террасой среди зелёных бухт Эгейского побережья. Подойдёт для уединённого отдыха вдвоём или всей семьёй. В соседнем Rixos Premium Göcek действует ограничение по возрасту.\n\nПодберём виллу на ваши даты.",
+      "sha256": "e946adc07cdb8dcd705b3e17b1b3d9be0b0cc6327f5e39b9b697835db9a4969b",
+      "url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/56002.png",
+      "cover": "wave-a/56002.png"
+    },
+    {
+      "tvid": 55750,
+      "catalog_id": 2584,
+      "name": "Club Privé by Rixos Belek",
+      "text": "✈️ Туры в Club Privé by Rixos Belek\n📍 Белек, Турция.\n\nВиллы и резиденции с несколькими спальнями, где удобно отдыхать большой семьёй. Гости могут пользоваться инфраструктурой Rixos Premium Belek. Для поездки в The Land of Legends предусмотрен трансфер.\n\nПодберём виллу на ваши даты.",
+      "sha256": "99ce7587b4cb83d9523fe81303c2b8e4f67268cc577eff618c1490fd42920731",
+      "url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/55750.png",
+      "cover": "wave-a/55750.png"
+    },
+    {
+      "tvid": 319,
+      "catalog_id": 127,
+      "name": "SUNRISE Remal Beach Resort",
+      "text": "✈️ Туры в SUNRISE Remal Beach Resort\n📍 Рас Насрани, Шарм-эль-Шейх.\n\nКурорт у Красного моря с собственным пляжем и коралловым рифом рядом. Подойдёт семьям, которые хотят совместить отдых у воды со снорклингом. Отель находится в районе Эль-Монтаза, недалеко от SOHO Square.\n\nПодберём тур на ваши даты.",
+      "sha256": "de098a24c6c37f3bfd87dd04e4d07135d7fffba0a3a01f011511624484863796",
+      "url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/319.png",
+      "cover": "wave-a/319.png"
+    },
+    {
+      "tvid": 152750,
+      "catalog_id": 4083,
+      "name": "Rixos Premium Magawish Bay View",
+      "text": "✈️ Туры в Rixos Premium Magawish Bay View\n📍 Хургада, Египет.\n\nОтель на побережье Красного моря с выбором номеров и просторных люксов. В категории Skyline Suite предусмотрен собственный бассейн. Гости Bay View могут пользоваться инфраструктурой Rixos Premium Magawish.\n\nПодберём тур на ваши даты.",
+      "sha256": "59e8c45de0feef983d51c22e7f9dece63439b043ae7b570c84af51a8a51f76d0",
+      "url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/152750.png",
+      "cover": "wave-a/152750.png"
+    },
+    {
+      "tvid": 76638,
+      "catalog_id": 4248,
+      "name": "Royal Savoy Villas",
+      "text": "✈️ Туры в Royal Savoy Villas\n📍 Шарм-эль-Шейх, Египет.\n\nОтдельные виллы с собственными бассейнами и садами рядом с SOHO Square. Подойдёт для поездки семьёй или с друзьями, когда хочется жить вместе и сохранить личное пространство. По запросу доступен сервис дворецкого.\n\nПодберём виллу на ваши даты.",
+      "sha256": "4b90382f313363d1c1c5ab53177f0f334057a4860000e0a4064762368c5b6768",
+      "url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/76638.png",
+      "cover": "wave-a/76638.png"
+    },
+    {
+      "tvid": 77792,
+      "catalog_id": 3365,
+      "name": "Club Privé by Rixos Saadiyat",
+      "text": "✈️ Туры в Club Privé by Rixos Saadiyat\n📍 Остров Саадият, Абу-Даби.\n\nВиллы с тремя или четырьмя спальнями для отдыха семьёй или компанией. У четырёхспальной виллы есть собственный бассейн. Гости могут пользоваться инфраструктурой Rixos Premium Saadiyat Island.\n\nПодберём виллу на ваши даты.",
+      "sha256": "3e2e5ec8ca84ba04bfffdd33a192f8da7ab9ffa9cc58743b8bde252d9029071a",
+      "url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/77792.png",
+      "cover": "wave-a/77792.png"
+    },
+    {
+      "tvid": 2631,
+      "catalog_id": 7622,
+      "name": "One&Only Royal Mirage Arabian Court",
+      "text": "✈️ Туры в One&Only Royal Mirage Arabian Court\n📍 Дубай, ОАЭ.\n\nПляжная часть курорта Royal Mirage с арабской архитектурой, садами и семейным бассейном. Подойдёт тем, кто хочет совместить отдых у моря с поездками по Дубаю. У гостей есть доступ к частному пляжу курорта.\n\nПодберём тур на ваши даты.",
+      "sha256": "6d2e23486fb4beca3799db1a863d06384250fbd2f53abe2252c6314c4d6a0deb",
+      "url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/2631.png",
+      "cover": "wave-a/2631.png"
+    },
+    {
+      "tvid": 58808,
+      "catalog_id": 2707,
+      "name": "KAYAKAPI PREMIUM CAVES CAPPADOCIA",
+      "text": "KAYAKAPI PREMIUM CAVES CAPPADOCIA 5★\nТурция · Каппадокия\n\nОтель состоит из комплекса разноуровневых корпусов с номерами в пещерах.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "dda8e9e5cc25fc7fe7841404b0a48f3957197e1e01275566ef769f057559a5c2",
+      "url": null,
+      "cover": "wave-b/58808.png"
+    },
+    {
+      "tvid": 64061,
+      "catalog_id": 2874,
+      "name": "EMERALD MALDIVES RESORT & SPA",
+      "text": "EMERALD MALDIVES RESORT & SPA 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "e023dda3f69cf848fb87b003adffaf9ec8f636bf3cc869e45d7bd70f09edb7ce",
+      "url": null,
+      "cover": "wave-b/64061.png"
+    },
+    {
+      "tvid": 64124,
+      "catalog_id": 2880,
+      "name": "HERITANCE AARAH",
+      "text": "HERITANCE AARAH 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "678c835827301be00dcb20bfa5483a954dbfe8a556daa926f248b71c75b00f0f",
+      "url": null,
+      "cover": "wave-b/64124.png"
+    },
+    {
+      "tvid": 78938,
+      "catalog_id": 3420,
+      "name": "EMERALD FAARUFUSHI RESORT & SPA",
+      "text": "EMERALD FAARUFUSHI RESORT & SPA 5★\nМальдивы · Мальдивы\n\nВремя в отеле опережает местное время в Мале на +1 час.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "89b46a66fdb353771366aec0d0f11ad8b365e16cb528151162ed108101ec02d1",
+      "url": null,
+      "cover": "wave-b/78938.png"
+    },
+    {
+      "tvid": 79690,
+      "catalog_id": 3436,
+      "name": "ALILA KOTHAIFARU MALDIVES",
+      "text": "ALILA KOTHAIFARU MALDIVES 5★\nМальдивы · Мальдивы\n\nКурорт состоит из 80 просторных вилл – береговых и водных.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "97952d467bf9e9b1e7068c1df022e756a6749aafdc0162517f284e55df14e0c6",
+      "url": null,
+      "cover": "wave-b/79690.png"
+    },
+    {
+      "tvid": 112266,
+      "catalog_id": 3757,
+      "name": "WYNDHAM JOMTIEN PATTAYA",
+      "text": "WYNDHAM JOMTIEN PATTAYA 5★\nТаиланд · Паттайя\n\nСостоит из четырех 7-этажных зданий (есть 8 лифтов).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8fce3b9b0fdc21ed51ace8692f926e0733d41c62427cb4fe558b19f0143d1a6b",
+      "url": null,
+      "cover": "wave-b/112266.png"
+    },
+    {
+      "tvid": 126132,
+      "catalog_id": 3904,
+      "name": "CENTARA GRAND LAGOON MALDIVES",
+      "text": "CENTARA GRAND LAGOON MALDIVES 5★\nМальдивы · Мальдивы\n\nОтель располагает 142 просторными виллами и резиденциями.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "967b8cabab683e28a5d2849ac330a58d8424d9317eb8fe93e78e5aae5847e820",
+      "url": null,
+      "cover": "wave-b/126132.png"
+    },
+    {
+      "tvid": 135442,
+      "catalog_id": 4028,
+      "name": "SO/ RAS AL KHAIMAH",
+      "text": "SO/ RAS AL KHAIMAH 5★\nОАЭ · Рас-эль-Хайма\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "7982dfa3cfa6ed6f09fe53592adf95f6dd1ec7e58d8723b229e97f0f2223c5b5",
+      "url": null,
+      "cover": "wave-b/135442.png"
+    },
+    {
+      "tvid": 2635,
+      "catalog_id": 1092,
+      "name": "PARK ROTANA",
+      "text": "PARK ROTANA 5★\nОАЭ · Абу-Даби\n\nОтель состоит из одного девятиэтажного здания.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0403befe79924405da18f3ead35c535964df9816a5b758e0839e4f31307d3fee",
+      "url": null,
+      "cover": "wave-b/2635.png"
+    },
+    {
+      "tvid": 2921,
+      "catalog_id": 1143,
+      "name": "CONSTANCE MOOFUSHI RESORT",
+      "text": "CONSTANCE MOOFUSHI RESORT 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "2a8e17ce824347ecaa9c1f88f2c0daea822e2ee0cd88caa34922b4e60f8d115a",
+      "url": null,
+      "cover": "wave-b/2921.png"
+    },
+    {
+      "tvid": 14132,
+      "catalog_id": 1713,
+      "name": "MIA RESORT NHA TRANG",
+      "text": "MIA RESORT NHA TRANG 5★\nВьетнам · Нячанг\n\nВ отеле есть оборудованные номера и специальный вход на пляж для гостей с ограниченными физическими возможностями.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "38f4b42542bb71b23e39ffbed9592dfedb02f5438439067cdee6b2b5f6a20237",
+      "url": null,
+      "cover": "wave-b/14132.png"
+    },
+    {
+      "tvid": 58743,
+      "catalog_id": 2704,
+      "name": "FUSHIFARU MALDIVES",
+      "text": "FUSHIFARU MALDIVES 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c08ad1c540e677f6f0998d0935b5657d50ebe7a6ba5dd3a842f7b9274960deea",
+      "url": null,
+      "cover": "wave-b/58743.png"
+    },
+    {
+      "tvid": 73995,
+      "catalog_id": 3259,
+      "name": "AL JADDAF ROTANA",
+      "text": "AL JADDAF ROTANA 5★\nОАЭ · Дубай\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "027a671ce26fb87e533baa2fdd3278cdb90d29765e8bdb71b8ad988ed5ebb40f",
+      "url": null,
+      "cover": "wave-b/73995.png"
+    },
+    {
+      "tvid": 80224,
+      "catalog_id": 3451,
+      "name": "POTIQUE HOTEL",
+      "text": "POTIQUE HOTEL 5★\nВьетнам · Нячанг\n\nСостоит из главного 22-этажного здания (есть 3 лифта).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "421673967bf2836b9bcada18ffb17080970019e671e60a670f407ec4ab240869",
+      "url": null,
+      "cover": "wave-b/80224.png"
+    },
+    {
+      "tvid": 81577,
+      "catalog_id": 3506,
+      "name": "WYNDHAM GARDEN CAM RANH RESORT",
+      "text": "WYNDHAM GARDEN CAM RANH RESORT 5★\nВьетнам · Камрань\n\nУютная большая зеленая территория.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "fbfbdeb55c76186ae1bd06728ead77930726f5ec786dd7cae1bdde21d40b90cb",
+      "url": null,
+      "cover": "wave-b/81577.png"
+    },
+    {
+      "tvid": 116979,
+      "catalog_id": 3818,
+      "name": "ADAMAS BOUTIQUE",
+      "text": "ADAMAS BOUTIQUE 4★\nВьетнам · Нячанг\n\nСостоит из одного 21-этажного здания (есть 3 лифта).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "baf4bec13d2208347b176c53af845dfa02c8aff099788ef4d6295fe1be7b5606",
+      "url": null,
+      "cover": "wave-b/116979.png"
+    },
+    {
+      "tvid": 356,
+      "catalog_id": 148,
+      "name": "PREMIER LE REVE HOTEL & SPA ADULTS ONLY 16+",
+      "text": "PREMIER LE REVE HOTEL & SPA ADULTS ONLY 16+ 5★\nЕгипет · Хургада\n\nОтель состоит из основного 5-этажного здания, всего 397 номеров.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "6fd7a2dbd96216a65abb1485188408c12fb2983fd348cad84a381e1e39922961",
+      "url": null,
+      "cover": "wave-b/356.png"
+    },
+    {
+      "tvid": 843,
+      "catalog_id": 380,
+      "name": "TWINPALMS PHUKET",
+      "text": "TWINPALMS PHUKET 5★\nТаиланд · Пхукет\n\nОтель расположен в районе пляжа Сурин, через пешеходную дорогу от моря.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1f277fbcf61b6e97b46453eab8c35800db014c8de1f40f366f5f808f1f1348fe",
+      "url": null,
+      "cover": "wave-b/843.png"
+    },
+    {
+      "tvid": 1517,
+      "catalog_id": 719,
+      "name": "SUENO HOTELS GOLF BELEK",
+      "text": "SUENO HOTELS GOLF BELEK 5★\nТурция · Белек\n\nВключает в себя 6-этажное здание с лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "60a02a24eaa104ea4cafbabd1e1836911bc0db4361a76c9acfa383a73814fed8",
+      "url": null,
+      "cover": "wave-b/1517.png"
+    },
+    {
+      "tvid": 2424,
+      "catalog_id": 984,
+      "name": "BAROS MALDIVES",
+      "text": "BAROS MALDIVES 5★\nМальдивы · Мальдивы\n\nвсего в отеле 75 виллтолько для гостей 8+\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "146abf4d71211bbf2ef84882319150380c56e403e5e71528b9b3d7edab2036d6",
+      "url": null,
+      "cover": "wave-b/2424.png"
+    },
+    {
+      "tvid": 2437,
+      "catalog_id": 993,
+      "name": "CONSTANCE HALAVELI RESORT",
+      "text": "CONSTANCE HALAVELI RESORT 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8e1d547dbdd5928bfb0fafbfc96e89660b26bc0e1b94982234815453d050497d",
+      "url": null,
+      "cover": "wave-b/2437.png"
+    },
+    {
+      "tvid": 2462,
+      "catalog_id": 1009,
+      "name": "LILY BEACH RESORT & SPA",
+      "text": "LILY BEACH RESORT & SPA 5★\nМальдивы · Мальдивы\n\nОтель предлагает к размещению 125 вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "7e20a7c5b947a381b2f70148c7f88f33a6c406f6824b13379d2b9ded550eb212",
+      "url": null,
+      "cover": "wave-b/2462.png"
+    },
+    {
+      "tvid": 2495,
+      "catalog_id": 1032,
+      "name": "JA MANAFARU DELUXE",
+      "text": "JA MANAFARU DELUXE 5★\nМальдивы · Мальдивы\n\nJA Manafaru — это 14 гектаров (800 X 600 м) ослепительно-белого песка, изумрудной зелени и первозданной чистоты природы.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "10fb9864bc55570143641a1e7d40f1167d3631b24a6ef2cf8150e46e88374087",
+      "url": null,
+      "cover": "wave-b/2495.png"
+    },
+    {
+      "tvid": 23285,
+      "catalog_id": 1941,
+      "name": "SOFITEL ABU DHABI CORNICHE",
+      "text": "SOFITEL ABU DHABI CORNICHE 5★\nОАЭ · Абу-Даби\n\nОтель состоит из одного здания, 45 этажей, 4 лифта, всего 280 номеров.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "31bd6b3efe33968e55ad160c51f47a35ded40136ab6d6795accc69bc1b5ecb3d",
+      "url": null,
+      "cover": "wave-b/23285.png"
+    },
+    {
+      "tvid": 56078,
+      "catalog_id": 2599,
+      "name": "KUDAFUSHI RESORT & SPA",
+      "text": "KUDAFUSHI RESORT & SPA 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "81b135bdc0aeb728e8dd4629670a0d50d94c08b2b81b1a351be460f252d1e38f",
+      "url": null,
+      "cover": "wave-b/56078.png"
+    },
+    {
+      "tvid": 67901,
+      "catalog_id": 3066,
+      "name": "MUONG THANH LUXURY KHANH HOA",
+      "text": "MUONG THANH LUXURY KHANH HOA 5★\nВьетнам · Нячанг\n\nОтель представляет собой 40-этажное здание.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5abaa4bebd8bec593e15fc3bc2fdfa12e351069111d25de272ea51d09f73e745",
+      "url": null,
+      "cover": "wave-b/67901.png"
+    },
+    {
+      "tvid": 74644,
+      "catalog_id": 3280,
+      "name": "AL BANDAR ROTANA",
+      "text": "AL BANDAR ROTANA 5★\nОАЭ · Дубай\n\nОтель состоит из двух основных зданий, всего 18 этажей и 6 лифтов, 190 номеров.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "de307d08eb61222f874a3cbfd11b2779efd11ee2fe50aeb9e5f53077b6d1e585",
+      "url": null,
+      "cover": "wave-b/74644.png"
+    },
+    {
+      "tvid": 79992,
+      "catalog_id": 3443,
+      "name": "WYNDHAM GRAND KN PARADISE CAM RANH",
+      "text": "WYNDHAM GRAND KN PARADISE CAM RANH 5★\nВьетнам · Камрань\n\nКурортный комплекс вблизи потрясающего песчаного пляжа и лазурных прозрачных вод Лонг-Бич.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0fb776e8b89c89f54046ac966dd1d8148f1cd0ad2b90cc5a92d2875a8a808da0",
+      "url": null,
+      "cover": "wave-b/79992.png"
+    },
+    {
+      "tvid": 111404,
+      "catalog_id": 3744,
+      "name": "TTC VAN PHONG BAY RESORT",
+      "text": "TTC VAN PHONG BAY RESORT 5★\nВьетнам · Нячанг\n\nСостоит из двух 8-этажных зданий (есть 4 лифта) и 10 вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "423af8be3b5fedcde91257231d0b9cf7d92fa26ecd522bc99dddf9b947526b44",
+      "url": null,
+      "cover": "wave-b/111404.png"
+    },
+    {
+      "tvid": 557,
+      "catalog_id": 256,
+      "name": "NOVOTEL PHUKET KATA AVISTA RESORT & SPA",
+      "text": "NOVOTEL PHUKET KATA AVISTA RESORT & SPA 4★\nТаиланд · Пхукет\n\nКурортный спа-отель находится в районе Ката-Бич, среди зеленых холмов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "e3cc777acec47be3b338c1da9e673ad1f125bd4801c400001fe42273aa05f40c",
+      "url": null,
+      "cover": "wave-b/557.png"
+    },
+    {
+      "tvid": 772,
+      "catalog_id": 352,
+      "name": "SALA PHUKET MAI KHAO BEACH RESORT",
+      "text": "SALA PHUKET MAI KHAO BEACH RESORT 5★\nТаиланд · Пхукет\n\nСостоит из восьми 2-этажных зданий и 63 вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "078f3097a436908392c94d9727c6edbf4d57d24bbb7759c352055e7d2861cacc",
+      "url": null,
+      "cover": "wave-b/772.png"
+    },
+    {
+      "tvid": 1000,
+      "catalog_id": 434,
+      "name": "ARYCANDA KIRMAN PREMIUM",
+      "text": "ARYCANDA KIRMAN PREMIUM 5★\nТурция · Аланья\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a89f1b38b3f048f8e69099dc783a8c8d7cb8171ef7fddd1556a24856fc60476a",
+      "url": null,
+      "cover": "wave-b/1000.png"
+    },
+    {
+      "tvid": 1321,
+      "catalog_id": 610,
+      "name": "LIBERTY HOTELS LARA",
+      "text": "LIBERTY HOTELS LARA 5★\nТурция · Анталья\n\nСостоит из одного 8-этажного здания.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1a3e3259d0cf27e06f383f0c73b699e35f65fcf89ab21b659f5fd39eb67b09d8",
+      "url": null,
+      "cover": "wave-b/1321.png"
+    },
+    {
+      "tvid": 2433,
+      "catalog_id": 989,
+      "name": "COCO BODU HITHI",
+      "text": "COCO BODU HITHI 5★\nМальдивы · Мальдивы\n\nОтель состоит из 100 вилл с частными бассейнами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "75fe45a1520eac7cb660852a8f947f66d53f7e636794ca247feb0c00a0ec459d",
+      "url": null,
+      "cover": "wave-b/2433.png"
+    },
+    {
+      "tvid": 2511,
+      "catalog_id": 1041,
+      "name": "AL RAHA BEACH HOTEL",
+      "text": "AL RAHA BEACH HOTEL 5★\nОАЭ · Абу-Даби\n\nБутик-отель, состоящий из главного пятиэтажного здания с лифтами и 24 двухэтажных вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "77717f56156127799d16c7ea3252db1a3e358155272b9f18a6e173079c816e89",
+      "url": null,
+      "cover": "wave-b/2511.png"
+    },
+    {
+      "tvid": 4081,
+      "catalog_id": 1248,
+      "name": "SUNRISE NHA TRANG BEACH HOTEL & SPA",
+      "text": "SUNRISE NHA TRANG BEACH HOTEL & SPA 5★\nВьетнам · Нячанг\n\nВключает в себя 10-этажное здание с лифтами и 7-этажный корпус с лифтом.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "7d5d43dad9513d16b2d62720c66c5a1356775b246c5ea2762d7b0788137eccf4",
+      "url": null,
+      "cover": "wave-b/4081.png"
+    },
+    {
+      "tvid": 13124,
+      "catalog_id": 1678,
+      "name": "THE SANDS KHAO LAK BY KATATHANI",
+      "text": "THE SANDS KHAO LAK BY KATATHANI 5★\nТаиланд · Као Лак\n\nОбщее количество номеров: 439.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c24cffbc5f05d31b54d8d7294c34896a4fa0b771e961e5a308a64b61c77f9267",
+      "url": null,
+      "cover": "wave-b/13124.png"
+    },
+    {
+      "tvid": 22617,
+      "catalog_id": 1895,
+      "name": "AMIANA RESORT AND VILLAS NHA TRANG",
+      "text": "AMIANA RESORT AND VILLAS NHA TRANG 5★\nВьетнам · Нячанг\n\nОтель состоит из основного пятиэтажного корпуса и комплекса вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "7286c4d9b6d4f4267ce06eac22fe5e15d534a2ac1ac8569d6dabfeffa6d62112",
+      "url": null,
+      "cover": "wave-b/22617.png"
+    },
+    {
+      "tvid": 50645,
+      "catalog_id": 2496,
+      "name": "NOVOTEL PHU QUOC RESORT",
+      "text": "NOVOTEL PHU QUOC RESORT 5★\nВьетнам · Фукуок\n\nВсего в отеле 366 номеров (246 номеров в главном здании и 120 бунгало).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "50efb15e06668eae36f7d8d152d0371f54bc31f72d9cd37492ec4421e49bc245",
+      "url": null,
+      "cover": "wave-b/50645.png"
+    },
+    {
+      "tvid": 52409,
+      "catalog_id": 2532,
+      "name": "COCOON MALDIVES",
+      "text": "COCOON MALDIVES 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "ec0465323cb6d3150dd4c813ba886fe2a6c184dd8fddef3c4a5187cd6c0b6f7f",
+      "url": null,
+      "cover": "wave-b/52409.png"
+    },
+    {
+      "tvid": 59539,
+      "catalog_id": 2738,
+      "name": "W DUBAI THE PALM",
+      "text": "W DUBAI THE PALM 5★\nОАЭ · Дубай\n\nСостоит из 5-этажного здания с 8 лифтами, всего 349 номеров, взимается депозит.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "d2c259e03b2116839a6bb3ae97cbc706f70d230ef45a0eaee49d8aa8fef63ea1",
+      "url": null,
+      "cover": "wave-b/59539.png"
+    },
+    {
+      "tvid": 67299,
+      "catalog_id": 3050,
+      "name": "CINNAMON VELIFUSHI",
+      "text": "CINNAMON VELIFUSHI 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "e95f80fb5b98d59d4c06da8d8279f3bbbc67856a23f6b90bb9194c1e4386ae8f",
+      "url": null,
+      "cover": "wave-b/67299.png"
+    },
+    {
+      "tvid": 71238,
+      "catalog_id": 3191,
+      "name": "OCEANFRONT BEACH RESORT AND SPA",
+      "text": "OCEANFRONT BEACH RESORT AND SPA 5★\nТаиланд · Пхукет\n\nОтель расположен на Пхукете, в Северном Патонге.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0aaf0c8883704df0b71c9fed9e1ec3c7c68a10af51d262529770258713400871",
+      "url": null,
+      "cover": "wave-b/71238.png"
+    },
+    {
+      "tvid": 73893,
+      "catalog_id": 3253,
+      "name": "VIDA BEACH RESORT UMM AL QUWAIN",
+      "text": "VIDA BEACH RESORT UMM AL QUWAIN 5★\nОАЭ · Умм Аль Кувейн\n\nОтель состоит из 5-этажного корпуса с лифтами и 8 пляжных шале, всего 135 номеров.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "d15664f995fdbc6a4578d18aff52b607f33899ed5e0230a3c1f55ba442aa855e",
+      "url": null,
+      "cover": "wave-b/73893.png"
+    },
+    {
+      "tvid": 74447,
+      "catalog_id": 3273,
+      "name": "WYNDHAM LA VITA PHUKET",
+      "text": "WYNDHAM LA VITA PHUKET 5★\nТаиланд · Пхукет\n\nСостоит из восьми 7-этажных зданий, есть 16 лифтов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "69f33ca1341974062f21be94e1b383cf62634736d2442377272206e3c7c5912c",
+      "url": null,
+      "cover": "wave-b/74447.png"
+    },
+    {
+      "tvid": 76109,
+      "catalog_id": 3326,
+      "name": "LAZULI HOTEL MARSA ALAM",
+      "text": "LAZULI HOTEL MARSA ALAM 5★\nЕгипет · Марса Алам\n\nВключает в себя 2-этажное главное здание с лифтом и четырнадцать 3-этажных корпусов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "2a1394476dadc29d23dafb5301e7ff63a61c4cac7969a642df69c423966c9f90",
+      "url": null,
+      "cover": "wave-b/76109.png"
+    },
+    {
+      "tvid": 76458,
+      "catalog_id": 3343,
+      "name": "CORA CORA MALDIVES",
+      "text": "CORA CORA MALDIVES 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c0eb776302aa51bb8fa8d507334407e56fb69e25bdac65b81549c67d6d5ef0dd",
+      "url": null,
+      "cover": "wave-b/76458.png"
+    },
+    {
+      "tvid": 78964,
+      "catalog_id": 3421,
+      "name": "XANADU MAKADI BAY",
+      "text": "XANADU MAKADI BAY 5★\nЕгипет · Хургада\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "247646665d05849a0c16619478880d8fb05d0b1e2c2ebe2e25cf316bc79e66ec",
+      "url": null,
+      "cover": "wave-b/78964.png"
+    },
+    {
+      "tvid": 82538,
+      "catalog_id": 3535,
+      "name": "AVANI+ FARES MALDIVES RESORT",
+      "text": "AVANI+ FARES MALDIVES RESORT 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a2b838e2fb6f9f9529636bba00fc06df2df2669959b3d33bcc1216c7479065cf",
+      "url": null,
+      "cover": "wave-b/82538.png"
+    },
+    {
+      "tvid": 682,
+      "catalog_id": 314,
+      "name": "KATATHANI PHUKET BEACH RESORT",
+      "text": "KATATHANI PHUKET BEACH RESORT 5★\nТаиланд · Пхукет\n\nОтель находится напротив пляж Ката.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5b9270dc6e445eabfefbc63bc1fa30b721694b6f57599fad7c24a338857871e9",
+      "url": null,
+      "cover": "wave-b/682.png"
+    },
+    {
+      "tvid": 1489,
+      "catalog_id": 704,
+      "name": "TUI BLUE SIDE ADULTS ONLY 16+",
+      "text": "TUI BLUE SIDE ADULTS ONLY 16+ 5★\nТурция · Сиде\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5f700e9cb14a84e5e25eb21d63f2dce6dc893bc8672edde02944e29c77c03523",
+      "url": null,
+      "cover": "wave-b/1489.png"
+    },
+    {
+      "tvid": 2477,
+      "catalog_id": 1020,
+      "name": "ROYAL ISLAND RESORT & SPA",
+      "text": "ROYAL ISLAND RESORT & SPA 5★\nМальдивы · Мальдивы\n\nОтель представляет собой комплекс из 150 вилл на берегу Индийского океана.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "038b08a528e80758e2fe170a389e29fb1a7080b4c28643abe3ec3a6754f41c12",
+      "url": null,
+      "cover": "wave-b/2477.png"
+    },
+    {
+      "tvid": 2483,
+      "catalog_id": 1025,
+      "name": "TAJ CORAL REEF RESORT & SPA",
+      "text": "TAJ CORAL REEF RESORT & SPA 5★\nМальдивы · Мальдивы\n\nОтель состоит из 62 вилл (пляжные и надводные).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c9ecef18e77ee490790a92d8dd280200cccef2a907a0eb6266f07a6337f97f12",
+      "url": null,
+      "cover": "wave-b/2483.png"
+    },
+    {
+      "tvid": 2497,
+      "catalog_id": 1034,
+      "name": "AL AIN ROTANA HOTEL",
+      "text": "AL AIN ROTANA HOTEL 5★\nОАЭ · Абу-Даби\n\nОтель состоит из главного четырёхэтажного здания, небольших двухэтажных корпусов, комплекса шале и вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "61eff7f11d742c6a2dd80df449bfb82409c84c9c670d78cb5f3cf420ba3d1d0a",
+      "url": null,
+      "cover": "wave-b/2497.png"
+    },
+    {
+      "tvid": 2572,
+      "catalog_id": 1066,
+      "name": "HILTON DUBAI JUMEIRAH BEACH",
+      "text": "HILTON DUBAI JUMEIRAH BEACH 5★\nОАЭ · Дубай\n\nОтель состоит из 11-этажного здания, которое соединено мостом с корпусом Residence Tower (отель Hilton Dubai The Walk).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "be220dc14d7699dbe53122809be50a09e9a4858bdd3567ebad3fccb16f859b0d",
+      "url": null,
+      "cover": "wave-b/2572.png"
+    },
+    {
+      "tvid": 2584,
+      "catalog_id": 1071,
+      "name": "INTERCONTINENTAL ABU DHABI",
+      "text": "INTERCONTINENTAL ABU DHABI 5★\nОАЭ · Абу-Даби\n\nОтель состоит из одного 19-этажного здания, 4 лифта.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8eddf9916dc5f31396934d4e0d64e9add5b5c6fa4eabd712031158c2cc9409cf",
+      "url": null,
+      "cover": "wave-b/2584.png"
+    },
+    {
+      "tvid": 2593,
+      "catalog_id": 1074,
+      "name": "KHALIDIYA PALACE RAYHAAN BY ROTANA",
+      "text": "KHALIDIYA PALACE RAYHAAN BY ROTANA 5★\nОАЭ · Абу-Даби\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "ec50f141e6c8e2e29096382aae938182fba68294264258dcd6cf3d530d2313de",
+      "url": null,
+      "cover": "wave-b/2593.png"
+    },
+    {
+      "tvid": 2600,
+      "catalog_id": 1075,
+      "name": "LE MERIDIEN ABU DHABI HOTEL",
+      "text": "LE MERIDIEN ABU DHABI HOTEL 5★\nОАЭ · Абу-Даби\n\nОтель состоит из одного 5-этажного здания, есть 2 лифта.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "7fbc41c9cf0e3d98548d173f600dc2a19cd97dd8e077285129a8862c57610ec9",
+      "url": null,
+      "cover": "wave-b/2600.png"
+    },
+    {
+      "tvid": 2601,
+      "catalog_id": 1076,
+      "name": "LE MERIDIEN AL AQAH BEACH RESORT",
+      "text": "LE MERIDIEN AL AQAH BEACH RESORT 5★\nОАЭ · Фуджейра\n\nОтель состоит из одного 21-этажного здания, всего 218 номеров, взимается депозит.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c9b1966648b1e9b969a2561a33e8085ce357eb3b4adaa42cc2af905bfb6a004e",
+      "url": null,
+      "cover": "wave-b/2601.png"
+    },
+    {
+      "tvid": 3418,
+      "catalog_id": 1202,
+      "name": "TUI BLUE SHERWOOD BELEK ADULTS ONLY",
+      "text": "TUI BLUE SHERWOOD BELEK ADULTS ONLY 5★\nТурция · Белек\n\nОтель только для взрослых (16+).Отель состоит из основного 5-этажного здания и 2-этажного корпуса Lake House.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "dc16ba5d4ebe14e1368cdab60f02121cdf67e07e95c61de5cde7459015cd179f",
+      "url": null,
+      "cover": "wave-b/3418.png"
+    },
+    {
+      "tvid": 4053,
+      "catalog_id": 1230,
+      "name": "TTC HOTEL PREMIUM - MICHELIA",
+      "text": "TTC HOTEL PREMIUM - MICHELIA 5★\nВьетнам · Нячанг\n\nВключает в себя 12-этажное здание с лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "2f246d80253b946d25ff482ce03ff362982eba683805a54aa76fd9b790990705",
+      "url": null,
+      "cover": "wave-b/4053.png"
+    },
+    {
+      "tvid": 27478,
+      "catalog_id": 1994,
+      "name": "AJMAN SARAY A LUXURY COLLECTION RESORT",
+      "text": "AJMAN SARAY A LUXURY COLLECTION RESORT 5★\nОАЭ · Аджман\n\nОдно 9-этажное здание, 3 лифта, всего 205 номеров, предусмотрено размещение людей с ограниченными физическими возможностями.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "3626f2e397c9df66e6625d4140064aeeea7ee131fb8d9929c88bec08b0ecf4a0",
+      "url": null,
+      "cover": "wave-b/27478.png"
+    },
+    {
+      "tvid": 42539,
+      "catalog_id": 2327,
+      "name": "RAMADA BY WYNDHAM PHUKET DEEVANA",
+      "text": "RAMADA BY WYNDHAM PHUKET DEEVANA 4★\nТаиланд · Пхукет\n\nСостоит из двух 7-ми этажных зданий, есть 4 лифта.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "782eb2fa90eb01ac0e669aca25f1d9dd62997cac3085e11110893f914f8c42a0",
+      "url": null,
+      "cover": "wave-b/42539.png"
+    },
+    {
+      "tvid": 57476,
+      "catalog_id": 2655,
+      "name": "THE RETREAT PALM DUBAI MGALLERY BY SOFITEL",
+      "text": "THE RETREAT PALM DUBAI MGALLERY BY SOFITEL 5★\nОАЭ · Дубай\n\nОдно 7-этажное здание, есть 3 лифта, всего 255 номеров, есть номера и лифты для гостей с ограниченными физическими возможностями.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "64ec208a53b0058333d17d305ab3b7eb58356c780da3a410dea70e4d1c606162",
+      "url": null,
+      "cover": "wave-b/57476.png"
+    },
+    {
+      "tvid": 64396,
+      "catalog_id": 2901,
+      "name": "THE NATURE PHUKET",
+      "text": "THE NATURE PHUKET 5★\nТаиланд · Пхукет\n\nСостоит из десяти 4-этажных зданий (1 лифт в каждом).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "d71a3ef80ef5c50abcb278cf8b73ef0d9d8cc149accea16a6824dd9a8487c4e4",
+      "url": null,
+      "cover": "wave-b/64396.png"
+    },
+    {
+      "tvid": 68970,
+      "catalog_id": 4161,
+      "name": "WYNDHAM GRAND NAI HARN BEACH PHUKET",
+      "text": "WYNDHAM GRAND NAI HARN BEACH PHUKET 5★\nТаиланд · Пхукет\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "b28d563f06105c21ffa35659297e1b15b8fb8f43a50946577ef48fd0144be7d6",
+      "url": null,
+      "cover": "wave-b/68970.png"
+    },
+    {
+      "tvid": 73509,
+      "catalog_id": 3250,
+      "name": "PALACE BEACH RESORT FUJAIRAH",
+      "text": "PALACE BEACH RESORT FUJAIRAH 5★\nОАЭ · Фуджейра\n\nОтель представлен главным 7-этажным зданием, есть 4 лифта.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a49eb730559ca171975f92368b37b17ea7ad1451d02ad35c1d912a16c4f980f4",
+      "url": null,
+      "cover": "wave-b/73509.png"
+    },
+    {
+      "tvid": 76940,
+      "catalog_id": 3350,
+      "name": "INTERCONTINENTAL RAS AL KHAIMAH MINA AL ARAB RESORT & SPA",
+      "text": "INTERCONTINENTAL RAS AL KHAIMAH MINA AL ARAB RESORT & SPA 5★\nОАЭ · Рас-эль-Хайма\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "7140c8cb303f3c21a81455e0623a3820d312bc150f22be52e2139ca6f567dc20",
+      "url": null,
+      "cover": "wave-b/76940.png"
+    },
+    {
+      "tvid": 78929,
+      "catalog_id": 3419,
+      "name": "W DUBAI MINA SEYAHI",
+      "text": "W DUBAI MINA SEYAHI 5★\nОАЭ · Дубай\n\nВходит в сеть отелей W Hotels, состоит из одного 31-этажного здания, есть лифты, всего 318 номеров, взимается депозит.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0730e2433d6ac46acd5406efe7c62170721d8409fc9ae239dee2644f2587942d",
+      "url": null,
+      "cover": "wave-b/78929.png"
+    },
+    {
+      "tvid": 129941,
+      "catalog_id": 3991,
+      "name": "TWINPALMS TENTED CAMP PHUKET ADULTS ONLY",
+      "text": "TWINPALMS TENTED CAMP PHUKET ADULTS ONLY 5★\nТаиланд · Пхукет\n\nУютная зеленая территория с полностью укомплектованными люкс-шатрами для размещения.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c9773baa5d36348236851f2480243129c214e5aba7b3b83f89c2e756ddd29ec3",
+      "url": null,
+      "cover": "wave-b/129941.png"
+    },
+    {
+      "tvid": 359,
+      "catalog_id": 150,
+      "name": "PRIMA LIFE MAKADI",
+      "text": "PRIMA LIFE MAKADI 5★\nЕгипет · Хургада\n\nНомерной фонд отеля насчитывает 334 номера.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "365e8ee6f90538c760b613756f6eb2e0d97cb3e4dd4973e58b6414a0f0d967fd",
+      "url": null,
+      "cover": "wave-b/359.png"
+    },
+    {
+      "tvid": 372,
+      "catalog_id": 157,
+      "name": "REEF OASIS BLUE BAY",
+      "text": "REEF OASIS BLUE BAY 5★\nЕгипет · Шарм-эль-Шейх\n\nОтель состоит из 1-2-этажных корпусов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "96be5d20d2b4dd471bd0868be0091f5d7201b74228981f148deea058e19cea8e",
+      "url": null,
+      "cover": "wave-b/372.png"
+    },
+    {
+      "tvid": 677,
+      "catalog_id": 309,
+      "name": "BEYOND RESORT KARON ADULTS ONLY 18+",
+      "text": "BEYOND RESORT KARON ADULTS ONLY 18+ 4★\nТаиланд · Пхукет\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "2a40b02e0d51489727ae47ccb17d79850ba1feeed520e2752430d38090b870b8",
+      "url": null,
+      "cover": "wave-b/677.png"
+    },
+    {
+      "tvid": 728,
+      "catalog_id": 328,
+      "name": "NOVOTEL PHUKET RESORT",
+      "text": "NOVOTEL PHUKET RESORT 4★\nТаиланд · Пхукет\n\nСостоит из девяти 2-4-этажных зданий, есть 4 лифта.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "d60824528987ebe59adfc6616539fa20466b6e9cb7a046c1133718585af422ef",
+      "url": null,
+      "cover": "wave-b/728.png"
+    },
+    {
+      "tvid": 22676,
+      "catalog_id": 1907,
+      "name": "SOFITEL DUBAI THE PALM RESORT & SPA",
+      "text": "SOFITEL DUBAI THE PALM RESORT & SPA 5★\nОАЭ · Дубай\n\nОтель состоит из главного 5-этажного здания, трех зданий апартаментов, двух зданий Beach Suites и четырех вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "af46a00bd7a0d11c0b682c8284a06f35241f5d2a6edb60509f23fc9e20b4dcc5",
+      "url": null,
+      "cover": "wave-b/22676.png"
+    },
+    {
+      "tvid": 44669,
+      "catalog_id": 2394,
+      "name": "ROYAL M HOTEL BY GEWAN FUJAIRAH",
+      "text": "ROYAL M HOTEL BY GEWAN FUJAIRAH 5★\nОАЭ · Фуджейра\n\n20-этажное здание отеля, всего 221 номер, включая люксы и клубные номера.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5e370450940150fd60e235b4aed31748a268a8fe2b9e5e13af8aacd0b7c6b904",
+      "url": null,
+      "cover": "wave-b/44669.png"
+    },
+    {
+      "tvid": 46068,
+      "catalog_id": 2424,
+      "name": "FURAVERI ISLAND RESORT & SPA",
+      "text": "FURAVERI ISLAND RESORT & SPA 5★\nМальдивы · Мальдивы\n\nК размещению доступны 169 вилл и резиденций.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "936c7e73a816fb21b818ec9e9f4b15cb37b7e51f3ee16e8b638a5fa551f696b0",
+      "url": null,
+      "cover": "wave-b/46068.png"
+    },
+    {
+      "tvid": 118906,
+      "catalog_id": 3836,
+      "name": "SENTIDO REEF OASIS SUAKIN RESORT & SPA",
+      "text": "SENTIDO REEF OASIS SUAKIN RESORT & SPA 5★\nЕгипет · Марса Алам\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "d61729f54b70c6a9905f1990470698a86f0cafe13c8a230b021de5af75c235f5",
+      "url": null,
+      "cover": "wave-b/118906.png"
+    },
+    {
+      "tvid": 438,
+      "catalog_id": 196,
+      "name": "FANTAZIA RESORT MARSA ALAM",
+      "text": "FANTAZIA RESORT MARSA ALAM 5★\nЕгипет · Марса Алам\n\nТерритория отеля разделена на две части.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "ecdc33824e1fb89120539e4d1581fa02f88ef379dce2dd460f04bdf1bc296229",
+      "url": null,
+      "cover": "wave-b/438.png"
+    },
+    {
+      "tvid": 1108,
+      "catalog_id": 494,
+      "name": "CLUB KASTALIA HOLIDAY VILLAGE",
+      "text": "CLUB KASTALIA HOLIDAY VILLAGE 5★\nТурция · Аланья\n\nВключает в себя два 3-этажных здания с лифтами, 3-этажный корпус с лифтами и восемь бунгало.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "adfbfdcd4a7a94671d3499bdd45409d70171644eea15636ea2eb134c806ab963",
+      "url": null,
+      "cover": "wave-b/1108.png"
+    },
+    {
+      "tvid": 1554,
+      "catalog_id": 740,
+      "name": "THE MARMARA ANTALYA",
+      "text": "THE MARMARA ANTALYA 5★\nТурция · Анталья\n\nСостоит из главного 14-этажного здания и дополнительного корпуса круглой формы с обзором в 360 градусов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "54846dd04068fc1a84ace564758a7a07d3dfbc1c3a360f00d5480343f3e92876",
+      "url": null,
+      "cover": "wave-b/1554.png"
+    },
+    {
+      "tvid": 4920,
+      "catalog_id": 1352,
+      "name": "GOLDEN COAST RESORT & SPA",
+      "text": "GOLDEN COAST RESORT & SPA 4★\nВьетнам · Фантьет\n\nСостоит из 3-этажного здания и комплекса бунгало и вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "66f2eb6723865ddedc16e1106cfeccbb1ebc333464b9f3fb1700ee7187903f2f",
+      "url": null,
+      "cover": "wave-b/4920.png"
+    },
+    {
+      "tvid": 22619,
+      "catalog_id": 1897,
+      "name": "OCEAN DUNES RESORT",
+      "text": "OCEAN DUNES RESORT 4★\nВьетнам · Фантьет\n\nСостоит из 6-этажного здания и комплекса вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "2b8a606ed483ada26b077c488c7a8d144367bc6d07de2dff5467a768e9caf59b",
+      "url": null,
+      "cover": "wave-b/22619.png"
+    },
+    {
+      "tvid": 37225,
+      "catalog_id": 2234,
+      "name": "MUONG THANH LUXURY NHA TRANG",
+      "text": "MUONG THANH LUXURY NHA TRANG 5★\nВьетнам · Нячанг\n\nСостоит из главного 47-этажного здания (есть 8 лифтов).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9fbc2288c155e775c5c3ef3478ac5e95223f584c3f0e7d50c6c4f7ed41ce48dd",
+      "url": null,
+      "cover": "wave-b/37225.png"
+    },
+    {
+      "tvid": 39260,
+      "catalog_id": 2290,
+      "name": "XPERIENCE KIROSEIZ PREMIER",
+      "text": "XPERIENCE KIROSEIZ PREMIER 5★\nЕгипет · Шарм-эль-Шейх\n\nОтель состоит из главного 4-этажного здания и отдельно стоящих 3-этажных зданий (4 лифта).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "d589a7301a98105739b5b18d525ccccc94c59295ee410e558f0bc38ef500b038",
+      "url": null,
+      "cover": "wave-b/39260.png"
+    },
+    {
+      "tvid": 43649,
+      "catalog_id": 2371,
+      "name": "NOVOTEL MARSA ALAM",
+      "text": "NOVOTEL MARSA ALAM 5★\nЕгипет · Марса Алам\n\nОтель состоит из 13 корпусов, количество номеров — 268.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "850e5d1e5aab3bdf38bd92475a939323c04da2eefd3674a352c58a8c21cfe642",
+      "url": null,
+      "cover": "wave-b/43649.png"
+    },
+    {
+      "tvid": 50834,
+      "catalog_id": 2499,
+      "name": "HILTON DUBAI AL HABTOOR CITY",
+      "text": "HILTON DUBAI AL HABTOOR CITY 5★\nОАЭ · Дубай\n\nОтель состоит из одного 44-этажного здания, есть 12 лифтов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "06704fe9ba426fbaaab008ba938bd5ec4c7f4f9d47dc1df6d573efe2374c4c1d",
+      "url": null,
+      "cover": "wave-b/50834.png"
+    },
+    {
+      "tvid": 51002,
+      "catalog_id": 2505,
+      "name": "CREST RESORT & POOL VILLAS",
+      "text": "CREST RESORT & POOL VILLAS 5★\nТаиланд · Пхукет\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1851688e522a673cb6277e8969487046556527efcbf6a13f312d6c1082329634",
+      "url": null,
+      "cover": "wave-b/51002.png"
+    },
+    {
+      "tvid": 75042,
+      "catalog_id": 3285,
+      "name": "CALYPTUS KIRMAN PREMIUM",
+      "text": "CALYPTUS KIRMAN PREMIUM 5★\nТурция · Сиде\n\nОтель состоит из одного семиэтажного здания.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "54293a078b5ecb250bf79f4854d27aa9244d91d9e1070aeaf5b839074560dfaa",
+      "url": null,
+      "cover": "wave-b/75042.png"
+    },
+    {
+      "tvid": 78385,
+      "catalog_id": 3398,
+      "name": "GRAND MERCURE KHAO LAK BANGSAK",
+      "text": "GRAND MERCURE KHAO LAK BANGSAK 5★\nТаиланд · Као Лак\n\nСостоит из двадцати четырех 2-3-этажных зданий построенных в стиле традиционной тайской архитектуры.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "2abc84e94f8cbe853b350d66cb146541cabed7f8cbaa9748d2b611189debdb70",
+      "url": null,
+      "cover": "wave-b/78385.png"
+    },
+    {
+      "tvid": 128495,
+      "catalog_id": 3962,
+      "name": "AMIANA RESORT CAM RANH",
+      "text": "AMIANA RESORT CAM RANH 5★\nВьетнам · Камрань\n\nВключает в себя два 10-этажных здания с лифтами и сто пятнадцать 2-этажных вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "89004d568806deb70a3368c13ca796a88e42b62e306551c402b6e71d886a2a82",
+      "url": null,
+      "cover": "wave-b/128495.png"
+    },
+    {
+      "tvid": 234,
+      "catalog_id": 75,
+      "name": "SHARM GRAND PLAZA RESORT",
+      "text": "SHARM GRAND PLAZA RESORT 5★\nЕгипет · Шарм-эль-Шейх\n\nОтель состоит из главного 2-этажного здания и 3-этажных 6 зданий.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0b19e4007481c964d0900352d32286b5e52d51fa69acb9c2e1e7da012309a6c3",
+      "url": null,
+      "cover": "wave-b/234.png"
+    },
+    {
+      "tvid": 307,
+      "catalog_id": 119,
+      "name": "MAKADI PALACE",
+      "text": "MAKADI PALACE 5★\nЕгипет · Хургада\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0719725cefea2ab5be3642f4805f532aa4f8c85de2188abcbcb6139e4ca9763c",
+      "url": null,
+      "cover": "wave-b/307.png"
+    },
+    {
+      "tvid": 4040,
+      "catalog_id": 1223,
+      "name": "DIAMOND BAY RESORT & SPA",
+      "text": "DIAMOND BAY RESORT & SPA 5★\nВьетнам · Нячанг\n\nОтель состоит из главного здания и отдельно стоящих бунгало.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c900310625b6f9be645872a59a7348810589d573eed63d3b35064e894c2402b8",
+      "url": null,
+      "cover": "wave-b/4040.png"
+    },
+    {
+      "tvid": 5545,
+      "catalog_id": 1375,
+      "name": "ROYAL ALHAMBRA PALACE",
+      "text": "ROYAL ALHAMBRA PALACE 5★\nТурция · Сиде\n\nСостоит из 7-этажного здания с лифтами (8 блоков).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8abc9d57e4bad2ac06edb67545c6bc1b5f8a7b921c15e5374f437c90c156f940",
+      "url": null,
+      "cover": "wave-b/5545.png"
+    },
+    {
+      "tvid": 22770,
+      "catalog_id": 1915,
+      "name": "NOVOTEL PHUKET KAMALA BEACH",
+      "text": "NOVOTEL PHUKET KAMALA BEACH 4★\nТаиланд · Пхукет\n\nВключает в себя пять 4-этажных зданий с лифтами и четырнадцать 2-этажных вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "045871db8f105e2fe1bbc99cfab85a17d82c1922e3c0c5296db41f8f2865fb5e",
+      "url": null,
+      "cover": "wave-b/22770.png"
+    },
+    {
+      "tvid": 28470,
+      "catalog_id": 2037,
+      "name": "TUI MAGIC LIFE JACARANDA",
+      "text": "TUI MAGIC LIFE JACARANDA 5★\nТурция · Сиде\n\nОтель состоит из главного пятиэтажного здания и комплекса трёхэтажных бунгало.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "b959c28fbcccaf409361949894960df184351f83d5d78156dfeb2224f4b43903",
+      "url": null,
+      "cover": "wave-b/28470.png"
+    },
+    {
+      "tvid": 33324,
+      "catalog_id": 2177,
+      "name": "BEST WESTERN PATONG BEACH",
+      "text": "BEST WESTERN PATONG BEACH 4★\nТаиланд · Пхукет\n\nОтель представляет собой одно 7-этажное здание, включает 224 номера.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "bf064480b12be2caae04329be73092c279f543f8b4a2d94856c6fe42a351b802",
+      "url": null,
+      "cover": "wave-b/33324.png"
+    },
+    {
+      "tvid": 67099,
+      "catalog_id": 3044,
+      "name": "CANVAS DUBAI MGALLERY BY SOFITEL",
+      "text": "CANVAS DUBAI MGALLERY BY SOFITEL 5★\nОАЭ · Дубай\n\nОтель занимает одно 7-этажное здание, есть 2 лифта, всего 164 номера.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9cd97ac80b1b7f07ca480b007f730e2e1f1f9c888488fb7ac9464655eea05dd9",
+      "url": null,
+      "cover": "wave-b/67099.png"
+    },
+    {
+      "tvid": 121821,
+      "catalog_id": 3858,
+      "name": "ROYAL ATLANTIS ICON",
+      "text": "ROYAL ATLANTIS ICON 5★\nТурция · Сиде\n\nСостоит из 6-этажного основного здания и 3-этажного здания Island.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "355ea6d1d3ffd1a837841e0cb32d6e36402fff7ff172af3d5c78fc8def12f4b8",
+      "url": null,
+      "cover": "wave-b/121821.png"
+    },
+    {
+      "tvid": 1615,
+      "catalog_id": 781,
+      "name": "BODRUM HOLIDAY RESORT & SPA",
+      "text": "BODRUM HOLIDAY RESORT & SPA 5★\nТурция · Бодрум\n\nВключает в себя 6-этажное здание с лифтами, 1-этажный корпус без лифта и девять 3-этажных блоков Club без лифта.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "fb7872a86f74a0ecdffd514973bf1497aa8f9e1c6a1038f5df346435383f804d",
+      "url": null,
+      "cover": "wave-b/1615.png"
+    },
+    {
+      "tvid": 4518,
+      "catalog_id": 1344,
+      "name": "THE RADISSON BLU RESORT FUJAIRAH",
+      "text": "THE RADISSON BLU RESORT FUJAIRAH 5★\nОАЭ · Фуджейра\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9d171b3229551efb6d2d6351d15296b6ead8f10508431263ea3662f58e5a66a7",
+      "url": null,
+      "cover": "wave-b/4518.png"
+    },
+    {
+      "tvid": 8125,
+      "catalog_id": 1428,
+      "name": "ROYAL PHAWADEE VILLAGE RESORT",
+      "text": "ROYAL PHAWADEE VILLAGE RESORT 4★\nТаиланд · Пхукет\n\nОтель состоит из одного трёхэтажного здания и нескольких коттеджей.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "3bce47c4e8005d178c3971e5b42694a0340c08a82cd6062cd78d5331e59ec2a1",
+      "url": null,
+      "cover": "wave-b/8125.png"
+    },
+    {
+      "tvid": 37209,
+      "catalog_id": 2231,
+      "name": "ROYAL TAJ MAHAL HOTEL",
+      "text": "ROYAL TAJ MAHAL HOTEL 5★\nТурция · Сиде\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a089ff6688dc1c64dc62b6d305fceb2fa21e38caadcda49e830b92bd0641241e",
+      "url": null,
+      "cover": "wave-b/37209.png"
+    },
+    {
+      "tvid": 107941,
+      "catalog_id": 3697,
+      "name": "WYNDHAM GARDEN NAITHON PHUKET",
+      "text": "WYNDHAM GARDEN NAITHON PHUKET 5★\nТаиланд · Пхукет\n\nОтель имеет 118 номеров, состоит из 5-этажного здания с 2 лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "fac3dd8aa6f9c765722a4885ed8a6cdc42cdd02e1391c457ceec12e163a82446",
+      "url": null,
+      "cover": "wave-b/107941.png"
+    },
+    {
+      "tvid": 67903,
+      "catalog_id": 3067,
+      "name": "MUONG THANH LUXURY VIEN TRIEU",
+      "text": "MUONG THANH LUXURY VIEN TRIEU 5★\nВьетнам · Нячанг\n\nСостоит из 40-этажного здания, оборудованного 8 лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "173f73273efe0cf9af9f596e1b94617f6f798f6677bd562a65d734dc94c72f4a",
+      "url": null,
+      "cover": "wave-b/67903.png"
+    },
+    {
+      "tvid": 113052,
+      "catalog_id": 3772,
+      "name": "THE LITTLE SHORE KHAO LAK BY KATATHANI",
+      "text": "THE LITTLE SHORE KHAO LAK BY KATATHANI 5★\nТаиланд · Као Лак\n\nОтель «The Little Shore Khao Lak by Katathani» находится в городе Кхаулак, в пешей доступности до пляжа Hat Nang Thong.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "e6e2f7faae8be3d609be0c50a74e82162e8ce19147e502d84bdfb83771bb0862",
+      "url": null,
+      "cover": "wave-b/113052.png"
+    },
+    {
+      "tvid": 122841,
+      "catalog_id": 3863,
+      "name": "SENTIDO NAGA BAY",
+      "text": "SENTIDO NAGA BAY 5★\nЕгипет · Хургада\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "564eea83c59cd3013ad4febc4d77a9a59c79a2525ab422dd9b372d242265a58b",
+      "url": null,
+      "cover": "wave-b/122841.png"
+    },
+    {
+      "tvid": 150898,
+      "catalog_id": 4074,
+      "name": "SWISS BELVILLAS SOLAVITA BINH TIEN",
+      "text": "SWISS BELVILLAS SOLAVITA BINH TIEN 4★\nВьетнам · Камрань\n\nКомплекс состоит из отдельных вилл с оборудованными спальнями, гостиной зоной, кухней и террасой.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1a54ec47b73b214f779547a26265bc0dccae11f656de42ed796a49121ff65dee",
+      "url": null,
+      "cover": "wave-b/150898.png"
+    },
+    {
+      "tvid": 8114,
+      "catalog_id": 4812,
+      "name": "RAMADA RESORT BY WYNDHAM KHAO LAK",
+      "text": "RAMADA RESORT BY WYNDHAM KHAO LAK 4★\nТаиланд · Као Лак\n\nСостоит из пяти 2-3 этажных зданий и 16 вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "dcaf46f9e8822c926caf554fa3cedd5eba2853143469a4b981404c354ee1df51",
+      "url": null,
+      "cover": "wave-b/8114.png"
+    },
+    {
+      "tvid": 24940,
+      "catalog_id": 1976,
+      "name": "CONRAD DUBAI",
+      "text": "CONRAD DUBAI 5★\nОАЭ · Дубай\n\nОтель представляет собой одно 52-этажное здание с лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "72006e9f458de56de44ad50acf9098aaa455ef50f93e0df7ce77a138400171df",
+      "url": null,
+      "cover": "wave-b/24940.png"
+    },
+    {
+      "tvid": 60233,
+      "catalog_id": 2775,
+      "name": "NOKU MALDIVES",
+      "text": "NOKU MALDIVES 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "93961198eda12f2a306ab4ed163972123d0dfb3f06a6f502e4c308a5149dc6c3",
+      "url": null,
+      "cover": "wave-b/60233.png"
+    },
+    {
+      "tvid": 76112,
+      "catalog_id": 5221,
+      "name": "MELAS HOTEL ISTANBUL",
+      "text": "MELAS HOTEL ISTANBUL 5★\nТурция · Стамбул\n\nОтель состоит из 10-этажного здания с лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8652f85f2db77c475612b4511035f31c867684c620debc517dc5757ae567ade5",
+      "url": null,
+      "cover": "wave-b/76112.png"
+    },
+    {
+      "tvid": 78210,
+      "catalog_id": 6240,
+      "name": "THE WB ABU DHABI CURIO COLLECTION BY HILTON",
+      "text": "THE WB ABU DHABI CURIO COLLECTION BY HILTON 5★\nОАЭ · Абу-Даби\n\nВ шестиэтажном здании отеля 257 номеров.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9a32acfbd4d1bed1951ceb6d0d87f4fe003f07a3631ddf176ce3790fa6fc1ced",
+      "url": null,
+      "cover": "wave-b/78210.png"
+    },
+    {
+      "tvid": 537,
+      "catalog_id": 4346,
+      "name": "AMANPURI",
+      "text": "AMANPURI 5★\nТаиланд · Пхукет\n\nОтель — флагман компании Aman, расположен на собственном полуострове западного побережья Пхукета.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "4f2cc68dee4a70054006b9a75414c51d29fa0c5b0f896438ac445b657184a2c9",
+      "url": null,
+      "cover": "wave-b/537.png"
+    },
+    {
+      "tvid": 651,
+      "catalog_id": 4374,
+      "name": "HOLIDAY INN PATTAYA",
+      "text": "HOLIDAY INN PATTAYA 4★\nТаиланд · Паттайя\n\nОтель состоит из двух корпусов: Executive Tower (25 этажей) и Bay Tower (26 этажей).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "76dd4f153d826b715142676b75a9e753595516c3ad82411e37f223e7911860c6",
+      "url": null,
+      "cover": "wave-b/651.png"
+    },
+    {
+      "tvid": 773,
+      "catalog_id": 4400,
+      "name": "SALA SAMUI CHOENGMON BEACH RESORT",
+      "text": "SALA SAMUI CHOENGMON BEACH RESORT 5★\nТаиланд · Самуи\n\nОтель находится на северо-востоке острова Самуи, в 15 минутах езды от торговых и развлекательных заведений в Chaweng Beach.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "bf170b67c2e0d64c458defe66eac55e0c96efcc6612ac636640afce22d7f9402",
+      "url": null,
+      "cover": "wave-b/773.png"
+    },
+    {
+      "tvid": 4957,
+      "catalog_id": 4746,
+      "name": "VICTORIA HOI AN BEACH RESORT & SPA",
+      "text": "VICTORIA HOI AN BEACH RESORT & SPA 4★\nВьетнам · Хой Ан\n\nСостоит из двух 2-х этажных корпусов, 1-2-х этажных коттеджей, 1-этажных вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "598591132bae02bc790580e6d2dc7c7607230a18af1c98ed43d30fff0dcecf57",
+      "url": null,
+      "cover": "wave-b/4957.png"
+    },
+    {
+      "tvid": 23287,
+      "catalog_id": 1942,
+      "name": "ST. REGIS ABU DHABI",
+      "text": "ST. REGIS ABU DHABI 5★\nОАЭ · Абу-Даби\n\nОтель располагается в 2-х башнях Nation Towers Abu Dhabi и занимает 1-3 и 33-49 этажи.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "6ca175c7ffc1f79ecb11d1c3c90d408c80d38600cb02ecf620f5c58432b1dfec",
+      "url": null,
+      "cover": "wave-b/23287.png"
+    },
+    {
+      "tvid": 28505,
+      "catalog_id": 5557,
+      "name": "LIMAK EURASIA LUXURY",
+      "text": "LIMAK EURASIA LUXURY 5★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9f87f7860b010c33de61471b0a42e082d4690a016b2a055a33242ac2506d5f06",
+      "url": null,
+      "cover": "wave-b/28505.png"
+    },
+    {
+      "tvid": 41150,
+      "catalog_id": 2305,
+      "name": "MUONG THANH GRAND DA NANG",
+      "text": "MUONG THANH GRAND DA NANG 4★\nВьетнам · Дананг\n\nОтель находится на восточном берегу реки Хан, рядом с пляжем Дананга.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8d89b24003b2f83868f32ef79b5c59f398ec215fd7719bfd44674614674a42bd",
+      "url": null,
+      "cover": "wave-b/41150.png"
+    },
+    {
+      "tvid": 47468,
+      "catalog_id": 2448,
+      "name": "GRAND TOURANE",
+      "text": "GRAND TOURANE 5★\nВьетнам · Дананг\n\nОтель состоит из одного 20-этажного здания, оборудованного 3 лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "feb3e56b6cc16e529df3a0b5ca142c5f8f06cc9ab5e4d025946723522bb4a023",
+      "url": null,
+      "cover": "wave-b/47468.png"
+    },
+    {
+      "tvid": 59604,
+      "catalog_id": 5941,
+      "name": "SALA SAMUI CHAWENG BEACH RESORT",
+      "text": "SALA SAMUI CHAWENG BEACH RESORT 5★\nТаиланд · Самуи\n\nОтель расположен на берегу моря на пляже Чавенг, в районе с развитой туристической инфраструктурой.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "e8c67e8ae70426fdadaa84ce0b4a75b2048d3aee8f63bf16a8c078569a6c0b30",
+      "url": null,
+      "cover": "wave-b/59604.png"
+    },
+    {
+      "tvid": 61579,
+      "catalog_id": 5952,
+      "name": "CAMIA RESORT & SPA",
+      "text": "CAMIA RESORT & SPA 4★\nВьетнам · Фукуок\n\nОтель находится на пляже Онг Ланг на острове Фукуок.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0593a3487ea723bcc9490dc5b27578edee0f0a435a9f8a35078e506f8de8ecdc",
+      "url": null,
+      "cover": "wave-b/61579.png"
+    },
+    {
+      "tvid": 650,
+      "catalog_id": 298,
+      "name": "HOLIDAY INN RESORT PHUKET",
+      "text": "HOLIDAY INN RESORT PHUKET 4★\nТаиланд · Пхукет\n\nСостоит из 6-этажного корпуса Main Wing и 5-этажного корпуса Busakorn Wing.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "3e88f07698b30854ba90e035593b06b45d6ef6a725edad8cdcc33a520494024e",
+      "url": null,
+      "cover": "wave-b/650.png"
+    },
+    {
+      "tvid": 4058,
+      "catalog_id": 1234,
+      "name": "NOVOTEL NHA TRANG",
+      "text": "NOVOTEL NHA TRANG 4★\nВьетнам · Нячанг\n\nСостоит из главного 18-этажного здания (есть 2 лифта).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "78d034c578c4d903aee073a0db7f848d555bfb14f962479167689bf5c135dc35",
+      "url": null,
+      "cover": "wave-b/4058.png"
+    },
+    {
+      "tvid": 4088,
+      "catalog_id": 1252,
+      "name": "VICTORIA BEACH RESORT & SPA",
+      "text": "VICTORIA BEACH RESORT & SPA 4★\nВьетнам · Фантьет\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "46edda7a38dc55db42bd57ca3a399f05a151ef7b7fa6ba598ed1a2b3e8e21fbc",
+      "url": null,
+      "cover": "wave-b/4088.png"
+    },
+    {
+      "tvid": 22663,
+      "catalog_id": 10301,
+      "name": "MANDARAVA RESORT & SPA",
+      "text": "MANDARAVA RESORT & SPA 5★\nТаиланд · Пхукет\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "ba3e0dc63c1eb330bf8600ebc0e600906c84511d980e44167b5894c51f898553",
+      "url": null,
+      "cover": "wave-b/22663.png"
+    },
+    {
+      "tvid": 44491,
+      "catalog_id": 2387,
+      "name": "INTERCONTINENTAL DUBAI MARINA",
+      "text": "INTERCONTINENTAL DUBAI MARINA 5★\nОАЭ · Дубай\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "7e3b5288b25d7bafbd661c85c79d1b8d92da9e24a6d016d7eedf247dc161046a",
+      "url": null,
+      "cover": "wave-b/44491.png"
+    },
+    {
+      "tvid": 77595,
+      "catalog_id": 6223,
+      "name": "SUNDIA EXCLUSIVE BY LIBERTY FETHIYE ADULTS ONLY 16+",
+      "text": "SUNDIA EXCLUSIVE BY LIBERTY FETHIYE ADULTS ONLY 16+ 5★\nТурция · Фетхие\n\nСостоит из главного 5-этажного здания (блок А) и двух 5-этажных доп.корпусов (блоки В и С), есть лифты.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "483329ecc7a1265a72b8bc6a99ef74e87b05611ee2b932f2d55fd2b31d71d913",
+      "url": null,
+      "cover": "wave-b/77595.png"
+    },
+    {
+      "tvid": 129041,
+      "catalog_id": 3978,
+      "name": "WYNDHAM SOLEIL DANANG HOTEL",
+      "text": "WYNDHAM SOLEIL DANANG HOTEL 5★\nВьетнам · Дананг\n\nОтель располагается в городе Дананг.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "89b6f34a2aa1219c931edad855af867c7542852af66ad5ad31263f8636c2bb9d",
+      "url": null,
+      "cover": "wave-b/129041.png"
+    },
+    {
+      "tvid": 581,
+      "catalog_id": 264,
+      "name": "BEST WESTERN PREMIER BANGTAO BEACH RESORT & SPA",
+      "text": "BEST WESTERN PREMIER BANGTAO BEACH RESORT & SPA 4★\nТаиланд · Пхукет\n\nСостоит из главного 5-этажного здания, четырех бунгало и 9-ти вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "28913a3d50c492463a4d3a3856baecdd0d2e825c99175f8c20bd3a76a2fcabf3",
+      "url": null,
+      "cover": "wave-b/581.png"
+    },
+    {
+      "tvid": 1428,
+      "catalog_id": 673,
+      "name": "SWANDOR HOTELS & RESORTS KEMER",
+      "text": "SWANDOR HOTELS & RESORTS KEMER 5★\nТурция · Кемер\n\n1 основное здание, 6 корпусов Club (3 этажа, лифты есть)\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "d88ddc5b1d11649b26666ea929d8a135832f23b4fd29ee72e148ac783e3bf09a",
+      "url": null,
+      "cover": "wave-b/1428.png"
+    },
+    {
+      "tvid": 46727,
+      "catalog_id": 2438,
+      "name": "NIKKI BEACH RESORT & SPA",
+      "text": "NIKKI BEACH RESORT & SPA 5★\nОАЭ · Дубай\n\nОтель включает главное четырёхэтажное здание, дополнительный двухэтажный корпус и 15 одноэтажных вилл с частными бассейнами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "48a535ffdac53eb75b13e70b7ef212240823625179cfe3e5590ff7b37d72fd8b",
+      "url": null,
+      "cover": "wave-b/46727.png"
+    },
+    {
+      "tvid": 78317,
+      "catalog_id": 14001,
+      "name": "OCEAN BAY RESORT & SPA PHU QUOC",
+      "text": "OCEAN BAY RESORT & SPA PHU QUOC 5★\nВьетнам · Фукуок\n\nУютный отель рядом с песчаным пляжем на острове Фукуок.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "993769fbbbf9d680afd8788a5784cb65634f9df3bdd9b19072431f6807846617",
+      "url": null,
+      "cover": "wave-b/78317.png"
+    },
+    {
+      "tvid": 111406,
+      "catalog_id": 3745,
+      "name": "GRAND OCEAN BAY RESORT & SPA PHU QUOC",
+      "text": "GRAND OCEAN BAY RESORT & SPA PHU QUOC 5★\nВьетнам · Фукуок\n\nСостоит из 37 бунгало и 17 вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "02aad5d31e7e511b7a9323fbef2881db2752b748367971041a095ffd17321385",
+      "url": null,
+      "cover": "wave-b/111406.png"
+    },
+    {
+      "tvid": 1083,
+      "catalog_id": 4425,
+      "name": "CLUB FELICIA VILLAGE",
+      "text": "CLUB FELICIA VILLAGE 5★\nТурция · Сиде\n\nСостоит из 15-ти 2-этажных бунгало.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "95f5ff5002163f39ed7dc565d1aa8bc99afe5ede9a772e54ffa20054af927b7a",
+      "url": null,
+      "cover": "wave-b/1083.png"
+    },
+    {
+      "tvid": 44442,
+      "catalog_id": 2386,
+      "name": "ROYAL HOI AN MGALLERY",
+      "text": "ROYAL HOI AN MGALLERY 5★\nВьетнам · Хой Ан\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c6495c1ef2c53096d807cafd3a846a04b5ef9a2c9cab575372eaece79b006b49",
+      "url": null,
+      "cover": "wave-b/44442.png"
+    },
+    {
+      "tvid": 59084,
+      "catalog_id": 5927,
+      "name": "TUI MAGIC LIFE SARIGERME",
+      "text": "TUI MAGIC LIFE SARIGERME 5★\nТурция · Даламан\n\nОтель состоит из главного 5-этажного корпуса и двадцати семи 2-этажных бунгало.Всего 253 номера.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "862eac8253fb1c2bf37f281fd7818bc3cafcf4e936a2c2049961378bd9784f0c",
+      "url": null,
+      "cover": "wave-b/59084.png"
+    },
+    {
+      "tvid": 65342,
+      "catalog_id": 13139,
+      "name": "SIDE ROYAL STYLE HOTEL",
+      "text": "SIDE ROYAL STYLE HOTEL 5★\nТурция · Сиде\n\nОтель состоит из одного 6 этажного здания.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9d63bdee1ab8d551fa3d123868bfba0d1c48d2ff637da6840f616706d72ffe40",
+      "url": null,
+      "cover": "wave-b/65342.png"
+    },
+    {
+      "tvid": 127001,
+      "catalog_id": 3921,
+      "name": "THE STANDARD PATTAYA NA JOMTIEN",
+      "text": "THE STANDARD PATTAYA NA JOMTIEN 5★\nТаиланд · Паттайя\n\nОтель состоит из одного высокого здания и нескольких дополнительных корпусов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "18f52dcb0abe91ffed4cf2d96c1d01e6c3dae1f0638b06f88362f184a77e1237",
+      "url": null,
+      "cover": "wave-b/127001.png"
+    },
+    {
+      "tvid": 1064,
+      "catalog_id": 4422,
+      "name": "KAYA SIDE",
+      "text": "KAYA SIDE 5★\nТурция · Сиде\n\nОтель состоит из одного 4-этажного здания Main Building и одного 3-этажного здания Superior.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "71b9fb4186bd25f70f8b4b51beda00adb88b15aed63f27c4123ff88aec301fa7",
+      "url": null,
+      "cover": "wave-b/1064.png"
+    },
+    {
+      "tvid": 1111,
+      "catalog_id": 4193,
+      "name": "CLUB MARCO POLO",
+      "text": "CLUB MARCO POLO 5★\nТурция · Кемер\n\nОтель состоит из главного здания, дополнительного корпуса, а также 12 двухэтажных и трёхэтажных бунгало.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "64a408cd8e98c005dd7bf3a9bb2a5871faabf82a4939a76d11fb48c3a097cafd",
+      "url": null,
+      "cover": "wave-b/1111.png"
+    },
+    {
+      "tvid": 22771,
+      "catalog_id": 1916,
+      "name": "NOVOTEL RAYONG RIM PAE RESORT",
+      "text": "NOVOTEL RAYONG RIM PAE RESORT 4★\nТаиланд · Районг\n\nСостоит из двух 3-этажных зданий, есть лифт.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5528359eba5056951c8d5841eea09379ba436ae63826d8b510f888f9e0278098",
+      "url": null,
+      "cover": "wave-b/22771.png"
+    },
+    {
+      "tvid": 38299,
+      "catalog_id": 2277,
+      "name": "THE LEAF OCEANSIDE BY KATATHANI RESORT",
+      "text": "THE LEAF OCEANSIDE BY KATATHANI RESORT 4★\nТаиланд · Као Лак\n\nОтель состоит из комплекса 2-этажных корпусов и 12 вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0cbe0b7fe6e7981a359bec90690f5c8e85612a4cd2e8951b5df512ec37322957",
+      "url": null,
+      "cover": "wave-b/38299.png"
+    },
+    {
+      "tvid": 47023,
+      "catalog_id": 5772,
+      "name": "SIDE ROYAL PALACE HOTEL & SPA",
+      "text": "SIDE ROYAL PALACE HOTEL & SPA 5★\nТурция · Сиде\n\nОтель состоит из 6-ти этажного здания (3 лифта).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "28f792895f636dd66bea8d500a91f6817e51a30552a65aa93dfa3562dced3c0f",
+      "url": null,
+      "cover": "wave-b/47023.png"
+    },
+    {
+      "tvid": 103733,
+      "catalog_id": 3674,
+      "name": "CLEOPATRA LUXURY RESORT NORTH COAST SIDI HENEISH",
+      "text": "CLEOPATRA LUXURY RESORT NORTH COAST SIDI HENEISH 5★\nЕгипет · Матрух\n\nКомплекс включает одно основное здание и шесть дополнительных корпусов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5f71531c547e74c28a2f4356be6434c2a8909d129467bee3ce8f36eac8158a34",
+      "url": null,
+      "cover": "wave-b/103733.png"
+    },
+    {
+      "tvid": 116757,
+      "catalog_id": 3810,
+      "name": "WYNDHAM HOI AN ROYAL BEACHFRONT RESORT & VILLAS",
+      "text": "WYNDHAM HOI AN ROYAL BEACHFRONT RESORT & VILLAS 5★\nВьетнам · Хой Ан\n\nВключает в себя два 11-этажных здания с лифтами и комплекс вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "70ca783f0d691990598094a592a0da67ae59bd50fc3b7c96e187e1c906b411ab",
+      "url": null,
+      "cover": "wave-b/116757.png"
+    },
+    {
+      "tvid": 1654,
+      "catalog_id": 4113,
+      "name": "BAIA BODRUM",
+      "text": "BAIA BODRUM 5★\nТурция · Бодрум\n\nОтель состоит из одного главного 6-этажного основного здания Main building и четырех 4-этажных зданий Annex (все номера с видом на море).Есть смежные номера.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "b4228fe84614a26a9d5395fdfb94174b8098a11c30e2cb208e296b4503722445",
+      "url": null,
+      "cover": "wave-b/1654.png"
+    },
+    {
+      "tvid": 33311,
+      "catalog_id": 2174,
+      "name": "MERCURE PATTAYA OCEAN RESORT",
+      "text": "MERCURE PATTAYA OCEAN RESORT 4★\nТаиланд · Паттайя\n\nСостоит из 15-этажного здания (есть 5 лифтов).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "3b8362e7e645fe39ced2227af4e5bec0b25bbc3fe969e92f22014733e3001478",
+      "url": null,
+      "cover": "wave-b/33311.png"
+    },
+    {
+      "tvid": 16776,
+      "catalog_id": 1769,
+      "name": "IC HOTELS AIRPORT",
+      "text": "IC HOTELS AIRPORT 5★\nТурция · Анталья\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1423d16f261f4fc5e625ad1afa3e04c2f3724b717eb3600c2d80998801965a80",
+      "url": null,
+      "cover": "wave-b/16776.png"
+    },
+    {
+      "tvid": 66299,
+      "catalog_id": 3005,
+      "name": "ADDRESS SKY VIEW",
+      "text": "ADDRESS SKY VIEW 5★\nОАЭ · Дубай\n\nОтель состоит из двух башен в 61 и 55 этажей с панорамной смотровой площадкой.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "eea0d9fead22958bbe785284c710670c5f6fde257adbf11ee2c1fd161223b4e6",
+      "url": null,
+      "cover": "wave-b/66299.png"
+    },
+    {
+      "tvid": 59912,
+      "catalog_id": 2747,
+      "name": "MUONG THANH LUXURY",
+      "text": "MUONG THANH LUXURY 5★\nВьетнам · Дананг\n\nОтель состоит из одного 40-этажного здания.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "54cccf2df8efb7824ced878bda0f302dc18e19e5cc8f1e7006dffab390b7f4ca",
+      "url": null,
+      "cover": "wave-b/59912.png"
+    },
+    {
+      "tvid": 66648,
+      "catalog_id": 4243,
+      "name": "SILK SENSE HOI AN RIVER RESORT",
+      "text": "SILK SENSE HOI AN RIVER RESORT 5★\nВьетнам · Хой Ан\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "661d91c9c7461439e3e7fdf3033f59d25b92c84390489acd07b6df1829b37ddf",
+      "url": null,
+      "cover": "wave-b/66648.png"
+    },
+    {
+      "tvid": 81420,
+      "catalog_id": 3501,
+      "name": "SAILING CLUB SIGNATURE RESORT PHU QUOC",
+      "text": "SAILING CLUB SIGNATURE RESORT PHU QUOC 5★\nВьетнам · Фукуок\n\nСостоит из главного 1-этажного здания и 100 вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a1259a5fcce996ca955ac6dda1db3d2cbaee2dcd63b1861b3e3a9a212246753a",
+      "url": null,
+      "cover": "wave-b/81420.png"
+    },
+    {
+      "tvid": 103280,
+      "catalog_id": 3666,
+      "name": "BEL MARINA HOIAN RESORT",
+      "text": "BEL MARINA HOIAN RESORT 5★\nВьетнам · Хой Ан\n\n«Bel Marina Hoi An Resort» — это курортный отель, расположенный в городе Хойан.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a1025c8e0c894f663e8d0efcf43925edbc3d39f4e4b0a2a796b242ea98bf63f1",
+      "url": null,
+      "cover": "wave-b/103280.png"
+    },
+    {
+      "tvid": 110555,
+      "catalog_id": 3732,
+      "name": "GOLDEN LOTUS",
+      "text": "GOLDEN LOTUS 4★\nВьетнам · Дананг\n\nОтель в городе Дананг, вблизи общественного песчаного пляжа.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "00a39cbca86cd8b5000be785f02b77a3467f9e4904b0595405351bceface019b",
+      "url": null,
+      "cover": "wave-b/110555.png"
+    },
+    {
+      "tvid": 122902,
+      "catalog_id": 15269,
+      "name": "EASTIN RAYONG RESORT",
+      "text": "EASTIN RAYONG RESORT 4★\nТаиланд · Районг\n\nКурортный отель расположенный прямо на берегу пляжа Пхаюн.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "3b7afd7f3632e5604d6e0e30ca58a2b155232f0960d104cca4450ded1d136085",
+      "url": null,
+      "cover": "wave-b/122902.png"
+    },
+    {
+      "tvid": 8976,
+      "catalog_id": 8957,
+      "name": "SHANGRI-LA HOTEL DUBAI",
+      "text": "SHANGRI-LA HOTEL DUBAI 5★\nОАЭ · Дубай\n\nОтель Shangri-La в Дубае предлагает 302 роскошно обставленных номера и люкса и 126 апартаментов, а также эксклюзивный клуб Horizon.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "b6e56c39c7ec3544446f97bf8ddef998d8a760cf381d4c7de321e567d5226306",
+      "url": null,
+      "cover": "wave-b/8976.png"
+    },
+    {
+      "tvid": 17646,
+      "catalog_id": 4930,
+      "name": "SULTANIA HOTEL",
+      "text": "SULTANIA HOTEL 4★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9261f65fd29918572f4e83a937c811b367c2948dd7bd1799cf30516e4e076711",
+      "url": null,
+      "cover": "wave-b/17646.png"
+    },
+    {
+      "tvid": 33714,
+      "catalog_id": 5633,
+      "name": "HOTEL INDIGO PHUKET PATONG",
+      "text": "HOTEL INDIGO PHUKET PATONG 5★\nТаиланд · Пхукет\n\nОтель состоит из одного здания.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "444b3b31c068d0ebba8236a2177ff109e3a8bf77507baec65be25ba5a89b5b3c",
+      "url": null,
+      "cover": "wave-b/33714.png"
+    },
+    {
+      "tvid": 37202,
+      "catalog_id": 2226,
+      "name": "RAFFLES ISTANBUL",
+      "text": "RAFFLES ISTANBUL 5★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5c6c5da9b28d866d53ba4847b26caba4f3437f69bc99297e592d7a1eb448d90f",
+      "url": null,
+      "cover": "wave-b/37202.png"
+    },
+    {
+      "tvid": 64952,
+      "catalog_id": 2933,
+      "name": "THE STANDARD HURUVALHI MALDIVES",
+      "text": "THE STANDARD HURUVALHI MALDIVES 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a54fb45a16c90c0421a45170b4909bc7fd35bb55294eda1ca12bab63d309d172",
+      "url": null,
+      "cover": "wave-b/64952.png"
+    },
+    {
+      "tvid": 68664,
+      "catalog_id": 13425,
+      "name": "FAMIANA GREEN VILLA",
+      "text": "FAMIANA GREEN VILLA 4★\nВьетнам · Фукуок\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "6a0756678bc93ab48791771592ff17bb3cf55726715d12f6fe128702ffc1e849",
+      "url": null,
+      "cover": "wave-b/68664.png"
+    },
+    {
+      "tvid": 70264,
+      "catalog_id": 3158,
+      "name": "HAS PATTAYA",
+      "text": "HAS PATTAYA 4★\nТаиланд · Паттайя\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c35b3ff2748063c9a9c6866a9dce41170afbf116c610ea811a2f6a941686406b",
+      "url": null,
+      "cover": "wave-b/70264.png"
+    },
+    {
+      "tvid": 74433,
+      "catalog_id": 3271,
+      "name": "CROWNE PLAZA DUBAI MARINA",
+      "text": "CROWNE PLAZA DUBAI MARINA 5★\nОАЭ · Дубай\n\nВходит в сеть отелей Crowne Plaza Hotels & Resorts.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "4911e3dc9e91697884831e6a5a50844411bdd4a37edf21afa0f244cefba6b2da",
+      "url": null,
+      "cover": "wave-b/74433.png"
+    },
+    {
+      "tvid": 80068,
+      "catalog_id": 3448,
+      "name": "BAYOU VILLAS LARA ANTALYA",
+      "text": "BAYOU VILLAS LARA ANTALYA 5★\nТурция · Анталья\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "21c945d91a527817aed5f821b2466f994cb18891163f12cac896019e577c54ae",
+      "url": null,
+      "cover": "wave-b/80068.png"
+    },
+    {
+      "tvid": 80679,
+      "catalog_id": 5251,
+      "name": "DEMIRAY HOTEL",
+      "text": "DEMIRAY HOTEL 4★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "f31764a73abeebdabdc8f5204aaef6fea9b699a84827c85c7a182d73ab6dae50",
+      "url": null,
+      "cover": "wave-b/80679.png"
+    },
+    {
+      "tvid": 83849,
+      "catalog_id": 3584,
+      "name": "HOLIDAY INN & SUITES DUBAI SCIENCE PARK",
+      "text": "HOLIDAY INN & SUITES DUBAI SCIENCE PARK 4★\nОАЭ · Дубай\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "df0a54d764924bc4208c1fae1afb3809a82d168fcc5f7634747206931f9dc95f",
+      "url": null,
+      "cover": "wave-b/83849.png"
+    },
+    {
+      "tvid": 88323,
+      "catalog_id": 3601,
+      "name": "SO/ UPTOWN DUBAI HOTEL & RESIDENCES",
+      "text": "SO/ UPTOWN DUBAI HOTEL & RESIDENCES 5★\nОАЭ · Дубай\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "f003bceb260dcb5648e34bef4b633c4304c74341215c63d23d1f07d06c69ed45",
+      "url": null,
+      "cover": "wave-b/88323.png"
+    },
+    {
+      "tvid": 108549,
+      "catalog_id": 3713,
+      "name": "THE FIRST COLLECTION WATERFRONT",
+      "text": "THE FIRST COLLECTION WATERFRONT 4★\nОАЭ · Дубай\n\nОтель состоит из одного главного корпуса, всего 23 этажа.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "3913a9be3827b437c5e75caff4ea1180d21dce3bfb178080d490a8c61c340828",
+      "url": null,
+      "cover": "wave-b/108549.png"
+    },
+    {
+      "tvid": 109321,
+      "catalog_id": 3719,
+      "name": "TUANA BROOK RESORT VILLAS",
+      "text": "TUANA BROOK RESORT VILLAS 4★\nТаиланд · Пхукет\n\nСостоит из двух одноэтажных зданий.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "44057f5918d4d9c3b424146ff5d2b50da264f5570ef531e976a1e2e261653066",
+      "url": null,
+      "cover": "wave-b/109321.png"
+    },
+    {
+      "tvid": 116751,
+      "catalog_id": 3809,
+      "name": "INTERCONTINENTAL RESIDENCES BUSINESS BAY",
+      "text": "INTERCONTINENTAL RESIDENCES BUSINESS BAY 5★\nОАЭ · Дубай\n\nОтель занимает одно 23-этажное здание, есть лифты.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "c1e2c3592a716d36f96ec2351e15a1cb51071d647500648cc0e2313167954458",
+      "url": null,
+      "cover": "wave-b/116751.png"
+    },
+    {
+      "tvid": 117121,
+      "catalog_id": 15100,
+      "name": "AKARA HOTEL PATTAYA",
+      "text": "AKARA HOTEL PATTAYA 5★\nТаиланд · Паттайя\n\nОтель находится в городе Паттайя.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8084c93dc52c0103b852082cce11432c28d18b6e64014bf669e200cfd97e4c5d",
+      "url": null,
+      "cover": "wave-b/117121.png"
+    },
+    {
+      "tvid": 117509,
+      "catalog_id": 3823,
+      "name": "PRINCES PALACE BUYUKADA",
+      "text": "PRINCES PALACE BUYUKADA 5★\nТурция · Стамбул\n\nСостоит из современного здания и отреставрированного исторического особняка в османском стиле.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "db9cb4e39f54ceaa2d9d7acbc6930dcf3d1a927a5c91e2754232271933785859",
+      "url": null,
+      "cover": "wave-b/117509.png"
+    },
+    {
+      "tvid": 124293,
+      "catalog_id": 3872,
+      "name": "BELLERIVE HOI AN HOTEL & SPA",
+      "text": "BELLERIVE HOI AN HOTEL & SPA 5★\nВьетнам · Хой Ан\n\nВключает в себя 6-этажное здание с лифтами и восемь 1-этажных вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "82dcc58a0c8e76c969a3a5dc0ed80a769ec86a6570c80def8b65b96aa7c24210",
+      "url": null,
+      "cover": "wave-b/124293.png"
+    },
+    {
+      "tvid": 124333,
+      "catalog_id": 3876,
+      "name": "SERENE NATURE HOTEL & SPA HOI AN",
+      "text": "SERENE NATURE HOTEL & SPA HOI AN 4★\nВьетнам · Хой Ан\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "5ad482571f7db9200216bf44f5dc0fabcf53f42287bf28e754db223148a84222",
+      "url": null,
+      "cover": "wave-b/124333.png"
+    },
+    {
+      "tvid": 126981,
+      "catalog_id": 3920,
+      "name": "DUSITD2 FEYDHOO MALDIVES",
+      "text": "DUSITD2 FEYDHOO MALDIVES 5★\nМальдивы · Мальдивы\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "bd53e40b40962c9f2dd669272ad4c13011edbae0823b6eb531cc3ad9a5be440a",
+      "url": null,
+      "cover": "wave-b/126981.png"
+    },
+    {
+      "tvid": 127042,
+      "catalog_id": 3923,
+      "name": "LUXTERY HOTEL",
+      "text": "LUXTERY HOTEL 4★\nВьетнам · Дананг\n\nВключает в себя 20-этажное здание с лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "46dfdb06fdcc68905a4c5fb96c06e059b8fb7a304d882a668bc651c9dc53e37f",
+      "url": null,
+      "cover": "wave-b/127042.png"
+    },
+    {
+      "tvid": 128648,
+      "catalog_id": 3968,
+      "name": "AHOY HOI AN BOUTIQUE RESORT & SPA",
+      "text": "AHOY HOI AN BOUTIQUE RESORT & SPA 4★\nВьетнам · Хой Ан\n\nКурортный спа-отель может похвастаться уникальным архитектурным стилем, сочетающим традиционную вьетнамскую архитектуру с современным дизайном.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0223417f77831acfa37545aa0a2dbdb3ce9a6644586a7f40e88737b810c673e0",
+      "url": null,
+      "cover": "wave-b/128648.png"
+    },
+    {
+      "tvid": 128843,
+      "catalog_id": 3974,
+      "name": "NESTA HOIAN RESORT AND SPA",
+      "text": "NESTA HOIAN RESORT AND SPA 5★\nВьетнам · Хой Ан\n\nОтель располагается в городе Хойан, вблизи общественного песчаного пляжа Кыадай.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "df5aadfac1f734c4bbdd8b41c91fb256a360a69258d1767b55aef753b4655b4d",
+      "url": null,
+      "cover": "wave-b/128843.png"
+    },
+    {
+      "tvid": 129298,
+      "catalog_id": 15513,
+      "name": "DAYSTAR HOTEL PHU QUOC",
+      "text": "DAYSTAR HOTEL PHU QUOC 4★\nВьетнам · Фукуок\n\nСостоит из главного 10-этажного здания (есть 2 лифта).\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "f39520ed2aeabfeec82fdb2765852fed72f74391d3cc9cc67e8d21d9b981b9c4",
+      "url": null,
+      "cover": "wave-b/129298.png"
+    },
+    {
+      "tvid": 129392,
+      "catalog_id": 3982,
+      "name": "P PARK HOTEL PATTAYA",
+      "text": "P PARK HOTEL PATTAYA 4★\nТаиланд · Паттайя\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9bc327ec699a7dd1b84f83568d789164c5811a79563634a6f88c813c126dcbed",
+      "url": null,
+      "cover": "wave-b/129392.png"
+    },
+    {
+      "tvid": 129898,
+      "catalog_id": 3990,
+      "name": "MEYYAFUSHI MALDIVES",
+      "text": "MEYYAFUSHI MALDIVES 5★\nМальдивы · Мальдивы\n\nОтель располагает 95 просторными виллами и сьютами с индивидуальными бассейнами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "40a05a20da67e5bc8b88533332cf100bbdf6b4090b745c8a70197a4286c97014",
+      "url": null,
+      "cover": "wave-b/129898.png"
+    },
+    {
+      "tvid": 133061,
+      "catalog_id": 4270,
+      "name": "MILEO THE PALM",
+      "text": "MILEO THE PALM 5★\nОАЭ · Дубай\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "239d2a42e4a5221c5fd0c12f67688a2c89d27b7982721f082cde2e2338b31af9",
+      "url": null,
+      "cover": "wave-b/133061.png"
+    },
+    {
+      "tvid": 133781,
+      "catalog_id": 4023,
+      "name": "CAM RANH MYSTERY VILLAS & SPA",
+      "text": "CAM RANH MYSTERY VILLAS & SPA 4★\nВьетнам · Камрань\n\n«Cam Ranh Mystery Villas & Spa» расположен на территории курортного комплекса «Wyndham Garden Cam Ranh», всего в 5 минутах езды от международного аэропорта Камрань.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "6fbe05f1e615af02ee790e12fa9a2d690364a21947f12c942f2c73eafd04157a",
+      "url": null,
+      "cover": "wave-b/133781.png"
+    },
+    {
+      "tvid": 134443,
+      "catalog_id": 4027,
+      "name": "TRENDY PERGE RESORT & SUITES",
+      "text": "TRENDY PERGE RESORT & SUITES 5★\nТурция · Анталья\n\nВключает в себя 5-этажное здание с лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "11e61668e954184a5f4b0af43ebae361eb416e70d5f6abce5f4ce1a32f9713c6",
+      "url": null,
+      "cover": "wave-b/134443.png"
+    },
+    {
+      "tvid": 586,
+      "catalog_id": 4358,
+      "name": "BO PHUT RESORT & SPA",
+      "text": "BO PHUT RESORT & SPA 5★\nТаиланд · Самуи\n\nОтель состоит из трёхэтажного корпуса и вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "371a020ce7e0eefe761ffb5f27f3280fe6be27d49d276b2794481c7e77e09c79",
+      "url": null,
+      "cover": "wave-b/586.png"
+    },
+    {
+      "tvid": 2048,
+      "catalog_id": 897,
+      "name": "THE PAVILIONS PHUKET",
+      "text": "THE PAVILIONS PHUKET 5★\nТаиланд · Пхукет\n\nОтель расположен в районе Чернгталай, в 15 км от международного аэропорта Пхукет.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "56a57c406d5695fd709766e33e36c26a52016b1dce154098ebf199fbe74f8468",
+      "url": null,
+      "cover": "wave-b/2048.png"
+    },
+    {
+      "tvid": 8200,
+      "catalog_id": 1438,
+      "name": "THE NAKA ISLAND A LUXURY COLLECTION RESORT & SPA",
+      "text": "THE NAKA ISLAND A LUXURY COLLECTION RESORT & SPA 5★\nТаиланд · Пхукет\n\nNaka Island является эксклюзивным бутик-курортом на Naka Yai Island (южная часть Тайланда), добраться до которого можно только на катере.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "788277fbe231ca58cc4358ad3f9ee1434870084de05becc537f58b2134979b65",
+      "url": null,
+      "cover": "wave-b/8200.png"
+    },
+    {
+      "tvid": 17383,
+      "catalog_id": 1794,
+      "name": "CONRAD ISTANBUL",
+      "text": "CONRAD ISTANBUL 5★\nТурция · Стамбул\n\nОтель состоит из одного 17-этажного здания (40% номеров с видом на море), всего 553 номера.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "814c9e397eb725e5376011df5b2cb52ed20cec6ad7d928841407f081e7b01dae",
+      "url": null,
+      "cover": "wave-b/17383.png"
+    },
+    {
+      "tvid": 17397,
+      "catalog_id": 1797,
+      "name": "DIVAN ISTANBUL",
+      "text": "DIVAN ISTANBUL 5★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8638e3d04cf67ab42008180c28bda9eccba7617f9e7bb609a4db329263886b0c",
+      "url": null,
+      "cover": "wave-b/17397.png"
+    },
+    {
+      "tvid": 17548,
+      "catalog_id": 5455,
+      "name": "NEORION HOTEL",
+      "text": "NEORION HOTEL 4★\nТурция · Стамбул\n\nОтель состоит из одного 5-этажного здания, всего 58 номеров.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "ec6e6e0af23d67cde0c091f59e7073ece3d612b601da447eb60e7d45866bb186",
+      "url": null,
+      "cover": "wave-b/17548.png"
+    },
+    {
+      "tvid": 23725,
+      "catalog_id": 1946,
+      "name": "CASSIA COTTAGE",
+      "text": "CASSIA COTTAGE 4★\nВьетнам · Фукуок\n\nОтель состоит из шести двухэтажных блоков и комплекса бунгало и вилл.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "af7d9df24548b89f76790b3fa82278690cdc9fc51b6b389430ecb08c84fec1a4",
+      "url": null,
+      "cover": "wave-b/23725.png"
+    },
+    {
+      "tvid": 28665,
+      "catalog_id": 2076,
+      "name": "CVK PARK BOSPHORUS HOTEL ISTANBUL",
+      "text": "CVK PARK BOSPHORUS HOTEL ISTANBUL 5★\nТурция · Стамбул\n\nСостоит из 9-этажного здания.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1129641b27fadc89ac8c09e409f4bd086bc7c0bf0b1213b96c76450f79040ac7",
+      "url": null,
+      "cover": "wave-b/28665.png"
+    },
+    {
+      "tvid": 32311,
+      "catalog_id": 2145,
+      "name": "ROYAL ROSE",
+      "text": "ROYAL ROSE 5★\nОАЭ · Абу-Даби\n\nОтель занимает одно 19-этажное здание.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "514c2f20c5c9c7bd5e0654b5d28423c0c4d45a71b6d8db1d58547e109aba3c15",
+      "url": null,
+      "cover": "wave-b/32311.png"
+    },
+    {
+      "tvid": 43063,
+      "catalog_id": 2343,
+      "name": "JANNAH BURJ AL SARAB",
+      "text": "JANNAH BURJ AL SARAB 5★\nОАЭ · Абу-Даби\n\nОтель представляет собой 18-этажное здание с 318 просторными номерами и люксами в современном стиле.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "fd7a02edbe17ebe56e59fad8ccb273623ee469402e41bb03028a130dc54ef40c",
+      "url": null,
+      "cover": "wave-b/43063.png"
+    },
+    {
+      "tvid": 45865,
+      "catalog_id": 2422,
+      "name": "INTERCONTINENTAL RESIDENCE SUITES DUBAI FESTIVAL CITY",
+      "text": "INTERCONTINENTAL RESIDENCE SUITES DUBAI FESTIVAL CITY 5★\nОАЭ · Дубай\n\nОтель состоит из одного 17-этажного здания, всего 212 номеров и апартаментов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "46ed9b7067c4284da191fcfde0c49bede979ac6d52c4088d922c15ba6f904df6",
+      "url": null,
+      "cover": "wave-b/45865.png"
+    },
+    {
+      "tvid": 54257,
+      "catalog_id": 5077,
+      "name": "CROWNE PLAZA FLORYA",
+      "text": "CROWNE PLAZA FLORYA 5★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "dd88d7e6b2e3313eb7d095f94ce47bc3141c8cf27eb4c4ea787c5904ba789f34",
+      "url": null,
+      "cover": "wave-b/54257.png"
+    },
+    {
+      "tvid": 57092,
+      "catalog_id": 2645,
+      "name": "RENAISSANCE PATTAYA RESORT & SPA",
+      "text": "RENAISSANCE PATTAYA RESORT & SPA 5★\nТаиланд · Паттайя\n\nОтель расположен в бухте На Джомтьен, через небольшую дорожку от моря.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "cffec669ddbcc38122c8de4683ade98bf14f1f4703cccb37bd296e64193b4650",
+      "url": null,
+      "cover": "wave-b/57092.png"
+    },
+    {
+      "tvid": 58093,
+      "catalog_id": 2683,
+      "name": "MY BEACH RESORT",
+      "text": "MY BEACH RESORT 5★\nТаиланд · Пхукет\n\nСостоит из семи 3-этажных корпусов.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "f86f69378fdacf3a5783cf57d35e16bbd3d160158ab8b0375c08a080ef3e0c43",
+      "url": null,
+      "cover": "wave-b/58093.png"
+    },
+    {
+      "tvid": 59127,
+      "catalog_id": 2718,
+      "name": "FAIRMONT QUASAR ISTANBUL",
+      "text": "FAIRMONT QUASAR ISTANBUL 5★\nТурция · Стамбул\n\nСостоит из одного 34-этажного здания с лифтами.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "4afd8d1369ab8ee1f0f9a7b024fdc41107c3633b67f44cb312995482215f79e7",
+      "url": null,
+      "cover": "wave-b/59127.png"
+    },
+    {
+      "tvid": 60181,
+      "catalog_id": 5116,
+      "name": "APRILIS GOLD HOTEL",
+      "text": "APRILIS GOLD HOTEL 4★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "661bc3883093761c817f0d1a62ac76b3676f9e4a6d057eb31a3183b3113ca3d7",
+      "url": null,
+      "cover": "wave-b/60181.png"
+    },
+    {
+      "tvid": 60432,
+      "catalog_id": 5949,
+      "name": "LAHANA RESORT PHU QUOC",
+      "text": "LAHANA RESORT PHU QUOC 4★\nВьетнам · Фукуок\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1939e6c539635182ff9e05b931a83e1c80ee1587f9bafadb12566fc6ca7f6f2c",
+      "url": null,
+      "cover": "wave-b/60432.png"
+    },
+    {
+      "tvid": 61625,
+      "catalog_id": 2826,
+      "name": "MANDILA BEACH",
+      "text": "MANDILA BEACH 4★\nВьетнам · Дананг\n\nОтель с открытым бассейном и видом на море в Дананге.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "b86f268c0c17d1082ef8f0bdaa51da635d8d5c71a846b90481a21dfc8af2e752",
+      "url": null,
+      "cover": "wave-b/61625.png"
+    },
+    {
+      "tvid": 61637,
+      "catalog_id": 2829,
+      "name": "LE PAVILLON HOI AN LUXURY RESORT & SPA",
+      "text": "LE PAVILLON HOI AN LUXURY RESORT & SPA 4★\nВьетнам · Хой Ан\n\nУютный отель с открытым бассейном и видом на реку и окрестности.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "b83995b9bcc2526c97b91cce5adb1a2e57be4e9690b6aa3b245256b4ab988250",
+      "url": null,
+      "cover": "wave-b/61637.png"
+    },
+    {
+      "tvid": 69256,
+      "catalog_id": 3108,
+      "name": "EM OI HOTEL",
+      "text": "EM OI HOTEL 4★\nВьетнам · Нячанг\n\nВ отеле 88 номеров разных категорий.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "0d6e27c054b9ba5192050a7116c156a9034928a63470c42e22f3093e60f1c73a",
+      "url": null,
+      "cover": "wave-b/69256.png"
+    },
+    {
+      "tvid": 70478,
+      "catalog_id": 5185,
+      "name": "SEVEN HILLS PALACE HOTEL",
+      "text": "SEVEN HILLS PALACE HOTEL 5★\nТурция · Стамбул\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "9e85fc8de0c4a2682ed3f58561c4cf0377abecd59ddb49565b802fec878a561e",
+      "url": null,
+      "cover": "wave-b/70478.png"
+    },
+    {
+      "tvid": 71255,
+      "catalog_id": 6133,
+      "name": "SUNSET BEACH RESORT AND SPA",
+      "text": "SUNSET BEACH RESORT AND SPA 4★\nВьетнам · Фукуок\n\nСостоит из главного 8-этажного здания (есть 2 лифта) и двух дополнительных 3-этажных зданий.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "a684bfd324d057010b56878878cc89a96dbde2ab2a88c83d65838c1c47e48a63",
+      "url": null,
+      "cover": "wave-b/71255.png"
+    },
+    {
+      "tvid": 71560,
+      "catalog_id": 3212,
+      "name": "SALA DANANG BEACH HOTEL",
+      "text": "SALA DANANG BEACH HOTEL 4★\nВьетнам · Дананг\n\nОтель в Дананге, в нескольких минутах ходьбы от песчаного пляжа.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "8655642e4b8c4f405ec7fed555150253c5b0d4eff4c536a1e2d360c331635699",
+      "url": null,
+      "cover": "wave-b/71560.png"
+    },
+    {
+      "tvid": 74434,
+      "catalog_id": 3272,
+      "name": "ALOFT AL MINA HOTEL",
+      "text": "ALOFT AL MINA HOTEL 4★\nОАЭ · Дубай\n\nОтель состоит из одного 6-этажного здания, есть 2 лифта.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "1792c49dc318aa1dbb0fdc825f839cc40fa021e9fa4807d4b25fa441ad6297af",
+      "url": null,
+      "cover": "wave-b/74434.png"
+    },
+    {
+      "tvid": 78202,
+      "catalog_id": 3389,
+      "name": "NEW WORLD RESORT PHU QUOC",
+      "text": "NEW WORLD RESORT PHU QUOC 5★\nВьетнам · Фукуок\n\nКурортный отель расположен вдоль побережья пляжа Хем.\n\nПодберём тур в этот отель на ваши даты.",
+      "sha256": "3c4fa7c27344f5189b0597af2fc814b73d143bd607c85c8180e86878e13b00d3",
+      "url": null,
+      "cover": "wave-b/78202.png"
+    }
+  ]
+}

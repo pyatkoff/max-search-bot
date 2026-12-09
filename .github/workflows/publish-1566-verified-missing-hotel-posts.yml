@@ -615,3 +615,107 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/publisher.php
+
+  telegram_expansion_preflight:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
+      github.actor == 'pyatkoff' &&
+      github.event.before == 'c041ddad44dd8e48e59690fd24448d6da3c4dcdc' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate the approved roster and current XML before connecting
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l tools/direct_demand/operations/telegram-expansion-preflight.php
+          echo '9851907c9c587ea78b1fbf038fd4101a9da28ad28ace408ddbedf83292268494  tools/direct_demand/operations/telegram-expansion-219.json' | sha256sum --check
+          mkdir -p pub/out
+          python3 - <<'PYTHON'
+          import json, xml.etree.ElementTree as ET
+          from urllib.request import urlopen
+          from pathlib import Path
+          manifest=json.loads(Path("tools/direct_demand/operations/telegram-expansion-219.json").read_text())
+          ids=[r["tvid"] for r in manifest["rows"]]
+          assert len(ids)==len(set(ids))==219
+          assert [x for batch in manifest["batches"] for x in batch]==ids
+          assert max(map(len,manifest["batches"]))<=10
+          first=manifest["batches"][0]
+          assert first==[56002,55750,319,152750,76638,77792,2631]
+          for name in ("telegram","all"):
+              with urlopen(f"https://app.anytoour.ru/feed/hotel-posts-{name}.xml",timeout=15) as result:
+                  raw=result.read(4_000_001)
+              assert len(raw)<=4_000_000 and b"<!DOCTYPE" not in raw.upper()
+              offers=[offer.attrib["id"] for offer in ET.fromstring(raw).findall(".//offer")]
+              assert len(offers)==len(set(offers))
+              assert not set(f"tg_{hotel}" for hotel in first).intersection(offers)
+              if name=="telegram": assert len(offers)+len(ids)==manifest["target_count"]
+          PYTHON
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read exact catalogue, media and publisher rights for Wave 2
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=tools/direct_demand/operations
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          {
+            head -n 2 "$dir/telegram-expansion-preflight.php"
+            printf 'putenv("ANYTOUR_EXPANSION_PACKET=%s");\n' "$(base64 -w0 "$dir/telegram-expansion-219.json")"
+            tail -n +3 "$dir/telegram-expansion-preflight.php"
+          } | ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' > pub/out/preflight.json
+          jq -e '.state=="observed_read_only" and .provider_write_attempts==0 and (.rows|length)==7' pub/out/preflight.json
+      - name: Save Wave 2 proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: issue-1142-telegram-wave-2-preflight
+          path: pub/out/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove runner-only connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
