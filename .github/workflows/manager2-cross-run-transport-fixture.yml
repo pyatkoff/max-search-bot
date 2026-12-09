@@ -1,0 +1,40 @@
+name: Manager2 synthetic cross-run reader
+on:
+  workflow_call:
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read and verify the original fixture from an earlier run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          artifact_id=16337343490
+          run_id=48410847526
+          digest='416dbc701bde5cd0b7af2aef38ee3ec9ac1efb28d4c4d5799f5b85cdf90aea6b'
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/actions/artifacts/$artifact_id" |
+            jq -e --argjson artifact "$artifact_id" --argjson run "$run_id" --arg digest "sha256:$digest" \
+              '.id==$artifact and .expired==false and .workflow_run.id==$run and .digest==$digest' >/dev/null
+          archive="$RUNNER_TEMP/manager2-original.zip"
+          limit="$(python3 -B -c 'import sys; sys.path.insert(0, "tools"); from manager2_ui_retained import MAX_ZIP_BYTES; print(MAX_ZIP_BYTES + 1)')"
+          gh api --method GET "$repo/actions/artifacts/$artifact_id/zip" | head -c "$limit" > "$archive"
+          version="$(python3 -B - "$archive" <<'PY'
+          import hashlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              print(hashlib.sha256(archive.read("manifest.json")).hexdigest())
+          PY
+          )"
+          core="$(printf 'a%.0s' {1..40})"
+          source="$(printf 'b%.0s' {1..40})"
+          python3 -B tools/manager2_ui_retained.py extract --archive "$archive" --output "$RUNNER_TEMP/verified" \
+            --archive-sha256 "$digest" --version "$version" --core "$core" --source "$source"
+          test "$(find "$RUNNER_TEMP/verified" -type f | wc -l)" -eq 6
+          printf 'MANAGER2_CROSS_RUN_PROOF producer=%s consumer=%s artifact=%s synthetic_only=true\n' \
+            "$run_id" "$GITHUB_RUN_ID" "$artifact_id"

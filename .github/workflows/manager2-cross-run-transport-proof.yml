@@ -1,0 +1,17 @@
+name: Manager2 cross-run transport and route job proof
+on:
+  push:
+    branches: ['review/manager2-cross-run-transport-20261210']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  manager2-source:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm original fixture reference
+        run: test 48410847526 -lt "$GITHUB_RUN_ID"
+  manager2-package:
+    needs: manager2-source
+    uses: ./.github/workflows/manager2-cross-run-transport-fixture.yml
