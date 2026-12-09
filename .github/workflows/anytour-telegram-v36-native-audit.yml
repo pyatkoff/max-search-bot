@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '41757d96e1c7eaa57f6c816cdea42a8c0a8d86e6'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7d67f8a2d9bfce470237975fd2737861fb1099a6'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -81,6 +81,7 @@ jobs:
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
           $app = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c';
           Reader\transferRuntime($root, $app);
+          $phase = 'packet';
           try {
               require_once 'tools/anytour_telegram_v36_transfer.php';
               $pricePath = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
@@ -94,12 +95,17 @@ jobs:
                   && AnyTourPublisherV36WavePlan::method($entry) === AnyTourPublisherV36WavePlan::VIDEO,
                   'transfer_original_identity_changed');
               $row = Reader\v36RegistryRow($entry);
+              $phase = 'bootstrap';
               ob_start();
               try {
                   require_once $root.'/config.php';
+                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
                   require_once $root.'/services/ChannelPostRegistryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+                  require_once $root.'/services/ChannelPostMediaService.php';
               } finally { ob_end_clean(); }
               Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'transfer_project_changed');
+              $phase = 'mutex';
               $leasePath = Reader\POST_OPS.'/monitor-price-after-collection-v1.jsonl';
               $lease = realpath($leasePath) === $leasePath && is_file($leasePath) ? fopen($leasePath, 'rb') : false;
               Reader\requirePost(is_resource($lease) && Reader\acquireRankedPriceLease($lease, $leasePath, 175000), 'transfer_content_editor_busy');
@@ -118,6 +124,7 @@ jobs:
                   $file = fopen($path, 'r+b');
                   Reader\requirePost(is_resource($file) && flock($file, LOCK_EX | LOCK_NB), 'transfer_journal_busy');
                   try {
+                      $phase = 'journal';
                       $events = Reader\v36Events($file, $row, $digest, true);
                       Reader\requirePost(($events['split_intent']['native_run_id'] ?? null) === '48386429727'
                           && isset($events['preserving_write_started'], $events['preserving_response_saved']),
@@ -133,7 +140,9 @@ jobs:
                           $registry = new ChannelPostRegistryService($pdo);
                           Reader\transferNoDuplicateHotel($pdo, $row, $reservation['publication_id']);
                           Reader\v36PreservedPublic($row, $entry, $keyboard, $marker);
+                          $phase = 'registry_completion';
                           $saved = $registry->completeV36PreservingTelegramTransfer($reservation, $row, $digest, $reply);
+                          $phase = 'journal_acceptance';
                           $result = Reader\v36Accept($registry, $file, $row, ['message_id'=>'1714','hotel_id'=>61760], $saved, 0, 0, 1);
                       }
                   } finally { fclose($file); }
@@ -145,7 +154,7 @@ jobs:
               }
               echo json_encode($result, JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR), PHP_EOL;
           } catch (Throwable $e) {
-              echo json_encode(['mid'=>'1714','provider_writes_this_run'=>0,'error'=>Reader\transferReason($e)], JSON_THROW_ON_ERROR), PHP_EOL;
+              echo json_encode(['mid'=>'1714','provider_writes_this_run'=>0,'phase'=>$phase,'exception'=>get_class($e),'error'=>preg_match('/\A[a-z0-9_]{3,100}\z/D',$e->getMessage())?$e->getMessage():Reader\transferReason($e)], JSON_THROW_ON_ERROR), PHP_EOL;
               exit(2);
           }
           PHP
