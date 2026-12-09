@@ -1797,6 +1797,7 @@ async function requireManager2ForwardSource(get, target, p, installation) {
     target.author_association === 'OWNER', 'forward_successor_changed');
   const paths = [
     '.github/workflows/deploy.yml',
+    'resources/max2-common-v2/release-manifest.json',
     'tests/run_deployment_release_regression.js',
     'tests/run_partial_install_1662_forward_sync.py',
     'tools/deployment_release.js',
