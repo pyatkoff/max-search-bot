@@ -1,4 +1,4 @@
-name: "#1566 close the original Telegram /1714 video edit receipt"
+name: "#1566 read original Telegram video provider response predicates"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-c262d6a6]
@@ -7,12 +7,9 @@ permissions:
   contents: read
   actions: read
   issues: read
-concurrency:
-  group: anytour-authorized-channel-publication
-  cancel-in-progress: false
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7d67f8a2d9bfce470237975fd2737861fb1099a6'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'ebda9f0d6711915fe66a3fb19d2a4b7157c59c58'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -64,7 +61,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Reconcile the existing edit by its original journal
+      - name: Read original Telegram response predicates without a provider call
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -74,87 +71,59 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee v36-original-1714-reconciliation.json
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee v36-original-video-predicates.json
           <?php
           use AnyTour\ExistingPostBatch as Reader;
           require_once 'tools/anytour_existing_post_batch.php';
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
           $app = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c';
           Reader\transferRuntime($root, $app);
-          $phase = 'packet';
           try {
               require_once 'tools/anytour_telegram_v36_transfer.php';
-              $pricePath = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
-              Reader\requirePost(hash_file('sha256', $pricePath) === '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200', 'approved_price_not_installed');
-              $digest = '20b754684586109739b794a4fd5b6b73f8f9da276a111b8b252cb80f3f2f6726';
-              $raw = base64_decode('eyJzY2hlbWEiOjEsIm9wZXJhdGlvbiI6ImhvdGVsX3B1Ymxpc2hlcl92MzZfc3BsaXQiLCJtYXBfdmVyc2lvbiI6InYzNiIsImFwcGxpY2F0aW9uX3NoYSI6IjU4Y2UzY2JhN2Q0NjI1MzhiYWNkZWY0M2RhMjgyZTQwNjNjZjIxZDgiLCJzY29wZSI6InRnLTE1NjYtdmlkZW82LWMyNjJkNmE2IiwiZXZpZGVuY2UiOnsibmF0aXZlIjp7InJ1bl9pZCI6NDgzODQ3MDg2MDUsImFydGlmYWN0X2lkIjoxNjMyNzAyNzEwNSwiYXJ0aWZhY3Rfc2hhMjU2IjoiMzhiN2VhM2ZiMDU2OWQ5MDUxZTQ3YTE0MjVjYjhhY2I3MzE4MjVjZWM0NGJkNDc5MDM3NGJmZTIwZDIxNWE1MSJ9LCJhZHMiOnsicnVuX2lkIjo0ODM4NDcwMjU5MCwiYXJ0aWZhY3RfaWQiOjE2MzI1ODg2NzY2LCJhcnRpZmFjdF9zaGEyNTYiOiI4MTdjOGE5NDQzY2Q1ZjczNTEzMmEyODFlZjU1YTIzYmUwN2IwNzY1ODFmNzAxNDBmYTM2MzIwMmU4OTVlNzlhIn19LCJyb3dzIjpbeyJwb3NpdGlvbiI6MSwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxMzAyIiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoiY2Fub25pY2FsX3RlbGVncmFtX3NvdXJjZV91bmNvbmZpcm1lZCJ9LHsicG9zaXRpb24iOjIsInRhcmdldF9tZXNzYWdlX2lkIjoiMTMxMSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6ImNhbm9uaWNhbF90ZWxlZ3JhbV9zb3VyY2VfdW5jb25maXJtZWQifSx7InBvc2l0aW9uIjozLCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjEzMTYiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJ0cmFuc2Zlcl9zb3VyY2VfdmVyc2lvbl9jaGFuZ2VkIn0seyJwb3NpdGlvbiI6NCwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNzExIiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoidHJhbnNmZXJfdGFyZ2V0X3B1YmxpY19jaGFuZ2VkIn0seyJwb3NpdGlvbiI6NSwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNzE0Iiwic3RhdGUiOiJyZWFkeSIsImFkdmVydGlzaW5nIjoiY2xlYXJfZXhhY3QiLCJob3RlbF9pZCI6NjE3NjAsInNvdXJjZV9tZXNzYWdlX2lkIjoiMzczIiwic291cmNlX3B1YmxpY2F0aW9uX2lkIjo4NDEsInNvdXJjZV92ZXJzaW9uX2lkIjoyMzU1Mywic291cmNlX2NvbnRlbnRfaGFzaCI6IjFkNTE2M2FhYmRjMjM1MTI4NGVhYTQ3OWIyMzIxMzFlOGExOGE4MTNhOTllOWQ5OWYzNDg5ODQwZjRlMDYwZTMiLCJzb3VyY2VfY2FwdGlvbl9zaGEyNTYiOiIxNmFkZGM2ZGE0MTJkZmYyZWMxYzlmYTMyMzcyNGM3NDI3ZmU2YTUzNzQ2NjgwZWUxOTBiYWI5OTc4NDczYjAxIiwic291cmNlX2ZpbGVfaWRfc2hhMjU2IjoiMGU2MzBkMjg4ZjFmZDk5NDUyYjE3YTZmZmNjNzk4NTYzYzIxNzA3YjUwMzg4MzNjYTljNDQ3NWU1MGY5ZjgyMyIsInNvdXJjZV9maWxlX3VuaXF1ZV9pZF9zaGEyNTYiOiIzOTExZGNmMTE5Njc4MDkyMTA0NzUxMzIwNDU4YmI0NDNhYTYzYmVlYmU2NTQ2MmFjZWQ5YjEyOGYzNDUyZjkxIiwidGFyZ2V0X3B1Ymxpc2hlZF91bml4dGltZSI6MTc4OTM4MjM3NCwidGFyZ2V0X2NhcHRpb25fc2hhMjU2IjoiNWZmZjczMzYwM2E3M2JmNmY1YWFmNTdjYTUxMzk1OWM3NDdmMTg5ZTViYmJmZWE0MDg1NzJlODgwY2E4MTFhZCIsInRhcmdldF9waG90b19tYXJrZXJfc2hhMjU2IjoiNjMwYmQ0Y2ViOTAxMzQ3NTBjNzZjOTExZjhhYWRlNGVkYmYyOGUwMWQ3MWFkYzIyNWQ2YzM2NzM5YTYyZWJiNCIsInByaW9yX2tleWJvYXJkIjpbW3sidGV4dCI6ItCf0J7QlNCe0JHQoNCQ0KLQrCDQotCj0KAg8J+UjiIsInVybCI6Imh0dHBzOi8vdC5tZS9hbnlydV9ib3Q/c3RhcnQ9dGdfYW55dG91cl9tc2sifV1dLCJuZXh0X2NhcHRpb24iOiLinIjvuI8g0KLRg9GA0Ysg0LIgU0FBRElZQVQgUk9UQU5BIFJFU09SVCAmIFZJTExBU1xu8J+TjSDQntCQ0K0gwrcg0JDQsdGDLdCU0LDQsdC4XG5cbtCh0L7QsdGB0YLQstC10L3QvdGL0Lkg0L/QtdGB0YfQsNC90YvQuSDQv9C70Y/Qti5cblxu4oCiIERKINCyIE5hc21hIEJlYWNoZnJvbnQgQmFyLlxu4oCiINCd0LXRgdC60L7Qu9GM0LrQviDQstCw0YDQuNCw0L3RgtC+0LIg0L/QuNGC0LDQvdC40Y8g0L3QsCDQstGL0LHQvtGALlxuXG7Qo9C30L3QsNGC0Ywg0YHRgtC+0LjQvNC+0YHRgtGMINGC0YPRgNCwIiwibmV4dF9jYXB0aW9uX3NoYTI1NiI6IjgyYjliY2JmMThjOGM1OTI2NzAxMjJiYjMxMjg3MTFkYWQ1MDdiNjQ0MTgxNzJlZDViY2U3YmQ3MDExODFjNjAiLCJlZGl0X21ldGhvZCI6InZpZGVvX2NhcHRpb24iLCJ0YXJnZXRfdmlkZW9fZHVyYXRpb24iOjE2LCJ0YXJnZXRfdmlkZW9fcHJlaW1hZ2Vfc2hhMjU2IjoiNjMwYmQ0Y2ViOTAxMzQ3NTBjNzZjOTExZjhhYWRlNGVkYmYyOGUwMWQ3MWFkYzIyNWQ2YzM2NzM5YTYyZWJiNCJ9LHsicG9zaXRpb24iOjYsInRhcmdldF9tZXNzYWdlX2lkIjoiMTczNyIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6InRyYW5zZmVyX3RhcmdldF9wdWJsaWNfY2hhbmdlZCJ9LHsicG9zaXRpb24iOjcsInRhcmdldF9tZXNzYWdlX2lkIjoiMjMwIiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6OCwidGFyZ2V0X21lc3NhZ2VfaWQiOiIyMzciLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjo5LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjI3NyIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjEwLCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjMyNSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjExLCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjUwMSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6ImFjdGl2ZV9hZHZlcnRpc2luZ190YXJnZXQifSx7InBvc2l0aW9uIjoxMiwidGFyZ2V0X21lc3NhZ2VfaWQiOiI1OTQiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoxMywidGFyZ2V0X21lc3NhZ2VfaWQiOiI2MTIiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoxNCwidGFyZ2V0X21lc3NhZ2VfaWQiOiI3MTYiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoxNSwidGFyZ2V0X21lc3NhZ2VfaWQiOiI4MDUiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoxNiwidGFyZ2V0X21lc3NhZ2VfaWQiOiI5MjMiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoxNywidGFyZ2V0X21lc3NhZ2VfaWQiOiIxMDU2Iiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MTgsInRhcmdldF9tZXNzYWdlX2lkIjoiMTA1OCIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjE5LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjEwNzciLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoyMCwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxMTAzIiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MjEsInRhcmdldF9tZXNzYWdlX2lkIjoiMTEwOSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjIyLCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE1ODQiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoyMywidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNTg1Iiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MjQsInRhcmdldF9tZXNzYWdlX2lkIjoiMTU4NiIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjI1LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE1ODgiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoyNiwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNjUxIiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MjcsInRhcmdldF9tZXNzYWdlX2lkIjoiMTY1MyIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjI4LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE2NTQiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjoyOSwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNjY1Iiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MzAsInRhcmdldF9tZXNzYWdlX2lkIjoiMTY3OSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjMxLCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE2OTYiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjozMiwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNzM0Iiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MzMsInRhcmdldF9tZXNzYWdlX2lkIjoiMTc0MiIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjM0LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE3NDciLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjozNSwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNzQ4Iiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MzYsInRhcmdldF9tZXNzYWdlX2lkIjoiMTc2MCIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjM3LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE3ODAiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjozOCwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxNzgzIiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6MzksInRhcmdldF9tZXNzYWdlX2lkIjoiMTU1MSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjQwLCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjkzMSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjQxLCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjEwNjciLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjo0MiwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxMjU0Iiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6NDMsInRhcmdldF9tZXNzYWdlX2lkIjoiMTQ1MSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjQ0LCJ0YXJnZXRfbWVzc2FnZV9pZCI6Ijk2OCIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjQ1LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE3MjEiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjo0NiwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxMDEyIiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6NDcsInRhcmdldF9tZXNzYWdlX2lkIjoiMTEwNSIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9LHsicG9zaXRpb24iOjQ4LCJ0YXJnZXRfbWVzc2FnZV9pZCI6IjE2NjQiLCJzdGF0ZSI6ImhlbGQiLCJyZWFzb24iOiJvdXRzaWRlX3NpeF92aWRlb3MifSx7InBvc2l0aW9uIjo0OSwidGFyZ2V0X21lc3NhZ2VfaWQiOiIxMjc5Iiwic3RhdGUiOiJoZWxkIiwicmVhc29uIjoib3V0c2lkZV9zaXhfdmlkZW9zIn0seyJwb3NpdGlvbiI6NTAsInRhcmdldF9tZXNzYWdlX2lkIjoiMTY3OCIsInN0YXRlIjoiaGVsZCIsInJlYXNvbiI6Im91dHNpZGVfc2l4X3ZpZGVvcyJ9XX0K', true);
-              Reader\requirePost(is_string($raw), 'transfer_original_packet_missing');
-              AnyTourPublisherV36WavePlan::open($raw, $digest);
-              $entry = AnyTourPublisherV36WavePlan::row($digest, '1714');
-              Reader\requirePost(is_array($entry) && $entry['hotel_id'] === 61760
-                  && AnyTourPublisherV36WavePlan::method($entry) === AnyTourPublisherV36WavePlan::VIDEO,
-                  'transfer_original_identity_changed');
-              $row = Reader\v36RegistryRow($entry);
-              $phase = 'bootstrap';
-              ob_start();
-              try {
-                  require_once $root.'/config.php';
-                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
-                  require_once $root.'/services/ChannelPostRegistryService.php';
-                  require_once $root.'/services/ChannelPostButtonTransport.php';
-                  require_once $root.'/services/ChannelPostMediaService.php';
-              } finally { ob_end_clean(); }
-              Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'transfer_project_changed');
-              $phase = 'mutex';
-              $leasePath = Reader\POST_OPS.'/monitor-price-after-collection-v1.jsonl';
-              $lease = realpath($leasePath) === $leasePath && is_file($leasePath) ? fopen($leasePath, 'rb') : false;
-              Reader\requirePost(is_resource($lease) && Reader\acquireRankedPriceLease($lease, $leasePath, 175000), 'transfer_content_editor_busy');
-              $pdo = ConversationDb::connection();
-              Reader\requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
-              $path = AnyTourPublisherV36WavePlan::transferJournalPath('1714');
-              $lockName = basename(dirname($path));
-              $lock = $pdo->prepare('SELECT GET_LOCK(?,0)');
-              $lock->execute([$lockName]);
-              $owned = Reader\transferTargetLockAcquired($lock->fetchColumn());
-              $lock->closeCursor();
-              Reader\requirePost($owned, 'transfer_target_editor_busy');
-              try {
-                  Reader\transferRuntime($root, $app);
-                  Reader\requirePost(realpath($path) === $path && is_file($path), 'transfer_journal_missing');
-                  $file = fopen($path, 'r+b');
-                  Reader\requirePost(is_resource($file) && flock($file, LOCK_EX | LOCK_NB), 'transfer_journal_busy');
+              require_once 'integrations/ChannelPostIncomingAdapter.php';
+              $targets = json_decode('[["1714",null],["1740",18],["1726",72],["1699",29],["1698",28],["1697",50],["1692",9],["1690",38],["1676",16]]',true,32,JSON_THROW_ON_ERROR);
+              foreach ($targets as [$mid,$duration]) {
+                  $path=AnyTourPublisherV36WavePlan::transferJournalPath($mid);
+                  if (realpath($path)!==$path || !is_file($path)) continue;
+                  $stream=fopen($path,'rb');
+                  if (!is_resource($stream)||!flock($stream,LOCK_SH|LOCK_NB)) continue;
                   try {
-                      $phase = 'journal';
-                      $events = Reader\v36Events($file, $row, $digest, true);
-                      Reader\requirePost(($events['split_intent']['native_run_id'] ?? null) === '48386429727'
-                          && isset($events['preserving_write_started'], $events['preserving_response_saved']),
-                          'transfer_previous_operation_do_not_replay');
-                      if (isset($events['accepted'])) {
-                          $result = ['message_id'=>'1714','hotel_id'=>61760,'state'=>'already_accepted','provider_writes'=>0,
-                              'receipt'=>$events['accepted']['receipt']];
-                      } else {
-                          $reservation = $events['identity_reserved']['reservation'];
-                          $reply = $events['preserving_response_saved']['response'];
-                          $marker = $events['preserving_write_started']['media_marker_sha256'];
-                          $keyboard = [[['text'=>AnyTourPublisherV36WavePlan::BUTTON,'url'=>$reservation['button_url']]]];
-                          $registry = new ChannelPostRegistryService($pdo);
-                          Reader\transferNoDuplicateHotel($pdo, $row, $reservation['publication_id']);
-                          Reader\v36PreservedPublic($row, $entry, $keyboard, $marker);
-                          $phase = 'registry_completion';
-                          $saved = $registry->completeV36PreservingTelegramTransfer($reservation, $row, $digest, $reply);
-                          $phase = 'journal_acceptance';
-                          $result = Reader\v36Accept($registry, $file, $row, ['message_id'=>'1714','hotel_id'=>61760], $saved, 0, 0, 1);
-                      }
-                  } finally { fclose($file); }
-              } finally {
-                  $unlock = $pdo->prepare('SELECT RELEASE_LOCK(?)');
-                  $unlock->execute([$lockName]);
-                  $unlock->closeCursor();
-                  fclose($lease);
+                      $first=json_decode(fgets($stream,65536),true,32,JSON_THROW_ON_ERROR);
+                      $row=$first['row'];
+                      $events=Reader\v36Events($stream,$row,$first['plan_sha256'],true);
+                  } finally { fclose($stream); }
+                  $response=$events['preserving_response_saved']['response']??[];
+                  $raw=$response['data']['result']??[];
+                  $reservation=$events['identity_reserved']['reservation']??[];
+                  $snap=ChannelPostIncomingAdapter::telegramSnapshot($raw);
+                  $part=$snap['attachments'][0]??[];
+                  $report=[
+                      'mid'=>$mid, 'provider_writes'=>0,
+                      'http_ok'=>($response['http']??null)===200 && ($response['transport_error']??null)===false
+                          && ($response['data']['ok']??null)===true,
+                      'identity_ok'=>(string)($raw['message_id']??'')===$mid
+                          && (string)($raw['chat']['id']??'')==='-1001845835645'
+                          && ($raw['chat']['type']??'')==='channel'&&($raw['chat']['username']??'')==='anytour',
+                      'date_ok'=>($raw['date']??null)===($row['target_published_unixtime']??null)
+                          && is_int($raw['edit_date']??null) && $raw['edit_date']>$raw['date'] && $raw['edit_date']<=9999999999,
+                      'caption_ok'=>($raw['caption']??null)===($row['next_caption']??null) && !isset($raw['text']),
+                      'single_media_ok'=>empty($raw['media_group_id']),
+                      'caption_entities'=>array_map(static fn($v)=>$v['type']??null,$raw['caption_entities']??[]),
+                      'entities'=>array_map(static fn($v)=>$v['type']??null,$raw['entities']??[]),
+                      'protected'=>!empty($raw['has_protected_content']),'paid'=>!empty($raw['is_paid_post']),
+                      'actual_duration'=>$raw['video']['duration']??null,'expected_duration'=>$duration,
+                      'journal_duration'=>$events['preserving_write_started']['video_duration']??null,
+                      'keyboard_ok'=>($raw['reply_markup']['inline_keyboard']??null)
+                          ===[[['text'=>$row['button_text'],'url'=>$reservation['button_url']??null]]],
+                      'registry_snapshot_ok'=>($snap['metadata']['capability']??'')==='supported'
+                          && count($snap['attachments']??[])===1&&($part['type']??'')==='video'
+                          && ($part['provider']??'')==='telegram'&&!empty($part['file_unique_id'])
+                          && ($snap['post_url']??'')==='https://t.me/anytour/'.$mid,
+                  ];
+                  echo json_encode($report,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
               }
-              echo json_encode($result, JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR), PHP_EOL;
           } catch (Throwable $e) {
-              echo json_encode(['mid'=>'1714','provider_writes_this_run'=>0,'phase'=>$phase,'exception'=>get_class($e),'error'=>preg_match('/\A[a-z0-9_]{3,100}\z/D',$e->getMessage())?$e->getMessage():Reader\transferReason($e)], JSON_THROW_ON_ERROR), PHP_EOL;
+              echo json_encode(['provider_writes'=>0,'exception'=>get_class($e),'error'=>Reader\transferReason($e)],JSON_THROW_ON_ERROR),PHP_EOL;
               exit(2);
           }
           PHP
