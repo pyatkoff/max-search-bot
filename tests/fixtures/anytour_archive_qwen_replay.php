@@ -231,6 +231,74 @@ try {
         && $localStatus['models']['qwen35-4B']['recorded_terminal_ticks']['invalid_response'] === 1
         && $localStatus['models']['qwen35-4B']['ready_elapsed_ms_p50'] === null, 'unique step coverage and per-model timing');
 
+    // Exercise the real entry point with a configuration file that loads no PHP classes.
+    $cliRoot = $directory . '/www/app';
+    $cliLedger = $directory . '/private/anytour-archive-qwen-replay';
+    mkdir($cliRoot . '/tools', 0700, true);
+    mkdir($cliRoot . '/services', 0700);
+    mkdir($cliLedger, 0700, true);
+    $repo = dirname(__DIR__, 2);
+    copy($repo . '/tools/anytour_archive_qwen_replay.php', $cliRoot . '/tools/anytour_archive_qwen_replay.php');
+    file_put_contents($cliRoot . '/config.php', "<?php\n");
+    file_put_contents($cliRoot . '/services/AnyTourArchiveQwenReplay.php',
+        '<?php require ' . var_export($repo . '/services/AnyTourArchiveQwenReplay.php', true) . ';');
+    file_put_contents($cliRoot . '/services/ManagerQwenSshTransport.php', <<<'PHP'
+<?php
+final class ManagerQwenSshTransport {
+    public static function fromFiles(string $key, string $hosts): self { return new self(); }
+    public function __invoke(): never { throw new RuntimeException('Unexpected fixture inference'); }
+}
+PHP);
+    file_put_contents($cliRoot . '/services/ProjectAccessService.php', <<<'PHP'
+<?php
+final class ProjectConfig { public static function projectId(): string { return 'anytour'; } }
+final class ProjectAccessService { public static function initializeReadOnly(): void {} }
+final class ConversationDb { public static function connection(): object { return new stdClass(); } }
+PHP);
+    file_put_contents($cliRoot . '/services/VirtualReplySampling.php', <<<'PHP'
+<?php
+final class VirtualReplySampling {
+    public function __construct(object $db, callable $clock) {}
+    public function available(): bool { return true; }
+}
+PHP);
+    file_put_contents($cliRoot . '/services/VirtualReplySourceReader.php', <<<'PHP'
+<?php
+final class VirtualReplySourceReader {
+    public function __construct(object $db) {}
+    public function scan(string $source, int $after, int $limit): array {
+        if (is_file(__DIR__ . '/fail')) throw new RuntimeException('PRIVATE FIXTURE EXCEPTION');
+        if ([$source, $after, $limit] !== ['telegram_archive', 0, 1]) throw new LogicException('Unbounded scan');
+        return ['source_ids'=>[1]];
+    }
+}
+PHP);
+    $preflightCommand = escapeshellarg(PHP_BINARY) . ' '
+        . escapeshellarg($cliRoot . '/tools/anytour_archive_qwen_replay.php') . ' --preflight 2>/dev/null';
+    $preflightOutput = [];
+    exec($preflightCommand, $preflightOutput, $exit);
+    archiveReplayExpect($exit === 0 && json_decode(implode("\n", $preflightOutput), true) === [
+        'state'=>'preflight_ok', 'comparison_enabled'=>false, 'scanned'=>1,
+    ], 'cron CLI must load project services and run a bounded read-only preflight');
+    archiveReplayExpect(iterator_count(new FilesystemIterator($cliLedger)) === 0, 'preflight does not create claims');
+    touch($cliRoot . '/services/fail');
+    $preflightOutput = [];
+    exec($preflightCommand, $preflightOutput, $exit);
+    $failure = json_decode(implode("\n", $preflightOutput), true);
+    archiveReplayExpect($exit === 1 && ($failure['state'] ?? null) === 'tick_failed'
+        && ($failure['stage'] ?? null) === 'source_scan'
+        && !str_contains(implode("\n", $preflightOutput), 'PRIVATE'), 'preflight failure stage and redaction');
+
+    file_put_contents($localStatusDirectory . '/cron.log',
+        ManagerQwenShadowLedger::json(['observed_at'=>$night+120, 'state'=>'tick_failed', 'stage'=>'project']) . "\n"
+        . ManagerQwenShadowLedger::json(['observed_at'=>$night+240, 'state'=>'tick_failed', 'stage'=>'private']) . "\n",
+        FILE_APPEND);
+    $status = (new AnyTourArchiveQwenReplayReader($localStatusDirectory))->status($night+240, $reviewKey);
+    archiveReplayExpect($status['tick_states']['tick_failed'] === 2
+        && $status['tick_failures_by_stage']['project'] === 1
+        && $status['tick_failures_by_stage']['unclassified'] === 1
+        && !isset($status['tick_failures_by_stage']['private']), 'only fixed failure stages appear in status');
+
     echo "ANYTOUR_ARCHIVE_QWEN_REPLAY_REGRESSION_OK\n";
 } finally {
     archiveReplayRemove($directory);

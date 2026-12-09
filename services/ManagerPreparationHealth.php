@@ -7,7 +7,7 @@ require_once __DIR__.'/DiagnosticLogger.php';
 final class ManagerPreparationHealth
 {
     private const STAGES = ['bootstrap','subscription','collection','enqueue','delivery','complete'];
-    private const COUNTS = ['candidates','captured','inserted','existing','skipped','subscriptions','accepted','retried','stopped','unchanged'];
+    private const COUNTS = ['candidates','captured','inserted','existing','skipped','subscriptions','accepted','retried','stopped','unchanged','ready','stale','failed','fallback','provider_calls'];
 
     public static function record(string $state, string $stage, array $counts = []): void
     {
