@@ -110,6 +110,66 @@ jobs:
           jq -e '.ok == false and .reason == "max_batch_publication_disabled" and .production_writes == 0' pub/prepare/negative-write.json
           rm pub/prepare/negative-write.json
           rm pub/prepare/negative.json pub/prepare/negative-result.json
+  validate_approved_max_seven:
+    if: >-
+      github.event_name == 'pull_request' && github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.repo.full_name == 'pyatkoff/max-search-bot' &&
+      github.event.pull_request.head.ref == 'prep/1566-max-approved-new-waves-20261209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the exact ZIP, packet and one-use contract
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory='tools/direct_demand/operations/max-existing-photo'
+          archive="$RUNNER_TEMP/approved-max-seven.zip"
+          digest=108b04b0bf1e9913f28a4804d0ae3409f04c4a409086f79593049d9979730884
+          artifact="/repos/$GITHUB_REPOSITORY/actions/artifacts/16219794842"
+          gh api "$artifact" | jq -e --arg digest "sha256:$digest" \
+            '.id == 16219794842 and .workflow_run.id == 48166954296 and .digest == $digest and .expired == false' >/dev/null
+          gh api "$artifact/zip" > "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
+          unzip -p "$archive" input.json > "$RUNNER_TEMP/approved-max-seven-input.json"
+          printf '%s  %s\n' 267cf2889e76fc06cb1f04e85008dafd5bac8a18c4478c7d81c4e9516dcdabc9 \
+            "$RUNNER_TEMP/approved-max-seven-input.json" | sha256sum --check
+          jq -e '.destination == "https://max.ru/anytour" and [.rows[].hotel_id] == [15917,1493,37168,37364,970,75040,17669]' \
+            "$RUNNER_TEMP/approved-max-seven-input.json" >/dev/null
+          php -l "$directory/prepare-new-photos.php"
+          php -l "$directory/approved-seven-admission.php"
+          php "$directory/test-approved-seven-admission.php"
+          input="$RUNNER_TEMP/approved-max-seven-input.json"
+          application="$(printf '%040d' 1)"
+          native="$(jq -cn --arg sha "$(sha256sum "$input" | cut -d' ' -f1)" --arg app "$application" \
+            --arg observed "$(date -u +%FT%TZ)" --slurpfile input "$input" \
+            '{ok:true,production_writes:0,application_sha:$app,input_sha256:$sha,observed_at:$observed,rows:$input[0].rows}')"
+          expect_block() {
+            local packet="$1" reason="$2"
+            shift 2
+            if env "$@" MAX_PREPARE_SHA="$(sha256sum "$packet" | cut -d' ' -f1)" \
+              MAX_PREPARE_PACKET="$(base64 -w0 "$packet")" MAX_APPLICATION_SHA="$application" \
+              MAX_APPLY_RECEIPT="$(printf '%s' "$native" | base64 -w0)" \
+              MAX_NATIVE_SHA="$(printf '%s' "$native" | sha256sum | cut -d' ' -f1)" \
+              php "$directory/prepare-new-photos.php" > "$RUNNER_TEMP/approved-max-seven-result.json"; then
+              echo "An unauthorized input reached publication"
+              exit 1
+            fi
+            jq -e --arg reason "$reason" '.ok == false and .reason == $reason and .production_writes == 0' \
+              "$RUNNER_TEMP/approved-max-seven-result.json" >/dev/null
+          }
+          expect_block "$input" max_batch_publication_disabled
+          expect_block "$input" single_use_archive_digest_changed MAX_APPROVED_MAX_ARCHIVE=YQ==
+          wrong_channel="$RUNNER_TEMP/approved-max-seven-wrong-channel.json"
+          jq -c '.destination = "https://max.ru/channel_anytoour"' "$input" > "$wrong_channel"
+          expect_block "$wrong_channel" max_batch_publication_disabled MAX_APPROVED_MAX_ARCHIVE="$(base64 -w0 "$archive")"
   telegram:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
