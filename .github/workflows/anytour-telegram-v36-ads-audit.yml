@@ -40,3 +40,4 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 # The 18 retained positions are held; only the 32 owner-selected pairs can enter a photo wave.
+# Only the six named videos are eligible for this packet.
