@@ -3200,13 +3200,14 @@ async function withHistoricalPriority(profile, fixture, run) {
       if (name === priority) fs.writeFileSync(dest, pinned);
       else fs.copyFileSync(path.join(project, name), dest);
     }
-    // The later PR1785 priority module also imports forward-recovery helpers.
-    // Their files are ordinary dependencies and are outside this historical source manifest.
+    // Copy current test dependencies outside the pinned historical source manifest.
+    const helpers = ['manager2_style_1938_forward.js', 'partial_install_1662_forward.js'];
     if (fixture === 'pr1785') {
-      for (const name of ['unstarted_1704_forward.js', 'partial_install_1702_forward.js',
-        'partial_install_1702_evidence.js', 'partial_install_1662_forward.js', 'release_slot_1701_recovery.js']) {
-        fs.copyFileSync(path.join(project,'tools',name), path.join(replica,'tools',name));
-      }
+      helpers.push('unstarted_1704_forward.js', 'partial_install_1702_forward.js',
+        'partial_install_1702_evidence.js', 'release_slot_1701_recovery.js');
+    }
+    for (const name of helpers) {
+      fs.copyFileSync(path.join(project, 'tools', name), path.join(replica, 'tools', name));
     }
     const isolated = require(path.join(replica, 'tests/run_deployment_release_regression.js'));
     const completed = await isolated[run.name]();
