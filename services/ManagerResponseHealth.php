@@ -9,8 +9,7 @@ class ManagerResponseHealth
         $stuckSeconds=max($warningSeconds,$stuckSeconds);
         $pending=[];$overdue=0;$stuck=0;$oldest=0;
         foreach($rows as $row){
-            if(!empty($row['first_reply_at']))continue;
-            if(!empty($row['delivery_suspended']))continue;
+            if(!self::isPending($row))continue;
             $age=max(0,(int)($row['wait_seconds']??0));
             $eligibleIds=array_values(array_unique(array_map('intval',(array)($row['eligible_working_manager_ids']??[]))));
             sort($eligibleIds);
@@ -63,19 +62,26 @@ class ManagerResponseHealth
             }
             unset($row);
         }
+        $workingManagers=null;
         foreach($rows as &$row){
-            $row['eligible_working_manager_ids']=self::eligibleWorkingManagerIds($pdo,$row);
+            if(!self::isPending($row))continue;
+            $workingManagers??=$pdo->query('SELECT id FROM managers WHERE is_active=1 AND is_working=1 ORDER BY id')->fetchAll();
+            $row['eligible_working_manager_ids']=self::eligibleWorkingManagerIds($workingManagers,$row);
         }
         unset($row);
         return self::evaluate($rows,$warningSeconds,$stuckSeconds);
     }
 
-    private static function eligibleWorkingManagerIds(PDO $pdo,array $row): array
+    private static function isPending(array $row): bool
+    {
+        return empty($row['first_reply_at'])&&empty($row['delivery_suspended']);
+    }
+
+    private static function eligibleWorkingManagerIds(array $workingManagers,array $row): array
     {
         $row['waiting_since']=$row['manager_request_at']??null;
-        $q=$pdo->query('SELECT id FROM managers WHERE is_active=1 AND is_working=1 ORDER BY id');
         $ids=[];
-        foreach($q->fetchAll() as $manager){
+        foreach($workingManagers as $manager){
             $id=(int)($manager['id']??0);
             if($id>0 && RoutingAccessService::canSeeConversation($id,$row))$ids[]=$id;
         }
