@@ -1,4 +1,4 @@
-name: "#1566 prepare the second new Telegram existing-media wave"
+name: "#1566 prepare the next Telegram photos from free archive slots"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'fe0d6c71ad1a4187b80b32a18fee506c6c740977'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'c197bf1b11f9d9e31a6ec5bc39ddf62a1e4c0e15'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -115,8 +115,36 @@ jobs:
               'publisher_button_rights_unconfirmed');
           Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
               === '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200','approved_price_not_installed');
-          $slots = json_decode('[["1664","video_caption"],["1652","video_caption"],["1638","video_caption"],["1633","video_caption"],["1624","video_caption"],["1623","video_caption"],["1622","video_caption"],["1621","video_caption"],["1619","video_caption"],["1618","video_caption"],["1616","video_caption"],["1615","video_caption"],["1614","video_caption"],["1602","video_caption"],["1600","video_caption"],["1599","video_caption"],["1598","video_caption"],["1595","video_caption"],["1593","video_caption"],["1592","video_caption"],["1591","video_caption"],["1589","video_caption"],["1582","video_caption"],["1558","video_caption"],["1557","video_caption"],["1556","video_caption"],["1554","video_caption"],["1553","video_caption"],["1552","video_caption"],["1550","video_caption"],["1547","video_caption"],["1546","video_caption"],["1545","video_caption"],["1543","video_caption"],["1542","video_caption"],["1540","video_caption"],["1539","video_caption"],["1538","video_caption"],["1537","video_caption"],["1536","video_caption"],["1533","video_caption"],["1532","video_caption"],["1530","video_caption"],["1529","video_caption"],["1527","video_caption"],["1525","video_caption"],["1524","video_caption"],["1523","video_caption"],["1522","video_caption"],["1520","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
-          $scope = 'tg-1566-existing-singletons-second-after-5457';
+          $slots = [];
+          $q = $pdo->query("SELECT external_message_id FROM post_publications WHERE post_channel_id=6");
+          $occupied = array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
+          $q->closeCursor();
+          $cursor = 1819;
+          while ($cursor > 1 && count($slots) < 50) {
+              $body = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.$cursor);
+              $doc = new DOMDocument('1.0','UTF-8');
+              Reader\requirePost(@$doc->loadHTML($body,LIBXML_NONET),'target_archive_html_invalid');
+              $xp = new DOMXPath($doc);
+              $next = $cursor;
+              $page = [];
+              foreach ($xp->query('//*[@data-post]') as $node) {
+                  if (!preg_match('~\Aanytour/([1-9][0-9]{0,3})\z~D',$node->getAttribute('data-post'),$match)) continue;
+                  $mid = $match[1];
+                  if ((int)$mid >= $cursor) continue;
+                  $next = min($next,(int)$mid);
+                  if (isset($occupied[$mid]) || isset($slots[$mid])) continue;
+                  $photo = $xp->query('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_photo_wrap ")]',$node);
+                  $other = $xp->query('.//video|.//audio|.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_grouped ") or contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_video_thumb ")]',$node);
+                  if ($photo && $photo->length===1 && $other && $other->length===0) $page[$mid]=[$mid,'photo'];
+              }
+              krsort($page,SORT_NUMERIC);
+              foreach ($page as $mid=>$row) $slots[$mid]=$row;
+              if ($next >= $cursor) break;
+              $cursor=$next;
+          }
+          $slots=array_slice(array_values($slots),0,50);
+          Reader\requirePost(count($slots)===50,'transfer_archive_single_photo_pool_exhausted');
+          $scope = 'tg-1566-existing-photos-third-after-5457';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
           $sources = $pdo->query("SELECT p.id FROM post_publications p
