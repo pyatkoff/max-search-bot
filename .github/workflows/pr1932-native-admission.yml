@@ -1,0 +1,52 @@
+name: APP PR1932 read-only release admission
+
+on:
+  push:
+    branches: [ops/admit-pr1932-after-1930-5b9309f1]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact accepted release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: 5b9309f112bd3fe95efe8ccec8510518ad4f81f1
+          persist-credentials: false
+      - name: Wait for the exact regression and guard runs, then run native admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((attempt=0;attempt<30;attempt++)); do
+            p=$(gh api repos/pyatkoff/max-search-bot/pulls/1932)
+            test "$(jq -r .head.sha <<< "$p")" = '46ea0d5838127e37565f4625bae78dc304d4f470'
+            test "$(jq -r .base.sha <<< "$p")" = '5b9309f112bd3fe95efe8ccec8510518ad4f81f1'
+            guard=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48195601089)
+            test "$(jq -r .head_sha <<< "$guard")" = '46ea0d5838127e37565f4625bae78dc304d4f470'
+            if [[ "$(jq -r .status <<< "$guard")" != completed ]]; then
+              sleep 12
+              continue
+            fi
+            test "$(jq -r .conclusion <<< "$guard")" = success
+            ci=$(gh api repos/pyatkoff/max-search-bot/actions/runs/48195601251)
+            test "$(jq -r .head_sha <<< "$ci")" = '46ea0d5838127e37565f4625bae78dc304d4f470'
+            if [[ "$(jq -r .status <<< "$ci")" == completed ]]; then
+              test "$(jq -r .conclusion <<< "$ci")" = success
+              node tools/release_priority.js --admit 1932 '46ea0d5838127e37565f4625bae78dc304d4f470' '5b9309f112bd3fe95efe8ccec8510518ad4f81f1'
+              exit
+            fi
+            sleep 18
+          done
+          echo required_ci_still_running
+          exit 1
