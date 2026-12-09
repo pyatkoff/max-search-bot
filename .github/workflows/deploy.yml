@@ -2,7 +2,7 @@ name: Deploy production
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'manager2-release/pr-*']
   workflow_dispatch:
 
 permissions:
@@ -12,11 +12,59 @@ permissions:
   issues: read
 
 concurrency:
-  group: production-deploy
+  group: ${{ startsWith(github.ref, 'refs/heads/manager2-release/pr-') && 'manager2-release-routing' || 'production-deploy' }}
   cancel-in-progress: false
 
 jobs:
+  manager2-source:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/manager2-release/pr-') && github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.source.outputs.pr }}
+      core: ${{ steps.source.outputs.core }}
+    steps:
+      - name: Bind and classify the Manager2 candidate
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" =~ ^refs/heads/manager2-release/pr-([1-9][0-9]{0,8})$ ]]
+          pr="${BASH_REMATCH[1]}"
+          repo="repos/$GITHUB_REPOSITORY"
+          core="$(gh api "$repo/git/ref/heads/main" --jq .object.sha)"
+          [[ "$core" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          gh api "$repo/pulls/$pr" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg core "$core" --arg sha "$GITHUB_SHA" '
+            .state=="open" and .draft==false and .head.repo.full_name==$repo and .head.sha==$sha
+            and .base.repo.full_name==$repo and .base.ref=="main" and .base.sha==$core' >/dev/null
+          gh api "$repo/compare/$core...$GITHUB_SHA" | jq -e '
+            .status=="ahead" and (.files|type)=="array" and (.files|length)>0 and (.files|length)<=5
+            and all(.files[]; .status=="modified" and
+              (.filename | IN("manager2/assets/admin.css", "manager2/assets/manager2.css",
+                "manager2/assets/manager2.js", "manager2/assets/reply-editor.js", "manager2/assets/request-profile-panel.js")))' >/dev/null
+          printf 'pr=%s\ncore=%s\n' "$pr" "$core" >> "$GITHUB_OUTPUT"
+
+  manager2-package:
+    needs: manager2-source
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    uses: ./.github/workflows/manager2-ui-package.yml
+    with:
+      action: package
+      core_sha: ${{ needs.manager2-source.outputs.core }}
+      pr_number: ${{ needs.manager2-source.outputs.pr }}
+      source_sha: ${{ github.sha }}
+
   verify-syntax:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -126,7 +174,7 @@ jobs:
           fi
 
   deploy:
-    if: always()
+    if: always() && github.ref == 'refs/heads/main'
     needs: [verify-inventory, verify-syntax, verify-groups]
     runs-on: ubuntu-latest
     outputs:
@@ -387,7 +435,7 @@ jobs:
           PR1662_CHECKOUT
             fi
             cat tools/deploy_locked_migrations.sh
-            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; deploy_invalidate_writer_state; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
+            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; ui_releases='../max-search-bot-private-logs/manager2-ui-releases'; if [ -e \"\$ui_releases/current\" ] || [ -L \"\$ui_releases/current\" ] || [ -e \"\$ui_releases/pending.json\" ] || [ -L \"\$ui_releases/pending.json\" ]; then node tools/manager2_ui_activation.js core-compatible \"\$(pwd -P)\" '$EXPECTED_SHA'; fi; deploy_invalidate_writer_state; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
             printf 'deploy_locked_migrations %s\n' "$EXPECTED_SHA"
           } > "$sync_script"
           transfer_seconds=$(( checkout_deadline - $(date +%s) ))
