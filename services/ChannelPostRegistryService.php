@@ -157,10 +157,14 @@ final class ChannelPostRegistryService
         $attachments = (array)($snapshot['attachments'] ?? []);
         $media = array_column($attachments, 'type');
         $singleVideo = count($attachments) === 1 && $media === ['video'];
-        if ($channelId === self::REVIEWED_MAX_SECOND_CHANNEL) {
+        $secondChannel = $channelId === self::REVIEWED_MAX_SECOND_CHANNEL;
+        $singlePhoto = $secondChannel && $media === ['image'] && count($attachments) === 1
+            && ($attachments[0]['provider'] ?? '') === 'max'
+            && preg_match('/\A[0-9]+\z/D', (string)($attachments[0]['photo_id'] ?? '')) === 1;
+        if ($secondChannel) {
             $raw = $snapshot['raw_body'] ?? null;
             $slug = rtrim(strtr(base64_encode(hex2bin(substr($messageId, -16))), '+/', '-_'), '=');
-            if (!$singleVideo || !$hotelDatesButton || !is_array($raw)
+            if ((!$singleVideo && !$singlePhoto) || !$hotelDatesButton || !is_array($raw)
                 || ($raw['body']['mid'] ?? '') !== $messageId
                 || (string)($raw['recipient']['chat_id'] ?? '') !== $channelId
                 || ($raw['recipient']['chat_type'] ?? '') !== 'channel'
@@ -169,7 +173,7 @@ final class ChannelPostRegistryService
             }
         }
         if (!is_int($snapshot['metadata']['hotel_catalog_id'] ?? null) || $snapshot['metadata']['hotel_catalog_id'] <= 0
-            || $videos === [] || in_array('', $videos, true)
+            || (!$singlePhoto && ($videos === [] || in_array('', $videos, true)))
             || ($hotelDatesButton && !$singleVideo && !in_array('image', $media, true))) {
             throw new InvalidArgumentException('reviewed_max_media_hotel_invalid');
         }
@@ -212,7 +216,7 @@ final class ChannelPostRegistryService
     }
 
     /** Both reviewed channels share the editor lease. The registry also refuses an existing TVID. */
-    private function reviewedMaxHotelAlreadyBound(int $hotelId): bool
+    public function reviewedMaxHotelAlreadyBound(int $hotelId): bool
     {
         $hotel = "JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')";
         return $this->fetch("SELECT pp.id FROM post_publications pp
