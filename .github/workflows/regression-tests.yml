@@ -35,6 +35,14 @@ jobs:
           python3 -B tests/test_verify_max_photo_packet.py
           node --test tests/test_resolve_max_photo_packet.js
 
+      - name: Verify the owner-approved MAX parity scope
+        run: |
+          curl --fail --silent --show-error -o "$RUNNER_TEMP/max-parity-step3.json" \
+            'https://raw.githubusercontent.com/pyatkoff/max-search-bot/cdd93dff0d33f8a7e536897ae490d5e456f74417/tools/direct_demand/operations/max-step3-parity-227-source-inputs.json'
+          curl --fail --silent --show-error -o "$RUNNER_TEMP/max-parity-wave2.json" \
+            'https://raw.githubusercontent.com/pyatkoff/max-search-bot/964f05d3a5b6550561131b526d0ac882ead85d8b/tools/direct_demand/operations/commercial-wave2-batch1-caption-drafts-20261210.json'
+          php tests/run_max_parity_admission_regression.php "$RUNNER_TEMP/max-parity-step3.json" "$RUNNER_TEMP/max-parity-wave2.json"
+
   php-syntax:
     runs-on: ubuntu-latest
     steps:
