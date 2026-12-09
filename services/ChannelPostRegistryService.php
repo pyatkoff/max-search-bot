@@ -621,9 +621,24 @@ final class ChannelPostRegistryService
             if ($publisherPhoto && (int)($identity['observed_revision_ms'] ?? 0) !== $revision) {
                 throw new RuntimeException('hotel_transfer_target_changed');
             }
+            $legacyVideoObservation = false;
             if ($previous && !$registeredButton) {
-                self::telegramHotelTransferObservedMatch($priorSnapshot, $observed, $row);
                 if (!hash_equals((string)$previous['content_hash'], ChannelPostIncomingAdapter::contentFingerprint($priorSnapshot))) throw new RuntimeException('hotel_transfer_target_changed');
+                if (isset($v36Preserving['target_video_preimage_sha256'])
+                    && ($priorSnapshot['metadata']['capability_reason'] ?? '') === 'unsupported_media'
+                    && is_array($priorSnapshot['raw_body'] ?? null)) {
+                    // Reinterpret the authenticated original webhook under the corrected
+                    // journal scope. Preserve its raw body, clock and source event.
+                    $nativePrior = ChannelPostIncomingAdapter::telegramSnapshot($priorSnapshot['raw_body']);
+                    if (($nativePrior['metadata']['capability'] ?? '') === 'supported'
+                        && array_column($nativePrior['attachments'] ?? [], 'type') === ['video']) {
+                        $priorSnapshot['attachments'] = $nativePrior['attachments'];
+                        $priorSnapshot['metadata']['capability'] = 'supported';
+                        $priorSnapshot['metadata']['capability_reason'] = '';
+                        $legacyVideoObservation = true;
+                    }
+                }
+                self::telegramHotelTransferObservedMatch($priorSnapshot, $observed, $row);
                 if (!isset($priorSnapshot['metadata']['hotel_transfer'])) {
                     $nativeEvent = $priorSnapshot['metadata']['source_event_id'] ?? null;
                     $nativeObservation = is_string($nativeEvent) && preg_match('/\A[a-f0-9]{64}\z/D', $nativeEvent)
@@ -672,7 +687,9 @@ final class ChannelPostRegistryService
             $history = $this->fetch('SELECT COUNT(*) AS total FROM post_versions WHERE publication_id=?', [$id]);
             if (($previous && ((int)$history['total'] !== 1 || (int)$previous['version_number'] !== 1))
                 || (!$previous && (int)$history['total'] !== 0)) throw new RuntimeException('hotel_transfer_target_changed');
-            if ($previous && !$registeredButton && (!in_array($previous['state'], ['pending','sent'], true)
+            if ($previous && !$registeredButton && ((!in_array($previous['state'], ['pending','sent'], true)
+                && !($legacyVideoObservation && $previous['state'] === 'requires_attention'
+                    && $previous['error_reason'] === 'unsupported_media'))
                 || (int)$previous['write_attempts'] !== 0
                 || isset($priorSnapshot['metadata']['hotel_transfer'])
                 || (isset($priorSnapshot['metadata']['hotel_catalog_id']) && (int)$priorSnapshot['metadata']['hotel_catalog_id'] !== $row['hotel_id']))) throw new RuntimeException('hotel_transfer_target_changed');
@@ -1097,7 +1114,8 @@ final class ChannelPostRegistryService
             || ($raw['caption'] ?? null) !== $row['next_caption'] || isset($raw['text']) || !empty($raw['media_group_id'])
             || (!$keepEntities && ($raw['caption_entities'] ?? []) !== []) || ($raw['entities'] ?? []) !== []
             || ($v36Preserving !== null && (!empty($raw['has_protected_content']) || !empty($raw['is_paid_post'])))
-            || ($isVideo && ($raw['video']['duration'] ?? null) !== $v36Preserving['target_video_duration'])) {
+            || ($isVideo && !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(
+                $raw['video']['duration'] ?? null, $v36Preserving['target_video_duration']))) {
             throw new RuntimeException('hotel_transfer_response_unconfirmed');
         }
         $expectedKeyboard = ['inline_keyboard'=>[[['text'=>$row['button_text'], 'url'=>$reservation['button_url'] ?? null]]]];
@@ -1639,10 +1657,26 @@ final class ChannelPostRegistryService
             }
             $buttonText = (string)$channel['button_text'];
             $previousHash = $previous ? (string)$previous['content_hash'] : '';
+            $confirmedMax2Echo = false;
             if ($previous && $platform === 'max') {
                 $priorSnapshot = json_decode((string)$previous['snapshot_json'], true) ?: [];
                 $buttonText = $this->reviewedMaxMediaButtonText($channel, (int)$publication['id'],
                     (int)$previous['version_number'], $priorSnapshot) ?? $buttonText;
+                if (!$reviewedMaxMedia && $channelId === self::REVIEWED_MAX_SECOND_CHANNEL
+                    && $previous['state'] === 'sent' && (int)$previous['write_attempts'] === 1
+                    && ($priorSnapshot['metadata']['observation_kind'] ?? '') === self::REVIEWED_MAX_MEDIA
+                    && isset($priorSnapshot['metadata']['reviewed_max2_wave_sha256'])) {
+                    $current = $this->publication((int)$publication['id']);
+                    $mode = $current['receipt']['reviewed_readback_mode'] ?? null;
+                    if (($current['receipt']['verified'] ?? false) === true && is_string($mode)) {
+                        try {
+                            self::reviewedMaxMediaReadbackReceipt($current, $snapshot, $mode);
+                            $confirmedMax2Echo = true;
+                        } catch (InvalidArgumentException $error) {
+                            // A real content or button change follows the normal observation path.
+                        }
+                    }
+                }
                 $videoIds = ChannelPostIncomingAdapter::maxVideoIds($priorSnapshot);
                 // Compare old snapshots under the current identity contract;
                 // never rewrite their immutable hash or create work for renewal.
@@ -1725,14 +1759,14 @@ final class ChannelPostRegistryService
             // A newer authenticated wrong keyboard may replace a KNOWN completed
             // edit. Keep an immutable operation version, never reset UNKNOWN or
             // an in-flight write because another bot has sent an edit event.
-            $keyboardCorrection = $previous && !$album && $sourceEventKey !== null
+            $keyboardCorrection = $previous && !$confirmedMax2Echo && !$album && $sourceEventKey !== null
                 && $previous['state'] === 'sent' && hash_equals($previousHash, $hash)
                 && ($snapshot['metadata']['capability'] ?? '') === 'supported'
                 && !ChannelPostIncomingAdapter::containsOnlyButton($snapshot,
                     rtrim((string)$channel['bot_url'], '/') . '?start=' . rawurlencode((string)$publication['start_payload']),
                     $buttonText);
             // Album observations also append immutable per-member clocks when the body is unchanged.
-            if ($reviewedMax2Existing || $album || $keyboardCorrection || $manualContextChanged || !$previous || !hash_equals($previousHash, $hash)
+            if ($reviewedMax2Existing || $album || $keyboardCorrection || $manualContextChanged || !$previous || (!$confirmedMax2Echo && !hash_equals($previousHash, $hash))
                 || ($publisherKeyboardHold && $sourceEventKey !== null)) {
                 $version = $previous ? (int)$previous['version_number'] + 1 : 1;
                 $now = self::now();
