@@ -118,6 +118,27 @@ for(const denied of ['another actor','403','other owner','closed'])test(`attachm
  if(denied==='another actor')s.switchManager({id:8,display_name:'Ольга'});else s.setDetail(11,denied==='403'?{httpStatus:403}:denied==='other owner'?{manager_id:8}:{status:'closed'});
  await page.reload();await expect(page.locator('#inboxList .leadItem')).toHaveCount(2);await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.booting)).toBe(false);await expect(page.locator('#composer')).toBeHidden();await expect(page.locator('.mediaSelectedItem')).toHaveCount(0);await expect(page.locator('#replyText')).toHaveValue('');expect(await page.evaluate(()=>mediaDraftDatabaseProof.reads)).toBe(0);expect(s.uploads).toHaveLength(0);expect(s.texts).toHaveLength(0);expect(s.errors).toEqual([]);
 });
+test('message edit candidates pause while a document is leaving and resume after pageshow',async({page})=>{
+ await page.clock.install();
+ const s=await setup(page);
+ await page.evaluate(()=>{
+  const fetch=window.fetch;
+  window.syntheticEditCandidateReads=0;
+  window.fetch=function(url,options){
+   if(String(url)==='api.php'&&typeof options?.body==='string'&&JSON.parse(options.body).action==='edit_candidates')window.syntheticEditCandidateReads++;
+   return fetch.apply(this,arguments);
+  };
+  WorkspaceV2MessageEdit.refresh();
+  window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+  WorkspaceV2MessageEdit.refresh();
+ });
+ await page.clock.runFor(100);
+ expect(await page.evaluate(()=>window.syntheticEditCandidateReads)).toBe(0);
+ await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+ await page.clock.runFor(100);
+ expect(await page.evaluate(()=>window.syntheticEditCandidateReads)).toBe(1);
+ expect(s.uploads).toHaveLength(0);expect(s.texts).toHaveLength(0);expect(s.errors).toEqual([]);
+});
 test('an untouched AI preview is not restored as human draft beside saved attachments',async({page})=>{
  const s=await setup(page);await page.locator('#replyFile').setInputFiles([files[0]]);await savedFiles(page,['Маршрут.txt']);
  expect(await page.evaluate(()=>{const shown=WorkspaceV2Conversation.previewAiDraft('Непроверенный текст AI',WorkspaceV2Conversation.captureReplyContext(),'synthetic-preview');return{shown,value:document.getElementById('replyText').value,humanText:JSON.parse(sessionStorage.getItem('workspaceV2.replySession.v1')).drafts.some(d=>d.text)}})).toEqual({shown:true,value:'Непроверенный текст AI',humanText:false});

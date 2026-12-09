@@ -1,6 +1,6 @@
 (function(){
-const W=window.WorkspaceV2;if(!W)return;const {S,api}=W;let timer=0,seq=0,busy=0;
-function schedule(){clearTimeout(timer);timer=setTimeout(refresh,80)}
+const W=window.WorkspaceV2;if(!W)return;const {S,api}=W;let timer=0,seq=0,busy=0,pageLeaving=false;
+function schedule(){clearTimeout(timer);if(!pageLeaving)timer=setTimeout(refresh,80)}
 function messageNodes(){return [...document.querySelectorAll('#messages > .msg')]}
 function rows(){return Array.isArray(S.detail?.messages)?S.detail.messages:[]}
 function nodeMap(){const nodes=messageNodes(),items=rows(),map=new Map();for(let i=0;i<Math.min(nodes.length,items.length);i++){const id=Number(items[i]?.id||0);if(id>0)map.set(id,{node:nodes[i],message:items[i]})}return map}
@@ -29,6 +29,7 @@ function editor(target,message,id){
   };
 }
 async function refresh(){
+  if(pageLeaving||document.visibilityState==='hidden')return;
   const conversation=Number(S.current||0),generation=Number(S.authGeneration||0),run=++seq;clearButtons();
   if(!conversation||!S.manager?.id||S.authExpired)return;
   let result;try{result=await api('edit_candidates',{conversation_id:conversation})}catch(e){return}
@@ -42,7 +43,15 @@ async function refresh(){
     button.onclick=()=>editor(entry.node,entry.message,id);meta.appendChild(button);
   }
 }
-function bind(){const box=document.getElementById('messages');if(!box)return;new MutationObserver(schedule).observe(box,{childList:true});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedule()});schedule()}
+function bind(){
+  const box=document.getElementById('messages');if(!box)return;
+  new MutationObserver(schedule).observe(box,{childList:true});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')schedule()});
+  // A queued candidate read must not start in the document WebKit is unloading.
+  window.addEventListener('pagehide',()=>{pageLeaving=true;clearTimeout(timer);seq++});
+  window.addEventListener('pageshow',()=>{if(pageLeaving){pageLeaving=false;schedule()}});
+  schedule()
+}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
 window.WorkspaceV2MessageEdit={refresh:schedule};
 })();
