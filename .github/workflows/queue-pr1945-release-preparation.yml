@@ -1,4 +1,4 @@
-name: Queue PR1945 read-only release preparation
+name: Queue PR1945 exact-head release admission
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   pull-requests: read
 
 jobs:
-  prepare:
+  admit:
     if: github.event.sender.id == 226193297 && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -31,5 +31,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --depth=20 --no-tags origin "f778d1bc21135c323c3c32e495465b08f363d808" "044a5cb6a8e40f59d95128d85e99b9bb1a05a51e" "$EXPECTED_BASE" "$EXPECTED_HEAD"
-          node tools/release_preparation.js 1945 "f778d1bc21135c323c3c32e495465b08f363d808" "044a5cb6a8e40f59d95128d85e99b9bb1a05a51e" "$EXPECTED_BASE" "$EXPECTED_HEAD"
+          for run in 48286101296 48286101346; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+            jq -e --arg head "$EXPECTED_HEAD" '.head_sha == $head and .status == "completed" and .conclusion == "success" and .event == "pull_request"' <<< "$result" >/dev/null
+          done
+          node tools/release_priority.js --admit 1945 "$EXPECTED_HEAD" "$EXPECTED_BASE"
