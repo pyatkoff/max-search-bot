@@ -1,20 +1,21 @@
-name: "#1566 Native verification for the complete 437 Telegram release"
+name: "#1566 Coordinated production Step 3 APP and public readback"
 on:
   push:
     branches: [ops/1566-step3-437-native-publish-20261210]
     paths: [.github/workflows/1566-step3-437-native-publish.yml]
 permissions:
   contents: read
+  statuses: write
   actions: read
   issues: read
 concurrency:
   group: anytour-authorized-channel-publication
   cancel-in-progress: false
 jobs:
-  verify-step3:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'a5616661c1521272d70d10528f8eebba7148f981' && github.run_attempt == 1
+  publish-step3:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'a6adb7483c29472374d6eb0717f0040e2c957eb7' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -51,7 +52,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Verify the exact cover bytes and approved native release
+      - name: Hold APP locks and commit after the verified MAX2 transaction
         env:
           GH_TOKEN: ${{ github.token }}
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -81,12 +82,55 @@ jobs:
               list(pool.map(verify,rows))
           builder=(p/'tools/direct_demand/operations/publish-step3-437-approved.php').read_bytes()
           args=[base64.b64encode(b).decode() for b in (approved,covers)]
-          (p/'step3-exact.php').write_bytes(builder+("\nstep3Build(base64_decode('%s',true),base64_decode('%s',true),'inspect');\n"%tuple(args)).encode())
+          (p/'step3-exact.php').write_bytes(builder+("\nstep3Build(base64_decode('%s',true),base64_decode('%s',true),'apply');\n"%tuple(args)).encode())
           PY
           php -l step3-exact.php
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < step3-exact.php | tee native.json
-          jq -e '.ok and .telegram_routes==437 and .xml_files_written==0' native.json
+          set +e
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < step3-exact.php > native.json 2> native.stderr &
+          worker=$!
+          set -e
+          for n in {1..45}; do
+            if jq -e 'select(.state=="waiting_for_max" and .token=="step3-437-native-v1-a6adb7483c29472374d6")' native.json >/dev/null 2>&1; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=step3-437-app-lock-ready \
+                -f description='CONTENT/PRICE mutex held for 437 TG and 218 MAX2' \
+                -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+              break
+            fi
+            kill -0 "$worker" 2>/dev/null || break
+            sleep 2
+          done
+          rc=0
+          wait "$worker" || rc=$?
+          cat native.json native.stderr
+          test "$rc" -eq 0
+          jq -se 'last | .ok and .telegram_routes==437 and .xml_files_written==3' native.json > terminal.json
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          import json, time, urllib.request
+          receipt=json.loads(Path('native.json').read_text().splitlines()[-1])
+          for attempt in range(8):
+              fetched={}
+              try:
+                  for feed,want in receipt['sha256'].items():
+                      url=f'https://app.anytoour.ru/feed/hotel-posts-{feed}.xml'
+                      with urllib.request.urlopen(url,timeout=12) as res:
+                          assert res.geturl()==url and res.status==200
+                          raw=res.read(4_000_001)
+                      assert sha256(raw).hexdigest()==want,feed
+                      rows=ET.fromstring(raw).findall('./shop/offers/offer')
+                      fetched[feed]={r.attrib['id']:r.findtext('./url') for r in rows}
+                      assert len(fetched[feed])==len(rows)==receipt['counts'][feed],feed
+                  assert not set(fetched['telegram']).intersection(fetched['max'])
+                  assert fetched['telegram']|fetched['max']==fetched['all']
+                  print('STEP3_THREE_PUBLIC_XML_VERIFIED '+json.dumps(receipt['counts']))
+                  break
+              except Exception:
+                  if attempt==7: raise
+                  time.sleep(8)
+          PY
       - name: Remove connection material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" step3-exact.php

@@ -226,6 +226,25 @@ function step3Build(string $manifest,string $pictures,string $mode): void
             echo json_encode($receipt+['xml_files_written'=>0],JSON_THROW_ON_ERROR),"\n";
             return;
         }
+        $phase='coordinated_max_admission';
+        need($hashes['telegram']==='ea9f3a1e6a1ac5c025a12843e22a17f95b1d33d5b1d2b8193b86420c72ba632d' && $hashes['all']==='b4ee039c66279d293dfc393811f2c86a72edae000e74d2d46379f5d62b6523f1','exact_postimage_changed');
+        echo json_encode(['state'=>'waiting_for_max','token'=>'step3-437-native-v1-a6adb7483c29472374d6','telegram'=>437,'max2'=>218,'xml_files_written'=>0],JSON_THROW_ON_ERROR),"\n";
+        flush();
+        $deadline=microtime(true)+420;
+        $ready=false;
+        while (microtime(true)<$deadline) {
+            $ctx=stream_context_create(['http'=>['timeout'=>6,'follow_location'=>0,'header'=>"Cache-Control: no-cache\r\n"]]);
+            $bytes=@file_get_contents('https://raw.githubusercontent.com/pyatkoff/max-search-bot/ops/1566-step3-437-native-publish-20261210/tools/direct_demand/operations/step3-437-max-commit-gate.json'.'?t='.(int)time(),false,$ctx,0,6001);
+            if (is_string($bytes)&&strlen($bytes)<=6000) {
+                try { $gate=json_decode($bytes,true,8,JSON_THROW_ON_ERROR); } catch (Throwable $e) { $gate=[]; }
+                $ready=($gate['token']??null)==='step3-437-native-v1-a6adb7483c29472374d6' && ($gate['approved_sha256']??null)===hash('sha256',$manifest)
+                    && ($gate['max2_committed']??null)===218 && is_int($gate['max2_run']??null)
+                    && ($gate['max2_run']??0)>0;
+                if ($ready) break;
+            }
+            sleep(4);
+        }
+        need($ready,'coordinated_max_receipt_unavailable');
         $phase='stage';
         $dir=OPS.'/'.OP;
         need(!file_exists($dir)&&mkdir($dir,0700),'existing_operation_requires_readback');
