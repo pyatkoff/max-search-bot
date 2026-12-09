@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "operation": "1566-wave2-batch1",
+  "state": "EDITORIAL_MATERIALS_PREPARED_BATCH_INCOMPLETE",
+  "app_sha": "6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54",
+  "registry_run": 48404887152,
+  "registry_receipt_sha256": "71893ba5c89bc83eb087b0cd1cd09fe9955263e0ce46dd529a48cafbb9d3320d",
+  "cover_freeze_commit": "fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad",
+  "cover_run": 48407167294,
+  "eligible_editorial_rows": 7,
+  "publication_allowed": false,
+  "rows": [
+    {
+      "hotel_id": 56002,
+      "hotel": "Club Privé by Rixos Göcek",
+      "text": "✈️ Туры в Club Privé by Rixos Göcek\n📍 Гёджек, Турция.\n\nВиллы с собственным бассейном и террасой среди зелёных бухт Эгейского побережья. Подойдёт для уединённого отдыха вдвоём или всей семьёй. В соседнем Rixos Premium Göcek действует ограничение по возрасту.\n\nПодберём виллу на ваши даты.",
+      "characters": 287,
+      "button_text": "✈️ Узнать стоимость тура",
+      "bot_username": "anyru_bot",
+      "sources": [
+        "https://all.accor.com/hotel/B7U1/index.en.shtml",
+        "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=56002"
+      ],
+      "work_id": "W2_005",
+      "anytour_canonical_id": 2594,
+      "visual_review": "brand_logo_photo_layout_and_title_verified",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/56002.png",
+      "photo_sha256": "e946adc07cdb8dcd705b3e17b1b3d9be0b0cc6327f5e39b9b697835db9a4969b",
+      "photo_dimensions": [
+        1080,
+        1080
+      ],
+      "cta_context": "Bind with the native sender after both post identities are assigned",
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 55750,
+      "hotel": "Club Privé by Rixos Belek",
+      "text": "✈️ Туры в Club Privé by Rixos Belek\n📍 Белек, Турция.\n\nВиллы и резиденции с несколькими спальнями, где удобно отдыхать большой семьёй. Гости могут пользоваться инфраструктурой Rixos Premium Belek. Для поездки в The Land of Legends предусмотрен трансфер.\n\nПодберём виллу на ваши даты.",
+      "characters": 282,
+      "button_text": "✈️ Узнать стоимость тура",
+      "bot_username": "anyru_bot",
+      "sources": [
+        "https://all.accor.com/hotel/B7U0/index.en.shtml",
+        "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=55750"
+      ],
+      "work_id": "W2_006",
+      "anytour_canonical_id": 2584,
+      "visual_review": "brand_logo_photo_layout_and_title_verified",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/55750.png",
+      "photo_sha256": "99ce7587b4cb83d9523fe81303c2b8e4f67268cc577eff618c1490fd42920731",
+      "photo_dimensions": [
+        1080,
+        1080
+      ],
+      "cta_context": "Bind with the native sender after both post identities are assigned",
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 319,
+      "hotel": "SUNRISE Remal Beach Resort",
+      "text": "✈️ Туры в SUNRISE Remal Beach Resort\n📍 Рас Насрани, Шарм-эль-Шейх.\n\nКурорт у Красного моря с собственным пляжем и коралловым рифом рядом. Подойдёт семьям, которые хотят совместить отдых у воды со снорклингом. Отель находится в районе Эль-Монтаза, недалеко от SOHO Square.\n\nПодберём тур на ваши даты.",
+      "characters": 299,
+      "button_text": "✈️ Узнать стоимость тура",
+      "bot_username": "anyru_bot",
+      "sources": [
+        "https://www.sunrise-resorts.com/sunrise-remal-beach-resort",
+        "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=319"
+      ],
+      "work_id": "W2_037",
+      "anytour_canonical_id": 127,
+      "visual_review": "brand_logo_photo_layout_and_title_verified",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/319.png",
+      "photo_sha256": "de098a24c6c37f3bfd87dd04e4d07135d7fffba0a3a01f011511624484863796",
+      "photo_dimensions": [
+        1080,
+        1080
+      ],
+      "cta_context": "Bind with the native sender after both post identities are assigned",
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 152750,
+      "hotel": "Rixos Premium Magawish Bay View",
+      "text": "✈️ Туры в Rixos Premium Magawish Bay View\n📍 Хургада, Египет.\n\nОтель на побережье Красного моря с выбором номеров и просторных люксов. В категории Skyline Suite предусмотрен собственный бассейн. Гости Bay View могут пользоваться инфраструктурой Rixos Premium Magawish.\n\nПодберём тур на ваши даты.",
+      "characters": 295,
+      "button_text": "✈️ Узнать стоимость тура",
+      "bot_username": "anyru_bot",
+      "sources": [
+        "https://all.accor.com/hotel/C592/index.en.shtml",
+        "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=152750"
+      ],
+      "work_id": "W2_043",
+      "anytour_canonical_id": 4083,
+      "visual_review": "brand_logo_photo_layout_and_title_verified",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/152750.png",
+      "photo_sha256": "59e8c45de0feef983d51c22e7f9dece63439b043ae7b570c84af51a8a51f76d0",
+      "photo_dimensions": [
+        1080,
+        1080
+      ],
+      "cta_context": "Bind with the native sender after both post identities are assigned",
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 76638,
+      "hotel": "Royal Savoy Villas",
+      "text": "✈️ Туры в Royal Savoy Villas\n📍 Шарм-эль-Шейх, Египет.\n\nОтдельные виллы с собственными бассейнами и садами рядом с SOHO Square. Подойдёт для поездки семьёй или с друзьями, когда хочется жить вместе и сохранить личное пространство. По запросу доступен сервис дворецкого.\n\nПодберём виллу на ваши даты.",
+      "characters": 298,
+      "button_text": "✈️ Узнать стоимость тура",
+      "bot_username": "anyru_bot",
+      "sources": [
+        "https://sales.savoygroup-sharm.com/downloads/EN_VillasFactsheet.pdf",
+        "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=76638"
+      ],
+      "work_id": "W2_052",
+      "anytour_canonical_id": 4248,
+      "visual_review": "brand_logo_photo_layout_and_title_verified",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/76638.png",
+      "photo_sha256": "4b90382f313363d1c1c5ab53177f0f334057a4860000e0a4064762368c5b6768",
+      "photo_dimensions": [
+        1080,
+        1080
+      ],
+      "cta_context": "Bind with the native sender after both post identities are assigned",
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 77792,
+      "hotel": "Club Privé by Rixos Saadiyat",
+      "text": "✈️ Туры в Club Privé by Rixos Saadiyat\n📍 Остров Саадият, Абу-Даби.\n\nВиллы с тремя или четырьмя спальнями для отдыха семьёй или компанией. У четырёхспальной виллы есть собственный бассейн. Гости могут пользоваться инфраструктурой Rixos Premium Saadiyat Island.\n\nПодберём виллу на ваши даты.",
+      "characters": 289,
+      "button_text": "✈️ Узнать стоимость тура",
+      "bot_username": "anyru_bot",
+      "sources": [
+        "https://all.accor.com/hotel/B9H1/index.en.shtml",
+        "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=77792"
+      ],
+      "work_id": "W2_068",
+      "anytour_canonical_id": 3365,
+      "visual_review": "brand_logo_photo_layout_and_title_verified",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/77792.png",
+      "photo_sha256": "3e2e5ec8ca84ba04bfffdd33a192f8da7ab9ffa9cc58743b8bde252d9029071a",
+      "photo_dimensions": [
+        1080,
+        1080
+      ],
+      "cta_context": "Bind with the native sender after both post identities are assigned",
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 2631,
+      "hotel": "One&Only Royal Mirage Arabian Court",
+      "text": "✈️ Туры в One&Only Royal Mirage Arabian Court\n📍 Дубай, ОАЭ.\n\nПляжная часть курорта Royal Mirage с арабской архитектурой, садами и семейным бассейном. Подойдёт тем, кто хочет совместить отдых у моря с поездками по Дубаю. У гостей есть доступ к частному пляжу курорта.\n\nПодберём тур на ваши даты.",
+      "characters": 294,
+      "button_text": "✈️ Узнать стоимость тура",
+      "bot_username": "anyru_bot",
+      "sources": [
+        "https://www.oneandonlyresorts.com/royal-mirage",
+        "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=2631"
+      ],
+      "work_id": "W2_076",
+      "anytour_canonical_id": 7622,
+      "visual_review": "brand_logo_photo_layout_and_title_verified",
+      "photo_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/fcb9ed2a424fc8d7c6c2480522fbb06b5c5d88ad/.github/traffic-publish/commercial-wave2-batch1-20261210/2631.png",
+      "photo_sha256": "6d2e23486fb4beca3799db1a863d06384250fbd2f53abe2252c6314c4d6a0deb",
+      "photo_dimensions": [
+        1080,
+        1080
+      ],
+      "cta_context": "Bind with the native sender after both post identities are assigned",
+      "publication_allowed": false
+    }
+  ]
+}
