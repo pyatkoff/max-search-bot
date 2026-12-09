@@ -462,6 +462,35 @@ $secondMaxMessage = [
     'body'=>['mid'=>$secondMaxMid,'text'=>$media['text'],'markup'=>[],
         'attachments'=>[['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']]]],
 ];
+$secondMaxPhotoMid = 'mid.ffffbe59992f6fed01234567890abcdf';
+$secondMaxPhoto = $secondMaxMessage;
+$secondMaxPhoto['url'] = 'https://max.ru/channel_anytoour/' . rtrim(strtr(
+    base64_encode(hex2bin(substr($secondMaxPhotoMid, -16))), '+/', '-_'), '=');
+$secondMaxPhoto['body']['mid'] = $secondMaxPhotoMid;
+$secondMaxPhoto['body']['attachments'] = [['type'=>'image','payload'=>['photo_id'=>'456','token'=>'photo-token']]];
+$secondMaxPhotoSnapshot = ChannelPostIncomingAdapter::maxSnapshot($secondMaxPhoto);
+$secondMaxPhotoSnapshot['metadata']['hotel_catalog_id'] = 920174;
+nativePostCheck('second MAX photo requires its exact MID lock',
+    $registry->registerReviewedMaxMediaPublication($secondMaxPhotoMid, $secondMaxPhotoSnapshot, true, $secondMaxChannel) === null);
+$secondMaxPhotoLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxPhotoMid, $secondMaxChannel);
+$getLock->execute([$secondMaxPhotoLock]);
+nativePostCheck('second MAX photo editor acquires its exact lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $duplicatePhotoHotel = $secondMaxPhotoSnapshot;
+    $duplicatePhotoHotel['metadata']['hotel_catalog_id'] = 2222;
+    nativePostCheck('second MAX photo preserves canonical hotel uniqueness',
+        $registry->registerReviewedMaxMediaPublication($secondMaxPhotoMid, $duplicatePhotoHotel, true, $secondMaxChannel) === null);
+    $secondPhoto = $registry->registerReviewedMaxMediaPublication(
+        $secondMaxPhotoMid, $secondMaxPhotoSnapshot, true, $secondMaxChannel);
+    nativePostCheck('second MAX registers a native singleton photo using the existing fence',
+        is_array($secondPhoto) && $secondPhoto['state'] === 'pending'
+        && $secondPhoto['publication_button_text'] === ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA);
+} finally {
+    $releaseLock->execute([$secondMaxPhotoLock]);
+    $releaseLock->closeCursor();
+}
+
 $secondMaxMedia = ChannelPostIncomingAdapter::maxSnapshot($secondMaxMessage);
 $secondMaxMedia['metadata']['hotel_catalog_id'] = 920173;
 $secondMaxLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxMid,$secondMaxChannel);
