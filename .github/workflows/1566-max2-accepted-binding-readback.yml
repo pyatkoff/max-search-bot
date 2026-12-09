@@ -1,0 +1,124 @@
+name: "#1566 Read accepted MAX2 bindings without writing"
+on:
+  push:
+    branches: [audit/1566-max2-accepted-binding-readback-20261209]
+    paths: [.github/workflows/1566-max2-accepted-binding-readback.yml]
+permissions: { contents: read }
+jobs:
+  audit:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Stage read only registry query
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/max2-acceptance.php" <<'PHP'
+          <?php
+          declare(strict_types=1);
+          namespace AnyTour\ExistingPostBatch;
+          use ConversationDb;
+          use PDO;
+          use Throwable;
+          $pdo = null;
+          try {
+              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+              require_once $root.'/tools/anytour_existing_post_max_transfer.php';
+              transferRuntime($root,'d87aff3a284e2e191b16ed0d7f7e63254b4d470c');
+              ob_start();
+              try { require_once $root.'/config.php'; }
+              finally { ob_end_clean(); }
+              $pdo = ConversationDb::connection();
+              requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
+              $pdo->exec('START TRANSACTION READ ONLY');
+              $q = $pdo->prepare("SELECT p.external_message_id,p.id,p.current_version_id,v.id AS version_id,v.state,v.write_attempts,
+                  JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) AS hotel,
+                  JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.observation_kind')) AS kind,
+                  JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.reviewed_max2_wave_sha256')) AS wave
+                  FROM post_publications p JOIN post_channels c ON c.id=p.post_channel_id
+                  JOIN projects pr ON pr.id=c.project_id
+                  JOIN post_versions v ON v.publication_id=p.id
+                  WHERE pr.project_key='anytour' AND c.platform='max' AND c.channel_id=?
+                  ORDER BY p.id,v.id");
+              $q->execute(['-72182945320979']);
+              $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+              $pdo->rollBack();
+              $revs = $current = $examples = [];
+              foreach ($rows as $row) {
+                  $mid = $row['external_message_id'];
+                  if ((int)$row['current_version_id'] === (int)$row['version_id']) $current[$mid] = $row;
+                  if ($row['state'] === 'sent' && (int)$row['write_attempts'] === 1 && (int)$row['hotel'] > 0
+                      && $row['kind'] === 'authorized_admin_media_button') $revs[$mid][] = $row;
+                  if (in_array((int)$row['id'],[4260,4252,4316,4305],true)) {
+                      $examples[$mid][] = ['version'=>(int)$row['version_id'],'state'=>$row['state'],
+                          'hotel'=>(int)$row['hotel'],'kind'=>$row['kind'],'writes'=>(int)$row['write_attempts']];
+                  }
+              }
+              $count = ['current_bound'=>0,'confirmed_distinct'=>count($revs),'confirmed_writes'=>0,
+                  'confirmed_distinct_tvids'=>0,'never_confirmed'=>0,'prior_acceptance_no_current_hotel'=>0,
+                  'prior_acceptance_other_current_hotel'=>0,'duplicate_existing_mid'=>0];
+              $hotels = [];
+              foreach ($current as $mid=>$row) {
+                  if ((int)$row['hotel'] > 0) $count['current_bound']++;
+                  if (!isset($revs[$mid])) { $count['never_confirmed']++; continue; }
+                  $count['confirmed_writes'] += count($revs[$mid]);
+                  if (count($revs[$mid]) > 1) $count['duplicate_existing_mid']++;
+                  $accepted = $revs[$mid][count($revs[$mid])-1];
+                  $hotels[$accepted['hotel']] = true;
+                  if ((int)$row['hotel'] === 0) $count['prior_acceptance_no_current_hotel']++;
+                  elseif ($row['hotel'] !== $accepted['hotel']) $count['prior_acceptance_other_current_hotel']++;
+              }
+              $count['confirmed_distinct_tvids'] = count($hotels);
+              echo 'MAX2_BINDING_READBACK '.json_encode(['app'=>'d87aff3a284e2e191b16ed0d7f7e63254b4d470c','writes'=>0,'counts'=>$count,'examples'=>$examples],JSON_THROW_ON_ERROR).PHP_EOL;
+          } catch (Throwable $e) {
+              if ($pdo instanceof PDO && $pdo->inTransaction()) $pdo->rollBack();
+              echo 'MAX2_BINDING_READBACK_BLOCKED '.(function_exists(__NAMESPACE__.'\transferReason') ? transferReason($e) : 'native_load_failed').PHP_EOL;
+              exit(2);
+          }
+          PHP
+          php -l "$RUNNER_TEMP/max2-acceptance.php"
+      - name: Pin established SSH host continuity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          PY
+      - name: Check immutable receipts and current bindings
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < "$RUNNER_TEMP/max2-acceptance.php"
+      - name: Discard temporary SSH identity
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
