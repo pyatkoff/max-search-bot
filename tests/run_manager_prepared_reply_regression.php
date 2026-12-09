@@ -819,15 +819,30 @@ function preparedReplyRun(): void
     echo 'Manager prepared replies'.(PreparedReplyPdo::$mysqlFixture ? ' (MySQL)' : '').': '.($preparedReplyPassed - $startedWith)." checks passed\n";
 }
 
-/** The source message age, not today's queue capture, defines automatic work. */
+/** Exercise the real recording clock when a local DATETIME is ahead of UTC. */
+function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
+{
+    $recorded=time()-5;
+    $metadata=json_encode(ConversationRecordClock::stamp(['type'=>'message'],$recorded),JSON_THROW_ON_ERROR);
+    $pdo->guard=false;
+    try {
+        $pdo->prepare('UPDATE messages SET created_at=?,metadata_json=? WHERE id=2')
+            ->execute([gmdate('Y-m-d H:i:s',$recorded+3*3600),$metadata]);
+    } finally {
+        $pdo->guard=true;
+    }
+}
+
 function preparedReplySolAutomatic(): void
 {
     $pdo=preparedReplyFixture();
+    preparedReplyShiftInboundClock($pdo);
     $before=preparedReplySourceState($pdo);
     $job=ManagerAutomaticDraftService::request(101,2);
-    preparedReplyCheck('inbound and cron share one private job',
+    $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    preparedReplyCheck('Telegram recording clock admits inbound and cron with one private job',
         is_string($job)&&$job===ManagerAutomaticDraftService::request(101,2)
-        && ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['queue']['inserted']===0
+        && ($cron['candidate_count']??0)===1&&($cron['queue']['inserted']??null)===0
         && ManagerPreparedReplyService::pending()['jobs']===[]
         && ManagerPreparedReplyService::pending(automatic:true)['jobs'][0]['job_id']===$job);
 
@@ -875,8 +890,14 @@ function preparedReplySolAutomatic(): void
     preparedReplyCheck('no_contact never appears as a suggestion',
         $run['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,3)===null);
 
-    $pdo=preparedReplyFixture();
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
     $job=ManagerAutomaticDraftService::request(101,2);
+    $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    preparedReplyCheck('MAX recording clock admits inbound and cron with one private job',
+        $job===ManagerPreparedReplyService::automaticJobId(101,2)
+        &&($cron['candidate_count']??0)===1&&($cron['queue']['inserted']??null)===0
+        &&array_column(ManagerPreparedReplyService::pending(automatic:true)['jobs'],'job_id')===[$job]);
     $run=ManagerAutomaticDraftService::run($job,false,
         static function(string $instructions,array $context,array $images,bool $fast):array {
             $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
@@ -893,23 +914,6 @@ function preparedReplySolAutomatic(): void
 
 function preparedReplyAutomaticFreshness(): void
 {
-    foreach (['max','telegram'] as $channel) {
-        $pdo=preparedReplyFixture($channel);
-        $recorded=time()-5;
-        $metadata=json_encode(ConversationRecordClock::stamp(['type'=>'message'],$recorded),JSON_THROW_ON_ERROR);
-        $pdo->guard=false;
-        $pdo->prepare('UPDATE messages SET created_at=?,metadata_json=? WHERE id=2')
-            ->execute([gmdate('Y-m-d H:i:s',$recorded+3*3600),$metadata]);
-        $pdo->guard=true;
-        $expected=ManagerPreparedReplyService::automaticJobId(101,2);
-        $job=ManagerAutomaticDraftService::request(101,2);
-        $pass=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
-        $pending=ManagerPreparedReplyService::pending(automatic:true);
-        preparedReplyCheck($channel.' automatic preparation uses the recording clock and shares one job with cron',
-            $job===$expected&&($pass['ok']??false)&&($pass['candidate_count']??0)===1
-            &&($pending['ok']??false)&&array_column($pending['jobs'],'job_id')===[$expected]);
-    }
-
     foreach (['archive','answered','callback','start','bot_started'] as $case) {
         $pdo=preparedReplyFixture();
         if ($case==='archive') $pdo->mutate("UPDATE messages SET created_at='2020-01-01 00:00:00'");
