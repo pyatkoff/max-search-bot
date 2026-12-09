@@ -5,19 +5,27 @@ declare(strict_types=1);
 /** Schedule the APP worker without loading model clients into the webhook. */
 final class ManagerAutomaticDraftDispatch
 {
-    public static function dispatchInbound(PDO $pdo, int $conversationId, int $touristMessageId): void
+    private static ?array $inbound = null;
+
+    public static function rememberInbound(int $conversationId,int $messageId): void
     {
-        $q=$pdo->prepare("SELECT 1 FROM conversations WHERE id=? AND project_key='anytour'
-            AND status='manager' AND manager_id>0 AND is_test=0");
-        $q->execute([$conversationId]);
-        if($q->fetchColumn())self::dispatch($conversationId,$touristMessageId);
+        self::$inbound = [$conversationId,$messageId];
     }
 
-    public static function dispatch(int $conversationId, int $touristMessageId = 0): void
+    /** Called at the provider ACK, with only the committed conversation ID retained. */
+    public static function afterResponse(bool $flushForOtherWork = false): void
     {
-        if(!is_executable('/usr/bin/php')||!function_exists('exec'))return;
-        $script=escapeshellarg(dirname(__DIR__).'/tools/manager_prepared_replies.php');
-        // The minute tick is the recovery route when spawning is disabled by the host.
-        @exec('/usr/bin/php '.$script.' open '.max(0,$conversationId).' '.max(0,$touristMessageId).' </dev/null >/dev/null 2>&1 &');
+        $inbound = self::$inbound;
+        self::$inbound = null;
+        if (($inbound === null && !$flushForOtherWork) || !function_exists('fastcgi_finish_request')) return;
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        if (fastcgi_finish_request() && $inbound !== null) self::dispatch(...$inbound);
+    }
+
+    public static function dispatch(int $conversationId,int $messageId=0): void
+    {
+        if ($conversationId < 1 || $messageId < 0 || !is_executable('/usr/bin/php') || !function_exists('exec')) return;
+        $script = escapeshellarg(dirname(__DIR__).'/tools/manager_prepared_replies.php');
+        @exec('/usr/bin/php '.$script.' open '.$conversationId.' '.$messageId.' </dev/null >/dev/null 2>&1 &');
     }
 }

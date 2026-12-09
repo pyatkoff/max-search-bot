@@ -6,6 +6,7 @@ require_once __DIR__ . '/../services/IncomingUpdateDeduplicator.php';
 require_once __DIR__ . '/../services/TrafficAttributionService.php';
 require_once __DIR__ . '/../services/MaxInboundMediaArchiveService.php';
 require_once __DIR__ . '/../services/MaxStartSourcePolicy.php';
+require_once __DIR__ . '/../services/ManagerAutomaticDraftDispatch.php';
 if (is_file(__DIR__.'/../services/ChannelPostEntryService.php')) require_once __DIR__.'/../services/ChannelPostEntryService.php';
 
 class MaxUpdateHandler
@@ -87,12 +88,12 @@ class MaxUpdateHandler
 
         http_response_code(200);
         echo 'ok';
+        ManagerAutomaticDraftDispatch::afterResponse($archiveExternalMessageId !== '');
 
         // Do not make MAX wait for a potentially slow media download. The customer
         // message is already recorded and the 200 response is flushed first in FPM.
         // If archival fails, the authenticated media endpoint can retry from saved mid.
         if ($archiveExternalMessageId !== '') {
-            if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
             try { MaxInboundMediaArchiveService::archiveRecordedMessage($archiveExternalMessageId); }
             catch (Throwable $ignored) {}
         }

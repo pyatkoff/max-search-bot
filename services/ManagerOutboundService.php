@@ -83,9 +83,17 @@ class ManagerOutboundService
             if($accepted!==null&&!self::calculationDispatchIdentity($c,$calculationIdentity))return false;
             $replyBoundary=ManagerReplyQueueService::captureSendBoundary($conversationId);
             $storedText = htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $ghostFence=0;
+            if($projectKey==='anytour'&&$replyBoundary['customer_message_id']>0){
+                try{
+                    require_once __DIR__.'/ManagerGhostAuditService.php';
+                    $ghostFence=ManagerGhostAuditService::fence(ConversationDb::connection(),$conversationId,$managerId);
+                }catch(Throwable $ignored){/* Optional audit cannot interrupt delivery. */}
+            }
             $ok = $adapter->send($chatId, $storedText);
             if ($ok) {
                 $metadata=['project_key'=>$projectKey,ManagerReplyQueueService::SEND_BOUNDARY=>$replyBoundary];
+                if($ghostFence>0)$metadata[ManagerGhostAuditService::SEND_FENCE]=$ghostFence;
                 if ($aiDraftId !== null) {
                     require_once __DIR__ . '/ManagerAiDraftFeedbackService.php';
                     $feedback=ManagerAiDraftFeedbackService::forMessage($conversationId,$managerId,$projectKey,$aiDraftId,$text);

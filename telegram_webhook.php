@@ -4,6 +4,7 @@ require_once(__DIR__ . '/services/RuntimeBootstrap.php');
 RuntimeBootstrap::boot((string)($_SERVER['DOCUMENT_ROOT'] ?? ''));
 require_once(__DIR__ . '/maxsearchclass.php');
 require_once(__DIR__ . '/handlers/TelegramWebhookHandler.php');
+require_once(__DIR__ . '/services/ManagerAutomaticDraftDispatch.php');
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -39,8 +40,9 @@ try {
     TelegramWebhookHandler::dispatchUpdate($update);
     if (class_exists('ChannelPostRuntime')&&ChannelPostRuntime::storageFailed('telegram')) throw new RuntimeException('channel_post_storage_unavailable');
     echo json_encode(['ok'=>true]);
-    if (class_exists('ChannelPostRuntime')&&ChannelPostIncomingAdapter::isChannelUpdate('telegram',$update)) {
-        if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+    $finishChannel = class_exists('ChannelPostRuntime')&&ChannelPostIncomingAdapter::isChannelUpdate('telegram',$update);
+    ManagerAutomaticDraftDispatch::afterResponse($finishChannel);
+    if ($finishChannel) {
         ChannelPostRuntime::finish('telegram');
     }
 } catch (Throwable $e) {

@@ -16,8 +16,8 @@ final class ManagerAutomaticDraftService
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction()||ProjectConfig::projectId()!=='anytour'||$conversationId<1)return null;
         $q=$pdo->prepare("SELECT COALESCE(manager_id,0) FROM conversations WHERE id=? AND project_key='anytour' AND is_test=0
-            AND ((status='manager' AND manager_id>0) OR (?=0 AND status='waiting_manager' AND manager_id IS NULL))");
-        $q->execute([$conversationId,$expectedTouristId]);
+            AND ((status='manager' AND manager_id>0) OR (status='waiting_manager' AND manager_id IS NULL))");
+        $q->execute([$conversationId]);
         $owner=$q->fetchColumn();
         if($owner===false)return null;
         $owner=(int)$owner;
@@ -36,7 +36,8 @@ final class ManagerAutomaticDraftService
     public static function requestFromOpen(int $cid, int $owner, array $snapshot): array
     {
         $ready=ManagerPreparedReplyService::prepared($cid,$owner,$snapshot,true);
-        if(!empty($ready['prepared']))return ['ok'=>true,'preparation_state'=>'ready'];
+        if(!empty($ready['prepared'])||self::suggestion($cid,$owner,(int)($snapshot['latest_message_id']??0))!==null)
+            return ['ok'=>true,'preparation_state'=>'ready'];
         $job=self::request($cid);
         if($job===null)return ['ok'=>true,'preparation_state'=>'unavailable'];
 
@@ -52,8 +53,19 @@ final class ManagerAutomaticDraftService
         $calls=0;
         $fallback=0;
         $state='skipped';
-        if(!ManagerPreparedReplyService::claimAutomatic($jobId))return compact('state','calls','fallback');
+        $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
+        if($gate===null||$gate['remaining_ms']!==0||!ManagerPreparedReplyService::tryGeneration($gate['conversation']))
+            return compact('state','calls','fallback');
+        $cid=$gate['conversation'];
+        $requestAt=$readyAt=null;
+        $timing=[];
+        $slot=null;
+        $claimed=false;
         try {
+            $slot=ManagerPreparedReplyService::tryAutomaticSlot();
+            if($slot===null)return compact('state','calls','fallback');
+            $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
+            if(!$claimed)return compact('state','calls','fallback');
             $packet=ManagerPreparedReplyService::context($jobId,automatic:true);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
@@ -65,15 +77,27 @@ final class ManagerAutomaticDraftService
             if($proposal===null){
                 $context=$packet['context'];
                 $images=$packet['image_inputs'];
-                $sol ??= [ManagerDraftClient::class,'requestAutomatic'];
+                $sol ??= static function(string $instructions,array $context,array $images,bool $fast)use(&$timing,&$requestAt): array {
+                    $requestAt=(int)(microtime(true)*1000);
+                    return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
+                        static function(array $metadata) use (&$timing):void{$timing+=$metadata;});
+                };
                 $qwen ??= [self::class,'qwen'];
-                ++$calls;
-                $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast]);
-                $proposal=$fast?self::projectCompact($result,$context,false):$result;
+                $last=self::lastTouristText($context);
+                if($last!==null&&preg_match('/\A\s*(?:(?:пожалуйста[, ]+)?не\s+(?:пишите|звоните)(?:\s+(?:мне|больше))*|(?:мы|я)\s+уже\s+купил[аи]?\s+тур)[.!\s]*\z/iu',$last)===1){
+                    $result=['next_action'=>'no_contact','draft'=>null];
+                    $proposal=self::projectCompact($result,$context,false);
+                }else{
+                    ++$calls;
+                    $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast]);
+                    $proposal=$fast?self::projectCompact($result,$context,false):$result;
+                }
                 if(self::valid($proposal,$context)){
-                    unset($packet['image_inputs'],$packet['preflight']);
-                    if($fast)$packet['instructions'].=ManagerDraftClient::AUTOMATIC_FAST_SUFFIX;
-                    $evidence=ManagerPreparedInputEvidence::capture($packet,$images);
+                    if($calls>0){
+                        unset($packet['image_inputs'],$packet['preflight']);
+                        if($fast)$packet['instructions'].=ManagerDraftClient::AUTOMATIC_FAST_SUFFIX;
+                        $evidence=ManagerPreparedInputEvidence::capture($packet,$images);
+                    }
                 }else{
                     // A more recent input needs its own job, never another inference for stale work.
                     if(!ManagerPreparedReplyService::automaticCurrent($jobId)){
@@ -94,10 +118,46 @@ final class ManagerAutomaticDraftService
                 $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
             );
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
+            if($state==='ready'&&$fallback===0&&!empty($proposal['should_draft']))$readyAt=(int)(microtime(true)*1000);
             return compact('state','calls','fallback');
         } finally {
-            if($state!=='ready')ManagerPreparedReplyService::retireAutomatic($jobId);
+            try {
+                if($claimed&&$state!=='ready')ManagerPreparedReplyService::retireAutomatic($jobId);
+            } finally {
+                try {if($slot!==null)ManagerPreparedReplyService::releaseAutomaticSlot($slot);}
+                finally {ManagerPreparedReplyService::releaseGeneration($cid);}
+            }
+            if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing);
+            if($state==='stale'){
+                try {
+                    $next=ManagerPreparationEligibility::source(ConversationDb::connection(),$cid);
+                    if($next!==null&&ManagerPreparedReplyService::automaticJobId($cid,$next['id'])!==$jobId)
+                        ManagerAutomaticDraftDispatch::dispatch($cid,$next['id']);
+                }catch(Throwable $ignored){/* The minute tick is the fallback. */}
+            }
         }
+    }
+
+    private static function recordMetrics(string $job,int $start,?int $ready,?array $clock,array $timing): void
+    {
+        try {
+            $input=$timing['usage']['input_tokens']??null;
+            $cached=$timing['usage']['input_tokens_details']['cached_tokens']??null;
+            if($input===null||$cached>$input)$cached=null;
+            $q=ConversationDb::connection()->prepare("INSERT INTO manager_ghost_sol_metrics
+                (job_id,request_started_ms,recorded_ms,webhook_ms,ready_observed_ms,ttfb_ms,total_ms,input_tokens,cached_tokens)
+                VALUES (?,?,?,?,?,?,?,?,?)");
+            $q->execute([$job,$start,$clock['recorded_ms']??null,$clock['received_ms']??null,$ready,
+                $timing['ttfb_ms']??null,$timing['total_ms']??null,$input,$cached]);
+        }catch(Throwable $ignored){/* A metric cannot invalidate a saved suggestion. */}
+    }
+
+    private static function lastTouristText(array $context): ?string
+    {
+        foreach(array_reverse($context['messages']) as $row){
+            if($row['sender_type']==='customer'&&($row['event_type']??'message')==='message')return $row['text'];
+        }
+        return null;
     }
 
     private static function invoke(callable $provider, array $arguments): ?array
@@ -152,7 +212,7 @@ final class ManagerAutomaticDraftService
         $source=ManagerPreparationEligibility::source($pdo,$conversationId);
         if($source===null)return null;
         $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id=?
+        $q=$pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
             AND latest_message_id=? AND status='ready' AND expires_at>?");
         $q->execute([$id,$viewer,$displayedLatest,gmdate('Y-m-d H:i:s')]);
         if(!$q->fetchColumn())return null;
@@ -162,7 +222,7 @@ final class ManagerAutomaticDraftService
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
         if(ManagerPreparationEligibility::source($pdo,$conversationId)!==$source)return null;
-        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'draft'=>$proposal['draft'],
+        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
     }
 }

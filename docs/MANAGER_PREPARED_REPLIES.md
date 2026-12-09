@@ -764,3 +764,40 @@ footer and editing stay with the constructor owner.
 `should_draft` отвечает за наличие полезного текста туристу, `next_action` — за оставшуюся работу менеджера. Полезное частичное объяснение совместимо с `check_offer`. Если нужен только новый расчёт и его ещё нет, `draft=null`: старая цена или план пересчёта не становятся ответом. Известные условия остаются в профиле и не дублируются после уточняющих вопросов.
 
 Формат из восьми полей сохранён. Изменение точных инструкций меняет существующую `instruction_revision`; сохранённый ответ со старой версией недоступен через обычное чтение без изменения его записи, срока хранения или очереди. Проверки с подставным ответом проверяют контракт и интерфейс, а не качество живой модели. Клиентские переписки в публичные тесты и PR не включаются.
+
+### Manager2 Ghost Text copilot and audit pairs
+
+The AnyTour MAX/Telegram webhook detaches the existing preparation worker after
+the provider acknowledgement. Burst windows are 2.5 seconds in «Ожидают»
+and 1.0 second in «Мои». The latest eligible message and current preparation
+policy are rechecked before claiming the job and before saving. Opening an
+owned chat can enqueue a missing draft. The minute tick is the fallback.
+A completed waiting draft can follow an authorized take of the same input.
+No background entry point delivers a reply.
+
+The fast Sol response has a 240-token output limit and a two-field schema
+(`next_action`, `draft`). It has no model-authored rationale. The transport
+reports cache tokens only when the provider supplies them. The private
+`manager_ghost_sol_metrics` row joins the same preparation job to
+server-side webhook, recording, model start and observed ready times in
+milliseconds. Only a committed usable Sol draft supplies a ready timestamp.
+The UI's `shown` receipt is a separate, second-granularity server event;
+acceptance requires a prior impression and edits require actual input
+after acceptance.
+
+The audit stores the first successfully sent manual text reply for a shown
+Sol draft when both texts can be redacted. A Qwen fallback, a generated
+recommendation that was never shown, and failed or suppressed sends do
+not enter this sample. The classifications are `accepted_exact` (explicit
+acceptance, equal sent text), `accepted_edited` (explicit acceptance, changed
+sent text), and `rejected_rewritten` (the manager sent independently without
+a recorded acceptance). Comparisons precede redaction. These describe the
+manager's use of the draft, without assigning blame to the model.
+
+The server-side command `php tools/manager_ghost_audit.php sample 20` reads a
+bounded sample for private evaluation. It has no HTTP/API route, scheduler or
+model call. Review the redacted sample before sharing it with an evaluator.
+Judge changes against the supplied facts and customer request. Classify them
+as factual or grounding corrections, missing answers or next steps, stylistic
+preference, mixed, or insufficient evidence. Use the context to substantiate
+a finding, and distinguish redacted or unavailable evidence from model error.
