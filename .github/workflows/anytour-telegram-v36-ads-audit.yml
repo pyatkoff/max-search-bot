@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '1487a68d432d9517495a5954cf6a5167b8f783d5'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '3e8839c12c7b61daa224203db7e90aa04d168ad3'
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
