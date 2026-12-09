@@ -1,0 +1,36 @@
+name: Queue PR1944 read-only release preparation
+
+on:
+  push:
+    branches: [ops/queue-pr1944-preparation-081e29df]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  prepare:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the installed release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: ad369f22e76ff283ebbe4654ad1f183aa016e577
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Verify the reviewed package and current predecessor
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REVIEWED_BASE: f778d1bc21135c323c3c32e495465b08f363d808
+          REVIEWED_HEAD: a9722d77f5b2b42a57f98676af58dba6baab2543
+          CURRENT_BASE: ad369f22e76ff283ebbe4654ad1f183aa016e577
+          CURRENT_HEAD: 081e29df81ef6e7230ba884dfa4118c805191a1c
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=20 --no-tags origin "$REVIEWED_BASE" "$REVIEWED_HEAD" "$CURRENT_BASE" "$CURRENT_HEAD"
+          node tools/release_preparation.js 1944 "$REVIEWED_BASE" "$REVIEWED_HEAD" "$CURRENT_BASE" "$CURRENT_HEAD"
