@@ -105,15 +105,17 @@
   }
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
-    const changed=ghost.hidden===!!suggestion||ghostText.textContent!==text;
-    if(ghostText.textContent!==text)ghostText.textContent=text;
-    ghost.hidden=!suggestion;
+    const hidden=!suggestion;
+    const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
+    if(textChanged)ghostText.textContent=text;
+    // The composer observes hidden attributes throughout its subtree.
+    if(visibilityChanged)ghost.hidden=hidden;
     const expires=suggestion?.expires||0;
     if(expires!==ghostExpiry){
       clearTimeout(ghostTimer);ghostExpiry=expires;
       if(expires)ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
     }
-    return changed;
+    return visibilityChanged||textChanged;
   }
   function syncGhost(){if(renderGhost())schedule()}
   function acceptGhost({focus=true}={}){
