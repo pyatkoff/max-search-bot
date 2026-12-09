@@ -16,8 +16,8 @@ final class ManagerAutomaticDraftService
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction()||ProjectConfig::projectId()!=='anytour'||$conversationId<1)return null;
         $q=$pdo->prepare("SELECT COALESCE(manager_id,0) FROM conversations WHERE id=? AND project_key='anytour' AND is_test=0
-            AND ((status='manager' AND manager_id>0) OR (?=0 AND status='waiting_manager' AND manager_id IS NULL))");
-        $q->execute([$conversationId,$expectedTouristId]);
+            AND ((status='manager' AND manager_id>0) OR (status='waiting_manager' AND manager_id IS NULL))");
+        $q->execute([$conversationId]);
         $owner=$q->fetchColumn();
         if($owner===false)return null;
         $owner=(int)$owner;
@@ -36,7 +36,8 @@ final class ManagerAutomaticDraftService
     public static function requestFromOpen(int $cid, int $owner, array $snapshot): array
     {
         $ready=ManagerPreparedReplyService::prepared($cid,$owner,$snapshot,true);
-        if(!empty($ready['prepared']))return ['ok'=>true,'preparation_state'=>'ready'];
+        if(!empty($ready['prepared'])||self::suggestion($cid,$owner,(int)($snapshot['latest_message_id']??0))!==null)
+            return ['ok'=>true,'preparation_state'=>'ready'];
         $job=self::request($cid);
         if($job===null)return ['ok'=>true,'preparation_state'=>'unavailable'];
 
@@ -52,8 +53,12 @@ final class ManagerAutomaticDraftService
         $calls=0;
         $fallback=0;
         $state='skipped';
-        if(!ManagerPreparedReplyService::claimAutomatic($jobId))return compact('state','calls','fallback');
+        $cid=ManagerPreparedReplyService::automaticConversationAfterQuietPeriod($jobId);
+        if($cid===null||!ManagerPreparedReplyService::tryGeneration($cid))return compact('state','calls','fallback');
+        $claimed=false;
         try {
+            $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
+            if(!$claimed)return compact('state','calls','fallback');
             $packet=ManagerPreparedReplyService::context($jobId,automatic:true);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
@@ -96,7 +101,11 @@ final class ManagerAutomaticDraftService
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
             return compact('state','calls','fallback');
         } finally {
-            if($state!=='ready')ManagerPreparedReplyService::retireAutomatic($jobId);
+            try {
+                if($claimed&&$state!=='ready')ManagerPreparedReplyService::retireAutomatic($jobId);
+            } finally {
+                ManagerPreparedReplyService::releaseGeneration($cid);
+            }
         }
     }
 
@@ -152,7 +161,7 @@ final class ManagerAutomaticDraftService
         $source=ManagerPreparationEligibility::source($pdo,$conversationId);
         if($source===null)return null;
         $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id=?
+        $q=$pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
             AND latest_message_id=? AND status='ready' AND expires_at>?");
         $q->execute([$id,$viewer,$displayedLatest,gmdate('Y-m-d H:i:s')]);
         if(!$q->fetchColumn())return null;

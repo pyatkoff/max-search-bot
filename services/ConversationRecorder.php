@@ -116,6 +116,10 @@ class ConversationRecorder
             if ($attachments) $metadata['attachments'] = $attachments;
             $linked=(array)($incoming['linked_message']??[]);
             if(in_array((string)($linked['type']??''),['reply','forward'],true)) $metadata['linked_message']=$linked;
+            $native=$incoming['raw']['message']??[];
+            $bot=$projectKey==='anytour'&&(($user['is_bot']??false)===true
+                ||($native['from']['is_bot']??false)===true||($native['sender']['is_bot']??false)===true);
+            if($bot)$metadata['is_bot']=true;
             $meta = self::json(ConversationRecordClock::stamp($metadata));
             $stmt = $pdo->prepare('INSERT INTO messages (conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES (?,?,?,?,?,?,?,?)');
             $stmt->execute([$conversationId,'inbound','customer',$externalUserId,$platform,$messageId !== '' ? $messageId : null,$text,$meta]);
@@ -128,7 +132,8 @@ class ConversationRecorder
                     'input_message_id'=>$inputId, 'input_kind'=>$type, 'input_text_sha256'=>hash('sha256',$text)];
                 self::$wizardReceiptReason = 'ready';
             }
-            if($projectKey==='anytour'&&$type==='message'&&trim((string)($incoming['text']??''))!==''
+            if($projectKey==='anytour'&&in_array($platform,['max','telegram'],true)
+                &&!$bot&&$type==='message'&&trim((string)($incoming['text']??''))!==''
                 &&ctype_digit($inputId)&&(int)$inputId>0&&!$pdo->inTransaction()){
                 try {
                     require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';

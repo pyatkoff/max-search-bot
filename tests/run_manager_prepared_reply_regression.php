@@ -910,6 +910,74 @@ function preparedReplySolAutomatic(): void
         $run===['state'=>'ready','calls'=>2,'fallback'=>1]
         &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Какие даты вам подходят?'
         &&ManagerPreparedInputService::linked($pdo,$job)===null);
+
+    require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+    $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')
+        $pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
+    $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+    $post=static function(int $id,int $at) use($pdo): void {
+        $pdo->guard=false;
+        try {
+            $q=$pdo->prepare("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json,sender_id,external_message_id)
+                VALUES (?,101,'inbound','customer','Нужен тур на двоих.',?,'max',?,'synthetic','synthetic')");
+            $q->execute([$id,gmdate('Y-m-d H:i:s',$at),json_encode(ConversationRecordClock::stamp(['type'=>'message'],$at),JSON_THROW_ON_ERROR)]);
+        } finally {$pdo->guard=true;}
+    };
+    $take=static function()use($pdo):void{
+        $pdo->guard=false;
+        try{
+            $pdo->beginTransaction();
+            $pdo->exec("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
+            ConversationControlService::event(101,'manager_taken','manager',1);
+            ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
+            $pdo->commit();
+        }finally{if($pdo->inTransaction())$pdo->rollBack();$pdo->guard=true;}
+    };
+    $post(3,time()-5);
+    $post(4,time());
+    preparedReplyCheck('waiting burst coalesces by latest input and the fresh job cannot be claimed early',
+        ManagerAutomaticDraftService::request(101,3)===null
+        &&is_string($waiting=ManagerAutomaticDraftService::request(101,4))
+        &&ManagerPreparedReplyService::automaticConversationAfterQuietPeriod($waiting)===null);
+    $post(5,time()-5);
+    $waiting=ManagerAutomaticDraftService::request(101,5);
+    $draft=static fn(): array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+    preparedReplyCheck('unassigned text can create and finish the same deterministic job',
+        $waiting===ManagerPreparedReplyService::automaticJobId(101,5)
+        &&ManagerAutomaticDraftService::run($waiting,true,$draft)['state']==='ready'
+        &&ManagerAutomaticDraftService::suggestion(101,1,5)===null);
+    $take();
+    preparedReplyCheck('lawful take makes the waiting draft available to its new owner without generation',
+        (ManagerAutomaticDraftService::suggestion(101,1,5)['draft']??null)==='Откуда вылет?'
+        &&ManagerAutomaticDraftService::suggestion(101,2,5)===null
+        &&ManagerAutomaticDraftService::request(101,5)===$waiting
+        &&ManagerAutomaticDraftService::run($waiting,true,$draft)['calls']===0);
+
+    $pdo->guard=false;
+    try{
+        preparedReplyCheck('ghost telemetry records owner-only display, acceptance and edit idempotently',
+            !ManagerGhostTextTelemetry::record(101,2,5,'shown')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'shown')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'accepted')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'accepted')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'edited'));
+    }finally{$pdo->guard=true;}
+    $stats=ManagerGhostTextTelemetry::stats($pdo,time()-60,time()+1);
+    preparedReplyCheck('read-only waiting coverage and UI counts do not count repeated reports',
+        $stats['eligible_waiting_dialogues']===1&&$stats['usable_ready_at_first_take']===1
+        &&$stats['distinct_jobs_by_ui_event']===['shown'=>1,'accepted'=>1,'edited'=>1]);
+
+    $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+    $post(6,time()-5);
+    $inFlight=ManagerAutomaticDraftService::request(101,6);
+    $result=ManagerAutomaticDraftService::run($inFlight,true,static function()use($take,$draft):array{
+        $take();
+        return $draft();
+    });
+    preparedReplyCheck('taking the chat during generation keeps the same result and new input invalidates it',
+        $result['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,5)===null
+        &&(ManagerAutomaticDraftService::suggestion(101,1,6)['draft']??null)==='Откуда вылет?');
 }
 
 function preparedReplyAutomaticFreshness(): void

@@ -8,7 +8,7 @@ final class ManagerAutomaticDraftDispatch
     public static function dispatchInbound(PDO $pdo, int $conversationId, int $touristMessageId): void
     {
         $q=$pdo->prepare("SELECT 1 FROM conversations WHERE id=? AND project_key='anytour'
-            AND status='manager' AND manager_id>0 AND is_test=0");
+            AND (status IN ('ai','waiting_manager') OR (status='manager' AND manager_id>0)) AND is_test=0");
         $q->execute([$conversationId]);
         if($q->fetchColumn())self::dispatch($conversationId,$touristMessageId);
     }

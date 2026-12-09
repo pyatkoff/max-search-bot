@@ -5,6 +5,9 @@ if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 $command=$argv[1]??'';
 if ($command==='open'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
     try {
+        // Delay before loading APP or opening a connection. An older worker
+        // will observe the changed input and leave it to the newer worker.
+        if ((int)$argv[3]>0) usleep(2200000);
         require_once dirname(__DIR__).'/config.php';
         require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
         ProjectAccessService::initializeReadOnly();
@@ -13,8 +16,17 @@ if ($command==='open'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($arg
         exit;
     } catch (Throwable $ignored) { exit(1); }
 }
+if ($command==='ghost-stats'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
+    try {
+        require_once dirname(__DIR__).'/config.php';
+        require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+        ProjectAccessService::initializeReadOnly();
+        echo json_encode(ManagerGhostTextTelemetry::stats(ConversationDb::connection(),(int)$argv[2],(int)$argv[3]),JSON_THROW_ON_ERROR)."\n";
+        exit;
+    } catch (Throwable $ignored) { exit(1); }
+}
 if ($command!=='tick'||count($argv)!==2) {
-    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick|open <conversation> <message>\n");exit(2);
+    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick|open <conversation> <message>|ghost-stats <from-unix> <until-unix>\n");exit(2);
 }
 require_once dirname(__DIR__).'/services/ManagerPreparationHealth.php';
 $stage='bootstrap';$finished=false;

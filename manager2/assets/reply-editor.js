@@ -1,6 +1,6 @@
 (function(){
   if(!document.body.classList.contains('manager2'))return;
-  const {S,$}=window.WorkspaceV2;
+  const {S,$,api}=window.WorkspaceV2;
   const form=$('composer'),reply=$('replyText'),zone=$('conversationZone');
   if(!form||!reply||!zone)return;
   let view=null,scheduled=0,sizingContext=null,motionFrame=0,lastReplyHeight=0;
@@ -88,7 +88,26 @@
   ghostAccept.className='m2ReplyGhostAccept';ghostAccept.type='button';ghostAccept.textContent='Принять подсказку';
   ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
 
-  let ghostExpiry=0,ghostTimer=0,composing=false;
+  let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null;
+  const reportedGhostEvents=new Map();
+  function reportGhost(event,suggestion){
+    const previous=reportedGhostEvents.get(suggestion.key);
+    if(previous?.events.has(event))return;
+    const events=previous?.events||new Set();
+    events.add(event);
+    const sent=(previous?.sent||Promise.resolve()).then(()=>api('ghost_text_event',{
+      event,conversation_id:suggestion.conversationId,message_id:suggestion.messageId
+    })).catch(()=>{});
+    reportedGhostEvents.set(suggestion.key,{events,sent});
+    if(reportedGhostEvents.size>100)reportedGhostEvents.delete(reportedGhostEvents.keys().next().value);
+  }
+  reply.addEventListener('input',event=>{
+    if(!event.isTrusted||!acceptedGhost)return;
+    const latest=S.detail?.messages?.at(-1);
+    if(S.current===acceptedGhost.conversationId&&Number(latest?.id)===acceptedGhost.messageId
+      &&reply.value!==acceptedGhost.text)reportGhost('edited',acceptedGhost);
+    acceptedGhost=null;
+  });
   function currentSuggestion(){
     const detail=S.detail,draft=detail?.draft_suggestion;
     if(unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
@@ -101,7 +120,7 @@
     const key=JSON.stringify([S.manager.id,S.current,id]);
     const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
     if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
-    return {text:draft.draft,key,expires};
+    return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id};
   }
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
@@ -110,6 +129,13 @@
     if(textChanged)ghostText.textContent=text;
     // The composer observes hidden attributes throughout its subtree.
     if(visibilityChanged)ghost.hidden=hidden;
+    if(suggestion&&!reportedGhostEvents.get(suggestion.key)?.events.has('shown')){
+      requestAnimationFrame(()=>{
+        if(ghost.hidden||document.hidden||currentSuggestion()?.key!==suggestion.key)return;
+        const bounds=ghost.getBoundingClientRect();
+        if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.top<innerHeight)reportGhost('shown',suggestion);
+      });
+    }
     const expires=suggestion?.expires||0;
     if(expires!==ghostExpiry){
       clearTimeout(ghostTimer);ghostExpiry=expires;
@@ -122,6 +148,8 @@
     const suggestion=currentSuggestion();if(!suggestion)return false;
     reply.value=suggestion.text;
     reply.dispatchEvent(new Event('input',{bubbles:true}));
+    acceptedGhost=suggestion;
+    reportGhost('accepted',suggestion);
     if(focus)reply.focus({preventScroll:true});
     reply.setSelectionRange(reply.value.length,reply.value.length,'none');
     if(focus)revealCaret();
