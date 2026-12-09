@@ -1,4 +1,4 @@
-name: "#1566 prepare the next Telegram photos from free archive slots"
+name: "#1566 prepare the remaining identified Telegram photos"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '148095ecb9e32a8aef7a6b96bd5c878518f06f09'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'b6b4d071582d987026e831fde853d491cbdd263c'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -115,40 +115,8 @@ jobs:
               'publisher_button_rights_unconfirmed');
           Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
               === '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200','approved_price_not_installed');
-          $slots = [];
-          $q = $pdo->query("SELECT external_message_id FROM post_publications WHERE post_channel_id=6");
-          $occupied = array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
-          $q->closeCursor();
-          $cursor = 1819;
-          while ($cursor > 1 && count($slots) < 50) {
-              $body = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.$cursor);
-              $doc = new DOMDocument('1.0','UTF-8');
-              Reader\requirePost(@$doc->loadHTML($body,LIBXML_NONET),'target_archive_html_invalid');
-              $xp = new DOMXPath($doc);
-              $next = $cursor;
-              $page = [];
-              foreach ($xp->query('//*[@data-post]') as $node) {
-                  if (!preg_match('~\Aanytour/([1-9][0-9]{0,3})\z~D',$node->getAttribute('data-post'),$match)) continue;
-                  $mid = $match[1];
-                  if ((int)$mid >= $cursor) continue;
-                  $next = min($next,(int)$mid);
-                  if (isset($occupied[$mid]) || isset($slots[$mid])) continue;
-                  $photo = $xp->query('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_photo_wrap ")]',$node);
-                  $other = $xp->query('.//video|.//audio|.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_grouped ") or contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_video_thumb ")]',$node);
-                  if ($photo && $photo->length===1 && $other && $other->length===0) $page[$mid]=[$mid,'photo'];
-              }
-              krsort($page,SORT_NUMERIC);
-              foreach ($page as $mid=>$row) $slots[$mid]=$row;
-              if ($next >= $cursor) break;
-              $cursor=$next;
-          }
-          $slots=array_slice($slots,0,50,true);
-          Reader\requirePost(count($slots)>0,'transfer_no_free_archive_photo_slots');
-          for ($mid=1818;count($slots)<50;$mid--) {
-              if (!isset($slots[$mid])) $slots[$mid]=[(string)$mid,'padding'];
-          }
-          $slots=array_values($slots);
-          $scope = 'tg-1566-existing-photos-third-after-5457';
+          $slots = json_decode('[["1104","photo"],["1100","photo"],["1061","photo"],["1049","photo"],["1043","photo"],["1042","photo"],["1016","photo"],["1002","photo"],["966","photo"],["951","photo"],["922","photo"],["921","photo"],["907","photo"],["904","photo"],["899","photo"],["220","photo"],["1749","padding"],["1745","padding"],["1744","padding"],["1741","padding"],["1739","padding"],["1723","padding"],["1722","padding"],["1705","padding"],["1704","padding"],["1700","padding"],["1694","padding"],["1693","padding"],["1639","padding"],["1625","padding"],["1613","padding"],["1596","padding"],["1573","padding"],["1571","padding"],["1559","padding"],["1548","padding"],["1535","padding"],["1210","padding"],["1136","padding"],["1118","padding"],["1115","padding"],["1111","padding"],["1107","padding"],["1818","padding"],["1817","padding"],["1816","padding"],["1815","padding"],["1814","padding"],["1813","padding"],["1812","padding"]]',true,32,JSON_THROW_ON_ERROR);
+          $scope = 'tg-1566-existing-photos-fourth-after-5457';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
           $sources = $pdo->query("SELECT p.id FROM post_publications p
@@ -162,7 +130,7 @@ jobs:
              ORDER BY p.id DESC LIMIT 220")->fetchAll(PDO::FETCH_COLUMN);
           $bound = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=6 AND external_message_id=? LIMIT 1');
           $assigned = $result = $adTargets = [];
-          $excludedHotels = array_fill_keys([4965,41504,4960,12189,3034,4372,8017,32354,28569,116719,1488,23199,64753,68218,44480,2932,1598,75786,51257,26062,2423,2244,67402,64072,5406],true);
+          $excludedHotels = array_fill_keys([2447,47026,2846,4454,1675,69077,17569,12143,64582,2625,4514,2484,1590,72203,68217,79154,36541,79279,67004,58676,229,1670,45152,8978,2805],true);
           $cursor = 0;
           foreach ($slots as $offset=>[$mid,$method]) {
               $item = ['position'=>$offset+1,'mid'=>$mid];
