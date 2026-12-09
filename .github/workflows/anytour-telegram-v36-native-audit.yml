@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '048ed10ffeced321e290d427a105c03419430681'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'dc76006ce3dee76a036d8c857035879ad51f5c4e'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -29,7 +29,7 @@ jobs:
               jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
               test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
               if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1966: установлено, выпуск свободен' ]] &&
-                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48398779181' --jq .conclusion) == success ]]; then
+                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48401858027' --jq .conclusion) == success ]]; then
                 exit 0
               fi
             fi
