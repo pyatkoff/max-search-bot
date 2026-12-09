@@ -213,7 +213,7 @@ function hook_child(string $source,array $env,?array &$failure=null):array {
     }
     return [];
 }
-function reliability_fixture_start(int $count):array {
+function reliability_fixture_start(int $count, ?int $now=null):array {
     $files=[
         'hotel-posts-telegram.xml'=>['tg'], 'hotel-posts-max.xml'=>['max'], 'hotel-posts-all.xml'=>['tg','max']
     ];
@@ -224,7 +224,7 @@ function reliability_fixture_start(int $count):array {
         }
         $files[$name]='<?xml version="1.0" encoding="UTF-8"?>'."\n".'<yml_catalog date="2026-12-09 07:00"><shop><offers>'.$offers."</offers></shop></yml_catalog>\n";
     }
-    $now=time();$cycle=monitor_hook_nightly_gate([],$now,gmdate('c',$now),'481001')['cycle'];
+    $now??=time();$cycle=monitor_hook_nightly_gate([],$now,gmdate('c',$now),'481001')['cycle'];
     $dateFrom=gmdate('Y-m-d',$now+86400);$departure=gmdate('Y-m-d',$now+10*86400);
     $journals=[];$pendingRows=[];
     foreach(range(1,$count) as $tv){
@@ -274,8 +274,9 @@ function reliability_fixture_edit(array &$state,array &$out,array $pending):void
     hook_stage_feed_pair($state,null,hook_journal($pending['operation']));
 }
 $comparison=[];
+$fixtureTime=time();
 foreach([1,HOOK_FEED_BATCH_SIZE] as $size){
-    [$state,$out,$rows]=reliability_fixture_start(105);
+    [$state,$out,$rows]=reliability_fixture_start(105,$fixtureTime);
     $elapsed=hrtime(true);
     foreach($rows as $pending){
         reliability_fixture_edit($state,$out,$pending);
