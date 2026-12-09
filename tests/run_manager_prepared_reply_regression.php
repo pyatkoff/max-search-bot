@@ -10,10 +10,12 @@ require_once dirname(__DIR__).'/services/ManagerDraftPilotCollector.php';
 /** Exercise the real authorization/snapshot services; only the cache may write. */
 final class PreparedReplyStatement extends PDOStatement
 {
-    protected function __construct(private PreparedReplyPdo $owner) {}
+    protected function __construct(private WeakReference $owner) {}
     public function execute(?array $params = null): bool
     {
-        $this->owner->observe($this->queryString);
+        $pdo = $this->owner->get();
+        if (!$pdo instanceof PreparedReplyPdo) throw new RuntimeException('fixture_connection_closed');
+        $pdo->observe($this->queryString);
         return parent::execute($params);
     }
 }
@@ -57,7 +59,9 @@ final class PreparedReplyPdo extends PDO
         } else {
             parent::__construct('sqlite::memory:', null, null, $options);
         }
-        $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PreparedReplyStatement::class, [$this]]);
+        // A strong reference in the statement attributes keeps this fixture
+        // connection alive after the next disposable fixture takes its place.
+        $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PreparedReplyStatement::class, [WeakReference::create($this)]]);
     }
 
     public function resetMysqlTables(): void
