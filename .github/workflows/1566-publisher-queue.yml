@@ -1,0 +1,21 @@
+name: "#1566 Read the native publisher queue"
+on:
+  push:
+    branches: [audit/1566-publisher-queue-20261209]
+permissions: { actions: read, contents: read }
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read current Actions run IDs and job gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for status in in_progress queued pending; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=50" \
+              | jq -c '.workflow_runs[] | {id,name,head_branch,status,created_at}'
+          done
