@@ -267,16 +267,58 @@ class MaxTransport
         return ['message_id'=>$mid,'attachment'=>$attachment];
     }
 
-    private static function multipartUpload(string $url, string $filePath, string $fileName, string $mimeType, $logFile = null)
+    /** Upload only the exact approved photo for the reviewed MAX channel sender. */
+    public static function uploadReviewedChannelPhoto(
+        AnyTourMaxParityPublication $approval,
+        int $hotelId,
+        string $filePath
+    ): ?array {
+        $row = null;
+        foreach ($approval->rows() as $candidate) {
+            if ($candidate['hotel_id'] === $hotelId) $row = $candidate;
+        }
+        if ($row === null || !is_file($filePath) || is_link($filePath) || filesize($filePath) > 3_000_000
+            || !hash_equals($row['cover_sha256'], (string)hash_file('sha256', $filePath))
+            || (@getimagesize($filePath)['mime'] ?? '') !== 'image/png') {
+            return null;
+        }
+        $endpoint = self::request('https://platform-api2.max.ru', MAX_SEARCH_TOKEN, 'POST', '/uploads',
+            ['type'=>'image'], null, null, true);
+        $url = $endpoint['url'] ?? null;
+        $parts = is_string($url) ? parse_url($url) : false;
+        if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https'
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || isset($parts['fragment'])
+            || preg_match('/\A(?:[a-z0-9-]+\.)*(?:max\.ru|oneme\.ru|okcdn\.ru|mycdn\.me)\z/D', $parts['host'] ?? '') !== 1) {
+            return null;
+        }
+        $payload = self::multipartUpload($url, $filePath, 'photo.png', 'image/png', null, true);
+        $data = is_string($payload) ? json_decode($payload, true) : null;
+        $token = is_array($data) ? self::findToken($data) : '';
+        if ($token === '' || strlen($token) > 4096) return null;
+        return ['type'=>'image', 'payload'=>['token'=>$token]];
+    }
+
+    private static function multipartUpload(string $url, string $filePath, string $fileName, string $mimeType, $logFile = null, bool $reviewedChannel = false)
     {
         $ch=curl_init($url);
-        curl_setopt_array($ch,MaxTlsConfig::curlOptions(false));curl_setopt($ch,CURLOPT_RETURNTRANSFER,true);
+        curl_setopt_array($ch, $reviewedChannel ? MaxTlsConfig::strictCurlOptions() : MaxTlsConfig::curlOptions(false));
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        $raw = '';
+        if ($reviewedChannel) {
+            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+            curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+            curl_setopt($ch, CURLOPT_WRITEFUNCTION, static function ($handle, string $part) use (&$raw): int {
+                if (strlen($raw) + strlen($part) > 1048576) return 0;
+                $raw .= $part;
+                return strlen($part);
+            });
+        }
         curl_setopt($ch,CURLOPT_CONNECTTIMEOUT,10);curl_setopt($ch,CURLOPT_TIMEOUT,300);curl_setopt($ch,CURLOPT_POST,true);
         curl_setopt($ch,CURLOPT_POSTFIELDS,['data'=>new CURLFile($filePath,$mimeType!==''?$mimeType:'application/octet-stream',$fileName)]);
         $response=curl_exec($ch);$errno=curl_errno($ch);$error=curl_error($ch);$httpCode=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
         if($response===false||$errno){self::$lastError=['category'=>'temporary','http_code'=>0,'message'=>mb_substr(trim('Upload cURL '.$errno.': '.$error),0,500)];self::log($logFile,'UPLOAD CURL ERROR '.$errno.': '.$error);return false;}
         if($httpCode<200||$httpCode>=300){self::$lastError=self::classifyFailure($httpCode,(string)$response);self::log($logFile,'UPLOAD HTTP '.$httpCode.': '.$response);return false;}
-        return (string)$response;
+        return $reviewedChannel ? $raw : (string)$response;
     }
 
     private static function findToken(array $data): string
