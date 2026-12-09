@@ -1,4 +1,4 @@
-name: "#1566 prepare replacement wave 5 for old Telegram posts"
+name: "#1566 prepare replacement wave 6 for old Telegram posts"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'f5a79fc311ff81f9ed2478ddff62650548d64bca'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '9ac4caffc4fb5539e350066a626778b7b7a7d5a9'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -116,11 +116,11 @@ jobs:
               'publisher_button_rights_unconfirmed');
           Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
               === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e','approved_price_not_installed');
-          $slots = json_decode('[["1313","video_caption"],["1312","video_caption"],["1310","video_caption"],["1308","video_caption"],["1306","video_caption"],["1305","video_caption"],["1304","video_caption"],["1303","video_caption"],["1302","video_caption"],["1301","video_caption"],["1300","video_caption"],["1299","video_caption"],["1298","video_caption"],["1297","video_caption"],["1296","video_caption"],["1294","video_caption"],["1293","video_caption"],["1292","video_caption"],["1291","video_caption"],["1290","video_caption"],["1289","video_caption"],["1287","video_caption"],["1286","video_caption"],["1285","video_caption"],["1284","video_caption"],["1283","video_caption"],["1282","video_caption"],["1281","video_caption"],["1278","video_caption"],["1277","video_caption"],["1276","video_caption"],["1275","video_caption"],["1274","video_caption"],["1273","video_caption"],["1271","video_caption"],["1270","video_caption"],["1269","video_caption"],["1268","video_caption"],["1267","video_caption"],["1266","video_caption"],["1264","video_caption"],["1263","video_caption"],["1262","video_caption"],["1261","video_caption"],["1260","video_caption"],["1259","video_caption"],["1258","video_caption"],["1257","video_caption"],["1255","video_caption"],["1254","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
-          $scope = 'tg-1566-video-slot-replacements-wave5';
+          $slots = json_decode('[["1274","video_caption"],["1273","video_caption"],["1271","video_caption"],["1270","video_caption"],["1269","video_caption"],["1268","video_caption"],["1267","video_caption"],["1266","video_caption"],["1264","video_caption"],["1263","video_caption"],["1262","video_caption"],["1261","video_caption"],["1260","video_caption"],["1259","video_caption"],["1258","video_caption"],["1257","video_caption"],["1255","video_caption"],["1254","video_caption"],["1252","video_caption"],["1251","video_caption"],["1249","video_caption"],["1248","video_caption"],["1246","video_caption"],["1245","video_caption"],["1244","video_caption"],["1243","video_caption"],["1242","video_caption"],["1241","video_caption"],["1240","video_caption"],["1239","video_caption"],["1238","video_caption"],["1237","video_caption"],["1236","video_caption"],["1235","video_caption"],["1234","video_caption"],["1233","video_caption"],["1232","video_caption"],["1231","video_caption"],["1230","video_caption"],["1229","video_caption"],["1228","video_caption"],["1227","video_caption"],["1226","video_caption"],["1225","video_caption"],["1224","video_caption"],["1223","video_caption"],["1222","video_caption"],["1221","video_caption"],["1220","video_caption"],["1219","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
+          $scope = 'tg-1566-video-slot-replacements-wave6';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
-          $excludedHotels = array_fill_keys([12141,57680,52217,11829,52872,43657,39191,17368,15788,11755,8953,8892,2434,11796,2507,118530,80894,78714,67096,57332,151010,5390,11760,2868,36549,2273,64066,54252,44409,2856,15794,11821,11748,2693,11767,11758,11800,146570,80074,75746,74239,11876,2855,1635,1385,32571,15916,83646,32213,11866,11761,66289,2412,69846,45573,15758,8934,128515,32230,62503,2672,35165,26061,8876,2666,2634,2413,132315,129510,124206,124031,121772,114182,113042,112408,112407,112365,104624,103561,103396,102201,100822,96963,81283,80757,74122,74116,71256,68198,65251,64632,64555,62819,62816,57326,55550,45862,45536,20969,102203],true);
+          $excludedHotels = array_fill_keys([12141,57680,52217,11829,52872,43657,39191,17368,15788,11755,8953,8892,2434,11796,2507,118530,80894,78714,67096,57332,151010,5390,11760,2868,36549,2273,64066,54252,44409,2856,15794,11821,11748,2693,11767,11758,11800,146570,80074,75746,74239,11876,2855,1635,1385,32571,15916,83646,32213,11866,11761,66289,2412,69846,45573,15758,8934,128515,32230,62503,2672,35165,26061,8876,2666,2634,2413,132315,129510,124206,124031,121772,114182,113042,112408,112407,112365,104624,103561,103396,102201,100822,96963,81283,80757,74122,74116,71256,68198,65251,64632,64555,62819,62816,57326,55550,45862,45536,20969,102203,126441,4056,7463,44420,37932,34556,37931,61638,52102,50651,23253,778,28564,8162,3027,793,66558,66523,61633,47466,132999,128156,126756,103281,63690],true);
           $excludedHotelSql = implode(',',array_keys($excludedHotels)) ?: '0';
           $sources = $pdo->query("SELECT p.id FROM post_publications p
              JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
