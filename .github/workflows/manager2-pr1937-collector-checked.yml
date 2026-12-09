@@ -1,0 +1,152 @@
+name: Manager2 PR1937 collector checked readback
+
+on:
+  push:
+    branches: [ops/manager2-pr1937-readback-665f7488-collector-check]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-manager2-pr1937-runtime
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 665f74880427ce9ef0c6ac1cc6499bd09a6a7ecf
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-pr1937-collector-checked.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-pr1937-readback-665f7488-collector-check' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'manager2_pr1937_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-pr1937-readback-665f7488-collector-check')).object.sha === env.GITHUB_SHA,
+              'manager2_pr1937_readback_source_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === env.TARGET_SHA,
+              'manager2_pr1937_readback_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('manager2_pr1937_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read bounded Manager2 acceptance counters on APP
+        env:
+          TARGET_SHA: 665f74880427ce9ef0c6ac1cc6499bd09a6a7ecf
+          SINCE: '1796811853'
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE"             "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; MANAGER_VERIFY_SINCE='$SINCE' /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr"             > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          $stage = 'bootstrap';
+          try {
+              require_once getcwd().'/config.php';
+              require_once getcwd().'/services/ManagerDraftPilotCollector.php';
+              require_once getcwd().'/services/ManagerPreparedReplyService.php';
+              $pdo = ConversationDb::connection();
+              ProjectAccessService::initializeReadOnly();
+              if (ProjectConfig::projectId() !== 'anytour') exit(21);
+          
+              $stage = 'cohort_prepare';
+              $cohortQuery = $pdo->prepare("SELECT DISTINCT m.id FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id JOIN projects p ON p.project_id=mp.project_id WHERE m.is_active=1 AND p.is_active=1 AND p.project_key=? ORDER BY m.id");
+              $stage = 'cohort_execute';
+              $cohortQuery->execute(['anytour']);
+              $stage = 'cohort_fetch';
+              $cohort = array_map('intval', $cohortQuery->fetchAll(PDO::FETCH_COLUMN));
+              $cohortQuery->closeCursor();
+          
+              $stage = 'cursor';
+              $cursorQuery = $pdo->prepare("SELECT after_id FROM manager_preparation_cursors WHERE project_key=? AND lane='waiting'");
+              $cursorQuery->execute(['anytour']);
+              $cursor = (int) $cursorQuery->fetchColumn();
+              $cursorQuery->closeCursor();
+          
+              $stage = 'collector';
+              $run = static fn(int $after): array => ManagerDraftPilotCollector::collect($pdo, $cohort, 20, null, null, null, true, ['lane'=>'fresh','after_id'=>$after]);
+              $page = $run($cursor);
+              if ($cursor > 0 && ($page['candidate_count'] ?? null) === 0) $page = $run(0);
+              if (($page['ok'] ?? false) !== true) exit(23);
+          
+              $stage = 'automatic_jobs';
+              $since = (int) getenv('MANAGER_VERIFY_SINCE');
+              $query = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(2000) */ status, COUNT(*) AS quantity FROM manager_prepared_replies WHERE project_key=? AND job_id LIKE ? AND created_at>=? GROUP BY status");
+              $query->execute(['anytour', ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.'%', gmdate('Y-m-d H:i:s', $since)]);
+              $jobCounts = [];
+              foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                  if (in_array($row['status'], ['pending','ready','superseded'], true)) $jobCounts[$row['status']] = (int) $row['quantity'];
+              }
+              echo json_encode([
+                  'candidates'=>$page['candidate_count'],
+                  'captured'=>$page['exported_count'],
+                  'skips'=>$page['skipped_by_reason'],
+                  'new_automatic_jobs'=>$jobCounts,
+              ], JSON_THROW_ON_ERROR).PHP_EOL;
+          } catch (Throwable $error) {
+              $class = $error instanceof PDOException ? 'pdo' : ($error instanceof TypeError ? 'type' : ($error instanceof Error ? 'php' : 'runtime'));
+              $code = (string) $error->getCode();
+              $safeCode = preg_match('/\A[A-Z0-9]{5}\z/D', $code) === 1 ? $code : null;
+              echo json_encode(['stage'=>$stage,'error_type'=>$class,'sql_state'=>$safeCode], JSON_THROW_ON_ERROR).PHP_EOL;
+          }
+          PHP
+          test "$(wc -c < "$summary")" -le 640
+          jq -e 'type == "object" and (has("stage") or (has("candidates") and has("captured") and has("skips") and has("new_automatic_jobs")))' "$summary" >/dev/null
+          printf 'MANAGER2_PR1937_COLLECTOR '
+          jq -c . "$summary"
+          jq -e 'has("candidates")' "$summary" >/dev/null
