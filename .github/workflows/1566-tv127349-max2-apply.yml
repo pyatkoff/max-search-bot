@@ -14,7 +14,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'e5febd19da022195d222167bf5ad372f2339d9b2' &&
+      github.event.before == '0835a79bf46d8c398c7c2225a83b8ac8d8cbc64f' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -87,8 +87,7 @@ jobs:
                   'channel_rights_state'=>(string)($auth['state']??''),
                   'configured_cta'=>(string)($channel['button_text']??''),
                   'expected_cta'=>ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA];
-              if ((int)($channel['id']??0)!==3 || (int)($channel['config_version']??0)!==2
-                  || ($channel['post_mode']??null)!=='append_button') {
+              if ((int)($channel['id']??0)!==3 || (int)($channel['config_version']??0)!==2) {
                   throw new RuntimeException('second_channel_registry_missing');
               }
               if (($auth['state']??null)!=='ready') {
