@@ -3,6 +3,8 @@
   const W=window.WorkspaceV2;
   if(!W||!document.body.classList.contains('manager2'))return;
   const {S,$}=W;
+  const IDLE_REFRESH_MS=60_000;
+  let hasProfile=false,nextIdleReadAt=0;
   let context=null,read=null,stamp='',sequence=0,openIntent=0,dialog=null,frame=null,nonce='',opener=null;
   let row=null,label=null,criteria=null,state=null,button=null,dialogState=null,overlayHeld=false,handoffSlot=null,handoffAnchor=null,content=null,profileInMenu=false;
   let menu=null;
@@ -28,7 +30,7 @@
     }
   }
   function reset(){
-    ++sequence;read?.abort();read=null;stamp='';context=null;close({restoreFocus:false,destroy:true});restoreHandoff();
+    ++sequence;read?.abort();read=null;stamp='';context=null;hasProfile=false;nextIdleReadAt=0;close({restoreFocus:false,destroy:true});restoreHandoff();
     if(row){row.hidden=true;row.open=false;label.textContent='';criteria.textContent='';state.textContent='';state.hidden=true;button.disabled=true;button.hidden=true;delete row.dataset.state;}
     if(dialogState){dialogState.textContent='';dialogState.hidden=true;}
   }
@@ -91,27 +93,42 @@
   async function load(){
     if(!current(context))return false;
     const saved=context,ticket=++sequence;read?.abort();read=new AbortController();
-    render(null);state.textContent='Загружаем запрос…';button.disabled=false;
+    if(!hasProfile){render(null);state.textContent='Загружаем запрос…';}
     try{
       const r=await W.request('request-profile-api.php','get',{conversation_id:saved.conversation},
         {signal:read.signal,isCurrent:()=>ticket===sequence&&current(saved)});
       if(ticket!==sequence||!current(saved))return false;
       if(r.ok&&r.viewer_id!==saved.manager){reset();W.showAuthRecovery('Аккаунт изменился. Войдите снова, чтобы открыть условия этой поездки.');return false;}
-      if(r.ok&&r.viewer_id===saved.manager&&r.conversation_id===saved.conversation&&r.profile){render(r.profile);return true;}
-      else{render(null);if([403,404].includes(r.http_status)){button.disabled=true;state.textContent='Профиль недоступен в этом диалоге';close({restoreFocus:false,destroy:true});}}
-    }catch(error){if(ticket===sequence&&current(saved)&&error.name!=='AbortError'){render(null);state.textContent='Не удалось загрузить условия. Откройте профиль для повторной проверки.';}}
+      if(r.ok&&r.conversation_id===saved.conversation&&r.profile){
+        hasProfile=true;nextIdleReadAt=Date.now()+IDLE_REFRESH_MS;
+        button.disabled=false;render(r.profile);return true;
+      }
+      if([403,404].includes(r.http_status)){
+        hasProfile=false;render(null);button.disabled=true;
+        state.textContent='Профиль недоступен в этом диалоге';close({restoreFocus:false,destroy:true});
+      }else state.textContent='Не удалось загрузить условия. Откройте профиль для повторной проверки.';
+    }catch(error){
+      if(ticket===sequence&&current(saved)&&error.name!=='AbortError')state.textContent='Не удалось загрузить условия. Откройте профиль для повторной проверки.';
+    }
     finally{if(ticket===sequence)read=null;}
     return false;
   }
-  function sync(){
+  function sync({checkMessages=true}={}){
     const next=capture();
-    if(!next){reset();return;}
+    if(!next){if(context)reset();return;}
     ensureRow();if(!row)return;
-    if(!same(context,next)){reset();context=next;}
-    button.hidden=false;placeSummary();groupHandoff();
+    if(!same(context,next)){
+      reset();context=next;button.hidden=false;button.disabled=false;
+    }else if(!checkMessages)return;
+    placeSummary();groupHandoff();
     const messages=S.detail?.messages||[];
     const nextStamp=JSON.stringify([next,messages.map(m=>[m.id,m.direction,m.sender_type,m.text,m.created_at,m.updated_at,m.metadata,m.attachments,m.deleted_at])]);
     if(stamp!==nextStamp){stamp=nextStamp;void load();}
+  }
+  function refresh({background=false,messagesChanged=true}={}){
+    sync({checkMessages:messagesChanged});
+    // A profile may be saved in another tab without changing the transcript.
+    if(current(context)&&!read&&(!background||Date.now()>=nextIdleReadAt))void load();
   }
   function ensureDialog(){
     if(dialog)return;
@@ -172,6 +189,6 @@
   window.addEventListener('pagehide',reset);
   window.addEventListener('popstate',()=>{++openIntent;});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!dialog?.open)++openIntent;});
-  window.WorkspaceV2RequestProfile={bindMenu,open,sync,reset,close,refresh:()=>{sync();if(current(context)&&!read)void load();},conversationChanging:target=>{if(Number(target)!==context?.conversation)reset();}};
+  window.WorkspaceV2RequestProfile={bindMenu,open,sync,reset,close,refresh,conversationChanging:target=>{if(Number(target)!==context?.conversation)reset();}};
   sync();
 })();

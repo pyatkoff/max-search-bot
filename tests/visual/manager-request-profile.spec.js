@@ -301,11 +301,17 @@ for(const width of [390,1440])test(`current request stays independent of the opt
     await page.goto('https://request-profile.invalid/');
     await page.evaluate(({width})=>{
       const S={current:11,manager:{id:7,role:'manager'},authExpired:false,authGeneration:1,detail:{conversation:{id:11,project_key:'anytour',manager_id:7,status:'manager',channel:'telegram',customer_id:101,customer_channel_id:'fixture'},messages:[]}};
-      const p=window.profileHostProbe={calls:[],hostReads:0,mayRead:true,profile:{label:'Текущая поездка',status:'fresh',fields:{dates:{value:'20 декабря'},party:{value:{adults:2,children:0}},budget:{value:'200 000 ₽ за всех'}}}};
+      const p=window.profileHostProbe={calls:[],hostReads:0,mayRead:true,now:Date.now(),profile:{label:'Текущая поездка',status:'fresh',fields:{dates:{value:'20 декабря'},party:{value:{adults:2,children:0}},budget:{value:'200 000 ₽ за всех'}}}};
       window.WorkspaceV2={S,$:id=>document.getElementById(id),boot(){},showAuthRecovery:()=>{throw new Error('unexpected_auth_recovery')},request:async(endpoint,action,args)=>{
         p.calls.push({endpoint,action,conversation:args.conversation_id});
+        if(p.holdNext){
+          p.holdNext=false;
+          await new Promise(resolve=>{p.releaseRead=resolve});
+        }
+        if(p.denyProfile)return {ok:false,http_status:403};
         return {ok:true,viewer_id:7,conversation_id:args.conversation_id,profile:p.profile};
       }};
+      Date.now=()=>p.now;
       window.WorkspaceV2Conversation={hasReadAccess:()=>p.mayRead,getOpenGeneration:()=>1};
       window.Manager2Presentation={registerConversationTool:button=>{document.getElementById('profileTools').appendChild(button);return true},focusConversationTool:id=>document.getElementById(id).focus()};
       window.WorkspaceV2AiDraft={host(){p.hostReads++;if(width===1440)throw new Error('unavailable_optional_ai_host');return document.getElementById('optionalAiHost')},resetSession(){},sync(){}};
@@ -325,8 +331,24 @@ for(const width of [390,1440])test(`current request stays independent of the opt
     await trip.locator('summary').click();const status=page.locator('#m2RequestStatus');
     await expect(status).toHaveText('Запрос сверен с перепиской');
     const savedCriteria='20 декабря · 2 взр. · 200 000 ₽ за всех';await expect(trip.locator('small')).toHaveText(savedCriteria);
-    await page.evaluate(()=>{profileHostProbe.profile.status='needs_review';WorkspaceV2.S.detail.messages.push({id:501,direction:'in',sender_type:'customer',text:'Уточнение к поездке',created_at:'2026-11-07 10:00:00'});WorkspaceV2RequestProfile.sync()});
-    await expect(status).toHaveText('Есть новые сообщения. Сверьте запрос.');await trip.locator('summary').click();await expect(status).toBeVisible();
+    await page.evaluate(()=>{
+      for(let tick=0;tick<3;tick++){
+        profileHostProbe.now+=15_000;
+        WorkspaceV2RequestProfile.refresh({background:true,messagesChanged:false});
+      }
+    });
+    expect(await page.evaluate(()=>profileHostProbe.calls.length)).toBe(1);
+    await page.evaluate(()=>{
+      profileHostProbe.profile.status='needs_review';profileHostProbe.holdNext=true;
+      WorkspaceV2.S.detail.messages.push({id:501,direction:'in',sender_type:'customer',text:'Уточнение к поездке',created_at:'2026-11-07 10:00:00'});
+      WorkspaceV2RequestProfile.refresh({background:true,messagesChanged:true});
+    });
+    expect(await page.evaluate(()=>profileHostProbe.calls.length)).toBe(2);
+    await expect(trip.locator('small')).toHaveText(savedCriteria);
+    await expect(status).toBeVisible();
+    await expect(status).toHaveText('Запрос сверен с перепиской');
+    await page.evaluate(()=>profileHostProbe.releaseRead());
+    await expect(status).toHaveText('Есть новые сообщения. Сверьте запрос.');
     await expect(trip).toHaveAttribute('data-state','review');await expect(trip.locator('small')).toHaveText(savedCriteria);
     expect(await page.evaluate(()=>profileHostProbe.calls.length)).toBe(2);
     const screenshotWidth=width===390?430:1280;
@@ -334,9 +356,18 @@ for(const width of [390,1440])test(`current request stays independent of the opt
     const directory=path.join(root,'manager2-artifacts');fs.mkdirSync(directory,{recursive:true});
     await expect(status).toBeVisible();await trip.screenshot({path:path.join(directory,`request-profile-needs-review-${browserName}-${screenshotWidth}.png`),animations:'disabled'});
     await style.evaluate(node=>node.remove());await page.setViewportSize({width,height:700});
-    await page.evaluate(()=>{profileHostProbe.profile.status='fresh';WorkspaceV2RequestProfile.refresh()});
+    await page.evaluate(()=>{
+      profileHostProbe.profile.status='fresh';profileHostProbe.now+=59_999;
+      WorkspaceV2RequestProfile.refresh({background:true,messagesChanged:false});
+    });
+    expect(await page.evaluate(()=>profileHostProbe.calls.length)).toBe(2);
+    await page.evaluate(()=>{
+      profileHostProbe.now++;
+      WorkspaceV2RequestProfile.refresh({background:true,messagesChanged:false});
+    });
+    expect(await page.evaluate(()=>profileHostProbe.calls.length)).toBe(3);
     await expect(status).toHaveText('Запрос сверен с перепиской');await expect(trip).toHaveAttribute('data-state','fresh');
-    await trip.locator('summary').click();await expect(status).toBeVisible();
+    await expect(status).toBeVisible();
     await expect(trip.locator('small')).toHaveText(savedCriteria);await expect(status).not.toContainText('Есть новые сообщения');
     await page.evaluate(()=>{profileHostProbe.profile={label:'Текущая поездка',status:'empty',fields:{}};WorkspaceV2RequestProfile.refresh()});
     await expect(status).toHaveText('Сохранённого запроса пока нет. Уточните его по переписке.');await expect(status).toBeVisible();
@@ -345,6 +376,15 @@ for(const width of [390,1440])test(`current request stays independent of the opt
     await page.locator('#m2RequestProfilePanel button').click();await expect(page.locator('#m2RequestProfilePanel')).not.toBeVisible();
     await expect(page.locator('#profileTools #m2RequestProfileOpen')).toBeFocused();
     expect(await page.evaluate(()=>({text:document.getElementById('replyText').value,file:document.getElementById('replyFile').files[0]===profileHostProbe.file,scroll:document.getElementById('messages').scrollTop}))).toEqual({text:'Несохранённый ответ',file:true,scroll:75});
+    await page.evaluate(()=>{
+      profileHostProbe.profile.fields={dates:{value:'20 декабря'}};
+      WorkspaceV2RequestProfile.refresh();
+    });
+    await expect(trip.locator('small')).toHaveText('20 декабря');
+    await page.evaluate(()=>{profileHostProbe.denyProfile=true;WorkspaceV2RequestProfile.refresh()});
+    await expect(status).toHaveText('Профиль недоступен в этом диалоге');
+    await expect(trip.locator('small')).toBeEmpty();
+    await expect(page.locator('#m2RequestProfileOpen')).toBeDisabled();
     await page.evaluate(()=>{profileHostProbe.mayRead=false;WorkspaceV2RequestProfile.sync()});
     await expect(trip).toBeHidden();await expect(trip.locator('small')).toBeEmpty();await expect(page.locator('#m2RequestProfileOpen')).toBeHidden();
     expect(await page.evaluate(()=>profileHostProbe.calls.every(call=>call.endpoint==='request-profile-api.php'&&call.action==='get'&&call.conversation===11))).toBe(true);

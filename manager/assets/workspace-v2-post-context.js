@@ -306,8 +306,9 @@
     host.classList.add('postContext');host.setAttribute('aria-label','Исходная публикация клиента');
     if(!bound){
       bound=true;
-      // The canonical successful header render and login overlay are the only
-      // observed surfaces. This observer never reads the Inbox or mutates drafts.
+      // Opening a conversation and recovering access still update the original
+      // workspace surfaces. A successful background read has its own signal.
+      window.addEventListener('manager-conversation-refreshed',()=>{void sync()});
       if(typeof MutationObserver==='function'){
         const observer=new MutationObserver(records=>{
           if(S.authExpired||!S.manager?.id){clear({forget:true});return}

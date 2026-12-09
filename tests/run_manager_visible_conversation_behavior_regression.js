@@ -32,6 +32,26 @@ test('opening a long owned chat positions the latest message after the composer 
  assertNoMutations(h);
 });
 
+test('visible transcript identifies changed messages for the background profile refresh',async()=>{
+ const h=await setup(),refreshes=[],title=h.ids.get('conversationTitle');
+ const text=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(title),'textContent');
+ let titleWrites=0;
+ Object.defineProperty(title,'textContent',{
+  get(){return text.get.call(this)},
+  set(value){titleWrites++;text.set.call(this,value)}
+ });
+ h.window.WorkspaceV2RequestProfile={refresh:options=>refreshes.push({...options})};
+ assert.equal(await h.C.refreshVisible(),true);
+ h.arrive();
+ assert.equal(await h.C.refreshVisible(),true);
+ assert.equal(titleWrites,0,'Polling the same title must not wake the workspace mutation observer');
+ h.ownership({display_name:'Обновлённое имя'});
+ assert.equal(await h.C.refreshVisible(),true);
+ assert.equal(title.textContent,'Обновлённое имя');assert.equal(titleWrites,1);
+ assert.deepEqual(refreshes,[{background:true,messagesChanged:false},{background:true,messagesChanged:true},{background:true,messagesChanged:false}]);
+ assertNoMutations(h);
+});
+
 test('canonical 15-second Inbox timer displays an arriving message without reopening or touching edits',async()=>{
  const h=await setup();await h.draft('Synthetic unsent reply');const file={name:'synthetic.png'};h.setFile(file);
  const lead=h.W.S.detail.lead;let leadRenders=0;h.window.WorkspaceV2LeadCard.render=()=>leadRenders++;
