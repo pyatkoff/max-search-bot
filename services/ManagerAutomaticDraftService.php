@@ -190,6 +190,7 @@ final class ManagerAutomaticDraftService
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
         if(ManagerPreparationEligibility::source($pdo,$conversationId)!==$source)return null;
         return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'draft'=>$proposal['draft'],
-            'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
+            'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at'],
+            'usage_available'=>true];
     }
 }

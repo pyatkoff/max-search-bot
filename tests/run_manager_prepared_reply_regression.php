@@ -20,7 +20,7 @@ final class PreparedReplyStatement extends PDOStatement
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_ghost_usage','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -86,7 +86,7 @@ final class PreparedReplyPdo extends PDO
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY'], true)) return;
-        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links)\b/i', $sql)) {
+        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_usage)\b/i', $sql)) {
             ++$this->cacheWrites;
             return;
         }
@@ -864,6 +864,29 @@ function preparedReplySolAutomatic(): void
         $run['state']==='ready'&&$duplicate['calls']===0&&$calls===1
         &&$ready['state']==='ready'&&$ready['last_tourist_message_id']===2
         &&ManagerAutomaticDraftService::suggestion(101,3,2)===null
+        &&preparedReplySourceState($pdo)===$before);
+
+    require_once dirname(__DIR__).'/services/ManagerGhostUsage.php';
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $pdo->mutate(file_get_contents(dirname(__DIR__).'/migrations/115_manager_ghost_usage.sql'));
+    } else {
+        $pdo->mutate('CREATE TABLE manager_ghost_usage(job_id TEXT, manager_id INTEGER,
+            shown_at TEXT, accepted_at TEXT, edited_at TEXT, PRIMARY KEY(job_id,manager_id))');
+    }
+    preparedReplyCheck('Ghost counters accept only the current assigned suggestion',
+        !ManagerGhostUsage::record(101,3,2,'shown')&&!ManagerGhostUsage::record(101,1,1,'shown')
+        &&!ManagerGhostUsage::record(101,1,2,'sent')
+        &&ManagerGhostUsage::record(101,1,2,'edited')
+        &&(int)$pdo->query('SELECT COUNT(*) FROM manager_ghost_usage')->fetchColumn()===0);
+    $from=gmdate('Y-m-d H:i:s',time()-60);
+    $to=gmdate('Y-m-d H:i:s',time()+60);
+    preparedReplyCheck('Ghost usage deduplicates all stages and counts only edits after acceptance',
+        ManagerGhostUsage::record(101,1,2,'shown')&&ManagerGhostUsage::record(101,1,2,'shown')
+        &&ManagerGhostUsage::record(101,1,2,'edited')
+        &&ManagerGhostUsage::summary($pdo,$from,$to)['edited']===0
+        &&ManagerGhostUsage::record(101,1,2,'accepted')
+        &&ManagerGhostUsage::record(101,1,2,'edited')&&ManagerGhostUsage::record(101,1,2,'edited')
+        &&ManagerGhostUsage::summary($pdo,$from,$to)===['shown'=>1,'accepted'=>1,'edited'=>1,'accepted_share'=>1.0,'edited_share'=>1.0]
         &&preparedReplySourceState($pdo)===$before);
 
     require_once dirname(__DIR__).'/services/ManagerQwenShadowBaselineReader.php';

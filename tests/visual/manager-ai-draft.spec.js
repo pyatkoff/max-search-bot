@@ -56,6 +56,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
       if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
       if(data.action==='counts')return reply({ok:true,counts:{waiting:{count:2,unread:0},mine:{count:2}}});
       if(data.action==='edit_candidates')return reply({ok:true,messages:[],candidates:[]});
+      if(data.action==='ghost_usage'&&nativeGhost)return reply({ok:true});
     }
     if(url.pathname==='/manager/pipeline-api.php'){
       if(data.action==='catalog')return reply({ok:true,stages:[],tags:[],outcomes:{open:'В работе'},close_reasons:{}});
@@ -294,6 +295,25 @@ for(const width of [390,1440])test('Native Ghost Text gates transcript freshness
     await expect(ghost).toBeHidden();await expect(reply).toHaveValue('');
   }
   await refreshGhost(page,state,40,{next_action:'no_contact'});await expect(ghost).toBeHidden();
+  clean(state);
+});
+for(const width of [390,1440])test('Native Ghost Text records shown, accepted and one trusted edit '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const usage=()=>state.calls.filter(call=>call.action==='ghost_usage');
+  await refreshGhost(page,state,36,{usage_available:true});
+  await expect(ghost).toBeVisible();
+  await expect.poll(()=>usage().map(call=>call.event)).toEqual(['shown']);
+  await ghost.getByRole('button',{name:'Принять подсказку',exact:true}).click();
+  await expect(reply).toHaveValue(proposal().draft);
+  await expect.poll(()=>usage().map(call=>call.event)).toEqual(['shown','accepted']);
+  await reply.press('End');
+  await page.keyboard.insertText(' Спасибо!');
+  await expect.poll(()=>usage().map(call=>call.event)).toEqual(['shown','accepted','edited']);
+  await page.keyboard.insertText('!');
+  const allowed=['action','conversation_id','csrf','event','last_tourist_message_id','path'];
+  expect(usage().map(call=>Object.keys(call).sort())).toEqual([allowed,allowed,allowed]);
+  expect(usage().every(call=>call.conversation_id===11&&call.last_tourist_message_id===36)).toBe(true);
   clean(state);
 });
 for(const key of ['Tab','ArrowRight'])test('Native Ghost Text accepts '+key+' at 1440',async({page})=>{
