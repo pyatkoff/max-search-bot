@@ -1,0 +1,35 @@
+name: Queue PR1946 read-only release preparation
+
+on:
+  push:
+    branches: [ops/queue-pr1946-preparation-212910d8]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  prepare:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the installed release coordinator
+        uses: actions/checkout@v4
+        with:
+          ref: de942ed2360d6bad3fff299c9c4545b2d57780de
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Check the release evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_BASE: de942ed2360d6bad3fff299c9c4545b2d57780de
+          EXPECTED_HEAD: 212910d886c82ee4125daaf47dd9b675b8968def
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=20 --no-tags origin "f778d1bc21135c323c3c32e495465b08f363d808" "224bf7383bb86d15d273e257cd33afcd592d0a0f" "$EXPECTED_BASE" "$EXPECTED_HEAD"
+          node tools/release_preparation.js 1946 "f778d1bc21135c323c3c32e495465b08f363d808" "224bf7383bb86d15d273e257cd33afcd592d0a0f" "$EXPECTED_BASE" "$EXPECTED_HEAD"
