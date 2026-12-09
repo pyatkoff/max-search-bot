@@ -38,7 +38,7 @@ on:
         required: false
 
       retained_run_id:
-        description: 'Optional original manual package run for activation'
+        description: 'Optional original manual or routed package run for activation'
         type: string
         required: false
       retained_artifact_id:
@@ -138,6 +138,8 @@ jobs:
           RETAINED_RUN: ${{ inputs.retained_run_id }}
           RETAINED_ID: ${{ inputs.retained_artifact_id }}
           CORE_SHA: ${{ inputs.core_sha || github.sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -euo pipefail
           umask 077
@@ -150,7 +152,8 @@ jobs:
           gh api "$repo/actions/artifacts/$RETAINED_ID" > "$dir/artifact.json"
           python3 -B tools/manager2_ui_retained.py receipt --run "$dir/run.json" --jobs "$dir/jobs.json" \
             --artifact "$dir/artifact.json" --run-id "$RETAINED_RUN" --artifact-id "$RETAINED_ID" \
-            --current-run "$GITHUB_RUN_ID" --core "$CORE_SHA" > "$dir/receipt.json"
+            --current-run "$GITHUB_RUN_ID" --core "$CORE_SHA" --source "$SOURCE_SHA" \
+            --pr-number "$PR_NUMBER" > "$dir/receipt.json"
           printf 'artifact_id=%s\nartifact_digest=%s\n' "$RETAINED_ID" \
             "$(jq -er .archive_sha256 "$dir/receipt.json")" >> "$GITHUB_OUTPUT"
       - name: Route the reviewed change and select the versioned artifact

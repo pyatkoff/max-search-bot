@@ -11,7 +11,9 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from manager2_ui_retained import ASSETS, OWNER, REPOSITORY, WORKFLOW, extract_verified, original_receipt
+from manager2_ui_retained import (
+    ASSETS, OWNER, REPOSITORY, ROUTE_WORKFLOW, WORKFLOW, extract_verified, original_receipt,
+)
 
 CORE, SOURCE = "a" * 40, "b" * 40
 
@@ -39,7 +41,8 @@ class RetainedPackage(unittest.TestCase):
             "repository": {"full_name": REPOSITORY}, "head_repository": {"full_name": REPOSITORY},
         }
         self.jobs = {"total_count": 1, "jobs": [
-            {"name": "package", "run_id": 41, "run_attempt": 1, "status": "completed", "conclusion": "success"},
+            {"name": "package", "run_id": 41, "head_sha": CORE, "run_attempt": 1,
+             "status": "completed", "conclusion": "success"},
         ]}
         self.artifact = {
             "id": 85, "expired": False, "name": "manager2-ui-" + self.version,
@@ -60,6 +63,42 @@ class RetainedPackage(unittest.TestCase):
             extract_verified(self.zip, result["archive_sha256"], self.version, CORE, SOURCE, out)
             self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()},
                              {**self.assets, "manifest.json": self.manifest})
+
+    def routed_fixture(self):
+        run = {**self.run, "path": ROUTE_WORKFLOW, "event": "push",
+               "head_branch": "manager2-release/pr-72", "head_sha": SOURCE}
+        package = {**self.jobs["jobs"][0], "name": "manager2-package / package", "head_sha": SOURCE}
+        jobs = {"total_count": 2, "jobs": [package, {**package, "name": "manager2-source"}]}
+        artifact = {**self.artifact, "workflow_run": {"id": 41, "head_sha": SOURCE}}
+        return run, jobs, artifact
+
+    def test_exact_routed_run_keeps_current_core_and_source_checks(self):
+        run, jobs, artifact = self.routed_fixture()
+        receipt = original_receipt(run, jobs, artifact, 41, 85, 100, CORE,
+                                   source=SOURCE, pr_number=72)
+        self.assertEqual(receipt["manifest_sha256"], self.version)
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(ValueError, "retained_manifest_or_assets_changed"):
+                extract_verified(self.zip, receipt["archive_sha256"], self.version, "c" * 40, SOURCE,
+                                 Path(root) / "checked")
+
+    def test_routed_run_refuses_wrong_pr_source_head_and_missing_route_job(self):
+        run, jobs, artifact = self.routed_fixture()
+        for pr, source in ((41, SOURCE), (72, "c" * 40)):
+            with self.subTest(pr=pr, source=source), self.assertRaises(ValueError):
+                original_receipt(run, jobs, artifact, 41, 85, 100, CORE, source=source, pr_number=pr)
+        artifact["workflow_run"]["head_sha"] = CORE
+        with self.assertRaisesRegex(ValueError, "retained_artifact_unconfirmed"):
+            original_receipt(run, jobs, artifact, 41, 85, 100, CORE, source=SOURCE, pr_number=72)
+        artifact["workflow_run"]["head_sha"] = SOURCE
+        for misnamed in ("package", "manager2-package / test"):
+            jobs["jobs"][0]["name"] = misnamed
+            with self.assertRaisesRegex(ValueError, "retained_package_job_unconfirmed"):
+                original_receipt(run, jobs, artifact, 41, 85, 100, CORE, source=SOURCE, pr_number=72)
+        jobs["jobs"][0]["name"] = "manager2-package / package"
+        jobs["jobs"][1]["conclusion"] = "cancelled"
+        with self.assertRaisesRegex(ValueError, "retained_package_job_unconfirmed"):
+            original_receipt(run, jobs, artifact, 41, 85, 100, CORE, source=SOURCE, pr_number=72)
 
     def test_refuses_wrong_owner_workflow_core_attempt_and_failed_job(self):
         for key, invalid in (("actor", {"id": 99}), ("path", "other.yml"),
