@@ -97,6 +97,8 @@ jobs:
                   }
                   $intent=$events['split_intent']??[];
                   $row=$intent['row']??[];
+                  $reservation=$events['identity_reserved']['reservation']??[];
+                  $new=[[['text'=>AnyTourPublisherV36WavePlan::BUTTON,'url'=>$reservation['button_url']??'']]];
                   Reader\requirePost(($intent['plan_sha256']??null)===$digest && ($row['target_message_id']??null)===$mid,'journal_scope_changed');
                   $reply=$events['photo_response_saved']['response']??[];
                   $native=$reply['data']['result']??[];
@@ -111,10 +113,12 @@ jobs:
                           'single_photo'=>$public['single_photo']??false,
                           'photo_marker_changed'=>($public['photo_marker_sha256']??null)!==$row['target_photo_marker_sha256'],
                           'photo_marker_sha256'=>$public['photo_marker_sha256']??null,
+                          'new_keyboard'=>Reader\transferPublicUrlKeyboard($raw,$mid,true,'target_keyboard_unverified')===$new,
                           'prior_keyboard'=>Reader\transferPublicUrlKeyboard($raw,$mid,true,'target_keyboard_unverified')===($intent['prior_keyboard']??null),
                       ];
                   }
-                  $out+=['journal'=>array_keys($events),'origin_run'=>$intent['native_run_id']??null,
+                  $button=$events['button_response_saved']['response']??[];
+                  $out+=['native_button_ok'=>($button['http']??null)===200 && ($button['data']['result']['reply_markup']['inline_keyboard']??null)===$new,'journal'=>array_keys($events),'origin_run'=>$intent['native_run_id']??null,
                       'native_photo_ok'=>($reply['http']??null)===200 && ($reply['data']['ok']??null)===true
                           && (string)($native['message_id']??'')===$mid && isset($native['photo'][0]),
                       'native_caption_correct'=>($native['caption']??null)===$row['next_caption']];
