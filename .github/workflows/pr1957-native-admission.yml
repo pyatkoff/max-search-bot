@@ -1,39 +1,30 @@
-name: APP PR1957 read-only release admission
+name: APP PR1957 publisher acquisition readback
 on:
   push:
     branches: [ops/admit-pr1957-manager2-fad63113]
 permissions:
-  actions: read
   contents: read
   issues: read
   pull-requests: read
 jobs:
-  admission:
+  readback:
     if: github.event.sender.id == 226193297 && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 3
     steps:
-      - name: Check out the exact APP candidate
-        uses: actions/checkout@v4
-        with:
-          ref: e303dac7244ae9960d3bb0e792eb17af5c3e851e
-          persist-credentials: false
-      - name: Verify the exact required checks and run ordinary admission
+      - name: Read exact acquired publisher and sources
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: pyatkoff/max-search-bot
         shell: bash
         run: |
           set -euo pipefail
+          main=$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)
+          test "$main" = 'fad63113d243eba38fe0d4856835f9baea0b299b'
           pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1957)
           test "$(jq -r .head.sha <<< "$pr")" = 'e303dac7244ae9960d3bb0e792eb17af5c3e851e'
-          test "$(jq -r .base.sha <<< "$pr")" = 'fad63113d243eba38fe0d4856835f9baea0b299b'
+          test "$(jq -r .base.sha <<< "$pr")" = "$main"
           test "$(jq -r .draft <<< "$pr")" = false
-          for id in 48341166376 48341166392; do
-            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
-            test "$(jq -r .head_sha <<< "$result")" = 'e303dac7244ae9960d3bb0e792eb17af5c3e851e'
-            test "$(jq -r .status <<< "$result")" = completed
-            test "$(jq -r .conclusion <<< "$result")" = success
-          done
-          node tools/release_priority.js --admit 1957 'e303dac7244ae9960d3bb0e792eb17af5c3e851e' 'fad63113d243eba38fe0d4856835f9baea0b299b'
+          record=$(gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076)
+          jq -e '(.id == 6930365076) and (.user.id == 226193297) and (.issue_url == "https://api.github.com/repos/pyatkoff/max-search-bot/issues/1122") and (.body == "PR1957: выпуск занят")' <<< "$record" >/dev/null
+          printf 'PUBLISHER_READBACK '
+          jq -c '{comment_id:.id,owner_id:.user.id,updated_at}' <<< "$record"
