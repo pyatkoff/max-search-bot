@@ -893,6 +893,23 @@ function preparedReplySolAutomatic(): void
 
 function preparedReplyAutomaticFreshness(): void
 {
+    foreach (['max','telegram'] as $channel) {
+        $pdo=preparedReplyFixture($channel);
+        $recorded=time()-5;
+        $metadata=json_encode(ConversationRecordClock::stamp(['type'=>'message'],$recorded),JSON_THROW_ON_ERROR);
+        $pdo->guard=false;
+        $pdo->prepare('UPDATE messages SET created_at=?,metadata_json=? WHERE id=2')
+            ->execute([gmdate('Y-m-d H:i:s',$recorded+3*3600),$metadata]);
+        $pdo->guard=true;
+        $expected=ManagerPreparedReplyService::automaticJobId(101,2);
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $pass=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        $pending=ManagerPreparedReplyService::pending(automatic:true);
+        preparedReplyCheck($channel.' automatic preparation uses the recording clock and shares one job with cron',
+            $job===$expected&&($pass['ok']??false)&&($pass['candidate_count']??0)===1
+            &&($pending['ok']??false)&&array_column($pending['jobs'],'job_id')===[$expected]);
+    }
+
     foreach (['archive','answered','callback','start','bot_started'] as $case) {
         $pdo=preparedReplyFixture();
         if ($case==='archive') $pdo->mutate("UPDATE messages SET created_at='2020-01-01 00:00:00'");
