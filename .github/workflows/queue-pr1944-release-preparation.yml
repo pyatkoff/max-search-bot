@@ -1,4 +1,4 @@
-name: Queue PR1944 read-only release preparation
+name: Queue PR1944 preparation after priority correction
 
 on:
   push:
