@@ -61,7 +61,7 @@ class MaxIncomingAdapter
         if(!is_array($link)) return [];
         $type=strtolower(trim((string)($link['type']??'')));
         if(!in_array($type,['reply','forward'],true)) return [];
-        $mid=trim((string)($link['mid']??$link['message_id']??''));
+        $mid=trim((string)($link['message']['mid']??$link['message']['body']['mid']??$link['mid']??$link['message_id']??''));
         $result=['type'=>$type];
         if($mid!=='' && preg_match('/^(?:mid\.)?[A-Za-z0-9_-]+$/D',$mid)) $result['mid']=$mid;
         $sender=is_array($link['sender']??null)?$link['sender']:[];

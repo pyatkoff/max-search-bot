@@ -464,9 +464,15 @@ class SourceHandlingService
             $q = $pdo->prepare("SELECT id,text,metadata_json,created_at FROM messages WHERE conversation_id=? AND channel=? AND direction='inbound' AND sender_type='customer' AND external_message_id=? ORDER BY id DESC LIMIT 2");
             $q->execute([$conversationId, $platform, $externalId]);
             $inputs = $q->fetchAll(PDO::FETCH_ASSOC);
-            if (count($inputs) !== 1 || (string)$inputs[0]['text'] !== (string)($incoming['text'] ?? '')
-                || self::recentDialogueMessage($inputs[0] + ['direction'=>'inbound', 'sender_type'=>'customer']) === null) return [];
+            if (count($inputs) !== 1 || (string)$inputs[0]['text'] !== (string)($incoming['text'] ?? '')) return [];
             $input = $inputs[0];
+            $inputMeta = json_decode((string)$input['metadata_json'], true);
+            $link = $inputMeta['linked_message'] ?? [];
+            $replyMid = ($link['type'] ?? '') === 'reply' ? (string)($link['mid'] ?? '') : '';
+            $isReply = $replyMid !== '' && strlen($replyMid) <= 255
+                && ($incoming['linked_message']['type'] ?? '') === 'reply'
+                && ($incoming['linked_message']['mid'] ?? '') === $replyMid;
+            if (self::recentDialogueMessage($input + ['direction'=>'inbound', 'sender_type'=>'customer'], $isReply) === null) return [];
             $q = $pdo->prepare("SELECT MAX(id) FROM messages WHERE conversation_id=? AND direction='inbound' AND sender_type='customer'");
             $q->execute([$conversationId]);
             if ((int)$q->fetchColumn() !== (int)$input['id']) return [];
@@ -482,6 +488,17 @@ class SourceHandlingService
             if (!$entryAt || $entryAt->format('Y-m-d H:i:s') !== (string)$entry['created_at']
                 || (int)$entry['id'] !== (int)(self::$postContextTurn['post_entry_id'] ?? 0)
                 || $inputAt === null || $inputAt <= $entryAt->getTimestamp()) return [];
+            $replyTo = null;
+            if ($isReply) {
+                $q = $pdo->prepare('SELECT external_message_id,direction,sender_type,text,metadata_json FROM messages WHERE conversation_id=? AND channel=? AND external_message_id=? AND id<? ORDER BY id DESC LIMIT 2');
+                $q->execute([$conversationId, $platform, $replyMid, (int)$input['id']]);
+                $targets = $q->fetchAll(PDO::FETCH_ASSOC);
+                if (count($targets) !== 1 || $targets[0]['external_message_id'] !== $replyMid) return [];
+                $targetAt = ConversationRecordClock::read((string)$targets[0]['metadata_json']);
+                if ($targetAt === null || $targetAt <= $entryAt->getTimestamp() || $targetAt > $inputAt) return [];
+                $replyTo = self::recentDialogueMessage($targets[0]);
+                if ($replyTo === null) return [];
+            }
             $q = $pdo->prepare('SELECT direction,sender_type,text,metadata_json,created_at FROM messages WHERE conversation_id=? AND channel=? AND id<? ORDER BY id DESC LIMIT 4');
             $q->execute([$conversationId, $platform, (int)$input['id']]);
             $messages = [];
@@ -493,28 +510,30 @@ class SourceHandlingService
                 if ($message === null) break;
                 $messages[] = $message;
             }
-            if ($messages === [] || self::sourcePostContext($chatId) === []) return [];
+            if (($messages === [] && $replyTo === null) || self::sourcePostContext($chatId) === []) return [];
             $q = $pdo->prepare("SELECT MAX(id) FROM messages WHERE conversation_id=? AND direction='inbound' AND sender_type='customer'");
             $q->execute([$conversationId]);
             if ((int)$q->fetchColumn() !== (int)$input['id']) return [];
             $q = $pdo->prepare('SELECT id FROM post_entries WHERE conversation_id=? ORDER BY id DESC LIMIT 1');
             $q->execute([$conversationId]);
             if ((int)$q->fetchColumn() !== (int)$entry['id']) return [];
-            return ['messages'=>array_reverse($messages), 'complete_history'=>false];
+            $context = ['messages'=>array_reverse($messages), 'complete_history'=>false];
+            if ($replyTo !== null) $context['reply_to'] = $replyTo;
+            return $context;
         } catch (Throwable $ignored) {
             return [];
         }
     }
 
     /** A barrier is never skipped to recover an older, different subject. */
-    private static function recentDialogueMessage(array $row): ?array
+    private static function recentDialogueMessage(array $row, bool $allowVerifiedReply = false): ?array
     {
         $role = ($row['direction'] ?? '') === 'inbound' && ($row['sender_type'] ?? '') === 'customer'
             ? 'customer' : ((($row['direction'] ?? '') === 'outbound' && ($row['sender_type'] ?? '') === 'ai') ? 'assistant' : '');
         $text = trim((string)($row['text'] ?? ''));
         $meta = json_decode((string)($row['metadata_json'] ?? ''), true);
         if ($role === '' || !is_array($meta) || $text === '' || strlen($text) > 2000
-            || !empty($meta['attachments']) || !empty($meta['linked_message'])
+            || !empty($meta['attachments']) || (!$allowVerifiedReply && !empty($meta['linked_message']))
             || ($role === 'customer' && ($meta['type'] ?? '') !== 'message')
             || preg_match('~\A/~u', $text) === 1) return null;
         return ['role'=>$role, 'text'=>$text];
