@@ -118,6 +118,34 @@ final class ChannelPostApiTransport
         return self::postRequest('telegram', $method, $path, $query, $body, false, $token);
     }
 
+    public static function publisherV36CaptionPayload(array $body, string $digest): ?array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
+        if (array_keys($body) !== ['chat_id', 'message_id', 'reply_markup', 'caption', 'caption_entities']
+            || !is_string($body['message_id']) || $body['caption_entities'] !== []) return null;
+        $row = AnyTourPublisherV36WavePlan::row($digest, $body['message_id']);
+        if ($row === null || AnyTourPublisherV36WavePlan::method($row) !== AnyTourPublisherV36WavePlan::VIDEO
+            || $body['caption'] !== $row['next_caption']
+            || self::publisherHotelButtonPayload(array_intersect_key($body,
+                array_flip(['chat_id', 'message_id', 'reply_markup'])), $digest) === null) return null;
+        return $body;
+    }
+
+    /** Rights reads plus the caption and reply markup for one exact v36 video. */
+    public static function publisherV36CaptionRequest(#[\SensitiveParameter] string $token, string $method,
+        string $path, array $query, ?array $body, string $digest): array
+    {
+        if (in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
+            return self::publisherButtonRequest($token, $method, $path, $query, $body);
+        }
+        if ($path !== 'editMessageCaption' || $method !== 'POST' || $query !== [] || !is_array($body)
+            || !preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)
+            || self::publisherV36CaptionPayload($body, $digest) === null) {
+            return ['http'=>0, 'data'=>null, 'transport_error'=>true];
+        }
+        return self::postRequest('telegram', $method, $path, $query, $body, true, $token);
+    }
+
     /** Exact saved-publisher media capability. File IDs and remote upload URLs are excluded. */
     public static function publisherMediaPilotPayload(array $body, ?string $approvedWave = null): ?array
     {
