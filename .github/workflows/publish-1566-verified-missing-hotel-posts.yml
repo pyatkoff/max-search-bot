@@ -622,7 +622,7 @@ jobs:
       github.repository == 'pyatkoff/max-search-bot' &&
       github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '61719078eee7a8e416635aba5c8b7744e08a9080' &&
+      github.event.before == '0a6bb1587c88bcab23f62bae5e249943a38a04fb' &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -702,7 +702,7 @@ jobs:
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           {
             head -n 2 "$dir/telegram-expansion-preflight.php"
-            printf 'putenv("ANYTOUR_EXPANSION_PACKET=%s");\n' "$(base64 -w0 "$dir/telegram-expansion-219.json")"
+            printf '$approvedExpansionPacket = "%s";\n' "$(base64 -w0 "$dir/telegram-expansion-219.json")"
             tail -n +3 "$dir/telegram-expansion-preflight.php"
           } | ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
             'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' > pub/out/preflight.json

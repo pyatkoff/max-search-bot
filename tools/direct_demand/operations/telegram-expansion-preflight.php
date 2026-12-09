@@ -114,7 +114,7 @@ $lease = null;
 $output = ['state' => 'stopped_before_send', 'provider_write_attempts' => 0, 'rows' => []];
 try {
     requireCondition(PHP_SAPI === 'cli', 'cli_runtime_required');
-    $encoded = getenv('ANYTOUR_EXPANSION_PACKET');
+    $encoded = $approvedExpansionPacket ?? null;
     $raw = is_string($encoded) ? base64_decode($encoded, true) : false;
     requireCondition(is_string($raw) && hash_equals('9851907c9c587ea78b1fbf038fd4101a9da28ad28ace408ddbedf83292268494', hash('sha256', $raw)), 'approved_manifest_changed');
     $plan = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
