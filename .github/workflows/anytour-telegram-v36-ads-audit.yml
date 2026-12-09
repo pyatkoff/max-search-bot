@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '2518b5fa98922c062e3bdf5b4a9cd270559e3947'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7260260e376ce87328202cd57911d42b09de00b7'
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
@@ -30,7 +30,7 @@ jobs:
           run=48414456944
           for attempt in {1..100}; do
             info=$(gh api "$repo/actions/runs/$run")
-            jq -e '.head_sha=="0faff9206381179aee43d10e7d67015cde33badc" and .run_attempt==1' <<< "$info" >/dev/null
+            jq -e '.head_sha=="4531d2d1f0849c097ed82e5a50d2a86889cb3403" and .run_attempt==1' <<< "$info" >/dev/null
             if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$info" >/dev/null
               break
