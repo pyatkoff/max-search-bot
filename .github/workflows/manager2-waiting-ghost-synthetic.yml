@@ -36,8 +36,23 @@ jobs:
           f.write_text(s)
           f = Path('services/ManagerAutomaticDraftService.php')
           s = f.read_text()
-          s = s.replace("            $state=!empty($result['ok'])", "            if (empty($result['ok'])) echo 'RACE_SAVE '.json_encode(['error'=>$result['error']??'unknown']).\"\\n\";\n            $state=!empty($result['ok'])")
+          s = s.replace("            $state=!empty($result['ok'])", "            if (empty($result['ok'])) echo 'RACE_SAVE '.json_encode(['error'=>$result['error']??'unknown','line'=>$result['line']??null]).\"\\n\";\n            $state=!empty($result['ok'])")
           s = s.replace("            if(empty($packet['ok'])){", "            if(empty($packet['ok'])){\n                echo 'RACE_CONTEXT '.json_encode(['error'=>$packet['error']??'unknown']).\"\\n\";")
+          f.write_text(s)
+          f = Path('services/ManagerPreparedReplyService.php')
+          s = f.read_text().replace("return self::failure('stale_context');", "return self::failure('stale_context')+['line'=>__LINE__];")
+          start = s.index('    private static function waitingTakeOwner')
+          end = s.index('    /** Read current work', start)
+          chunk = s[start:end]
+          chunk = chunk.replace('return null;', 'return self::debugGhostNull(__LINE__);')
+          chunk = chunk.replace("=== $row['project_key'] ? $snapshot : null;", "=== $row['project_key'] ? $snapshot : self::debugGhostNull(__LINE__, ['snapshot_ok'=>!empty($snapshot['ok']),'snapshot_error'=>$snapshot['error']??null,'latest_matches'=>($snapshot['latest_message_id']??null)===(int)$row['latest_message_id'],'revision_matches'=>($snapshot['revision']??null)===$row['context_revision']]);")
+          s = s[:start]+"""    private static function debugGhostNull(int $line,array $state=[]): ?int
+              {
+                  echo 'RACE_NULL '.json_encode(['line'=>$line,'state'=>$state])."\\n";
+                  return null;
+              }
+
+          """ + chunk + s[end:]
           f.write_text(s)
           PY
           php tests/run_manager_prepared_reply_regression.php
