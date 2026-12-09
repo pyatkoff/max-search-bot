@@ -1,0 +1,283 @@
+name: Read-only Manager2 delta after PR1957
+
+on:
+  push:
+    branches: [ops/manager2-post1957-delta-20261209-1844]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+
+concurrency:
+  group: anytour-manager2-post1957-first-native
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 1e588bc3a3a742abbd49ea99d14cb765d849347c
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-post1957-delta-20261209-1844.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-post1957-delta-20261209-1844' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'style_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-post1957-delta-20261209-1844')).object.sha === env.GITHUB_SHA,
+              'style_readback_source_changed');
+            const deploy = await get('/actions/runs/48369290182');
+            R.requireValue(deploy.head_sha === env.TARGET_SHA && deploy.event === 'push' &&
+              deploy.run_attempt === 1 && deploy.conclusion === 'success', 'readback_deploy_changed');
+            const location = await R.readRecord(api);
+            const record = location.record;
+            R.requireValue(record.sha === env.TARGET_SHA && record.run_id === '48369290182' &&
+              record.repository_release?.kind === 'installed' &&
+              record.repository_release.application_sha === env.TARGET_SHA &&
+              record.sync === 'success' && record.migration === 'success' &&
+              record.install_checks === 'success' && record.smoke === 'success' && record.diagnostics === 'success',
+              'readback_install_receipt_changed');
+            const closure = record.repository_release.closure;
+            R.requireValue(closure?.binding?.pr === 1954 &&
+              closure.binding.comment_id === 6930365076 &&
+              /^\d+$/.test(closure.run_id),
+              'readback_terminal_binding_missing');
+            const tail = await get('/actions/runs/' + closure.run_id);
+            const steps = await get('/actions/runs/' + closure.run_id + '/jobs');
+            const publisher = await get('/issues/comments/6930365076');
+            R.requireValue(tail.head_sha === env.TARGET_SHA && tail.conclusion === 'success' &&
+              steps.jobs.some(job => job.name === 'release-slot' && job.conclusion === 'success' &&
+                job.steps.some(step => step.name === closure.terminal_step && step.conclusion === 'success')) &&
+              publisher.body.trim() === 'PR1954: установлено, выпуск свободен',
+              'readback_terminal_changed');
+          })().catch(error => {
+            process.stderr.write('style_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Verify served Ghost Text assets and read bounded live measures
+        env:
+          TARGET_SHA: 1e588bc3a3a742abbd49ea99d14cb765d849347c
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 100s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" bash -s -- "$root" "$TARGET_SHA" '1796839785' <<'REMOTE'
+          set -euo pipefail
+          cd -P -- "$1"
+          test "$(git rev-parse HEAD)" = "$2"
+          marker="$3"
+          base=https://app.anytoour.ru
+          for asset in manager2/assets/reply-editor.js manager2/assets/manager2.css manager/assets/workspace-v2-ai-draft.js; do
+            expected="$(sha256sum "$asset" | cut -d' ' -f1)"
+            served="$(curl --fail --silent --show-error --proto '=https' --max-time 12 -H 'Cache-Control: no-cache' "$base/$asset" | sha256sum | cut -d' ' -f1)"
+            test "$expected" = "$served"
+            printf 'MANAGER2_GHOST_ASSET %s sha256=%s\n' "$asset" "$served"
+          done
+          receipt_output="$(python3 -B - "$2" "$marker" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+          import tools.deploy_app_writer_state as sealed
+          
+          app = Path.cwd()
+          sha = sys.argv[1]
+          assert sealed.git(app, "rev-parse", "HEAD").decode("ascii").strip() == sha
+          path = app.parent / "max-search-bot-private-logs" / "app-writer-state.json"
+          assert path.is_file() and not path.is_symlink() and path.stat().st_size <= 800000
+          raw = path.read_bytes()
+          r = json.loads(raw)
+          assert r["schema"] == "anytour.app-writer-state.v1" and r["app_sha"] == sha
+          assert r["pending"] == 0 and r["checksum_mismatch"] == 0
+          assert r["dependencies_sha256"] == sealed.inventory(app, sha)
+          assert sealed.git(app, "rev-parse", "HEAD").decode("ascii").strip() == sha and path.read_bytes() == raw
+          installed = int(path.stat().st_mtime)
+          assert abs(installed - int(sys.argv[2])) <= 15
+          print(installed)
+          print("APP_WRITER_RECEIPT " + json.dumps({
+              "install_time_epoch": installed,
+              "schema": r["schema"], "app_sha": sha, "pending": 0, "checksum_mismatch": 0,
+              "dependencies": len(r["dependencies_sha256"]), "sha256": hashlib.sha256(raw).hexdigest(),
+          }))
+          PY
+          )"
+          installed_at="${receipt_output%%$'\n'*}"
+          printf '%s\n' "${receipt_output#*$'\n'}"
+          printf 'MANAGER2_QWEN_PILOT '
+          timeout 20s php tools/manager_qwen_shadow.php pilot-status
+          MANAGER2_POSTCHECK_SINCE="$installed_at" timeout 20s php -d display_errors=stderr <<'PHP'
+          <?php
+          declare(strict_types=1);
+          try {
+              $installed = filter_var(getenv('MANAGER2_POSTCHECK_SINCE'),FILTER_VALIDATE_INT);
+              if (!$installed || $installed>time()) exit(2);
+              $cutoff = 1796838371; // Previous verified observation ended at 17:46:11 UTC.
+              if (!$cutoff || $cutoff>time()) exit(2);
+              $until=time();
+              require_once getcwd().'/config.php';
+              require_once getcwd().'/services/ManagerAutomaticDraftService.php';
+              require_once getcwd().'/services/ConversationRecordClock.php';
+              $pdo=ConversationDb::connection();
+              $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+              ProjectAccessService::initializeReadOnly();
+              $customer=ManagerPreparationEligibility::customerSql('m','mysql');
+              $internal=InternalOwnerDialogueScope::conversationSql('c');
+              $raw=$pdo->query("SELECT /*+ MAX_EXECUTION_TIME(2000) */ m.id,c.id cid,c.manager_id,c.status,c.channel,m.metadata_json
+                  FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                  WHERE c.project_key='anytour' AND c.is_test=0 AND NOT ($internal)
+                    AND m.channel IN ('max','telegram') AND $customer ORDER BY m.id DESC LIMIT 201")->fetchAll(PDO::FETCH_ASSOC);
+              $items=[];
+              $pastAnchor=false;
+              $unclocked=0;
+              $boundary=0;
+              foreach ($raw as $r) {
+                  $recorded=ConversationRecordClock::read($r['metadata_json']);
+                  if ($recorded===null) { if (!$pastAnchor) ++$unclocked; continue; }
+                  if ($recorded<$cutoff) { $pastAnchor=true; continue; }
+                  if ($recorded===$cutoff) { ++$boundary; continue; }
+                  if ($recorded>$until) continue;
+                  $items[]=[$recorded,(int)$r['id'],(int)$r['cid'],$r['channel'],(int)$r['manager_id'],$r['status']];
+              }
+              usort($items,static fn($a,$b)=>[$a[0],$a[1]]<=>[$b[0],$b[1]]);
+              $transitions=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(2000) */ event_type,actor_id,payload_json FROM conversation_events
+                WHERE conversation_id=? AND event_type IN ('waiting_manager','ai_resumed','manager_taken','manager_reassigned',
+                'manager_selection_referral','manager_released','conversation_closed','conversation_reopened') ORDER BY id DESC LIMIT 32");
+              $jobs=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(2000) */ p.status,p.manager_id,p.latest_message_id,p.created_at,
+                  p.worker_started_at,p.prepared_at,p.proposal_sha256,SUBSTR(p.proposal_json,1,32769) proposal_json,
+                  EXISTS(SELECT 1 FROM manager_prepared_reply_input_links l JOIN manager_prepared_reply_inputs i
+                    ON i.receipt_id=l.receipt_id AND i.job_id=p.job_id
+                    WHERE l.job_id=p.job_id AND i.admin_id=0 AND i.connection_id=REPEAT('0',32)
+                    AND i.packet_sha256=SHA2(i.packet_json,256)) sol_receipt
+                  FROM manager_prepared_replies p WHERE p.job_id=? AND p.conversation_id=? AND p.project_key='anytour'");
+              $utc=static function($v): ?int {
+                  if (!is_string($v) || !preg_match('/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\z/D',$v)) return null;
+                  $s=strtotime($v.' UTC');
+                  return $s===false || gmdate('Y-m-d H:i:s',$s)!==$v ? null : $s;
+              };
+              $eligible=$ready=$unknown=0;
+              $first=null;
+              $beforeFirstUnknown=false;
+              $provenState=['manager_taken','manager_reassigned','manager_selection_referral','conversation_reopened'];
+              foreach (array_slice($items,0,24) as [$at,$mid,$cid,$channel,$currentOwner,$currentStatus]) {
+                  $key=ManagerPreparedReplyService::automaticJobId($cid,$mid);
+                  $jobs->execute([$key,$cid]);$job=$jobs->fetch(PDO::FETCH_ASSOC);$jobs->closeCursor();
+                  $owner=0;
+                  $transitions->execute([$cid]);$events=$transitions->fetchAll(PDO::FETCH_ASSOC);$transitions->closeCursor();
+                  $known=false;
+                  foreach ($events as $event) {
+                      $when=ConversationRecordClock::read($event['payload_json']);
+                      if ($when===null || $when===$at) break;
+                      if ($when>$at) continue;
+                      $type=$event['event_type'];
+                      $meta=json_decode($event['payload_json'],true,32);
+                      $owner=match($type){
+                          'manager_taken','conversation_reopened'=>(int)$event['actor_id'],
+                          'manager_reassigned'=>(int)($meta['to_manager_id']??0),
+                          'manager_selection_referral'=>(int)($meta['manager_id']??0),
+                          default=>0
+                      };
+                      $known=$owner>0||!in_array($type,$provenState,true);
+                      break;
+                  }
+                  $jobMatchesHistoricalOwner=$job && (int)$job['manager_id']===$owner
+                      && (int)$job['latest_message_id']===$mid && $utc($job['created_at'])!==null
+                      && $utc($job['created_at'])>=$at;
+                  if (!$known || ($owner>0 && !$jobMatchesHistoricalOwner &&
+                      ($currentOwner!==$owner || $currentStatus!=='manager' ||
+                        !ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed']))) {
+                      ++$unknown;
+                      if ($first===null) $beforeFirstUnknown=true;
+                      continue;
+                  }
+                  if ($owner===0) continue;
+              ++$eligible;
+                  $prepared=$job ? $utc($job['prepared_at']) : null;
+                  $started=$job ? $utc($job['worker_started_at']) : null;
+                  $exact=$job && (int)$job['latest_message_id']===$mid && (int)$job['manager_id']===$owner;
+                  $proposal=$exact && $job['status']==='ready' && is_string($job['proposal_json'])
+                      && is_string($job['proposal_sha256']) && hash_equals($job['proposal_sha256'],hash('sha256',$job['proposal_json']))
+                      ? json_decode($job['proposal_json'],true,16) : null;
+                  $draft=$prepared!==null && $prepared>=$at && $prepared<=$until && is_array($proposal)
+                      && ($proposal['should_draft']??false)===true && ($proposal['next_action']??'no_contact')!=='no_contact'
+                      && is_string($proposal['draft']??null) && trim($proposal['draft'])!=='';
+                  if ($draft) ++$ready;
+                  if ($first===null) {
+                      $first=['recorded_at_utc'=>gmdate(DATE_ATOM,$at),'channel'=>$channel,
+                        'job'=>$job ? ($exact ? $job['status'] : 'different_latest_message') : 'missing',
+                        'usable_draft_saved'=>$draft,
+                        'recorded_to_ready_seconds'=>$draft ? $prepared-$at : null,
+                        'ready_at_utc'=>$draft ? gmdate(DATE_ATOM,$prepared) : null,
+                        'worker_to_ready_seconds'=>$draft && (int)$job['sol_receipt']===1 && $started!==null
+                            && $started>=$at && $prepared>=$started ? $prepared-$started : null,
+                        'passive_suggestion_now'=>$draft && $currentOwner===$owner
+                            && (ManagerAutomaticDraftService::suggestion($cid,$owner,$mid)['state']??null)==='ready',
+                        'observed_without_draft_seconds'=>$draft ? null : $until-$at];
+                  }
+              }
+              echo 'MANAGER2_POST1957 '.json_encode([
+                'original_cutoff_utc'=>'2026-12-09T16:07:52+00:00','active_installation_receipt_utc'=>gmdate(DATE_ATOM,$installed),'from_utc'=>gmdate(DATE_ATOM,$cutoff+1),'until_utc'=>gmdate(DATE_ATOM,$until),'clock_precision_seconds'=>1,
+                'natural_in_scope'=>count($items),'checked'=>min(count($items),24),
+                'time_boundary_count'=>$boundary,'unclocked_near_window'=>$unclocked,
+                'lower_boundary_covered'=>$pastAnchor || count($raw)<201,
+                'eligibility_unknown'=>$unknown,'eligible'=>$eligible,'ready'=>$ready,
+                'first_confirmed'=>$first,'earlier_eligibility_unknown'=>$beforeFirstUnknown,
+                'ui_marker'=>'not_available','prompt_cache'=>'not_recorded'
+              ],JSON_THROW_ON_ERROR)."\n";
+          } catch (Throwable $ignored) {
+              fwrite(STDERR,"manager2_first_case_readback_unavailable\n");
+              exit(3);
+          }
+          PHP
+          test "$(git rev-parse HEAD)" = "$2"
+          REMOTE
