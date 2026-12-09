@@ -477,13 +477,32 @@ check('release-slot-close:v1' in (root/'docs/RELEASE_PRIORITY.md').read_text(),
       'single existing publisher opt-in is documented')
 
 
-# Installation and verification retain the existing job count and serialization.
+# CORE retains its original proof jobs. The Manager2 input prepares only the independent artifact.
 deployment = load('deploy.yml')
 dj = deployment['jobs']
-check(set(dj) == {'verify-inventory','verify-syntax','verify-groups','deploy','verify'},
-      'no new release queue or job identifiers')
-check(dj['deploy']['needs'] == ['verify-inventory','verify-syntax','verify-groups']
-      and dj['deploy']['if'] == 'always()', 'source aggregate cannot skip a missing group')
+core_jobs = {'verify-inventory','verify-syntax','verify-groups','deploy','verify'}
+check(set(dj) == core_jobs | {'manager2-source','manager2-package'},
+      'only the dedicated Manager2 input can add deployment workflow jobs')
+deployment_events = deployment.get('on', deployment.get(True))
+check(deployment_events == {'push': {'branches': ['main', 'manager2-release/pr-*']}, 'workflow_dispatch': None},
+      'Manager2 uses the reviewed source ref and CORE keeps its existing inputs')
+check(dj['verify-syntax']['if'] == "github.ref == 'refs/heads/main'"
+      and dj['deploy']['needs'] == ['verify-inventory','verify-syntax','verify-groups']
+      and dj['deploy']['if'] == "always() && github.ref == 'refs/heads/main'",
+      'CORE retains its fatal source aggregate and stays outside Manager2 requests')
+check(dj['manager2-package']['needs'] == 'manager2-source'
+      and dj['manager2-package']['uses'] == './.github/workflows/manager2-ui-package.yml'
+      and dj['manager2-package']['with']['action'] == 'package'
+      and 'secrets' not in dj['manager2-package']
+      and 'write' not in dj['manager2-package']['permissions'].values(),
+      'routing may build one reviewed Manager2 package without production access')
+manager2_release = load('manager2-ui-package.yml')
+manager2_publish = manager2_release['jobs']['publish']
+check(manager2_publish['concurrency'] == {'group':'manager2-ui-activation','cancel-in-progress':False}
+      and "github.event_name == 'workflow_dispatch'" in manager2_publish['if']
+      and "github.ref == 'refs/heads/main'" in manager2_publish['if']
+      and "needs.package.result == 'success'" in manager2_publish['if'],
+      'only the separate manual versioned workflow can activate a verified artifact')
 check(dj['deploy']['steps'][0]['name'] == 'Require the complete deployment verification'
       and 'test "$GITHUB_RUN_ATTEMPT" = 1' in dj['deploy']['steps'][0]['run'],
       'installer replay stopped before checkout or protected access')
@@ -591,8 +610,8 @@ check('MAX_SEARCH_APPLY_AI_PROFILE' not in json.dumps(dj['verify'])
       'verification does not repeat installer mutations or export')
 check('--check-only' in next(s for s in vs if s.get('id') == 'check')['run'],
       'verification uses read-only log boundary checks')
-for job in dj.values():
-    for step in job['steps']:
+for job in (*dj.values(), *manager2_release['jobs'].values()):
+    for step in job.get('steps', []):
         if 'run' in step:
             check(subprocess.run(['bash','-n'],input=step['run'],text=True,capture_output=True).returncode == 0,
                   'actual deployment shell syntax: '+step.get('name','unnamed'))

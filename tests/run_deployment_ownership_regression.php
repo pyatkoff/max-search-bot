@@ -19,7 +19,12 @@ function deploymentOwnershipAssert(bool $condition, string $message): void
 deploymentOwnershipAssert(substr_count($production, 'cat tools/deploy_locked_migrations.sh') === 1
     && !str_contains($production, 'php tools/conversation_db.php migrate')
     && substr_count($lockedMigrations, 'php tools/conversation_db.php migrate') === 1, 'production deploy must be the single automatic migration owner');
-deploymentOwnershipAssert(str_contains($production, "push:\n    branches: [main]"), 'production deploy must remain automatic on main');
+deploymentOwnershipAssert(
+    str_contains($production, "push:\n    branches: [main, 'manager2-release/pr-*']")
+    && str_contains($production, "verify-syntax:\n    if: github.ref == 'refs/heads/main'")
+    && str_contains($production, "deploy:\n    if: always() && github.ref == 'refs/heads/main'"),
+    'production deployment remains automatic on main and Manager2 source refs cannot run migrations'
+);
 deploymentOwnershipAssert(str_contains($production, 'Ensure Metrika offline uploader cron'), 'production deploy must own the Metrika uploader cron');
 deploymentOwnershipAssert(str_contains($production, 'cron_metrika.php'), 'production deploy must install the existing Metrika uploader');
 deploymentOwnershipAssert(str_contains($production, 'METRIKA_CRON_OUTCOME'), 'deploy telemetry must report the Metrika uploader result');
