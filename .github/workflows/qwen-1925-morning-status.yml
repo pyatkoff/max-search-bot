@@ -1,0 +1,136 @@
+name: AnyTour archive comparison morning snapshot
+
+on:
+  push:
+    branches: [ops/qwen-1925-morning-status-f778d1bc]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-qwen-1925-morning-status
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: f778d1bc21135c323c3c32e495465b08f363d808
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/qwen-1925-morning-status.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/qwen-1925-morning-status-f778d1bc' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'morning_snapshot_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/qwen-1925-morning-status-f778d1bc')).object.sha === env.GITHUB_SHA,
+              'morning_snapshot_source_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === env.TARGET_SHA,
+              'morning_snapshot_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('morning_snapshot_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read sanitized APP archive aggregates once
+        env:
+          TARGET_SHA: f778d1bc21135c323c3c32e495465b08f363d808
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE"             "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr"             > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require_once getcwd() . '/services/AnyTourArchiveQwenReplayReader.php';
+          umask(0077);
+          $now = time();
+          $reader = AnyTourArchiveQwenReplayReader::forApp(getcwd());
+          $status = $reader->status($now, str_repeat('0', 64), 1);
+          if (($status['window']['start'] ?? null) !== '2026-12-08T22:00:00+00:00'
+              || ($status['window']['end'] ?? null) !== '2026-12-09T03:00:00+00:00'
+              || ($status['window']['active'] ?? null) !== false) exit(41);
+          $directory = dirname(getcwd(), 2) . '/private/anytour-archive-qwen-replay';
+          $config = $directory . '/local-comparison.json';
+          if (!ManagerQwenShadowLedger::privateFile($config)
+              || (fileperms($config) & 0777) !== 0600
+              || !AnyTourArchiveQwenReplay::comparisonEnabled($directory)) exit(42);
+          unset($status['recent_ready']);
+          echo ManagerQwenShadowLedger::json([
+              'source'=>'server_mcp_aggregate',
+              'installed_sha'=>trim((string) shell_exec('git rev-parse HEAD')),
+              'sampled_at'=>gmdate(DATE_ATOM, $now),
+              'activation_at'=>'2026-12-08T22:29:59+00:00',
+              'comparison_enabled'=>true,
+              'comparison_mode'=>'0600',
+              'status'=>$status,
+          ]) . "\n";
+          PHP
+          python3 - "$summary" <<'PY'
+          import json, pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          if p.stat().st_size > 32768:
+              raise SystemExit('archive_status_size')
+          r = json.loads(p.read_bytes())
+          if (r.get('source') != 'server_mcp_aggregate'
+              or r.get('installed_sha') != 'f778d1bc21135c323c3c32e495465b08f363d808'
+              or r.get('activation_at') != '2026-12-08T22:29:59+00:00'
+              or r.get('comparison_enabled') is not True
+              or r.get('comparison_mode') != '0600'):
+              raise SystemExit('archive_status_invalid')
+          wire = json.dumps(r, separators=(',', ':'), sort_keys=True)
+          if 'review_ref' in wire or 'recent_ready' in wire:
+              raise SystemExit('archive_status_private_reference')
+          print('ARCHIVE_QWEN_REPLAY_STATUS ' + wire)
+          PY
