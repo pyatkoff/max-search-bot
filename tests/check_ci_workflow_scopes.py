@@ -610,8 +610,8 @@ check('MAX_SEARCH_APPLY_AI_PROFILE' not in json.dumps(dj['verify'])
       'verification does not repeat installer mutations or export')
 check('--check-only' in next(s for s in vs if s.get('id') == 'check')['run'],
       'verification uses read-only log boundary checks')
-for job in dj.values():
-    for step in job['steps']:
+for job in (*dj.values(), *manager2_release['jobs'].values()):
+    for step in job.get('steps', []):
         if 'run' in step:
             check(subprocess.run(['bash','-n'],input=step['run'],text=True,capture_output=True).returncode == 0,
                   'actual deployment shell syntax: '+step.get('name','unnamed'))
