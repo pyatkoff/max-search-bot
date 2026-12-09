@@ -95,6 +95,9 @@ def image_urls(hotel, country):
             for item in value:
                 visit(item)
         elif isinstance(value, str):
+            value = value.strip()
+            if value.startswith("//static.tourvisor.ru/"):
+                value = "https:" + value
             match = PHOTO_ROOT.fullmatch(value)
             if match and int(match.group(1)) == country and value not in result:
                 result.append(value)
@@ -152,7 +155,8 @@ def main():
             need(canon_country is None or int(canon_country) == country, "canonical_country_mismatch")
             photos = image_urls(hotel, country)
             need(len(photos) >= 3, "provider_gallery_unusable")
-            description = hotel.get("description")
+            common = hotel.get("common")
+            description = common.get("description") if isinstance(common, dict) else hotel.get("description")
             proof["description"] = re.sub(r"<[^>]*>", " ", description)[:1400] if isinstance(description, str) else ""
             proof["region"] = row["region_name"]
             proof["source"] = TV + "?" + urlencode(params)

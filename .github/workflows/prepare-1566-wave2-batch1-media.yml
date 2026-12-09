@@ -1,7 +1,7 @@
 name: "#1566 Wave 2 Batch 1 source and cover preparation"
 on:
   push:
-    branches: [ops/1566-wave2-batch1-media-20261210]
+    branches: [ops/1566-wave2-batch1-media-20261210-cdn-https]
 permissions:
   contents: write
   actions: read
@@ -76,7 +76,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- "$freeze"
           git commit -m 'ops(#1566): freeze Wave 2 cover candidates for visual review'
-          git push origin "HEAD:refs/heads/ops/1566-wave2-batch1-media-20261210"
+          git push origin "HEAD:refs/heads/ops/1566-wave2-batch1-media-20261210-cdn-https"
           echo "COVER_FREEZE_COMMIT=$(git rev-parse HEAD)"
       - name: Keep source and rendering receipts
         if: always()
