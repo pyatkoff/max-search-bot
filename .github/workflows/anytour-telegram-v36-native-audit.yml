@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'c197bf1b11f9d9e31a6ec5bc39ddf62a1e4c0e15'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '148095ecb9e32a8aef7a6b96bd5c878518f06f09'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -142,8 +142,12 @@ jobs:
               if ($next >= $cursor) break;
               $cursor=$next;
           }
-          $slots=array_slice(array_values($slots),0,50);
-          Reader\requirePost(count($slots)===50,'transfer_archive_single_photo_pool_exhausted');
+          $slots=array_slice($slots,0,50,true);
+          Reader\requirePost(count($slots)>0,'transfer_no_free_archive_photo_slots');
+          for ($mid=1818;count($slots)<50;$mid--) {
+              if (!isset($slots[$mid])) $slots[$mid]=[(string)$mid,'padding'];
+          }
+          $slots=array_values($slots);
           $scope = 'tg-1566-existing-photos-third-after-5457';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
@@ -164,6 +168,7 @@ jobs:
               $item = ['position'=>$offset+1,'mid'=>$mid];
               $urls = [];
               try {
+                  Reader\requirePost($method!=='padding','outside_available_photo_slots');
                   Reader\requirePost(count($assigned)<25,'wave_ready_limit');
                   $bound->execute([$mid]);
                   $exists = $bound->fetchColumn() !== false;
