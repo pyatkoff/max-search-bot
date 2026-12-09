@@ -1,4 +1,4 @@
-name: "#1566 read MAX2 provider state for 16 unbound registry successors"
+name: "#1566 read MAX2 TV1494 original single PUT"
 on:
   push:
     branches: [audit/1566-max2-current-native-20261209]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '9cfb117f2a1b2787fb2a5e813964997bbb41affc'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -81,52 +81,42 @@ jobs:
           try {
               require_once 'tools/anytour_existing_post_max_transfer.php';
               [$pdo, $registry, $channel] = Reader\maxSecondChannelWaveContext($root);
-              $target = json_decode('[["mid.ffffbe59992f6fed019fcc0b86043bf2",47470,4366,25620,25622],["mid.ffffbe59992f6fed019fc6b357e82353",1258,4367,25621,25625],["mid.ffffbe59992f6fed019fc18da83078d4",66496,4368,25623,25627],["mid.ffffbe59992f6fed019fb765821d1be1",128508,4369,25624,25629],["mid.ffffbe59992f6fed019fb20fcfa52ff4",45516,4370,25626,25631],["mid.ffffbe59992f6fed019fad2b0ebc273c",15905,4371,25628,25634],["mid.ffffbe59992f6fed019fa7b020f25ee5",58473,38,25630,25633],["mid.ffffbe59992f6fed019fa27a72481ea5",1507,4372,25632,25638],["mid.ffffbe59992f6fed019f9dfb08f4003c",65020,4373,25635,25639],["mid.ffffbe59992f6fed019f9df6818a3d5c",83189,4374,25636,25641],["mid.ffffbe59992f6fed019f93400af1001e",95159,4375,25637,25643],["mid.ffffbe59992f6fed019f8e4f53b22638",55721,4376,25640,25646],["mid.ffffbe59992f6fed019f88d8355843c4",16750,4377,25642,25645],["mid.ffffbe59992f6fed019f83a8ec241c5f",340,4378,25644,25649],["mid.ffffbe59992f6fed019f7eef30366e25",28325,4379,25647,25650],["mid.ffffbe59992f6fed019f797e4b133412",37527,4380,25648,25651]]',true,32,JSON_THROW_ON_ERROR);
-              $lookup = $pdo->prepare("SELECT state,write_attempts,snapshot_json,receipt_json FROM post_versions WHERE id=? AND publication_id=? LIMIT 1");
-              $reports = [];
-              foreach ($target as [$mid,$tvid,$publicationId,$versionId,$previousCurrent]) {
-                  $lookup->execute([$versionId,$publicationId]);
-                  $data = $lookup->fetch(PDO::FETCH_ASSOC) ?: [];
-                  $lookup->closeCursor();
-                  $snapshot = json_decode($data['snapshot_json']??'{}',true,64,JSON_THROW_ON_ERROR);
-                  $receipt = json_decode($data['receipt_json']??'{}',true,64,JSON_THROW_ON_ERROR);
-                  $current = $registry->publication($publicationId);
-                  $row = ['mid'=>$mid,'tvid'=>$tvid,'public_id'=>$publicationId,'provider_writes'=>0];
-                  try {
-                      Reader\requirePost(is_array($current)&&($current['external_message_id']??null)===$mid
-                          && ($current['channel_id']??null)===$channel['channel_id']
-                          && ($data['state']??null)==='sent'&&(int)$data['write_attempts']===1
-                          && (int)($snapshot['metadata']['hotel_catalog_id']??0)===$tvid
-                          && ($receipt['verified']??null)===true,'max2_original_receipt_unconfirmed');
-                      $slug = rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=');
-                      $provider = ['channel_id'=>$channel['channel_id'],'message_id'=>$mid,'url'=>'https://max.ru/channel_anytoour/'.$slug];
-                      $media = array_column($snapshot['attachments']??[],'type');
-                      [, $observed] = Reader\maxTransferRead($provider,$media);
-                      $expected = $current;
-                      $expected['snapshot'] = $snapshot;
-                      $expected['version_id'] = $versionId;
-                      $expected['publication_button_text'] = ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA;
-                      $buttonUrl = ChannelPostButtonTransport::buttonUrl($expected);
-                      $readback = false;
-                      $reason = null;
-                      try {
-                          ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($expected,$observed,$receipt['reviewed_readback_mode']??'');
-                          $readback = true;
-                      } catch (Throwable $e) { $reason = $e->getMessage()==='reviewed_max_media_readback_invalid'
-                          ? $e->getMessage() : Reader\transferReason($e); }
-                      $row += ['current_version_id'=>$current['version_id'],'previous_current_version_id'=>$previousCurrent,
-                          'current_tvid'=>(int)($current['snapshot']['metadata']['hotel_catalog_id']??0),
-                          'live_matches_reviewed_receipt'=>$readback,'reason'=>$reason,
-                          'caption_matches'=>($snapshot['text']??null)===($observed['text']??null),
-                          'body_matches'=>ChannelPostIncomingAdapter::contentFingerprint($snapshot)
-                              ===ChannelPostIncomingAdapter::contentFingerprint($observed,$buttonUrl,$channel['bot_url']),
-                          'button_matches'=>ChannelPostIncomingAdapter::containsOnlyButton($observed,$buttonUrl,
-                              ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA)];
-                  } catch (Throwable $e) { $row += ['error'=>Reader\transferReason($e)]; }
-                  $reports[] = $row;
-                  usleep(300000);
-              }
-              echo json_encode(['provider_writes'=>0,'report'=>$reports],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+              $mid = 'mid.ffffbe59992f6fed019eee5e5add596d';
+              $tvid = 1494;
+              $digest = '2c7a1285d4eff27aaaf048199e1bdc1f3709c9175bd74dea6601137d5cd54bc8';
+              $q = $pdo->prepare("SELECT pp.id AS publication_id,pp.current_version_id,v.id AS version_id,v.state,
+                  v.error_reason,v.write_attempts,v.snapshot_json,v.receipt_json
+                  FROM post_publications pp JOIN post_versions v ON v.publication_id=pp.id
+                  WHERE pp.post_channel_id=? AND pp.external_message_id=?
+                  AND JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.reviewed_max2_wave_sha256'))=?
+                  AND v.write_attempts=1 LIMIT 2");
+              $q->execute([(int)$channel['id'],$mid,$digest]);
+              $matching=$q->fetchAll(PDO::FETCH_ASSOC);
+              Reader\requirePost(count($matching)===1,'max2_original_receipt_unconfirmed');
+              $row=$matching[0];
+              $snapshot=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+              Reader\requirePost((int)($snapshot['metadata']['hotel_catalog_id']??0)===$tvid,'max2_original_receipt_unconfirmed');
+              $expected=$registry->publication((int)$row['publication_id']);
+              Reader\requirePost(is_array($expected)&&$expected['external_message_id']===$mid,'max2_registry_identity_changed');
+              $expected['snapshot']=$snapshot;
+              $expected['publication_button_text']=ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA;
+              $button=ChannelPostButtonTransport::buttonUrl($expected);
+              $slug=rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=');
+              $provider=['channel_id'=>$channel['channel_id'],'message_id'=>$mid,'url'=>'https://max.ru/channel_anytoour/'.$slug];
+              $media=array_column($snapshot['attachments']??[],'type');
+              $mode=$media===['video']?'scoped_media_button':'media_caption';
+              $readback=false;
+              $reason=null;
+              try {
+                  [, $observed]=Reader\maxTransferRead($provider,$media);
+                  ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($expected,$observed,$mode);
+                  $readback=true;
+              } catch (Throwable $e) { $reason=$e->getMessage()==='reviewed_max_media_readback_invalid'
+                  ? $e->getMessage() : Reader\transferReason($e); }
+              echo json_encode(['provider_writes'=>0,'mid'=>$mid,'tvid'=>$tvid,'publication_id'=>(int)$row['publication_id'],
+                  'original_version'=>(int)$row['version_id'],'current_version'=>(int)$row['current_version_id'],
+                  'original_state'=>$row['state'],'original_reason'=>$row['error_reason'],
+                  'media'=>$media,'provider_exact_readback'=>$readback,'reason'=>$reason], JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
           } catch (Throwable $e) {
               echo json_encode(['provider_writes'=>0,'exception'=>get_class($e),'error'=>Reader\transferReason($e)],JSON_THROW_ON_ERROR),PHP_EOL;
               exit(2);
