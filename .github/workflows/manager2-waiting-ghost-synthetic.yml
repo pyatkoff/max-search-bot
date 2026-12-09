@@ -1,0 +1,43 @@
+name: Manager2 waiting Ghost Text synthetic trace
+on:
+  push:
+    branches: [ops/manager2-waiting-ghost-synthetic-1961]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 15b8b4a6d06a2ac3aa60546410abc6f1e1aea9ad
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - name: Trace the failing race on synthetic fixtures only
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          f = Path('tests/run_manager_prepared_reply_regression.php')
+          s = f.read_text()
+          anchor = "    preparedReplyCheck('taking the chat during generation"
+          assert s.count(anchor) == 1
+          s = s.replace(anchor, """    $q=$pdo->query("SELECT status,manager_id,latest_message_id,worker_started_at,prepared_at FROM manager_prepared_replies ORDER BY latest_message_id DESC LIMIT 1");
+              echo 'RACE_TRACE '.json_encode(['result'=>$result,'job_is_string'=>is_string($inFlight),'row'=>$q->fetch(PDO::FETCH_ASSOC),
+                'latest6'=>ManagerAutomaticDraftService::suggestion(101,1,6)!==null,
+                'latest7'=>ManagerAutomaticDraftService::suggestion(101,1,7)!==null,
+                'owner'=>(int)$pdo->query('SELECT manager_id FROM conversations WHERE id=101')->fetchColumn()])."\\n";
+          """+anchor)
+          f.write_text(s)
+          f = Path('services/ManagerAutomaticDraftService.php')
+          s = f.read_text()
+          s = s.replace("            $state=!empty($result['ok'])", "            if (empty($result['ok'])) echo 'RACE_SAVE '.json_encode(['error'=>$result['error']??'unknown']).\"\\n\";\n            $state=!empty($result['ok'])")
+          s = s.replace("            if(empty($packet['ok'])){", "            if(empty($packet['ok'])){\n                echo 'RACE_CONTEXT '.json_encode(['error'=>$packet['error']??'unknown']).\"\\n\";")
+          f.write_text(s)
+          PY
+          php tests/run_manager_prepared_reply_regression.php
