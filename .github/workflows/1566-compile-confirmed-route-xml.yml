@@ -1,0 +1,228 @@
+name: "#1566 compile confirmed route and XML candidates"
+on:
+  push:
+    branches: [audit/1566-route-xml-confirmed-posts-20261210]
+    paths: [.github/workflows/1566-compile-confirmed-route-xml.yml]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+jobs:
+  native-audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Await the verified predecessor of this native observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/48398674042"
+          test "$(gh api "$run" --jq .head_sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+          for attempt in {1..190}; do
+            metadata=$(gh api "$run")
+            state=$(jq -er .status <<< "$metadata")
+            if [[ "$state" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1966: установлено, выпуск свободен' ]] &&
+                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48401858027' --jq .conclusion) == success ]]; then
+                exit 0
+              fi
+            fi
+            sleep 7
+          done
+          exit 2
+      - name: Wait for both original Telegram terminal receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pairs=(
+            'ops/anytour-hotel-v36-data-dd2477b1a89b3077d79a44ec166ece04c9d6e7a6df436339ac16ce73851ff55c-resume-2 9bb7f37f6700d005814b3915289e090597b9b971 25'
+            'ops/anytour-hotel-v36-data-df1710a596b1137f9e6289ee4fcc0765e5264ec2510f81d81f1cd4c19267b9d3-resume-2 fc7490e1b6844254eaab8f61b2d59f783e9993a0 9'
+          )
+          for entry in "${pairs[@]}"; do
+            read -r branch sha count <<< "$entry"
+            closed=false
+            for attempt in {1..75}; do
+              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=$branch&event=push&per_page=12")
+              run=$(jq -c --arg sha "$sha" '[.workflow_runs[] | select(.head_sha == $sha and .name == "#1566 Apply approved ranked Telegram hotel transfers")] | if length > 1 then error("duplicate terminal workflow") else .[0] end' <<< "$runs")
+              if [[ "$run" != null ]] && [[ $(jq -r .status <<< "$run") == completed ]]; then
+                jq -e '.conclusion == "success"' <<< "$run" >/dev/null
+                rid=$(jq -r .id <<< "$run")
+                jid=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$rid/jobs" --jq '.jobs[] | select(.name == "v36-transfer" and .conclusion == "success") | .id')
+                test -n "$jid"
+                printf 'Telegram terminal verified %s/%s, planned %s\n' "$rid" "$jid" "$count"
+                closed=true
+                break
+              fi
+              sleep 8
+            done
+            test "$closed" = true
+          done
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read the current Telegram associations without writes
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' > route-candidates.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54';
+          Reader\transferRuntime($root, $app);
+          require_once 'hotel-posts-telegram-main19.php';
+          ob_start();
+          try {
+              require_once $root.'/config.php';
+              require_once $root.'/services/ChannelPostRegistryService.php';
+          } finally {
+              ob_end_clean();
+          }
+          $pdo = ConversationDb::connection();
+          Reader\requirePost(ProjectConfig::projectId() === 'anytour'
+              && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql', 'route_wrong_registry');
+          Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
+              === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e','approved_price_not_installed');
+          $tgs = json_decode('[[12141,"1661","1664"],[57680,"1659","1652"],[52217,"1658","1638"],[11829,"1657","1633"],[52872,"1656","1624"],[43657,"1655","1621"],[39191,"1654","1619"],[17368,"1653","1615"],[15788,"1652","1614"],[11755,"1651","1602"],[8953,"1650","1600"],[8892,"1649","1593"],[2434,"1648","1592"],[11796,"1647","1591"],[2507,"1646","1582"],[118530,"1645","1558"],[80894,"1644","1557"],[78714,"1643","1556"],[67096,"1642","1554"],[57332,"1641","1553"],[151010,"1640","1552"],[5390,"1639","1550"],[11760,"1638","1547"],[2868,"1637","1546"],[36549,"1636","1545"],[2273,"1635","1601"],[64066,"1634","1551"],[54252,"1633","1543"],[44409,"1632","1542"],[2856,"1631","1541"],[15794,"1630","1540"],[11821,"1629","1539"],[11748,"1628","1538"],[2693,"1627","1537"],[11767,"1626","1536"],[11758,"1625","1533"],[11800,"1624","1532"],[146570,"1623","1530"],[80074,"1622","1529"],[75746,"1621","1527"],[74239,"1620","1525"],[11876,"1619","1524"],[2855,"1618","1523"],[1635,"1617","1522"],[1385,"1616","1521"],[32571,"1615","1520"],[15916,"1614","1519"],[83646,"1613","1517"],[32213,"1612","1516"],[11866,"1611","1515"],[11761,"1610","1511"],[66289,"1609","1508"],[2412,"1608","1507"],[69846,"1607","1506"],[45573,"1606","1505"],[15758,"1605","1504"],[8934,"1604","1502"],[128515,"1603","1501"],[32230,"1602","1500"],[62503,"1601","1499"],[2672,"1600","1498"],[35165,"1599","1497"],[26061,"1598","1496"],[8876,"1597","1495"],[2666,"1596","1493"],[2634,"1595","1483"],[2413,"1594","1482"],[132315,"1593","1481"],[129510,"1592","1462"],[124206,"1591","1460"],[124031,"1590","1459"],[121772,"1589","1458"],[114182,"1588","1455"],[113042,"1587","1454"],[112408,"1586","1452"],[112407,"1585","1451"],[112365,"1584","1437"],[104624,"1583","1435"],[103561,"1582","1433"],[103396,"1581","1432"],[102201,"1580","1430"],[100822,"1579","1429"],[96963,"1578","1427"],[81283,"1577","1408"],[80757,"1576","1406"],[74122,"1575","1404"],[74116,"1574","1401"],[71256,"1573","1390"],[68198,"1572","1379"],[65251,"1571","1369"],[64632,"1570","1367"],[64555,"1569","1360"],[62819,"1568","1342"],[62816,"1567","1341"],[57326,"1566","1331"],[55550,"1565","1320"],[45862,"1564","1319"],[45536,"1563","1318"],[20969,"1562","1316"],[102203,"1561","1315"],[126441,"1560","1313"],[4056,"1559","1312"],[7463,"1558","1308"],[44420,"1557","1306"],[37932,"1556","1305"],[34556,"1555","1304"],[37931,"1554","1302"],[61638,"1553","1301"],[52102,"1552","1300"],[50651,"1551","1298"],[23253,"1550","1297"],[778,"1549","1296"],[28564,"1548","1294"],[8162,"1547","1293"],[3027,"1546","1292"],[793,"1545","1290"],[66558,"1544","1289"],[66523,"1543","1287"],[61633,"1542","1285"],[47466,"1541","1284"],[132999,"1540","1283"],[128156,"1539","1281"],[126756,"1538","1277"],[103281,"1537","1276"],[63690,"1536","1275"],[61641,"1535","1274"],[52252,"1534","1271"],[126911,"1533","1270"],[125787,"1532","1269"],[110562,"1531","1267"],[50943,"1530","1266"],[24878,"1529","1264"],[22737,"1528","1263"],[58095,"1527","1262"],[8005,"1526","1260"],[622,"1525","1259"],[11401,"1524","1258"],[79499,"1523","1255"],[8220,"1522","1254"],[4317,"1521","1252"],[78189,"1520","1249"],[8007,"1519","1248"],[2045,"1518","1246"],[740,"1517","1244"],[680,"1516","1243"],[66561,"1515","1242"],[58538,"1514","1241"],[50644,"1513","1239"],[23694,"1512","1238"],[7990,"1511","1237"],[4394,"1510","1236"],[2997,"1509","1234"],[738,"1508","1233"],[731,"1507","1232"],[560,"1506","1230"],[4313,"1505","1229"],[562,"1504","1227"],[45728,"1503","1226"],[8078,"1502","1225"],[7988,"1501","1224"],[7871,"1500","1222"],[810,"1499","1221"],[734,"1498","1220"],[100315,"1497","1219"],[56063,"1496","1218"],[42552,"1495","1216"],[33306,"1494","1215"],[2032,"1493","1214"],[1998,"1492","1213"],[571,"1491","1212"],[8064,"1490","1211"],[126102,"1489","1209"],[71248,"1488","1208"],[58474,"1487","1207"],[103130,"1486","1206"],[65249,"1485","1205"],[60132,"1484","1204"],[28554,"1483","1203"],[109852,"1482","1202"],[104505,"1481","1201"],[9228,"1480","1200"],[112751,"1479","1198"],[70031,"1478","1197"],[66637,"1477","1195"],[109849,"1476","1194"],[7470,"1475","1193"],[47496,"1474","1192"],[671,"1473","1191"],[142309,"1472","1190"],[115740,"1471","1189"],[79076,"1470","1188"],[78860,"1469","1187"],[66525,"1468","1185"],[63684,"1467","1184"],[22664,"1466","1183"],[77986,"1465","1182"],[57086,"1464","1181"],[37940,"1463","1180"],[126329,"1462","1179"],[68025,"1461","1178"],[43789,"1460","1177"],[783,"1459","1176"],[104497,"1458","1175"],[44432,"1457","1174"],[7838,"1456","1173"],[116893,"1455","1172"],[116721,"1454","1171"],[70572,"1453","1170"],[43537,"1452","1169"],[103222,"1451","1168"],[116764,"1450","1167"],[54732,"1449","1166"],[111709,"1448","1165"],[2063,"1447","1164"],[108039,"1446","1163"],[64770,"1445","1162"],[57721,"1444","1161"],[23760,"1443","1160"],[15859,"1442","1159"],[83124,"1441","1158"],[55569,"1440","1157"],[43513,"1439","1156"],[4369,"1438","1155"],[81379,"1437","1154"],[40908,"1436","1153"],[67243,"1435","1152"],[64529,"1434","1151"],[49251,"1433","1150"],[37936,"1432","1149"],[66865,"1431","1146"],[57631,"1430","1145"],[24925,"1429","1144"],[590,"1428","1143"],[111554,"1427","1142"],[50261,null,"1725"],[54914,null,"1706"],[69077,null,"1723"],[2625,null,"1700"]]', true, 64, JSON_THROW_ON_ERROR);
+          $maxs = json_decode('[[4,1133,"mid.ffffbe59992f6fed01a13f8a62c9740d",25458],[10,1379,"mid.ffffbe59992f6fed01a14510cd0b053f",25457],[16,1583,"mid.ffffbe59992f6fed01a14f23bba40523",25456],[22,9432,"mid.ffffbe59992f6fed01a1545602a43d38",25455],[28,1453,"mid.ffffbe59992f6fed01a15d96d24137f5",25454],[36,1449,"mid.ffffbe59992f6fed01a1639a90996659",25453],[38,58473,"mid.ffffbe59992f6fed019fa7b020f25ee5",25896],[39,1582,"mid.ffffbe59992f6fed01a1680997285aa8",25452],[53,75377,"mid.ffffbe59992f6fed01a172a95a130caa",25451],[65,15869,"mid.ffffbe59992f6fed01a17766363c62fe",25450],[76,1291,"mid.ffffbe59992f6fed01a17d1a0a65201a",25449],[83,342,"mid.ffffbe59992f6fed01a182980aa16a3e",25448],[85,488,"mid.ffffbe59992f6fed01a186f578c15d6b",25447],[91,103124,"mid.ffffbe59992f6fed01a18bd890d301fa",25446],[97,56091,"mid.ffffbe59992f6fed01a191dafec70fc0",25445],[159,163,"mid.ffffbe59992f6fed01a19c17752265c8",25444],[331,12116,"mid.ffffbe59992f6fed01a1a19876c30f11",25443],[417,165,"mid.ffffbe59992f6fed01a1a616bbe06e34",25392],[445,129,"mid.ffffbe59992f6fed01a1abb9e541476e",25391],[449,103021,"mid.ffffbe59992f6fed01a1b0cf45a62628",25390],[1140,464,"mid.ffffbe59992f6fed01a1bb742369252b",25389],[1160,382,"mid.ffffbe59992f6fed01a1c03e1eea0915",25388],[1164,235,"mid.ffffbe59992f6fed01a1c59054fc2c73",25387],[1171,282,"mid.ffffbe59992f6fed01a1cfae4af8099d",25386],[1365,328,"mid.ffffbe59992f6fed01a1d51cf2517878",25385],[1385,60589,"mid.ffffbe59992f6fed01a1df3edbe408f6",25384],[1429,21477,"mid.ffffbe59992f6fed01a1e4b531ff32fa",25383],[1716,273,"mid.ffffbe59992f6fed01a1e9ed0b574596",25382],[2658,315,"mid.ffffbe59992f6fed01a1ef0574611c6e",25381],[3637,249,"mid.ffffbe59992f6fed01a1f44d02c2501c",25380],[3697,75725,"mid.ffffbe59992f6fed01a1fe54f7b77997",25379],[3707,281,"mid.ffffbe59992f6fed01a208828c4d3b30",25378],[3748,384,"mid.ffffbe59992f6fed01a20d8c67ea0cd4",25377],[3881,267,"mid.ffffbe59992f6fed01a217c78ff75dc4",25376],[4157,13869,"mid.ffffbe59992f6fed01a22cc272621081",25375],[4162,278,"mid.ffffbe59992f6fed01a2317e04e65712",25374],[4170,73342,"mid.ffffbe59992f6fed01a236e84ae176e6",25373],[4174,264,"mid.ffffbe59992f6fed01a23c02879c4bd8",25372],[4180,269,"mid.ffffbe59992f6fed01a24119ffa85c96",25371],[4185,1963,"mid.ffffbe59992f6fed01a24684dc7c3b0f",25370],[4252,482,"mid.ffffbe59992f6fed01a2509d36d40283",25369],[4260,68323,"mid.ffffbe59992f6fed01a2558811d90764",25368],[4305,127349,"mid.ffffbe59992f6fed019f0d62d9545fd5",25308],[4307,27316,"mid.ffffbe59992f6fed01a13ab062784ae7",25459],[4308,1559,"mid.ffffbe59992f6fed01a134a8a0914869",25460],[4309,1417,"mid.ffffbe59992f6fed01a13047e3171105",25461],[4310,1348,"mid.ffffbe59992f6fed01a125f427e84fc4",25462],[4311,1199,"mid.ffffbe59992f6fed01a120ac94823af2",25463],[4312,1464,"mid.ffffbe59992f6fed01a11b69b3bd24a9",25464],[4313,9322,"mid.ffffbe59992f6fed01a110e4d2b85759",25465],[4314,1672,"mid.ffffbe59992f6fed01a10b750efb5404",25466],[4315,1659,"mid.ffffbe59992f6fed01a101e8c71174cb",25469],[4316,21695,"mid.ffffbe59992f6fed01a0fcc5af690c73",25518],[4317,28668,"mid.ffffbe59992f6fed01a0f236f5e03e60",25519],[4318,55205,"mid.ffffbe59992f6fed01a0ed2f5e0030ed",25520],[4319,1715,"mid.ffffbe59992f6fed01a0ed294fc6484f",25521],[4320,1543,"mid.ffffbe59992f6fed01a0e7b9527140ca",25522],[4321,17480,"mid.ffffbe59992f6fed01a0e25504b74d78",25523],[4322,78251,"mid.ffffbe59992f6fed01a0e251d7713972",25524],[4323,1216,"mid.ffffbe59992f6fed01a0d86deb132a94",25525],[4324,1095,"mid.ffffbe59992f6fed01a0d34f26a30772",25526],[4325,24462,"mid.ffffbe59992f6fed01a0ce28be161ecb",25527],[4326,43236,"mid.ffffbe59992f6fed01a0c81529bf50dc",25528],[4327,101694,"mid.ffffbe59992f6fed01a0c3f356be4385",25529],[4328,2469,"mid.ffffbe59992f6fed01a0b8d6bb93018d",25530],[4329,1352,"mid.ffffbe59992f6fed01a0b3e64d231ad9",25531],[4330,37360,"mid.ffffbe59992f6fed01a0af7fa65071ab",25532],[4331,45199,"mid.ffffbe59992f6fed01a09ff93d02516c",25533],[4332,613,"mid.ffffbe59992f6fed01a09ac1d94b5665",25534],[4333,108146,"mid.ffffbe59992f6fed01a094bfeb9d0c0f",25535],[4334,1362,"mid.ffffbe59992f6fed01a08b2216846483",25536],[4335,1354,"mid.ffffbe59992f6fed01a085dfcea14602",25537],[4336,55647,"mid.ffffbe59992f6fed01a080c223c47df7",25538],[4337,120117,"mid.ffffbe59992f6fed01a07b1ad93e0add",25539],[4338,116932,"mid.ffffbe59992f6fed01a076e2ee450796",25540],[4339,748,"mid.ffffbe59992f6fed01a071b917da2719",25541],[4340,140,"mid.ffffbe59992f6fed01a0672b2f176fab",25544],[4341,8053,"mid.ffffbe59992f6fed01a06159c27732de",25593],[4342,58987,"mid.ffffbe59992f6fed01a05c17d9af38e5",25594],[4343,33313,"mid.ffffbe59992f6fed01a057b3ba5528a3",25595],[4344,66555,"mid.ffffbe59992f6fed01a04ce3b1716d47",25596],[4345,110289,"mid.ffffbe59992f6fed01a048e60cce69df",25597],[4346,103731,"mid.ffffbe59992f6fed01a0436d0b1053f9",25598],[4347,21847,"mid.ffffbe59992f6fed01a038c8a76b0bdc",25599],[4348,512,"mid.ffffbe59992f6fed01a0333616b6663b",25600],[4349,20971,"mid.ffffbe59992f6fed01a02e2387e74007",25601],[4350,1653,"mid.ffffbe59992f6fed01a02475360d0574",25602],[4351,501,"mid.ffffbe59992f6fed01a01f19f24e5959",25603],[4352,502,"mid.ffffbe59992f6fed01a0196b578d4334",25604],[4353,95165,"mid.ffffbe59992f6fed01a013c6aeb3379e",25605],[4354,50659,"mid.ffffbe59992f6fed01a01043ee901c8a",25606],[4355,69261,"mid.ffffbe59992f6fed01a00a116a0a3d6f",25607],[4356,64670,"mid.ffffbe59992f6fed01a00040e24050c5",25608],[4357,4095,"mid.ffffbe59992f6fed019ffa42a0644f05",25609],[4358,13941,"mid.ffffbe59992f6fed019ff56a0f693b74",25610],[4359,4071,"mid.ffffbe59992f6fed019ff0dea25911f5",25611],[4360,1337,"mid.ffffbe59992f6fed019feba79b6d633d",25612],[4361,26530,"mid.ffffbe59992f6fed019fe69961677904",25613],[4362,964,"mid.ffffbe59992f6fed019fe696f0e329b7",25614],[4363,1026,"mid.ffffbe59992f6fed019fdb548e4e7eab",25615],[4364,55828,"mid.ffffbe59992f6fed019fd65caa5f2fc3",25616],[4365,108167,"mid.ffffbe59992f6fed019fd10536c25c57",25619],[4366,47470,"mid.ffffbe59992f6fed019fcc0b86043bf2",25897],[4367,1258,"mid.ffffbe59992f6fed019fc6b357e82353",25898],[4368,66496,"mid.ffffbe59992f6fed019fc18da83078d4",25899],[4369,128508,"mid.ffffbe59992f6fed019fb765821d1be1",25900],[4370,45516,"mid.ffffbe59992f6fed019fb20fcfa52ff4",25901],[4371,15905,"mid.ffffbe59992f6fed019fad2b0ebc273c",25902],[4372,1507,"mid.ffffbe59992f6fed019fa27a72481ea5",25903],[4373,65020,"mid.ffffbe59992f6fed019f9dfb08f4003c",25904],[4374,83189,"mid.ffffbe59992f6fed019f9df6818a3d5c",25905],[4375,95159,"mid.ffffbe59992f6fed019f93400af1001e",25906],[4376,55721,"mid.ffffbe59992f6fed019f8e4f53b22638",25907],[4377,16750,"mid.ffffbe59992f6fed019f88d8355843c4",25908],[4378,340,"mid.ffffbe59992f6fed019f83a8ec241c5f",25909],[4379,28325,"mid.ffffbe59992f6fed019f7eef30366e25",25910],[4380,37527,"mid.ffffbe59992f6fed019f797e4b133412",25911],[4406,48863,"mid.ffffbe59992f6fed019f6f1c37fc4da5",25912],[4407,1183,"mid.ffffbe59992f6fed019f6a23a87801b2",25913],[4408,76515,"mid.ffffbe59992f6fed019f64e665b917de",25914],[4409,1684,"mid.ffffbe59992f6fed019f5fb496052ce1",25915],[4410,1614,"mid.ffffbe59992f6fed019f5abdf668675c",25916],[4411,1287,"mid.ffffbe59992f6fed019f5aa89d1d10e8",25917],[4412,69184,"mid.ffffbe59992f6fed019f50934b805409",25918],[4413,9303,"mid.ffffbe59992f6fed019f4b329b8e51a4",25919],[4414,59563,"mid.ffffbe59992f6fed019f45c97b9660f6",25920],[4415,74032,"mid.ffffbe59992f6fed019f40af3971558c",25921],[4416,28159,"mid.ffffbe59992f6fed019f3bfa0cf31222",25922],[4417,1014,"mid.ffffbe59992f6fed019f3bef047737c6",25923],[4418,28326,"mid.ffffbe59992f6fed019f2bdf319d4ff4",25924],[4419,961,"mid.ffffbe59992f6fed019f272a0b0d15c3",25925],[4420,1433,"mid.ffffbe59992f6fed019f21c028d50c2e",25926],[4421,1246,"mid.ffffbe59992f6fed019f1c9e2fca5866",25927],[4422,1070,"mid.ffffbe59992f6fed019f177b236f5843",25928],[4423,28512,"mid.ffffbe59992f6fed019f12784f3c1b13",25929],[4424,78905,"mid.ffffbe59992f6fed019f0d5c464702de",25930],[4425,1273,"mid.ffffbe59992f6fed019f0345ea911cdc",25931],[4426,88750,"mid.ffffbe59992f6fed019efe22026b5cfe",25932],[4427,28779,"mid.ffffbe59992f6fed019ef8a3aadd1628",25933],[4428,365,"mid.ffffbe59992f6fed019ef392ef615fdb",25934],[4429,1494,"mid.ffffbe59992f6fed019eee5e5add596d",25935],[4430,1456,"mid.ffffbe59992f6fed019ee94eec73667c",25936],[4431,3434,"mid.ffffbe59992f6fed019ee43ec1754530",25937],[4432,1465,"mid.ffffbe59992f6fed019edec1305a3c85",25938],[4433,1015,"mid.ffffbe59992f6fed019edeb104dd170f",25939],[4434,1649,"mid.ffffbe59992f6fed019ed9dec01924d4",25940],[4435,28448,"mid.ffffbe59992f6fed019ed4543b8c78ff",25941],[4436,1716,"mid.ffffbe59992f6fed019ecf6d34d26c50",25942],[4437,30095,"mid.ffffbe59992f6fed019eca40d124326f",25943],[4438,1591,"mid.ffffbe59992f6fed019ebfd76f086451",25944],[4439,123757,"mid.ffffbe59992f6fed019ebadec6eb31e8",25945],[4440,21673,"mid.ffffbe59992f6fed019eb5abe7767002",25946],[4441,1126,"mid.ffffbe59992f6fed019eb06536ed312e",25947],[4442,1186,"mid.ffffbe59992f6fed019eac5c12482d39",25948],[4443,1198,"mid.ffffbe59992f6fed019eab54cd103d40",25949],[4444,1201,"mid.ffffbe59992f6fed019ea6661da13f56",25950],[4445,63833,"mid.ffffbe59992f6fed019ea204244f546d",25951],[4446,8964,"mid.ffffbe59992f6fed019e9cf4e24d5d32",25952],[4447,2651,"mid.ffffbe59992f6fed019e9320af7e6623",25953],[4448,2673,"mid.ffffbe59992f6fed019e931e842e4ef4",25954],[4449,2688,"mid.ffffbe59992f6fed019e8e2505a438e6",25955],[4450,42662,"mid.ffffbe59992f6fed019e88a01fef528d",25956],[4451,4499,"mid.ffffbe59992f6fed019e82e677ab234d",25957],[4452,2791,"mid.ffffbe59992f6fed019e78e44b921a5e",25958],[4453,24492,"mid.ffffbe59992f6fed019e6e7f2c3f6d41",25959],[4454,1380,"mid.ffffbe59992f6fed019e6e7d9b363221",25960],[4455,1483,"mid.ffffbe59992f6fed019e6a81dcb2465a",25961],[4456,1196,"mid.ffffbe59992f6fed019e64cdb16b55c7",25962],[4457,1051,"mid.ffffbe59992f6fed019e5f5cf9fd5818",25963],[4458,53514,"mid.ffffbe59992f6fed019e55106ec23464",25964],[4459,1189,"mid.ffffbe59992f6fed019e550dd4415ab1",25965],[4460,1410,"mid.ffffbe59992f6fed019e4f9d3a6c5d5b",25966],[4461,1339,"mid.ffffbe59992f6fed019e4a6c38ad037a",25967],[4462,1586,"mid.ffffbe59992f6fed019e40a7f9002bf8",25968],[4463,55925,"mid.ffffbe59992f6fed019e3a783ff76aa1",25969],[4464,1436,"mid.ffffbe59992f6fed019e314de6c261e8",25970],[4465,53578,"mid.ffffbe59992f6fed019e2b4cac4e5c09",25971],[4466,1004,"mid.ffffbe59992f6fed019e2114e07365b3",25972],[4467,17595,"mid.ffffbe59992f6fed019e1be6b5c57928",25973],[4468,54621,"mid.ffffbe59992f6fed019e1be0d09f2e5d",25974],[4469,1579,"mid.ffffbe59992f6fed019e070d26690ecc",25975],[4470,1218,"mid.ffffbe59992f6fed019dfcb7527b184c",25976],[4471,52925,"mid.ffffbe59992f6fed019dfcb5073f5819",25977],[4472,49083,"mid.ffffbe59992f6fed019df33ada8633f5",25978],[4473,42928,"mid.ffffbe59992f6fed019deda4d5566b43",25979],[4474,109655,"mid.ffffbe59992f6fed019de299da0721ce",25980],[4475,108942,"mid.ffffbe59992f6fed019dde4a20104d00",25981],[4476,59116,"mid.ffffbe59992f6fed019dd9229d8e7778",25982],[4477,9260,"mid.ffffbe59992f6fed019dd460dbf03b40",25983],[4478,124,"mid.ffffbe59992f6fed019dce5e7f37311d",25984],[4479,1962,"mid.ffffbe59992f6fed019dca2216605ba8",25985],[4480,134,"mid.ffffbe59992f6fed019dbfaaf36a6b9e",25986],[4481,71147,"mid.ffffbe59992f6fed019dba842cfd6077",25987],[4482,71259,"mid.ffffbe59992f6fed019db51438cd5e92",25988],[4483,117935,"mid.ffffbe59992f6fed019dafc292de273f",25989],[4484,81154,"mid.ffffbe59992f6fed019dab2268dc5f14",25990],[4485,36451,"mid.ffffbe59992f6fed019da0f742dc6440",25991],[4486,36453,"mid.ffffbe59992f6fed019d973439e53b52",25992],[4487,70032,"mid.ffffbe59992f6fed019d90de07d07355",25993],[4488,57082,"mid.ffffbe59992f6fed019d8b7b113859cd",25994],[4489,64672,"mid.ffffbe59992f6fed019d8b7900eb4e08",25995],[4490,80605,"mid.ffffbe59992f6fed019d868037f43f9a",25996],[4491,70033,"mid.ffffbe59992f6fed019d85a3654f1b27",25997],[4492,57652,"mid.ffffbe59992f6fed019d8180176e7a37",25998],[4493,23766,"mid.ffffbe59992f6fed019d71937ef8617b",25999],[4494,4078,"mid.ffffbe59992f6fed019d67bad4423fc3",26000],[4495,24778,"mid.ffffbe59992f6fed019d627f1b1b4db6",26001],[4496,14133,"mid.ffffbe59992f6fed019d5dd119631750",26002],[4497,80915,"mid.ffffbe59992f6fed019d53a3df2e146e",26003],[4498,57064,"mid.ffffbe59992f6fed019d4d78530166f7",26004],[4499,57039,"mid.ffffbe59992f6fed019d437bc3136c78",26005],[4500,65266,"mid.ffffbe59992f6fed019d3e4758325b0b",26006],[4501,116934,"mid.ffffbe59992f6fed019d1a96972338da",26007],[4502,681,"mid.ffffbe59992f6fed019d10fef3ca129b",26008],[4503,8008,"mid.ffffbe59992f6fed019d06dd8bc755e7",26009],[4504,817,"mid.ffffbe59992f6fed019d014c8930273b",26010],[4505,43060,"mid.ffffbe59992f6fed019d014c46b245eb",26011],[4506,2536,"mid.ffffbe59992f6fed019d014b613f7746",26012]]', true, 64, JSON_THROW_ON_ERROR);
+          $registry = new ChannelPostRegistryService($pdo);
+          $pdo->exec('START TRANSACTION READ ONLY');
+          try {
+              $selected = $pdo->prepare("SELECT pp.id FROM post_publications pp WHERE pp.post_channel_id=6 AND pp.external_message_id=?");
+              $preparedTg = [];
+              foreach ($tgs as [$tv,$src,$mid]) {
+                  $selected->execute([$mid]);
+                  $ids = $selected->fetchAll(PDO::FETCH_COLUMN);
+                  $post = count($ids) === 1 ? $registry->publication((int)$ids[0]) : null;
+                  $verified = ($post['state'] ?? '') === 'sent'
+                      && (int)($post['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $tv;
+                  $preparedTg[] = ['tvid'=>$tv,'source_mid'=>$src,'mid'=>$mid,'registry_exact'=>$verified,
+                      'publication_id'=>$post['publication_id'] ?? null,'version_id'=>$post['version_id'] ?? null];
+              }
+              $preparedMax = [];
+              foreach ($maxs as [$id,$tv,$mid,$version]) {
+                  $post = $registry->publication($id);
+                  $verified = ($post['state'] ?? '') === 'sent' && ($post['external_message_id'] ?? '') === $mid
+                      && ($post['channel_id'] ?? '') === ChannelPostRegistryService::REVIEWED_MAX_SECOND_CHANNEL
+                      && (int)($post['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $tv;
+                  $preparedMax[] = ['tvid'=>$tv,'mid'=>$mid,'registry_exact'=>$verified,'publication_id'=>$id,
+                      'original_version'=>$version,'version_id'=>$post['version_id'] ?? null,
+                      'url'=>'https://max.ru/channel_anytoour/'.rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=')];
+              }
+          } finally {
+              $pdo->exec('ROLLBACK');
+          }
+          $feeds = [];
+          foreach (['telegram','max','all'] as $name) {
+              $context = stream_context_create(['http'=>['timeout'=>15,'follow_location'=>0]]);
+              $raw = file_get_contents('https://app.anytoour.ru/feed/hotel-posts-'.$name.'.xml',false,$context,0,4000001);
+              Reader\requirePost(is_string($raw) && $raw !== '' && strlen($raw) <= 4000000
+                  && !preg_match('/<!\s*(?:DOCTYPE|ENTITY)\b/i',$raw),'route_feed_bytes_invalid');
+              $xml = new DOMDocument();
+              Reader\requirePost($xml->loadXML($raw,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING),'route_feed_xml_invalid');
+              $xp = new DOMXPath($xml);
+              $offers = $xp->query('/yml_catalog/shop/offers/offer');
+              $ids = [];
+              foreach ($offers as $offer) {
+                  $id = $offer->getAttribute('id');
+                  Reader\requirePost(preg_match('/\A(?:tg|max)_[1-9][0-9]*\z/',$id) && !isset($ids[$id]),'route_feed_duplicate_id');
+                  $ids[$id] = true;
+              }
+              Reader\requirePost(count($ids) === $xml->getElementsByTagName('offer')->length && count($ids) > 0,
+                  'route_feed_count_invalid');
+              if ($name === 'telegram') {
+                  $telegramUrls = anytourTelegramFeedOfferUrls($raw);
+                  $effective = anytourTelegramFeedDestinationPosts($telegramUrls);
+              }
+              $feeds[$name] = ['sha256'=>hash('sha256',$raw),'ids'=>$ids];
+          }
+          Reader\requirePost(!array_intersect_key($feeds['telegram']['ids'],$feeds['max']['ids'])
+              && !array_diff_key($feeds['all']['ids'],$feeds['telegram']['ids']+$feeds['max']['ids'])
+              && !array_diff_key($feeds['telegram']['ids']+$feeds['max']['ids'],$feeds['all']['ids']),'route_feed_id_inventory_changed');
+          $candidate = [];
+          foreach ($preparedTg as $r) {
+              $id = 'tg_'.$r['tvid'];
+              $target = 'https://t.me/anytour/'.$r['mid'];
+              $current = $effective[$id] ?? ($telegramUrls[$id] ?? null);
+              $source = isset($r['source_mid']) ? 'https://t.me/any_toour/'.$r['source_mid'] : null;
+              $r['current_destination'] = $current;
+              $r['source_url'] = $source;
+              $r['target_url'] = $target;
+              $r['status'] = !$r['registry_exact'] ? 'registry_receipt_pending'
+                  : (!isset($feeds['telegram']['ids'][$id]) ? 'no_advertising_offer'
+                  : ($current === $target ? 'already_routed' : ($source !== null && $current === $source
+                      && $telegramUrls[$id] === $source ? 'exact_route_candidate' : 'other_live_destination')));
+              $candidate['telegram'][$id] = $r;
+          }
+          foreach ($preparedMax as $r) {
+              $id = 'max_'.$r['tvid'];
+              $r['status'] = !$r['registry_exact'] ? 'registry_receipt_pending'
+                  : (!isset($feeds['max']['ids'][$id]) ? 'no_advertising_offer' : 'requires_native_route_preimage');
+              $candidate['max2'][$id] = $r;
+          }
+          foreach ($feeds as $k=>$f) {
+              $feeds[$k] = ['offers'=>count($f['ids']),'sha256'=>$f['sha256']];
+          }
+          echo json_encode(['application'=>$app,'feeds'=>$feeds,'candidate'=>$candidate,'provider_writes'=>0,'route_writes'=>0,
+              'xml_writes'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          PHP
+      - name: Summarize the package without applying it
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -c 'del(.candidate) + {counts: (.candidate | map_values(group_by(.status) | map({status:.[0].status,offers:length})))}' route-candidates.json
+      - name: Retain the private route package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-route-candidates-1566
+          path: route-candidates.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
