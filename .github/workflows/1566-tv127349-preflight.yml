@@ -9,7 +9,8 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.created == true && github.event.forced == false &&
+      github.event.before == '0d0b0eed093a292e078d13092e0c8f2965282e62' &&
+      github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
@@ -26,7 +27,7 @@ jobs:
 
           $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'ad_writes'=>0];
           $root='/var/www/anytoour/data/www/app.anytoour.ru';
-          $sha='db07796cfe423d6b6af0d4daa0907084b87c3dbc';
+          $sha='f50d78296243f08ae68b5383fb182409dd10f71a';
           $targetMid='mid.ffffbe59992f6fed019f0d62d9545fd5';
           $targetUrl='https://max.ru/channel_anytoour/AZ8NYtlUX9U';
           $targetChannel='-72182945320979';
