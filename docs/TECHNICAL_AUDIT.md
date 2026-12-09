@@ -1,12 +1,61 @@
 # Technical Audit Baseline
 
-Updated: 2026-08-30
+Baseline recorded 2026-08-30. Audit procedure added 2026-12-08.
 
 This document is the current engineering baseline for fast autonomous development. It complements `AGENTS.md`, `docs/AUTOPILOT.md`, `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE_MAP.md` and `docs/REFACTOR_ROADMAP.md`.
 
 The current execution mode is intentionally **technical/checks first, Manager UX/visual second**. A confirmed production outage, lead-loss defect, data-integrity failure or handoff failure still interrupts the refactor pass immediately.
 
-## Executive findings
+## Evidence-based audit passes
+
+Run each pass on GitHub Actions or on the existing server using the
+component's read-only diagnostics. Use this sequence for a focused pass
+and apply it again when the next component has a new observation to verify.
+The audit takes no release slot and adds no required status check. A fix
+uses the existing PR checks and the component's usual installation approval.
+
+1. **Establish the baseline.** Record the repository and exact source SHA,
+   application version if runtime evidence is involved, entry point and
+   workload. Check the current owners and active PRs via the [working
+   index](https://github.com/pyatkoff/max-search-bot/issues/1122#issuecomment-6633089481).
+   Check recently merged work at the installed revision before calling a
+   defect new. Use the existing architecture inventory to find candidates.
+2. **Trace the behavior.** Follow the normal caller through PHP or frontend,
+   SQL, cache, provider calls, and error handling as relevant. Record the
+   first divergent operation and a code permalink, a saved measurement or a
+   focused reproduction. Use existing read-only logs and sanitized fixtures.
+   Keep tentative observations outside the confirmed repair list.
+3. **Verify independently.** Have a reviewer repeat the reproduction from
+   its pinned input. For a performance fix, compare identical inputs before
+   and after, cover empty, warm and cold cases as relevant, and record
+   operation counts alongside timings. For a stateful fix, cover partial
+   completion, concurrent calls, retry and recovery. Confirm authorization,
+   preserved outputs and the disposition of unknown write outcomes.
+4. **Triage and repair.** Prioritize production interruption and lost leads,
+   then incorrect data and contract violations, then measured performance
+   regressions and recurring technical debt. Record the existing owner and
+   link their PR where one exists. Put each unowned confirmed fix in its own
+   draft PR with an acceptance test and exact diff. Show the diff, exact-head
+   CI and results before installation. After approval, repeat the measure
+   on the installed version and record the result in the same PR.
+
+| Component | Evidence to collect using the existing entry points |
+| --- | --- |
+| Manager2 | Pipeline and inbox PHP time, SQL count, candidate rows, index plans, page response p50/p95. Compare authorized ranks and task urgency. Check browser requests and rendering separately. |
+| Search3 | Time to first useful offers, duplicate requests per action, provider timings and cache hit/miss paths. Check the selected trip through mobile and desktop navigation and native handoff. |
+| PRICE | Time from saved source to existing posts and each XML feed, fresh/old/empty counts, and per-hotel readback. Trace relay, lock wait and independent continuation across partial writes. |
+| CONTENT and MAX/Telegram | Source and target receipts, native calls, shared lock wait, complete readback and repeat behavior. Check deduplication and recovery with synthetic receipts or existing logs. |
+| AppleService39 | Saved first-reply traces and synthetic repeat/delayed events, manager takeover, retries and handoff. Check the service's contribution to the deploy critical path. |
+| VPS and cron | Last successful tick, expected interval, duration, skipped overlap, queue age and snapshot version. Trace one work item through its existing receipt without replaying it. |
+| GitHub Actions and release | Run attempt and SHA, job start/end, dependency waits, lost parallelism and publisher hold duration. Compare equivalent deploy profiles and account for skipped jobs. |
+
+For each confirmed finding, retain the component, user impact, pinned evidence,
+reproduction, baseline, acceptance measure, owner, and PR link in the existing
+component tracking location. Record source, synthetic CI and production
+measurements with their respective scopes. After a denied or ambiguous read,
+record the missing evidence and use another authorized read path if available.
+
+## Executive findings from the August 2026 baseline
 
 ### 1. Required test architecture is now strong enough to be the default development control plane
 

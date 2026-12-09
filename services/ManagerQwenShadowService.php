@@ -207,6 +207,12 @@ PROMPT;
         return hash('sha256', ManagerQwenShadowLedger::json([$lane, $id, $input, $revision, $contract]));
     }
 
+    /** Reuse the approved text projection and its fail-closed attachment rules. */
+    public static function automaticFallbackPayload(array $context, bool $imagesOmitted): ?string
+    {
+        return self::payload(['context'=>['context'=>$context]],'qwen4-anytour',$imagesOmitted);
+    }
+
     private static function payload(array $candidate, string $modelId, bool $imagesOmitted): ?string
     {
         $envelope = $candidate['context'] ?? [];
