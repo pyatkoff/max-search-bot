@@ -322,6 +322,11 @@ class DeployMonitorLockRegression(unittest.TestCase):
             dependency.parent.mkdir()
             dependency.write_text(folder)
             files[f"{folder}/dependency"] = hashlib.sha256(folder.encode()).hexdigest()
+        feed_reader = app / "hotel-posts-telegram-main19.php"
+        feed_code = b"<?php /* fixture feed reader */"
+        feed_reader.write_bytes(feed_code)
+        files[feed_reader.name] = hashlib.sha256(feed_code).hexdigest()
+        (app / "config.php").write_bytes(b"fixture local configuration")
         subprocess.run(["git", "init", "-q"], cwd=app, check=True)
         subprocess.run(["git", "add", "."], cwd=app, check=True)
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -341,6 +346,11 @@ class DeployMonitorLockRegression(unittest.TestCase):
         self.assertFalse(state.exists())
 
         dependency.write_text("services")
+        feed_reader.write_bytes(b"changed reader")
+        self.assertNotEqual(run(sha).returncode, 0)
+        self.assertFalse(state.exists())
+
+        feed_reader.write_bytes(feed_code)
         result = run(sha)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(state.read_text()), {
