@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'f9adb985682123e8ec5258b20d88bee25a3ad13b'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -119,6 +119,7 @@ jobs:
           ob_start();
           try {
               require_once $root.'/config.php';
+              require_once $root.'/services/ProjectConfig.php';
               require_once $root.'/services/ChannelPostRegistryService.php';
           } finally {
               ob_end_clean();
