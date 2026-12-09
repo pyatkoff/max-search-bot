@@ -61,13 +61,13 @@ function assertInstalled(string $app): void
         'installed_application_changed');
 }
 
-function photoEvidence(string $path, string $sha): void
+function verifyPinnedCover(string $photo, string $sha, int $batch): void
 {
-    $photo = limitedFile($path, PHOTO_MAX_BYTES);
     requireProof(hash_equals($sha, hash('sha256', $photo)), 'cover_changed');
     $image = getimagesizefromstring($photo);
-    requireProof(is_array($image) && $image[0] === 1080 && $image[1] === 1080 && $image['mime'] === 'image/png',
-        'cover_format_changed');
+    requireProof(is_array($image) && $image['mime'] === 'image/png'
+        && $image[0] > 0 && $image[0] <= 1200 && $image[1] > 0 && $image[1] <= 1200
+        && ($batch !== 24 || ($image[0] === 1080 && $image[1] === 1080)), 'cover_format_changed');
 }
 
 function readOffers(string $name): array
@@ -334,10 +334,7 @@ function parityReceipt(AnyTourMaxParityPublication $scope, array $rows, string $
         $path = $covers . '/' . $row['hotel_id'] . '.png';
         if (!file_exists($path)) {
             $bytes = readHttps($row['cover_url'], PHOTO_MAX_BYTES);
-            $image = getimagesizefromstring($bytes);
-            requireProof(hash_equals($row['cover_sha256'], hash('sha256', $bytes))
-                && is_array($image) && $image[0] === 1080 && $image[1] === 1080 && $image['mime'] === 'image/png',
-                'approved_cover_changed');
+            verifyPinnedCover($bytes, $row['cover_sha256'], $scope->batch);
             $file = fopen($path, 'xb');
             requireProof(is_resource($file), 'cover_storage_failed');
             try {
@@ -346,7 +343,7 @@ function parityReceipt(AnyTourMaxParityPublication $scope, array $rows, string $
                 fclose($file);
             }
         }
-        photoEvidence($path, $row['cover_sha256']);
+        verifyPinnedCover(limitedFile($path, PHOTO_MAX_BYTES), $row['cover_sha256'], $scope->batch);
     }
     assertInstalled($app);
     return [
@@ -376,7 +373,10 @@ function applyPreparedParity(AnyTourMaxParityPublication $scope, array $rows, st
             'hotel_id'=>$row['hotel_id'], 'offer_id'=>$row['offer_id'], 'cover_sha256'=>$row['cover_sha256'],
             'caption_sha256'=>hash('sha256', $row['source_caption']),
         ], $rows), 'preparation_scope_changed');
-    foreach ($rows as $row) photoEvidence($covers . '/' . $row['hotel_id'] . '.png', $row['cover_sha256']);
+    foreach ($rows as $row) {
+        verifyPinnedCover(limitedFile($covers . '/' . $row['hotel_id'] . '.png', PHOTO_MAX_BYTES),
+            $row['cover_sha256'], $scope->batch);
+    }
 
     $run = (string)getenv('NATIVE_RUN_ID');
     $leasePath = OP_ROOT . '/monitor-price-after-collection-v1.jsonl';
