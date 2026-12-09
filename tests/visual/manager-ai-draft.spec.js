@@ -13,15 +13,15 @@ const visualPreparedAt=new Date().toISOString();
 const prepared=(changes={})=>proposal({prepared:true,prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),source:'chatgpt',draft_id:null,...changes});
 // Render the actual PHP shell and canonical assets. Every identity, message,
 // proposal and HTTP response in this fixture is synthetic and stays in loopback.
-async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false}={}){
-  const calls=[],unexpected=[],errors=[],messages=new Map();
+async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false}={}){
+  const calls=[],unexpected=[],errors=[],messages=new Map(),suggestions=new Map();
   let preparationHandler=null;const personal=require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();
   let profileHandler=null,profileRevision='1'.repeat(64);const profiles=new Map(),handoffContexts=new Map();
   const profileFor=id=>{if(!profiles.has(id))profiles.set(id,{version:1,status:'fresh',label:id===11?'Семейная поездка в Турцию':'Другая поездка',boundary_message_id:1,fields:{party:{value:{adults:2,children:1,child_ages:[7]},kind:'manager_interpretation',importance:'hard',note:''}}});return profiles.get(id);};
   let deliveryBlocked=blocked;
   let automaticComplete=false;
   let ai=async data=>data.action==='prepared'?{body:prepared()}:data.action==='generate'?{body:proposal()}:{body:{ok:true,revision:'1'.repeat(64),latest_message_id:35,draft_id:data.draft_id||null}};
-  let preview=previewHandler|| (async()=>({body:prepared({should_draft:readiness!=='recommendations',draft:readiness==='recommendations'?null:proposal().draft,next_action:readiness==='recommendations'?'no_contact':'clarify',reason:readiness==='recommendations'?'Менеджер уже ответил, нового вопроса нет.':proposal().reason,expires_at:new Date(Date.now()+3600000).toISOString()})}));
+  let preview=previewHandler|| (async data=>({body:prepared({...(nativeGhost?{preparation_source:'manager2_automatic',latest_message_id:data.latest_message_id}:{}),should_draft:readiness!=='recommendations',draft:readiness==='recommendations'?null:proposal().draft,next_action:readiness==='recommendations'?'no_contact':'clarify',reason:readiness==='recommendations'?'Менеджер уже ответил, нового вопроса нет.':proposal().reason,expires_at:new Date(Date.now()+3600000).toISOString()})}));
   const manager={id:7,role:owner?'admin':'manager',display_name:'Мария',is_working:true,supervision_available:supervisor||owner};
   const conversation=id=>({id,request_kind:unsupportedProject?'device_repair':'travel',...(unsupportedProject?{project_key:'iphone_repair'}:profilePanel?{project_key:'anytour'}:{}),status:owner&&id===11?ownerState:'manager',manager_id:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?9:7,manager_name:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?'Другой менеджер':'Мария',channel:unsupportedProject||blocked&&id===11?'max':'telegram',display_name:id===11?'Анна Морозова':'Алексей Иванов',...(blocked&&id===11?{delivery_failure_category:deliveryBlocked?'suspended':null}:{})});
   const assistantItem=()=>({conversation_id:11,display_name:'Анна Морозова',channel:'max',project_key:'anytour',project_name:'AnyTour',manager_name:'Другой менеджер',last_message_at:'2026-10-17T12:00:00Z',delivery_suspended:deliveryBlocked,delivery_notice:deliveryBlocked?'Ответ станет доступен после новой активности клиента.':null,operational:{awaiting_manager_reply:true,due_task:manualTask},tasks:manualTask?[{id:901,title:'Проверить вручную сохранённый документ',status:'open',due_state:'overdue',overdue:true,due_at_utc:'2026-10-17 13:00:00',is_pinned:false}]:[],recommendation:deliveryBlocked?{revision:'1'.repeat(64),next_action:'answer_question',reason:'Противоречивая рекомендация из старого снимка',checks:[],prepared_at:prepared().prepared_at,expires_at:new Date(Date.now()+3600000).toISOString(),latest_message_id:35,evidence_message_ids:[35],history_incomplete:false,decision:null}:null});
@@ -53,7 +53,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     }
     if(url.pathname==='/manager/api.php'){
       if(['me','login'].includes(data.action))return reply({ok:true,manager,csrf:'fixture-csrf',projects:[]});
-      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
+      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
       if(data.action==='counts')return reply({ok:true,counts:{waiting:{count:2,unread:0},mine:{count:2}}});
       if(data.action==='edit_candidates')return reply({ok:true,messages:[],candidates:[]});
     }
@@ -77,14 +77,14 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     }
     if(url.pathname==='/manager/ai-draft.php'){
       expect(data.csrf).toBe('fixture-csrf');expect([11,12]).toContain(data.conversation_id);
-      expect(['prepared','prepared_preview','generate','validate','prepared_status','ensure_prepared']).toContain(data.action);if(unsupportedProject)return reply({ok:false,error:'project_not_supported'},503);if(data.action==='prepared_preview'){const result=await preview(data);return reply(result.body,result.status||200)}if(data.action==='prepared_status')return reply(readiness||automaticComplete?{ok:true,prepared:true,should_draft:readiness!=='recommendations',revision:'1'.repeat(64),latest_message_id:data.latest_message_id,prepared_at:prepared().prepared_at,expires_at:new Date(Date.now()+3600000).toISOString(),preparation_source:'chatgpt_assistant',automatic_preparation:automatic}:{ok:true,prepared:false,automatic_preparation:automatic});if(data.action==='ensure_prepared'){const result=ensureHandler?await ensureHandler(data):{body:{ok:true,requested:true,queued:true,preparation_state:'pending'}};return reply(result.body,result.status||200)}const result=await ai(data);return reply(result.body,result.status||200);
+      expect(['prepared','prepared_preview','generate','validate','prepared_status','ensure_prepared']).toContain(data.action);if(unsupportedProject)return reply({ok:false,error:'project_not_supported'},503);if(data.action==='prepared_preview'){const result=await preview(data);return reply(result.body,result.status||200)}if(data.action==='prepared_status')return reply(readiness||automaticComplete?{ok:true,prepared:true,should_draft:readiness!=='recommendations',revision:'1'.repeat(64),latest_message_id:data.latest_message_id,prepared_at:prepared().prepared_at,expires_at:new Date(Date.now()+3600000).toISOString(),preparation_source:nativeGhost?'manager2_automatic':'chatgpt_assistant',automatic_preparation:automatic}:{ok:true,prepared:false,automatic_preparation:automatic});if(data.action==='ensure_prepared'){const result=ensureHandler?await ensureHandler(data):{body:{ok:true,requested:true,queued:true,preparation_state:'pending'}};return reply(result.body,result.status||200)}const result=await ai(data);return reply(result.body,result.status||200);
     }
     unexpected.push(method+' '+url.pathname+' '+data.action);return reply({ok:false,error:'unexpected_fixture_action'},400);
   });
   await page.goto(origin+'/manager2/index.php?qa=1');await expect(page.locator('#inboxList .leadItem')).toHaveCount(2);
   await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.workspaceBound&&!WorkspaceV2.S.booting)).toBe(true);
   await page.locator('#inboxList [data-conversation-id="11"]').click();if(supervisor||owner)await expect(page.getByRole('button',{name:'AI · Просмотр',exact:true})).toBeVisible();else{await expect(page.locator('#replyText')).toBeEnabled();await expect(page.locator('#aiDraftOpen')).toBeEnabled()}
-  return {calls,unexpected,errors,personal,setHandoffContext:(id,value)=>handoffContexts.set(Number(id),value),setPreparationHandler:handler=>{preparationHandler=handler},setProfileHandler:handler=>{profileHandler=handler},setAI:handler=>{ai=handler},setPreview:handler=>{preview=handler},setDeliveryBlocked:value=>{deliveryBlocked=value},completePreparation:()=>{automaticComplete=true},messages,aiCalls:()=>calls.filter(call=>call.path==='/manager/ai-draft.php'&&!['prepared_status','prepared_preview'].includes(call.action)),ensureCalls:()=>calls.filter(call=>call.action==='ensure_prepared'),previewCalls:()=>calls.filter(call=>call.action==='prepared_preview'),statusCalls:()=>calls.filter(call=>call.action==='prepared_status')};
+  return {calls,unexpected,errors,personal,suggestions,setHandoffContext:(id,value)=>handoffContexts.set(Number(id),value),setPreparationHandler:handler=>{preparationHandler=handler},setProfileHandler:handler=>{profileHandler=handler},setAI:handler=>{ai=handler},setPreview:handler=>{preview=handler},setDeliveryBlocked:value=>{deliveryBlocked=value},completePreparation:()=>{automaticComplete=true},messages,aiCalls:()=>calls.filter(call=>call.path==='/manager/ai-draft.php'&&!['prepared_status','prepared_preview'].includes(call.action)),ensureCalls:()=>calls.filter(call=>call.action==='ensure_prepared'),previewCalls:()=>calls.filter(call=>call.action==='prepared_preview'),statusCalls:()=>calls.filter(call=>call.action==='prepared_status')};
 }
 function clean(state){expect(state.errors).toEqual([]);expect(state.unexpected).toEqual([]);expect(state.calls.filter(call=>['send','take','release','close','reopen'].includes(call.action))).toEqual([])}
 async function openClient(page,id,name){
@@ -259,6 +259,69 @@ for(const width of [390,1440])for(const change of ['navigation','new message','s
   if(change==='new message'||change==='same-ID edit'){if(change==='new message')state.messages.get(11).push({id:36,sender_type:'customer',text:'Новое',created_at:'2026-10-17 12:01:00'});else state.messages.get(11)[34].text='Поправка';state.setPreview(async()=>({body:{ok:true,prepared:false}}));await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())}
   if(change==='role')await page.evaluate(()=>{WorkspaceV2.S.detail.conversation.manager_id=99;WorkspaceV2AiDraft.sync()});
   const late=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON()?.action==='prepared_preview'&&r.request().postDataJSON()?.conversation_id===11);release();await (await late).finished();await expect(reply).toHaveValue(change==='navigation'?'Другой диалог':'');expect(state.aiCalls()).toEqual([]);clean(state);
+});
+function nativeSuggestion(id,changes={}){
+  return {state:'ready',last_tourist_message_id:id,draft:proposal().draft,next_action:'clarify',
+    prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),...changes};
+}
+async function refreshGhost(page,state,id,changes={}){
+  if(id>Number(state.messages.get(11).at(-1).id))state.messages.get(11).push({id,sender_type:'customer',text:'Новый вопрос туриста'});
+  state.suggestions.set(11,nativeSuggestion(id,changes));
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+}
+for(const width of [390,1440])test('Native Ghost Text gates transcript freshness, manual draft and attachments '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true,readiness:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await expect.poll(()=>state.previewCalls().length).toBe(1);
+  await expect(ghost).toBeHidden();await expect(reply).toHaveValue('');
+  state.messages.get(11).push({id:36,sender_type:'customer',text:'Новый вопрос туриста'});
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());await expect(ghost).toBeHidden();
+  // The result can arrive on a later refresh with the same transcript.
+  await refreshGhost(page,state,36);await expect(ghost).toBeVisible();await expect(ghost.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  await expect(reply).toHaveValue('');
+  await reply.fill('Пишу свой ответ');await expect(ghost).toBeHidden();
+  await refreshGhost(page,state,36);await expect(reply).toHaveValue('Пишу свой ответ');await expect(ghost).toBeHidden();
+  await reply.fill('');await expect(ghost).toBeVisible();
+  await page.locator('#replyFile').setInputFiles({name:'ghost-test.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+  await expect(page.locator('#mediaSelection')).toContainText('ghost-test.txt');await expect(ghost).toBeHidden();
+  await page.locator('#mediaSelection .mediaRemove').click();await expect(ghost).toBeVisible();
+  await reply.press('Escape');await expect(ghost).toBeHidden();
+  await refreshGhost(page,state,36);await expect(ghost).toBeHidden();
+  await refreshGhost(page,state,37);await expect(ghost).toBeVisible();
+  for(const [id,sender_type] of [[38,'ai'],[39,'manager']]){
+    state.messages.get(11).push({id,sender_type,text:'После реплики туриста'});
+    await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+    await expect(ghost).toBeHidden();await expect(reply).toHaveValue('');
+  }
+  await refreshGhost(page,state,40,{next_action:'no_contact'});await expect(ghost).toBeHidden();
+  clean(state);
+});
+for(const key of ['Tab','ArrowRight'])test('Native Ghost Text accepts '+key+' at 1440',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await refreshGhost(page,state,36);await expect(ghost).toBeVisible();
+  await reply.press(key);await expect(reply).toHaveValue(proposal().draft);await expect(reply).toBeFocused();
+  expect(await reply.evaluate(el=>el.selectionEnd)).toBe(proposal().draft.length);
+  await expect(ghost).toBeHidden();await refreshGhost(page,state,36);await expect(reply).toHaveValue(proposal().draft);
+  clean(state);
+});
+test.describe('Native Ghost Text at 390 with touch',()=>{
+  test.use({hasTouch:true,viewport:{width:390,height:900}});
+  for(const gesture of ['Space','soft Space','accept button','overlay tap'])test('accepts '+gesture+' into the empty editor',async({page})=>{
+    const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+    await refreshGhost(page,state,36);await expect(ghost).toBeVisible();await expect(reply).toHaveValue('');
+    if(gesture==='Space')await reply.press('Space');
+    else if(gesture==='soft Space'){await reply.focus();await page.keyboard.insertText(' ');}
+    else if(gesture==='accept button')await ghost.getByRole('button',{name:'Принять подсказку',exact:true}).tap();
+    else{
+      await expect(reply).not.toBeFocused();
+      await ghost.locator('.m2ReplyGhostTap').tap();
+    }
+    await expect(reply).toHaveValue(proposal().draft);await expect(ghost).toBeHidden();
+    if(gesture==='overlay tap')await expect(reply).not.toBeFocused();else await expect(reply).toBeFocused();
+    expect(await reply.evaluate(el=>el.selectionEnd)).toBe(proposal().draft.length);
+    clean(state);
+  });
 });
 for(const width of [390,430,768,1440])test('Editable AI keeps large fonts, expanded editor and native Tab '+width,async({page})=>{
   await page.setViewportSize({width,height:900});const state=await setup(page,{readiness:true}),reply=page.locator('#replyText');await expect(reply).toHaveValue(proposal().draft);await replyFitsAssistant(page);await reply.focus();await reply.press('Tab');await expect(reply).not.toBeFocused();await expect(reply).toHaveValue(proposal().draft);expect(state.aiCalls()).toEqual([]);

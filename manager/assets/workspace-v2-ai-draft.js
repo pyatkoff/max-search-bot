@@ -69,7 +69,7 @@
   function syncAutomaticDraft(){
     if(!editablePreview())return;
     const key=noticeKey(),preview=conversation()?.aiDraftPreview?.();
-    const eligible=visible()&&canCompose()&&preparationPermission().allowed&&!!ready&&(ready.kind==='prepared'||ready.kind==='generated')&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft&&!dismissedNotices.has(key)&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+    const eligible=visible()&&canCompose()&&preparationPermission().allowed&&!!ready&&ready.preparation_source!=='manager2_automatic'&&(ready.kind==='prepared'||ready.kind==='generated')&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft&&!dismissedNotices.has(key)&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
     if(preview&&(!eligible||preview.key!==key)){const reading=readerPosition();conversation().discardAiPreview();restoreReader(reading)}
     if(eligible&&!flight&&!composing&&$('replyText').value===''){const reading=readerPosition();conversation().previewAiDraft?.(ready.draft,ready.snapshot.context,key,ready.draft_id);restoreReader(reading)}
     if(view?.result){
@@ -109,6 +109,7 @@
     if(layoutChanged)window.WorkspaceV2ReplyEditor?.resize?.();
   }
   function syncPreferences(){
+    window.WorkspaceV2ReplyEditor?.syncGhost?.();
     syncSuggestion();
     syncPreparation();
     syncRecommendation();
