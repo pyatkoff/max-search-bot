@@ -1,0 +1,33 @@
+name: "#1566 Fresh read-only MAX canonical Direct source binding"
+on:
+  push:
+    branches: [ops/1566-tv127349-direct-source-read-20261209]
+    paths: [.github/workflows/1566-tv127349-direct-source-read.yml]
+permissions:
+  contents: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  direct-source:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read MAX canonical source binding and active ads without writes
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: e91dd12b3ace3e296cea114ed9761d2fc44c5aaaf5ddb3f6fce09ca61f2f4372
+          TARGET_LIST_SHA256: f0ea34161f71161fc25f60cb56f2a1da21c2d254bd7f21693f38b7b572f9760a
+          TARGET_COUNT: "59"
+          TARGET_SCOPE: tv127349-addressed-admission
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v37-targets.json' | sha256sum --check
+          python3 audit/telegram-v37-direct-runner.py
