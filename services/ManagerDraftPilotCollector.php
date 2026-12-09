@@ -185,16 +185,19 @@ final class ManagerDraftPilotCollector
             } else {
                 // Preparation has its own bounded rotating lanes; the one-off
                 // pilot retains its original recent/unanswered read contract.
-                $sql .= "AND c.project_key=? AND customer_last.created_at<=? AND ";
-                array_push($args, ProjectConfig::projectId(), $capturedAtUtc);
+                $sql .= "AND c.project_key=? AND ";
+                $args[] = ProjectConfig::projectId();
                 if ($selection['lane'] === 'fresh') {
-                    $sql .= ManagerPreparationEligibility::currentSql('customer_last','c.id');
+                    $sql .= ManagerPreparationEligibility::currentSql('customer_last','c.id',$driver);
                     array_push($args,...ManagerPreparationEligibility::window($capturedAtUtc));
-                }
-                elseif ($selection['lane'] === 'waiting') $sql .= $waiting;
-                else {
-                    $sql .= "NOT ({$waiting}) AND ".($selection['lane'] === 'active' ? "NOT ({$due})" : $due);
+                } else {
+                    $sql .= "customer_last.created_at<=? AND ";
                     $args[] = $capturedAtUtc;
+                    if ($selection['lane'] === 'waiting') $sql .= $waiting;
+                    else {
+                        $sql .= "NOT ({$waiting}) AND ".($selection['lane'] === 'active' ? "NOT ({$due})" : $due);
+                        $args[] = $capturedAtUtc;
+                    }
                 }
                 if ($conversationId === null) { $sql .= ' AND c.id>?'; $args[] = $selection['after_id']; }
             }
