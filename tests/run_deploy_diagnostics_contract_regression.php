@@ -12,7 +12,9 @@ $reset=strpos($sync,'git reset --hard');$contain=strpos($sync,'php tools/structu
 $fence=(string)file_get_contents(__DIR__.'/../tools/check_public_runtime_log_fence.sh');
 $preflight=strpos($sync,'bash tools/check_public_runtime_log_fence.sh structured_events.log');
 $upload=strpos($sync,'scp "${ssh_opts[@]}"');
-$postflight=$upload!==false?strpos($sync,'bash tools/check_public_runtime_log_fence.sh structured_events.log',$upload):false;
+$postflight=$upload!==false?strpos($sync,'python3 tools/run_deploy_sync.py',$upload):false;
+$lockedMigrations=(string)file_get_contents(__DIR__.'/../tools/deploy_locked_migrations.sh');
+$syncRunner=(string)file_get_contents(__DIR__.'/../tools/run_deploy_sync.py');
 $anonymousFence=str_contains($fence,'curl -I -sS --max-time 15 -o /dev/null')
     && str_contains($fence,'url="https://app.anytoour.ru/$1"')
     && str_contains($fence,'case "$status" in')
@@ -74,11 +76,15 @@ $checks = [
     'structured history containment runs in exact checkout sync before migrations' =>
         $reset!==false&&$contain!==false&&$reset<$contain
         && substr_count($sync,'php tools/structured_runtime_log_smoke.php;')===1
-        && str_contains($sync,"= '\$EXPECTED_SHA'; exec 8<&-; php tools/structured_runtime_log_smoke.php;")
+        && !str_contains($sync,'exec 8<&-')
+        && str_contains($sync,'cat tools/deploy_locked_migrations.sh')
+        && str_contains($lockedMigrations,'php tools/conversation_db.php migration-status --require-clean')
         && str_contains($workflow,"if: steps.sync.outcome == 'success'"),
-    'early anonymous structured log probe discards headers and accepts only denied or missing' =>
+    'early anonymous structured log probe precedes the locked migration acknowledgement' =>
         $anonymousFence && $preflight!==false && $upload!==false && $postflight!==false
-        && $preflight<$upload && $upload<$postflight,
+        && $preflight<$upload && $upload<$postflight
+        && strpos($syncRunner,'tools/check_public_runtime_log_fence.sh') < strpos($syncRunner,'remote.stdin.write(f"public_log_fence_ok=')
+        && strpos($lockedMigrations,'IFS= read -r -t 60 gate') < strpos($lockedMigrations,'deploy_locked_hotel_op migrate083'),
     'later smoke verifies the existing private boundary and rechecks its public fence' =>
         str_contains($smoke,'php tools/structured_runtime_log_smoke.php --check-only')
         && str_contains($smoke,'tmp_out.txt structured_events.log; do')
