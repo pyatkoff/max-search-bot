@@ -1,0 +1,124 @@
+name: AnyTour archive replay preflight after PR1944
+
+on:
+  push:
+    branches: [ops/qwen-1944-preflight-74596689]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-qwen-1944-preflight
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time preflight
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 745966892875759619805ef836c2353e54c66f5d
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" --arg base "$TARGET_SHA" '.created == false and .deleted == false and .forced == false and .before == $base and .after == $sha and .ref == $ref and .repository.full_name == "pyatkoff/max-search-bot"' "$GITHUB_EVENT_PATH" >/dev/null
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/qwen-1944-archive-preflight.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/qwen-1944-preflight-74596689' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'archive_preflight_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/qwen-1944-preflight-74596689')).object.sha === env.GITHUB_SHA,
+              'archive_preflight_source_changed');
+            const location = await R.readRecord(api);
+            const r = R.validateRelease(location.record).release;
+            const pr = await get('/pulls/1944');
+            R.requireValue(pr.merged === true && pr.merge_commit_sha === env.TARGET_SHA &&
+              pr.head?.sha === '081e29df81ef6e7230ba884dfa4118c805191a1c' && r.kind === 'installed' &&
+              location.record.sha === env.TARGET_SHA && r.application_sha === env.TARGET_SHA &&
+              r.release.run_id === '48271760639' && r.release.event === 'push',
+              'archive_preflight_deployment_changed');
+            await R.authenticatePublication(api, location);
+            await R.deploymentProof(api, R.installationReceipt(location.record));
+            const current = R.validateRelease((await R.readRecord(api)).record).release;
+            R.requireValue(current.application_sha === env.TARGET_SHA && current.release.run_id === r.release.run_id &&
+              (await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA,
+              'archive_preflight_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('archive_preflight_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Run the installed archive preflight once
+        env:
+          TARGET_SHA: 745966892875759619805ef836c2353e54c66f5d
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          code=0
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 70s /usr/bin/php -d display_errors=0 -d log_errors=0 tools/anytour_archive_qwen_replay.php --preflight" \
+            > "$summary" 2>/dev/null </dev/null || code=$?
+          python3 - "$summary" "$code" "$TARGET_SHA" <<'PY'
+          import json, pathlib, sys
+          path, code, target = pathlib.Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+          if not 0 < path.stat().st_size <= 1024:
+              raise SystemExit('archive_preflight_unavailable')
+          result = json.loads(path.read_bytes())
+          if code == 1 and set(result) == {'observed_at', 'state', 'stage'} and result['state'] == 'tick_failed':
+              if result['stage'] in {'ledger','bridge','project','sampling','comparison_config','source_scan','replay'}:
+                  print('ARCHIVE_QWEN_PREFLIGHT_FAILURE ' + result['stage'])
+              raise SystemExit('archive_preflight_refused')
+          if (code != 0 or set(result) != {'state', 'comparison_enabled', 'scanned'}
+              or result['state'] != 'preflight_ok' or result['comparison_enabled'] is not True
+              or type(result['scanned']) is not int or result['scanned'] not in {0, 1}):
+              raise SystemExit('archive_preflight_invalid')
+          print('ARCHIVE_QWEN_PREFLIGHT ' + json.dumps({'installed_sha':target, **result}, separators=(',', ':')))
+          PY
