@@ -13,6 +13,7 @@ import tempfile
 
 
 DEPENDENCY_ROOTS = ("config", "integrations", "migrations", "services", "tools")
+CONTENT_DEPENDENCY_FILES = ("hotel-posts-telegram-main19.php",)
 MAX_DEPENDENCY_BYTES = 8 * 1024 * 1024
 MAX_DEPENDENCIES = 2048
 
@@ -23,7 +24,7 @@ def git(app, *args):
 
 def inventory(app, sha):
     result = {}
-    records = git(app, "ls-tree", "-rz", "--full-tree", sha, "--", *DEPENDENCY_ROOTS)
+    records = git(app, "ls-tree", "-rz", "--full-tree", sha, "--", *DEPENDENCY_ROOTS, *CONTENT_DEPENDENCY_FILES)
     if not records or not records.endswith(b"\0"):
         raise ValueError("installed dependency inventory is empty or incomplete")
     entries = records[:-1].split(b"\0")
@@ -37,7 +38,8 @@ def inventory(app, sha):
         parts = name.split("/")
         if (mode not in (b"100644", b"100755") or kind != b"blob"
                 or not re.fullmatch(r"[a-zA-Z0-9._/-]+", name)
-                or parts[0] not in DEPENDENCY_ROOTS or any(p in ("", ".", "..") for p in parts)
+                or (parts[0] not in DEPENDENCY_ROOTS and name not in CONTENT_DEPENDENCY_FILES)
+                or any(p in ("", ".", "..") for p in parts)
                 or name in result):
             raise ValueError("invalid installed dependency entry")
         path = app / name
@@ -59,7 +61,7 @@ def inventory(app, sha):
             raise ValueError("installed dependency differs from the deployment commit")
         result[name] = hashlib.sha256(raw).hexdigest()
 
-    if {name.split("/")[0] for name in result} != set(DEPENDENCY_ROOTS):
+    if {name.split("/", 1)[0] for name in result if "/" in name} != set(DEPENDENCY_ROOTS):
         raise ValueError("installed dependency inventory is missing a root")
     return result
 
