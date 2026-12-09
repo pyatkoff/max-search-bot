@@ -325,6 +325,18 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       return;
     }
   }
+  const managerStyleForward = R.UNSTARTED_FORWARD_1938;
+  if (context.baseSha === managerStyleForward.sha) {
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    if (target?.head?.ref === managerStyleForward.branch) {
+      const proof = await R.proveUnstartedForward({api, pr: context.prNumber, head: context.headSha,
+        previousPr: managerStyleForward.pr, phase: context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
   const retirementForward = R.UNSTARTED_FORWARD_1839;
   if (context.baseSha === retirementForward.sha) {
     const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);

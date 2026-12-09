@@ -3687,6 +3687,28 @@ async function heartbeat1751JobVisibilityCases() {
   await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_job_invalid');
 }
 
+async function pr1938UnstartedStyleCases() {
+  const x = unstartedFixture(R.UNSTARTED_FORWARD_1938);
+  const proof = [
+    'manager2_style_guard=incompatible_release',
+    'manager2_style_guard=refused',
+    'locked_deployment_error: locked checkout/migration did not complete',
+  ];
+  x.api.jobLog = async id => {
+    equal(id, x.p.guard_job);
+    return Buffer.from(proof.map(line => T + ' ' + line).join('\n'));
+  };
+  equal(await R.proveUnstartedDeployment(x.api, 1938),
+    {previous_pr:1938, previous_sha:x.p.sha, previous_run_id:x.p.deploy, installation:'not_started'});
+  proof.push('production_sha=' + x.p.sha);
+  await refuses(() => R.proveUnstartedDeployment(x.api, 1938), 'manager2_checkout_refusal_changed');
+  proof.pop();
+  proof[0] = 'manager2_style_guard=compatible';
+  await refuses(() => R.proveUnstartedDeployment(x.api, 1938), 'manager2_checkout_refusal_changed');
+  delete x.api.jobLog;
+  await refuses(() => R.proveUnstartedDeployment(x.api, 1938), 'manager2_checkout_log_unavailable');
+}
+
 async function pr1921ContinuationCases(){
   const X=require('../tools/release_slot_1921_recovery');
   const app='597ba988608322f5cb73ea878af5f1cc96f87019', source='a'.repeat(40);
@@ -3736,7 +3758,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
+async function main(){await pr1921ContinuationCases();await pr1938UnstartedStyleCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

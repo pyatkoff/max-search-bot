@@ -270,6 +270,10 @@ jobs:
             # PR1839 stopped before SSH; the accepted PR1838 checkout is still required.
             test "$PREVIOUS_MAIN_SHA" = fda156b46a78994f54a1063dae81210a01ad85e1
             test "$EXPECTED_CHECKOUT_SHA" = 5c227717c6906f874e11eb9d50f4a7c374798f7c
+          elif [[ "$PREVIOUS_MAIN_SHA" == b1dba2b40091e2539d14a51893f18dd36d255a81 || "$EXPECTED_CHECKOUT_SHA" == 61bdbf664ab9bb21ff43f163eed9d753defc525e ]]; then
+            # The first Manager2 Ghost Text Deploy stopped before the guarded checkout.
+            test "$PREVIOUS_MAIN_SHA" = b1dba2b40091e2539d14a51893f18dd36d255a81
+            test "$EXPECTED_CHECKOUT_SHA" = 61bdbf664ab9bb21ff43f163eed9d753defc525e
           elif [[ "$PREVIOUS_MAIN_SHA" == c3307bb811aefaa964c78f855b4d5e405fd606fb ]]; then
             # PR1704 failed before sync. The earlier PR1702 checkout still needs verification.
             test "$EXPECTED_CHECKOUT_SHA" = 32155b9eb2c8606b61554951bfdc988d70bbcb39
@@ -332,6 +336,19 @@ jobs:
             exit 1
           fi
           PR1839_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 61bdbf664ab9bb21ff43f163eed9d753defc525e ]]; then
+              cat <<'PR1938_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 61bdbf664ab9bb21ff43f163eed9d753defc525e ]]; then
+            echo 'PR1938 predecessor checkout changed' >&2
+            exit 1
+          fi
+          style_links="$(dirname "$(pwd -P)")/max-search-bot-private-logs/manager2-style-releases"
+          if [[ -e "$style_links/current" || -L "$style_links/current" ]]; then
+            echo 'PR1938 predecessor stylesheet is still selected' >&2
+            exit 1
+          fi
+          PR1938_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 ]]; then
               cat <<'PR1702_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru

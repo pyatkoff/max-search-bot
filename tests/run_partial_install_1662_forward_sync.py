@@ -19,6 +19,8 @@ PR1721_MAIN = "3073195685c8d57808256af6836182262f25fead"
 PR1818_MAIN = "33ea8a0e2cb5df0313c5580753106250df57637b"
 PR1918_MAIN = "507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1"
 PR1919_MAIN = "59e30626a95fb2ec03a2bffa1c426d3211237b98"
+PR1938_MAIN = "b1dba2b40091e2539d14a51893f18dd36d255a81"
+PR1938_INSTALLED = "61bdbf664ab9bb21ff43f163eed9d753defc525e"
 PR1839_MAIN = "fda156b46a78994f54a1063dae81210a01ad85e1"
 PR1839_INSTALLED = "5c227717c6906f874e11eb9d50f4a7c374798f7c"
 PRODUCTION = "/var/www/anytoour/data/www/app.anytoour.ru"
@@ -379,6 +381,28 @@ class ProductionSync(unittest.TestCase):
                 self.calls.write_text("")
                 self.assertEqual(self.check_run(False, before=before, planned=planned), [])
                 self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), BASE)
+
+    def test_pr1938_sync_requires_an_exact_unchanged_application(self):
+        for before, planned in ((PR1938_MAIN, ""), (PR1938_MAIN, PR1938_MAIN),
+                                (BASE, PR1938_INSTALLED)):
+            with self.subTest(before=before, planned=planned):
+                self.calls.write_text("")
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+        self.pin_checkout(PR1938_MAIN)
+        self.calls.write_text("")
+        self.check_run(False, before=PR1938_MAIN, planned=PR1938_INSTALLED)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1938_MAIN)
+        self.pin_checkout(PR1938_INSTALLED)
+        self.calls.write_text("")
+        style = self.private / "manager2-style-releases"
+        style.mkdir()
+        (style / "current").symlink_to(style / "selected")
+        self.check_run(False, before=PR1938_MAIN, planned=PR1938_INSTALLED)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1938_INSTALLED)
+        (style / "current").unlink()
+        self.calls.write_text("")
+        self.check_run(True, before=PR1938_MAIN, planned=PR1938_INSTALLED)
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
     def test_pr1839_exact_main_and_installed_checkout(self):
         for before, planned in ((PR1839_MAIN, ""), (PR1839_MAIN, PR1839_MAIN),
