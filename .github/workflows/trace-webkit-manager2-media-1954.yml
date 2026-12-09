@@ -1,0 +1,56 @@
+name: Trace WebKit attachment reload and in-flight API calls
+on:
+  push:
+    branches: ['ops/verify-manager2-rollback-cross-core-1954']
+    paths: ['.github/workflows/trace-webkit-manager2-media-1954.yml']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        drain: ['false', 'true']
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    env:
+      TZ: UTC
+      QA_BROWSER_IMAGE: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      MEDIA_DRAIN_API: ${{ matrix.drain }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          chown "$(id -u):$(id -g)" "$HOME"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cp tests/visual/ops-manager2-media-trace.js "$RUNNER_TEMP/trace.js"
+          git switch --detach fad63113d243eba38fe0d4856835f9baea0b299b
+          node /opt/manager2-qa/verify-runtime.js --require-source
+          cp "$RUNNER_TEMP/trace.js" tests/visual/manager-media-compose.spec.js
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/media.json"
+          set +e
+          npx playwright test tests/visual/manager-media-compose.spec.js --browser=webkit --workers=1 \
+            --grep='attachment restoration waits for current editable authorization:' --repeat-each=24 --retries=0 --reporter=line,json
+          status="$?"
+          set -e
+          python3 - "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$status" <<'PY'
+          import json, os, sys
+          report = json.load(open(sys.argv[1]))
+          stats = report["stats"]
+          assert len(report["errors"]) == 0 and stats["expected"] + stats["unexpected"] == 96
+          assert int(sys.argv[2]) == (stats["unexpected"] > 0)
+          print("MEDIA_DRAIN_COMPARE", os.environ["MEDIA_DRAIN_API"], json.dumps(stats))
+          PY
