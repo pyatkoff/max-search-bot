@@ -444,8 +444,7 @@ final class ManagerPreparedReplyService
             // No network read after this final authorization. The job lock also
             // serializes the issuance cap against completions and other readers.
             $authorize();$pdo->beginTransaction();$started=true;
-            if(!ManagerPreparationPolicy::lockJobPolicy($pdo,$row,$automatic
-                ? static fn(): bool => self::waitingTakeOwner($pdo,$row,true)!==null : null))return self::failure('stale_context');
+            if(!ManagerPreparationPolicy::lockJobPolicy($pdo,$row))return self::failure('stale_context');
             $fresh=self::lockedJob($pdo,$row['job_id']);
             if(!$fresh||$fresh['status']!=='pending'||!self::currentRow($fresh)||!ManagerPreparedInputService::matches($e,$fresh))return self::failure('job_unavailable');
             if(!ManagerPreparationPolicy::matchesJob($pdo,$fresh))return self::failure('stale_context');
@@ -561,7 +560,8 @@ final class ManagerPreparedReplyService
             if($snapshot===null)return self::failure('stale_context');
             if($authorize!==null)$authorize();
             $pdo->beginTransaction();$started=true;
-            if(!ManagerPreparationPolicy::lockJobPolicy($pdo,$row))return self::failure('stale_context');
+            if(!ManagerPreparationPolicy::lockJobPolicy($pdo,$row,$automatic
+                ? static fn(): bool => self::waitingTakeOwner($pdo,$row,true)!==null : null))return self::failure('stale_context');
             $row=self::lockedJob($pdo,$jobId);
             if(!$row||!self::currentRow($row)||!hash_equals($row['context_revision'],$expectedRevision))return self::failure('job_unavailable');
             if($automatic){
