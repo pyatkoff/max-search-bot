@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   transfer:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '488ee65560fd581b02be1d64857d61afbc69a8b1' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -78,6 +78,7 @@ jobs:
           [[ "$app" =~ ^[a-f0-9]{40}$ ]]
           cd /var/www/anytoour/data/www/app.anytoour.ru
           test "$(git rev-parse HEAD)" = "$app"
+          printf '%s  %s\n' '39d76213927ea7f8dab0dd92106c19bdc2af7d53f4b0f79558fa3b823afb9200' '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php' | sha256sum --check --status
           dir=$(mktemp -d)
           trap 'rm -rf -- "$dir"' EXIT
           editor=tools/anytour_existing_post_max_transfer.php
