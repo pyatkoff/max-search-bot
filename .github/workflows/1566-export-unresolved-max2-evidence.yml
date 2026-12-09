@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == 'fd3d364266bdc1ff0f4202a56b41549e6e572acf' &&
+      github.event.before == '3f9b38e438a0cec0e8524ec1b92e4e092483bcbb' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -51,6 +51,7 @@ jobs:
           $archiveRows = [];
           $maxNames = [];
           $targetPosts = [];
+          $sourceRows = [];
           $exactNativeSources = [];
           $exactSourceRows = json_decode('[{"tv":116932,"source":"https://max.ru/channel_anytour/AaG15qI5McY"},{"tv":123757,"source":"https://max.ru/channel_anytour/AaG3WZNSBGM"},{"tv":1586,"source":"https://max.ru/channel_anytour/AaG3o9ayEyo"},{"tv":4522,"source":"https://max.ru/channel_anytour/AaHqDm5kaKc"},{"tv":73257,"source":"https://max.ru/channel_anytour/AaHqSnDwB0M"},{"tv":33531,"source":"https://max.ru/channel_anytour/AaHryf1LGsY"}]',true,32,JSON_THROW_ON_ERROR);
           $six = json_decode('[{"tv":116932,"url":"https://max.ru/channel_anytoour/AaI8AoecS9g","name":"Chateau Du Village"},{"tv":4522,"url":"https://max.ru/channel_anytoour/AaH0TQLCUBw","name":"Crowne Plaza Dubai Jumeirah"},{"tv":73257,"url":"https://max.ru/channel_anytoour/AaELdQ77VAQ","name":"Pullman Phu Quoc Beach Resort"},{"tv":33531,"url":"https://max.ru/channel_anytoour/AZ9avfZoZ1w","name":"Savoy Seychelles Resort & Spa"},{"tv":123757,"url":"https://max.ru/channel_anytoour/AZ6TIK9-ZiM","name":"Seher Side Quality Resort & Spa"},{"tv":1586,"url":"https://max.ru/channel_anytoour/AZ3UYNvwO0A","name":"White City Beach"}]',true,32,JSON_THROW_ON_ERROR);
@@ -128,6 +129,16 @@ jobs:
                           $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message) ?? [];
                           $caption = trim((string)($snapshot['text'] ?? ''));
                           $attachments = (array)($snapshot['attachments'] ?? []);
+                  if ($name === 'channel_anytour' && isset($sourceUrls[$url])) {
+                      $sourceRows[(int)$sourceUrls[$url]] = [
+                          'tv'=>(int)$sourceUrls[$url],
+                          'url'=>$url,
+                          'mid'=>$mid,
+                          'published_ms'=>$stamp,
+                          'media'=>array_column($attachments,'type'),
+                          'caption'=>mb_substr($caption,0,2500),
+                      ];
+                  }
                   if ($name === 'channel_anytoour') {
                       $targetPosts[$url ?: $mid] = ['mid'=>$mid,'url'=>$url,'published_ms'=>$stamp,'has_caption'=>$caption!=='',
                           'media'=>array_column($attachments,'type'),'known_tv'=>array_map('intval',array_keys($byMid[$mid]['ids']??[]))];
@@ -336,6 +347,7 @@ jobs:
               }
           }
           $out['catalog_export'] = $catalogExport;
+          $out['source_rows'] = array_values($sourceRows);
           $out['remaining_archive_class_counts'] = $classCounts;
           $out['inventory'] = $inventory;
           $detailRows = [];
@@ -439,6 +451,7 @@ jobs:
               'other': [row for row in rows if row['media'] not in (['image'], ['video'])],
               'unresolved': [row for row in rows if row['hold_reason'] == 'identity_unconfirmed'],
               'catalog': result['catalog_export'],
+              'source_rows': result['source_rows'],
               'exact_source_matches': result['exact_canonical_source_matches']['channel_anytoour'],
               'exact_caption_media_pairs': result['exact_caption_media_pairs'],
               'copied_candidates_with_old_registry_tv': result['copied_candidates_with_old_registry_tv'],
