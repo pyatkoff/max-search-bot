@@ -281,10 +281,12 @@ function acceptedLargeTelegramJournal(): array
 {
     $result = [];
     $paths = glob(OPERATIONS . '/anytour-issue1566-historical-tg-media-*-v1/receipt.jsonl') ?: [];
+    array_push($paths, ...(glob(OPERATIONS . '/anytour-issue1566-historical-tg-button-*-v2/receipt.jsonl') ?: []));
+    array_push($paths, ...(glob(OPERATIONS . '/anytour-issue1566-historical-tg-media-*-v1/publisher-media-*.jsonl') ?: []));
     need(count($paths) <= 1800, 'route_archive_file_limit');
     foreach ($paths as $path) {
         if (!is_file($path) || is_link($path) || realpath($path) !== $path || filesize($path) > 8000000
-            || !preg_match('~/anytour-issue1566-historical-tg-media-([1-9][0-9]*)-v1/receipt\.jsonl\z~D',$path,$match)) continue;
+            || !preg_match('~/anytour-issue1566-historical-tg-(?:media|button)-([1-9][0-9]*)-v[12]/(?:receipt|publisher-media-[0-9]+)\.jsonl\z~D',$path,$match)) continue;
         $f = fopen($path,'rb');
         if (!$f || !flock($f,LOCK_SH | LOCK_NB)) {
             if (is_resource($f)) fclose($f);
@@ -299,11 +301,16 @@ function acceptedLargeTelegramJournal(): array
             $tvid = positive($event['row']['hotel_id'] ?? $event['row']['hotel'] ?? $event['hotel_id'] ?? null);
             if ($tvid) $ids[$tvid] = true;
             $time = $event['at_utc'] ?? null;
-            if (($event['state'] ?? '') === 'accepted' && ($event['receipt']['public_readback_verified'] ?? false) === true
-                && is_string($time) && preg_match('/\A2026-[0-9]{2}-[0-9]{2}T[0-9:+]+\z/D',$time)) $accepted = $time;
+            $publicV36 = ($event['state'] ?? '') === 'accepted' && ($event['receipt']['public_readback_verified'] ?? false) === true;
+            $legacyTerminal = ($event['state'] ?? '') === 'native_and_registry_verified' && ($event['ok'] ?? false) === true
+                && ($event['photo_caption_button_verified'] ?? false) === true && ($event['hotel_id_verified'] ?? false) === true;
+            if (($publicV36 || $legacyTerminal) && is_string($time) && preg_match('/\A2026-[0-9]{2}-[0-9]{2}T[0-9:+]+\z/D',$time)) $accepted = $time;
         }
         fclose($f);
-        if ($accepted !== null && count($ids) === 1) $result[$match[1]][array_key_first($ids)] = $accepted;
+        if ($accepted !== null && count($ids) === 1) {
+            $id = array_key_first($ids);
+            if (!isset($result[$match[1]][$id]) || $accepted < $result[$match[1]][$id]) $result[$match[1]][$id] = $accepted;
+        }
     }
     return $result;
 }

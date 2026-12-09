@@ -164,7 +164,7 @@ def main():
                         'hold_existing_large_route_mismatch' if same is not None else
                         'native_ready_requires_current_direct_admission' if len(matched)==1 else
                         'hold_missing_or_ambiguous_native_evidence')
-        route.append({'tvid':ident,'route_status':route_status,'v36_journal_pre_cutoff':ident in v36_pre_cutoff,'native_candidates':[
+        route.append({'tvid':ident,'route_status':route_status,'transfer_journal_pre_cutoff':ident in v36_pre_cutoff,'native_candidates':[
             {'mid':r['mid'],'url':r['url'],'transfer_marked':r['native_transfer_marked']} for r in matched]})
     summary = {
         'app':inv['app'],'registry_observed_at':inv['observed_at'],'feed_observed_at':datetime.now(timezone.utc).isoformat(),
@@ -174,8 +174,8 @@ def main():
         'old':mode_counts(old,canonical,by_side),'outside_all_feeds':mode_counts(absent,canonical,by_side),
         'unverified_small_max_with_archive_hint':sum(r['scope']=='small_max' and not r['tvid'] and bool(r['archive_candidates']) for r in inv['rows']),
         'canonical_batch_count':len(groups),'canonical_batches_failed':sum(digest is None for _,digest in checked),
-        'route_current':{'registry_large_bound_tvid':len(large_public),'v36_journal_before_0011_msk_tvid':len(v36_pre_cutoff),
-            'v36_journal_before_0011_msk_status':dict(Counter(r['route_status'] for r in route if r['v36_journal_pre_cutoff'])),
+        'route_current':{'registry_large_bound_tvid':len(large_public),'transfer_journal_before_0011_msk_tvid':len(v36_pre_cutoff),
+            'transfer_journal_before_0011_msk_status':dict(Counter(r['route_status'] for r in route if r['transfer_journal_pre_cutoff'])),
             'status':dict(Counter(r['route_status'] for r in route)),
             'transfer_marked_outside_old_route':sum(r['route_status']=='native_ready_requires_current_direct_admission'
                 and any(z['transfer_marked'] for z in r['native_candidates']) for r in route)},

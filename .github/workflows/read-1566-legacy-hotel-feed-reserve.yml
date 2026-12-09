@@ -1,7 +1,7 @@
-name: "#1566 Legacy inventory with archive and effective route reconciliation"
+name: "#1566 Legacy inventory with dated Telegram transfer receipts"
 on:
   push:
-    branches: [ops/1566-legacy-hotel-feed-readonly-20261210-reconcile]
+    branches: [ops/1566-legacy-hotel-feed-readonly-20261210-reconcile-transfer-journals]
 permissions:
   contents: read
 jobs:
