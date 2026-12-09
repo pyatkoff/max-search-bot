@@ -55,6 +55,12 @@ function stage(releases, version, bytes) {
   }
 }
 
+function requireBundledUi(root) {
+  const releases = path.join(root, 'manager2-ui-releases');
+  requireThat(!fs.lstatSync(path.join(releases, 'pending.json'), {throwIfNoEntry:false}) &&
+    !fs.lstatSync(path.join(releases, 'current'), {throwIfNoEntry:false}), 'manager2_ui_selected');
+}
+
 function main(args) {
   const contractOption = '--contract-sha256=';
   const hasApprovedContract = args.at(-1)?.startsWith(contractOption);
@@ -75,6 +81,7 @@ function main(args) {
     const approved = application_sha;
     requireThat(SHA256.test(approved), 'invalid_manager2_style_operation');
     return withLock(releases, () => {
+      requireBundledUi(root);
       const installed = applicationHead(app);
       if (fs.lstatSync(releases, {throwIfNoEntry:false})) {
         privateDirectory(releases);
@@ -106,6 +113,7 @@ function main(args) {
     const actual = currentVersion(releases);
     let from, to, state;
     if (activate) {
+      requireBundledUi(root);
       from = previous;
       to = package_sha256 + '-' + contract_sha256;
       state = 'activated';
