@@ -64,7 +64,9 @@ final class ManagerGhostTextTelemetry
             AND s.event_type IN ('manager_waiting_ghost_at_take','manager_ghost_shown','manager_ghost_accepted','manager_ghost_edited')
             AND ".$clock." >= ? AND ".$clock." < ?
             ORDER BY s.id DESC LIMIT 2001");
-        $q->execute([$from,$until]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+        $q->bindValue(1,$from,PDO::PARAM_INT);
+        $q->bindValue(2,$until,PDO::PARAM_INT);
+        $q->execute();$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
         $complete=count($rows)<=2000;
         $takes=[];
         $ui=array_fill_keys(self::UI,[]);
