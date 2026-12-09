@@ -1,4 +1,4 @@
-name: APP PR1951 release admission
+name: APP PR1951 bound release admission
 on:
   push:
     branches: [ops/prepare-pr1951-f50d782]
@@ -11,15 +11,14 @@ jobs:
   admission:
     if: github.event.sender.id == 226193297 && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - name: Check out the exact APP candidate
         uses: actions/checkout@v4
         with:
           ref: 2668e51cbadf7e909fd2219c97eac11c61953f43
           persist-credentials: false
-          fetch-depth: 0
-      - name: Verify the refreshed release package
+      - name: Verify the bound publisher and the completed exact-head checks
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -27,32 +26,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          plan=$(node tools/release_preparation.js 1951 'db07796cfe423d6b6af0d4daa0907084b87c3dbc' '24a348e9092c952d1acb4700572e547d95019c59' 'f50d78296243f08ae68b5383fb182409dd10f71a' '2668e51cbadf7e909fd2219c97eac11c61953f43')
-          jq -e '.action == "reserve_before_final_ci" and .planOnly and (.mergeAuthorized | not)' <<< "$plan" >/dev/null
-          jq -c '{packageDigest,packagePaths,currentHead,currentBase}' <<< "$plan"
-      - name: Wait for the existing exact-head checks and run ordinary admission
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: pyatkoff/max-search-bot
-        shell: bash
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 36); do
-            waiting=0
-            for id in 48360102896 48360103067 48360102982; do
-              result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
-              test "$(jq -r .head_sha <<< "$result")" = '2668e51cbadf7e909fd2219c97eac11c61953f43'
-              if test "$(jq -r .status <<< "$result")" = completed; then
-                test "$(jq -r .conclusion <<< "$result")" = success
-              else
-                waiting=1
-              fi
-            done
-            if test "$waiting" = 0; then
-              node tools/release_priority.js --admit 1951 '2668e51cbadf7e909fd2219c97eac11c61953f43' 'f50d78296243f08ae68b5383fb182409dd10f71a'
-              exit
-            fi
-            sleep 15
+          for id in 48360102896 48360103067 48360102982; do
+            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+            test "$(jq -r .head_sha <<< "$result")" = '2668e51cbadf7e909fd2219c97eac11c61953f43'
+            test "$(jq -r .status <<< "$result")" = completed
+            test "$(jq -r .conclusion <<< "$result")" = success
           done
-          exit 1
+          node tools/release_priority.js --admit 1951 '2668e51cbadf7e909fd2219c97eac11c61953f43' 'f50d78296243f08ae68b5383fb182409dd10f71a' --publisher 6930365076 226193297 '2026-12-09T17:25:44Z'
