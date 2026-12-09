@@ -14,8 +14,8 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '0000000000000000000000000000000000000000' &&
-      github.event.created == true && github.event.forced == false &&
+      github.event.before == 'e5febd19da022195d222167bf5ad372f2339d9b2' &&
+      github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 7
