@@ -166,4 +166,179 @@ $finished=monitor_hook_apply_attempt_readback($attemptParent,$attemptChild,array
     array_fill_keys(array_keys($oldFeeds),'target'),1700000000);
 reliability_check($finished['pending']===null && $finished['holds']===[]
     && $finished['completed'][$attemptId]['feed_operation']==='original-feed','exact_five_surface_readback_complete');
+
+// Evaluate the actual batch driver with in-memory post receipts and a feed transport.
+// The CLI, SSH, server filesystem and real providers are outside this fixture.
+$batchDriver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$timingStart=strpos($batchDriver,'function hook_measure(');
+$timingEnd=strpos($batchDriver,'function hook_read(',$timingStart);
+$batchStart=strpos($batchDriver,'const HOOK_FEED_BATCH_SIZE');
+$batchEnd=strpos($batchDriver,'/** Order publication work',$batchStart);
+reliability_check($timingStart!==false&&$timingEnd!==false&&$batchStart!==false&&$batchEnd!==false,'batch_driver_source_missing');
+eval(substr($batchDriver,$timingStart,$timingEnd-$timingStart).substr($batchDriver,$batchStart,$batchEnd-$batchStart));
+function hook_need(bool $condition,string $error):void { monitor_price_require($condition,$error); }
+function hook_append($lock,array $state):void { $GLOBALS['batchFixture']['persisted']=$state; }
+function hook_journal(string $operation):?array { return $GLOBALS['batchFixture']['receipts'][$operation]??null; }
+function hook_read(string $path,int $maximum):string { return $GLOBALS['batchFixture']['files'][basename($path)]; }
+function hook_verify_public_feed(string $url,string $hash,?int $deadline):void {
+    $fixture=&$GLOBALS['batchFixture'];
+    $fixture['https_reads']++;
+    hook_need(!$fixture['offline'],'hook_public_feed_readback_pending');
+    hook_need(hash('sha256',$fixture['files'][basename($url)])===$hash,'fixture_bad_public_hash');
+}
+define('HOOK_WRITER_B64',base64_encode('fixture-feed-writer'));
+define('HOOK_EDITOR_B64',base64_encode('fixture-editor'));
+function hook_child(string $source,array $env,?array &$failure=null):array {
+    $fixture=&$GLOBALS['batchFixture'];
+    if($source==='fixture-editor'){
+        $fixture['post_calls']++;
+        return [];
+    }
+    reliability_check($source==='fixture-feed-writer','unexpected_batch_child');
+    $fixture['feed_calls']++;
+    $raw=base64_decode($env['PUBLIC_STATIC_FEED_INPUT_B64'],true);
+    reliability_check(hash('sha256',$raw)===$env['PUBLIC_STATIC_FEED_INPUT_SHA256'],'batch_payload_hash');
+    $input=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+    $updates=[];
+    foreach($input['price_updates'] as $binding){
+        $updates[]=monitor_price_confirmed_journal(hook_journal($binding['operation']),$binding,time());
+    }
+    foreach($input['files'] as $file){
+        $old=$fixture['files'][$file['name']];
+        $new=base64_decode($file['content_base64'],true);
+        reliability_check(hash('sha256',$old)===$file['expected_previous_sha256']
+            &&hash('sha256',$new)===$file['sha256']
+            &&monitor_price_render_feed($old,$updates,$file['name'],monitor_price_time($input['generated_at']))===$new,'batch_exact_writer_cas');
+        $fixture['files'][$file['name']]=$new;
+    }
+    return [];
+}
+function reliability_fixture_start(int $count, ?int $now=null):array {
+    $files=[
+        'hotel-posts-telegram.xml'=>['tg'], 'hotel-posts-max.xml'=>['max'], 'hotel-posts-all.xml'=>['tg','max']
+    ];
+    foreach($files as $name=>$platforms){
+        $offers='';
+        foreach(range(1,1055) as $tv)foreach($platforms as $platform){
+            $offers.='<offer id="'.$platform.'_'.$tv.'"><url>https://example.test/'.$platform.'/'.$tv.'</url><description>Offer '.$tv.'</description></offer>';
+        }
+        $files[$name]='<?xml version="1.0" encoding="UTF-8"?>'."\n".'<yml_catalog date="2026-12-09 07:00"><shop><offers>'.$offers."</offers></shop></yml_catalog>\n";
+    }
+    $now??=time();$cycle=monitor_hook_nightly_gate([],$now,gmdate('c',$now),'481001')['cycle'];
+    $dateFrom=gmdate('Y-m-d',$now+86400);$departure=gmdate('Y-m-d',$now+10*86400);
+    $journals=[];$pendingRows=[];
+    foreach(range(1,$count) as $tv){
+        $scope=['tourvisorHotelIds'=>[$tv],'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB',
+            'nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>$dateFrom,'dateTo'=>$departure];
+        $offer=['price'=>100000+$tv,'recordId'=>hash('sha256',(string)$tv),'tourvisorHotelId'=>$tv,'departureId'=>1,
+            'adults'=>2,'childrenCount'=>0,'currency'=>'RUB','nights'=>7,'tourId'=>(string)$tv,'roomType'=>'standard','mealId'=>7,
+            'departureDate'=>$departure,'currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,'availabilityVerified'=>false,
+            'fuelIncluded'=>null,'source'=>'scheduled_monitor','priceKind'=>'listing_observation','ageSecondsAtExport'=>60,'expiresAt'=>gmdate('c',$now+900)];
+        $snapshot=['format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor','source'=>'scheduled_monitor',
+            'observationWindowHours'=>36,'supplierRequests'=>0,'writes'=>0,'timeBasis'=>'database-relative; stored observation timezone is not asserted',
+            'sourceUrl'=>'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php','scope'=>$scope,
+            'item'=>['tourvisorHotelId'=>$tv,'state'=>'observed','offers'=>[$offer]],'generatedAt'=>gmdate('c',$now)];
+        $price=monitor_price_observation($snapshot,$tv,$now);
+        $operation=monitor_price_operation($price);
+        $binding=['tourvisor_hotel_id'=>$tv,'offer_ids'=>['max'=>'max_'.$tv,'telegram'=>'tg_'.$tv],
+            'posts'=>['max'=>'https://example.test/max/'.$tv,'telegram'=>'https://example.test/tg/'.$tv],
+            'destinations'=>['max'=>'https://example.test/max/'.$tv,'telegram'=>'https://example.test/tg/'.$tv]];
+        $template="✈️ Туры в Hotel ".$tv."\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]"
+            ."\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура";
+        $text=monitor_hook_draft($template,$price);
+        $posts=[];
+        foreach($binding['posts'] as $platform=>$url){
+            $posts[]=['state'=>'confirmed','provider_write_attempts'=>1,'receipt'=>['platform'=>$platform,'state'=>'sent',
+                'publication_id'=>2*$tv+(int)($platform==='max'),'version_id'=>100+$tv,'message_id'=>(string)$tv,
+                'existing_message_reused'=>true,'body_photo_button_verified'=>true,'monitor_price'=>$price,
+                'text'=>$text,'text_sha256'=>hash('sha256',$text),'post_url'=>$url]];
+        }
+        $manifest=hash('sha256',$operation);
+        $journals[$operation]=['operation'=>$operation,'feed_binding'=>$binding,'manifest_hash'=>$manifest,
+            'monitor_snapshot'=>$snapshot,'posts'=>$posts,'complete'=>true];
+        $pendingRows[$tv]=['operation'=>$operation,'tourvisor_hotel_id'=>$tv,'collector_cycle'=>monitor_hook_preflight_cycle_identity($cycle),
+            'at'=>gmdate('c',$now),'attempt_readback'=>['manifest_hash'=>$manifest],'requires_feed55'=>false];
+    }
+    $GLOBALS['batchFixture']=['offline'=>false,'revoked'=>false,'receipts'=>$journals,'files'=>$files,'feed_calls'=>0,'post_calls'=>0,'https_reads'=>0];
+    return [['pending'=>null,'completed'=>[],'nightly_cycle'=>$cycle,'schema'=>1],
+        ['updated_pairs'=>0,'updates'=>[],'deferred'=>[]],$pendingRows];
+}
+function reliability_fixture_permit(?array &$permit=null):void {
+    hook_need(!$GLOBALS['batchFixture']['revoked'],'fixture_revoked');
+    $permit=[];
+}
+function reliability_fixture_edit(array &$state,array &$out,array $pending):void {
+    hook_fresh_write_permit($out,'reliability_fixture_permit');
+    hook_child(base64_decode(HOOK_EDITOR_B64,true),[]);
+    $state['pending']=$pending;
+    hook_stage_feed_pair($state,null,hook_journal($pending['operation']));
+}
+$comparison=[];
+$fixtureTime=time();
+foreach([1,HOOK_FEED_BATCH_SIZE] as $size){
+    [$state,$out,$rows]=reliability_fixture_start(105,$fixtureTime);
+    $elapsed=hrtime(true);
+    foreach($rows as $pending){
+        reliability_fixture_edit($state,$out,$pending);
+        if(count($state['feed_batch']['pairs'])===$size)hook_flush_feed_batch($state,null,'fixture',$out,'reliability_fixture_permit',null);
+    }
+    hook_flush_feed_batch($state,null,'fixture',$out,'reliability_fixture_permit',null);
+    $outcome=$GLOBALS['batchFixture'];
+    $comparison[$size]=['pairs'=>$out['updated_pairs'],'edits'=>$outcome['post_calls'],'flushes'=>$outcome['feed_calls'],
+        'https_reads'=>$outcome['https_reads'],'elapsed_ms'=>(int)round((hrtime(true)-$elapsed)/1e6),'phases'=>hook_phase_metrics($out['timings_ms'])];
+    $normalized=array_map(static fn(string $xml)=>preg_replace('/<yml_catalog date="[^"]+">/','<yml_catalog>',$xml),$outcome['files']);
+    if($size===1)$singleFiles=$normalized;
+    else reliability_check($singleFiles===$normalized,'batch_changed_exact_offer_bytes');
+}
+reliability_check($comparison[1]['flushes']===105&&$comparison[1]['https_reads']===315
+    &&$comparison[10]['flushes']===11&&$comparison[10]['https_reads']===33
+    &&$comparison[1]['edits']===105&&$comparison[10]['edits']===105&&$comparison[10]['pairs']===105,'batch_did_not_flush_exactly_and_once');
+
+[$state,$out,$rows]=reliability_fixture_start(2);
+reliability_fixture_edit($state,$out,$rows[1]);
+$GLOBALS['batchFixture']['revoked']=true;
+$edit=static function()use(&$state,&$out,$rows):void{reliability_fixture_edit($state,$out,$rows[2]);};
+$flush=static function()use(&$state,&$out):void{hook_flush_feed_batch($state,null,'fixture',$out,'reliability_fixture_permit',null);};
+reliability_reject($edit,'fixture_revoked');
+reliability_reject($flush,'fixture_revoked');
+reliability_check($GLOBALS['batchFixture']['post_calls']===1&&$GLOBALS['batchFixture']['feed_calls']===0
+    &&$state['pending']===null&&$state['feed_batch']['started']===null,'write_after_revocation');
+$GLOBALS['batchFixture']['revoked']=false;
+hook_flush_feed_batch($state,null,'fixture',$out,'reliability_fixture_permit',null,true,static fn(int $id):array=>['state'=>'sent','version_id'=>999]);
+reliability_check($GLOBALS['batchFixture']['post_calls']===1&&$GLOBALS['batchFixture']['feed_calls']===0
+    &&$state['completed']===[]&&!isset($state['feed_batch'])&&$out['deferred'][0]['reason']==='confirmed_post_version_changed_before_feed',
+    'changed_post_version_republished');
+
+// Verify the pinned editor compares its live version with the preloaded manifest
+// before any provider request, and the parent classifies the refusal as no-write.
+$editorSource=file_get_contents(__DIR__.'/update-commercial-price-20261104-remaining1.php');
+reliability_check(preg_match('/^\h*if\(\$monitorMode\)\{need\(.*monitor_publication_version_changed.*\}$/m',$editorSource,$versionGate)===1,
+    'editor_live_version_gate_missing');
+function need(bool $ok,string $reason):void { hook_need($ok,$reason); }
+$editCalls=0;
+$runVersionGate=static function(int $liveVersion)use($versionGate,&$editCalls):void{
+    $monitorMode=true;$done=null;$r=['expected_version_id'=>11,'expected_post_url'=>'https://example.test/1'];
+    $p=['version_id'=>$liveVersion,'snapshot'=>['post_url'=>$r['expected_post_url']]];
+    eval($versionGate[0]);
+    $editCalls++;
+};
+reliability_reject(static fn()=>$runVersionGate(12),'monitor_publication_version_changed');
+reliability_check($editCalls===0&&monitor_hook_local_preflight_failure(['exit_code'=>2,'error'=>'monitor_publication_version_changed']),
+    'new_post_version_was_not_held_before_provider');
+$runVersionGate(11);
+reliability_check($editCalls===1,'original_post_version_rejected');
+
+[$state,$out,$rows]=reliability_fixture_start(2);
+foreach($rows as $row)reliability_fixture_edit($state,$out,$row);
+$GLOBALS['batchFixture']['offline']=true;
+reliability_reject($flush,'hook_public_feed_readback_pending');
+reliability_check($state===$GLOBALS['batchFixture']['persisted']&&$state['pending']===null&&$state['completed']===[]
+    &&$state['feed_batch']['started']['ids']===[1,2],'failed_readback_lost_batch_evidence');
+$GLOBALS['batchFixture']['offline']=false;
+$recovered=['updated_pairs'=>0,'updates'=>[],'deferred'=>[]];
+hook_flush_feed_batch($state,null,'fixture',$recovered,static function():void{throw new RuntimeException('unexpected_mutation_after_readback_failure');},null,true);
+reliability_check($GLOBALS['batchFixture']['post_calls']===2&&$GLOBALS['batchFixture']['feed_calls']===1
+    &&$recovered['reconciled_prior_feed_pairs']===2&&$recovered['updated_pairs']===0&&count($state['completed'])===2
+    &&!isset($state['feed_batch'])&&$state['nightly_cycle']['state']==='budget_exhausted','https_recovery_replayed_a_write_or_lost_terminal');
+echo 'MONITOR_PRICE_FEED_BATCH_FIXTURE '.json_encode($comparison,JSON_THROW_ON_ERROR)."\n";
 echo 'MONITOR_PRICE_RELIABILITY_OK checks='.$checks.' history_bytes='.$largeBytes." local_fixture_only=1 production_writes=0\n";

@@ -117,7 +117,7 @@ $pins=[];foreach(range(1,23) as $id)$pins['fixture-'.$id.'.php']=sha1('fixture-'
 define(__NAMESPACE__.'\HOOK_ACCEPTED_BASE',str_repeat('a',40));
 define(__NAMESPACE__.'\HOOK_RUNTIME_PINS_B64',base64_encode(json_encode($pins,JSON_THROW_ON_ERROR)));
 define(__NAMESPACE__.'\HOOK_WRITER_B64',base64_encode('fixture-writer'));
-foreach(['hook_need','hook_git','hook_runtime','hook_measure','hook_finish_feed','hook_verify_public_feed'] as $name)define_source(source_function($driver,$name));
+foreach(['hook_need','hook_git','hook_runtime','hook_measure','hook_phase_metrics','hook_finish_feed','hook_verify_public_feed'] as $name)define_source(source_function($driver,$name));
 foreach(['need','read_git'] as $name)define_source(source_function($inspector,$name));
 foreach(['monitor_hook_order','monitor_hook_can_start_pair','monitor_hook_snapshot_refresh_due'] as $name)define_source(source_function($contract,$name));
 function runtime_replies(string $head):array {
@@ -296,6 +296,11 @@ $result['out']['admission_stop_reason']='hook_native_permit_changed_stop';
 check(!isset(run_promoted_reserve_fixture($result)['primary_yielded_for_promoted']),
     'revoked_permit_admitted_promoted_writer');
 unset($result['out']['admission_stop_reason']);
+$result['out']['primary_stopped_for_feed_flush']=true;
+$fixture['clock']=1200;
+check(run_promoted_reserve_fixture($result)['primary_yielded_for_promoted']===true,
+    'early_final_flush_left_promoted_reserve_unused');
+unset($result['out']['primary_stopped_for_feed_flush']);
 $fixture['clock']=1270;
 check(!isset(run_promoted_reserve_fixture($result)['primary_yielded_for_promoted']),
     'promoted_admitted_without_time_left');
