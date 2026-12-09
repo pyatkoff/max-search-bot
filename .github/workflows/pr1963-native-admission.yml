@@ -1,0 +1,50 @@
+name: APP PR1963 read-only release admission
+on:
+  push:
+    branches: [ops/admit-pr1963-telegram-b190c865]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: b190c8657e39cc847cad7b86601d85bd5dbe4415
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/1963")
+          test "$(jq -r .head.sha <<< "$pr")" = 'b190c8657e39cc847cad7b86601d85bd5dbe4415'
+          test "$(jq -r .base.sha <<< "$pr")" = '1e588bc3a3a742abbd49ea99d14cb765d849347c'
+          test "$(jq -r .draft <<< "$pr")" = false
+          for id in 48380825135 48380825235 48380825157; do
+            for poll in {1..28}; do
+              result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+              test "$(jq -r .head_sha <<< "$result")" = 'b190c8657e39cc847cad7b86601d85bd5dbe4415'
+              if test "$(jq -r .status <<< "$result")" = completed; then
+                test "$(jq -r .conclusion <<< "$result")" = success
+                break
+              fi
+              test "$poll" -lt 28
+              sleep 15
+            done
+          done
+          slot=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076")
+          updated=$(jq -er 'select(.id==6930365076 and .user.id==226193297 and .body=="PR1954: установлено, выпуск свободен") | .updated_at' <<< "$slot")
+          node tools/release_priority.js --admit 1963 'b190c8657e39cc847cad7b86601d85bd5dbe4415' '1e588bc3a3a742abbd49ea99d14cb765d849347c'
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" \
+            | jq -e --arg updated "$updated" 'select(.id==6930365076 and .user.id==226193297
+                and .body=="PR1954: установлено, выпуск свободен"
+                and .updated_at==$updated) | {id,owner_id:.user.id,body,updated_at}'
