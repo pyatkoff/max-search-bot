@@ -270,6 +270,9 @@ jobs:
             # PR1839 stopped before SSH; the accepted PR1838 checkout is still required.
             test "$PREVIOUS_MAIN_SHA" = fda156b46a78994f54a1063dae81210a01ad85e1
             test "$EXPECTED_CHECKOUT_SHA" = 5c227717c6906f874e11eb9d50f4a7c374798f7c
+          elif [[ "$PREVIOUS_MAIN_SHA" == b1dba2b40091e2539d14a51893f18dd36d255a81 ]]; then
+            # The style guard refused PR1938 before changing the installed checkout.
+            test "$EXPECTED_CHECKOUT_SHA" = 61bdbf664ab9bb21ff43f163eed9d753defc525e
           elif [[ "$PREVIOUS_MAIN_SHA" == c3307bb811aefaa964c78f855b4d5e405fd606fb ]]; then
             # PR1704 failed before sync. The earlier PR1702 checkout still needs verification.
             test "$EXPECTED_CHECKOUT_SHA" = 32155b9eb2c8606b61554951bfdc988d70bbcb39
@@ -332,6 +335,16 @@ jobs:
             exit 1
           fi
           PR1839_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 61bdbf664ab9bb21ff43f163eed9d753defc525e ]]; then
+              cat <<'PR1938_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          test "$(git rev-parse HEAD)" = 61bdbf664ab9bb21ff43f163eed9d753defc525e || exit 1
+          style_root="../max-search-bot-private-logs/manager2-style-releases"
+          for entry in current pending.json; do
+            test ! -e "$style_root/$entry" && test ! -L "$style_root/$entry" || exit 1
+          done
+          test "$(sha256sum manager2/assets/manager2.css | cut -d' ' -f1)" = 698966e6a632cae03a64c3464889f7f986bd69449facdd38bdf5f2c9f561b7c9 || exit 1
+          PR1938_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 ]]; then
               cat <<'PR1702_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
