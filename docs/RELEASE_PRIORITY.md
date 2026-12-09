@@ -101,6 +101,38 @@ the existing owner, not automatic proof of an incident. A metric alone is not an
 incident. Incident priority does not skip any CI, data protection or active
 publisher. Do not create an issue or another approval chain merely for priority.
 
+## Prepare a completed package once, before final CI
+
+Manager2 PR1912 demonstrated repeated full CI on unchanged package bytes while
+unrelated releases advanced main. Use the existing publisher's read-only
+preparation command before refreshing a completed, reviewed product package:
+
+```sh
+GITHUB_REPOSITORY=pyatkoff/max-search-bot node tools/release_preparation.js PR REVIEWED_BASE REVIEWED_HEAD CURRENT_BASE CURRENT_HEAD
+```
+
+All four exact Git commits must be available in the server/GitHub checkout.
+The reviewed pins come from the original owner-approved package, not just
+whatever is currently on the branch. The command authenticates the unchanged
+old/new Git blob, mode and path tuple for every change, rejects overlaps with
+main and checks the existing canonical predecessor and priority admission.
+It refuses an occupied/unconfirmed predecessor rather than triggering another
+unnecessary final CI. It uses no write capability and never grants merge or
+deployment authorization. No prior CI is reused for the changed main.
+
+The existing product owner consumes a fresh plan only: for `refresh_once`,
+integrate the returned main into the same PR using the existing expected-head
+CAS, verify the resulting unchanged package and run the command again with
+the new exact head. For `reserve_before_final_ci`, verify the current
+main/head/body once more, then save the proposed single existing v1 marker
+using the current PR metadata owner. Do not copy the marker across a head/base
+change; an existing marker (even expired) prevents automated renewal. If the
+PR changes or another reservation wins, stop. The existing full current-head
+CI, final --admit, sole publisher acquisition, branch protection, installation
+and terminal proof all remain mandatory. No new writer, scheduler, queue or
+CI bypass is introduced. This is a preparatory CLI; it is not wired to
+automatic publisher writes in this revision.
+
 ## Existing required checks
 
 The required `regression` aggregate first requires every existing gate.
