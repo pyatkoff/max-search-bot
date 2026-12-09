@@ -1,0 +1,205 @@
+name: "#1566 Fresh read-only TV127349 second-channel preflight"
+on:
+  push:
+    branches: [ops/1566-tv127349-preflight-db077-20261209]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.sender.id == 226193297 &&
+      github.event.created == true && github.event.forced == false &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Prepare exact read-only target proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+
+          $out=['ok'=>false,'provider_writes'=>0,'db_writes'=>0,'new_posts'=>0,'ad_writes'=>0];
+          $root='/var/www/anytoour/data/www/app.anytoour.ru';
+          $sha='db07796cfe423d6b6af0d4daa0907084b87c3dbc';
+          $targetMid='mid.ffffbe59992f6fed019f0d62d9545fd5';
+          $targetUrl='https://max.ru/channel_anytoour/AZ8NYtlUX9U';
+          $targetChannel='-72182945320979';
+          $sourceMid='mid.ffffb6caf0606fed01a1ec04cd72164b';
+          $sourceUrl='https://max.ru/channel_anytour/AaHsBM1yFks';
+          $sourceChannel='-80492244209683';
+          $hotel=127349;
+          $sourcePublication=2379;
+          $targetMs=1782636009812;
+          $expectedArchiveSha='78cc617481fde85a7aa63fdb9a1787cd3468649a0e864bf73df3f35a75a8bbcf';
+          $lease=null;
+          try {
+              if (getcwd()!==$root || trim((string)shell_exec('git rev-parse HEAD 2>/dev/null'))!==$sha
+                  || trim((string)shell_exec('git status --porcelain --untracked-files=no 2>/dev/null'))!=='') {
+                  throw new RuntimeException('installed_app_changed');
+              }
+              $leasePath='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              if (!is_file($leasePath) || is_link($leasePath)) throw new RuntimeException('editor_lock_unavailable');
+              $lease=fopen($leasePath,'rb');
+              if (!is_resource($lease) || !flock($lease,LOCK_SH|LOCK_NB)) throw new RuntimeException('editor_busy');
+              clearstatcache(true,$leasePath); $named=lstat($leasePath); $held=fstat($lease);
+              if (!is_array($named) || !is_array($held) || $named['dev']!==$held['dev'] || $named['ino']!==$held['ino']) {
+                  throw new RuntimeException('editor_lock_changed');
+              }
+              ob_start();
+              try {
+                  require $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRuntime.php';
+                  require_once $root.'/services/ChannelPostEntryService.php';
+              } finally { ob_end_clean(); }
+              $db=ConversationDb::connection();
+              $db->exec('START TRANSACTION READ ONLY');
+              $registry=new ChannelPostRegistryService($db);
+              if (!defined(ChannelPostRegistryService::class.'::REVIEWED_MAX_SECOND_CHANNEL')
+                  || ChannelPostRegistryService::REVIEWED_MAX_SECOND_CHANNEL!==$targetChannel
+                  || !defined(ChannelPostRegistryService::class.'::REVIEWED_MAX_SINGLE_VIDEO_DATES_CTA')
+                  || ChannelPostRegistryService::REVIEWED_MAX_SINGLE_VIDEO_DATES_CTA!==true
+                  || !method_exists($registry,'registerReviewedMaxMediaPublication')
+                  || !method_exists($registry,'reviewedMaxMediaReadbackReceipt')) {
+                  throw new RuntimeException('installed_second_channel_fence_missing');
+              }
+              $channel=$registry->channel('anytour','max','id9704048781_1_bot',$targetChannel);
+              $auth=$channel ? (new ChannelPostButtonTransport())->verifyChannel(
+                  ['expected_public_url'=>'https://max.ru/channel_anytoour']+$channel) : [];
+              if ((int)($channel['id']??0)!==3) {
+                  throw new RuntimeException('second_channel_registry_missing');
+              }
+              if (($auth['state']??null)!=='ready') {
+                  throw new RuntimeException('second_channel_rights_not_ready');
+              }
+              if (($channel['button_text']??null)!==ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA) {
+                  throw new RuntimeException('second_channel_cta_not_ready');
+              }
+              $read=static function(string $mid,string $chat): array {
+                  $r=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+                  $m=$r['data']??null;
+                  if (!empty($r['transport_error']) || ($r['http']??0)!==200 || !is_array($m)
+                      || ($m['body']['mid']??null)!==$mid || (string)($m['recipient']['chat_id']??'')!==$chat
+                      || ($m['recipient']['chat_type']??null)!=='channel') throw new RuntimeException('native_identity_unconfirmed');
+                  $s=ChannelPostIncomingAdapter::maxSnapshot($m);
+                  if (!is_array($s)) throw new RuntimeException('native_snapshot_unavailable');
+                  return [$m,$s];
+              };
+              [$targetMessage,$target]=$read($targetMid,$targetChannel);
+              [$sourceMessage,$source]=$read($sourceMid,$sourceChannel);
+              $stable=[];
+              foreach (($target['attachments']??[]) as $attachment) {
+                  $id=(string)($attachment['video_id']??$attachment['photo_id']??'');
+                  $stable[]=[(string)($attachment['type']??''),$id];
+              }
+              $archiveSha=hash('sha256',json_encode([$targetMid,(int)($targetMessage['timestamp']??0),trim((string)($target['text']??'')),
+                  $stable,$target['keyboard']??[],$target['markup']??[]],JSON_THROW_ON_ERROR));
+              if (($target['post_url']??null)!==$targetUrl || (int)($targetMessage['timestamp']??0)!==$targetMs
+                  || !hash_equals($expectedArchiveSha,$archiveSha) || array_column($target['attachments']??[],'type')!==['video']
+                  || count($stable)!==1 || !preg_match('/\A[0-9]+\z/D',$stable[0][1]) || !empty($target['keyboard'])
+                  || !empty($targetMessage['link']) || !ChannelPostIncomingAdapter::maxVideoTokenValid($target['attachments'][0]['token']??null)) {
+                  throw new RuntimeException('target_archive_changed');
+              }
+              $sourceRow=$registry->publication($sourcePublication);
+              $resolved=is_array($sourceRow) ? ChannelPostEntryService::resolve('max',(string)($sourceRow['start_payload']??''),$registry) : null;
+              $button=is_array($sourceRow) ? ChannelPostButtonTransport::buttonUrl($sourceRow) : '';
+              $label=is_array($sourceRow) ? ChannelPostButtonTransport::buttonLabel($sourceRow) : '';
+              $map=json_decode((string)file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),true,32,JSON_THROW_ON_ERROR);
+              $binding=$map['bindings_by_post_id'][(string)$sourcePublication]??[];
+              if (!is_array($sourceRow) || ($sourceRow['state']??null)!=='sent'
+                  || (int)($sourceRow['publication_id']??0)!==$sourcePublication || ($sourceRow['external_message_id']??null)!==$sourceMid
+                  || (int)($sourceRow['snapshot']['metadata']['hotel_catalog_id']??0)!==$hotel
+                  || (int)($binding['hotel_id']??0)!==$hotel || ($binding['post_url']??null)!==$sourceUrl
+                  || ($source['post_url']??null)!==$sourceUrl || !ChannelPostIncomingAdapter::containsOnlyButton($source,$button,$label)
+                  || !is_array($resolved) || (int)($resolved['publication_id']??0)!==$sourcePublication
+                  || (int)($resolved['snapshot']['metadata']['hotel_catalog_id']??0)!==$hotel) {
+                  throw new RuntimeException('canonical_source_changed');
+              }
+              $q=$db->prepare("SELECT COUNT(*) FROM post_publications p JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id WHERE p.post_channel_id IN (3,4) AND (p.external_message_id=? OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id'))=?)");
+              $q->execute([$targetMid,(string)$hotel]); $conflicts=(int)$q->fetchColumn(); $q->closeCursor();
+              $q=$db->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
+              $q->execute([$sourcePublication]); $sourceHeld=(int)$q->fetchColumn(); $q->closeCursor();
+              $lock=ChannelPostRegistryService::reviewedMaxMediaLockName($targetMid,$targetChannel);
+              $q=$db->prepare('SELECT IS_FREE_LOCK(?)'); $q->execute([$lock]); $targetLockFree=(int)$q->fetchColumn()===1; $q->closeCursor();
+              $receiptDir='/var/www/anytoour/data/channel-post-operations/'.$lock;
+              $protected=json_decode((string)file_get_contents($root.'/config/promoted_hotel_price_targets.json'),true,32,JSON_THROW_ON_ERROR);
+              $promoted=array_values(array_filter($protected,static fn(array $r): bool =>
+                  ($r['platform']??null)==='max' && ((int)($r['hotel_id']??0)===$hotel || ($r['url']??null)===$targetUrl)));
+              if ($conflicts!==0 || $sourceHeld!==0 || !$targetLockFree || file_exists($receiptDir) || $promoted!==[]) {
+                  throw new RuntimeException('target_source_or_ad_protection_busy');
+              }
+              $json=static fn(array $v): string => json_encode($v,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+              $plan=['kind'=>'same_hotel_media_button','hotel'=>$hotel,'hotel_name'=>'DoubleTree Mangroovy El Gouna',
+                  'target_mid'=>$targetMid,'target_ms'=>$targetMs,'target_url'=>$targetUrl,
+                  'target_fingerprint'=>ChannelPostIncomingAdapter::contentFingerprint($target),
+                  'source_publication'=>$sourcePublication,'source_version'=>(int)$sourceRow['version_id'],
+                  'source_content_hash'=>(string)$sourceRow['content_hash'],'source_mid'=>$sourceMid,'source_url'=>$sourceUrl,'caption'=>'',
+                  'target_media'=>['video'],'target_media_order_sha256'=>hash('sha256',$json($stable)),
+                  'target_caption_sha256'=>hash('sha256',(string)$target['text']),
+                  'target_markup_sha256'=>hash('sha256',$json($target['markup']??[]))];
+              $out += ['application_sha'=>$sha,'observed_at'=>gmdate(DATE_ATOM),'editor_rights'=>true,
+                  'channel_config_version'=>(int)$channel['config_version'],'shared_mutex_free'=>true,
+                  'target_mysql_lock_free'=>true,'registry_conflicts'=>0,'source_held'=>0,
+                  'promoted_price_protection_matches'=>0,'target_mid'=>$targetMid,'target_url'=>$targetUrl,
+                  'source_mid'=>$sourceMid,'source_url'=>$sourceUrl,'source_version'=>(int)$sourceRow['version_id'],
+                  'archive_sha256'=>$archiveSha,'plan'=>$plan,'plan_sha256'=>hash('sha256',$json($plan)),'ok'=>true];
+              $db->rollBack();
+          } catch(Throwable $e) {
+              $message=$e->getMessage();
+              $out['reason']=preg_match('/\A[a-z_]{3,80}\z/D',$message)?$message:get_class($e);
+          } finally {
+              if (is_resource($lease)) fclose($lease);
+          }
+          echo 'TV127349_PREFLIGHT ',json_encode($out,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),"\n";
+          exit($out['ok']?0:2);
+          PHP
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          PY
+      - name: Read exact installed target and source
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/result.json || test -s pub/result.json
+          cat pub/result.json
+          grep -q '^TV127349_PREFLIGHT .*"ok":true' pub/result.json
