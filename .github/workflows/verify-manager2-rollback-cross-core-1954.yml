@@ -1,0 +1,30 @@
+name: Reproduce Manager2 rollback across a CORE update
+on:
+  push:
+    branches: ['ops/verify-manager2-rollback-cross-core-1954']
+    paths: ['.github/workflows/verify-manager2-rollback-cross-core-1954.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run the identical scenario on both implementations
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_name='Manager2 can replace and roll back an overlay after an unrelated CORE release'
+          node --test --test-name-pattern "$test_name" tests/run_manager2_ui_activation_regression.js
+          git show be5eb3109896e653a6f6e4f1e3b10e2ab6db4ebd:tools/manager2_ui_activation.js > tools/manager2_ui_activation.js
+          set +e
+          node --test --test-name-pattern "$test_name" tests/run_manager2_ui_activation_regression.js | tee "$RUNNER_TEMP/manager2-before.log"
+          before_status="${PIPESTATUS[0]}"
+          set -e
+          test "$before_status" = 1
+          grep -F 'manager2_version_requires_core' "$RUNNER_TEMP/manager2-before.log"
+          echo 'Manager2 comparison: prior code refused the unchanged CORE contract; updated code activated and rolled back.'
