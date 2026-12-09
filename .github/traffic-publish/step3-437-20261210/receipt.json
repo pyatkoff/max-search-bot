@@ -1,0 +1,2295 @@
+{
+  "approved_sha256": "f9f37d96d282e662c3d9f19f39ccc2502be5c7252236a5c418bd6d3d306dc453",
+  "mode": "no_price",
+  "covers": [
+    {
+      "offer_id": "tg_113788",
+      "tvid": 113788,
+      "mid": 220,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_113788.png",
+      "sha256": "730d299b244a6aec6eaf05caf772790fd498a550cbff1f214d1c090e4d1c9059",
+      "source_photo_sha256": "3c195e6845df2ccaccd493b67abdb059ea95719888a69cee244cb1e498786fb0",
+      "name": "SAFIR MARSA MATROUH",
+      "destination": "Египет"
+    },
+    {
+      "offer_id": "tg_2414",
+      "tvid": 2414,
+      "mid": 907,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2414.png",
+      "sha256": "cff2895bce9f4464da591ae6f7ed753a788f4ce9718a70f3563dc3f7430919ec",
+      "source_photo_sha256": "6382db5edab02987ea7385e60852297581d6c362315c4e0967f96721031a093a",
+      "name": "ADAARAN SELECT HUDHURAN FUSHI",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_45674",
+      "tvid": 45674,
+      "mid": 922,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_45674.png",
+      "sha256": "a43c77ebba106eb78a95b5324755721172bc0d1579c522e1776dd66764b87f79",
+      "source_photo_sha256": "9a41412fa400a71c948b80e99df95cd515647fc776a4f929c007b44e855d401e",
+      "name": "W15 WELIGAMA",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_13841",
+      "tvid": 13841,
+      "mid": 951,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_13841.png",
+      "sha256": "18d3e3a8ed837798db22fc9fef298bb9e33d6a9bcceeebdbd94feeb12d36ff37",
+      "source_photo_sha256": "7ddc6f07a452090072b4828d215e0455386ed921fcef154db39ef46beafc8f08",
+      "name": "SUNDAY MANGROVE CORNICHE HOTEL",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_67402",
+      "tvid": 67402,
+      "mid": 1042,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_67402.png",
+      "sha256": "c4d74eaa121eb0eb0a75154dfe7e78af9d6926b1fee53b01cbae535501163338",
+      "source_photo_sha256": "1a95a6e58105c41b3e7a8b0656b274c5f5a9c3b5bb7a9e4360a3babd1179a39e",
+      "name": "GRAND PLAZA MOVENPICK MEDIA CITY DUBAI",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_2244",
+      "tvid": 2244,
+      "mid": 1043,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2244.png",
+      "sha256": "64831911e20bf24372568e9f23324fbf8d2a9c19f9a558d1fd1e013b54662462",
+      "source_photo_sha256": "68cde94e7fb2025941a53a86144a455856cdbb5f49b16662a16832884e259c6e",
+      "name": "ROBINSON NOBILIS",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_2423",
+      "tvid": 2423,
+      "mid": 1049,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2423.png",
+      "sha256": "1ab00bd3a3328d9e255b4e13a0f0dd271242593a6c485ee52153c312731706ba",
+      "source_photo_sha256": "6f76505467b8426ebb93a748895401496b91b9dff9fc979e6536acf671c7038e",
+      "name": "BANYAN TREE MALDIVES VABBINFARU",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_26062",
+      "tvid": 26062,
+      "mid": 1061,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_26062.png",
+      "sha256": "5973421d3ceecf819fc156b6838808fcc32755d054fb83739d80996198045e50",
+      "source_photo_sha256": "c70729bfb0e11337289680aedb434051116ae7690ec6897f7c8549647abe5aa9",
+      "name": "DIAMONDS THUDUFUSHI",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_2805",
+      "tvid": 2805,
+      "mid": 1107,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2805.png",
+      "sha256": "58861d64784872d47397e7d6d469cbd51eb74f2cf406e65f8dd8826777d141a7",
+      "source_photo_sha256": "fe97e48185873b99109b18f82c886455c7ebd1fd7cb18742d04d25285e37068e",
+      "name": "CLUB BENTOTA",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_8978",
+      "tvid": 8978,
+      "mid": 1111,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8978.png",
+      "sha256": "2cce954fa260f6d5c42eb1efe99daf5439193cb2594d0dad32986361c30c78b7",
+      "source_photo_sha256": "9e3cb723828f23185c60919b619aa17a9ead49603cc01114b89e9ea8076f277f",
+      "name": "SHERATON KHALIDIYA HOTEL",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_45152",
+      "tvid": 45152,
+      "mid": 1115,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_45152.png",
+      "sha256": "669086c158d5f82be950c12b74d1c39d16f4f73cd446746cfd916449221112b3",
+      "source_photo_sha256": "99353a5b66c7b9f5ecb406ca3cb56a3e7d9cec4a4b0d4129fef4bc6447ccbd7a",
+      "name": "HYATT PLACE BANIYAS SQUARE",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_1670",
+      "tvid": 1670,
+      "mid": 1118,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_1670.png",
+      "sha256": "82c57880829d2b1ce511df3788920d1238b57a2e62e08523ecd5178eb5812d41",
+      "source_photo_sha256": "c962481991c59f4ba6fe9d58b39173cba726cbe7c46df1921fa53548f6930f43",
+      "name": "KAYA MARIS HOTEL",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_229",
+      "tvid": 229,
+      "mid": 1136,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_229.png",
+      "sha256": "e7565c83d608a599e72ed2d450d61ebecdbd4f34014b18daaf2f9c337c5ea9e2",
+      "source_photo_sha256": "b8a9907a0a1cbd5c2b9307d4f22dd46b19c3f06607b00659c02a251e53a88ad5",
+      "name": "THE GRAND HOTEL HURGHADA",
+      "destination": "Египет"
+    },
+    {
+      "offer_id": "tg_111554",
+      "tvid": 111554,
+      "mid": 1142,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_111554.png",
+      "sha256": "64791784a414bece33f9403454f56b0ab59b7524705624438a905d592980e4cf",
+      "source_photo_sha256": "09865d1dd224c5d5caab1b92e3c398036e8ac9101011417d359cbfc6ce709aac",
+      "name": "GOLDEN LOTUS LUXURY HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_590",
+      "tvid": 590,
+      "mid": 1143,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_590.png",
+      "sha256": "9bfe1f0fa58c10264b18c7e9bd38219abc3dc147de289140340623d3591d4cab",
+      "source_photo_sha256": "814fd5377a4e439033ef318267721a303a9f8e6cbd31a387a63dad26f676b13b",
+      "name": "BURASARI PATONG",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_24925",
+      "tvid": 24925,
+      "mid": 1144,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_24925.png",
+      "sha256": "7e541adf9f1e3933e28dc36367a93e34f8a1a49967d4a1d76b3de0c10cd3bf2d",
+      "source_photo_sha256": "ef27ec688add11637670ed03f7ae7c397b31003a8d1b8f097ea83998518c011e",
+      "name": "THE LEAF ON THE SANDS BY KATATHANI",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_57631",
+      "tvid": 57631,
+      "mid": 1145,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_57631.png",
+      "sha256": "f465ed1be01268c1bdbfcb87d7ab8428b6aecb083d9b04f1816a3b52000b075a",
+      "source_photo_sha256": "b06bdfecc917a9a6ad0d8013bd996d977a2bdbdd066553d915f5c4c61869f158",
+      "name": "LIBERTY CENTRAL SAIGON CITYPOINT",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_37936",
+      "tvid": 37936,
+      "mid": 1149,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_37936.png",
+      "sha256": "e59f982831fd077689eb5eaab2a1d552455f872e12464e158f573409d724d9c0",
+      "source_photo_sha256": "02a4f63c23e817586d34b5ab0a6bebcd1f4a984c87b354d271a5836239c92821",
+      "name": "MUONG THANH HOLIDAY MUINE HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_49251",
+      "tvid": 49251,
+      "mid": 1150,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_49251.png",
+      "sha256": "5543abcfc6a372941cb57c16025a5562ea1d66fd3014bc10762d3cd012859b9c",
+      "source_photo_sha256": "cc67c612dafca32a0e494a0c7c26a8d4c3593a146f3922417d7ebc8d9c4c8d4b",
+      "name": "NOVOTEL BANGNA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_67243",
+      "tvid": 67243,
+      "mid": 1152,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_67243.png",
+      "sha256": "ad086acf936b1bbf3aed4fd95656db9d55ade71fff9b7ca518d299ef818a74f4",
+      "source_photo_sha256": "e9744315e9ea7550b8ceb71a8b87a1c9450a9df91b86292f538cbc3a51e1a684",
+      "name": "RAMADA PLAZA BY WYNDHAM CHAO FAH",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_40908",
+      "tvid": 40908,
+      "mid": 1153,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_40908.png",
+      "sha256": "6552fa8378dd00f1f62cd9d32acabff513ace74c8172d7d83fbfa78a9abd2e52",
+      "source_photo_sha256": "1dfdf05d1071fcbc5c32c836aec5f764056aa0c142157fb16e57f99ffb4fe24b",
+      "name": "NOVOTEL BANGKOK ON SIAM SQUARE",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_81379",
+      "tvid": 81379,
+      "mid": 1154,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_81379.png",
+      "sha256": "207847b8bf2ecb7014f9ba79b08e5511d623b0bb798d0775703caa8eeb5b6d8f",
+      "source_photo_sha256": "7b0e24d992449353be45e8c8adc0880f2cf54e205e51506a2a383e8b00df8198",
+      "name": "GRAND GOSIA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_4369",
+      "tvid": 4369,
+      "mid": 1155,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4369.png",
+      "sha256": "48148370c6f613a74c51bb7190163d4f4fa24896d15ae47b7dd88a09020e58eb",
+      "source_photo_sha256": "a5d3ce88e6e27895de8b7184609a33c07a7d83df2562183a3b8fc31a9dc2e429",
+      "name": "RAMADA D MA BANGKOK",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_43513",
+      "tvid": 43513,
+      "mid": 1156,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_43513.png",
+      "sha256": "c1fd1088ec043c1dc63408cf8f5573712a9dd12a15277f010735af00c051deb2",
+      "source_photo_sha256": "dd733ba5807c12109ae674081e97c83f2630fbbd53ff8f0fae8381690262fb5e",
+      "name": "DENDRO GOLD HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_55569",
+      "tvid": 55569,
+      "mid": 1157,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_55569.png",
+      "sha256": "428ded72eaec59a0453cc0565fb09d90d4d6ddc25ad9459c5afc55d27c112c74",
+      "source_photo_sha256": "19299eca45c2902aa99c547353aaae2c1e54e8fe7c3e20534eb8b248b054adad",
+      "name": "MERCURE CHIANG MAI",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_83124",
+      "tvid": 83124,
+      "mid": 1158,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_83124.png",
+      "sha256": "10e76e35235a7385ffda61c5c9dba621c533b113f86bab88210496856aecfda8",
+      "source_photo_sha256": "57c36c57ff23121223d1ef9a1d9cbff44dd81d5ad603f4c942dcd9c09c322a50",
+      "name": "GRAND TOURANE NHA TRANG HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_15859",
+      "tvid": 15859,
+      "mid": 1159,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_15859.png",
+      "sha256": "14fd2a0679ab62a041c2a46f7404b442f84877903a3eca591a4f9a2ab4af5924",
+      "source_photo_sha256": "06a0c929ae3b57629d6810be6359a8270080ee290b01d181699874d8fdd4510c",
+      "name": "GRAND VUNG TAU",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_23760",
+      "tvid": 23760,
+      "mid": 1160,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_23760.png",
+      "sha256": "0c1a6f2384637642c4f880598bfe15dc306d6686c16da183dcb94826658a6898",
+      "source_photo_sha256": "6c216bcc8d7ec380ac8e885835b3d030ab9ac51de1417cd172b8865429b14997",
+      "name": "NOVOTEL SAIGON CENTRE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_57721",
+      "tvid": 57721,
+      "mid": 1161,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_57721.png",
+      "sha256": "68783642a9b8329be11b752a0d295832a6d363e322eccc3bf848ca33383f86ce",
+      "source_photo_sha256": "c7436f1742871c4654049f5d38bd7196e94b8029a01adbedaed0d34540607a11",
+      "name": "BEYOND PATONG",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_108039",
+      "tvid": 108039,
+      "mid": 1163,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_108039.png",
+      "sha256": "15fac29de76c5c89034052e7eef2297ab8346bdb334c1a02d30797b8b452815c",
+      "source_photo_sha256": "9fa25d4ef984e0191ea250b9137690eced506d6a4a989bea2d06f5f29561fe59",
+      "name": "MERCURE SAMUI CHAWENG TANA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_2063",
+      "tvid": 2063,
+      "mid": 1164,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2063.png",
+      "sha256": "ac57e86aa619f4e19ff7bd4fa3d6c28c9596441d8ee805960e22730140ef31a7",
+      "source_photo_sha256": "559de85dcaeef8e8e97a725b1a9f879293dda9aeb57f41ce4baab219437d083e",
+      "name": "RAMADA BY WYNDHAM PHUKET SOUTHSEA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_111709",
+      "tvid": 111709,
+      "mid": 1165,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_111709.png",
+      "sha256": "aa89ed5d8a4c5fb069aa162a56671fc9e38138731693566ac8c00c351430de1f",
+      "source_photo_sha256": "dece5f877d28f663bb9eba3d260b96a211c940d68c6485c6f678611b2285bdc9",
+      "name": "GOLDEN SUN DANANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_54732",
+      "tvid": 54732,
+      "mid": 1166,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_54732.png",
+      "sha256": "2a992fd469deaae633a382c1dd41eb7f45417e9c6e949701d9e15c2e6371b266",
+      "source_photo_sha256": "7c3b08da8fb6b45e4cb044eaf72a4e2b45043f8cddc499dd543f729eccd4ead1",
+      "name": "GRAND SEA DANANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_116764",
+      "tvid": 116764,
+      "mid": 1167,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_116764.png",
+      "sha256": "f49b8832777f3bf57ffe80fb26f90ef0ca97dc720514907981f46bc9136b51e1",
+      "source_photo_sha256": "8d0cdbd0e8f120c380bda71c13b4cb8f167008d0a17457d84905bf70d6d4c44f",
+      "name": "KOVA DIAMOND HOTEL DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_103222",
+      "tvid": 103222,
+      "mid": 1168,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_103222.png",
+      "sha256": "716b06b0d598dbc892fc32615eec81da1ef6af7e5b4ddcbc4a4aa81506a724fb",
+      "source_photo_sha256": "605d293d74dc79742288ffaa6010d42c94f9d086bde58948266d203c7877b953",
+      "name": "WYNDHAM GARDEN HOIAN",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_43537",
+      "tvid": 43537,
+      "mid": 1169,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_43537.png",
+      "sha256": "bcee254e660d0e32fc03a8819d87edfaf5ff39e9ab3f4bb3018f6ea7a006f391",
+      "source_photo_sha256": "c233d05536a02266fe053dfe0567298e0874494c5f5754cb4d73b82c139557e6",
+      "name": "MUONG THANH HOLIDAY HOI AN HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_70572",
+      "tvid": 70572,
+      "mid": 1170,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_70572.png",
+      "sha256": "81602b53fb870f8ca502e097ca592e6b8bc9202dbf1dad8a2d5d15e8c6267eda",
+      "source_photo_sha256": "7dca45a911df6be3505cee6786260f23fdd1eb9b7b7168fea9cbce68eb71f01c",
+      "name": "TMS HOTEL DA NANG BEACH",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_116721",
+      "tvid": 116721,
+      "mid": 1171,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_116721.png",
+      "sha256": "f2d5b1f0007e3aecf315158858ef4e87c766ea98f2fd22343880de511027f778",
+      "source_photo_sha256": "ba1d7002d72dbb6928fe310ee9945fb56e42ab7a5a4447e3a7ec3c2111caa925",
+      "name": "SHILLA MONOGRAM QUANGNAM DANANG RESORT",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_116893",
+      "tvid": 116893,
+      "mid": 1172,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_116893.png",
+      "sha256": "f57d802d0a7a50a25a9b76ede25b09f6c6bca0e5b290388d9cfc48f7f9aaea2b",
+      "source_photo_sha256": "25cdcb0e20729026f7a752c63cd66a723af47a6b9b50329a0d5020ebef7c0065",
+      "name": "HOI AN MEMORIES RESORT & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_7838",
+      "tvid": 7838,
+      "mid": 1173,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_7838.png",
+      "sha256": "ed53a44c4b9ebf43548a5bf69abbc3b51b36df070a0f49620d3ec8aa2270a0c7",
+      "source_photo_sha256": "bd08d38528dcbeed42651502982bf44cf9b7b002c72759bbfef653971af896e8",
+      "name": "ANDARA RESORT & VILLAS",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_44432",
+      "tvid": 44432,
+      "mid": 1174,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_44432.png",
+      "sha256": "c7d06ec4144e3d4a8efd6f525adf5c30f1c32e36a87d3daeec68246a14b43dad",
+      "source_photo_sha256": "a4c1a3448a5d9586f26c38e1a441d7219dd4004ef66ef80636ebc21a17a55be8",
+      "name": "CHAMPA ISLAND NHA TRANG RESORT HOTEL & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_104497",
+      "tvid": 104497,
+      "mid": 1175,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_104497.png",
+      "sha256": "99a392b4383c440f8308b72d52c20fbd72c81f1ccbcb6728c92deb33de7d16ce",
+      "source_photo_sha256": "6377cf0e3ee0e86ead012b4a18d4d87b077af6be7a18dbe733c6387e75284d70",
+      "name": "DA NANG MIKAZUKI JAPANESE RESORTS & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_783",
+      "tvid": 783,
+      "mid": 1176,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_783.png",
+      "sha256": "fd5bcddd299744fbebbdde3ae3036d46dafd6ea710e5f61adcd95e8d7e3cd3d7",
+      "source_photo_sha256": "c8e6f5b5b4b9cba019fcdc1ce2d31720266220c9fa1ecc6080472fad27480405",
+      "name": "SAREERAYA VILLAS & SUITES",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_43789",
+      "tvid": 43789,
+      "mid": 1177,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_43789.png",
+      "sha256": "b5f771b982c84f3af92d4c22642128c35f22b42323d3c3ff765c758053bb999d",
+      "source_photo_sha256": "24c2e7e5eb1742c56192bb381c67c696925b35b96c337173bb0bc88598351e67",
+      "name": "BANDARA POOL VILLAS PHUKET",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_68025",
+      "tvid": 68025,
+      "mid": 1178,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_68025.png",
+      "sha256": "4353897b0d708a8d5604e7679fc50a74d0c8220378872c6cfe9b03c9ae64cf13",
+      "source_photo_sha256": "371394ba341717c0eacc6f2362257a225bf53249b20d140acae8053acf6a0ef5",
+      "name": "KALIMA RESORT & VILLAS KHAO LAK",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_126329",
+      "tvid": 126329,
+      "mid": 1179,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_126329.png",
+      "sha256": "2668d10921a369c269d3cc83eeb2ed5a22fcff8178e2fc3e418f86cc3d7720e2",
+      "source_photo_sha256": "b94f53a8b61a23604fadc9b3747570eaa8386eb999e09401a1c5b7d6d6232e61",
+      "name": "THE BLOSSOM RESORT ISLAND DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_37940",
+      "tvid": 37940,
+      "mid": 1180,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_37940.png",
+      "sha256": "a3f30628029f593035be770e3b5d4e04a849f871969aca6ef118610f976efb9a",
+      "source_photo_sha256": "66036a1ed0342ef3ddf3ad2964b229ef7ddb36c5dd04bb6d760046581169b0d2",
+      "name": "RIVIERA BEACH RESORT CAM RANH",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_57086",
+      "tvid": 57086,
+      "mid": 1181,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_57086.png",
+      "sha256": "ce19184cd53220eb67daf6f8be49e2f9336e4fc6b1b4ce2181b219616f34b393",
+      "source_photo_sha256": "f89a7c8526cf9b447e529dbb438326da018eff01974dacae44f8d4135f81bf40",
+      "name": "SWANDOR HOTELS & RESORTS CAM RANH",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_77986",
+      "tvid": 77986,
+      "mid": 1182,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_77986.png",
+      "sha256": "250fe60636f9e2c73a81d37b02f74ea9342e12f4362291bcb2415daeb71f4ac1",
+      "source_photo_sha256": "33c74bc088f666844355eda0340a64f992a627ea7333ee8ef5fbea01f04daed8",
+      "name": "CENTARA MIRAGE RESORT MUI NE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_22664",
+      "tvid": 22664,
+      "mid": 1183,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_22664.png",
+      "sha256": "0e8367e4ebc9ab9815d75fa8347d73b652803ef0c02a52b238b54b54946facee",
+      "source_photo_sha256": "114055922756a63f079b47c23a5f3db8ddc6315d94a2f753788728d802865dbf",
+      "name": "PATTAYA MODUS BEACHFRONT RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_63684",
+      "tvid": 63684,
+      "mid": 1184,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_63684.png",
+      "sha256": "dcdf482891208f7d11ba10aeb2752b9e307b816939fe1ce7b1cafb61ca8c5814",
+      "source_photo_sha256": "5d3a60ac1ddfdc0511633c331ddd3b28fb9e220271a0c90e42482c7bc9c2d6a4",
+      "name": "THE NALOD DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_66525",
+      "tvid": 66525,
+      "mid": 1185,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_66525.png",
+      "sha256": "b2614b13ee97c6adff699785693e2024d65b044d3ae40c11a0cdcf3639d5af54",
+      "source_photo_sha256": "20aceae2a5f66c7d3906bf4483da41c51f5bc561235c45b8572fb3dfc4d5ca21",
+      "name": "DLG HOTEL DANANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_78860",
+      "tvid": 78860,
+      "mid": 1187,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_78860.png",
+      "sha256": "d20dbe366d8bc2d90f3db7d8c6e194e4a44ff1f54749850dd8b4b6e25a3b140e",
+      "source_photo_sha256": "cc72bbfb761e413fdd68dc49fa5e00049a5cbdc19916953ac602f8bc8e7fbbef",
+      "name": "CROWNE PLAZA PHU QUOC STARBAY",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_79076",
+      "tvid": 79076,
+      "mid": 1188,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_79076.png",
+      "sha256": "80d3a03c936e1b748133debd33c0274c954c05700dcac73d67d36bfda0134aa4",
+      "source_photo_sha256": "13a16a10348c988a3f301bfa901cd92f095d6af55af207ee274eeac76fd36b50",
+      "name": "HILTON DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_115740",
+      "tvid": 115740,
+      "mid": 1189,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_115740.png",
+      "sha256": "37afae176d841163aed17d1eb57de3012af1a766db98a58782c41357f7efcffc",
+      "source_photo_sha256": "7bc8d5a67d621085207a36d23186da31ee4d4fbeef6ec6a0f2fb259942743a6d",
+      "name": "AWAKEN DANANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_142309",
+      "tvid": 142309,
+      "mid": 1190,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_142309.png",
+      "sha256": "15f95371e62977774b59b48f591404c4e4d2f3db607bad3f11ba7b3ed461ab8e",
+      "source_photo_sha256": "d24aca695db3a135a7bd4af317f3920634b143f7236062b4dd333735ffffb897",
+      "name": "NESTA CELIA HOTEL DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_671",
+      "tvid": 671,
+      "mid": 1191,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_671.png",
+      "sha256": "eb62ab734120c1abbc45de1430d60c257a4e49d543c8ea38946333d50754b790",
+      "source_photo_sha256": "a8f60abd4dae3bfae90e67808190dedcc222b9c05f0ecbf5a457f906d223099f",
+      "name": "KAMALAYA KOH SAMUI",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_47496",
+      "tvid": 47496,
+      "mid": 1192,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_47496.png",
+      "sha256": "09cf93a54de8340c439c0921a588fd58b1bd3c8789435c27d393ce5f3572c3f7",
+      "source_photo_sha256": "7d358b6d07f0308d1f8c241bd36ae2b8dae7af4db5d20e874b1e20c978d3984d",
+      "name": "THE HAVEN KHAO LAK ADULTS ONLY 12+",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_7470",
+      "tvid": 7470,
+      "mid": 1193,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_7470.png",
+      "sha256": "2328eb8c53addc398c1aa044e4963ddea7d5c7ba14bce1009fab1f00b55e61d9",
+      "source_photo_sha256": "1bbb01831c50225766f7718de5bd1ae3493cf2fab70ddb52654f0c718a2fd3fc",
+      "name": "THE IMPERIAL VUNG TAU",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_109849",
+      "tvid": 109849,
+      "mid": 1194,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_109849.png",
+      "sha256": "4fde670585079d32361a1a9a35994ba77bcf21ca16a1e31aeb2b8c8249078e52",
+      "source_photo_sha256": "330e63dd2a7e77cfd8e578dbede2f9391be32a39dfe29ed123193dc8d810c8de",
+      "name": "MANDALA CHAM BAY MUI NE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_66637",
+      "tvid": 66637,
+      "mid": 1195,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_66637.png",
+      "sha256": "cb9be67730336fed4ea02b3d0c8b9db15608d8b6bff69f9b8faadcaf70852e42",
+      "source_photo_sha256": "b1504ba6cf282f9dcc41553f957d9a41934804a8c29c6c664add968d2c12dd9b",
+      "name": "NHA TRANG HORIZON HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_70031",
+      "tvid": 70031,
+      "mid": 1197,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_70031.png",
+      "sha256": "42c45849683cb662b577ec31380d72d3ba34dc5321305f7d3ccd9ad9db7d3baa",
+      "source_photo_sha256": "d82612b3f7ab9d9db133a7bbc7407a60a0024163fa23f31105347eb5baff4863",
+      "name": "REGALIA GOLD HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_112751",
+      "tvid": 112751,
+      "mid": 1198,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_112751.png",
+      "sha256": "28eda20e2fc6f6190de570f916c4fd343fcb9f501f474f6671a4b99900226179",
+      "source_photo_sha256": "88f96ec3e6494109673e557a76d02a62257a8ff02df0b2b84aa06f4724418c11",
+      "name": "SIAM MANDARINA HOTEL",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_9228",
+      "tvid": 9228,
+      "mid": 1200,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_9228.png",
+      "sha256": "413a2a3a8c8dc4c18b128be637860b032c27586fde3940a6be9dbe754a59c632",
+      "source_photo_sha256": "34d6d77203fc0c60524e4f44d2425f88ff1de331d1646517d62e3cb24fc6bcd8",
+      "name": "HOI AN COCO RIVER RESORT & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_109852",
+      "tvid": 109852,
+      "mid": 1202,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_109852.png",
+      "sha256": "f928963b0b3880c37908ffdd121a6aa10e058a972c440f25d515b395ffa2c11d",
+      "source_photo_sha256": "a57b7dab54b9f82560b8d6a46c56a8f45577644cd176d40587a183797f5e48c2",
+      "name": "DAD RESORT PHU QUOC",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_60132",
+      "tvid": 60132,
+      "mid": 1204,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_60132.png",
+      "sha256": "9f4c21465384ad521c37fa57da72a34664415b9bd434a9c07607442e51ed712f",
+      "source_photo_sha256": "977228e0bf336b16fdabf6af10a47b7dc43e5a0bfea184226beda7a1673352b4",
+      "name": "HOI AN CENTRAL BOUTIQUE HOTEL & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_65249",
+      "tvid": 65249,
+      "mid": 1205,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_65249.png",
+      "sha256": "5b29d90c9bf4b18d501741947c745fb72d6ff95e146ba18f5bd58c4d8606ad5d",
+      "source_photo_sha256": "b614b651fd260aad2c70e3401d824069a418f971713183ef9880c6fd58dcc4a1",
+      "name": "HOI AN ROSEMARY BOUTIQUE HOTEL & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_103130",
+      "tvid": 103130,
+      "mid": 1206,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_103130.png",
+      "sha256": "a9d3d1edf127e8ee2bbac0b75656a95329312a391689f51a26c9f1b8b4c839d7",
+      "source_photo_sha256": "676a6398d9b01df2bb60015df3066cd743e098854d8f113c42b49745bda2a5f2",
+      "name": "HOI AN BLUE SKY BOUTIQUE HOTEL & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_58474",
+      "tvid": 58474,
+      "mid": 1207,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_58474.png",
+      "sha256": "bc8558b31110e97a8f61fd0e719bdf792f4c19d2c4629d50f7b263d4e9a238d8",
+      "source_photo_sha256": "8c069cdfa008d313bf16ac9be95c733704400dfe47b997737d88bbdfb149f16c",
+      "name": "RISEMOUNT PREMIER RESORT",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_71248",
+      "tvid": 71248,
+      "mid": 1208,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_71248.png",
+      "sha256": "fb1e28209f6bf513a6a05bd9ac0bd9d377bfe5f66f8e9ec8a6765e9eb2ff882b",
+      "source_photo_sha256": "d20ecc604c0b818dc61d9c7050592624ec52374c77fff2062444ecc87703fb4b",
+      "name": "NAVADA BEACH HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_126102",
+      "tvid": 126102,
+      "mid": 1209,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_126102.png",
+      "sha256": "0af60e7e49f2bc34a03f61be40b0413819eba42ba1f9f5eb2b0760c442d2992e",
+      "source_photo_sha256": "73de02746edd63c346eaab92c071c29f631f961d4712fc005ce22567b5ab9034",
+      "name": "EDEN OCEAN VIEW HOTEL DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_58676",
+      "tvid": 58676,
+      "mid": 1210,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_58676.png",
+      "sha256": "3b83f7211f07ac5e5dc409558682e5dc35faaadc1f1d8a99d55911d9003980b3",
+      "source_photo_sha256": "808dc244bec927309316ba2e81956b6c1ef0173ca0618aeea06aa8424f780a4f",
+      "name": "ARUGAMBAY ROCCOS",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_571",
+      "tvid": 571,
+      "mid": 1212,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_571.png",
+      "sha256": "4fb4d14f7c32555f1f43c3a5b8c2636d9f917a2574a67afca0716bacc3a33b46",
+      "source_photo_sha256": "76f41bcc6a81b144cc73769f1068a6f146270addc1db58620a69ed8f8e342700",
+      "name": "BANDARA SPA RESORT & POOL VILLAS",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_1998",
+      "tvid": 1998,
+      "mid": 1213,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_1998.png",
+      "sha256": "396ee48c35f4007a0ad30e75e4eed5df4ef64623f0c185ee23e59aabacd1c0f2",
+      "source_photo_sha256": "99e5ebf007a75a1c16e50ad0ee723c16034a4237f0246ff0b8eeec0ba6861284",
+      "name": "BAAN LAIMAI BEACH RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_2032",
+      "tvid": 2032,
+      "mid": 1214,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2032.png",
+      "sha256": "3f8ddf77f13819e30400f03d9e69908108ff388ff324ec365ca44585085ac728",
+      "source_photo_sha256": "375cf657edb09add9d770b7aaa2cdc23e378e80f50bba04c76fde0f4b66fd1c3",
+      "name": "KARON SEA SANDS RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_33306",
+      "tvid": 33306,
+      "mid": 1215,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_33306.png",
+      "sha256": "dbc07134d697c8cadf9613423c206fc37e36fa6958bd4def1a2745c1f470eb9e",
+      "source_photo_sha256": "52b680255cd0898e3ac63c13508a6ecf20db95f66a1437c9eac260799ebd9592",
+      "name": "AWA RESORT KOH CHANG",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_42552",
+      "tvid": 42552,
+      "mid": 1216,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_42552.png",
+      "sha256": "79c2d73a9832bc088cafa8da8b3aa9882aaaf7769c1f57bdd09c0f1145f6285f",
+      "source_photo_sha256": "4f77167aa70d4146d79bc1272f9ad46409f15cfcea21c724b91876619f3e1c70",
+      "name": "BHU TARN KOH CHANG RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_56063",
+      "tvid": 56063,
+      "mid": 1218,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_56063.png",
+      "sha256": "b16ea2f43213684e030b6f54b8597c30b5d596603845371cd40bf52eb62c929c",
+      "source_photo_sha256": "4e3f3bec172a85db2805924852930a56a97f1d74c56f5d6a28e0f5d68524e9ca",
+      "name": "KHAO LAK ORIENTAL RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_100315",
+      "tvid": 100315,
+      "mid": 1219,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_100315.png",
+      "sha256": "50c23843eb4fbbd880d0398d5a1061d150aadd27bf67ec3d5bcefa746b4feebd",
+      "source_photo_sha256": "cdf3722827c8dffe87541ed89d4b350eddf475fa85d79de19dcde9a622432458",
+      "name": "KATATHONG GOLF RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_734",
+      "tvid": 734,
+      "mid": 1220,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_734.png",
+      "sha256": "38a04acc3dfbb43674f14f6e93773efef00a890a727afe287461a1988b123a56",
+      "source_photo_sha256": "4118876b27a660e3aad8e42abe51b6fec6d59737e0b281cd301c061cca3b3eba",
+      "name": "PATONG BEACH HOTEL",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_810",
+      "tvid": 810,
+      "mid": 1221,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_810.png",
+      "sha256": "2880a3ee373a412729c84289efd21c18de539351c6297e6c279592b886b3cee1",
+      "source_photo_sha256": "7a3c1a549ece6d95f445059b69b3092e8485b41792cd2f97ee47337618c59ecf",
+      "name": "SUNWING RESORT & SPA BANGTAO BEACH",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_7871",
+      "tvid": 7871,
+      "mid": 1222,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_7871.png",
+      "sha256": "1bb5c3b134e4f02c12c3e8b172beb7ce67d65a0fd85915ffc2b4289d42719e42",
+      "source_photo_sha256": "6c182bec00b48c8c3da24dd0ec43bbffe8478a28691c7334a96b313d6f096e7f",
+      "name": "BAAN YIN DEE BOUTIQUE RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_7988",
+      "tvid": 7988,
+      "mid": 1224,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_7988.png",
+      "sha256": "0ae6b921a6ba825ffe05466a0f7321974824df98c60e650da87a095a975feac4",
+      "source_photo_sha256": "e45b8d60e6b09245caa04b6f094d3b0e0f2e9859a5e944baf283af96520462ff",
+      "name": "KHAO LAK MERLIN RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_8078",
+      "tvid": 8078,
+      "mid": 1225,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8078.png",
+      "sha256": "ac8bfc9bd399951e31f92f07182df61b16a22a5992560bb7463ca5427a9f1503",
+      "source_photo_sha256": "540feec28f3380aa0376d1d49c311a626c76be2fccaba51aa7597b9bdbe9f13e",
+      "name": "PEACE LAGUNA RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_45728",
+      "tvid": 45728,
+      "mid": 1226,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_45728.png",
+      "sha256": "3875ef560bbd73c6f5b4379a272073140f4e85d896bdfcbb8d8b7f93c2d90508",
+      "source_photo_sha256": "59e88f50d9fc558206913e15c1b3f5601ecbddfd21a788e3880f413b4d5eebb1",
+      "name": "BANDARA BEACH RESORT PHUKET",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_562",
+      "tvid": 562,
+      "mid": 1227,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_562.png",
+      "sha256": "ea51b93ea980611f53180c397fa7126dd76a57d3f1b364e88c1f521dd71c971d",
+      "source_photo_sha256": "ee44d0d9ee5de7dd54c24b0286f34bf60889f09144574a733f5ed05ca24361a4",
+      "name": "BAAN SAMUI RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_4313",
+      "tvid": 4313,
+      "mid": 1229,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4313.png",
+      "sha256": "b58efb7a09ab7087f04cdef95963b9c61f2d7b3f67f28ed1357ac294e2c7f61e",
+      "source_photo_sha256": "3d6718381e61cb1a39f4ca8dac2d37fb471986d66036f45c8bffefddaf3b8df5",
+      "name": "KARON PHUNAKA RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_560",
+      "tvid": 560,
+      "mid": 1230,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_560.png",
+      "sha256": "230ad537a132225526fae26da5779de15651b445fd1616bdc1125df81c821480",
+      "source_photo_sha256": "8349746bcce9ead240ae9df7aa714dad9d845939665432d81c9a33aee1371253",
+      "name": "BAAN HAAD NGAM BOUTIQUE RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_731",
+      "tvid": 731,
+      "mid": 1232,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_731.png",
+      "sha256": "1d04519dfce8f841d0b2552475c19f6e3a2125d5f74d33a6f2273152d561743b",
+      "source_photo_sha256": "3004909b66477fdd890cf0b22ba64a87031d6ba5b7028de377d7679047f9e23e",
+      "name": "PALM GROVE RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_738",
+      "tvid": 738,
+      "mid": 1233,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_738.png",
+      "sha256": "a094d4baa5a6385bfe732c74ce4cf4349116aab9b61eb091da3091a4a91edb87",
+      "source_photo_sha256": "5f0f9a5612c47fa1b3d2d109f59aa5d037454ef8cadae313ef379c67cc2cefdf",
+      "name": "PATONG PARAGON",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_2997",
+      "tvid": 2997,
+      "mid": 1234,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2997.png",
+      "sha256": "d2676166e10e5fd67939e1e36651b1f1aa6c942a4e593575f578f1effc873590",
+      "source_photo_sha256": "f7a862acf9455d329df6cdfa12a55eb5f5a8cf130d2f68d5e1808b216d5869b2",
+      "name": "KRABI LA PLAYA RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_4394",
+      "tvid": 4394,
+      "mid": 1236,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4394.png",
+      "sha256": "424bbb2a5e5268d1d913ad60681dc85e5b9eef224a402ffd08911bee46a6dd5f",
+      "source_photo_sha256": "cd7f31c60d57d2bf9965adf3e11914a3f52032ee02897604497c3a726e1b6c2d",
+      "name": "SAMUI RESOTEL BEACH RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_7990",
+      "tvid": 7990,
+      "mid": 1237,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_7990.png",
+      "sha256": "84c500076ac04f57e55100022a2d4b79a4ab002a8bd03ae6b13ffbfa58ac4af0",
+      "source_photo_sha256": "ad86dd39bc4b7a0ba9071389aa5015766db4f56a1580d7744ce552b97eae0833",
+      "name": "KHAO LAK PALM BEACH RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_50644",
+      "tvid": 50644,
+      "mid": 1239,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_50644.png",
+      "sha256": "1cb3f4d8e0452cabc8b8b144fa3ac220f16c429bd302ca22359309bf8ac8bddf",
+      "source_photo_sha256": "570123bb51c46a21568993ac6e47434901f91d09081ffcea17f8570bcfca5dce",
+      "name": "PHU QUOC OCEAN PEARL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_58538",
+      "tvid": 58538,
+      "mid": 1241,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_58538.png",
+      "sha256": "06ad41d382bf2b15b4fef0d3e1bab2ddd5098b5b0b792739ae5c6769f7cb2518",
+      "source_photo_sha256": "399687abb965b768d0084d96958c5d15a08e5c6c836f42693193509ddd81fd8f",
+      "name": "KAMALA BEACH ESTATE",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_66561",
+      "tvid": 66561,
+      "mid": 1242,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_66561.png",
+      "sha256": "348add3cdbc85ffebc02dc26766ca12652d6f5219c7c866cc2c079b733439da0",
+      "source_photo_sha256": "7d16cc19aba55cf38c396cbb642c7d51c59af7dbf2ac92c8349fe12e7bf00465",
+      "name": "HUE RIVERSIDE BOUTIQUE RESORT & SPA",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_680",
+      "tvid": 680,
+      "mid": 1243,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_680.png",
+      "sha256": "72ab96740224b2734b03541b7822b84e96548a4138f1b1a8f56873c3c42cfce5",
+      "source_photo_sha256": "d88cc3bc0b3fbf2160c6e390755f8103c1fef49831e3f02e6fd7b531ef44e5fc",
+      "name": "KATA PALM RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_740",
+      "tvid": 740,
+      "mid": 1244,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_740.png",
+      "sha256": "12ee3461f401551f886e6fec64ab86aec564199aea6d4f0c778914aad7f4a295",
+      "source_photo_sha256": "d68d2b0d4958c3ebf781529b46307b962d64348656f506e8598134c5211b97b5",
+      "name": "PATONG RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_2045",
+      "tvid": 2045,
+      "mid": 1246,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2045.png",
+      "sha256": "a1deabec836b3e9a8b1a40569ea02920e5334c2760f98f3243c5c98099424a96",
+      "source_photo_sha256": "d1253a3f05e945827c783a9ff6f0c3e794fe708ac2a4140f13ee8177edbac23d",
+      "name": "PALMYRA PATONG RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_8007",
+      "tvid": 8007,
+      "mid": 1248,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8007.png",
+      "sha256": "6363ff3acc8d27e9d74bb955a97431a69594a80652246f2e3d026d830d5f8afb",
+      "source_photo_sha256": "ff9158637ff227854bdb061788f112241165cc98d861e09ab0805ff490bb0c6c",
+      "name": "KRABI RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_4317",
+      "tvid": 4317,
+      "mid": 1252,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4317.png",
+      "sha256": "766aad2875bc226da610421283009aa2c35025bc1ecfd04699064d2b8e2034fe",
+      "source_photo_sha256": "bc589eedc70e7b742e20b70e24647ff57ae2d965649c3ca1058dd7f29942a13c",
+      "name": "KARONA RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_8220",
+      "tvid": 8220,
+      "mid": 1254,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8220.png",
+      "sha256": "5aa8d4d0f356a859e4e44337f56e837d56345ed3265edac43238c801e7d9f727",
+      "source_photo_sha256": "c4836b7eda6b67e0a0166879cf47f211e53086b3b80d8d4485bde4b019717061",
+      "name": "KRABI TIPA RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_79499",
+      "tvid": 79499,
+      "mid": 1255,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_79499.png",
+      "sha256": "fcfec7dae64388d06a926c79682942046fe5cb4c7d76fc5375ece90ce869ee9f",
+      "source_photo_sha256": "e8d940bc3ff322155d6ec90d90c64714d6fc497ab79d6bdee6847f95fe04a89b",
+      "name": "RADISSON RESORT PHAN THIET",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_11401",
+      "tvid": 11401,
+      "mid": 1258,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11401.png",
+      "sha256": "3b3def4b99d11f69136b1982b9e212fa5b3b996035f15e05d638ffa98fea6e0b",
+      "source_photo_sha256": "96d3c9b193d5e6c7aae4e6800bd71ee1d42ce184ff22b7c1cb45f62e2a8cb3c2",
+      "name": "RACHA ISLAND RESORT BY RAYABURI",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_622",
+      "tvid": 622,
+      "mid": 1259,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_622.png",
+      "sha256": "b16507be99d31d8333f0c2d12a7145b763792cfd23492d516c6e83c8ae560a80",
+      "source_photo_sha256": "ce36ad643ee449aabde77f6eedb14b6b1f542fe1eca7fae64fafcf9120a900d5",
+      "name": "DARA SAMUI BEACH RESORT & SPA VILLA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_8005",
+      "tvid": 8005,
+      "mid": 1260,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8005.png",
+      "sha256": "31fbcdaa75a3d8799708d65a41d44e82d4c65a0a859284b5123089e070c286a8",
+      "source_photo_sha256": "e8457dfe1476e1162b100ddaf38fd12128bf0fd572bfda097103186ad2769245",
+      "name": "KRABI CHADA RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_58095",
+      "tvid": 58095,
+      "mid": 1262,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_58095.png",
+      "sha256": "c974d3a2043067b64a0f250b381668931fed016d82d83ff2ce022ba3f80678d1",
+      "source_photo_sha256": "b77efae878ab62d9bc54cf9c989059e9c7d1fc48d336808b16025cb35a249412",
+      "name": "PATONG BAY HILL RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_125787",
+      "tvid": 125787,
+      "mid": 1269,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_125787.png",
+      "sha256": "c4393b8aae57cb75d934d083bdeb1fdfd7162389cc9c54e421d5c3a205dc97e5",
+      "source_photo_sha256": "5ecb4397cb48e73842ab4f2b568d80ff9d781fbe520861e36bdadb4c84a1a79b",
+      "name": "BLU MONKEY HUB & HOTEL BANGTAO BEACH PHUKET",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_63690",
+      "tvid": 63690,
+      "mid": 1275,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_63690.png",
+      "sha256": "64bc4dc76c62c51412d27675d01cf30b33d8e85fec7f6dd5f029e9aaec1255ff",
+      "source_photo_sha256": "47f008758953239f107c9ae6abc92907e4f0623c986c1c76d605d79f2146f146",
+      "name": "BLUESUN",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_103281",
+      "tvid": 103281,
+      "mid": 1276,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_103281.png",
+      "sha256": "e4591e2d47b526c2f142ed544b5d3c5564133cf8ff77c6299dc1fa0e48487ca8",
+      "source_photo_sha256": "e944b989692f4788ec7827e91ae4fa4a4a79a5c0afbc6b7c8365242e059c079e",
+      "name": "MONARQUE HOTEL DANANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_126756",
+      "tvid": 126756,
+      "mid": 1277,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_126756.png",
+      "sha256": "8e1487fc73c94d7a96ac3d46e6335aa751ee51279b776f2117065e1cbcfeeb5c",
+      "source_photo_sha256": "561e004df8ced13c7fc5e8d5bb126bbaac8cf69c239edf77706dd692c6c133e9",
+      "name": "NHU MINH PLAZA DANANG HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_128156",
+      "tvid": 128156,
+      "mid": 1281,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_128156.png",
+      "sha256": "32dbf774b7ab54934dd3aa6712442bfa4fbd77479a8632e4e9c5c44bdbb78464",
+      "source_photo_sha256": "de77b56d6c19942e5c75ca9fe1463be384464e379a87c37380fa53bd6f5df3fe",
+      "name": "WINK HOTEL DANANG CENTRE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_132999",
+      "tvid": 132999,
+      "mid": 1283,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_132999.png",
+      "sha256": "7024397bc64ab5f32511da7cbe80ef387c0b30c8d0af70be8795de84a2cdb5ea",
+      "source_photo_sha256": "49aa1e59a0a2f861dfe146228d0b701cb7083c20b02ece3eacd2b5f16e25d6b3",
+      "name": "CHAMPTON NHA TRANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_47466",
+      "tvid": 47466,
+      "mid": 1284,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_47466.png",
+      "sha256": "962eadd0c02d13cf26a6dcb78daf8c782bfbaa30b6061e30031820c380c94f99",
+      "source_photo_sha256": "117307a5e54d6bed947ff4e168d0f1ed36f8c948c06e4bf08ee0faef1950a3df",
+      "name": "HOI AN GARDEN PALACE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_61633",
+      "tvid": 61633,
+      "mid": 1285,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_61633.png",
+      "sha256": "706f12c4a3dc14fc7cee857586cd91f395677eda14db1fdb5fcbca00c65ca458",
+      "source_photo_sha256": "f31977ce9eb23f6c36e5405e9bda9377c7956508f4059a763781d36e95992d4f",
+      "name": "FIVITEL DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_66523",
+      "tvid": 66523,
+      "mid": 1287,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_66523.png",
+      "sha256": "aae91cfab4a88ec46c4261339dddf3d16ba08003f9d670d3451f530d581d4dfa",
+      "source_photo_sha256": "718c2d4192b26d00cd93cb5fb4d3409d96172f31bae095e0013cd84b0486fe0a",
+      "name": "BALCONA HOTEL DA NANG",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_66558",
+      "tvid": 66558,
+      "mid": 1289,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_66558.png",
+      "sha256": "14c04e18cc13b76bf65b74e85ee3c95aa8a6f4ac7b91c0d9103fd39e52b1cf9f",
+      "source_photo_sha256": "a461455ea939559985011b410c328a96a1daac53f3a9433592ac7e5bf9cce378",
+      "name": "EMM HOTEL HUE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_793",
+      "tvid": 793,
+      "mid": 1290,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_793.png",
+      "sha256": "35ba7d460049be98de278095ff41f7d21d3705e65cf9ea921207b1c7578a105f",
+      "source_photo_sha256": "f41cf80133c3c5258db3086856e1596ce01afef0e7267a6a2a857e685b9e2f63",
+      "name": "SIAM BAYSHORE HOTEL",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_3027",
+      "tvid": 3027,
+      "mid": 1292,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_3027.png",
+      "sha256": "4d7cd766db6c1479d5cc3eea48fce84c6c8609158f5293525077f2d07cac9976",
+      "source_photo_sha256": "4a4d27fd8bd30f26b90fd3f0ff33701f546e5cdeb09e7beb8764566708c3470a",
+      "name": "THE DEWA KOH CHANG",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_8162",
+      "tvid": 8162,
+      "mid": 1293,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8162.png",
+      "sha256": "419e621e7b29ba4d60b488d7674267e240a9659f70adfc8e9577c15ec8ca812c",
+      "source_photo_sha256": "96c2a381c9e35c9286aed22120a71d6f213dc5338db19efb2a01050c37f11c3c",
+      "name": "SIAM AT SIAM DESIGN HOTEL BANGKOK",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_28564",
+      "tvid": 28564,
+      "mid": 1294,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_28564.png",
+      "sha256": "5a92d769b0a08ff2086af7a788d24cfd548012b8a61b9ac7df4055b6f273a48e",
+      "source_photo_sha256": "3830830faab622a5ace3908442263f02c3920242e94082ab0e4b757d0bfa960b",
+      "name": "SIAM AT SIAM DESIGN HOTEL PATTAYA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_23253",
+      "tvid": 23253,
+      "mid": 1297,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_23253.png",
+      "sha256": "51fa98eb4f166d7a3d157a19933a29550b147ac7ceb2b8189b7fc445a67bc717",
+      "source_photo_sha256": "3cfcd738f3d2a9433fca819e025be6a655da6e97e4f2d0f03d8f8219b2989b08",
+      "name": "BANDARA SUITES SILOM",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_52102",
+      "tvid": 52102,
+      "mid": 1300,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_52102.png",
+      "sha256": "42fcd98363b7c53cf5a0d85c4c9065ab7980abf5f361d0a9d6189aaf657445e1",
+      "source_photo_sha256": "77c3b982855b6c09687d6fd195f774aff5e0f6dd6adb6bb54870be7ef45cf201",
+      "name": "BAAN WANGLANG RIVERSIDE",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_37931",
+      "tvid": 37931,
+      "mid": 1302,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_37931.png",
+      "sha256": "4bc077e049d8cc294ba820f73f04754ed14fc46a5e6c0f7117a850eba9a2e85b",
+      "source_photo_sha256": "cb915f948503c2e6e83077b8ad5f257c4996fc88f684ea2e37e13174f0249a8f",
+      "name": "NHA TRANG PALACE HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_34556",
+      "tvid": 34556,
+      "mid": 1304,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_34556.png",
+      "sha256": "5fcdc6ccee6a603af0dfb21e3a203ac3e45cc3bc2600b6f12ea4d71f3319deea",
+      "source_photo_sha256": "ecdb794393db6b220fe20d5fa4754392f05f49815569ead8b10a0e7e5b7d5053",
+      "name": "PATTAYA SEA VIEW",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_37932",
+      "tvid": 37932,
+      "mid": 1305,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_37932.png",
+      "sha256": "25b94abc5941bb386bfe4e82b37f4ffb888ae7216fa6fe6ee9e823da6b6f7594",
+      "source_photo_sha256": "c46a04fb9e75565dfc80db6bb1fc7d7c93393438468b6f39f242bdcfe53db0c4",
+      "name": "REGALIA HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_44420",
+      "tvid": 44420,
+      "mid": 1306,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_44420.png",
+      "sha256": "b88791f9daefa4691f23632b869ef7cdd74855e22a077253d96e814d9343bab6",
+      "source_photo_sha256": "3a18578db973c65e7cec11fb9fbf608fb2d56f443c7f6ef97becce780f358b10",
+      "name": "PALACE VUNG TAU",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_4056",
+      "tvid": 4056,
+      "mid": 1312,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4056.png",
+      "sha256": "ad522d58ca9aeb729ac5b26778236f4fa4756d82112758414982bcde6ff6e3af",
+      "source_photo_sha256": "ae9829a56daf95a7dfcdb669179c79c4b14521acb7eab42426f06cf576819ff2",
+      "name": "NHA TRANG LODGE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_126441",
+      "tvid": 126441,
+      "mid": 1313,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_126441.png",
+      "sha256": "a7226d25bf5b9ef58368676e32db6f22cf3c9ed44a1ca19469d1845d674b0cc4",
+      "source_photo_sha256": "8f3334fed6783d61442d404a88c37577780433e256992b20b527d91eda7279d5",
+      "name": "DA NANG HAN RIVER HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_102203",
+      "tvid": 102203,
+      "mid": 1315,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_102203.png",
+      "sha256": "e20185bd21fb7fba42d7ae663488b7d10cd405e1cb88bee4f03ad725cf38b9e9",
+      "source_photo_sha256": "71663901efcd37ea7c55f3a9e748e14d900c4c4c7426fffd5d48c8369137b03c",
+      "name": "HOTEL COCO PHUKET BANGTAO",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_20969",
+      "tvid": 20969,
+      "mid": 1316,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_20969.png",
+      "sha256": "df056cb1c0e041440eb342e4686c650a53163af5871f93d7bb2e0fb2d1105824",
+      "source_photo_sha256": "d52ef3a5f6505d2bb1cfe3ccc92b3abdbb987beadb0d3160cd818b537af5f185",
+      "name": "RAMADA PLAZA BY WYNDHAM BANGKOK MENAM RIVERSID",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_55550",
+      "tvid": 55550,
+      "mid": 1320,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_55550.png",
+      "sha256": "49844636cc8f669dc33c93ceef59e29dd7775903880f3292fb54eb7f8ff12ed8",
+      "source_photo_sha256": "bda7d984dd4a15502a907fe793aad3dfe3ac8a6116c9f687bbb3f08a25c730b2",
+      "name": "MERCURE HANOI LA GARE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_57326",
+      "tvid": 57326,
+      "mid": 1331,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_57326.png",
+      "sha256": "09e82065586b85c84c84031f4e9d6f97a6511517bee07b47f16a42ee1901ccc4",
+      "source_photo_sha256": "feabaaaa848fcfb9415e6ec9fe4b645b3968f173ee6936b316439b9a407c0802",
+      "name": "GOLDEN SILK BOUTIQUE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_62816",
+      "tvid": 62816,
+      "mid": 1341,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_62816.png",
+      "sha256": "2ca860671ce76ab9ba9ba897ee2d904b7d9cd3a847da2a73456712599621eb36",
+      "source_photo_sha256": "c09b5ed1670ccde7ef00357c5da0152171d3ec8d06d1101058e56aba334691cc",
+      "name": "NOVOTEL SUITES HANOI",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_62819",
+      "tvid": 62819,
+      "mid": 1342,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_62819.png",
+      "sha256": "c3ceb6adf0407e784c30a4ec7dd24fd8e1e934271fba0985b379d0e9197268d2",
+      "source_photo_sha256": "e9772ba0d810f929d00fb2ce74ed1aaf4a2d32d7afd4bab625aaed6f5a7070f7",
+      "name": "SILK PATH BOUTIQUE",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_64555",
+      "tvid": 64555,
+      "mid": 1360,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_64555.png",
+      "sha256": "177e5b049c56ae858954e78dabe28c18252772966c8cdb6f8d468ceafb1af7b6",
+      "source_photo_sha256": "bfc437239cecf41f1409f1a6ce22b5c2ef59d4dc95c9494d3b21f324619c76ea",
+      "name": "MUONG THANH HANOI CENTRE HOTEL",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_64632",
+      "tvid": 64632,
+      "mid": 1367,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_64632.png",
+      "sha256": "0917c6c4dfc252a1a3a7a23531b64f10bf78b0f30ab19611b91274b6cc471a4d",
+      "source_photo_sha256": "875f954202998f82e428d5ebdaa2e1bdc1045e4ef3284734ffd0ab855c6d62a6",
+      "name": "NOVOTEL BANGKOK SUKHUMVIT 20",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_65251",
+      "tvid": 65251,
+      "mid": 1369,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_65251.png",
+      "sha256": "7724da9c0666f9eaada5be7f4b8906c98fe1aee27cfb4c08dc36567991bca1b0",
+      "source_photo_sha256": "0d51e45f319fe26b3f05d6d2c07bd8aa4ac8a8b225c38bbdda0cc4cd0106df48",
+      "name": "NOVOTEL HALONG BAY",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_71256",
+      "tvid": 71256,
+      "mid": 1390,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_71256.png",
+      "sha256": "ee34aab9aba5951c09d4b63728fd116feb6455a5e0a7b52facab63ec91d1f48b",
+      "source_photo_sha256": "f813f0ffb968bf86c6e4d7614b089ee54ab7f0d800388db8449ea75de32b36de",
+      "name": "MUONG THANH VUNG TAU",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_74122",
+      "tvid": 74122,
+      "mid": 1404,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_74122.png",
+      "sha256": "dce9f389dced74c7bcac91a238c406e6acd788fdf116b9bd3e2b203dbfc06c57",
+      "source_photo_sha256": "67cf28e41bacbb6cedad1d4f51fe4f20760c49445d7449fd0e79d5f47af097ae",
+      "name": "GRAND CITITEL HANOI",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_80757",
+      "tvid": 80757,
+      "mid": 1406,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_80757.png",
+      "sha256": "18bff38c48a312ae7b82780c3634ee3472a7d5e2840f3dd847e83080f4ea842c",
+      "source_photo_sha256": "3bab343ff10383b5949ba1b71ce240d22764891ea5969ceb1ba86ba008111852",
+      "name": "MERCURE BANGKOK SUKHUMVIT 24",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_103396",
+      "tvid": 103396,
+      "mid": 1432,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_103396.png",
+      "sha256": "b7447bca752019a326df154cf784757ea367ed7162c398b79b8d2fe82db8efc7",
+      "source_photo_sha256": "28b3c246c51cb67b95b465998fb07278f6406b5a9e7a1439f8cf699ea62f73ca",
+      "name": "BEST WESTERN SUKHUMVIT 20",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_112365",
+      "tvid": 112365,
+      "mid": 1437,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_112365.png",
+      "sha256": "d72656bb019a1ac275ea3d694cb27254c14c5568cd30ebf3f2fb64b723080fe2",
+      "source_photo_sha256": "7de7d3e8e05c9782aa736f73ff3d0c396a4340d6b0a92220fedc87de24a5c6b4",
+      "name": "MERCURE VUNG TAU",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_129510",
+      "tvid": 129510,
+      "mid": 1462,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_129510.png",
+      "sha256": "ec66f2c382f10dc21bf6399da17eb42f7ffb659abf8b4b50df802509e7fa7f0e",
+      "source_photo_sha256": "09d3b53196440012483927e074f0c90b5f3c1876e54d0ece120c4c9201d58584",
+      "name": "NOVOTEL BANGKOK SUKHUMVIT 4",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_132315",
+      "tvid": 132315,
+      "mid": 1481,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_132315.png",
+      "sha256": "cb5447591adaad2a3bf2728e2d3aafda8ef729be254da026e6243665519d6287",
+      "source_photo_sha256": "e1a52c92ff967ae3d8d15ea8e00ad4d4ea42e45ebf99efe37c712cbd702d16d9",
+      "name": "PREMIER PEARL HOTEL VUNG TAU",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_2413",
+      "tvid": 2413,
+      "mid": 1482,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2413.png",
+      "sha256": "87645ebcf9856bf4186eeb4d2cd15580738316dfd04abe6796c5ab016074a400",
+      "source_photo_sha256": "be03b6c8ca2f188435da248167e6e055b8ccf391cc3f2251b7b988eccb7f835b",
+      "name": "ADAARAN PRESTIGE WATER VILLAS",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_2634",
+      "tvid": 2634,
+      "mid": 1483,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2634.png",
+      "sha256": "0772a2280f2a6d46b3ecec1364e846a9e46815bca72d7422bd57fca7d6903c4b",
+      "source_photo_sha256": "c69b6275f3340939c462f44634c5a74da443ee6f091d620d9e29484ad69062d6",
+      "name": "JA PALM TREE COURT (JEBEL ALI GOLF RESORT)",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_2666",
+      "tvid": 2666,
+      "mid": 1493,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2666.png",
+      "sha256": "287faea1e47bd86470e874a372e63765cf2370609854edf97967174942249245",
+      "source_photo_sha256": "f0a8f87e72678fa57677e0f3e8fe17dbd94e291fd50d6c9ec37717ccb6abd460",
+      "name": "SHERATON ABU DHABI HOTEL & RESORT",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_8876",
+      "tvid": 8876,
+      "mid": 1495,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8876.png",
+      "sha256": "ae796c39a2cfc692c2d8c2429606b852944dd92292820bc9d4bd6c8ebd8558f8",
+      "source_photo_sha256": "f7d0a2a5ee11a4766ef33659778c0c32f412da61abccefcc16e42c48b28532fe",
+      "name": "DANAT JEBEL AL DHANNA RESORT",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_26061",
+      "tvid": 26061,
+      "mid": 1496,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_26061.png",
+      "sha256": "71ad4dfc853c53b29262e9fcd20816782055321894c6cc0f0c0113a8f8e68121",
+      "source_photo_sha256": "7f543a70b656bbc5bd5a7480bfe7e355a92f6742bd95d701a6492f127a41d9cc",
+      "name": "DIAMONDS ATHURUGA BEACH & WATER VILLAS",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_35165",
+      "tvid": 35165,
+      "mid": 1497,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_35165.png",
+      "sha256": "8fc05a27d03d45aa2837cb9d4e7c24d66f83dec61502e9429a9b3c6afe28abc1",
+      "source_photo_sha256": "19357e41adc84a3260ce7a58ce745997b4cad905953c7d591f632b5925d984f2",
+      "name": "THE WESTIN TURTLE BAY RESORT & SPA",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_2672",
+      "tvid": 2672,
+      "mid": 1498,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2672.png",
+      "sha256": "17c87538ba9d21940ddcbb01dfe6296e2d39884a9656eb08f7b677c914a91a5c",
+      "source_photo_sha256": "5bc4848adf4e94dff04180464b3f377ccab9b75a8ef1fed88e828ed3ac5bbeb5",
+      "name": "SHERATON JUMEIRAH BEACH RESORT",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_62503",
+      "tvid": 62503,
+      "mid": 1499,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_62503.png",
+      "sha256": "bcedef22ba7362dc48f2ab8b0665bac0f039e2d2df9fb71741addd94e20fd1fe",
+      "source_photo_sha256": "f0d0886058c02f2d1ebcf7ac1ab4bf4e460632209cdfbc06ee1eb8d425c1c4f3",
+      "name": "SHAMS PRESTIGE ABU SOMA RESORT",
+      "destination": "Египет"
+    },
+    {
+      "offer_id": "tg_32230",
+      "tvid": 32230,
+      "mid": 1500,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_32230.png",
+      "sha256": "803667050eeebd2b7e71b9b516b7df3fbcd4d37bcb3577fcce269d8b97a69716",
+      "source_photo_sha256": "1a284973c946838f32e105ed19af71ce126563be96f220245ba4b9560988302e",
+      "name": "DUBAI MARRIOTT HOTEL AL JADDAF",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_128515",
+      "tvid": 128515,
+      "mid": 1501,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_128515.png",
+      "sha256": "0e6054968431d0623b24201809addd485b7570948c7239db0965f0cb5dae6137",
+      "source_photo_sha256": "9e30494672d733aa03de429c1f27cea58ed4d59f985d40362031e496a13158eb",
+      "name": "MARRIOTT MARQUIS DUBAI CREEK",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_8934",
+      "tvid": 8934,
+      "mid": 1502,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8934.png",
+      "sha256": "88e05bb19e9dc8c53b83f2962549ac0e464f6e0b3404ccf356fc585d04c16648",
+      "source_photo_sha256": "d45ebad4dd82ca55b9213ef86e6012a0fc09df645afd094d4cfaa986d6f41011",
+      "name": "MARRIOTT DUBAI HARBOUR HOTEL & SUITES",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_15758",
+      "tvid": 15758,
+      "mid": 1504,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_15758.png",
+      "sha256": "2948ef0d154a13b0ce6f6d1eea58f6243f47d48e05798c461a34e44b545cf4b7",
+      "source_photo_sha256": "4409eb1be414ab36635fa184e313a44b3cab7e02dd25293692fcaf9978baa315",
+      "name": "JW MARRIOTT MARQUIS",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_45573",
+      "tvid": 45573,
+      "mid": 1505,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_45573.png",
+      "sha256": "068aa201186660c04f42babf6dc2636fdc012bb5c45ffd2c7723c9680fbbc6fb",
+      "source_photo_sha256": "a32b1d7295441f31131cae434cbdf6622e48a97de03f0dbeb55ba3feb9c636db",
+      "name": "MARRIOTT EXECUTIVE APARTMENTS AL JADDAF",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_69846",
+      "tvid": 69846,
+      "mid": 1506,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_69846.png",
+      "sha256": "8e696a50c6aeb33d3d9306b6fa3e021f1ca4b3877b502862bf409a613c90000d",
+      "source_photo_sha256": "a8df2f09fd7122d6ae60f1fb2b3768b6c8f98b8bcc17990265dfc055340cde13",
+      "name": "MARRIOTT HOTEL DOWNTOWN",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_2412",
+      "tvid": 2412,
+      "mid": 1507,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2412.png",
+      "sha256": "9434c71d5a86cde547ea05e3d1e3369a0e88ed2835fac79ef75ef32942a00ef2",
+      "source_photo_sha256": "b370a75772e5715eb63fd9cbbd7f05e5bb8a39e4d85cc55420d0c546295eb822",
+      "name": "ADAARAN PRESTIGE VADOO",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_66289",
+      "tvid": 66289,
+      "mid": 1508,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_66289.png",
+      "sha256": "1060b39165befb44eed4ba7c89f8ff6e0bf0e38b31789fb381f6f0d179862931",
+      "source_photo_sha256": "1bafd12c3949f517358b6642d44c21f3ece824b0d47c4df07803518a1d97119a",
+      "name": "MARRIOTT HOTEL AL FORSAN ABU DHABI",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_11761",
+      "tvid": 11761,
+      "mid": 1511,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11761.png",
+      "sha256": "4001c23ccf382e0aaaf0706a13befcc6bd51064fa99bef64d180792106ac673d",
+      "source_photo_sha256": "e5d52bcbb025677cbadba20842b662413244d12cd50208a291132f56188d9431",
+      "name": "LE MERIDIEN ILE MAURICE",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_32213",
+      "tvid": 32213,
+      "mid": 1516,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_32213.png",
+      "sha256": "9bd359990d9de75c847feb049114ff0e6b1132c621bbf1b0449d2b1c20a406f1",
+      "source_photo_sha256": "c8ee0f49febc4da01e47ba2b1b9066c8c3589ce446a3450489f2cf1d6de0641f",
+      "name": "FOUR POINTS BY SHERATON AL AIN",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_83646",
+      "tvid": 83646,
+      "mid": 1517,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_83646.png",
+      "sha256": "7e529df3bf02d3cb3b42760fd9ab9edc23dbb89408994ef8c1e1cf9954aa3d4f",
+      "source_photo_sha256": "fc429a52e07426bb41e431e43b7a047d69a88637a4d868d54ef97cbaa7b334d6",
+      "name": "PARANGI WELIGAMA BAY",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_15916",
+      "tvid": 15916,
+      "mid": 1519,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_15916.png",
+      "sha256": "3d31fc9cfb2713d47a3fbf8488a27b4f9cbc1283adb2e6f1e05440972670036c",
+      "source_photo_sha256": "f9b2d79fc3e0e54df46b95128c6585f867749a45ac57f720919be9a4cde662ce",
+      "name": "SIDEKUM",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_32571",
+      "tvid": 32571,
+      "mid": 1520,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_32571.png",
+      "sha256": "b9662e4b8101d6cbb426b191139fda319ec42ede4f880de117a1a400b4b88a3f",
+      "source_photo_sha256": "858cba41b04e9d5b31fe4ad5e148badd1e8ae2b21a23e2cc583448392a496c96",
+      "name": "CONCORDE EL SALAM FRONT AREA",
+      "destination": "Египет"
+    },
+    {
+      "offer_id": "tg_1635",
+      "tvid": 1635,
+      "mid": 1522,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_1635.png",
+      "sha256": "0e52977a7278e64949ec3ef97c4ffe8d3e4b7f67bf243f49676722a4af5e164d",
+      "source_photo_sha256": "6294f876a4c8f9e4e02caedeabd5c5ccd55b083d7fefa508ce57d22f520cf270",
+      "name": "ELEGANCE HOTELS INTERNATIONAL MARMARIS",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_74239",
+      "tvid": 74239,
+      "mid": 1525,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_74239.png",
+      "sha256": "20d57409dc5cb1ebd462563bf639b4cc7621640c87dca4703a7beb75ed7ebfdf",
+      "source_photo_sha256": "18d85ab5533344b5634c86b03cd9cddc54c1fa69f09ea973982283fc4c0771f8",
+      "name": "HILTON CAIRO HELIOPOLIS",
+      "destination": "Египет"
+    },
+    {
+      "offer_id": "tg_80074",
+      "tvid": 80074,
+      "mid": 1529,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_80074.png",
+      "sha256": "060e931fa047c855f240f91378d6e225aaff2240864bca427a44836f44094590",
+      "source_photo_sha256": "19ffc0d58708a71e85b6a1e21d4178e9f79db996a2d90ba9dd77c0b6b589b83d",
+      "name": "BODRUM LOFT",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_11758",
+      "tvid": 11758,
+      "mid": 1533,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11758.png",
+      "sha256": "a5c30031b98e148a21fc9df3fdd0afe39b8760c3194479fc3008394c9e041252",
+      "source_photo_sha256": "fdebdc655a31195a89bff125ee5622fe5d51bb3537e1d90f40c53cde246a8ba5",
+      "name": "CANONNIER BEACHCOMBER GOLF RESORT & SPA",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_11767",
+      "tvid": 11767,
+      "mid": 1536,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11767.png",
+      "sha256": "5361c43cb3fac33a13135acd116dc72ea87966f05b0b65b5bcba17db2b301bb1",
+      "source_photo_sha256": "ecf77fbb7718d6857f3e3e43f865fe13657fb2b9b7827cda9cca6d41e8d02843",
+      "name": "VICTORIA BEACHCOMBER RESORT & SPA",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_2693",
+      "tvid": 2693,
+      "mid": 1537,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2693.png",
+      "sha256": "9fe3b308df860c846d74ea0c144cfa71c38812ec675ae45c431ae47e5865e130",
+      "source_photo_sha256": "4a22360ffc76687eb3af0441d40d390dc80de50d2fe72aaecbfff64a4cac3832",
+      "name": "VILLA ROTANA",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_11748",
+      "tvid": 11748,
+      "mid": 1538,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11748.png",
+      "sha256": "40ebddbb6ef807f8bb6c7ebf22cfa83f415d58bb6d14738d9ed2a224d7575554",
+      "source_photo_sha256": "66584d8ef1f6feed22a7ab09ab98433c5590690cbb1e13819065058300715af2",
+      "name": "HERITAGE AWALI GOLF & SPA RESORT",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_15794",
+      "tvid": 15794,
+      "mid": 1540,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_15794.png",
+      "sha256": "1ec910431c20c00326807ca69f047a0bddffea4b8b3507b6955a435e5956bdf1",
+      "source_photo_sha256": "47b288087f0876b65e51bf8ff1cf279e8c941e93adbeb9cf1c082da98fbbc60a",
+      "name": "PRESKIL ISLAND RESORT",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_2856",
+      "tvid": 2856,
+      "mid": 1541,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2856.png",
+      "sha256": "7f0ba13827c6fd7715958539509bd8d9a1f8cff7afdacd40eacecd4599368fef",
+      "source_photo_sha256": "86bc44a4a55f4e66b0769b161c1918b04027045ce6115bdf78b8dbbb5663e11f",
+      "name": "TANGERINE BEACH",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_54252",
+      "tvid": 54252,
+      "mid": 1543,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_54252.png",
+      "sha256": "3e807c256e47cd6ec9ced15453126d41ffdb4b5a73415234ae4b2d2f8cd8fddf",
+      "source_photo_sha256": "13dd50963e8933c988f7385cd0892e9c51256b708f11318f72af0097a8c2079f",
+      "name": "SIDE VILLAGE FAMILY SUITE HOTEL",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_11760",
+      "tvid": 11760,
+      "mid": 1547,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11760.png",
+      "sha256": "1a675f89057b5655fc0b84e4d8e7d1a076b698ef26337101d296607e1d003785",
+      "source_photo_sha256": "aa3914a993a7cf25ec73ef05149d8916f930c1c040a25349c69770cde9bd256f",
+      "name": "MAURICIA BEACHCOMBER RESORT & SPA",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_64066",
+      "tvid": 64066,
+      "mid": 1551,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_64066.png",
+      "sha256": "796d558e12d7fc1447d928b4bad4990a66a7d122e49fca55ce4f197c495f8ee9",
+      "source_photo_sha256": "15b4ec1574d5e963ea0fab7d987ff26a11c0a4d161f630ecb2551ff258db6ded",
+      "name": "JOES RESORT BENTOTA",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_151010",
+      "tvid": 151010,
+      "mid": 1552,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_151010.png",
+      "sha256": "4eda022e2d7777326e8d4f155778010a8faa9efcdcbecf6b3cfee3d5f686f0ea",
+      "source_photo_sha256": "3622fe12ab59181c34d26bc118ad9d2e765b62bef31ce893fe6a11205fbc5e6b",
+      "name": "ANANEA HURGHADA RESORT",
+      "destination": "Египет"
+    },
+    {
+      "offer_id": "tg_57332",
+      "tvid": 57332,
+      "mid": 1553,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_57332.png",
+      "sha256": "73a56feab67c9807dd1c6bbeceb0014379570186f079ccd84ec1d52f7bc5e96b",
+      "source_photo_sha256": "4fb5754f56e2196edc95556b456e32ca521880effbb61e4b2d4624a51dbec537",
+      "name": "RADISSON BLU AJMAN",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_67096",
+      "tvid": 67096,
+      "mid": 1554,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_67096.png",
+      "sha256": "49dbfb0fb66391a47509268ba5650520f1ad60ebb178ab4ac21fb220226de835",
+      "source_photo_sha256": "76e32afc70959c8d7e03f76b3319f2db01c0638f92876b81ce9281866554d0bc",
+      "name": "COURTYARD BY MARRIOTT AL BARSHA",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_78714",
+      "tvid": 78714,
+      "mid": 1556,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_78714.png",
+      "sha256": "728d81bf40d2d368081d5f7fb1fcbb06a50ca9e5a377b4e552e6e5d512a09531",
+      "source_photo_sha256": "de02471ab146f2086463dbf30dd68b371106699da20f7d3935a89e1d61cff081",
+      "name": "COURTYARD BY MARRIOTT WORLD TRADE CENTRE DUBAI",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_80894",
+      "tvid": 80894,
+      "mid": 1557,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_80894.png",
+      "sha256": "25ad5b47c60d13a4b02445130810291ed9ef54429e8e81ef5c723a828c68d9ed",
+      "source_photo_sha256": "c46357dc24959c845fcbad5dfb4766e09edf31b22bbec8f3a305f0ad593172f5",
+      "name": "VIDA DUBAI MARINA & YACHT CLUB",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_118530",
+      "tvid": 118530,
+      "mid": 1558,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_118530.png",
+      "sha256": "d2abf24ce0ff2dbc5fa73075f7d89567ed1496d9411214cf9c63b8e72161a222",
+      "source_photo_sha256": "7f7e67c9e372587083f0ca9160920164e60f62486d84641e47489a021cc30576",
+      "name": "HILTON GARDEN INN DUBAI BUSINESS BAY",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_2507",
+      "tvid": 2507,
+      "mid": 1582,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2507.png",
+      "sha256": "2ade1ffdba8d2cd86fe803a4d782b99ba33872f7b50efea01217094ffdf95903",
+      "source_photo_sha256": "ab06b988fdcce5f992ab18b95ffee2d977da06aeed472dd808450a65f669eac9",
+      "name": "AL MAHA ARJAAN BY ROTANA",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_4960",
+      "tvid": 4960,
+      "mid": 1590,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4960.png",
+      "sha256": "b453f0240606f046dc9e76381804545b12837b8d2722ef8aa72e42eedf3e66ec",
+      "source_photo_sha256": "4e8878faba7707c765eea7cef86d0a06c02f7c94bfbdba27766cb91fefde5baf",
+      "name": "MANGO BAY",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_11796",
+      "tvid": 11796,
+      "mid": 1591,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11796.png",
+      "sha256": "f10be4f67f45e43a41e423165f769c32d984afa6c890727e863c3f2eec0456fa",
+      "source_photo_sha256": "78bc28c759ce91540f877583042cd6abb51d7aa0521ed8802fbdd5e2522be0b6",
+      "name": "TAMASSA",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_2434",
+      "tvid": 2434,
+      "mid": 1592,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2434.png",
+      "sha256": "0bf6b9597e6391a6d6cb2aced69dce51a0d7cea78ad5e44b2ce9f1b1df653a0e",
+      "source_photo_sha256": "40f57c75c660e9dc593a4c224fe03b7d1611ac6710540ee219b76a44bd2cec54",
+      "name": "COCO PALM DHUNI KOLHU",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_8892",
+      "tvid": 8892,
+      "mid": 1593,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8892.png",
+      "sha256": "ae731518fda4b17b85a371b965daa9b64715f8f29f384b1653d87ccc90791c3e",
+      "source_photo_sha256": "e902dd5f152c66ab8d53f3dc91a6ec878c06da4232c2c997e1ef3df13909b30d",
+      "name": "FOUR POINTS BY SHERATON DOWNTOWN",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_8953",
+      "tvid": 8953,
+      "mid": 1600,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8953.png",
+      "sha256": "576b0c9eb7dd527c83f625185d1445764dd259656326b4b09cf896a0e93cae43",
+      "source_photo_sha256": "12e4db0ee115e1f239685d6a12feb726da93a39d3498cf37f5d4a5e3a0124001",
+      "name": "RAMADA HOTEL & SUITES AJMAN",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_11755",
+      "tvid": 11755,
+      "mid": 1602,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11755.png",
+      "sha256": "280cb833ea8179d33b3234e2d583a72a59da2c6e54a90e119d3618f683a010a1",
+      "source_photo_sha256": "f8f2428dc66803c57c5308714d1b54a46101fad46a56993fdb425905c762cd26",
+      "name": "LA PIROGUE",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_12189",
+      "tvid": 12189,
+      "mid": 1612,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_12189.png",
+      "sha256": "b799dfbdcbf78e1120830aef4db4f186ca8d4a1cd588eb953dd67ef5841631bc",
+      "source_photo_sha256": "301c7fde734e0c78003c2e088d3f4d9d10d35870ff7ecd69b89c79e048f92503",
+      "name": "CASA DE LA FLORA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_68217",
+      "tvid": 68217,
+      "mid": 1613,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_68217.png",
+      "sha256": "67ab0a5d65adbfd7975d2c7ea69246c88d52cc44d29a8828638808b97477dc3f",
+      "source_photo_sha256": "54d0f2b808ab52c9b63c9c24c0288468ad1aa28bea34d677dfb75e8a77902874",
+      "name": "INTERCONTINENTAL MALDIVES MAAMUNAGAU RESORT",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_15788",
+      "tvid": 15788,
+      "mid": 1614,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_15788.png",
+      "sha256": "86fcc74e20cb96a91e2bcfebe901a06eb375f9c9b58c070b0361eae0a4f30a05",
+      "source_photo_sha256": "438a42d3f5c27693e724c7b4c4bf719f213a08422ff4d2fd31d3a2734b5f8279",
+      "name": "AMBRE MAURITIUS ADULTS ONLY 16+",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_17368",
+      "tvid": 17368,
+      "mid": 1615,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_17368.png",
+      "sha256": "ffa7023a11fb4b5f645c17d93eebadef59499191fb491a0b41db17d98a195c58",
+      "source_photo_sha256": "b6de0f8e3337e78f569718d4f47d9aec8a574d484194a9c03e9a7ec76d1d7563",
+      "name": "CELAL SULTAN HOTEL",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_39191",
+      "tvid": 39191,
+      "mid": 1619,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_39191.png",
+      "sha256": "e4bf5bc8e933d9fbeec460abe7afff3386d83ad28e665f07062c62af53bd11bd",
+      "source_photo_sha256": "35934b5eb204055e9a39124e0d52ca24d13c618013e42f697f64e39d6e2514a6",
+      "name": "ELITE WORLD MARMARIS ADULTS ONLY",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_43657",
+      "tvid": 43657,
+      "mid": 1621,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_43657.png",
+      "sha256": "8e45fd6a6eaa58439335806d05cd97d6c8b0cd267b83f4c72805159012167000",
+      "source_photo_sha256": "e46169beabeeef7326d470ad77f0c9cd13f04ec980aac9afc1ec1eba22ea1ccf",
+      "name": "CINNAMON RED COLOMBO",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_52872",
+      "tvid": 52872,
+      "mid": 1624,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_52872.png",
+      "sha256": "167ee8613d94f8fd7aefa14c2f3773f3fd88caf4065be2b3fe8b0c9c141c98cc",
+      "source_photo_sha256": "a69f62562beaccf67049e1eab94647694816c68adc6e67dcd918bbed59e9a6ea",
+      "name": "SIDE SUN HOTEL",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_72203",
+      "tvid": 72203,
+      "mid": 1625,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_72203.png",
+      "sha256": "a9d94923c7f535ad42008f1c1a7471c138bde0f20f6d08e243c13abde84dcf9b",
+      "source_photo_sha256": "d51f3ea41727f59a3ad1a0322496f973150cf4602c1119bda7a066a65bf29d14",
+      "name": "RADISSON BLU RESORT MALDIVES",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_11829",
+      "tvid": 11829,
+      "mid": 1633,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_11829.png",
+      "sha256": "31747b86bbf3b71aab8a46b69be58ba11ff651431ba2c14fdd4376908b52a168",
+      "source_photo_sha256": "c370503869a09051d3f07177ece00173c9232e439b5f4916fb6d2e3d0413d2d6",
+      "name": "COCO DE MER & BLACK PARROT SUITES",
+      "destination": "Сейшелы"
+    },
+    {
+      "offer_id": "tg_3034",
+      "tvid": 3034,
+      "mid": 1634,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_3034.png",
+      "sha256": "41f9be9940bee6d6255ade132800cd0637b04f87f0a4f9ba2d591d9ba343c2ab",
+      "source_photo_sha256": "5c4d7d2057fe570013a8b8b5733bb7027da0f200bc2a1c28c6dbee650dad2d04",
+      "name": "THE TUBKAAK BOUTIQUE RESORT",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_4372",
+      "tvid": 4372,
+      "mid": 1637,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4372.png",
+      "sha256": "133c0c90de66ba8bafa1b2ff5ae29603a8f82f348a30df273f143588bdbfab85",
+      "source_photo_sha256": "e49ffc3149a9a4114df575dff98841f8735c38d25bce439339e4c51222119bd5",
+      "name": "RAWI WARIN RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_52217",
+      "tvid": 52217,
+      "mid": 1638,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_52217.png",
+      "sha256": "dc8867e3ce08d25cd1806cfad3e99b75bef0d363fa9b51912f4c23ed1ba70b83",
+      "source_photo_sha256": "208160e592d3e95866d074c500f1fc3a2edaecc739557a967027810871ad2593",
+      "name": "PARK ARJAAN BY ROTANA",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_1590",
+      "tvid": 1590,
+      "mid": 1639,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_1590.png",
+      "sha256": "3fb6704f0b19adb724696e2aad780fddfa6fd5c8fbb4cc4d67249a47fd7d88f1",
+      "source_photo_sha256": "729d9963519b062d27c9dbf488d2fb74044dc5f4a7c82d6c128f8c10a0977546",
+      "name": "XANADU RESORT HOTEL",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_57680",
+      "tvid": 57680,
+      "mid": 1652,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_57680.png",
+      "sha256": "07f03c3215ddcb4e2c024c8808e6c3e911612835573b154e93567b6f90db66fb",
+      "source_photo_sha256": "c83242885d465ebd1cade42b1a73c7009c2179045225134061162fd3472a9839",
+      "name": "PEARL ROTANA CAPITAL CENTRE",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_12141",
+      "tvid": 12141,
+      "mid": 1664,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_12141.png",
+      "sha256": "02c6988ebb4b3dd3982261fbd628d69c89bc2fc8f2e250030113501ef768b68d",
+      "source_photo_sha256": "97fb663cc220163fb85daa727adcd5ff0c84e5353d1eb1678d9b92bbb28e8c21",
+      "name": "JETWING LAGOON",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_8017",
+      "tvid": 8017,
+      "mid": 1677,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_8017.png",
+      "sha256": "1093885248cfa15f4100efcf28015199b624791a6cabf083aa60784b3ffcc78f",
+      "source_photo_sha256": "b945c2b26399d4d82db45e3dfcfa3b8501a48e4184a93d8287b06397cceb68f4",
+      "name": "LAYANA RESORT & SPA",
+      "destination": "Таиланд"
+    },
+    {
+      "offer_id": "tg_2484",
+      "tvid": 2484,
+      "mid": 1693,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2484.png",
+      "sha256": "d9aa370e09fab5e7a65c3acaf23bc8d4c159f8527c70336fd038cdeb0bae7bbf",
+      "source_photo_sha256": "f069a9420b4efb902dc93d3c6abef47a5c4d2f4b73c1e822e6730eadcc503a5e",
+      "name": "TAJ EXOTICA RESORT & SPA",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_4514",
+      "tvid": 4514,
+      "mid": 1694,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4514.png",
+      "sha256": "d50ec4ea899fe0d9f725136b0d85c1bed1f148635af7d479d6144e4cd320822b",
+      "source_photo_sha256": "170327041e2fa143723bb0bc284e0687b8125dcde0965da7cb75aaadba93931d",
+      "name": "PARK HYATT ABU DHABI HOTEL & VILLAS",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_2625",
+      "tvid": 2625,
+      "mid": 1700,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2625.png",
+      "sha256": "e43cc5ceba23f09a3a9cebe0b3c918452568b1679bb7e647bc2b218ecdf23b46",
+      "source_photo_sha256": "2bd50c7823f3990d17c3366d97145adfc55a9a27872b0763028441984abed4c0",
+      "name": "MOVENPICK JUMEIRAH BEACH",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_32354",
+      "tvid": 32354,
+      "mid": 1701,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_32354.png",
+      "sha256": "fefa70a107c8baae0bd9ca3f147c94b4dabcf59e6dec6bf80e3e92c3625d53f6",
+      "source_photo_sha256": "390e1c5bc678eb2f4e42e0a40312b53d4e195c5b3e492a172ded71e528ec6770",
+      "name": "PHU QUOC ECO BEACH RESORT",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_64582",
+      "tvid": 64582,
+      "mid": 1704,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_64582.png",
+      "sha256": "923eab2797240dfc1a22e3f8e168a597d6906174e52c702b7c120362495b9fce",
+      "source_photo_sha256": "63ed8d81f9a73205c9f35c5107c9244a21c58d0e3fc8ba49af332268c558a143",
+      "name": "SEASENSE BOUTIQUE HOTEL & SPA",
+      "destination": "Маврикий"
+    },
+    {
+      "offer_id": "tg_12143",
+      "tvid": 12143,
+      "mid": 1705,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_12143.png",
+      "sha256": "d98383410621b0e63e3acfc2a0b98813e25b6f96b9bfbb45fe44a85bd731ecd1",
+      "source_photo_sha256": "1dfce713dbfa261a47b0901466f03bcd2e053b83657ddc322daf2545b4d1c43e",
+      "name": "MAALU MAALU RESORT & SPA",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_116719",
+      "tvid": 116719,
+      "mid": 1707,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_116719.png",
+      "sha256": "d98992c737db49b0c98f7c8eadb74df9513548df138038e1bc5acc9365797167",
+      "source_photo_sha256": "df4d8bf56b0d7d68d488c62af856971c627141589cf081c2561fb19680f3517f",
+      "name": "BLISS HOI AN BEACH RESORT AND WELLNESS",
+      "destination": "Вьетнам"
+    },
+    {
+      "offer_id": "tg_23199",
+      "tvid": 23199,
+      "mid": 1712,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_23199.png",
+      "sha256": "6880d43aa5d007b9ebc62e0fd28dae0b769f78b8f22d976f391259adb6506eb4",
+      "source_photo_sha256": "c5e6d7c8e4527c56527cb579ff12c2d59a2e63e753f99cddd204e2f42c4d49ed",
+      "name": "MOVENPICK HOTEL JUMEIRAH LAKES TOWERS",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_64753",
+      "tvid": 64753,
+      "mid": 1713,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_64753.png",
+      "sha256": "db21c259972c4d5cbbbb4dfc128f8eafdaa550d5771f1725fe349862a1de2100",
+      "source_photo_sha256": "3aaae972b532cd7c640a13e816287705123e7570fd25438719d713e4c8896b19",
+      "name": "RIFF HIKKADUWA",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_17569",
+      "tvid": 17569,
+      "mid": 1722,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_17569.png",
+      "sha256": "2cb7b69e1b709a4d43eabcc5feb20c535ff8ca9b99dc7ed7e6f8833562c9ff43",
+      "source_photo_sha256": "276f767059dec01da5cad8c3422940c26a9c30758c7575fe761122068a6e1eaf",
+      "name": "PALM WINGS KUSADASI BEACH RESORT",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_69077",
+      "tvid": 69077,
+      "mid": 1723,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_69077.png",
+      "sha256": "9117ae90aead3017062ee6142173286dde8874c869b6eccf056150f142a3643b",
+      "source_photo_sha256": "e10928140e9fc382f43578fce03cbb5ea64c3f2aeedd4190f45e6145dea50dbf",
+      "name": "SEADEN QUALITY RESORT & SPA",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_68218",
+      "tvid": 68218,
+      "mid": 1727,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_68218.png",
+      "sha256": "2273b2e185a83f60591c2c7492d6171228b67ef193878e8e5e0c1792e54d25fd",
+      "source_photo_sha256": "11468726c4b6c40d0cceb9a03153e861e5db5506f7c89ee8abefa271f30eb3d5",
+      "name": "PULLMAN MALDIVES MAAMUTAA",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_1675",
+      "tvid": 1675,
+      "mid": 1739,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_1675.png",
+      "sha256": "de539fd194028611821a529b25f1f9b847faaba5d95a8f733d125f459e00e6da",
+      "source_photo_sha256": "9d125409479b1ef200a93d9ace4bfeea36b1a3ebacadf3f5cb200cc840c70c1c",
+      "name": "LA BLANCHE RESORT",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_4454",
+      "tvid": 4454,
+      "mid": 1741,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_4454.png",
+      "sha256": "97c67c41d706d8ccca58f5e52605f188f4022031aea4ec759d7a65c1e0b51764",
+      "source_photo_sha256": "05bcbbf048a893a606d7e7722e86ba899f62b65dfa3f20394c797c02cd20dd1f",
+      "name": "BAB AL SHAMS DESERT RESORT & SPA",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_44480",
+      "tvid": 44480,
+      "mid": 1743,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_44480.png",
+      "sha256": "78d81adb588b36e1dc6910269486f5497f720aff59ef94f1f0111fda40817a22",
+      "source_photo_sha256": "2450606cb41aa043117288d453d02804330d1d87b1685226eb73522e0d5761d1",
+      "name": "PULLMAN DUBAI JUMEIRAH LAKES TOWERS",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_2846",
+      "tvid": 2846,
+      "mid": 1744,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2846.png",
+      "sha256": "66c08fc32e1304204f86bef1c54fbda75a3a9480f19bbd4a0e98ea420fee413c",
+      "source_photo_sha256": "151a65237e87d35f8b890b752d759eea647ad3340c19d502cca43055ce3956ed",
+      "name": "SAMAN VILLAS",
+      "destination": "Шри-Ланка"
+    },
+    {
+      "offer_id": "tg_47026",
+      "tvid": 47026,
+      "mid": 1745,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_47026.png",
+      "sha256": "b6d9eda73783cd6409833ecf49ca5a7ad2be2fb94e74048f2316d0a003a3f8b9",
+      "source_photo_sha256": "9246c1b36027669e98fbdbe2cc38a9a62c52e367a22970353e86f2dbff406985",
+      "name": "SEADEN VALENTINE RESORT & SPA ADULTS ONLY 16+",
+      "destination": "Турция"
+    },
+    {
+      "offer_id": "tg_2932",
+      "tvid": 2932,
+      "mid": 1746,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2932.png",
+      "sha256": "934d9d5493fd46451a6d2304278f3dbafd8d5bb1bb16ca6e7c3df2e40f92e907",
+      "source_photo_sha256": "b4bd7d07faebcbc9ffed28b1475336fa178e5f8649a6bfdff638deeaf1c7221e",
+      "name": "LE ROYAL MERIDIEN ABU DHABI",
+      "destination": "ОАЭ"
+    },
+    {
+      "offer_id": "tg_2447",
+      "tvid": 2447,
+      "mid": 1749,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_2447.png",
+      "sha256": "57d5da073e9c4857d140102db7e3482bab35b1949ea6770f34e19446de075273",
+      "source_photo_sha256": "9944575f8d004df2ba7f94368f2b10367efd5ccd77a5b1a701299c15c154aae2",
+      "name": "GANGEHI ISLAND RESORT",
+      "destination": "Мальдивы"
+    },
+    {
+      "offer_id": "tg_1598",
+      "tvid": 1598,
+      "mid": 1750,
+      "path": ".github/traffic-publish/step3-437-20261210/tg_1598.png",
+      "sha256": "a8815d0df34f789f49fc82245d9119d53661711556adf532ddafc2c60b93c85b",
+      "source_photo_sha256": "d844732c49170da97e8d9ca2d01844e94a8ceaa7e824e326324bf717a6ec0bfc",
+      "name": "XANADU ISLAND BODRUM",
+      "destination": "Турция"
+    }
+  ],
+  "preimage": {
+    "telegram": {
+      "offers": 1055,
+      "sha256": "496a79d92ed65b0d930d263533797673458f9625d9d4bbe7af030e3525ef560b"
+    },
+    "max": {
+      "offers": 1055,
+      "sha256": "fbc452777ede129ddcf5f331089b9173d3e22e2eda7445a5de083757d57a7ac6"
+    },
+    "all": {
+      "offers": 2110,
+      "sha256": "99cbc1bdf7bba3aa8dbd7cf06bbed2b90bb67a6070409f14993233b1e04e34aa"
+    }
+  },
+  "expected": {
+    "telegram": 1282,
+    "max": 1055,
+    "all": 2337
+  }
+}
