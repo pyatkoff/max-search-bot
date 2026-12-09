@@ -1,4 +1,4 @@
-name: "#1566 read current Telegram Step 2 server bindings"
+name: "#1566 verify public Telegram Step 2 buttons without writes"
 on:
   push:
     branches: [audit/1566-telegram-step2-current-bindings]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '02d5cedf7ca074f869a2b58a42e95eb18e28a8bf'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -124,6 +124,36 @@ jobs:
               OR JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) IN ('82716','54914','61591','50261','2625','69077'))
               ORDER BY p.id")->fetchAll(PDO::FETCH_ASSOC);
           $pdo->exec('ROLLBACK');
+          foreach ($rows as &$row) {
+              $mid = (string)$row['mid'];
+              if (!in_array($mid, ['1700','1706','1723','1725'], true)) continue;
+              $row['button_state'] = 'unconfirmed';
+              try {
+                  $embed = Reader\readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme');
+                  $archive = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid+1));
+                  $ek = Reader\transferPublicUrlKeyboard($embed, $mid, true, 'step2_public_button_unconfirmed');
+                  $ak = Reader\transferPublicUrlKeyboard($archive, $mid, true, 'step2_archive_button_unconfirmed');
+                  if ($ek !== $ak) { $row['button_state'] = 'public_views_disagree'; continue; }
+                  $buttons = array_merge([], ...$ek);
+                  $row['button_count'] = count($buttons);
+                  if (count($buttons) !== 1) { $row['button_state'] = 'single_button_missing'; continue; }
+                  $url = parse_url($buttons[0]['url'] ?? '');
+                  if (($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') !== 't.me'
+                      || strcasecmp($url['path'] ?? '', '/anyru_bot') !== 0) {
+                      $row['button_state'] = 'different_context'; continue;
+                  }
+                  parse_str($url['query'] ?? '', $q);
+                  $token = $q['start'] ?? $q['startapp'] ?? '';
+                  $resolved = is_string($token) ? $registry->resolveToken('anytour','telegram','anyru_bot',$token) : null;
+                  $row['resolved_tvid'] = (int)($resolved['snapshot']['metadata']['hotel_catalog_id'] ?? 0);
+                  $row['resolved_mid'] = $resolved['external_message_id'] ?? null;
+                  $row['button_state'] = $row['resolved_tvid'] === (int)$row['tvid']
+                      && ($resolved['external_message_id'] ?? '') === $mid ? 'same_hotel_and_mid' : 'different_context';
+              } catch (Throwable $e) {
+                  $row['button_state'] = 'public_read_unconfirmed';
+              }
+          }
+          unset($row);
           echo json_encode(['provider_writes'=>0,'rows'=>$rows],JSON_THROW_ON_ERROR),PHP_EOL;
           PHP
       - name: Remove runner connection material
