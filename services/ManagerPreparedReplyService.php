@@ -45,16 +45,17 @@ final class ManagerPreparedReplyService
     // lease without holding a transaction or delaying ordinary dialogue writes.
     private static array $sqliteGenerationLocks=[];
 
-    private static function generationKey(int $cid): string
+    private static function generationKey(int $cid, bool $automatic): string
     {
-        return 'mgr-draft:'.substr(hash('sha256',ProjectConfig::projectId().':'.$cid),0,48);
+        $prefix = $automatic ? 'mgr-auto-draft:' : 'mgr-draft:';
+        return $prefix.substr(hash('sha256',ProjectConfig::projectId().':'.$cid),0,48);
     }
 
-    public static function tryGeneration(int $cid): bool
+    public static function tryGeneration(int $cid, bool $automatic = false): bool
     {
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())throw new RuntimeException('generation_transaction');
-        $key=self::generationKey($cid);
+        $key=self::generationKey($cid, $automatic);
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
             if(isset(self::$sqliteGenerationLocks[$key]))return false;
             self::$sqliteGenerationLocks[$key]=true;
@@ -66,9 +67,9 @@ final class ManagerPreparedReplyService
         return (int)$value===1;
     }
 
-    public static function releaseGeneration(int $cid): void
+    public static function releaseGeneration(int $cid, bool $automatic = false): void
     {
-        $pdo=ConversationDb::connection();$key=self::generationKey($cid);
+        $pdo=ConversationDb::connection();$key=self::generationKey($cid, $automatic);
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){unset(self::$sqliteGenerationLocks[$key]);return;}
         $q=$pdo->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$key]);$q->closeCursor();
     }
@@ -482,6 +483,17 @@ final class ManagerPreparedReplyService
                 return ['ok'=>true];
             }finally{self::releaseGeneration($cid);}
         }catch(Throwable $ignored){return self::failure('job_unavailable');}
+    }
+
+    public static function automaticConversation(string $jobId): ?int
+    {
+        if (!self::revision($jobId) || !self::isAutomaticJob($jobId)) return null;
+        $q = ConversationDb::connection()->prepare("SELECT conversation_id FROM manager_prepared_replies
+            WHERE job_id=? AND project_key='anytour' AND status='pending' AND expires_at>?");
+        $q->execute([$jobId, self::utc(time())]);
+        $cid = (int)$q->fetchColumn();
+        $q->closeCursor();
+        return $cid > 0 ? $cid : null;
     }
 
     /** Claim once even if two APP processes observe the same pending row. */

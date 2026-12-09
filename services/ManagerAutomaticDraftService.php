@@ -10,6 +10,7 @@ require_once __DIR__.'/ManagerQwenSshTransport.php';
 /** AnyTour draft worker. No customer delivery, request text in process arguments, or logging. */
 final class ManagerAutomaticDraftService
 {
+    private const INBOUND_QUIET_MICROSECONDS = 300_000;
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
     public static function request(int $conversationId, int $expectedTouristId = 0): ?string
     {
@@ -47,12 +48,38 @@ final class ManagerAutomaticDraftService
         return ['ok'=>true,'preparation_state'=>ManagerPreparedReplyService::automaticCurrent($job)?'pending':'unavailable'];
     }
 
+    /** The detached inbound worker coalesces a short burst through its newest message. */
+    public static function runFromOpen(
+        int $cid, int $touristMessage, ?callable $wait = null, ?callable $sol = null
+    ): ?array {
+        if ($touristMessage > 0) {
+            ($wait ?? 'usleep')(self::INBOUND_QUIET_MICROSECONDS);
+        }
+        $job = self::request($cid, $touristMessage);
+        return $job === null ? null : self::run($job, true, $sol);
+    }
+
     public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null): array
+    {
+        $cid = ManagerPreparedReplyService::automaticConversation($jobId);
+        if ($cid === null || !ManagerPreparedReplyService::tryGeneration($cid, automatic: true)) {
+            return ['state'=>'skipped', 'calls'=>0, 'fallback'=>0];
+        }
+        try {
+            if (!ManagerPreparedReplyService::claimAutomatic($jobId)) {
+                return ['state'=>'skipped', 'calls'=>0, 'fallback'=>0];
+            }
+            return self::runClaimed($jobId, $fast, $sol, $qwen);
+        } finally {
+            ManagerPreparedReplyService::releaseGeneration($cid, automatic: true);
+        }
+    }
+
+    private static function runClaimed(string $jobId, bool $fast, ?callable $sol, ?callable $qwen): array
     {
         $calls=0;
         $fallback=0;
         $state='skipped';
-        if(!ManagerPreparedReplyService::claimAutomatic($jobId))return compact('state','calls','fallback');
         try {
             $packet=ManagerPreparedReplyService::context($jobId,automatic:true);
             if(empty($packet['ok'])){

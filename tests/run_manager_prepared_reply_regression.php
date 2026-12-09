@@ -852,7 +852,7 @@ function preparedReplySolAutomatic(): void
         $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
         preparedReplyCheck('fast Sol has stable prompt prefix, low reasoning and no rationale schema',
             $fast&&$wire['model']==='gpt-6.2-sol'&&$wire['reasoning']['effort']==='low'
-            &&$wire['max_output_tokens']===80
+            &&$wire['max_output_tokens']===64
             &&str_starts_with($wire['input'][0]['content'][0]['text'],ManagerAiDraftService::instructions())
             &&array_keys($wire['text']['format']['schema']['properties'])===['draft','next_action']);
         return ['next_action'=>'clarify','draft'=>'Подскажите, из какого города планируете вылет?'];
@@ -875,20 +875,45 @@ function preparedReplySolAutomatic(): void
     $pdo=preparedReplyFixture();
     $job=ManagerAutomaticDraftService::request(101,2);
     $newJob=null;
-    $run=ManagerAutomaticDraftService::run($job,true,static function()use($pdo,&$newJob):array {
+    $racing=null;
+    $run=ManagerAutomaticDraftService::run($job,true,static function()use($pdo,&$newJob,&$racing):array {
         $at=gmdate('Y-m-d H:i:s',time()-1);
         $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Вылет из Москвы.','$at','telegram',NULL,'synthetic','synthetic')");
         $newJob=ManagerAutomaticDraftService::request(101,3);
+        $racing=ManagerAutomaticDraftService::run($newJob,true,static function():array {
+            throw new RuntimeException('Automatic provider started while an older input still held the conversation lease');
+        });
         return ['next_action'=>'clarify','draft'=>'Откуда вылет?'];
     });
     preparedReplyCheck('second tourist message drops the late response and has its own job',
-        $run['state']==='stale'&&is_string($newJob)&&$newJob!==$job
+        $run['state']==='stale'&&($racing['state']??null)==='skipped'&&($racing['calls']??null)===0
+        &&is_string($newJob)&&$newJob!==$job
         &&ManagerAutomaticDraftService::suggestion(101,1,2)===null
         &&ManagerPreparedReplyService::pending(automatic:true)['jobs'][0]['job_id']===$newJob);
     $run=ManagerAutomaticDraftService::run($newJob,true,
         static fn():array=>['next_action'=>'no_contact','draft'=>null]);
     preparedReplyCheck('no_contact never appears as a suggestion',
         $run['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,3)===null);
+
+    $pdo=preparedReplyFixture();
+    $quiet = [];
+    $stale = ManagerAutomaticDraftService::runFromOpen(101, 2, static function(int $microseconds) use ($pdo,&$quiet): void {
+        $quiet[] = $microseconds;
+        $at = gmdate('Y-m-d H:i:s',time()-1);
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Москва.','$at','telegram',NULL,'synthetic','synthetic')");
+    });
+    $seen = [];
+    $burst = ManagerAutomaticDraftService::runFromOpen(101, 3,
+        static function(int $microseconds) use (&$quiet): void { $quiet[] = $microseconds; },
+        static function(string $instructions, array $context) use (&$seen): array {
+            $seen = array_column($context['messages'], 'id');
+            return ['next_action'=>'clarify','draft'=>'На какие даты вы планируете поездку?'];
+        });
+    preparedReplyCheck('inbound burst generates once using both messages and its newest source',
+        $quiet === [300000,300000] && $stale === null && ($burst['state']??null) === 'ready'
+        && ($burst['calls']??null) === 1 && in_array(2,$seen,true) && in_array(3,$seen,true)
+        && ManagerAutomaticDraftService::suggestion(101,1,2) === null
+        && (ManagerAutomaticDraftService::suggestion(101,1,3)['last_tourist_message_id']??null) === 3);
 
     $pdo=preparedReplyFixture('max');
     preparedReplyShiftInboundClock($pdo);

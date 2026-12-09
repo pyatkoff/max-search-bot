@@ -225,7 +225,7 @@ final class ManagerDraftClient
             $body['text']['format']['schema'] = [
                 'type'=>'object','properties'=>$properties,'required'=>array_keys($properties),'additionalProperties'=>false,
             ];
-            $body['max_output_tokens'] = 80;
+            $body['max_output_tokens'] = 64;
         }
         return $body;
     }

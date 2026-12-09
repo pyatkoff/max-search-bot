@@ -8,8 +8,7 @@ if ($command==='open'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($arg
         require_once dirname(__DIR__).'/config.php';
         require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
         ProjectAccessService::initializeReadOnly();
-        $job=ManagerAutomaticDraftService::request((int)$argv[2],(int)$argv[3]);
-        if($job!==null)ManagerAutomaticDraftService::run($job,true);
+        ManagerAutomaticDraftService::runFromOpen((int)$argv[2], (int)$argv[3]);
         exit;
     } catch (Throwable $ignored) { exit(1); }
 }
