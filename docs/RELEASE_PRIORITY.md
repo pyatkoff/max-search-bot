@@ -206,6 +206,14 @@ release both skipped. It creates no PR1630 binding, terminal artifact or server
 installation. PR1631 still requires its own ordinary binding before merge and
 its own original completion receipt with technical gates.
 
+The exact PR1933 → PR1953 transition uses the same read-only verification.
+The original `db07796c` installation is Deploy `48327421828` attempt 1.
+Closer `48329447001`, job `148393536496`, skipped both terminal steps because
+PR1933 had no binding. The diagnostics blob, original gates and current main
+must still match the pinned evidence. Only PR1953 can use this proof. It must
+acquire its own ordinary publisher binding and finish its own Deploy and
+technical terminal. No APP reinstall or historical slot update is needed.
+
 ### Reconciliation of the superseded PR1701 slot
 
 The original PR1701 Deploy 45499396729 stopped before credentials after main

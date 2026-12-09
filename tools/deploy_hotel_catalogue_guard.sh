@@ -59,6 +59,23 @@ deploy_manager2_style_guard() (
   printf '%s\n' manager2_style_guard=compatible
 )
 
+# FD 7 shares only the Manager2 activation lock. CORE holds both locks while
+# switching the checkout; Manager2 activations never take the catalogue lock.
+deploy_lock_manager2_release() {
+  local releases="$1" lock="$1/operation.lock" named_inode open_inode
+  mkdir -p -m 0700 -- "$releases" || return
+  [[ "$(realpath -e -- "$releases")" == "$releases" ]] || return 1
+  if [[ ! -e "$lock" && ! -L "$lock" ]]; then
+    (umask 077; set -C; : > "$lock") 2>/dev/null || true
+  fi
+  [[ -f "$lock" && ! -L "$lock" ]] || return 1
+  exec 7< "$lock" || return
+  flock --exclusive --timeout 15 --conflict-exit-code 75 7 || return
+  named_inode="$(stat -Lc '%d:%i' -- "$lock")" || return
+  open_inode="$(stat -Lc '%d:%i' -- "/proc/$$/fd/7")" || return
+  [[ -f "$lock" && ! -L "$lock" && "$named_inode" == "$open_inode" ]]
+}
+
 deploy_hotel_catalogue_guard() {
   local app="$1" candidate="$2"
   local private_root="${app%/*}/max-search-bot-private-logs"
@@ -89,6 +106,8 @@ deploy_hotel_catalogue_guard() {
 
   deploy_appleservice39_catalogue_guard "$private_root/appleservice39-catalogue-releases" "$candidate" ||
     { printf '%s\n' 'appleservice39_catalogue_guard=refused' >&2; return 1; }
+  deploy_lock_manager2_release "$private_root/manager2-style-releases" ||
+    { printf '%s\n' 'manager2_style_guard=lock_unavailable' >&2; return 1; }
   deploy_manager2_style_guard "$private_root/manager2-style-releases" "$candidate" ||
     { printf '%s\n' 'manager2_style_guard=refused' >&2; return 1; }
   if [[ -e "$releases/pending.json" || -L "$releases/pending.json" ]]; then
