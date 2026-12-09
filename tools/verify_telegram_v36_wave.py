@@ -23,7 +23,7 @@ def target_evidence(observed):
     evidence = {key: observed[key] for key in (*TARGET_KEYS, "prior_keyboard", "next_caption", "next_caption_sha256")}
     if method != "photo":
         evidence["edit_method"] = method
-    if method == "video_caption" or (method == "button_only" and "target_video_preimage_sha256" in observed):
+    if method == "video_caption" or "target_video_preimage_sha256" in observed:
         evidence.update({key: observed[key] for key in PRESERVING_KEYS[:2]})
         require(evidence["target_video_preimage_sha256"] == evidence["target_photo_marker_sha256"]
                 and type(evidence["target_video_duration"]) is int and evidence["target_video_duration"] > 0,

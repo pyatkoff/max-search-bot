@@ -19,8 +19,12 @@ use Throwable;
 require_once __DIR__.'/anytour_existing_post_batch.php';
 require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
 
-function v36Public(array $row, array $keyboard, bool $oldPhoto): array
+function v36Public(array $row, array $keyboard, bool $oldPhoto, array $entry = []): array
 {
+    if ($oldPhoto && isset($entry['target_video_preimage_sha256'])) {
+        v36PreservedPublic($row, $entry, $keyboard);
+        return [];
+    }
     $mid = $row['target_message_id'];
     $embed = readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme');
     $archive = readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid + 1));
@@ -163,7 +167,7 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
             if ($preserveMedia) {
                 v36PreservedPublic($row, $entry, $keyboard);
             } else {
-                v36Public($row, $keyboard, true);
+                v36Public($row, $keyboard, true, $entry);
                 // Validate that the source media is readable before reserving a destination.
                 $photo = v36PhotoPayload($media, $row, $keyboard);
             }
@@ -233,9 +237,9 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
             $registry->assertTelegramHotelTransferReservation($reservation, $row, $digest);
             $photo ??= v36PhotoPayload($media, $row, $keyboard);
             $response = $publisher->withPublisherV36Photo($actor, $version, $digest, $photo,
-                static function (array $binding, callable $request) use ($verify, $row, $keyboard, $record, $photo, &$writes): array {
+                static function (array $binding, callable $request) use ($verify, $row, $entry, $keyboard, $record, $photo, &$writes): array {
                     $verify($binding, $request);
-                    v36Public($row, $keyboard, true);
+                    v36Public($row, $keyboard, true, $entry);
                     transferJournal($record, ['state'=>'photo_write_started','started_at'=>time(),'photo_sha256'=>$photo['photo']['sha256']]);
                     ++$writes;
                     return $request('telegram', 'POST', 'editMessageMedia', [], $photo);

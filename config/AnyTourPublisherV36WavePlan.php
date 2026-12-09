@@ -73,14 +73,11 @@ final class AnyTourPublisherV36WavePlan
             || (array_key_exists('edit_method', $row) && $row['edit_method'] !== $method)) {
             throw new RuntimeException('telegram_v36_invalid_row');
         }
-        $video = $method === self::VIDEO || ($method === self::BUTTON_ONLY
-            && (array_key_exists('target_video_preimage_sha256', $row) || array_key_exists('target_video_duration', $row)));
+        $video = $method === self::VIDEO || array_key_exists('target_video_preimage_sha256', $row)
+            || array_key_exists('target_video_duration', $row);
         if ($video && (!self::hash($row['target_video_preimage_sha256'] ?? null)
             || !is_int($row['target_video_duration'] ?? null) || $row['target_video_duration'] < 1
             || ($row['target_photo_marker_sha256'] ?? null) !== $row['target_video_preimage_sha256'])) {
-            throw new RuntimeException('telegram_v36_invalid_row');
-        }
-        if ($method === self::PHOTO && (isset($row['target_video_preimage_sha256']) || isset($row['target_video_duration']))) {
             throw new RuntimeException('telegram_v36_invalid_row');
         }
         if ($method === self::BUTTON_ONLY && (!self::hash($row['target_caption_markup_sha256'] ?? null)
