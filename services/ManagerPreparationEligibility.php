@@ -33,7 +33,8 @@ final class ManagerPreparationEligibility
     public static function currentSql(string $message,string $conversation,string $driver): string
     {
         $mysql=$driver==='mysql';
-        $clock=ConversationRecordClock::sql($message.'.metadata_json',$mysql);
+        // Qualify the column for the joined reads while keeping the shared clock validator intact.
+        $clock=str_replace('metadata_json',$message.'.metadata_json',ConversationRecordClock::sql('metadata_json',$mysql));
         $utc=$mysql
             ? "DATE_ADD(CAST('1970-01-01 00:00:00' AS DATETIME), INTERVAL ($clock) SECOND)"
             : "datetime($clock,'unixepoch')";
