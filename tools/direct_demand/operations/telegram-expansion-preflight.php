@@ -17,13 +17,20 @@ function requireCondition(bool $condition, string $reason): void
     }
 }
 
-function checkInstalled(string $expected): void
+function checkInstalled(string $expected, array &$receipt): void
 {
-    $installed = trim((string) shell_exec('git rev-parse HEAD 2>/dev/null'));
-    $dirty = trim((string) shell_exec(
-        'git status --porcelain --untracked-files=no -- services/ChannelPost* integrations/ChannelPost* 2>/dev/null'
-    ));
-    requireCondition($installed === $expected && $dirty === '', 'installed_checkout_changed');
+    $installed = trim((string) shell_exec('git rev-parse --verify HEAD 2>/dev/null'));
+    $dirty = [];
+    exec('git status --porcelain --untracked-files=no -- services/ChannelPost* integrations/ChannelPost* 2>/dev/null', $dirty, $status);
+    $receipt['app_check'] = [
+        'expected' => $expected,
+        'observed' => preg_match('/\A[a-f0-9]{40}\z/D', $installed) === 1 ? $installed : null,
+        'git_status_read' => $status === 0,
+        'channel_files_clean' => $status === 0 && $dirty === [],
+    ];
+    requireCondition($receipt['app_check']['observed'] !== null && $status === 0, 'installed_checkout_unreadable');
+    requireCondition($installed === $expected, 'installed_application_sha_changed');
+    requireCondition($dirty === [], 'installed_channel_files_dirty');
 }
 
 function destinationChannel(ChannelPostRegistryService $registry): array
@@ -112,7 +119,7 @@ try {
     requireCondition(is_string($raw) && hash_equals('9851907c9c587ea78b1fbf038fd4101a9da28ad28ace408ddbedf83292268494', hash('sha256', $raw)), 'approved_manifest_changed');
     $plan = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
     requireCondition($plan['channel'] === TARGET_CHANNEL && $plan['bot'] === BOT, 'publisher_manifest_scope_changed');
-    checkInstalled($plan['app']);
+    checkInstalled($plan['app'], $output);
     $root = getcwd();
     ob_start();
     try {
