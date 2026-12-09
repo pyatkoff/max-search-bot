@@ -1,0 +1,316 @@
+{
+  "observed_at": "2026-12-09T21:14:49.488716+00:00",
+  "canonical_sha256": "b700510bfaa705b8a1c6e40a56e6a335793765600d86682ca59bae95588b00e7",
+  "prepared_candidates": 10,
+  "rows": [
+    {
+      "hotel_id": 56002,
+      "work_id": "W2_005",
+      "canonical_id": 2594,
+      "canonical_name": "CLUB PRIVE BY RIXOS GOCEK",
+      "provider_name": "CLUB PRIVE BY RIXOS GOCEK",
+      "provider_country": 4,
+      "provider_sha256": "2cdd1b2ead6061a6e945810173e2d8b3729dbd54343a3976d9e94bb63c711905",
+      "description": "Состоит из 14-ти 2-этажных вилл. Отель не размещает гостей с ограниченными физическими возможностями. Гости отеля Club Prive by Rixos Gocek могут воспользоваться услугами, включенными в концепцию All Inclusive-All Exclusive, предлагаемую Rixos Premium G&#246;cek. Rixos Premium G&#246;cek принимает гостей старше 13 лет.",
+      "region": "Фетхие",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=56002",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-gocek-38823300.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-gocek-38823301.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-gocek-38823302.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-gocek-38823303.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 55750,
+      "work_id": "W2_006",
+      "canonical_id": 2584,
+      "canonical_name": "CLUB PRIVE BY RIXOS BELEK",
+      "provider_name": "CLUB PRIVE BY RIXOS BELEK",
+      "provider_country": 4,
+      "provider_sha256": "aa3dc4243aea29b94ccf19d4447885816f3d1da1dcc523cbb9046fa81fe7e1fe",
+      "description": "Отель состоит из комплекса 2-этажных вилл и резиденций (39 шт) на территории Rixos Premium Belek, гости Club Prive пользуются всей инфраструктурой и услугами отеля Rixos Premium Belek. Посещение парка The Land of Legends и трансфер бесплатно.",
+      "region": "Белек",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=55750",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-belek-94731904.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-belek-94731900.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-belek-94731901.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-belek-94731902.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 165997,
+      "work_id": "W2_008",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 76393,
+      "work_id": "W2_015",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 1633,
+      "work_id": "W2_020",
+      "canonical_id": 7474,
+      "canonical_name": "VOYAGE TURKBUKU",
+      "provider_name": "VOYAGE TURKBUKU",
+      "provider_country": 4,
+      "provider_sha256": "89b57493f535938ffeafb5524097c65c999eed9f6bc4db50d3188db9673bc8f0",
+      "description": "",
+      "region": "Бодрум",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=1633",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-voyage-turkbuku-102208230.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-voyage-turkbuku-102208231.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-voyage-turkbuku-102208232.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/4/club-voyage-turkbuku-102208233.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 114913,
+      "work_id": "W2_025",
+      "canonical_id": 14969,
+      "canonical_name": "THE NIRVANAS",
+      "provider_name": "THE NIRVANAS",
+      "provider_country": 4,
+      "provider_sha256": "276a4e95017f0c9a2645da4201628e42fa1c3b12e2ab0055ec90b30809aa9f6b",
+      "state": "hold",
+      "reason": "provider_gallery_unusable"
+    },
+    {
+      "hotel_id": 165597,
+      "work_id": "W2_033",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 319,
+      "work_id": "W2_037",
+      "canonical_id": 127,
+      "canonical_name": "SUNRISE REMAL BEACH RESORT",
+      "provider_name": "SUNRISE REMAL BEACH RESORT",
+      "provider_country": 1,
+      "provider_sha256": "ae6534aa7a8d85e8711b3ad4e04934e2acfee3afcfbaa94ede1671278b2bee4c",
+      "description": "Отель предлагает к размещению 248 номеров различной категории.",
+      "region": "Шарм-эль-Шейх",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=319",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/319-19367743.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/319-19366000.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/319-19366101.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/319-19366102.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 75593,
+      "work_id": "W2_039",
+      "canonical_id": 6188,
+      "canonical_name": "RIXOS MAKADI BAY",
+      "provider_name": "RIXOS MAKADI BAY",
+      "provider_country": 1,
+      "provider_sha256": "cb501e353c5c9ebc25a48b0186f9d90dae1f191dcdd5b3ebd593079260444983",
+      "description": "",
+      "region": "Хургада",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=75593",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-makadi-bay-112303.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-makadi-bay-112300.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-makadi-bay-112301.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-makadi-bay-112302.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 110287,
+      "work_id": "W2_040",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 110288,
+      "work_id": "W2_041",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 131935,
+      "work_id": "W2_042",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 152750,
+      "work_id": "W2_043",
+      "canonical_id": 4083,
+      "canonical_name": "RIXOS PREMIUM MAGAWISH BAY VIEW",
+      "provider_name": "RIXOS PREMIUM MAGAWISH BAY VIEW",
+      "provider_country": 1,
+      "provider_sha256": "00ae7a16f81e310cdb015b87ac65dd839c229aa2ca3f6f191298a889ab2174ce",
+      "description": "Для гостей номеров Bay View доступны все услуги и удобства Rixos Premium Magawish Suites & Villas.",
+      "region": "Хургада",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=152750",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-premium-magawish-bay-view-64553700.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-premium-magawish-bay-view-64553701.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-premium-magawish-bay-view-64553702.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-premium-magawish-bay-view-64553703.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 133426,
+      "work_id": "W2_047",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 76638,
+      "work_id": "W2_052",
+      "canonical_id": 4248,
+      "canonical_name": "ROYAL SAVOY VILLAS",
+      "provider_name": "ROYAL SAVOY VILLAS",
+      "provider_country": 1,
+      "provider_sha256": "4cba7e1ba4b9ff6e26097d394083f10590812e5b166be04613ae8f79dd64d985",
+      "description": "Отель представляет собой девять эксклюзивных частных вилл, каждая из которых оформлена в уникальном африканском стиле. Виллы обставлены импортными предметами интерьера, антиквариатом и современными звуковыми системами",
+      "region": "Шарм-эль-Шейх",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=76638",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/royal-savoy-villas-1218200.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/royal-savoy-villas-1218201.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/royal-savoy-villas-1218202.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/1/royal-savoy-villas-1218203.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 116691,
+      "work_id": "W2_057",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 169957,
+      "work_id": "W2_064",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 2523,
+      "work_id": "W2_066",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 4498,
+      "work_id": "W2_067",
+      "state": "hold",
+      "reason": "canonical_missing_or_ambiguous"
+    },
+    {
+      "hotel_id": 77792,
+      "work_id": "W2_068",
+      "canonical_id": 3365,
+      "canonical_name": "CLUB PRIVE BY RIXOS SAADIYAT ISLAND",
+      "provider_name": "CLUB PRIVE BY RIXOS SAADIYAT ISLAND",
+      "provider_country": 9,
+      "provider_sha256": "dc0ceef42b152f87e78f77e8fe6d63417d4e48d635401cacf29c6c87958bca5b",
+      "description": "&#8203;Отель состоит из 12-ти двухэтажных вилл. В отеле есть номеров для гостей с ограниченными физическими возможностями, предоставляется инвалидное кресло (при наличии). Гости отеля могут пользоваться инфраструктурой отеля Rixos Premium Saadiyat Island. Взимается депозит.",
+      "region": "Абу-Даби",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=77792",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/club-prive-by-rixos-saadiyat-island-77477406.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/club-prive-by-rixos-saadiyat-island-77477400.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/club-prive-by-rixos-saadiyat-island-77477401.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/club-prive-by-rixos-saadiyat-island-77477402.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 2632,
+      "work_id": "W2_070",
+      "canonical_id": 4543,
+      "canonical_name": "ONE & ONLY ROYAL MIRAGE THE PALACE",
+      "provider_name": "ONE & ONLY ROYAL MIRAGE THE PALACE",
+      "provider_country": 9,
+      "provider_sha256": "f3fd6721c0a263f38f28340447f32a2ba042a5a1c25707b93aecde6097d68432",
+      "description": "Отель входит в комплекс One&Only Royal Mirage, состоящий из трёх отелей: Royal Mirage Residence and Spa 5*, Royal Mirage Arabian Court 5* и Royal Mirage The Palace 5*. Royal Mirage The Palace — основной корпус, представляет собой 5-этажное здание. Общее количество номеров — 221, есть номера для людей с ограниченными физическими возможностями, предоставляют инвалидное кресло. В отеле взимается депозит.  С 24 апреля 2026 года отель закрыт в рамках запланированной программы реновации до дальнейшего уведомления. Все работы проводятся внутри помещений, без каких-либо помех или шума на территории курорта.",
+      "region": "Дубай",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=2632",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-palace-102205230.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-palace-102205231.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-palace-102205232.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-palace-102205233.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    },
+    {
+      "hotel_id": 2631,
+      "work_id": "W2_076",
+      "canonical_id": 7622,
+      "canonical_name": "ONE & ONLY ROYAL MIRAGE ARABIAN COURT",
+      "provider_name": "ONE & ONLY ROYAL MIRAGE ARABIAN COURT",
+      "provider_country": 9,
+      "provider_sha256": "9b6c45943986954ae1753d5333d4d6f7c126b2c33c793b32a62efa9d4db0304c",
+      "description": "4-этажное здание, 170 номеров. Отель является частью комплекса One&Only, куда входят отели Royal Mirage Palace 5* и Royal Mirage Residence & SPA 5*. Есть номера для гостей с ограниченными физическими возможностями. Взимается депозит.",
+      "region": "Дубай",
+      "source": "https://anytoour.ru/api-v2.php?action=hotel_details&hotelId=2631",
+      "photo_urls": [
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-arabian-court-102205221.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-arabian-court-102205220.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-arabian-court-102205222.jpg",
+        "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-arabian-court-102205223.jpg"
+      ],
+      "state": "candidate_for_visual_review"
+    }
+  ],
+  "nirvanas_image_diagnostic": {
+    "provider_sha256": "276a4e95017f0c9a2645da4201628e42fa1c3b12e2ab0055ec90b30809aa9f6b",
+    "image_fields": {
+      "images": 0
+    },
+    "verybig_count_up_to_four": 0,
+    "static_paths": []
+  },
+  "related_tg_offers": [
+    {
+      "offer_id": "tg_67910",
+      "name": "Путевки в Rixos Premium Magawish Suites & Villas"
+    },
+    {
+      "offer_id": "tg_110289",
+      "name": "Путевки в Club Privé by Rixos Sharm El Sheikh"
+    },
+    {
+      "offer_id": "tg_1980",
+      "name": "Путевки в Royal Savoy Adults Only"
+    },
+    {
+      "offer_id": "tg_8945",
+      "name": "Путевки в One&Only Royal Mirage"
+    }
+  ],
+  "confirmed_operational_holds": {
+    "2632": "Palace closed for renovation; operator redirects customers to other One&Only properties",
+    "77684": "Minor Hotels confirmed ceased operations",
+    "13835": "legacy Anantara identity; current operator Hilton LXR"
+  },
+  "cover_scope": [
+    56002,
+    55750,
+    1633,
+    319,
+    75593,
+    152750,
+    76638,
+    77792,
+    2631
+  ]
+}

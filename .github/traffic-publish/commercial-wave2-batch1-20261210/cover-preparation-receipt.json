@@ -1,0 +1,370 @@
+{
+  "schema_version": 1,
+  "state": "PHOTO_RENDERER_ONLY_NO_PUBLICATION",
+  "rows": [
+    {
+      "hotel_id": 56002,
+      "work_id": "W2_005",
+      "anytour_canonical_id": 2594,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-gocek-38823300.jpg",
+          "bytes": 282272,
+          "sha256": "c99d870263489f4f204d65820df2914fceff8afda484093de8693bd4d12ba684",
+          "width": 1024,
+          "height": 768,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-gocek-38823301.jpg",
+          "bytes": 139761,
+          "sha256": "4b633161165129a3837da24c482508a536965fe9f59c99fd08921e15e8950ce0",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-gocek-38823302.jpg",
+          "bytes": 202106,
+          "sha256": "09baa8dabc91b3a0c719acb0e8442d766a5d672107143ba8e6cc056922664da6",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "56002.png",
+      "png_sha256": "e946adc07cdb8dcd705b3e17b1b3d9be0b0cc6327f5e39b9b697835db9a4969b",
+      "png_bytes": 580849,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 55750,
+      "work_id": "W2_006",
+      "anytour_canonical_id": 2584,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-belek-94731904.jpg",
+          "bytes": 348770,
+          "sha256": "8c08dad30ef033e183941534e65f61bb958da39db60957fc89056a13caf68a24",
+          "width": 1024,
+          "height": 768,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-belek-94731900.jpg",
+          "bytes": 236727,
+          "sha256": "011944d24b89dec2adf7c42170a115ac43092b503f425086d3c07694efeb2a0a",
+          "width": 1024,
+          "height": 768,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-prive-by-rixos-belek-94731901.jpg",
+          "bytes": 147760,
+          "sha256": "ec1344ee57d14dc6336ab2edb9e4c9bef88336c80059d044d81f2b7498f8053c",
+          "width": 1024,
+          "height": 768,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "55750.png",
+      "png_sha256": "99ce7587b4cb83d9523fe81303c2b8e4f67268cc577eff618c1490fd42920731",
+      "png_bytes": 515853,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 1633,
+      "work_id": "W2_020",
+      "anytour_canonical_id": 7474,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-voyage-turkbuku-102208230.jpg",
+          "bytes": 248864,
+          "sha256": "bb49b02d247c7cea2ca2efa5533713ff35ad035a808bbded9ec7c0cc77a5203a",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-voyage-turkbuku-102208231.jpg",
+          "bytes": 290402,
+          "sha256": "08628ec77e5c17fa949f6857b115df2a9b5726484a56227eb861c88223fa135f",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/4/club-voyage-turkbuku-102208232.jpg",
+          "bytes": 341766,
+          "sha256": "49313dd6893da69b3af140ece7e4ff021751e188428c97cfbc663bd89e90b3db",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "1633.png",
+      "png_sha256": "56d99d2f339a8b89fe70edc9ddf0a5f99b38620ff0984f4d3d3c2394125e037a",
+      "png_bytes": 620593,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 319,
+      "work_id": "W2_037",
+      "anytour_canonical_id": 127,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/319-19367743.jpg",
+          "bytes": 228634,
+          "sha256": "6dce172f5cb8f63b601daa64362bb8ef712db110faf2098471e30a9e5172f3df",
+          "width": 1200,
+          "height": 672,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/319-19366000.jpg",
+          "bytes": 241420,
+          "sha256": "67c743bb3d93d28856a0a167e3ec1470a6bea5ee4493bcd91c65baa07c3a2758",
+          "width": 1121,
+          "height": 1121,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/319-19366101.jpg",
+          "bytes": 202376,
+          "sha256": "65376d311738212c9abf4e074588011e73b9833df8202f1bd6b3732f78e4307e",
+          "width": 1200,
+          "height": 672,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "319.png",
+      "png_sha256": "de098a24c6c37f3bfd87dd04e4d07135d7fffba0a3a01f011511624484863796",
+      "png_bytes": 426814,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 75593,
+      "work_id": "W2_039",
+      "anytour_canonical_id": 6188,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-makadi-bay-112303.jpg",
+          "bytes": 42535,
+          "sha256": "869d323da6e0bcb8acd61054e90accafe650a20e42d58f2b728ec5775e8849f4",
+          "width": 620,
+          "height": 380,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-makadi-bay-112300.jpg",
+          "bytes": 40144,
+          "sha256": "7ba111294316b1170e9d0e2da87df8c9e6cbf0272f1b31c062093671c77aa278",
+          "width": 620,
+          "height": 380,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-makadi-bay-112301.jpg",
+          "bytes": 51437,
+          "sha256": "3b92e02c8fc12948a51b6cd1f7ee56eac711583152bec90a9e1b5e42aff1c592",
+          "width": 620,
+          "height": 380,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "75593.png",
+      "png_sha256": "9648587c2634528a1820b393dfaec9ed4e2966f5d02489e1ee941633129bbfa2",
+      "png_bytes": 470556,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 152750,
+      "work_id": "W2_043",
+      "anytour_canonical_id": 4083,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-premium-magawish-bay-view-64553700.jpg",
+          "bytes": 176660,
+          "sha256": "d6f5ea84a5d2e7a9b41768d0af7f62b692ac0f23da23fdebe44d9fe5830e8356",
+          "width": 1024,
+          "height": 768,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-premium-magawish-bay-view-64553701.jpg",
+          "bytes": 121157,
+          "sha256": "80c29c99f4dfa6848b9a5f2494f4ec3a088bb362094afe209cd835b5597ae09a",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/rixos-premium-magawish-bay-view-64553702.jpg",
+          "bytes": 153368,
+          "sha256": "abb0da5bae510ee0713b6b53e08ceb422480f16f63634a191a15bc8b7bcbff10",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "152750.png",
+      "png_sha256": "59e8c45de0feef983d51c22e7f9dece63439b043ae7b570c84af51a8a51f76d0",
+      "png_bytes": 281290,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 76638,
+      "work_id": "W2_052",
+      "anytour_canonical_id": 4248,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/royal-savoy-villas-1218200.jpg",
+          "bytes": 220998,
+          "sha256": "74abd472d82d94e64318fe03fcdac2319f5e0a01ef39b9c9761e000b57355121",
+          "width": 1024,
+          "height": 706,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/royal-savoy-villas-1218201.jpg",
+          "bytes": 196214,
+          "sha256": "cf846ed134959177a1a07a66708dbab188213235908b46698586f5b018692596",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/1/royal-savoy-villas-1218202.jpg",
+          "bytes": 163364,
+          "sha256": "569c98314ab9d3af52e4255166fc1c738ce6cc113343b43dbe2b8a3fc72efb0b",
+          "width": 1024,
+          "height": 677,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "76638.png",
+      "png_sha256": "4b90382f313363d1c1c5ab53177f0f334057a4860000e0a4064762368c5b6768",
+      "png_bytes": 422261,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 77792,
+      "work_id": "W2_068",
+      "anytour_canonical_id": 3365,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/9/club-prive-by-rixos-saadiyat-island-77477406.jpg",
+          "bytes": 217282,
+          "sha256": "559aef1107a37059d7873a8df8a5f82468da6cfc00de06070a17f810604a79b1",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/9/club-prive-by-rixos-saadiyat-island-77477400.jpg",
+          "bytes": 184948,
+          "sha256": "e23c67415135483719a1c0da7c6e640c961106cba1885bd76047fb3fed53199a",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/9/club-prive-by-rixos-saadiyat-island-77477401.jpg",
+          "bytes": 140627,
+          "sha256": "5370dde6dcc90031119bcd702dc231fd3b84625d9e9ec60c869a640793cab02b",
+          "width": 1024,
+          "height": 683,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "77792.png",
+      "png_sha256": "3e2e5ec8ca84ba04bfffdd33a192f8da7ab9ffa9cc58743b8bde252d9029071a",
+      "png_bytes": 454019,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    },
+    {
+      "hotel_id": 2631,
+      "work_id": "W2_076",
+      "anytour_canonical_id": 7622,
+      "status": "prepared_needs_visual_acceptance",
+      "published": false,
+      "photo_sources": [
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-arabian-court-102205221.jpg",
+          "bytes": 334630,
+          "sha256": "b47bdca66ff5316ee6dfa68be51d96b0d5fdb3e0ab401ad547e157b0bbb88bcc",
+          "width": 1200,
+          "height": 801,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-arabian-court-102205220.jpg",
+          "bytes": 478345,
+          "sha256": "0f57bfeea99fdf8bef9800b6158d56bb8b444e72744f2eef34ecdfb1c87159f5",
+          "width": 1200,
+          "height": 802,
+          "mime": "image/jpeg"
+        },
+        {
+          "source_url": "https://static.tourvisor.ru/hotel_pics/verybig/9/one-only-royal-mirage-arabian-court-102205222.jpg",
+          "bytes": 367477,
+          "sha256": "4f3a061f9e83cdfe947e3c382b58abf1c802aa56dac0697c1b4b23dfef392898",
+          "width": 1200,
+          "height": 801,
+          "mime": "image/jpeg"
+        }
+      ],
+      "path": "2631.png",
+      "png_sha256": "6d2e23486fb4beca3799db1a863d06384250fbd2f53abe2252c6314c4d6a0deb",
+      "png_bytes": 608920,
+      "width": 1080,
+      "height": 1080,
+      "source_image_count": 3,
+      "publication_allowed": false
+    }
+  ],
+  "prepared": 9,
+  "actual_posts": 0,
+  "sender_calls": 0,
+  "feed_writes": 0
+}
