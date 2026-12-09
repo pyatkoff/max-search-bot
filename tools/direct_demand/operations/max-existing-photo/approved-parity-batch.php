@@ -269,11 +269,20 @@ function applyPhoto(array $row, AnyTourMaxParityPublication $scope, string $cove
         $button = (new ChannelPostAutomationService($registry))->processPublication(
             'anytour', 'max', MAX_BOT, $receipt['publication_id'], $receipt['version_id']);
         $final = $registry->publication($receipt['publication_id']);
-        requireProof(($button['state'] ?? '') === 'sent' && !empty($button['receipt']['button_verified'])
-            && ($final['state'] ?? '') === 'sent' && (int)($final['version_id'] ?? 0) === $receipt['version_id']
-            && ($final['snapshot']['post_url'] ?? '') === $url, 'button_outcome_unknown');
         $readback = readMax('/messages/' . $mid);
         $finalSnapshot = nativePhoto($readback, $mid, $row['source_caption']);
+        if (($button['state'] ?? '') !== 'sent' || empty($button['receipt']['button_verified'])) {
+            // Complete the existing claim from the exact native read. Never send another edit.
+            $verifyBeforeWrite();
+            requireProof(is_array($final) && ($final['external_message_id'] ?? '') === $mid
+                && (int)($final['version_id'] ?? 0) === $receipt['version_id']
+                && (int)($final['write_attempts'] ?? 0) === 1
+                && $registry->confirmReviewedMaxPhotoButton($final, $finalSnapshot), 'button_outcome_unknown');
+            $receipt['button_reconciled'] = true;
+            $final = $registry->publication($receipt['publication_id']);
+        }
+        requireProof(($final['state'] ?? '') === 'sent' && (int)($final['version_id'] ?? 0) === $receipt['version_id']
+            && ($final['snapshot']['post_url'] ?? '') === $url, 'button_outcome_unknown');
         $buttons = [];
         foreach ($readback['body']['attachments'] ?? [] as $attachment) {
             if (($attachment['type'] ?? '') === 'inline_keyboard') {

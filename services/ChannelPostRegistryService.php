@@ -7,7 +7,6 @@ require_once __DIR__ . '/ChannelPostReconciliationState.php';
 require_once __DIR__ . '/ChannelPostTelegramAlbum.php';
 require_once __DIR__ . '/ChannelPostMemberDeliveryService.php';
 require_once __DIR__ . '/../integrations/ChannelPostIncomingAdapter.php';
-require_once __DIR__ . '/../config/AnyTourMaxParityPublication.php';
 
 /**
  * Private, project-scoped channel publication registry. Runtime never creates
