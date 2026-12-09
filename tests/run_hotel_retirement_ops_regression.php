@@ -117,8 +117,14 @@ $r=HotelRetirementServerOps::retireOld($p,$dir,$authorize,null,$id,1);
 hrsAssert(!$r['lane_free']&&$p->query("SELECT queue_id FROM hotel_work_lane WHERE lane_key='HOTEL'")->fetchColumn()==='OTHER-FIXTURE-METADATA','recorded_replay_preserves_another_lane_owner');
 $policy=HotelRetirementServerOps::policy();hrsAssert(!$policy['new_start_allowed']&&!$policy['native_terminal_asserted']&&!$policy['global_Library_revocation_asserted']&&$policy['future_authorized_queue_ids']===[],'scoped_input_fence_not_global_stop_assertion');
 $workflow=(string)file_get_contents(dirname(__DIR__).'/.github/workflows/deploy.yml');
-hrsAssert(substr_count($workflow,'php tools/conversation_db.php migrate')===1&&str_contains($workflow,'run_hotel_op migrate083')&&str_contains($workflow,'run_hotel_op retire-old'),'canonical_deployment_owner_only');
-hrsAssert(str_contains($workflow,'sudo -n -- /usr/bin/php tools/hotel_retirement_ops.php "$1"')&&!str_contains($workflow,'SET GLOBAL'),'only_existing_noninteractive_sudo_no_global_switch');
+$locked=(string)file_get_contents(dirname(__DIR__).'/tools/deploy_locked_migrations.sh');
+hrsAssert(substr_count($workflow,'cat tools/deploy_locked_migrations.sh')===1
+    &&!str_contains($workflow,'php tools/conversation_db.php migrate')
+    &&substr_count($locked,'php tools/conversation_db.php migrate')===1
+    &&str_contains($locked,'deploy_locked_hotel_op migrate083')
+    &&str_contains($locked,'deploy_locked_hotel_op retire-old'),'canonical_deployment_owner_only');
+hrsAssert(str_contains($locked,'sudo -n -- /usr/bin/php tools/hotel_retirement_ops.php "$1"')
+    &&!str_contains($workflow.$locked,'SET GLOBAL'),'only_existing_noninteractive_sudo_no_global_switch');
 hrtCleanup($p);$p=null;$queue=null;if($file!==null)unlink($file);
 foreach(glob($dir.'/*')?:[]as$path)unlink($path);rmdir($dir);
 echo 'HOTEL RETIREMENT SERVER OPS: '.$hrsChecks.' PASS (isolated fixtures; no production execution)'.PHP_EOL;
