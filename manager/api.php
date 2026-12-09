@@ -164,6 +164,20 @@ if($action==='detail'){
     $supervisor=(int)($d['conversation']['manager_id']??0)!==(int)$m['id']&&ManagerSupervisorAccessService::canRead((int)$m['id'],$d['conversation']);
     $d['supervisor_read']=$supervisor;
     $d['read_state']=ManagerReadService::snapshot((int)$m['id'],$d['conversation']);
+    if($beforeId===0&&($d['conversation']['project_key']??null)==='anytour'){
+        $d['draft_suggestion']=null;
+        if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
+            try {
+                require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+                $latest=end($d['messages']);
+                if($latest){
+                    $suggestion=ManagerAutomaticDraftService::suggestion($conversationId,(int)$m['id'],(int)$latest['id']);
+                    if($suggestion!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
+                    $d['draft_suggestion']=$suggestion;
+                }
+            }catch(Throwable $ignored){/* Draft lookup must not block chat. */}
+        }
+    }
     out(['ok'=>true]+$d);
 }
 if($action==='message_target'){

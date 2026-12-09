@@ -128,6 +128,13 @@ class ConversationRecorder
                     'input_message_id'=>$inputId, 'input_kind'=>$type, 'input_text_sha256'=>hash('sha256',$text)];
                 self::$wizardReceiptReason = 'ready';
             }
+            if($projectKey==='anytour'&&$type==='message'&&trim((string)($incoming['text']??''))!==''
+                &&ctype_digit($inputId)&&(int)$inputId>0&&!$pdo->inTransaction()){
+                try {
+                    require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
+                    ManagerAutomaticDraftDispatch::dispatchInbound($pdo,$conversationId,(int)$inputId);
+                }catch(Throwable $ignored){/* Input is already stored. The minute tick can recover. */}
+            }
             return true;
         } catch (Throwable $e) {
             self::logFailure('inbound', $e);

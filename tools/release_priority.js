@@ -272,6 +272,18 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       result.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
     return;
   }
+  if (context.baseSha === 'b1dba2b40091e2539d14a51893f18dd36d255a81') {
+    const style1938 = require('./manager2_style_1938_forward');
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    if (target?.head?.ref === style1938.BRANCH) {
+      const proof = await style1938.proveForward({api, pr: context.prNumber, head: context.headSha,
+        phase: context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
   const partial1918 = require('./partial_install_1918_forward');
   if ([partial1918.BASE, partial1918.RESUME_BASE].includes(context.baseSha)) {
     const resume = context.baseSha === partial1918.RESUME_BASE;

@@ -229,9 +229,11 @@ function v36ApplyRow(PDO $pdo, ChannelPostRegistryService $registry, ChannelPost
     }
 }
 
+const V36_MAX_WAVE_PAIRS = 25;
+
 function v36Main(array $argv): void
 {
-    requirePost(count($argv) === 6 && in_array($argv[1], ['--check', '--apply'], true)
+    requirePost(count($argv) === 6 && in_array($argv[1], ['--check', '--apply', '--check-wave', '--apply-wave'], true)
         && preg_match('/\A[1-9][0-9]{0,19}\z/D', $argv[4])
         && preg_match('/\A[0-9]{1,2}\z/D', $argv[5]), 'telegram_v36_explicit_command_required');
     [, $command, $digest, $app, $run, $batch] = $argv;
@@ -240,13 +242,26 @@ function v36Main(array $argv): void
     requirePost(is_string($raw), 'telegram_v36_invalid_packet');
     $plan = AnyTourPublisherV36WavePlan::open($raw, $digest);
     requirePost($plan['application_sha'] === $app, 'telegram_v36_application_changed');
-    $chunks = array_chunk($plan['rows'], 5);
-    if ($command === '--check') {
-        echo json_encode(['ok'=>true,'position_count'=>count($plan['rows']), 'chunks'=>count($chunks), 'provider_writes'=>0],
-            JSON_THROW_ON_ERROR), PHP_EOL;
-        return;
+    if ($command === '--check-wave' || $command === '--apply-wave') {
+        $readyCount = count(array_keys(array_column($plan['rows'], 'state'), 'ready', true));
+        requirePost($batch === 0 && $readyCount >= 1 && $readyCount <= V36_MAX_WAVE_PAIRS,
+            'telegram_v36_wave_size_out_of_scope');
+        if ($command === '--check-wave') {
+            echo json_encode(['ok'=>true, 'position_count'=>count($plan['rows']), 'ready_count'=>$readyCount,
+                'provider_writes'=>0], JSON_THROW_ON_ERROR), PHP_EOL;
+            return;
+        }
+        $rows = $plan['rows'];
+    } else {
+        $chunks = array_chunk($plan['rows'], 5);
+        if ($command === '--check') {
+            echo json_encode(['ok'=>true,'position_count'=>count($plan['rows']), 'chunks'=>count($chunks), 'provider_writes'=>0],
+                JSON_THROW_ON_ERROR), PHP_EOL;
+            return;
+        }
+        requirePost(isset($chunks[$batch]), 'telegram_v36_chunk_out_of_scope');
+        $rows = $chunks[$batch];
     }
-    requirePost(isset($chunks[$batch]), 'telegram_v36_chunk_out_of_scope');
     $root = dirname(__DIR__);
     transferRuntime($root, $app);
     ob_start();
@@ -275,7 +290,7 @@ function v36Main(array $argv): void
         requirePost($status['configured'] === true && $status['username'] === AnyTourPublisherBotConnection::USERNAME,
             'publisher_wave_not_configured');
         $latest = transferLatestVisibleMid(readTransferPublicUrl('https://t.me/s/anytour'));
-        foreach ($chunks[$batch] as $entry) {
+        foreach ($rows as $entry) {
             $result = $entry['state'] === 'held'
                 ? ['position'=>$entry['position'],'message_id'=>$entry['target_message_id'],
                     'state'=>'held_before_provider','reason'=>$entry['reason'],'provider_writes'=>0]

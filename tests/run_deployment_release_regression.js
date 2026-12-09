@@ -5,6 +5,21 @@
 // This suite is registered once in the architecture lane, independently of the
 // existing release_lifecycle_regression entry point.
 const assert=require('node:assert/strict');
+
+function style1938Cases() {
+  const {checkStyleHistory} = require('../tools/manager2_style_1938_forward');
+  const log = (...lines) => lines.map(line => '2026-12-09T12:02:28.000Z ' + line).join('\n');
+  const failed = log('monitor_journal_lock=acquired', 'manager2_style_guard=incompatible_release',
+    'manager2_style_guard=refused', 'locked_deployment_error: locked checkout/migration did not complete',
+    '##[error]Process completed with exit code 1.');
+  const rollback = log('MANAGER2_STYLE_ROLLBACK application=61bdbf664ab9bb21ff43f163eed9d753defc525e' +
+    ' stylesheet_sha256=698966e6a632cae03a64c3464889f7f986bd69449facdd38bdf5f2c9f561b7c9' +
+    ' receipt_sha256=8f7c76b92f57eaccae13306f5127cfd6c79a2a0422eeb482619e2151518fb4f7' +
+    ' operation=manager2-style-1938-to-bundled-b1dba2b4 current=bundled');
+  assert.doesNotThrow(() => checkStyleHistory(failed, rollback));
+  assert.throws(() => checkStyleHistory(failed + '\n' + log('production_sha=unexpected'), rollback), /original refusal changed/);
+  assert.throws(() => checkStyleHistory(failed, rollback.replace('current=bundled', 'current=unknown')), /bundled style receipt changed/);
+}
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
 const R=require('../tools/deployment_release'),C=require('../tools/release_slot_close');
@@ -3736,7 +3751,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
+async function main(){style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

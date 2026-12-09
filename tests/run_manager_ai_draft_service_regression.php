@@ -936,7 +936,8 @@ $service=(string)file_get_contents(dirname(__DIR__).'/services/ManagerAiDraftSer
 $client=(string)file_get_contents(dirname(__DIR__).'/ai/ManagerDraftClient.php');
 draftCheck('new service and transport have no runtime or delivery dependencies',!preg_match('/require_once[^;]*(?:config\.php|maxsearchclass|RuntimeBootstrap|ConversationDb|AiInvocationService)/',$service.$client)
     && !preg_match('/\b(?:error_log|file_put_contents|fopen)\s*\(|\b(?:AiRuntimeLogger|ManagerOutboundService|NeedApplicationService)::/',$service.$client));
-draftCheck('transport security and deadline are explicit',str_contains($client,"https://api.openai.com/v1/responses") && str_contains($client,'CURLOPT_TIMEOUT=>20')
+draftCheck('transport security and deadline are explicit',str_contains($client,"https://api.openai.com/v1/responses") && str_contains($client,'CURLOPT_TIMEOUT=>$timeout')
+    &&str_contains($client,'DEFAULT_TIMEOUT_SECONDS = 20') && ManagerDraftClient::AUTOMATIC_TIMEOUT_SECONDS===6
     && str_contains($client,'CURLOPT_FOLLOWLOCATION=>false') && str_contains($client,'CURLOPT_SSL_VERIFYPEER=>true'));
 draftCheck('transport refuses incomplete cURL option configuration',str_contains($client,"if (!\$configured) return ['_error'=>'provider_unavailable'];"));
 
