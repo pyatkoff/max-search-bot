@@ -117,6 +117,30 @@ try {
             cpeCheck('reference boundary '.$barrierIndex.' does not recover an old subject: '.$platform,
                 SourceHandlingService::recentDialogueContext($chat), []);
         }
+        // A native reply identifies its subject even outside the four-message tail.
+        $quoted = $input;
+        $quoted['message_id'] = 'mid.quote-'.$user;
+        $quoted['text'] = '03.02.2027–09.02.20127';
+        ConversationRecorder::inbound($quoted);
+        for ($i=0;$i<5;$i++) ConversationRecorder::outbound($platform,$chat,'Короткая реплика после дат '.$i);
+        $reply = $input;
+        $reply['message_id'] = 'mid.reply-'.$user;
+        $reply['text'] = 'Вот';
+        $reply['linked_message'] = $platform === 'max'
+            ? MaxIncomingAdapter::linkedMessage(['message'=>['link'=>['type'=>'reply', 'message'=>['mid'=>$quoted['message_id']]]]])
+            : ['type'=>'reply', 'mid'=>$quoted['message_id']];
+        ConversationRecorder::inbound($reply); SourceHandlingService::handle($reply);
+        $reference = SourceHandlingService::recentDialogueContext($chat);
+        cpeCheck('native reply reads the saved quoted text outside the tail: '.$platform,
+            $reference['reply_to']??null, ['role'=>'customer', 'text'=>$quoted['text']]);
+        cpeCheck('native reply retains the same four-message bound: '.$platform,
+            count($reference['messages']??[]), 4);
+        $reply['message_id'] .= '-missing';
+        $reply['linked_message']['mid'] = 'mid.unknown';
+        $reply['linked_message']['text'] = 'Текст из входящих метаданных';
+        ConversationRecorder::inbound($reply); SourceHandlingService::handle($reply);
+        cpeCheck('unknown reply target cannot inject metadata text: '.$platform,
+            SourceHandlingService::recentDialogueContext($chat), []);
         // Ordinary adjacent turns are bounded at four records, in transcript order.
         for ($i=0;$i<6;$i++) ConversationRecorder::outbound($platform,$chat,'Короткая реплика '.$i);
         $bounded = $input; $bounded['message_id'].='.bounded';
