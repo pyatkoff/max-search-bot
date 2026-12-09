@@ -34,6 +34,21 @@ on:
         type: string
         required: false
 
+  workflow_call:
+    inputs:
+      action:
+        type: string
+        required: true
+      core_sha:
+        type: string
+        required: true
+      pr_number:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+
 permissions:
   contents: read
   actions: read
@@ -51,6 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.core_sha || github.sha }}
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -60,7 +76,10 @@ jobs:
       - run: node --test tests/run_manager2_ui_activation_regression.js
 
   package:
-    if: github.event_name == 'workflow_dispatch' && inputs.action != 'rollback' && github.repository == 'pyatkoff/max-search-bot' && github.ref == 'refs/heads/main' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.action != 'rollback') ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/manager2-release/pr-') && inputs.action == 'package'))
     needs: test
     outputs:
       version: ${{ steps.artifact.outputs.version }}
@@ -69,27 +88,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.core_sha || github.sha }}
           persist-credentials: false
       - name: Confirm exact Manager and Playwright evidence
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
           SOURCE_SHA: ${{ inputs.source_sha }}
+          CORE_SHA: ${{ inputs.core_sha || github.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$CORE_SHA" =~ ^[a-f0-9]{40}$ ]]
           repo="repos/$GITHUB_REPOSITORY"
-          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA"
           gh api "$repo/pulls/$PR_NUMBER" | jq -e --arg repo "$GITHUB_REPOSITORY" \
-            --arg base "$GITHUB_SHA" --arg source "$SOURCE_SHA" '
+            --arg base "$CORE_SHA" --arg source "$SOURCE_SHA" '
               .state=="open" and .draft==false and .mergeable==true
               and .head.repo.full_name==$repo and .head.sha==$source
               and .base.repo.full_name==$repo and .base.ref=="main" and .base.sha==$base' >/dev/null
           check() {
             local workflow="$1" required="$2" run
             run="$(gh api "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$SOURCE_SHA&per_page=100" |
-              jq -er --arg repo "$GITHUB_REPOSITORY" --arg base "$GITHUB_SHA" --arg source "$SOURCE_SHA" \
+              jq -er --arg repo "$GITHUB_REPOSITORY" --arg base "$CORE_SHA" --arg source "$SOURCE_SHA" \
                 --argjson pr "$PR_NUMBER" '
                   select(.total_count == (.workflow_runs|length)) | [.workflow_runs[]
                   | select(.head_sha==$source and .head_repository.full_name==$repo and .event=="pull_request"
@@ -117,17 +138,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
           SOURCE_SHA: ${{ inputs.source_sha }}
+          CORE_SHA: ${{ inputs.core_sha || github.sha }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(git -C candidate rev-parse HEAD)" = "$SOURCE_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')" = "$SOURCE_SHA"
-          if [[ "$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$GITHUB_SHA" --source "$SOURCE_SHA")" != manager2-ui ]]; then
+          if [[ "$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$CORE_SHA" --source "$SOURCE_SHA")" != manager2-ui ]]; then
             echo 'This change requires CORE; no Manager2 artifact was built.'
             exit 1
           fi
-          version="$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$GITHUB_SHA" \
+          version="$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$CORE_SHA" \
             --source "$SOURCE_SHA" --output "$RUNNER_TEMP/manager2-ui")"
           [[ "$version" =~ ^[a-f0-9]{64}$ ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
