@@ -173,3 +173,59 @@ budget. Reuse an existing authorized model invocation when available. Run
 additional calls only within an explicitly confirmed existing allocation.
 Budget-excluded model steps remain visible in coverage. The archive comparison
 CLI uses the approved local routes and stores private receipts for later review.
+
+### Verification cadence and admission
+
+For each substantive step, freeze the generation input at the incoming message.
+Use the archive's native Telegram sequence and the live message sequence;
+also enforce the observed time and source revision. An archive import row ID
+is a discovery cursor. It does not establish order inside a dialogue. Keep
+the manager's first substantive reply block before the next tourist message
+as an evaluation candidate. Later messages, later revisions and later offer
+observations are excluded from generation input and the evidence shown to the
+judge.
+
+Store the redacted prefix, generation contract and attempts, withheld manager
+candidate, blind scores and independently verified reference under the existing
+private case identity. Count one accepted training example per step and
+revision only after a reference is approved. Keep no-answer and unsuitable
+examples as evaluation outcomes. Record price or availability claims without
+time-matched evidence as factual failures. Blind scoring checks retained trip
+requirements, material questions, factual support, completeness and a concrete
+next action that advances the booking. Track human corrections and confirmed
+manager adoption separately. A verified draft does not establish a booking.
+
+Every week compare prompt and context-selector changes against the frozen
+baseline with the same held-out dialogue groups, settings, and scoring version.
+Report eligible steps and dialogues, model-attempt coverage, accepted and
+corrected training examples, excluded rows by reason and the delta to the
+previous snapshot. Keep the held-out groups out of reference generation for
+training and out of adapter selection data. Pin the data version, base weights,
+tokenizer, adapter and inference settings for each training run. Stop promotion
+on new critical factual errors, lost conditions or degraded Manager2 latency.
+Use no raw transcripts or row identifiers in GitHub evidence.
+
+The approved 15-step Terra/Sol experiment establishes evidence for that batch.
+It does not establish a recurring allocation. Reuse an admitted existing
+response only when model, settings and exact frozen input match. Reserve each
+new paid inference attempt within the shared confirmed allocation before
+sending anything. Record budget exclusions, and keep ambiguous outcomes
+claimed without retry. A separate local capacity limit covers VPS inference.
+
+### Archive capacity trial
+
+First observe a successful scheduled window with the current 150-attempt cap.
+Read discovery work, claim-to-result time, provider generation rate, and the
+share of slots spent with no work or unavailable source. Observe interactive
+Manager2 latency, hotel workers, CPU pressure, resident memory and VPS swap
+during the same window. Non-streaming request duration cannot supply TTFT.
+Use the existing streaming diagnostic for TTFT and compare prefix reuse there
+on matched cases with the same prompt and output ceiling.
+
+Then test serial reuse of spare time in the same owned cron slot. Start an
+extra attempt only if a model-specific time budget fits before the existing
+cron deadline and the shared VPS has capacity. Keep at most one archive
+inference active. Give live Manager2 and hotel work priority. Preserve claims
+and the rolling nightly cap in the same ledger. Trial a higher nightly cap
+only after successful measurement of the current window. Report fully
+compared steps and safe drafts per VPS minute alongside resource pressure.
