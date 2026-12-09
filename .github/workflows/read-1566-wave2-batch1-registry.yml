@@ -1,7 +1,7 @@
 name: "#1566 Wave 2 Batch 1 registry read"
 on:
   push:
-    branches: [ops/1566-wave2-batch1-app1966-read-20261210-diagnostic]
+    branches: [ops/1566-wave2-batch1-app1966-window-checked-20261210]
 permissions:
   contents: read
   actions: read
@@ -17,7 +17,7 @@ jobs:
     concurrency:
       group: anytour-issue-1566-registry-read
       cancel-in-progress: false
-    timeout-minutes: 6
+    timeout-minutes: 49
     steps:
       - name: Confirm accepted APP release before accessing the server
         env:
@@ -170,7 +170,7 @@ jobs:
               ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
           } catch (Throwable $e) {
               fwrite(STDERR, 'registry_read_stopped:' . $phase . ':' . (($e instanceof RuntimeException && !($e instanceof PDOException) && preg_match('/^[a-z_]+$/D', $e->getMessage())) ? $e->getMessage() : 'unexpected_error') . "\n");
-              exit(1);
+              exit($e instanceof RuntimeException && in_array($e->getMessage(), ['price_editor_busy', 'price_timer_busy'], true) ? 75 : 1);
           } finally {
               if ($pdo instanceof PDO && $pdo->inTransaction()) {
                   $pdo->rollBack();
@@ -227,7 +227,15 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json
+          while (( $(date -u +%s) < 1796853300 )); do
+            rc=0
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json 2> pub/read-stderr.log || rc=$?
+            cat pub/read-stderr.log
+            if [[ "$rc" -eq 0 ]]; then break; fi
+            if [[ "$rc" -ne 75 ]] || ! grep -Eq '^registry_read_stopped:price_window:price_(editor|timer)_busy$' pub/read-stderr.log; then exit "$rc"; fi
+            sleep 35
+          done
+          test -s pub/registry.json
           jq -e '.operation == "1566-wave2-batch1-registry-read" and
             .production_writes == 0 and .provider_writes == 0 and .supplier_calls == 0 and
             ([.rows[].hotel_id] == [56002,55750,165997,76393,1633,114913,165597,319,75593,110287,110288,131935,152750,133426,76638,116691,169957,2523,4498,77792,2632,2631,13835,77684,59118,81233])' pub/registry.json > /dev/null
