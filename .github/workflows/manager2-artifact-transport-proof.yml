@@ -1,0 +1,64 @@
+name: Manager2 original ZIP transport proof
+on:
+  push:
+    branches: ['review/manager2-artifact-transport-proof-20261210']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build a synthetic Manager2 package without product data
+        run: |
+          python3 -B - <<'PY'
+          from hashlib import sha256
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools')
+          from manager2_ui_retained import ASSETS
+          work = Path(os.environ['RUNNER_TEMP']) / 'retained-fixture'
+          work.mkdir()
+          files = {path.rsplit('/', 1)[1]: (path + '\n').encode() for path in ASSETS}
+          for name, body in files.items():
+              (work / name).write_bytes(body)
+          manifest = {'schema': 'anytour.manager2-ui.v1', 'base': 'a' * 40, 'source': 'b' * 40,
+                      'assets': {name: sha256(body).hexdigest() for name, body in files.items()}}
+          (work / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: isolated-manager2-transport-fixture
+          path: ${{ runner.temp }}/retained-fixture/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Read original ZIP through gh api and verify bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          version="$(sha256sum "$RUNNER_TEMP/retained-fixture/manifest.json" | cut -d ' ' -f 1)"
+          core="$(printf 'a%.0s' {1..40})"
+          source="$(printf 'b%.0s' {1..40})"
+          limit="$(python3 -B -c 'import sys; sys.path.insert(0, "tools"); from manager2_ui_retained import MAX_ZIP_BYTES; print(MAX_ZIP_BYTES + 1)')"
+          archive="$RUNNER_TEMP/manager2-original.zip"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" | head -c "$limit" > "$archive"
+          python3 -B tools/manager2_ui_retained.py extract --archive "$archive" --output "$RUNNER_TEMP/verified" \
+            --archive-sha256 "$ARTIFACT_DIGEST" --version "$version" --core "$core" --source "$source"
+          diff -r "$RUNNER_TEMP/retained-fixture" "$RUNNER_TEMP/verified"
+          if python3 -B tools/manager2_ui_retained.py extract --archive "$archive" --output "$RUNNER_TEMP/refused" \
+            --archive-sha256 "$(printf '0%.0s' {1..64})" --version "$version" --core "$core" --source "$source"; then
+            exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/refused"
+          printf 'MANAGER2_TRANSPORT_PROOF id=%s zip_sha256=%s state=verified synthetic_only=true\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
