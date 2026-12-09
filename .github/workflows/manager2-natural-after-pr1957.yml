@@ -1,0 +1,212 @@
+name: Read-only Manager2 live acceptance after PR1957
+
+on:
+  push:
+    branches: [ops/manager2-natural-after-pr1957-f50d7829]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+
+concurrency:
+  group: anytour-manager2-natural-acceptance-20261209-1454
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: f50d78296243f08ae68b5383fb182409dd10f71a
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-natural-after-pr1957.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-natural-after-pr1957-f50d7829' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'style_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-natural-after-pr1957-f50d7829')).object.sha === env.GITHUB_SHA,
+              'style_readback_source_changed');
+            const deploy = await get('/actions/runs/48343757666');
+            R.requireValue(deploy.head_sha === env.TARGET_SHA && deploy.event === 'push' &&
+              deploy.run_attempt === 1 && deploy.conclusion === 'success', 'readback_deploy_changed');
+            const location = await R.readRecord(api);
+            const record = location.record;
+            R.requireValue(record.sha === env.TARGET_SHA && record.run_id === '48343757666' &&
+              record.repository_release?.kind === 'installed' &&
+              record.repository_release.application_sha === env.TARGET_SHA &&
+              record.sync === 'success' && record.migration === 'success' &&
+              record.install_checks === 'success' && record.smoke === 'success' && record.diagnostics === 'success',
+              'readback_install_receipt_changed');
+          })().catch(error => {
+            process.stderr.write('style_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Verify served Ghost Text assets and read bounded live measures
+        env:
+          TARGET_SHA: f50d78296243f08ae68b5383fb182409dd10f71a
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 100s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" bash -s -- "$root" "$TARGET_SHA" '2026-12-09 16:07:52' <<'REMOTE'
+          set -euo pipefail
+          cd -P -- "$1"
+          test "$(git rev-parse HEAD)" = "$2"
+          since="$3 $4"
+          base=https://app.anytoour.ru
+          for asset in manager2/assets/reply-editor.js manager2/assets/manager2.css manager/assets/workspace-v2-ai-draft.js; do
+            expected="$(sha256sum "$asset" | cut -d' ' -f1)"
+            served="$(curl --fail --silent --show-error --proto '=https' --max-time 12 -H 'Cache-Control: no-cache' "$base/$asset" | sha256sum | cut -d' ' -f1)"
+            test "$expected" = "$served"
+            printf 'MANAGER2_GHOST_ASSET %s sha256=%s\n' "$asset" "$served"
+          done
+          python3 -B - "$2" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+          import tools.deploy_app_writer_state as sealed
+          
+          app = Path.cwd()
+          sha = sys.argv[1]
+          assert sealed.git(app, "rev-parse", "HEAD").decode("ascii").strip() == sha
+          path = app.parent / "max-search-bot-private-logs" / "app-writer-state.json"
+          assert path.is_file() and not path.is_symlink() and path.stat().st_size <= 800000
+          raw = path.read_bytes()
+          r = json.loads(raw)
+          assert r["schema"] == "anytour.app-writer-state.v1" and r["app_sha"] == sha
+          assert r["pending"] == 0 and r["checksum_mismatch"] == 0
+          assert r["dependencies_sha256"] == sealed.inventory(app, sha)
+          assert sealed.git(app, "rev-parse", "HEAD").decode("ascii").strip() == sha and path.read_bytes() == raw
+          print("APP_WRITER_RECEIPT " + json.dumps({
+              "schema": r["schema"], "app_sha": sha, "pending": 0, "checksum_mismatch": 0,
+              "dependencies": len(r["dependencies_sha256"]), "sha256": hashlib.sha256(raw).hexdigest(),
+          }))
+          PY
+          MANAGER2_POSTCHECK_SINCE="$since" timeout 20s php -d display_errors=stderr <<'PHP'
+          <?php
+          declare(strict_types=1);
+          try {
+              $since = getenv('MANAGER2_POSTCHECK_SINCE');
+              if (!is_string($since) || !preg_match('/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\z/D', $since)) exit(2);
+              $cutoff = strtotime($since . ' UTC');
+              $now = time();
+              require_once getcwd() . '/config.php';
+              require_once getcwd() . '/services/ManagerAutomaticDraftService.php';
+              require_once getcwd() . '/services/ConversationRecordClock.php';
+              $pdo = ConversationDb::connection();
+              // Leave PDO outside an explicit transaction during suggestion():
+              // its passive snapshot/ready lookup owns and checks its own transaction.
+              $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+              ProjectAccessService::initializeReadOnly();
+              $customer = ManagerPreparationEligibility::customerSql('m','mysql');
+              $internal = InternalOwnerDialogueScope::conversationSql('c');
+              $rows = $pdo->query("SELECT /*+ MAX_EXECUTION_TIME(2000) */ m.id,c.id AS conversation_id,c.manager_id,m.metadata_json
+                  FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                  JOIN managers a ON a.id=c.manager_id AND a.is_active=1
+                  WHERE c.project_key='anytour' AND c.is_test=0 AND c.status='manager' AND NOT ($internal)
+                    AND m.channel IN ('max','telegram') AND $customer
+                    AND m.id=(SELECT MAX(last_item.id) FROM messages last_item WHERE last_item.conversation_id=c.id)
+                  ORDER BY m.id DESC LIMIT 101")->fetchAll(PDO::FETCH_ASSOC);
+              $cohort = [];
+              $missingClock = 0;
+              foreach ($rows as $row) {
+                  $recorded = ConversationRecordClock::read($row['metadata_json']);
+                  if ($recorded === null) { ++$missingClock; continue; }
+                  if ($recorded < $cutoff || $recorded > $now) continue;
+                  $cid = (int)$row['conversation_id'];
+                  if (!ManagerPreparationPolicy::effective($pdo,(int)$row['manager_id'],$cid,'anytour')['allowed']) continue;
+                  $cohort[] = [$cid,(int)$row['manager_id'],(int)$row['id'],$recorded];
+              }
+              usort($cohort,static fn(array $a,array $b):int=>[$a[3],$a[2]]<=>[$b[3],$b[2]]);
+              $output=['candidate_rows'=>count($rows),'row_limit_hit'=>count($rows)===101,
+                  'rows_without_clock'=>$missingClock,'eligible'=>count($cohort),'api_ready'=>false,
+                  'recorded_to_claim_seconds'=>null,'claim_to_ready_seconds'=>null,'recorded_to_ready_seconds'=>null,
+                  'provider_path'=>'unobserved','ui_render'=>'not_observed','clock_resolution_seconds'=>1];
+              if ($cohort) {
+                  [$cid,$owner,$message,$recorded]=$cohort[0];
+                  $output['oldest_eligible_recorded_at_utc']=gmdate(DATE_ATOM,$recorded);
+                  $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
+                  $q=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(2000) */ p.status,p.worker_started_at,p.prepared_at,
+                    EXISTS(SELECT 1 FROM manager_prepared_reply_input_links l JOIN manager_prepared_reply_inputs i
+                      ON i.receipt_id=l.receipt_id AND i.job_id=p.job_id WHERE l.job_id=p.job_id AND i.admin_id=0) AS sol_receipt
+                    FROM manager_prepared_replies p WHERE p.job_id=? AND p.conversation_id=?
+                      AND p.manager_id=? AND p.latest_message_id=? AND p.project_key='anytour' LIMIT 1");
+                  $q->execute([$job,$cid,$owner,$message]);
+                  $saved=$q->fetch(PDO::FETCH_ASSOC);
+                  $q->closeCursor();
+                  $hint=ManagerAutomaticDraftService::suggestion($cid,$owner,$message);
+                  $output['canonical_job_exists']=$saved!==false;
+                  $output['api_ready']=($hint['state']??null)==='ready'&&($hint['last_tourist_message_id']??null)===$message;
+                  if ($saved!==false) {
+                      $output['job_ready']=$saved['status']==='ready';
+                      $start=is_string($saved['worker_started_at'])?strtotime($saved['worker_started_at'].' UTC'):false;
+                      $ready=is_string($saved['prepared_at'])?strtotime($saved['prepared_at'].' UTC'):false;
+                      if ($start!==false&&$start>=$recorded&&$start<=$now) $output['recorded_to_claim_seconds']=$start-$recorded;
+                      if ($ready!==false&&$ready>=$recorded&&$ready<=$now&&$output['api_ready']
+                          && ($hint['prepared_at']??null)===$saved['prepared_at']) {
+                          $output['recorded_to_ready_seconds']=$ready-$recorded;
+                          if ($start!==false&&$start>=$recorded&&$start<=$ready) $output['claim_to_ready_seconds']=$ready-$start;
+                          if ($saved['sol_receipt']) $output['provider_path']='linked_sol_receipt';
+                      }
+                  }
+              }
+              echo 'MANAGER2_AFTER_PR1957 ' . json_encode($output,JSON_THROW_ON_ERROR) . "\n";
+          } catch (Throwable $ignored) {
+              fwrite(STDERR,"manager2_cohort_readback_unavailable\n");
+              exit(3);
+          }
+          PHP
+          test "$(git rev-parse HEAD)" = "$2"
+          REMOTE
