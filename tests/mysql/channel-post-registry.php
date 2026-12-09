@@ -450,6 +450,63 @@ try {
     $releaseLock->closeCursor();
 }
 
+$secondMaxChannel = ChannelPostRegistryService::REVIEWED_MAX_SECOND_CHANNEL;
+$registry->configureChannel(array_replace($configuration, [
+    'channel_id'=>$secondMaxChannel, 'button_text'=>$reviewedChannelButton, 'is_enabled'=>true, 'expected_version'=>0,
+]));
+$secondMaxMid = 'mid.ffffbe59992f6fed01234567890abcde';
+$secondMaxUrl = 'https://max.ru/channel_anytoour/' . rtrim(strtr(base64_encode(hex2bin(substr($secondMaxMid,-16))), '+/', '-_'), '=');
+$secondMaxMessage = [
+    'recipient'=>['chat_id'=>(int)$secondMaxChannel,'chat_type'=>'channel'],
+    'timestamp'=>1796000000000, 'url'=>$secondMaxUrl,
+    'body'=>['mid'=>$secondMaxMid,'text'=>$media['text'],'markup'=>[],
+        'attachments'=>[['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']]]],
+];
+$secondMaxMedia = ChannelPostIncomingAdapter::maxSnapshot($secondMaxMessage);
+$secondMaxMedia['metadata']['hotel_catalog_id'] = 920173;
+$secondMaxLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxMid,$secondMaxChannel);
+nativePostCheck('second MAX channel requires its exact MID lock',
+    $registry->registerReviewedMaxMediaPublication($secondMaxMid,$secondMaxMedia,true,$secondMaxChannel) === null);
+$getLock->execute([$secondMaxLock]);
+nativePostCheck('second MAX editor acquires its exact lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $duplicateHotel = $secondMaxMedia;
+    $duplicateHotel['metadata']['hotel_catalog_id'] = 2222;
+    nativePostCheck('second MAX rejects a canonical TVID already bound on the first channel',
+        $registry->registerReviewedMaxMediaPublication($secondMaxMid,$duplicateHotel,true,$secondMaxChannel) === null);
+    $second = $registry->registerReviewedMaxMediaPublication($secondMaxMid,$secondMaxMedia,true,$secondMaxChannel);
+    $id = $second['publication_id'];
+    $ver = $second['version_id'];
+    $queued = array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot',25),'publication_id');
+    nativePostCheck('second MAX video remains fenced from the ordinary queue and other PDO sessions',
+        !in_array($id,$queued,true) && $otherRegistry->claimPublication($id,$ver) === null);
+    $claim = $registry->claimPublication($id,$ver);
+    nativePostCheck('second MAX exact editor owns the existing one-write path',
+        is_array($claim) && $registry->markExternalWriteStarted($id,$ver,$claim['claim_token']));
+    $secondMaxMessage['body']['attachments'][] = ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+        'type'=>'link','text'=>$hotelDatesButton,'url'=>ChannelPostButtonTransport::buttonUrl($claim),
+    ]]]]];
+    $wrongSource = $secondMaxMessage;
+    $wrongSource['recipient']['chat_id'] = (int)$reviewedChannel;
+    $wrongSourceRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $claim,ChannelPostIncomingAdapter::maxSnapshot($wrongSource),'scoped_media_button');
+    } catch (InvalidArgumentException $error) {
+        $wrongSourceRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('second MAX receipt rejects the first channel even with the exact MID and video', $wrongSourceRejected);
+    $proof = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+        $claim,ChannelPostIncomingAdapter::maxSnapshot($secondMaxMessage),'scoped_media_button');
+    nativePostCheck('second MAX completes with an exact proof of its original video and CTA',
+        $registry->finishPublication($id,$ver,$claim['claim_token'],'sent','verified',
+            $proof+['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true]));
+} finally {
+    $releaseLock->execute([$secondMaxLock]);
+    $releaseLock->closeCursor();
+}
+
 $sentMid = 'mid.ffffc1752b045fed01234567890abcaa';
 $sentMedia = array_replace($media, ['metadata'=>['hotel_catalog_id'=>2223]]);
 $sentMedia['attachments'][] = ['provider'=>'max','type'=>'image','photo_id'=>'456','token'=>'fixture-photo'];
