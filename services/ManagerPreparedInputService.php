@@ -30,6 +30,14 @@ final class ManagerPreparedInputService
             'provenance'=>'server_issued_context','external_model_input'=>'unknown'];
     }
 
+    /** Native APP worker provenance. No MCP identity can use this reserved binding. */
+    public static function recordAutomatic(PDO $pdo,array $job,ManagerPreparedInputEvidence $e): array
+    {
+        if(!$pdo->inTransaction()||!ManagerPreparedReplyService::isAutomaticJob($job['job_id'])||!self::matches($e,$job))
+            throw new LogicException('automatic_input_scope');
+        return self::record($pdo,$job,$e,0,str_repeat('0',32));
+    }
+
     public static function receipt(PDO $pdo,string $id,array $job,int $admin,?string $connection): ?ManagerPreparedInputEvidence
     {
         if(!self::identity($admin,$connection)||preg_match('/\A[a-f0-9]{64}\z/D',$id)!==1)return null;
