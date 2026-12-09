@@ -1,0 +1,39 @@
+name: "#1566 Freeze the 227 approved Telegram advertising covers"
+on:
+  push:
+    branches: [ops/1566-step3-437-approved-20261210]
+    paths: [.github/workflows/prepare-1566-step3-437-approved.yml]
+permissions:
+  contents: write
+jobs:
+  cover-freeze:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'a5616661c1521272d70d10528f8eebba7148f981' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+      - name: Validate approved input and freeze Telegram covers
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check pillow==11.3.0 requests==2.32.5
+          python3 tools/direct_demand/operations/prepare-step3-437-approved.py
+      - name: Pin the approved covers in the established public directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/traffic-publish/step3-437-20261210
+          test "$(git diff --cached --name-only | wc -l)" -eq 228
+          git commit -m 'ops(#1566): freeze 227 verified Telegram advertising covers'
+          git push origin HEAD:refs/heads/ops/1566-step3-437-approved-20261210
+          printf 'STEP3_COVER_COMMIT=%s\n' "$(git rev-parse HEAD)"
+      - name: Retain covers and canonical labels receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: step3-canonical-cover-receipt
+          path: .github/traffic-publish/step3-437-20261210/receipt.json
+          retention-days: 7
+          if-no-files-found: error
