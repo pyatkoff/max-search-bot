@@ -1,0 +1,218 @@
+name: "#1566 Reconcile the nine original Telegram video edits"
+on:
+  push:
+    branches: [ops/1566-original-nine-telegram-video-receipts]
+    paths: [.github/workflows/1566-original-nine-telegram-video-receipts.yml]
+permissions:
+  contents: read
+  issues: read
+  actions: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  readback:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the first immutable packet
+        uses: actions/checkout@v4
+        with:
+          ref: f82b426fb450a244fc93aa614c84c92065b8e3fd
+          path: single
+          persist-credentials: false
+      - name: Check out the second immutable packet
+        uses: actions/checkout@v4
+        with:
+          ref: e064ee0ad2319f894d8ee4ce43f2eafd1fe5d205
+          path: wave
+          persist-credentials: false
+      - name: Bind recovery to the recorded packet digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/tg-readback-template.php" <<'PHP'
+          <?php
+          declare(strict_types=1);
+          namespace AnyTour\ExistingPostBatch;
+          use ConversationDb;
+          use ChannelPostRegistryService;
+          use PDO;
+          use Throwable;
+          const DISCOVERED_PACKET = '__PACKET__';
+          const APP = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54';
+          const PLAN = '__PLAN__';
+          const MID = '__MID__';
+          const HOTEL = __HOTEL__;
+          const ORIGINAL_RUN = __RUN__;
+          $lease = null;
+          $journal = null;
+          $db = null;
+          $lockName = null;
+          $owned = false;
+          $result = ['message_id'=>MID,'hotel_id'=>HOTEL,'provider_writes'=>0,'original_run'=>ORIGINAL_RUN,'ok'=>false];
+          try {
+              $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+              require_once $root.'/tools/anytour_telegram_v36_transfer.php';
+              transferRuntime($root, APP);
+              requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php') === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e', 'price_package_changed');
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+              } finally { ob_end_clean(); }
+              $bytes = base64_decode(DISCOVERED_PACKET, true);
+              requirePost(is_string($bytes) && hash_equals(PLAN, hash('sha256', $bytes)), 'telegram_v36_invalid_packet');
+              $plan = \AnyTourPublisherV36WavePlan::open($bytes, PLAN);
+              requirePost(($plan['application_sha'] ?? '') === '__PRIOR_APP__', 'telegram_v36_source_changed');
+              $entry = \AnyTourPublisherV36WavePlan::row(PLAN, MID);
+              requirePost(is_array($entry) && $entry['hotel_id'] === HOTEL
+                  && \AnyTourPublisherV36WavePlan::method($entry) === \AnyTourPublisherV36WavePlan::VIDEO, 'telegram_v36_source_changed');
+              $row = v36RegistryRow($entry);
+              $path = \AnyTourPublisherV36WavePlan::transferJournalPath(MID);
+              $leasePath = POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+              requirePost(is_file($leasePath) && realpath($leasePath) === $leasePath, 'transfer_price_lease_unknown');
+              $lease = fopen($leasePath, 'rb');
+              requirePost(is_resource($lease) && acquireRankedPriceLease($lease,$leasePath,180000), 'transfer_content_editor_busy');
+              requirePost(is_file($path) && realpath($path) === $path, 'transfer_previous_operation_do_not_replay');
+              $db = ConversationDb::connection();
+              requirePost($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql', 'transfer_native_database_required');
+              $lockName = basename(dirname($path));
+              $lock = $db->prepare('SELECT GET_LOCK(?,0)');
+              $lock->execute([$lockName]);
+              $owned = transferTargetLockAcquired($lock->fetchColumn());
+              $lock->closeCursor();
+              requirePost($owned, 'transfer_target_editor_busy');
+              $journal = fopen($path,'r+b');
+              requirePost(is_resource($journal) && flock($journal,LOCK_EX|LOCK_NB), 'transfer_journal_unavailable');
+              $events = v36Events($journal,$row,PLAN,true);
+              requirePost((string)($events['split_intent']['native_run_id'] ?? '') === (string) ORIGINAL_RUN, 'telegram_v36_source_changed');
+              if (isset($events['accepted'])) {
+                  $result = array_replace($result, ['ok'=>true,'state'=>'already_accepted','receipt'=>$events['accepted']['receipt']]);
+              } else {
+                  $reservation = $events['identity_reserved']['reservation'] ?? null;
+                  $native = $events['preserving_response_saved']['response'] ?? null;
+                  $priorMedia = $events['preserving_write_started']['media_marker_sha256'] ?? null;
+                  requirePost(is_array($reservation) && is_array($native) && is_string($priorMedia)
+                      && preg_match('/\A[a-f0-9]{64}\z/D',$priorMedia) === 1,'telegram_v36_preserving_outcome_unknown');
+                  $result['native_http'] = (int)($native['http'] ?? 0);
+                  $result['native_ok'] = ($native['data']['ok'] ?? false) === true;
+                  requirePost($result['native_http'] === 200 && $result['native_ok'], 'telegram_v36_original_provider_not_accepted');
+                  $expected = [[['text'=>\AnyTourPublisherV36WavePlan::BUTTON,'url'=>$reservation['button_url']]]];
+                  v36PreservedPublic($row,$entry,$expected,$priorMedia);
+                  transferRuntime($root,APP);
+                  $registry = new ChannelPostRegistryService($db);
+                  transferNoDuplicateHotel($db,$row,$reservation['publication_id']);
+                  $saved = $registry->completeV36PreservingTelegramTransfer($reservation,$row,PLAN,$native);
+                  $base = ['position'=>$entry['position'],'message_id'=>MID,'hotel_id'=>HOTEL];
+                  $result = array_replace($result, v36Accept($registry,$journal,$row,$base,$saved,0,0,1), ['ok'=>true]);
+              }
+          } catch (Throwable $e) {
+              $result['reason'] = function_exists(__NAMESPACE__.'\transferReason') ? transferReason($e) : 'native_recovery_load_failed';
+          } finally {
+              if (is_resource($journal)) fclose($journal);
+              if ($owned && $db instanceof PDO) {
+                  $q = $db->prepare('SELECT RELEASE_LOCK(?)');
+                  $q->execute([$lockName]);
+                  $q->closeCursor();
+              }
+              if (is_resource($lease)) fclose($lease);
+          }
+          echo json_encode($result,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          exit($result['ok'] ? 0 : 2);
+          
+          PHP
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import base64, hashlib, json, pathlib, sys
+          temp = pathlib.Path(sys.argv[1])
+          source = (temp / 'tg-readback-template.php').read_text()
+          packets = [
+              ('single', '20b754684586109739b794a4fd5b6b73f8f9da276a111b8b252cb80f3f2f6726', '58ce3cba7d462538bacdef43da282e4063cf21d8', 48386429727, {'1714':61760}),
+              ('wave', '008684b994c0050ba868e4837c3ea73dcfcbceb696dac6d3e82234696c31e8fa', 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c', 48390753574, {'1740':75786,'1726':51257,'1699':26062,'1698':2423,'1697':2244,'1692':67402,'1690':64072,'1676':5406}),
+          ]
+          for directory, digest, predecessor, run, pairs in packets:
+              raw = pathlib.Path(f'{directory}/config/telegram_v36_wave_{digest}.json').read_bytes()
+              assert hashlib.sha256(raw).hexdigest() == digest
+              packet = json.loads(raw)
+              assert packet['application_sha'] == predecessor
+              assert {r['target_message_id']:r['hotel_id'] for r in packet['rows'] if r['state']=='ready' and r.get('edit_method')=='video_caption'} == pairs
+              for mid, hotel in pairs.items():
+                  php = source
+                  for key, value in {'PACKET':base64.b64encode(raw).decode(), 'PLAN':digest, 'MID':mid, 'HOTEL':str(hotel), 'RUN':str(run), 'PRIOR_APP':predecessor}.items():
+                      php = php.replace(f'__{key}__', value)
+                  (temp / f'tg-readback-{mid}.php').write_text(php)
+          PY
+          for script in "$RUNNER_TEMP"/tg-readback-*.php; do php -l "$script"; done
+      - name: Pin established SSH host continuity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          PY
+      - name: Verify native and public evidence and reconcile the original journal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..70}; do
+            candidate=$(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48398779181')
+            test "$(jq -r .head_sha <<< "$candidate")" = '2ffeebaf68a6f6b5975b6d881fab416f75fb1aec'
+            if test "$(jq -r .status <<< "$candidate")" = completed; then
+              test "$(jq -r .conclusion <<< "$candidate")" = success
+              break
+            fi
+            test "$attempt" -lt 70
+            sleep 15
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1966: установлено, выпуск свободен'
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          for script in "$RUNNER_TEMP"/tg-readback-*.php; do
+            rc=0
+            ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < "$script" > "$RUNNER_TEMP/receipt.jsonl" || rc=$?
+            test "$rc" -eq 0 || test "$rc" -eq 2
+            jq -ce 'select(.provider_writes==0 and (.ok|type)=="boolean")' "$RUNNER_TEMP/receipt.jsonl" | tee -a telegram-nine-readback.jsonl
+          done
+          jq -se 'length==9 and ([.[].message_id]|unique|length)==9 and all(.[];.ok==true and .provider_writes==0)' telegram-nine-readback.jsonl
+      - name: Retain the original edit readback
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-nine-readback
+          path: telegram-nine-readback.jsonl
+          if-no-files-found: ignore
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP"/tg-readback-*.php "$RUNNER_TEMP/tg-readback-template.php"
