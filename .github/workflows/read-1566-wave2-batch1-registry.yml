@@ -1,7 +1,7 @@
 name: "#1566 Wave 2 Batch 1 registry read"
 on:
   push:
-    branches: [ops/1566-wave2-batch1-app1966-read-20261210]
+    branches: [ops/1566-wave2-batch1-app1966-read-20261210-diagnostic]
 permissions:
   contents: read
   actions: read
@@ -169,7 +169,7 @@ jobs:
                   'rows' => $rows,
               ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
           } catch (Throwable $e) {
-              fwrite(STDERR, 'registry_read_stopped:' . $phase . "\n");
+              fwrite(STDERR, 'registry_read_stopped:' . $phase . ':' . (($e instanceof RuntimeException && !($e instanceof PDOException) && preg_match('/^[a-z_]+$/D', $e->getMessage())) ? $e->getMessage() : 'unexpected_error') . "\n");
               exit(1);
           } finally {
               if ($pdo instanceof PDO && $pdo->inTransaction()) {
