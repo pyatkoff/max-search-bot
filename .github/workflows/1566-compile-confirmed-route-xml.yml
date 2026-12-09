@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'f9adb985682123e8ec5258b20d88bee25a3ad13b'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7713e1ab9ac5cd0986823aae5e048c5b4908892d'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -216,7 +216,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          jq -c 'del(.candidate) + {counts: (.candidate | map_values(group_by(.status) | map({status:.[0].status,offers:length})))}' route-candidates.json
+          jq -c 'del(.candidate) + {counts: (.candidate | map_values([.[]] | group_by(.status) | map({status:.[0].status,offers:length})))}' route-candidates.json
       - name: Retain the private route package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
