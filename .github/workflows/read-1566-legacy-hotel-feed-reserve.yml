@@ -1,7 +1,7 @@
-name: "#1566 Legacy small-channel inventory read only"
+name: "#1566 Legacy inventory with archive and effective route reconciliation"
 on:
   push:
-    branches: [ops/1566-legacy-hotel-feed-readonly-20261210]
+    branches: [ops/1566-legacy-hotel-feed-readonly-20261210-reconcile]
 permissions:
   contents: read
 jobs:

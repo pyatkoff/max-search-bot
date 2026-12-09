@@ -145,7 +145,13 @@ def main():
             entry['posts'][site] = [{key:row[key] for key in ('url','mid','photo','video','bot_confirmed','stored_button_link','binding')}
                                     for row in by_side[site].get(ident,[]) if not row['claimed']]
         ready.append(entry)
-    mapped = {ident: match_large(tg.get(f'tg_{ident}','')) for ident in tg_ids}
+    if read_feeds['telegram'][1] != inv['route_telegram_source_sha256']:
+        raise ValueError('telegram_projected_base_changed')
+    mapped = {ident: inv['effective_large_tg'].get(f'tg_{ident}') for ident in tg_ids}
+    large_literal = sum(match_large(tg[k]) is not None for k in tg)
+    cohort_cutoff = '2026-12-09T21:10:59+00:00'
+    v36_pre_cutoff = {ident for ident, rows in by_side['large_tg'].items()
+                      if any(row['journal_accepted_at'] and row['journal_accepted_at'] <= cohort_cutoff for row in rows)}
     large_public = {ident: rows for ident,rows in by_side['large_tg'].items()}
     route = []
     collision_mids = {'1700','1723'}
@@ -158,16 +164,19 @@ def main():
                         'hold_existing_large_route_mismatch' if same is not None else
                         'native_ready_requires_current_direct_admission' if len(matched)==1 else
                         'hold_missing_or_ambiguous_native_evidence')
-        route.append({'tvid':ident,'route_status':route_status,'native_candidates':[
+        route.append({'tvid':ident,'route_status':route_status,'v36_journal_pre_cutoff':ident in v36_pre_cutoff,'native_candidates':[
             {'mid':r['mid'],'url':r['url'],'transfer_marked':r['native_transfer_marked']} for r in matched]})
     summary = {
         'app':inv['app'],'registry_observed_at':inv['observed_at'],'feed_observed_at':datetime.now(timezone.utc).isoformat(),
         'channels':inv['channels'],'archive':inv['archive'],'scanned_current_rows':inv['scanned_current_rows'],
-        'registry_exclusions':dict(skipped),'binding_conflicts':inv['binding_conflicts'],'feed_counts':{'telegram':len(tg),'max':len(mx),'all':len(union),'unique_tvid':len(in_feeds),'tg_routes_to_large':sum(v is not None for v in mapped.values()),'paired_tvid':len(tg_ids & max_ids)},
+        'registry_exclusions':dict(skipped),'binding_conflicts':inv['binding_conflicts'],'feed_counts':{'telegram':len(tg),'max':len(mx),'all':len(union),'unique_tvid':len(in_feeds),'tg_routes_to_large':sum(v is not None for v in mapped.values()),'tg_literal_large_urls':large_literal,'paired_tvid':len(tg_ids & max_ids)},
         'feed_sha256':{name: x[1] for name,x in read_feeds.items()},
         'old':mode_counts(old,canonical,by_side),'outside_all_feeds':mode_counts(absent,canonical,by_side),
+        'unverified_small_max_with_archive_hint':sum(r['scope']=='small_max' and not r['tvid'] and bool(r['archive_candidates']) for r in inv['rows']),
         'canonical_batch_count':len(groups),'canonical_batches_failed':sum(digest is None for _,digest in checked),
-        'route_current':{'registry_large_bound_tvid':len(large_public),'status':dict(Counter(r['route_status'] for r in route)),
+        'route_current':{'registry_large_bound_tvid':len(large_public),'v36_journal_before_0011_msk_tvid':len(v36_pre_cutoff),
+            'v36_journal_before_0011_msk_status':dict(Counter(r['route_status'] for r in route if r['v36_journal_pre_cutoff'])),
+            'status':dict(Counter(r['route_status'] for r in route)),
             'transfer_marked_outside_old_route':sum(r['route_status']=='native_ready_requires_current_direct_admission'
                 and any(z['transfer_marked'] for z in r['native_candidates']) for r in route)},
         'supplier_calls':0,'provider_writes':0,'feed_writes':0}
