@@ -1,0 +1,42 @@
+name: Audit active Direct and XML destinations for Telegram v36
+run-name: #1566 read-only advertising preflight for six Telegram videos
+on:
+  push:
+    branches: [audit/anytour-telegram-v36-ads-20261209-c262d6a6]
+    paths: [.github/workflows/anytour-telegram-v36-ads-audit.yml, audit/telegram-v36-direct-runner.py]
+permissions:
+  contents: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read existing Direct account and publisher XML without writes
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: c8360700724ba4284f383c03397c1efbf0d1b24062a9134bc0383865778031c7
+          TARGET_LIST_SHA256: c262d6a6a66901f59b0f790bfb24f3481d87974378ea6b7c07236c8e629e7bd2
+          TARGET_COUNT: "50"
+          TARGET_SCOPE: tg-1566-video6-c262d6a6
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$TARGET_LIST_SHA256" 'audit/telegram-v36-targets.json' | sha256sum --check
+          python3 audit/telegram-v36-direct-runner.py
+      - name: Retain the sanitized target evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-telegram-v36-ads
+          path: telegram-v36-ads.json
+          retention-days: 7
+          if-no-files-found: error
+# The 18 retained positions are held; only the 32 owner-selected pairs can enter a photo wave.
