@@ -1,0 +1,125 @@
+name: "#1566 Apply MAX2 existing-post wave 01"
+on:
+  push:
+    branches: [ops/1566-max2-wave-01-20261209]
+    paths: [.github/workflows/1566-max2-wave-01.yml]
+permissions: { contents: read, issues: read, pull-requests: read, actions: read }
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  transfer:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - name: Require exact released MAX2 editor and terminal slot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          pr=$(gh api "$repo/pulls/1964")
+          test "$(jq -r .merged <<< "$pr")" = true
+          test "$(jq -r .head.sha <<< "$pr")" = '2f5b57061cda7032cb12a9e81c4c0c2a620b2250'
+          app=$(jq -er .merge_commit_sha <<< "$pr")
+          [[ "$app" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$app"
+          test "$(gh api "$repo/issues/comments/6930365076" --jq .body)" = 'PR1964: установлено, выпуск свободен'
+          printf 'MAX2_APP=%s\n' "$app" >> "$GITHUB_ENV"
+      - name: Pin established SSH host continuity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          PY
+      - name: Prepare and apply the immutable batch using the installed editor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$MAX2_APP"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1964: установлено, выпуск свободен'
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+                   -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "bash -s -- '$MAX2_APP'" <<'SERVER' | tee max2-wave-receipt.jsonl
+          set -euo pipefail
+          umask 077
+          app=$1
+          [[ "$app" =~ ^[a-f0-9]{40}$ ]]
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          test "$(git rev-parse HEAD)" = "$app"
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          editor=tools/anytour_existing_post_max_transfer.php
+          if ! php "$editor" --prepare-max2-wave "$app" > "$dir/prepared.json"; then
+            cat "$dir/prepared.json"
+            exit 2
+          fi
+          php -r '
+              $data=json_decode(file_get_contents($argv[1]),true,64,JSON_THROW_ON_ERROR);
+              if (($data["ok"]??null)!==true || ($data["first_hotel_verified"]??null)!==true
+                  || !is_string($data["plan_json"]??null) || !is_string($data["plan_sha256"]??null)
+                  || !hash_equals(hash("sha256",$data["plan_json"]),$data["plan_sha256"])) exit(2);
+              $plan=json_decode($data["plan_json"],true,32,JSON_THROW_ON_ERROR);
+              $rows=$plan["rows"]??[];
+              if (!is_array($rows) || !array_is_list($rows) || count($rows)<1 || count($rows)>25) exit(2);
+              if (file_put_contents($argv[2],$data["plan_json"])!==strlen($data["plan_json"])) exit(2);
+              echo $data["plan_sha256"];
+          ' "$dir/prepared.json" "$dir/plan.json" > "$dir/digest"
+          digest=$(cat "$dir/digest")
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          for attempt in {1..18}; do
+            if php "$editor" --apply-max2-wave "$app" "$dir/plan.json" "$digest" > "$dir/receipt.json"; then
+              cat "$dir/receipt.json"
+              exit 0
+            fi
+            if ! php -r '$v=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
+                exit((($v["reason"]??null)==="max_transfer_content_editor_busy" && ($v["provider_write_attempts"]??null)===0 && empty($v["rows"]))?0:1);' "$dir/receipt.json"; then
+              cat "$dir/receipt.json"
+              exit 2
+            fi
+            if (( attempt < 18 )); then sleep 10; fi
+          done
+          cat "$dir/receipt.json"
+          exit 2
+          SERVER
+      - name: Retain the original edit receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: max2-wave-01-receipts
+          path: max2-wave-receipt.jsonl
+          if-no-files-found: ignore
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
