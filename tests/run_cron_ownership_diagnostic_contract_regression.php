@@ -54,13 +54,17 @@ crontab() {
 ssh() {
   local target="${@: -2:1}"
   [[ "$target" == fixture@legacy || "$target" == fixture@new ]] || return 9
-  if [[ "$target" == fixture@legacy && "$CRON_CASE" == 'ssh-error' ]]; then return 255; fi
+  if [[ "$CRON_CASE" == 'both-ssh-error' ||
+        ( "$target" == fixture@legacy && "$CRON_CASE" == 'ssh-error' ) ||
+        ( "$target" == fixture@new && "$CRON_CASE" == 'new-ssh-error' ) ]]; then
+    return 255
+  fi
   CRON_HOST="$target" bash -c "${@: -1}"
 }
 export -f crontab ssh
 bash -c "$1"
 BASH;
-foreach (['comments','no-table','read-error','ssh-error'] as $case) {
+foreach (['comments','no-table','read-error','ssh-error','new-ssh-error','both-ssh-error'] as $case) {
     $lines=[];
     exec('bash -c '.escapeshellarg($harness).' -- '.escapeshellarg($inspection).' '.escapeshellarg($case).' 2>&1',$lines,$status);
     $output=implode("\n",$lines);
@@ -68,8 +72,11 @@ foreach (['comments','no-table','read-error','ssh-error'] as $case) {
         cronOwnershipAssert($status===0 && str_contains($output,'LEGACY_BOT_CRON_COUNT=0')
             && str_contains($output,'BOT_CRON_OWNERSHIP=NEW_ONLY'),'verified absence in '.$case);
     } else {
-        cronOwnershipAssert($status!==0 && str_contains($output,'LEGACY_BOT_CRON_READ=UNKNOWN')
-            && !str_contains($output,'BOT_CRON_OWNERSHIP='),'unreadable crontab stays unknown in '.$case);
+        $legacyResult=$case==='new-ssh-error'?'LEGACY_BOT_CRON_COUNT=0':'LEGACY_BOT_CRON_READ=UNKNOWN';
+        $newResult=in_array($case,['new-ssh-error','both-ssh-error'],true)?'NEW_BOT_CRON_READ=UNKNOWN':'NEW_BOT_CRON_COUNT=1';
+        cronOwnershipAssert($status!==0 && !str_contains($output,'BOT_CRON_OWNERSHIP=')
+            && str_contains($output,$legacyResult) && str_contains($output,$newResult),
+            'both host observations survive without an ownership verdict in '.$case);
     }
 }
 
