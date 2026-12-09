@@ -1,0 +1,137 @@
+name: "#1566 read MAX2 provider state for 16 unbound registry successors"
+on:
+  push:
+    branches: [audit/1566-max2-current-native-20261209]
+    paths: [.github/workflows/1566-max2-current-native-20261209.yml]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+jobs:
+  native-audit:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Await the verified predecessor of this native observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          for attempt in {1..96}; do
+            test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c'
+            if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1964: установлено, выпуск свободен' ]]; then
+              exit 0
+            fi
+            sleep 7
+          done
+          exit 2
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read MAX2 provider state without an edit
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee max2-native-reconciliation.json
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $app = 'd87aff3a284e2e191b16ed0d7f7e63254b4d470c';
+          Reader\transferRuntime($root, $app);
+          try {
+              require_once 'tools/anytour_existing_post_max_transfer.php';
+              [$pdo, $registry, $channel] = Reader\maxSecondChannelWaveContext($root);
+              $target = json_decode('[["mid.ffffbe59992f6fed019fcc0b86043bf2",47470,4366,25620,25622],["mid.ffffbe59992f6fed019fc6b357e82353",1258,4367,25621,25625],["mid.ffffbe59992f6fed019fc18da83078d4",66496,4368,25623,25627],["mid.ffffbe59992f6fed019fb765821d1be1",128508,4369,25624,25629],["mid.ffffbe59992f6fed019fb20fcfa52ff4",45516,4370,25626,25631],["mid.ffffbe59992f6fed019fad2b0ebc273c",15905,4371,25628,25634],["mid.ffffbe59992f6fed019fa7b020f25ee5",58473,38,25630,25633],["mid.ffffbe59992f6fed019fa27a72481ea5",1507,4372,25632,25638],["mid.ffffbe59992f6fed019f9dfb08f4003c",65020,4373,25635,25639],["mid.ffffbe59992f6fed019f9df6818a3d5c",83189,4374,25636,25641],["mid.ffffbe59992f6fed019f93400af1001e",95159,4375,25637,25643],["mid.ffffbe59992f6fed019f8e4f53b22638",55721,4376,25640,25646],["mid.ffffbe59992f6fed019f88d8355843c4",16750,4377,25642,25645],["mid.ffffbe59992f6fed019f83a8ec241c5f",340,4378,25644,25649],["mid.ffffbe59992f6fed019f7eef30366e25",28325,4379,25647,25650],["mid.ffffbe59992f6fed019f797e4b133412",37527,4380,25648,25651]]',true,32,JSON_THROW_ON_ERROR);
+              $lookup = $pdo->prepare("SELECT state,write_attempts,snapshot_json,receipt_json FROM post_versions WHERE id=? AND publication_id=? LIMIT 1");
+              $reports = [];
+              foreach ($target as [$mid,$tvid,$publicationId,$versionId,$previousCurrent]) {
+                  $lookup->execute([$versionId,$publicationId]);
+                  $data = $lookup->fetch(PDO::FETCH_ASSOC) ?: [];
+                  $lookup->closeCursor();
+                  $snapshot = json_decode($data['snapshot_json']??'{}',true,64,JSON_THROW_ON_ERROR);
+                  $receipt = json_decode($data['receipt_json']??'{}',true,64,JSON_THROW_ON_ERROR);
+                  $current = $registry->publication($publicationId);
+                  $row = ['mid'=>$mid,'tvid'=>$tvid,'public_id'=>$publicationId,'provider_writes'=>0];
+                  try {
+                      Reader\requirePost(is_array($current)&&($current['external_message_id']??null)===$mid
+                          && ($current['channel_id']??null)===$channel['channel_id']
+                          && ($data['state']??null)==='sent'&&(int)$data['write_attempts']===1
+                          && (int)($snapshot['metadata']['hotel_catalog_id']??0)===$tvid
+                          && ($receipt['verified']??null)===true,'max2_original_receipt_unconfirmed');
+                      $slug = rtrim(strtr(base64_encode(hex2bin(substr($mid,-16))),'+/','-_'),'=');
+                      $provider = ['channel_id'=>$channel['channel_id'],'message_id'=>$mid,'url'=>'https://max.ru/channel_anytoour/'.$slug];
+                      $media = array_column($snapshot['attachments']??[],'type');
+                      [, $observed] = Reader\maxTransferRead($provider,$media);
+                      $expected = $current;
+                      $expected['snapshot'] = $snapshot;
+                      $expected['version_id'] = $versionId;
+                      $expected['publication_button_text'] = ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA;
+                      $buttonUrl = ChannelPostButtonTransport::buttonUrl($expected);
+                      $readback = false;
+                      $reason = null;
+                      try {
+                          ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($expected,$observed,$receipt['reviewed_readback_mode']??'');
+                          $readback = true;
+                      } catch (Throwable $e) { $reason = $e->getMessage()==='reviewed_max_media_readback_invalid'
+                          ? $e->getMessage() : Reader\transferReason($e); }
+                      $row += ['current_version_id'=>$current['version_id'],'previous_current_version_id'=>$previousCurrent,
+                          'current_tvid'=>(int)($current['snapshot']['metadata']['hotel_catalog_id']??0),
+                          'live_matches_reviewed_receipt'=>$readback,'reason'=>$reason,
+                          'caption_matches'=>($snapshot['text']??null)===($observed['text']??null),
+                          'body_matches'=>ChannelPostIncomingAdapter::contentFingerprint($snapshot)
+                              ===ChannelPostIncomingAdapter::contentFingerprint($observed,$buttonUrl,$channel['bot_url']),
+                          'button_matches'=>ChannelPostIncomingAdapter::containsOnlyButton($observed,$buttonUrl,
+                              ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA)];
+                  } catch (Throwable $e) { $row += ['error'=>Reader\transferReason($e)]; }
+                  $reports[] = $row;
+                  usleep(300000);
+              }
+              echo json_encode(['provider_writes'=>0,'report'=>$reports],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          } catch (Throwable $e) {
+              echo json_encode(['provider_writes'=>0,'exception'=>get_class($e),'error'=>Reader\transferReason($e)],JSON_THROW_ON_ERROR),PHP_EOL;
+              exit(2);
+          }
+          PHP
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
