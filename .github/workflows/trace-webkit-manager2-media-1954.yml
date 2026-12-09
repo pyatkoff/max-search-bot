@@ -1,0 +1,70 @@
+name: Trace the WebKit attachment reload failure
+on:
+  push:
+    branches: ['ops/trace-manager2-media-webkit-1954']
+    paths: ['.github/workflows/trace-webkit-manager2-media-1954.yml']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    env:
+      TZ: UTC
+      QA_BROWSER_IMAGE: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Correlate WebKit errors with the original synthetic API requests
+        run: |
+          set -euo pipefail
+          chown "$(id -u):$(id -g)" "$HOME"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git switch --detach 97b25fcd7c2de32a02ab36de83a750a89a072920
+          node /opt/manager2-qa/verify-runtime.js --require-source
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path('tests/visual/manager-media-compose.spec.js')
+          text = file.read_text()
+          old = " page.on('pageerror',e=>errors.push(e.message));"
+          assert text.count(old) == 1
+          trace = """ const network=[];
+           for(const [event,key] of [['request','start'],['requestfinished','done'],['requestfailed','fail']]){
+            page.on(event,request=>{
+             if(new URL(request.url()).pathname!=='/manager/api.php')return;
+             const action=request.method()==='POST'?request.postDataJSON()?.action:null;
+             network.push([key,action,request.failure()?.errorText??null,Date.now()]);
+            });
+           }
+           page.on('pageerror',e=>{
+            errors.push(e.message);
+            console.log('WEBKIT_MEDIA_TRACE '+JSON.stringify({error:e.message,stack:e.stack,network}));
+           });"""
+          file.write_text(text.replace(old, trace))
+          PY
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/manager2-media-trace.json"
+          set +e
+          npx playwright test tests/visual/manager-media-compose.spec.js --browser=webkit --workers=2 \
+            --grep='attachment restoration waits for current editable authorization: other owner' --repeat-each=36 --retries=0 --reporter=line,json
+          result="$?"
+          set -e
+          python3 - "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$result" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          stats = report['stats']
+          assert not report['errors'] and stats['expected'] + stats['unexpected'] == 36
+          assert int(sys.argv[2]) == (stats['unexpected'] > 0)
+          print("WEBKIT_MEDIA_TRACE_SUMMARY", json.dumps(stats))
+          PY
