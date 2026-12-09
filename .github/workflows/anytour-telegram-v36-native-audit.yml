@@ -225,3 +225,4 @@ jobs:
       - name: Remove runner connection material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+# The 18 retained positions are held; only the 32 owner-selected pairs can enter a photo wave.
