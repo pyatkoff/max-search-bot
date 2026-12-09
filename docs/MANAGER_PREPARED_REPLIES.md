@@ -785,8 +785,8 @@ The UI's `shown` receipt is a separate, second-granularity server event;
 acceptance requires a prior impression and edits require actual input
 after acceptance.
 
-The audit stores the first successfully sent manual text reply for a shown
-Sol draft when both texts can be redacted. A Qwen fallback, a generated
+The audit stores the text of the first successfully sent manual reply (plain
+text or a media caption) for a shown Sol draft when both texts can be redacted. A Qwen fallback, a generated
 recommendation that was never shown, and failed or suppressed sends do
 not enter this sample. The classifications are `accepted_exact` (explicit
 acceptance, equal sent text), `accepted_edited` (explicit acceptance, changed

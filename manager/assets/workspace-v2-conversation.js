@@ -745,14 +745,16 @@ async function sendReply(reconcileAction='send_receipt'){
     calculation=await window.WorkspaceV2PromiseCalculation.beforeSend();
     if(calculation?.allow!==true||!currentAttempt()||$('replyText').value!==draftText||!!window.WorkspaceV2Media?.hasFile()!==!!hasFile||calculation.matches&&calculation.matches()!==true)return;
   }
-  if(!hasFile&&!attempt){
+  if(!attempt){
     const ghostEvents=window.WorkspaceV2ReplyEditor?.settleGhostEvents?.(target);
     if(ghostEvents){
       setBusy(true);
       try{await ghostEvents}finally{setBusy(false)}
-      if(!currentAttempt()||$('replyText').value!==draftText||window.WorkspaceV2Media?.hasFile()
+      if(!currentAttempt()||$('replyText').value!==draftText||!!window.WorkspaceV2Media?.hasFile()!==!!hasFile
         ||calculation?.matches&&calculation.matches()!==true)return;
     }
+  }
+  if(!hasFile&&!attempt){
     if(draftText.length>maxStoredDraftLength){setReplyStatus('Сократите сообщение до 20 000 знаков. Текущий текст сохранён.','error');return}
     if([...drafts.values()].filter(d=>d.attempt).length>=maxStoredDrafts){setReplyStatus('Сначала проверьте незавершённые отправки. Текст сохранён.','error');return}
     try{attempt={id:newAttemptId(),text:draftText,version:draftVersion,...(validAiDraftId(aiDraftId)?{aiDraftId}:{}),...(calculation?.link?{calculationIntentId:calculation.link.calculation_intent_id,calculationPartIndex:calculation.link.calculation_part_index}:{})}}catch(e){setReplyStatus('Безопасная отправка недоступна в этом браузере. Текст сохранён.','error');return}
