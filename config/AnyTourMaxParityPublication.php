@@ -10,9 +10,9 @@ final class AnyTourMaxParityPublication
     public const REGIONS = [1, 213];
     public const BOT_URL = 'https://max.ru/id9704048781_1_bot';
     public const CTA = 'Рассчитать на мои даты';
-    public const RELEASE_SLOT = 6930365076;
     public const MAX_ROWS = 10;
     public const STEP3_MANIFEST_SHA = '18b00ee446070c839f7e8641d04535a55e2f055d07cfffa30ad4883f9f7df147';
+    public const STEP3_CAPTIONS_SHA = '693cbeaa222c2409a0eb3909fa54ca0a0777d845885ba1c34e0dedec79877e99';
     public const WAVE2_MANIFEST_SHA = '258bf59c77e6cc1711d58d220415af8fefc950ebbf1ce610692f4be622f53a06';
     private const WAVE2_IDS = [56002, 55750, 319, 152750, 76638, 77792, 2631];
 
@@ -62,6 +62,7 @@ final class AnyTourMaxParityPublication
                 $tv = $entry['hotel_id'];
                 $rows[] = self::row($tv, 'max_' . $tv, $entry['anytour_canonical_id'], $entry['photo_url'],
                     $entry['photo_sha256'], null, $entry['text']);
+                $rows[array_key_last($rows)]['hotel_name'] = $entry['hotel'];
             }
         }
         if (count(array_unique(array_column($rows, 'hotel_id'))) !== count($rows)) {
@@ -87,6 +88,40 @@ final class AnyTourMaxParityPublication
         return $this->rows;
     }
 
+    /** Read the exact native read-only caption receipt, preserving its audited TVID ↔ MID pairing. */
+    public function withCaptions(string $receipt): array
+    {
+        $rows = $this->rows;
+        if ($this->batch === 24) {
+            if ($receipt !== '') {
+                throw new InvalidArgumentException('max_parity_wave2_unexpected_captions');
+            }
+            return $rows;
+        }
+        if (strlen($receipt) > 2_000_000 || !hash_equals(self::STEP3_CAPTIONS_SHA, hash('sha256', $receipt))) {
+            throw new InvalidArgumentException('max_parity_caption_receipt_changed');
+        }
+        $decoded = json_decode($receipt, true, 32, JSON_THROW_ON_ERROR);
+        $source = $decoded['source_material_batches'][$this->batch - 1] ?? [];
+        if (array_column($source, 'tvid') !== array_column($rows, 'hotel_id')) {
+            throw new InvalidArgumentException('max_parity_caption_batch_changed');
+        }
+        foreach ($rows as $i => &$row) {
+            $entry = $source[$i];
+            $caption = $entry['source_caption'];
+            if ($entry['telegram_url'] !== $row['telegram_url'] || $entry['offer_id'] !== $row['offer_id']
+                || $entry['cover_url'] !== $row['cover_url'] || $entry['cover_sha256'] !== $row['cover_sha256']
+                || $entry['state'] !== 'source_material_verified'
+                || !hash_equals($entry['source_caption_sha256'], hash('sha256', $caption))) {
+                throw new InvalidArgumentException('max_parity_caption_source_changed');
+            }
+            $row['hotel_name'] = $entry['hotel_name'];
+            $row['source_caption'] = $caption;
+        }
+        unset($row);
+        return $rows;
+    }
+
     public function admitsHotel(int $hotelId): bool
     {
         return in_array($hotelId, array_column($this->rows, 'hotel_id'), true);
@@ -99,7 +134,7 @@ final class AnyTourMaxParityPublication
             'manifest_sha256'=>$this->sourceSha, 'batch'=>$this->batch, 'channel_id'=>self::CHANNEL_ID,
             'bitrix_source_id'=>self::BITRIX_SOURCE_ID, 'regions'=>self::REGIONS, 'bot_url'=>self::BOT_URL,
             'button_text'=>self::CTA, 'hotel_ids'=>array_column($this->rows, 'hotel_id'),
-            'release_slot_comment_id'=>self::RELEASE_SLOT, 'application_sha'=>$app, 'run_id'=>$run,
+            'application_sha'=>$app, 'run_id'=>$run,
             'preparation_sha256'=>$preparationSha,
         ];
         foreach ($scope as $field=>$value) {
@@ -109,7 +144,8 @@ final class AnyTourMaxParityPublication
         }
         $issued = $permit['issued_at'] ?? null;
         $expires = $permit['expires_at'] ?? null;
-        if (array_diff_key($permit, $scope + ['issued_at'=>null, 'expires_at'=>null])
+        if (!is_int($permit['release_slot_comment_id'] ?? null) || $permit['release_slot_comment_id'] <= 0
+            || array_diff_key($permit, $scope + ['issued_at'=>null, 'expires_at'=>null, 'release_slot_comment_id'=>null])
             || preg_match('/\A[a-f0-9]{40}\z/D', $app) !== 1
             || preg_match('/\A[1-9][0-9]*\z/D', $run) !== 1
             || preg_match('/\A[a-f0-9]{64}\z/D', $preparationSha) !== 1
