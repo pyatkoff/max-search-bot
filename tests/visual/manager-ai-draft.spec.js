@@ -303,6 +303,8 @@ for(const width of [390,1440])test('Native Ghost Text records shown, accepted an
   const usage=()=>state.calls.filter(call=>call.action==='ghost_usage');
   await refreshGhost(page,state,36,{usage_available:true});
   await expect(ghost).toBeVisible();
+  await ghost.scrollIntoViewIfNeeded();
+  await expect(ghost).toBeInViewport();
   await expect.poll(()=>usage().map(call=>call.event)).toEqual(['shown']);
   await ghost.getByRole('button',{name:'Принять подсказку',exact:true}).click();
   await expect(reply).toHaveValue(proposal().draft);

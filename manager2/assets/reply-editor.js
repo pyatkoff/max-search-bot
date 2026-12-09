@@ -119,6 +119,18 @@
     entry.pending=entry.pending.then(()=>api('ghost_usage',{conversation_id:conversation,
       last_tourist_message_id:message,event})).catch(()=>{});
   }
+  function reportVisibleGhost(){
+    const suggestion=currentSuggestion();
+    if(!suggestion?.usage||ghost.hidden)return;
+    const bounds=ghost.getBoundingClientRect();
+    if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0
+      &&bounds.top<window.innerHeight&&bounds.left<window.innerWidth)reportGhost(suggestion,'shown');
+  }
+  if(typeof IntersectionObserver==='function'){
+    new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting))reportVisibleGhost();
+    }).observe(ghost);
+  }
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
     const hidden=!suggestion;
@@ -126,11 +138,7 @@
     if(textChanged)ghostText.textContent=text;
     // The composer observes hidden attributes throughout its subtree.
     if(visibilityChanged)ghost.hidden=hidden;
-    if(suggestion?.usage&&(visibilityChanged||textChanged))requestAnimationFrame(()=>{
-      const bounds=ghost.getBoundingClientRect();
-      if(!ghost.hidden&&currentSuggestion()?.key===suggestion.key&&bounds.width>0&&bounds.height>0
-        &&bounds.bottom>0&&bounds.top<window.innerHeight)reportGhost(suggestion,'shown');
-    });
+    if(suggestion?.usage&&(visibilityChanged||textChanged))requestAnimationFrame(reportVisibleGhost);
     const expires=suggestion?.expires||0;
     if(expires!==ghostExpiry){
       clearTimeout(ghostTimer);ghostExpiry=expires;
