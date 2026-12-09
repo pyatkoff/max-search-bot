@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: "#1566 verify Telegram replacement wave 7 against Direct and XML"
+run-name: "#1566 verify Telegram replacement wave 8 against Direct and XML"
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261209-1e355b8e]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'ea4f7da6fe2e21986d2d9f4e44b460d1239a2d6c'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'd00fb96fdac2ff154163e7b00b99595b778e4af2'
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
@@ -27,10 +27,10 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run=48404085717
+          run=48404328959
           for attempt in {1..100}; do
             info=$(gh api "$repo/actions/runs/$run")
-            jq -e '.head_sha=="aa58c83e990c57de5a21031ce1c86e74c50e14f9" and .run_attempt==1' <<< "$info" >/dev/null
+            jq -e '.head_sha=="c3a7a46149c4a0735af0075aedf9cabba46d633a" and .run_attempt==1' <<< "$info" >/dev/null
             if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$info" >/dev/null
               break
@@ -50,7 +50,7 @@ jobs:
           import hashlib,json,os,re
           from pathlib import Path
           native=json.loads(Path(os.environ['RUNNER_TEMP']+'/native.json').read_bytes())
-          assert native['scope']=='tg-1566-video-slot-replacements-wave7'
+          assert native['scope']=='tg-1566-video-slot-replacements-wave8'
           assert native['application_sha']=='6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
           assert native['provider_writes']==native['production_writes']==0
           targets=native['ad_targets']
