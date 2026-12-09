@@ -1,4 +1,4 @@
-name: APP PR1964 read-only release admission
+name: APP PR1964 read-only admission after PR1963
 on:
   push:
     branches: [ops/admit-pr1964-max2-2f5b5706]
