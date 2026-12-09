@@ -33,7 +33,7 @@ function maxTransferPlan(string $root, string $approvedDigest): array
     return json_decode($bytes, true, 16, JSON_THROW_ON_ERROR);
 }
 
-function maxTransferRead(array $row): array
+function maxTransferRead(array $row, array $allowedMedia = ['image']): array
 {
     $response = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/'.$row['message_id'], [], null);
     $message = $response['data'] ?? null;
@@ -44,8 +44,9 @@ function maxTransferRead(array $row): array
         && ($message['url'] ?? '') === $row['url'], 'max_transfer_native_identity_mismatch');
     $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message);
     requirePost(is_array($snapshot) && ($snapshot['metadata']['capability'] ?? '') === 'supported'
-        && count($snapshot['attachments']) === 1 && ($snapshot['attachments'][0]['type'] ?? '') === 'image',
-        'max_transfer_native_photo_unconfirmed');
+        && count($snapshot['attachments']) === 1
+        && in_array($snapshot['attachments'][0]['type'] ?? '', $allowedMedia, true),
+        $allowedMedia === ['image'] ? 'max_transfer_native_photo_unconfirmed' : 'max2_wave_single_media_unconfirmed');
     return [$message, $snapshot];
 }
 
@@ -259,9 +260,121 @@ function applyMaxTransfer(string $root, array $plan, string $applicationSha, str
     }
 }
 
+
+/** Verify an immutable MAX2 wave against the existing canonical source map and native posts. */
+function maxSecondChannelWave(string $root, string $applicationSha, string $path, string $digest): array
+{
+    transferRuntime($root, $applicationSha);
+    requirePost(preg_match('/\A[a-f0-9]{64}\z/D', $digest) === 1 && is_file($path) && !is_link($path),
+        'max2_wave_plan_invalid');
+    $bytes = file_get_contents($path, false, null, 0, 65537);
+    requirePost(is_string($bytes) && strlen($bytes) <= 65536 && hash_equals($digest, hash('sha256', $bytes)),
+        'max2_wave_plan_changed');
+    $plan = json_decode($bytes, true, 16, JSON_THROW_ON_ERROR);
+    $rows = $plan['rows'] ?? null;
+    requirePost(($plan['schema'] ?? '') === 'anytour-max2-existing-post-wave-v1'
+        && is_int($plan['channel_config_version'] ?? null) && $plan['channel_config_version'] > 0
+        && is_array($rows) && array_is_list($rows) && count($rows) >= 1 && count($rows) <= 25,
+        'max2_wave_plan_invalid');
+
+    ob_start();
+    try {
+        require_once $root.'/config.php';
+        require_once $root.'/services/ChannelPostRegistryService.php';
+        require_once $root.'/services/ChannelPostButtonTransport.php';
+        require_once $root.'/services/ChannelPostRuntime.php';
+        require_once $root.'/integrations/ChannelPostApiTransport.php';
+    } finally { ob_end_clean(); }
+    requirePost(ProjectConfig::projectId() === 'anytour', 'max_transfer_runtime_changed');
+    $channelId = ChannelPostRegistryService::REVIEWED_MAX_SECOND_CHANNEL;
+    $canonical = json_decode((string)file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),
+        true, 32, JSON_THROW_ON_ERROR);
+    $bindings = $canonical['bindings_by_post_id'] ?? [];
+    $sourceChannel = '-80492244209683';
+    $botKey = 'id9704048781_1_bot';
+    requirePost(($canonical['channel_id'] ?? '') === $sourceChannel && ($canonical['post_bot_key'] ?? '') === $botKey
+        && ($canonical['project_key'] ?? '') === 'anytour' && count($bindings) === 1055
+        && count(array_unique(array_column($bindings, 'offer_id'))) === count($bindings),
+        'max2_wave_source_map_changed');
+    $pdo = ConversationDb::connection();
+    requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql', 'max_transfer_native_database_required');
+    $registry = new ChannelPostRegistryService($pdo);
+    $channel = $registry->channel('anytour', 'max', $botKey, $channelId);
+    requirePost(is_array($channel), 'max_transfer_channel_configuration_changed');
+    maxTransferNativeEditor($channel, ['channel_id'=>$channelId, 'config_version'=>$plan['channel_config_version']]);
+
+    $seenMids = $seenHotels = [];
+    $verified = [];
+    $targetQuery = $pdo->prepare('SELECT 1 FROM post_publications WHERE post_channel_id=? AND external_message_id=? LIMIT 1');
+    foreach ($rows as $row) {
+        $mid = $row['mid'] ?? '';
+        $hotel = $row['tvid'] ?? null;
+        $sourceId = $row['source_publication_id'] ?? null;
+        $media = $row['target_media'] ?? '';
+        requirePost(is_string($mid) && preg_match('/\Amid\.ffffbe59992f6fed[0-9a-f]{16}\z/D', $mid) === 1
+            && is_int($hotel) && $hotel > 0 && is_int($sourceId) && $sourceId > 0
+            && is_int($row['source_version_id'] ?? null) && $row['source_version_id'] > 0
+            && is_int($row['published_timestamp'] ?? null) && $row['published_timestamp'] > 0
+            && in_array($media, ['image', 'video'], true)
+            && is_string($row['target_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $row['target_sha256']) === 1,
+            'max2_wave_row_invalid');
+        requirePost(!isset($seenMids[$mid]) && !isset($seenHotels[$hotel]), 'max2_wave_duplicate_row');
+        $seenMids[$mid] = $seenHotels[$hotel] = true;
+        try {
+            $binding = $bindings[$sourceId] ?? [];
+            requirePost(($binding['offer_id'] ?? '') === 'max_'.$hotel
+                && ($binding['hotel_id'] ?? '') === (string)$hotel
+                && !$registry->reviewedMaxHotelAlreadyBound($hotel), 'max2_wave_hotel_not_available');
+            $source = $registry->publication($sourceId);
+            requirePost(is_array($source) && $source['project_key'] === 'anytour' && $source['platform'] === 'max'
+                && $source['channel_id'] === $sourceChannel && $source['bot_key'] === $botKey
+                && $source['version_id'] === $row['source_version_id'] && $source['state'] === 'sent'
+                && in_array((int)($source['snapshot']['metadata']['hotel_catalog_id'] ?? 0), [0, $hotel], true)
+                && ($source['snapshot']['post_url'] ?? '') === ($binding['post_url'] ?? null),
+                'max2_wave_source_registry_changed');
+            $targetQuery->execute([(int)$channel['id'], $mid]);
+            $registered = $targetQuery->fetchColumn() !== false;
+            $targetQuery->closeCursor();
+            requirePost(!$registered, 'max2_wave_target_already_registered');
+            $slug = rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=');
+            [, $card] = maxTransferRead(['channel_id'=>$sourceChannel,
+                'message_id'=>$source['external_message_id'], 'url'=>$binding['post_url']], ['image', 'video']);
+            requirePost(ChannelPostIncomingAdapter::containsOnlyButton($card,
+                    ChannelPostButtonTransport::buttonUrl($source), ChannelPostButtonTransport::buttonLabel($source))
+                && ChannelPostIncomingAdapter::contentFingerprint($card) ===
+                    ChannelPostIncomingAdapter::contentFingerprint($source['snapshot'])
+                && trim($card['text']) !== '' && !empty($card['attachments'][0]['token']),
+                'max2_wave_source_native_changed');
+            [$message, $snapshot] = maxTransferRead(['channel_id'=>$channelId, 'message_id'=>$mid,
+                'url'=>'https://max.ru/channel_anytoour/'.$slug], [$media]);
+            $preimage = hash('sha256', json_encode([ChannelPostIncomingAdapter::contentFingerprint($snapshot),
+                $snapshot['keyboard']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            requirePost((string)($message['timestamp'] ?? '') === (string)$row['published_timestamp']
+                && hash_equals($row['target_sha256'], $preimage), 'max2_wave_target_changed');
+            $verified[] = ['mid'=>$mid, 'tvid'=>$hotel, 'target_media'=>$media,
+                'source_media'=>$card['attachments'][0]['type'], 'status'=>'preflight_ok'];
+        } catch (RuntimeException $error) {
+            $verified[] = ['mid'=>$mid, 'tvid'=>$hotel, 'status'=>'hold', 'reason'=>transferReason($error)];
+        }
+    }
+    return ['ok'=>count(array_filter($verified, static fn(array $r): bool => $r['status'] === 'preflight_ok')) === count($rows),
+        'mode'=>'max2_wave_readonly', 'plan_sha256'=>$digest, 'provider_write_attempts'=>0, 'rows'=>$verified];
+}
+
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     ini_set('display_errors', '0');
     ini_set('log_errors', '0');
+    if (($argv[1] ?? '') === '--check-max2-wave') {
+        $result = ['ok'=>false, 'mode'=>'max2_wave_readonly', 'provider_write_attempts'=>0];
+        try {
+            requirePost(count($argv) === 5, 'max2_wave_command_invalid');
+            $result = maxSecondChannelWave(dirname(__DIR__), $argv[2], $argv[3], $argv[4]);
+        } catch (Throwable $error) {
+            $result['reason'] = transferReason($error);
+        }
+        echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), PHP_EOL;
+        exit($result['ok'] ? 0 : 2);
+    }
     $result = ['operation'=>MAX_TRANSFER_OPERATION, 'hotel_id'=>800, 'ok'=>false,
         'provider_write_attempts'=>0, 'supplier_requests'=>0, 'bot_starts'=>0];
     try {
