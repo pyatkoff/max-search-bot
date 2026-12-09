@@ -1,7 +1,7 @@
-name: "#1566 Wave 2 Batch 1 source and cover preparation"
+name: "#1566 Wave 2 Batch 1 covers from retained source"
 on:
   push:
-    branches: [ops/1566-wave2-batch1-media-20261210-cdn-https]
+    branches: [ops/1566-wave2-batch1-cover-review-20261210]
 permissions:
   contents: write
   actions: read
@@ -38,12 +38,18 @@ jobs:
           test "$(git hash-object wave2-candidates.json)" = 6eac42f5f9a64cb7b3d9c941af95479d19ec3a0f
           test "$(git hash-object render.py)" = 7e6a25519abcf5c796b8e59f700043f98257a5b3
           echo 'b27cda894047b1ecb4125eea2ecf0db9d1e1674472cad62f70edf1ef1a6c968f  logo.png' | sha256sum -c
-      - name: Read exact catalog details without searches
+      - name: Recover reviewed provider input and verify the last unresolved gallery
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          gh api repos/pyatkoff/max-search-bot/actions/artifacts/16335797039/zip > pub/source.zip
+          echo '733b9ae41a7534be0633d37c10256be4437a389f6d94e081cda352e44d61444d  pub/source.zip' | sha256sum -c
+          unzip -p pub/source.zip pub/media-read.json > pub/media-read.json
+          unzip -p pub/source.zip pub/cover-input.json > pub/cover-retained.json
           python3 -m pip install --disable-pip-version-check pillow==11.3.0 requests==2.32.5
-          python3 'tools/direct_demand/operations/wave2-batch1-media-read-20261210.py'
+          python3 'tools/direct_demand/operations/wave2-batch1-cover-retained-20261210.py'
       - name: Render branded cover candidates
         shell: bash
         run: |
@@ -76,7 +82,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- "$freeze"
           git commit -m 'ops(#1566): freeze Wave 2 cover candidates for visual review'
-          git push origin "HEAD:refs/heads/ops/1566-wave2-batch1-media-20261210-cdn-https"
+          git push origin "HEAD:refs/heads/ops/1566-wave2-batch1-cover-review-20261210"
           echo "COVER_FREEZE_COMMIT=$(git rev-parse HEAD)"
       - name: Keep source and rendering receipts
         if: always()
@@ -88,4 +94,5 @@ jobs:
             pub/cover-input.json
             .github/traffic-publish/commercial-wave2-batch1-20261210/
           retention-days: 7
+          include-hidden-files: true
           if-no-files-found: warn
