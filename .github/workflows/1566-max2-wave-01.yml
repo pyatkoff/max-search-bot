@@ -1,4 +1,4 @@
-name: "#1566 Apply MAX2 existing-post waves excluding all confirmed archive receipts"
+name: "#1566 Apply MAX2 existing-post waves excluding all confirmed and unresolved archive receipts"
 on:
   push:
     branches: [ops/1566-max2-wave-01-20261209]
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   transfer:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == 'a31d13a3d217ef9730140044e3436f8c22633b14' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.event.before == '96e6434bbb38ceecdb2243a8f288ee92d41b3fc1' && github.event.created == false && github.event.forced == false && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 48
     steps:
@@ -169,7 +169,7 @@ jobs:
               if (!$started) requirePost(isset($targets[MAX2_FIRST_MID]), 'max2_wave_anchor_not_in_archive');
               $open = [];
               foreach ($started ? $targets : [MAX2_FIRST_MID=>$targets[MAX2_FIRST_MID]] as $mid=>$target) {
-                  if (isset($sentMids[$mid])) continue;
+                  if ($mid === 'mid.ffffbe59992f6fed019eee5e5add596d' || isset($sentMids[$mid])) continue;
                   $existing = isset($registered[$mid]) ? $registry->publication((int)$registered[$mid]) : null;
                   if (isset($registered[$mid]) && (!is_array($existing) || !ChannelPostRegistryService::reviewedMax2UnboundTarget($existing))) continue;
                   $open[] = $target + ['target_previous_version_id'=>$existing['version_id'] ?? 0];
@@ -181,7 +181,7 @@ jobs:
               foreach ($bindings as $sourceId=>$binding) {
                   if (count($rows) >= $limit) break;
                   $hotel = (int)($binding['hotel_id'] ?? 0);
-                  if ($hotel <= 0 || isset($sentHotels[$hotel]) || (!$started && $hotel !== MAX2_FIRST_HOTEL) || $registry->reviewedMaxHotelAlreadyBound($hotel)) continue;
+                  if ($hotel <= 0 || $hotel === 1494 || isset($sentHotels[$hotel]) || (!$started && $hotel !== MAX2_FIRST_HOTEL) || $registry->reviewedMaxHotelAlreadyBound($hotel)) continue;
                   try {
                       [$source] = maxSecondChannelCanonicalCard($registry, $binding, $sourceChannel, $botKey, (int)$sourceId, $hotel);
                   } catch (RuntimeException $error) { continue; }
@@ -205,8 +205,8 @@ jobs:
           }
           PHP_PREPARE
           php -l "$dir/prepare.php" >/dev/null
-          remaining=101
-          for wave in {10..17}; do
+          remaining=78
+          for wave in {11..18}; do
             limit=$(( remaining < 25 ? remaining : 25 ))
             if (( limit == 0 )); then break; fi
             if ! php "$dir/prepare.php" "$app" > "$dir/prepared.json"; then
