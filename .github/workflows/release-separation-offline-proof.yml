@@ -1,0 +1,27 @@
+name: Release separation offline proof
+on:
+  push:
+    branches: ['review/apple-publisher-isolation-proof-20261209']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Check the real deploy routing and failure paths
+        run: |
+          php -l tests/run_required_group.php
+          php -l tests/run_required_checks_manifest_regression.php
+          php tests/run_required_checks_manifest_regression.php
+          python3 -m pip install PyYAML
+          python3 tests/check_ci_workflow_scopes.py
