@@ -1,0 +1,162 @@
+name: Manager2 style guard readback for PR1938
+
+on:
+  push:
+    branches: [ops/manager2-1938-style-readback-b1dba2b4]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-manager2-1938-style-readback
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: b1dba2b40091e2539d14a51893f18dd36d255a81
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-1938-style-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-1938-style-readback-b1dba2b4' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'style_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-1938-style-readback-b1dba2b4')).object.sha === env.GITHUB_SHA,
+              'style_readback_source_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === '61bdbf664ab9bb21ff43f163eed9d753defc525e' && location.record.repository_release?.closure?.binding?.pr === 1946,
+              'style_readback_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('style_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read the active style and verified activation metadata
+        env:
+          TARGET_SHA: 61bdbf664ab9bb21ff43f163eed9d753defc525e
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE"             "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr"             > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          
+          $root = getcwd();
+          require_once $root . '/services/Manager2WorkspaceStyle.php';
+          $releases = Manager2WorkspaceStyle::releaseRoot($root);
+          $pointer = $releases . '/current';
+          $bundled = hash_file('sha256', $root . '/' . Manager2WorkspaceStyle::BUNDLED);
+          $contract = Manager2WorkspaceStyle::contractPin($root);
+          $selected = readlink($pointer);
+          if (!is_string($selected) || realpath($selected) !== $selected || dirname($selected) !== $releases
+              || !preg_match('/\A([a-f0-9]{64})-([a-f0-9]{64})\z/D', basename($selected), $parts)) exit(21);
+          $contents = Manager2WorkspaceStyle::bytes($root, $parts[0]);
+          $matched = [];
+          $entries = 0;
+          foreach (new FilesystemIterator($releases . '/operations', FilesystemIterator::SKIP_DOTS) as $entry) {
+              if (++$entries > 256) exit(22);
+              if ($entry->isLink() || !$entry->isFile() || $entry->getSize() > 8192
+                  || !preg_match('/\A([a-zA-Z0-9][a-zA-Z0-9_-]{7,95})\.json\z/D', $entry->getFilename(), $name)) continue;
+              $receipt = json_decode((string) file_get_contents($entry->getPathname(), false, null, 0, 8192), true);
+              if (($receipt['contract'] ?? null) !== 'manager2-style-operation-v1'
+                  || ($receipt['request']['action'] ?? null) !== 'activate'
+                  || ($receipt['request']['operation'] ?? null) !== $name[1]
+                  || ($receipt['state'] ?? null) !== 'activated'
+                  || ($receipt['to'] ?? null) !== $parts[0]
+                  || file_exists($releases . '/operations/' . $name[1] . '.rollback.json')) continue;
+              $previous = $receipt['from'] ?? null;
+              if ($previous !== 'bundled' && (!is_string($previous)
+                  || !preg_match('/\A[a-f0-9]{64}-[a-f0-9]{64}\z/D', $previous))) continue;
+              $matched[] = ['operation' => $name[1], 'previous' => $previous,
+                  'contract_matches_installed' => ($receipt['contract_sha256'] ?? null) === $contract];
+          }
+          $incoming = [];
+          foreach (Manager2WorkspaceStyle::CONTRACT_FILES as $file) {
+              $out = shell_exec('git show ' . escapeshellarg('b1dba2b40091e2539d14a51893f18dd36d255a81:' . $file) . ' | sha256sum');
+              if (!is_string($out) || !preg_match('/\A([a-f0-9]{64})\s/', $out, $digest)) exit(23);
+              $incoming[$file] = $digest[1];
+          }
+          $wire = '';
+          $changed = [];
+          foreach ($incoming as $file => $digest) {
+              $wire .= $file . ':' . $digest . "\n";
+              if (hash_file('sha256', $root . '/' . $file) !== $digest) $changed[] = $file;
+          }
+          echo json_encode([
+              'snapshot_at' => gmdate(DATE_ATOM),
+              'style_bytes_valid' => is_string($contents),
+              'active_stylesheet_sha256' => $parts[1],
+              'active_contract_sha256' => $parts[2],
+              'bundled_stylesheet_sha256' => $bundled,
+              'active_matches_baseline_bundled' => $bundled === $parts[1],
+              'active_contract_matches_installed' => $parts[2] === $contract,
+              'pending' => file_exists($releases . '/pending.json') || is_link($releases . '/pending.json'),
+              'incoming_stylesheet_sha256' => $incoming[Manager2WorkspaceStyle::BUNDLED],
+              'incoming_contract_sha256' => hash('sha256', $wire),
+              'contract_files_changed' => $changed,
+              'matching_activations' => $matched,
+          ], JSON_THROW_ON_ERROR) . "\n";
+          PHP
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if not 0 < p.stat().st_size <= 8192:
+              raise SystemExit('style_readback_size')
+          r = json.loads(p.read_bytes())
+          if not {'active_contract_sha256', 'incoming_contract_sha256', 'matching_activations'} <= r.keys():
+              raise SystemExit('style_readback_shape')
+          print('MANAGER2_STYLE_READBACK ' + json.dumps(r, separators=(',', ':'), sort_keys=True))
+          PY
