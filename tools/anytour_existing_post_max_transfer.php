@@ -61,7 +61,14 @@ function maxTransferNativeEditor(array $channel, array $target): void
     requirePost(($identity['project_key'] ?? '') === 'anytour' && ($identity['bot_key'] ?? '') === $channel['bot_key']
         && (int)$channel['config_version'] === $target['config_version'], 'max_transfer_channel_configuration_changed');
     // MAX omits sender for channel posts. Validate the documented edit permission.
-    $scope = $channel + ['expected_public_url'=>'https://max.ru/anytour'];
+    $publicUrl = match ($target['channel_id'] ?? null) {
+        '-68765999669267' => 'https://max.ru/anytour',
+        ChannelPostRegistryService::REVIEWED_MAX_SECOND_CHANNEL => 'https://max.ru/channel_anytoour',
+        default => '',
+    };
+    requirePost($publicUrl !== '' && $channel['channel_id'] === $target['channel_id'],
+        'max_transfer_rights_scope_invalid');
+    $scope = ['expected_public_url'=>$publicUrl] + $channel;
     $read = static function (string $platform, string $method, string $path, array $query, ?array $body) use ($target): array {
         $chat = '/chats/'.$target['channel_id'];
         requirePost($platform === 'max' && $method === 'GET' && $query === [] && $body === null
