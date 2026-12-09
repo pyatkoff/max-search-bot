@@ -11,7 +11,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' &&
       github.event.sender.id == 226193297 &&
-      github.event.before == '268b5034da2c14273d7bde1a657d5ae60a59ce19' &&
+      github.event.before == '5020611f8ed681227156bc13278fb0c3a7939fd6' &&
       github.event.created == false && github.event.forced == false &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -114,13 +114,14 @@ jobs:
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
           packet=$(base64 -w0 pub/input.json)
           digest=$(sha256sum pub/input.json | cut -d' ' -f1)
-          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=\$(git rev-parse HEAD) MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
+          remote="set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; MAX_APPLICATION_SHA=f50d78296243f08ae68b5383fb182409dd10f71a MAX_PREPARE_SHA=$digest MAX_PREPARE_PACKET=$packet NATIVE_RUN_ID=$GITHUB_RUN_ID php"
           ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" "$remote" < pub/preparation.php > pub/native.json || test -s pub/native.json
           python3 - <<'PY'
           import json
           d=json.load(open('pub/native.json'))
           print('MAX_FINAL_SEVEN_NATIVE_PREPARATION '+json.dumps(d,ensure_ascii=False))
           assert d['production_writes']==0
+          assert d['ok'] and d['application_sha']=='f50d78296243f08ae68b5383fb182409dd10f71a'
           if d['ok']:
               assert [r['hotel_id'] for r in d['rows']]==[15917,1493,37168,37364,970,75040,17669]
               assert d['destination']=='https://max.ru/anytour'
