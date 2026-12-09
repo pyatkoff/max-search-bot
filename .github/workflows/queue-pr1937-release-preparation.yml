@@ -19,7 +19,7 @@ jobs:
       - name: Check out the installed release coordinator
         uses: actions/checkout@v4
         with:
-          ref: 745966892875759619805ef836c2353e54c66f5d
+          ref: 1ec88d0a7b70a828f776a38f7eadc914e90c58c9
           fetch-depth: 20
           persist-credentials: false
       - name: Verify the reviewed package and current predecessor
@@ -27,8 +27,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REVIEWED_BASE: ad369f22e76ff283ebbe4654ad1f183aa016e577
           REVIEWED_HEAD: 3a52e16b9d0fa4a0c86e872a29b5b72ad760fdd1
-          CURRENT_BASE: 745966892875759619805ef836c2353e54c66f5d
-          CURRENT_HEAD: a28440069ac6ca9849fe906a79d0aa45b97425e9
+          CURRENT_BASE: 1ec88d0a7b70a828f776a38f7eadc914e90c58c9
+          CURRENT_HEAD: dd4f84540d155a7db4d72888f7db99f705110ffc
         shell: bash
         run: |
           set -euo pipefail
