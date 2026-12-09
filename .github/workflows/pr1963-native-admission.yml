@@ -1,4 +1,4 @@
-name: APP PR1963 read-only release admission
+name: APP PR1963 ordinary read-only release admission
 on:
   push:
     branches: [ops/admit-pr1963-telegram-b190c865]
