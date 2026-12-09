@@ -132,8 +132,7 @@ class ConversationRecorder
                     'input_message_id'=>$inputId, 'input_kind'=>$type, 'input_text_sha256'=>hash('sha256',$text)];
                 self::$wizardReceiptReason = 'ready';
             }
-            if($projectKey==='anytour'&&in_array($platform,['max','telegram'],true)
-                &&!$bot&&$type==='message'&&trim((string)($incoming['text']??''))!==''
+            if($projectKey==='anytour'&&!$bot&&$type==='message'&&trim((string)($incoming['text']??''))!==''
                 &&ctype_digit($inputId)&&(int)$inputId>0&&!$pdo->inTransaction()){
                 try {
                     require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';

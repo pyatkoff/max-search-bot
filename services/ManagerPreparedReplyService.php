@@ -725,7 +725,7 @@ final class ManagerPreparedReplyService
         $input=ManagerPreparationEligibility::source($pdo,$cid);
         if($input===null||!ManagerPreparationPolicy::waitingQueueDecision($pdo,$cid,'anytour')['allowed'])return;
 
-        $text=$pdo->prepare("SELECT 1 FROM messages WHERE id=? AND conversation_id=? AND channel IN ('telegram','max') AND TRIM(text)<>''");
+        $text=$pdo->prepare("SELECT 1 FROM messages WHERE id=? AND conversation_id=? AND TRIM(text)<>''");
         $text->execute([$input['id'],$cid]);$hasText=$text->fetchColumn()!==false;$text->closeCursor();
         if(!$hasText)return;
         $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
