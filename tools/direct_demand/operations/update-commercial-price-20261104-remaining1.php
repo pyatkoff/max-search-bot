@@ -172,13 +172,13 @@ try {
         // Legacy manual pins above remain unchanged; only scheduled monitoring admits these bytes.
         // The /1678 repair and PR1732's /1047 keyboard pilot use separately fenced paths.
         // PRICE retains the ordinary identities and admits these exact runtime files.
-        'integrations/ChannelPostApiTransport.php'=>'0026c33318f8c2f355696227d4d07336a575f8a8',
+        'integrations/ChannelPostApiTransport.php'=>'c6678162263694584263fa867645b4edae037daa',
         'services/ChannelPostAutomationService.php'=>'9f131fb514cc0261a1e85febba0a516be3eafb91',
         'services/ChannelPostEntryService.php'=>'67495424fdf415b489240e7115e9efedfb1d5c3b',
         'services/ConversationRecordClock.php'=>'8f1d5b9a4888174a0867408594a164fc776ddbe4',
         'services/ChannelPostButtonTransport.php'=>'96732057da765a833df339e41a2c470eaedcec0a',
         'services/ChannelPostMediaService.php'=>'31b49594a7cc59ca4ccbef54d920e32860fbbe15',
-        'services/ChannelPostRegistryService.php'=>'d155b5ec7a1c16bd2532c0f0f1c280a3f0cbfee3',
+        'services/ChannelPostRegistryService.php'=>'ed7405c2c78324d7e0b9c0ff0912eefb638cdcf5',
         'services/ChannelPostReconciliationService.php'=>'9ab5eb8af649a7dd1079071bd086f515f1ffb775',
         'services/MaxTransport.php'=>'9401ae0787779997fe2fa399837e18789d17ca0e',
         'services/ProjectConfig.php'=>'63c17c8103412f8cff8cdcc4bbb062e744106af9',
