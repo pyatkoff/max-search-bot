@@ -120,6 +120,21 @@ def main():
         except (OSError, ValueError, subprocess.TimeoutExpired):
             print("SERVER_ROUTE_STATUS=TRANSPORT_FAILED")
             return 1
+    # Only population counts in fixed time windows may appear in the private CI log.
+    survey = report.get("http_logs", {})
+    reach = survey.get("visits_with_any_non_success_in_next_minutes", {})
+    cohort_size = report.get("cohort", {}).get("signed_visits")
+    summary = {"observed": False}
+    if (type(cohort_size) is int and 0 < cohort_size <= 100 and isinstance(reach, dict)
+            and set(reach) == {"499", "503"}
+            and all(isinstance(row, dict) and set(row) == {"5", "60", "1440"}
+                    and all(type(value) is int and 0 <= value <= cohort_size for value in row.values())
+                    for row in reach.values())):
+        summary = {"observed": True, "population": cohort_size, "temporal_overlap": reach,
+                   "log_scan_not_clipped": survey.get("truncated_files") == 0
+                   and survey.get("budget_reached") is False
+                   and survey.get("unreadable_files") == 0}
+    print("APPLE_WEBHOOK_TIME_CHECK=" + json.dumps(summary, separators=(",", ":"), allow_nan=False))
     public = serialization.load_pem_public_key(base64.b64decode(os.environ["REPORT_PUBLIC_KEY_B64"]))
     payload = json.dumps(report, ensure_ascii=False, allow_nan=False).encode()
     nonce, key = os.urandom(12), AESGCM.generate_key(bit_length=256)
