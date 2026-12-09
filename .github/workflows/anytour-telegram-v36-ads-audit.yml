@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: "#1566 verify Telegram replacement wave 10 against Direct and XML"
+run-name: "#1566 verify Telegram replacement one remaining target against Direct and XML"
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261209-1e355b8e]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'fc750efa6ee55ef5300e630dbda47ba8959cfb30'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '2518b5fa98922c062e3bdf5b4a9cd270559e3947'
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run=48405179601
+          run=48414456944
           for attempt in {1..100}; do
             info=$(gh api "$repo/actions/runs/$run")
             jq -e '.head_sha=="0faff9206381179aee43d10e7d67015cde33badc" and .run_attempt==1' <<< "$info" >/dev/null
@@ -50,7 +50,7 @@ jobs:
           import hashlib,json,os,re
           from pathlib import Path
           native=json.loads(Path(os.environ['RUNNER_TEMP']+'/native.json').read_bytes())
-          assert native['scope']=='tg-1566-video-slot-replacements-wave10'
+          assert native['scope']=='tg-1566-video-slot-replacements-wave11'
           assert native['application_sha']=='6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
           assert native['provider_writes']==native['production_writes']==0
           targets=native['ad_targets']
