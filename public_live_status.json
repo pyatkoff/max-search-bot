@@ -1,49 +1,50 @@
 {
     "ok": true,
-    "generated_at": "2026-12-09T09:41:54+00:00",
+    "generated_at": "2026-12-09T10:01:56+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 13,
-        "raw_sessions": 13,
+        "sessions": 15,
+        "raw_sessions": 15,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 13,
+            "resolved": 15,
             "unresolved": 0
         },
-        "started": 11,
+        "started": 12,
         "needs_collected": 2,
         "tours_opened": 2,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 11,
-        "manager_replied": 9,
-        "customer_replied_after_manager": 6,
+        "manager_requested": 12,
+        "manager_replied": 10,
+        "customer_replied_after_manager": 7,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 8,
+            "answered_after_90s": 9,
             "still_unanswered": 1,
-            "measured_responses": 8,
-            "avg_seconds": 30273,
+            "measured_responses": 9,
+            "avg_seconds": 27127,
             "max_seconds": 86252
         },
         "drop_points": {
-            "customer_replied_after_manager": 6,
+            "customer_replied_after_manager": 7,
+            "started_only": 3,
             "manager_replied": 3,
-            "started_only": 2,
             "manager_requested": 2
         },
         "flags": {
             "manager_requested_no_reply": 1,
             "left_waiting_queue_without_manager_reply": 1,
-            "manager_taken_no_reply": 1
+            "manager_taken_no_reply": 1,
+            "repeated_callback_input": 1
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-09T09:41:54Z",
+        "sampled_at": "2026-12-09T10:01:56Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -62,6 +63,6 @@
         },
         "queue_total": 149
     },
-    "since_utc": "2026-12-09 08:41:54",
+    "since_utc": "2026-12-09 09:01:56",
     "public_redacted": true
 }
