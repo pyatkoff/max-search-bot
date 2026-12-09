@@ -20,6 +20,17 @@ function postThrows(callable $operation, string $reason): bool
     return false;
 }
 
+require_once dirname(__DIR__) . '/config/AnyTourPublisherV36WavePlan.php';
+
+postCheck('Telegram native singleton video duration matches either public whole seconds or the next second',
+    AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(16, 16)
+    && AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(17, 16));
+postCheck('Telegram singleton video rejects different durations and malformed duration fields',
+    !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(15, 16)
+    && !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(18, 16)
+    && !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration('17', 16)
+    && !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(1, 0));
+
 $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 createChannelPostRegistryFixture($pdo);
 $pdo->exec("INSERT INTO projects VALUES (1,'anytour','AnyTour',1),(2,'anex','ANEX',1);
