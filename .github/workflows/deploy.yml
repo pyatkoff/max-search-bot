@@ -158,17 +158,35 @@ jobs:
           DEPLOY_CHECK_PROFILE: ${{ needs.verify-syntax.outputs.profile }}
         run: |
           set -euo pipefail
+          apple_pid=''
           case "$DEPLOY_CHECK_PROFILE:$DEPLOY_CHECK_LANE" in
             full:application) php tests/run_required_group.php architecture ci-deploy-architecture-core ;;
-            full:diagnostics) php tests/run_required_group.php architecture ci-deploy-apple-publisher ;;
+            full:diagnostics)
+              apple_checkout=$(mktemp -d "$RUNNER_TEMP/deploy-apple-publishers.XXXXXX")
+              git worktree add --quiet --detach "$apple_checkout" HEAD
+              (
+                cd "$apple_checkout" &&
+                php tests/run_required_group.php architecture ci-deploy-apple-publisher &&
+                php tests/run_required_group.php architecture ci-deploy-apple-search-publisher
+              ) &
+              apple_pid=$!
+              ;;
             hotel-catalogue-data:diagnostics|telegram-public-observer:application|telegram-public-observer:diagnostics) ;;
             hotel-catalogue-data:application) DEPLOY_CHECK_GROUPS='dialogue website' ;;
             *) exit 1 ;;
           esac
           test -n "$DEPLOY_CHECK_GROUPS"
+          group_status=0
           for check_group in $DEPLOY_CHECK_GROUPS; do
-            php tests/run_required_group.php "$check_group"
+            php tests/run_required_group.php "$check_group" || { group_status=$?; break; }
           done
+          if [[ -n "$apple_pid" ]]; then
+            apple_status=0
+            wait "$apple_pid" || apple_status=$?
+            git worktree remove --force "$apple_checkout"
+            if (( apple_status != 0 )); then exit "$apple_status"; fi
+          fi
+          if (( group_status != 0 )); then exit "$group_status"; fi
           if [[ "$DEPLOY_CHECK_PROFILE:$DEPLOY_CHECK_LANE" == 'hotel-catalogue-data:application' ]]; then
             bash tools/check_hotel_catalogue_scope.sh
           fi
