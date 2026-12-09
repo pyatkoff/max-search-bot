@@ -1,4 +1,4 @@
-name: "#1566 preview metadata-only MAX2 receipt reconciliation"
+name: "#1566 restore MAX2 registry receipts without a provider write"
 on:
   push:
     branches: [audit/1566-max2-current-native-20261209]
@@ -7,9 +7,12 @@ permissions:
   contents: read
   actions: read
   issues: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'f133dab49cc3ee854b0a161a79451bc1be97f317'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '608831f1a9e91e447fe27333468e8d98a9eadb4a'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -81,7 +84,7 @@ jobs:
           try {
               require_once 'tools/anytour_existing_post_max_transfer.php';
               [$pdo, $registry, $channel] = Reader\maxSecondChannelWaveContext($root);
-              $apply = false;
+              $apply = true;
               $channelId = $channel['channel_id'];
               $historical = $pdo->prepare("SELECT pp.id AS publication_id, pp.external_message_id, v.id AS version_id,
                     v.snapshot_json,v.receipt_json,v.state,v.error_reason
@@ -107,6 +110,7 @@ jobs:
                   Reader\requirePost(is_resource($lease) && Reader\acquireRankedPriceLease($lease,$leasePath,175000),'max_transfer_content_editor_busy');
               }
               $seen = [];
+              $closedInBatch = 0;
               $out = [];
               $verify = static function (array $candidate,array $observed,string $mode): array {
                   return ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($candidate,$observed,$mode);
@@ -124,6 +128,11 @@ jobs:
                   $lock=null;
                   try {
                       if ($apply) {
+                          if ($closedInBatch === 25) {
+                              Reader\requirePost(flock($lease,LOCK_UN)
+                                  && Reader\acquireRankedPriceLease($lease,$leasePath,175000),'max_transfer_content_editor_busy');
+                              $closedInBatch = 0;
+                          }
                           $lockName=ChannelPostRegistryService::reviewedMaxMediaLockName($mid,$channelId);
                           $sql=$pdo->prepare('SELECT GET_LOCK(?,0)');
                           $sql->execute([$lockName]);
@@ -218,6 +227,7 @@ jobs:
                           && (int)($verified['snapshot']['metadata']['hotel_catalog_id']??0)===$hotel,
                           'max2_reconciled_binding_readback_missing');
                       $out[]=$rec+['state'=>'reconciled','active_version'=>$verified['version_id']];
+                      $closedInBatch++;
                   } catch (Throwable $e) {
                       $reason=$e->getMessage();
                       $out[]=$rec+['state'=>'hold','reason'=>preg_match('/\A[a-z0-9_]{3,100}\z/D',$reason)?$reason:Reader\transferReason($e)];
