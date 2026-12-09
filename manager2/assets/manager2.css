@@ -249,6 +249,15 @@ body.manager2{--ws-accent:#25624f;--ws-accent-soft:#e9f3ed;--ws-text:#233c34;--w
 .manager2 #composer .composerMain{display:block;min-height:0;width:calc(100% - var(--m2-reply-actions-width,230px) - var(--m2-reply-gap,5px))!important;padding-bottom:0}
 .manager2 #replyText{flex:none;min-height:0;max-height:none;resize:none}
 .manager2 #replyText:placeholder-shown{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.manager2 .m2ReplyGhost[hidden]{display:none}
+.manager2 .m2ReplyGhost{position:absolute;z-index:2;pointer-events:none;overflow:hidden}
+.manager2 .m2ReplyGhostText,.manager2 .m2ReplyGhostTap{position:absolute;inset:0 0 42px}
+.manager2 .m2ReplyGhostText{box-sizing:border-box;white-space:pre-wrap;overflow:hidden;border-style:solid;border-color:transparent;color:rgba(39,58,48,.45)}
+.manager2 .m2ReplyGhostTap{display:none;border:0;background:transparent}
+.manager2 .m2ReplyGhostAccept{position:absolute;left:8px;bottom:4px;min-height:34px;padding:4px 8px;border:1px solid #dfe5d8;border-radius:6px;background:#fff;color:#526a47;font:inherit;font-size:12px;pointer-events:auto;cursor:pointer}
+.manager2 .m2ReplyGhost:not([hidden]) ~ #replyText::placeholder{color:transparent}
+@media(max-width:740px){.manager2 .m2ReplyGhostTap{display:block;pointer-events:auto;touch-action:manipulation}}
+
 .manager2 #composer .composerActions{position:absolute;right:var(--m2-reply-surface-right,6px);bottom:var(--m2-reply-surface-bottom,6px);width:var(--m2-reply-actions-width,230px);justify-content:flex-end}
 .manager2 #composer .composerActions>*{flex-shrink:0}
 .manager2 #composer.m2ReplyMultiline{--m2-reply-size-delay:0ms;--m2-reply-width-delay:80ms}

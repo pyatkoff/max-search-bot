@@ -14,6 +14,9 @@ final class AnyTourArchiveQwenReplayReader
     private const STATES = ['ready', 'source_changed', 'invalid_response', 'unknown', 'busy',
         'slot_consumed', 'archive_caught_up', 'no_candidate', 'tick_failed'];
 
+    private const FAILURE_STAGES = ['ledger', 'bridge', 'project', 'sampling',
+        'comparison_config', 'source_scan', 'replay', 'unclassified'];
+
     public function __construct(private string $directory) {}
 
     public static function forApp(string $root): self
@@ -33,6 +36,7 @@ final class AnyTourArchiveQwenReplayReader
         $counts = array_fill_keys(self::STATES, 0);
         $terminalTicks = array_fill_keys(AnyTourArchiveQwenReplay::MODELS,
             array_fill_keys(['ready', 'source_changed', 'invalid_response', 'unknown'], 0));
+        $failures = array_fill_keys(self::FAILURE_STAGES, 0);
         $scanned = 0;
         $recoveredUnknown = 0;
         $last = null;
@@ -42,6 +46,10 @@ final class AnyTourArchiveQwenReplayReader
             if (!is_int($at) || $at < $start || $at >= $end || $at > $now
                 || !is_string($state) || !isset($counts[$state])) continue;
             $counts[$state]++;
+            if ($state === 'tick_failed') {
+                $stage = $tick['stage'] ?? null;
+                $failures[is_string($stage) && isset($failures[$stage]) ? $stage : 'unclassified']++;
+            }
             $model = $tick['model'] ?? self::BASELINE;
             if (is_string($model) && isset($terminalTicks[$model][$state])) $terminalTicks[$model][$state]++;
             if (is_int($tick['scanned'] ?? null) && $tick['scanned'] >= 0 && $tick['scanned'] <= 24) {
@@ -61,7 +69,7 @@ final class AnyTourArchiveQwenReplayReader
             'status'=>$last === null ? 'waiting_for_tick' : 'observed',
             'window'=>['start'=>gmdate(DATE_ATOM, $start), 'end'=>gmdate(DATE_ATOM, $end), 'active'=>$now < $end],
             'last_tick'=>$last === null ? null : ['at'=>gmdate(DATE_ATOM, $last['at']), 'state'=>$last['state']],
-            'tick_states'=>$counts, 'archive_rows_scanned'=>$scanned, 'interrupted_attempts_recovered'=>$recoveredUnknown,
+            'tick_states'=>$counts, 'tick_failures_by_stage'=>$failures, 'archive_rows_scanned'=>$scanned, 'interrupted_attempts_recovered'=>$recoveredUnknown,
             'ready_steps'=>count(array_unique(array_column($ready, 'step'))),
             'ready_steps_all_local_models'=>$this->completeLocalSteps($ready),
             'dialogues_with_ready_steps'=>count(array_unique(array_column($ready, 'dialogue'))),

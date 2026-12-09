@@ -507,10 +507,20 @@ capture time must be considered separately from the tick's own timestamps.
 The existing cron can run a second, bounded process after the ordinary PHP tick.
 It runs only when the APP account can read `data/private/manager-qwen-shadow/config.json`.
 The approved initial rollout creates this file after the APP SSH probe passes.
-The primary tick retains its normal queue,
-webhook, manager visibility, and `provider_calls:0` contract. The comparison
-reads saved suggestions and their captured inputs from the two existing lanes.
-The manager's button makes no Qwen4 request.
+For AnyTour, the primary tick uses the existing queue to run GPT-6.2 Sol with
+low reasoning and a six-second timeout. New text in an assigned chat can
+wake the same APP worker immediately. Fast suggestions use an 80-token budget
+and a two-field model response. The minute tick uses the full proposal,
+including the internal reason. Both routes share an ID bound to the conversation,
+latest tourist message and prompt contract. Only the current proposal is exposed,
+through the existing readiness poll and the latest chat detail.
+
+The Qwen4 comparison reads saved suggestions and their captured inputs from
+the two existing lanes. The APP worker saves the successful Sol baseline and
+its input in the closed receipt store. The existing Qwen4 comparison can keep
+collecting pairs even when Sol succeeds. A Qwen4 fallback uses the approved
+text projection and is excluded from that comparison to avoid pairing Qwen4
+with itself. The archive replay retains its existing separate scope.
 
 Provision the private config and ledger for the APP cron account with modes
 `0600` and `0700` respectively. The private config uses this shape.

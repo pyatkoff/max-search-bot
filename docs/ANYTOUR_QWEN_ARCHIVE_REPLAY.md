@@ -32,6 +32,13 @@ fine-tuning run. The ledger records a claim before model invocation, leaves
 unknown results explicit, and expires retained proposals after seven days.
 The cron installation and first natural APP run require separate verification.
 
+From the installed checkout, the app user can run
+`php tools/anytour_archive_qwen_replay.php --preflight` at any time. It checks
+the real CLI bootstrap, private directory, local bridge configuration, project
+access, sampling schema and a one-row archive scan. It makes no inference
+request or ledger update. Failed ticks include a fixed stage; the status keeps
+historical failures without that field in `unclassified`.
+
 `php tests/run_manager_qwen_shadow_regression.php` also runs the synthetic
 archive fixtures without a production database or inference bridge.
 

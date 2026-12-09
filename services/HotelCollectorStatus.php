@@ -18,20 +18,52 @@ final class HotelCollectorStatus
         $logs = self::query($connection,'logs');
         $result = ['state'=>'reachable','checked_at'=>gmdate(DATE_ATOM),
             'snapshot_version'=>$status['version'],'snapshot_sha256'=>$status['sha256']];
-        if ($logs===null) return $result;
-        foreach (explode("\n",$logs) as $line) {
-            $row = json_decode($line,true,8);
-            if (!is_array($row) || ($row['snapshot_version']??null)!==$status['version']
-                || !is_string($row['finished_at']??null)) continue;
-            $finished = strtotime($row['finished_at']);
-            if ($finished===false || $finished>time()) continue;
-            if (($row['stage']??null)==='public_dossier_scheduled_field_review'
-                && in_array($row['status']??null,['prepared','unchanged'],true)) {
-                $result['last_prepared_at'] = gmdate(DATE_ATOM,$finished);
-                $result['preparation_fresh'] = time()-$finished<=900;
-            }
+        $observations = self::summarizeLogs($logs, $status['version'], time());
+        $result['observations'] = $observations;
+        if ($observations['scheduled_preparation'] !== null) {
+            $result['last_prepared_at'] = $observations['scheduled_preparation']['finished_at'];
+            $result['preparation_fresh'] = $observations['scheduled_preparation']['age_seconds'] <= 900;
         }
         return $result;
+    }
+
+    private static function summarizeLogs(?string $logs, int $version, int $now): array
+    {
+        $observations = [
+            'log_state' => $logs === null ? 'unavailable' : 'read',
+            'latest_tick' => null,
+            'scheduled_preparation' => null,
+            'source_collection' => null,
+        ];
+        if ($logs === null) return $observations;
+
+        foreach (explode("\n", $logs) as $line) {
+            $row = json_decode($line, true, 8);
+            if (!is_array($row) || ($row['snapshot_version'] ?? null) !== $version
+                || !is_string($row['finished_at'] ?? null)) continue;
+            $finished = strtotime($row['finished_at'], $now);
+            if ($finished === false || $finished > $now) continue;
+            $status = $row['status'] ?? null;
+            if (!in_array($status, ['prepared', 'already_prepared', 'unchanged', 'idle', 'skipped', 'failed', 'ok'], true)) continue;
+            $tick = [
+                'finished_at' => gmdate(DATE_ATOM, $finished),
+                'status' => $status,
+                'age_seconds' => $now - $finished,
+            ];
+            $stage = $row['stage'] ?? null;
+            if ($tick['age_seconds'] <= ($observations['latest_tick']['age_seconds'] ?? PHP_INT_MAX)) {
+                $observations['latest_tick'] = $tick;
+            }
+            if ($stage === 'public_dossier_scheduled_field_review' && in_array($status, ['prepared', 'unchanged'], true)
+                && $tick['age_seconds'] <= ($observations['scheduled_preparation']['age_seconds'] ?? PHP_INT_MAX)) {
+                $observations['scheduled_preparation'] = $tick;
+            }
+            if ($stage === 'public_dossier_sources'
+                && $tick['age_seconds'] <= ($observations['source_collection']['age_seconds'] ?? PHP_INT_MAX)) {
+                $observations['source_collection'] = $tick;
+            }
+        }
+        return $observations;
     }
 
     public static function snapshot(string $appRoot): ?array

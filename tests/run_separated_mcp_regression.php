@@ -89,6 +89,36 @@ checkSplit('replies cannot call the hotel collector',
 $badCollector=rpcSplit('tools/call',['name'=>'hotel_work_collector_status','arguments'=>['command'=>'id']]);
 checkSplit('collector status permits no caller-selected operation',
     ($services['hotels']->handle($badCollector,1,$h['connection_id'],$h['scopes'])['error']['code']??0)===-32602);
+$summarizeCollectorLogs = new ReflectionMethod(HotelCollectorStatus::class, 'summarizeLogs');
+$collectorNow = strtotime('2026-12-09T09:00:00Z');
+$collectorTick = static fn(int $version, string $finished, string $stage, string $status): string => json_encode(
+    ['snapshot_version' => $version, 'finished_at' => $finished, 'stage' => $stage,
+        'status' => $status, 'detail' => 'omit private details'], JSON_THROW_ON_ERROR);
+$scheduledStage = 'public_dossier_scheduled_field_review';
+$sourceStage = 'public_dossier_sources';
+$collectorLogs = implode("\n", [
+    $collectorTick(219, '2026-12-09T08:55:00Z', $scheduledStage, 'prepared'),
+    $collectorTick(219, '2026-12-09T08:30:00Z', $scheduledStage, 'unchanged'),
+    $collectorTick(218, '2026-12-09T08:59:30Z', $sourceStage, 'ok'),
+    $collectorTick(219, '2026-12-09T09:00:01Z', $scheduledStage, 'prepared'),
+    $collectorTick(219, '2026-12-09T08:57:00Z', $sourceStage, 'failed'),
+    $collectorTick(219, '2026-12-09T08:58:00Z', 'unspecified_stage', 'prepared'),
+    $collectorTick(219, '2026-12-09T08:59:00Z', $scheduledStage, 'unexpected'),
+    '{malformed',
+]);
+$observations = $summarizeCollectorLogs->invoke(null, $collectorLogs, 219, $collectorNow);
+checkSplit('collector reports bounded activity, scheduled preparation and source collection independently',
+    $observations === [
+        'log_state' => 'read',
+        'latest_tick' => ['finished_at' => '2026-12-09T08:58:00+00:00', 'status' => 'prepared', 'age_seconds' => 120],
+        'scheduled_preparation' => ['finished_at' => '2026-12-09T08:55:00+00:00', 'status' => 'prepared', 'age_seconds' => 300],
+        'source_collection' => ['finished_at' => '2026-12-09T08:57:00+00:00', 'status' => 'failed', 'age_seconds' => 180],
+    ]);
+$emptyObservations = ['log_state' => 'read', 'latest_tick' => null, 'scheduled_preparation' => null, 'source_collection' => null];
+checkSplit('collector distinguishes a missing log from a read without current-version receipts',
+    $summarizeCollectorLogs->invoke(null, $collectorLogs, 220, $collectorNow) === $emptyObservations
+    && $summarizeCollectorLogs->invoke(null, null, 219, $collectorNow) ===
+        array_replace($emptyObservations, ['log_state' => 'unavailable']));
 $sourceRpc=rpcSplit('tools/call',['name'=>'hotel_work_collector_submit_source','arguments'=>[
     'version'=>219,'sha256'=>str_repeat('a',64),'bytes'=>123,
     'source_url'=>'https://sdmntprexample.oaiusercontent.com/private/file?test=synthetic']]);

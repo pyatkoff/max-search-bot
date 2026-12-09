@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
-# Appended to the existing checkout script and executed by its lock-owning shell.
+# Defined in the existing checkout script and executed by its lock-owning shell.
 
 deploy_check_locked_migration_inodes() {
   deploy_monitor_check_inode
-  local catalogue_lock="$(dirname -- "$(pwd -P)")/max-search-bot-private-logs/hotel-catalogue-releases/operation.lock"
-  local named opened
-  [[ -f "$catalogue_lock" && ! -L "$catalogue_lock" ]] || return 1
-  named="$(stat -Lc '%d:%i' -- "$catalogue_lock")" || return 1
-  opened="$(stat -Lc '%d:%i' -- "/proc/$$/fd/8")" || return 1
-  [[ "$named" == "$opened" ]]
+  local private_root="$(dirname -- "$(pwd -P)")/max-search-bot-private-logs"
+  local lock fd named opened
+  for fd in 8 7; do
+    if [[ "$fd" == 8 ]]; then
+      lock="$private_root/hotel-catalogue-releases/operation.lock"
+    else
+      lock="$private_root/manager2-style-releases/operation.lock"
+    fi
+    [[ -f "$lock" && ! -L "$lock" ]] || return 1
+    named="$(stat -Lc '%d:%i' -- "$lock")" || return 1
+    opened="$(stat -Lc '%d:%i' -- "/proc/$$/fd/$fd")" || return 1
+    [[ "$named" == "$opened" ]] || return 1
+  done
+}
+
+deploy_invalidate_writer_state() {
+  deploy_check_locked_migration_inodes
+  local private_root="$(dirname -- "$(pwd -P)")/max-search-bot-private-logs"
+  local receipt="$private_root/app-writer-state.json"
+  [[ -d "$private_root" && "$(realpath -e -- "$private_root")" == "$private_root" ]] || return 1
+  [[ ! -L "$receipt" && ( ! -e "$receipt" || -f "$receipt" ) ]] || return 1
+  rm -f -- "$receipt"
 }
 
 deploy_locked_hotel_op() {
@@ -32,8 +48,14 @@ deploy_locked_migrations() {
   deploy_locked_hotel_op migrate083
   php tools/conversation_db.php migrate
   deploy_locked_hotel_op retire-old
-  php tools/conversation_db.php migration-status --require-clean
+  local schema_status
+  if ! schema_status="$(php tools/conversation_db.php migration-status --require-clean)"; then
+    printf '%s\n' "$schema_status" >&2
+    return 1
+  fi
+  printf '%s\n' "$schema_status"
   test "$(git rev-parse HEAD)" = "$expected_sha"
   deploy_check_locked_migration_inodes
+  printf '%s\n' "$schema_status" | python3 -B tools/deploy_app_writer_state.py "$expected_sha"
   printf 'app_migration_pending_zero=%s\n' "$expected_sha"
 }
