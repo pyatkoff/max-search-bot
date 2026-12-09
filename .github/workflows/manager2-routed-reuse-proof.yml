@@ -1,0 +1,24 @@
+name: Manager2 routed package admission tests
+on:
+  push:
+    branches: ['review/manager2-routed-reuse-proof-20261210']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: bash -n tools/manager2_ui_require_ci.sh
+      - run: python3 -B tests/run_manager2_ui_package_regression.py -v
+      - run: python3 -B tests/run_manager2_ui_retained_regression.py -v
+      - run: node --test tests/run_manager2_ui_activation_regression.js
