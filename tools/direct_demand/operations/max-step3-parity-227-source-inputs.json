@@ -1,0 +1,2160 @@
+{
+  "state": "source_materials_verified_waiting_native_sender_admission",
+  "observed_at": "2026-12-10T01:56:38+03:00",
+  "source_step3": {
+    "commit": "a5616661c1521272d70d10528f8eebba7148f981",
+    "sha256": "f9f37d96d282e662c3d9f19f39ccc2502be5c7252236a5c418bd6d3d306dc453"
+  },
+  "destination": {
+    "url": "https://max.ru/channel_anytoour",
+    "chat_id": "-72182945320979",
+    "source_id": 1538,
+    "regions": [
+      1,
+      213
+    ],
+    "user_requested_bot": "@anyru_bot",
+    "installed_native_bot": "https://max.ru/id9704048781_1_bot",
+    "button_text": "Рассчитать на мои даты"
+  },
+  "readbacks": {
+    "public_feeds": {
+      "telegram": 1282,
+      "max": 1055,
+      "all": 2337,
+      "step3_candidates_already_in_max_xml": 0,
+      "run_id": 48425208203,
+      "job_id": 148736847981,
+      "artifact_id": 16343304058,
+      "report_sha256": "693cbeaa222c2409a0eb3909fa54ca0a0777d845885ba1c34e0dedec79877e99"
+    },
+    "native_max": {
+      "app": "6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54",
+      "run_id": 48425421224,
+      "job_id": 148737606745,
+      "artifact_id": 16342824678,
+      "matched_tvid": 0,
+      "can_post": true,
+      "live_bound_tvid": 218,
+      "legacy_preparation_quota": 350
+    }
+  },
+  "sender_prerequisites": {
+    "existing_writer_reference": "https://github.com/pyatkoff/max-search-bot/pull/1936",
+    "technical_hold": "existing write gate is scoped to the seven exact rows in channel @anytour and does not admit these inputs",
+    "native_archive_coverage_note": "TVID reconciliation uses exact registry metadata and receipt IDs joined to live MID; unbound archive captions require independent review before sending."
+  },
+  "phase2": {
+    "Content43": {
+      "source": "https://github.com/pyatkoff/max-search-bot/issues/1566#issuecomment-7561015231",
+      "reviewed_rows": 26,
+      "already_in_both_feeds": 25,
+      "hold": [
+        108165
+      ]
+    },
+    "Wave2": {
+      "source": "https://github.com/pyatkoff/max-search-bot/issues/1566#issuecomment-7566127662",
+      "wait_for_telegram_receipts": [
+        56002,
+        55750,
+        319,
+        152750,
+        76638,
+        77792,
+        2631
+      ]
+    }
+  },
+  "source_material_batches": [
+    [
+      {
+        "tvid": 113788,
+        "offer_id": "max_113788",
+        "catalog_anytour_id": 4261,
+        "telegram_mid": 220,
+        "telegram_url": "https://t.me/anytour/220",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_113788.png",
+        "cover_sha256": "730d299b244a6aec6eaf05caf772790fd498a550cbff1f214d1c090e4d1c9059"
+      },
+      {
+        "tvid": 2414,
+        "offer_id": "max_2414",
+        "catalog_anytour_id": 976,
+        "telegram_mid": 907,
+        "telegram_url": "https://t.me/anytour/907",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2414.png",
+        "cover_sha256": "cff2895bce9f4464da591ae6f7ed753a788f4ce9718a70f3563dc3f7430919ec"
+      },
+      {
+        "tvid": 45674,
+        "offer_id": "max_45674",
+        "catalog_anytour_id": 11810,
+        "telegram_mid": 922,
+        "telegram_url": "https://t.me/anytour/922",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_45674.png",
+        "cover_sha256": "a43c77ebba106eb78a95b5324755721172bc0d1579c522e1776dd66764b87f79"
+      },
+      {
+        "tvid": 13841,
+        "offer_id": "max_13841",
+        "catalog_anytour_id": 1684,
+        "telegram_mid": 951,
+        "telegram_url": "https://t.me/anytour/951",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_13841.png",
+        "cover_sha256": "18d3e3a8ed837798db22fc9fef298bb9e33d6a9bcceeebdbd94feeb12d36ff37"
+      },
+      {
+        "tvid": 67402,
+        "offer_id": "max_67402",
+        "catalog_anytour_id": 13363,
+        "telegram_mid": 1042,
+        "telegram_url": "https://t.me/anytour/1042",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_67402.png",
+        "cover_sha256": "c4d74eaa121eb0eb0a75154dfe7e78af9d6926b1fee53b01cbae535501163338"
+      },
+      {
+        "tvid": 2244,
+        "offer_id": "max_2244",
+        "catalog_anytour_id": 4502,
+        "telegram_mid": 1043,
+        "telegram_url": "https://t.me/anytour/1043",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2244.png",
+        "cover_sha256": "64831911e20bf24372568e9f23324fbf8d2a9c19f9a558d1fd1e013b54662462"
+      },
+      {
+        "tvid": 2423,
+        "offer_id": "max_2423",
+        "catalog_anytour_id": 983,
+        "telegram_mid": 1049,
+        "telegram_url": "https://t.me/anytour/1049",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2423.png",
+        "cover_sha256": "1ab00bd3a3328d9e255b4e13a0f0dd271242593a6c485ee52153c312731706ba"
+      },
+      {
+        "tvid": 26062,
+        "offer_id": "max_26062",
+        "catalog_anytour_id": 1986,
+        "telegram_mid": 1061,
+        "telegram_url": "https://t.me/anytour/1061",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_26062.png",
+        "cover_sha256": "5973421d3ceecf819fc156b6838808fcc32755d054fb83739d80996198045e50"
+      },
+      {
+        "tvid": 2805,
+        "offer_id": "max_2805",
+        "catalog_anytour_id": 1118,
+        "telegram_mid": 1107,
+        "telegram_url": "https://t.me/anytour/1107",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2805.png",
+        "cover_sha256": "58861d64784872d47397e7d6d469cbd51eb74f2cf406e65f8dd8826777d141a7"
+      },
+      {
+        "tvid": 8978,
+        "offer_id": "max_8978",
+        "catalog_anytour_id": 5340,
+        "telegram_mid": 1111,
+        "telegram_url": "https://t.me/anytour/1111",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8978.png",
+        "cover_sha256": "2cce954fa260f6d5c42eb1efe99daf5439193cb2594d0dad32986361c30c78b7"
+      }
+    ],
+    [
+      {
+        "tvid": 45152,
+        "offer_id": "max_45152",
+        "catalog_anytour_id": 11759,
+        "telegram_mid": 1115,
+        "telegram_url": "https://t.me/anytour/1115",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_45152.png",
+        "cover_sha256": "669086c158d5f82be950c12b74d1c39d16f4f73cd446746cfd916449221112b3"
+      },
+      {
+        "tvid": 1670,
+        "offer_id": "max_1670",
+        "catalog_anytour_id": 4114,
+        "telegram_mid": 1118,
+        "telegram_url": "https://t.me/anytour/1118",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_1670.png",
+        "cover_sha256": "82c57880829d2b1ce511df3788920d1238b57a2e62e08523ecd5178eb5812d41"
+      },
+      {
+        "tvid": 229,
+        "offer_id": "max_229",
+        "catalog_anytour_id": 70,
+        "telegram_mid": 1136,
+        "telegram_url": "https://t.me/anytour/1136",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_229.png",
+        "cover_sha256": "e7565c83d608a599e72ed2d450d61ebecdbd4f34014b18daaf2f9c337c5ea9e2"
+      },
+      {
+        "tvid": 111554,
+        "offer_id": "max_111554",
+        "catalog_anytour_id": 3748,
+        "telegram_mid": 1142,
+        "telegram_url": "https://t.me/anytour/1142",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_111554.png",
+        "cover_sha256": "64791784a414bece33f9403454f56b0ab59b7524705624438a905d592980e4cf"
+      },
+      {
+        "tvid": 590,
+        "offer_id": "max_590",
+        "catalog_anytour_id": 265,
+        "telegram_mid": 1143,
+        "telegram_url": "https://t.me/anytour/1143",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_590.png",
+        "cover_sha256": "9bfe1f0fa58c10264b18c7e9bd38219abc3dc147de289140340623d3591d4cab"
+      },
+      {
+        "tvid": 24925,
+        "offer_id": "max_24925",
+        "catalog_anytour_id": 5532,
+        "telegram_mid": 1144,
+        "telegram_url": "https://t.me/anytour/1144",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_24925.png",
+        "cover_sha256": "7e541adf9f1e3933e28dc36367a93e34f8a1a49967d4a1d76b3de0c10cd3bf2d"
+      },
+      {
+        "tvid": 57631,
+        "offer_id": "max_57631",
+        "catalog_anytour_id": 12531,
+        "telegram_mid": 1145,
+        "telegram_url": "https://t.me/anytour/1145",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_57631.png",
+        "cover_sha256": "f465ed1be01268c1bdbfcb87d7ab8428b6aecb083d9b04f1816a3b52000b075a"
+      },
+      {
+        "tvid": 37936,
+        "offer_id": "max_37936",
+        "catalog_anytour_id": 2269,
+        "telegram_mid": 1149,
+        "telegram_url": "https://t.me/anytour/1149",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_37936.png",
+        "cover_sha256": "e59f982831fd077689eb5eaab2a1d552455f872e12464e158f573409d724d9c0"
+      },
+      {
+        "tvid": 49251,
+        "offer_id": "max_49251",
+        "catalog_anytour_id": 12066,
+        "telegram_mid": 1150,
+        "telegram_url": "https://t.me/anytour/1150",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_49251.png",
+        "cover_sha256": "5543abcfc6a372941cb57c16025a5562ea1d66fd3014bc10762d3cd012859b9c"
+      },
+      {
+        "tvid": 67243,
+        "offer_id": "max_67243",
+        "catalog_anytour_id": 3046,
+        "telegram_mid": 1152,
+        "telegram_url": "https://t.me/anytour/1152",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_67243.png",
+        "cover_sha256": "ad086acf936b1bbf3aed4fd95656db9d55ade71fff9b7ca518d299ef818a74f4"
+      }
+    ],
+    [
+      {
+        "tvid": 40908,
+        "offer_id": "max_40908",
+        "catalog_anytour_id": 11489,
+        "telegram_mid": 1153,
+        "telegram_url": "https://t.me/anytour/1153",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_40908.png",
+        "cover_sha256": "6552fa8378dd00f1f62cd9d32acabff513ace74c8172d7d83fbfa78a9abd2e52"
+      },
+      {
+        "tvid": 81379,
+        "offer_id": "max_81379",
+        "catalog_anytour_id": 3496,
+        "telegram_mid": 1154,
+        "telegram_url": "https://t.me/anytour/1154",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_81379.png",
+        "cover_sha256": "207847b8bf2ecb7014f9ba79b08e5511d623b0bb798d0775703caa8eeb5b6d8f"
+      },
+      {
+        "tvid": 4369,
+        "offer_id": "max_4369",
+        "catalog_anytour_id": 7972,
+        "telegram_mid": 1155,
+        "telegram_url": "https://t.me/anytour/1155",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4369.png",
+        "cover_sha256": "48148370c6f613a74c51bb7190163d4f4fa24896d15ae47b7dd88a09020e58eb"
+      },
+      {
+        "tvid": 43513,
+        "offer_id": "max_43513",
+        "catalog_anytour_id": 2360,
+        "telegram_mid": 1156,
+        "telegram_url": "https://t.me/anytour/1156",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_43513.png",
+        "cover_sha256": "c1fd1088ec043c1dc63408cf8f5573712a9dd12a15277f010735af00c051deb2"
+      },
+      {
+        "tvid": 55569,
+        "offer_id": "max_55569",
+        "catalog_anytour_id": 12360,
+        "telegram_mid": 1157,
+        "telegram_url": "https://t.me/anytour/1157",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_55569.png",
+        "cover_sha256": "428ded72eaec59a0453cc0565fb09d90d4d6ddc25ad9459c5afc55d27c112c74"
+      },
+      {
+        "tvid": 83124,
+        "offer_id": "max_83124",
+        "catalog_anytour_id": 3569,
+        "telegram_mid": 1158,
+        "telegram_url": "https://t.me/anytour/1158",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_83124.png",
+        "cover_sha256": "10e76e35235a7385ffda61c5c9dba621c533b113f86bab88210496856aecfda8"
+      },
+      {
+        "tvid": 15859,
+        "offer_id": "max_15859",
+        "catalog_anytour_id": 9631,
+        "telegram_mid": 1159,
+        "telegram_url": "https://t.me/anytour/1159",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_15859.png",
+        "cover_sha256": "14fd2a0679ab62a041c2a46f7404b442f84877903a3eca591a4f9a2ab4af5924"
+      },
+      {
+        "tvid": 23760,
+        "offer_id": "max_23760",
+        "catalog_anytour_id": 10391,
+        "telegram_mid": 1160,
+        "telegram_url": "https://t.me/anytour/1160",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_23760.png",
+        "cover_sha256": "0c1a6f2384637642c4f880598bfe15dc306d6686c16da183dcb94826658a6898"
+      },
+      {
+        "tvid": 57721,
+        "offer_id": "max_57721",
+        "catalog_anytour_id": 12550,
+        "telegram_mid": 1161,
+        "telegram_url": "https://t.me/anytour/1161",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_57721.png",
+        "cover_sha256": "68783642a9b8329be11b752a0d295832a6d363e322eccc3bf848ca33383f86ce"
+      },
+      {
+        "tvid": 108039,
+        "offer_id": "max_108039",
+        "catalog_anytour_id": 7106,
+        "telegram_mid": 1163,
+        "telegram_url": "https://t.me/anytour/1163",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_108039.png",
+        "cover_sha256": "15fac29de76c5c89034052e7eef2297ab8346bdb334c1a02d30797b8b452815c"
+      }
+    ],
+    [
+      {
+        "tvid": 2063,
+        "offer_id": "max_2063",
+        "catalog_anytour_id": 901,
+        "telegram_mid": 1164,
+        "telegram_url": "https://t.me/anytour/1164",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2063.png",
+        "cover_sha256": "ac57e86aa619f4e19ff7bd4fa3d6c28c9596441d8ee805960e22730140ef31a7"
+      },
+      {
+        "tvid": 111709,
+        "offer_id": "max_111709",
+        "catalog_anytour_id": 14853,
+        "telegram_mid": 1165,
+        "telegram_url": "https://t.me/anytour/1165",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_111709.png",
+        "cover_sha256": "aa89ed5d8a4c5fb069aa162a56671fc9e38138731693566ac8c00c351430de1f"
+      },
+      {
+        "tvid": 54732,
+        "offer_id": "max_54732",
+        "catalog_anytour_id": 2564,
+        "telegram_mid": 1166,
+        "telegram_url": "https://t.me/anytour/1166",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_54732.png",
+        "cover_sha256": "2a992fd469deaae633a382c1dd41eb7f45417e9c6e949701d9e15c2e6371b266"
+      },
+      {
+        "tvid": 116764,
+        "offer_id": "max_116764",
+        "catalog_anytour_id": 15069,
+        "telegram_mid": 1167,
+        "telegram_url": "https://t.me/anytour/1167",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_116764.png",
+        "cover_sha256": "f49b8832777f3bf57ffe80fb26f90ef0ca97dc720514907981f46bc9136b51e1"
+      },
+      {
+        "tvid": 103222,
+        "offer_id": "max_103222",
+        "catalog_anytour_id": 14573,
+        "telegram_mid": 1168,
+        "telegram_url": "https://t.me/anytour/1168",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_103222.png",
+        "cover_sha256": "716b06b0d598dbc892fc32615eec81da1ef6af7e5b4ddcbc4a4aa81506a724fb"
+      },
+      {
+        "tvid": 43537,
+        "offer_id": "max_43537",
+        "catalog_anytour_id": 2367,
+        "telegram_mid": 1169,
+        "telegram_url": "https://t.me/anytour/1169",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_43537.png",
+        "cover_sha256": "bcee254e660d0e32fc03a8819d87edfaf5ff39e9ab3f4bb3018f6ea7a006f391"
+      },
+      {
+        "tvid": 70572,
+        "offer_id": "max_70572",
+        "catalog_anytour_id": 6121,
+        "telegram_mid": 1170,
+        "telegram_url": "https://t.me/anytour/1170",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_70572.png",
+        "cover_sha256": "81602b53fb870f8ca502e097ca592e6b8bc9202dbf1dad8a2d5d15e8c6267eda"
+      },
+      {
+        "tvid": 116721,
+        "offer_id": "max_116721",
+        "catalog_anytour_id": 3808,
+        "telegram_mid": 1171,
+        "telegram_url": "https://t.me/anytour/1171",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_116721.png",
+        "cover_sha256": "f2d5b1f0007e3aecf315158858ef4e87c766ea98f2fd22343880de511027f778"
+      },
+      {
+        "tvid": 116893,
+        "offer_id": "max_116893",
+        "catalog_anytour_id": 15084,
+        "telegram_mid": 1172,
+        "telegram_url": "https://t.me/anytour/1172",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_116893.png",
+        "cover_sha256": "f57d802d0a7a50a25a9b76ede25b09f6c6bca0e5b290388d9cfc48f7f9aaea2b"
+      },
+      {
+        "tvid": 7838,
+        "offer_id": "max_7838",
+        "catalog_anytour_id": 1395,
+        "telegram_mid": 1173,
+        "telegram_url": "https://t.me/anytour/1173",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_7838.png",
+        "cover_sha256": "ed53a44c4b9ebf43548a5bf69abbc3b51b36df070a0f49620d3ec8aa2270a0c7"
+      }
+    ],
+    [
+      {
+        "tvid": 44432,
+        "offer_id": "max_44432",
+        "catalog_anytour_id": 2385,
+        "telegram_mid": 1174,
+        "telegram_url": "https://t.me/anytour/1174",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_44432.png",
+        "cover_sha256": "c7d06ec4144e3d4a8efd6f525adf5c30f1c32e36a87d3daeec68246a14b43dad"
+      },
+      {
+        "tvid": 104497,
+        "offer_id": "max_104497",
+        "catalog_anytour_id": 7095,
+        "telegram_mid": 1175,
+        "telegram_url": "https://t.me/anytour/1175",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_104497.png",
+        "cover_sha256": "99a392b4383c440f8308b72d52c20fbd72c81f1ccbcb6728c92deb33de7d16ce"
+      },
+      {
+        "tvid": 783,
+        "offer_id": "max_783",
+        "catalog_anytour_id": 7403,
+        "telegram_mid": 1176,
+        "telegram_url": "https://t.me/anytour/1176",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_783.png",
+        "cover_sha256": "fd5bcddd299744fbebbdde3ae3036d46dafd6ea710e5f61adcd95e8d7e3cd3d7"
+      },
+      {
+        "tvid": 43789,
+        "offer_id": "max_43789",
+        "catalog_anytour_id": 5725,
+        "telegram_mid": 1177,
+        "telegram_url": "https://t.me/anytour/1177",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_43789.png",
+        "cover_sha256": "b5f771b982c84f3af92d4c22642128c35f22b42323d3c3ff765c758053bb999d"
+      },
+      {
+        "tvid": 68025,
+        "offer_id": "max_68025",
+        "catalog_anytour_id": 3070,
+        "telegram_mid": 1178,
+        "telegram_url": "https://t.me/anytour/1178",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_68025.png",
+        "cover_sha256": "4353897b0d708a8d5604e7679fc50a74d0c8220378872c6cfe9b03c9ae64cf13"
+      },
+      {
+        "tvid": 126329,
+        "offer_id": "max_126329",
+        "catalog_anytour_id": 15390,
+        "telegram_mid": 1179,
+        "telegram_url": "https://t.me/anytour/1179",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_126329.png",
+        "cover_sha256": "2668d10921a369c269d3cc83eeb2ed5a22fcff8178e2fc3e418f86cc3d7720e2"
+      },
+      {
+        "tvid": 37940,
+        "offer_id": "max_37940",
+        "catalog_anytour_id": 2272,
+        "telegram_mid": 1180,
+        "telegram_url": "https://t.me/anytour/1180",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_37940.png",
+        "cover_sha256": "a3f30628029f593035be770e3b5d4e04a849f871969aca6ef118610f976efb9a"
+      },
+      {
+        "tvid": 57086,
+        "offer_id": "max_57086",
+        "catalog_anytour_id": 2644,
+        "telegram_mid": 1181,
+        "telegram_url": "https://t.me/anytour/1181",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_57086.png",
+        "cover_sha256": "ce19184cd53220eb67daf6f8be49e2f9336e4fc6b1b4ce2181b219616f34b393"
+      },
+      {
+        "tvid": 77986,
+        "offer_id": "max_77986",
+        "catalog_anytour_id": 3379,
+        "telegram_mid": 1182,
+        "telegram_url": "https://t.me/anytour/1182",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_77986.png",
+        "cover_sha256": "250fe60636f9e2c73a81d37b02f74ea9342e12f4362291bcb2415daeb71f4ac1"
+      },
+      {
+        "tvid": 22664,
+        "offer_id": "max_22664",
+        "catalog_anytour_id": 1905,
+        "telegram_mid": 1183,
+        "telegram_url": "https://t.me/anytour/1183",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_22664.png",
+        "cover_sha256": "0e8367e4ebc9ab9815d75fa8347d73b652803ef0c02a52b238b54b54946facee"
+      }
+    ],
+    [
+      {
+        "tvid": 63684,
+        "offer_id": "max_63684",
+        "catalog_anytour_id": 5976,
+        "telegram_mid": 1184,
+        "telegram_url": "https://t.me/anytour/1184",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_63684.png",
+        "cover_sha256": "dcdf482891208f7d11ba10aeb2752b9e307b816939fe1ce7b1cafb61ca8c5814"
+      },
+      {
+        "tvid": 66525,
+        "offer_id": "max_66525",
+        "catalog_anytour_id": 6041,
+        "telegram_mid": 1185,
+        "telegram_url": "https://t.me/anytour/1185",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_66525.png",
+        "cover_sha256": "b2614b13ee97c6adff699785693e2024d65b044d3ae40c11a0cdcf3639d5af54"
+      },
+      {
+        "tvid": 78860,
+        "offer_id": "max_78860",
+        "catalog_anytour_id": 3413,
+        "telegram_mid": 1187,
+        "telegram_url": "https://t.me/anytour/1187",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_78860.png",
+        "cover_sha256": "d20dbe366d8bc2d90f3db7d8c6e194e4a44ff1f54749850dd8b4b6e25a3b140e"
+      },
+      {
+        "tvid": 79076,
+        "offer_id": "max_79076",
+        "catalog_anytour_id": 14068,
+        "telegram_mid": 1188,
+        "telegram_url": "https://t.me/anytour/1188",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_79076.png",
+        "cover_sha256": "80d3a03c936e1b748133debd33c0274c954c05700dcac73d67d36bfda0134aa4"
+      },
+      {
+        "tvid": 115740,
+        "offer_id": "max_115740",
+        "catalog_anytour_id": 7180,
+        "telegram_mid": 1189,
+        "telegram_url": "https://t.me/anytour/1189",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_115740.png",
+        "cover_sha256": "37afae176d841163aed17d1eb57de3012af1a766db98a58782c41357f7efcffc"
+      },
+      {
+        "tvid": 142309,
+        "offer_id": "max_142309",
+        "catalog_anytour_id": 15782,
+        "telegram_mid": 1190,
+        "telegram_url": "https://t.me/anytour/1190",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_142309.png",
+        "cover_sha256": "15f95371e62977774b59b48f591404c4e4d2f3db607bad3f11ba7b3ed461ab8e"
+      },
+      {
+        "tvid": 671,
+        "offer_id": "max_671",
+        "catalog_anytour_id": 4377,
+        "telegram_mid": 1191,
+        "telegram_url": "https://t.me/anytour/1191",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_671.png",
+        "cover_sha256": "eb62ab734120c1abbc45de1430d60c257a4e49d543c8ea38946333d50754b790"
+      },
+      {
+        "tvid": 47496,
+        "offer_id": "max_47496",
+        "catalog_anytour_id": 2450,
+        "telegram_mid": 1192,
+        "telegram_url": "https://t.me/anytour/1192",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_47496.png",
+        "cover_sha256": "09cf93a54de8340c439c0921a588fd58b1bd3c8789435c27d393ce5f3572c3f7"
+      },
+      {
+        "tvid": 7470,
+        "offer_id": "max_7470",
+        "catalog_anytour_id": 4762,
+        "telegram_mid": 1193,
+        "telegram_url": "https://t.me/anytour/1193",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_7470.png",
+        "cover_sha256": "2328eb8c53addc398c1aa044e4963ddea7d5c7ba14bce1009fab1f00b55e61d9"
+      },
+      {
+        "tvid": 109849,
+        "offer_id": "max_109849",
+        "catalog_anytour_id": 14758,
+        "telegram_mid": 1194,
+        "telegram_url": "https://t.me/anytour/1194",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_109849.png",
+        "cover_sha256": "4fde670585079d32361a1a9a35994ba77bcf21ca16a1e31aeb2b8c8249078e52"
+      }
+    ],
+    [
+      {
+        "tvid": 66637,
+        "offer_id": "max_66637",
+        "catalog_anytour_id": 3025,
+        "telegram_mid": 1195,
+        "telegram_url": "https://t.me/anytour/1195",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_66637.png",
+        "cover_sha256": "cb9be67730336fed4ea02b3d0c8b9db15608d8b6bff69f9b8faadcaf70852e42"
+      },
+      {
+        "tvid": 70031,
+        "offer_id": "max_70031",
+        "catalog_anytour_id": 3137,
+        "telegram_mid": 1197,
+        "telegram_url": "https://t.me/anytour/1197",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_70031.png",
+        "cover_sha256": "42c45849683cb662b577ec31380d72d3ba34dc5321305f7d3ccd9ad9db7d3baa"
+      },
+      {
+        "tvid": 112751,
+        "offer_id": "max_112751",
+        "catalog_anytour_id": 14905,
+        "telegram_mid": 1198,
+        "telegram_url": "https://t.me/anytour/1198",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_112751.png",
+        "cover_sha256": "28eda20e2fc6f6190de570f916c4fd343fcb9f501f474f6671a4b99900226179"
+      },
+      {
+        "tvid": 9228,
+        "offer_id": "max_9228",
+        "catalog_anytour_id": 4294,
+        "telegram_mid": 1200,
+        "telegram_url": "https://t.me/anytour/1200",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_9228.png",
+        "cover_sha256": "413a2a3a8c8dc4c18b128be637860b032c27586fde3940a6be9dbe754a59c632"
+      },
+      {
+        "tvid": 109852,
+        "offer_id": "max_109852",
+        "catalog_anytour_id": 3725,
+        "telegram_mid": 1202,
+        "telegram_url": "https://t.me/anytour/1202",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_109852.png",
+        "cover_sha256": "f928963b0b3880c37908ffdd121a6aa10e058a972c440f25d515b395ffa2c11d"
+      },
+      {
+        "tvid": 60132,
+        "offer_id": "max_60132",
+        "catalog_anytour_id": 12753,
+        "telegram_mid": 1204,
+        "telegram_url": "https://t.me/anytour/1204",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_60132.png",
+        "cover_sha256": "9f4c21465384ad521c37fa57da72a34664415b9bd434a9c07607442e51ed712f"
+      },
+      {
+        "tvid": 65249,
+        "offer_id": "max_65249",
+        "catalog_anytour_id": 4305,
+        "telegram_mid": 1205,
+        "telegram_url": "https://t.me/anytour/1205",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_65249.png",
+        "cover_sha256": "5b29d90c9bf4b18d501741947c745fb72d6ff95e146ba18f5bd58c4d8606ad5d"
+      },
+      {
+        "tvid": 103130,
+        "offer_id": "max_103130",
+        "catalog_anytour_id": 3664,
+        "telegram_mid": 1206,
+        "telegram_url": "https://t.me/anytour/1206",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_103130.png",
+        "cover_sha256": "a9d3d1edf127e8ee2bbac0b75656a95329312a391689f51a26c9f1b8b4c839d7"
+      },
+      {
+        "tvid": 58474,
+        "offer_id": "max_58474",
+        "catalog_anytour_id": 5912,
+        "telegram_mid": 1207,
+        "telegram_url": "https://t.me/anytour/1207",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_58474.png",
+        "cover_sha256": "bc8558b31110e97a8f61fd0e719bdf792f4c19d2c4629d50f7b263d4e9a238d8"
+      },
+      {
+        "tvid": 71248,
+        "offer_id": "max_71248",
+        "catalog_anytour_id": 3195,
+        "telegram_mid": 1208,
+        "telegram_url": "https://t.me/anytour/1208",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_71248.png",
+        "cover_sha256": "fb1e28209f6bf513a6a05bd9ac0bd9d377bfe5f66f8e9ec8a6765e9eb2ff882b"
+      }
+    ],
+    [
+      {
+        "tvid": 126102,
+        "offer_id": "max_126102",
+        "catalog_anytour_id": 3900,
+        "telegram_mid": 1209,
+        "telegram_url": "https://t.me/anytour/1209",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_126102.png",
+        "cover_sha256": "0af60e7e49f2bc34a03f61be40b0413819eba42ba1f9f5eb2b0760c442d2992e"
+      },
+      {
+        "tvid": 58676,
+        "offer_id": "max_58676",
+        "catalog_anytour_id": 5922,
+        "telegram_mid": 1210,
+        "telegram_url": "https://t.me/anytour/1210",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_58676.png",
+        "cover_sha256": "3b83f7211f07ac5e5dc409558682e5dc35faaadc1f1d8a99d55911d9003980b3"
+      },
+      {
+        "tvid": 571,
+        "offer_id": "max_571",
+        "catalog_anytour_id": 4353,
+        "telegram_mid": 1212,
+        "telegram_url": "https://t.me/anytour/1212",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_571.png",
+        "cover_sha256": "4fb4d14f7c32555f1f43c3a5b8c2636d9f917a2574a67afca0716bacc3a33b46"
+      },
+      {
+        "tvid": 1998,
+        "offer_id": "max_1998",
+        "catalog_anytour_id": 4480,
+        "telegram_mid": 1213,
+        "telegram_url": "https://t.me/anytour/1213",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_1998.png",
+        "cover_sha256": "396ee48c35f4007a0ad30e75e4eed5df4ef64623f0c185ee23e59aabacd1c0f2"
+      },
+      {
+        "tvid": 2032,
+        "offer_id": "max_2032",
+        "catalog_anytour_id": 890,
+        "telegram_mid": 1214,
+        "telegram_url": "https://t.me/anytour/1214",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2032.png",
+        "cover_sha256": "3f8ddf77f13819e30400f03d9e69908108ff388ff324ec365ca44585085ac728"
+      },
+      {
+        "tvid": 33306,
+        "offer_id": "max_33306",
+        "catalog_anytour_id": 5624,
+        "telegram_mid": 1215,
+        "telegram_url": "https://t.me/anytour/1215",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_33306.png",
+        "cover_sha256": "dbc07134d697c8cadf9613423c206fc37e36fa6958bd4def1a2745c1f470eb9e"
+      },
+      {
+        "tvid": 42552,
+        "offer_id": "max_42552",
+        "catalog_anytour_id": 5699,
+        "telegram_mid": 1216,
+        "telegram_url": "https://t.me/anytour/1216",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_42552.png",
+        "cover_sha256": "79c2d73a9832bc088cafa8da8b3aa9882aaaf7769c1f57bdd09c0f1145f6285f"
+      },
+      {
+        "tvid": 56063,
+        "offer_id": "max_56063",
+        "catalog_anytour_id": 2597,
+        "telegram_mid": 1218,
+        "telegram_url": "https://t.me/anytour/1218",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_56063.png",
+        "cover_sha256": "b16ea2f43213684e030b6f54b8597c30b5d596603845371cd40bf52eb62c929c"
+      },
+      {
+        "tvid": 100315,
+        "offer_id": "max_100315",
+        "catalog_anytour_id": 3644,
+        "telegram_mid": 1219,
+        "telegram_url": "https://t.me/anytour/1219",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_100315.png",
+        "cover_sha256": "50c23843eb4fbbd880d0398d5a1061d150aadd27bf67ec3d5bcefa746b4feebd"
+      },
+      {
+        "tvid": 734,
+        "offer_id": "max_734",
+        "catalog_anytour_id": 4394,
+        "telegram_mid": 1220,
+        "telegram_url": "https://t.me/anytour/1220",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_734.png",
+        "cover_sha256": "38a04acc3dfbb43674f14f6e93773efef00a890a727afe287461a1988b123a56"
+      }
+    ],
+    [
+      {
+        "tvid": 810,
+        "offer_id": "max_810",
+        "catalog_anytour_id": 366,
+        "telegram_mid": 1221,
+        "telegram_url": "https://t.me/anytour/1221",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_810.png",
+        "cover_sha256": "2880a3ee373a412729c84289efd21c18de539351c6297e6c279592b886b3cee1"
+      },
+      {
+        "tvid": 7871,
+        "offer_id": "max_7871",
+        "catalog_anytour_id": 8765,
+        "telegram_mid": 1222,
+        "telegram_url": "https://t.me/anytour/1222",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_7871.png",
+        "cover_sha256": "1bb5c3b134e4f02c12c3e8b172beb7ce67d65a0fd85915ffc2b4289d42719e42"
+      },
+      {
+        "tvid": 7988,
+        "offer_id": "max_7988",
+        "catalog_anytour_id": 1414,
+        "telegram_mid": 1224,
+        "telegram_url": "https://t.me/anytour/1224",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_7988.png",
+        "cover_sha256": "0ae6b921a6ba825ffe05466a0f7321974824df98c60e650da87a095a975feac4"
+      },
+      {
+        "tvid": 8078,
+        "offer_id": "max_8078",
+        "catalog_anytour_id": 4806,
+        "telegram_mid": 1225,
+        "telegram_url": "https://t.me/anytour/1225",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8078.png",
+        "cover_sha256": "ac8bfc9bd399951e31f92f07182df61b16a22a5992560bb7463ca5427a9f1503"
+      },
+      {
+        "tvid": 45728,
+        "offer_id": "max_45728",
+        "catalog_anytour_id": 2420,
+        "telegram_mid": 1226,
+        "telegram_url": "https://t.me/anytour/1226",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_45728.png",
+        "cover_sha256": "3875ef560bbd73c6f5b4379a272073140f4e85d896bdfcbb8d8b7f93c2d90508"
+      },
+      {
+        "tvid": 562,
+        "offer_id": "max_562",
+        "catalog_anytour_id": 4350,
+        "telegram_mid": 1227,
+        "telegram_url": "https://t.me/anytour/1227",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_562.png",
+        "cover_sha256": "ea51b93ea980611f53180c397fa7126dd76a57d3f1b364e88c1f521dd71c971d"
+      },
+      {
+        "tvid": 4313,
+        "offer_id": "max_4313",
+        "catalog_anytour_id": 1292,
+        "telegram_mid": 1229,
+        "telegram_url": "https://t.me/anytour/1229",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4313.png",
+        "cover_sha256": "b58efb7a09ab7087f04cdef95963b9c61f2d7b3f67f28ed1357ac294e2c7f61e"
+      },
+      {
+        "tvid": 560,
+        "offer_id": "max_560",
+        "catalog_anytour_id": 7370,
+        "telegram_mid": 1230,
+        "telegram_url": "https://t.me/anytour/1230",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_560.png",
+        "cover_sha256": "230ad537a132225526fae26da5779de15651b445fd1616bdc1125df81c821480"
+      },
+      {
+        "tvid": 731,
+        "offer_id": "max_731",
+        "catalog_anytour_id": 4393,
+        "telegram_mid": 1232,
+        "telegram_url": "https://t.me/anytour/1232",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_731.png",
+        "cover_sha256": "1d04519dfce8f841d0b2552475c19f6e3a2125d5f74d33a6f2273152d561743b"
+      },
+      {
+        "tvid": 738,
+        "offer_id": "max_738",
+        "catalog_anytour_id": 333,
+        "telegram_mid": 1233,
+        "telegram_url": "https://t.me/anytour/1233",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_738.png",
+        "cover_sha256": "a094d4baa5a6385bfe732c74ce4cf4349116aab9b61eb091da3091a4a91edb87"
+      }
+    ],
+    [
+      {
+        "tvid": 2997,
+        "offer_id": "max_2997",
+        "catalog_anytour_id": 4626,
+        "telegram_mid": 1234,
+        "telegram_url": "https://t.me/anytour/1234",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2997.png",
+        "cover_sha256": "d2676166e10e5fd67939e1e36651b1f1aa6c942a4e593575f578f1effc873590"
+      },
+      {
+        "tvid": 4394,
+        "offer_id": "max_4394",
+        "catalog_anytour_id": 4702,
+        "telegram_mid": 1236,
+        "telegram_url": "https://t.me/anytour/1236",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4394.png",
+        "cover_sha256": "424bbb2a5e5268d1d913ad60681dc85e5b9eef224a402ffd08911bee46a6dd5f"
+      },
+      {
+        "tvid": 7990,
+        "offer_id": "max_7990",
+        "catalog_anytour_id": 1415,
+        "telegram_mid": 1237,
+        "telegram_url": "https://t.me/anytour/1237",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_7990.png",
+        "cover_sha256": "84c500076ac04f57e55100022a2d4b79a4ab002a8bd03ae6b13ffbfa58ac4af0"
+      },
+      {
+        "tvid": 50644,
+        "offer_id": "max_50644",
+        "catalog_anytour_id": 2495,
+        "telegram_mid": 1239,
+        "telegram_url": "https://t.me/anytour/1239",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_50644.png",
+        "cover_sha256": "1cb3f4d8e0452cabc8b8b144fa3ac220f16c429bd302ca22359309bf8ac8bddf"
+      },
+      {
+        "tvid": 58538,
+        "offer_id": "max_58538",
+        "catalog_anytour_id": 12622,
+        "telegram_mid": 1241,
+        "telegram_url": "https://t.me/anytour/1241",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_58538.png",
+        "cover_sha256": "06ad41d382bf2b15b4fef0d3e1bab2ddd5098b5b0b792739ae5c6769f7cb2518"
+      },
+      {
+        "tvid": 66561,
+        "offer_id": "max_66561",
+        "catalog_anytour_id": 4242,
+        "telegram_mid": 1242,
+        "telegram_url": "https://t.me/anytour/1242",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_66561.png",
+        "cover_sha256": "348add3cdbc85ffebc02dc26766ca12652d6f5219c7c866cc2c079b733439da0"
+      },
+      {
+        "tvid": 680,
+        "offer_id": "max_680",
+        "catalog_anytour_id": 312,
+        "telegram_mid": 1243,
+        "telegram_url": "https://t.me/anytour/1243",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_680.png",
+        "cover_sha256": "72ab96740224b2734b03541b7822b84e96548a4138f1b1a8f56873c3c42cfce5"
+      },
+      {
+        "tvid": 740,
+        "offer_id": "max_740",
+        "catalog_anytour_id": 334,
+        "telegram_mid": 1244,
+        "telegram_url": "https://t.me/anytour/1244",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_740.png",
+        "cover_sha256": "12ee3461f401551f886e6fec64ab86aec564199aea6d4f0c778914aad7f4a295"
+      },
+      {
+        "tvid": 2045,
+        "offer_id": "max_2045",
+        "catalog_anytour_id": 4488,
+        "telegram_mid": 1246,
+        "telegram_url": "https://t.me/anytour/1246",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2045.png",
+        "cover_sha256": "a1deabec836b3e9a8b1a40569ea02920e5334c2760f98f3243c5c98099424a96"
+      },
+      {
+        "tvid": 8007,
+        "offer_id": "max_8007",
+        "catalog_anytour_id": 4792,
+        "telegram_mid": 1248,
+        "telegram_url": "https://t.me/anytour/1248",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8007.png",
+        "cover_sha256": "6363ff3acc8d27e9d74bb955a97431a69594a80652246f2e3d026d830d5f8afb"
+      }
+    ],
+    [
+      {
+        "tvid": 4317,
+        "offer_id": "max_4317",
+        "catalog_anytour_id": 1295,
+        "telegram_mid": 1252,
+        "telegram_url": "https://t.me/anytour/1252",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4317.png",
+        "cover_sha256": "766aad2875bc226da610421283009aa2c35025bc1ecfd04699064d2b8e2034fe"
+      },
+      {
+        "tvid": 8220,
+        "offer_id": "max_8220",
+        "catalog_anytour_id": 4828,
+        "telegram_mid": 1254,
+        "telegram_url": "https://t.me/anytour/1254",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8220.png",
+        "cover_sha256": "5aa8d4d0f356a859e4e44337f56e837d56345ed3265edac43238c801e7d9f727"
+      },
+      {
+        "tvid": 79499,
+        "offer_id": "max_79499",
+        "catalog_anytour_id": 3433,
+        "telegram_mid": 1255,
+        "telegram_url": "https://t.me/anytour/1255",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_79499.png",
+        "cover_sha256": "fcfec7dae64388d06a926c79682942046fe5cb4c7d76fc5375ece90ce869ee9f"
+      },
+      {
+        "tvid": 11401,
+        "offer_id": "max_11401",
+        "catalog_anytour_id": 9342,
+        "telegram_mid": 1258,
+        "telegram_url": "https://t.me/anytour/1258",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11401.png",
+        "cover_sha256": "3b3def4b99d11f69136b1982b9e212fa5b3b996035f15e05d638ffa98fea6e0b"
+      },
+      {
+        "tvid": 622,
+        "offer_id": "max_622",
+        "catalog_anytour_id": 7377,
+        "telegram_mid": 1259,
+        "telegram_url": "https://t.me/anytour/1259",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_622.png",
+        "cover_sha256": "b16507be99d31d8333f0c2d12a7145b763792cfd23492d516c6e83c8ae560a80"
+      },
+      {
+        "tvid": 8005,
+        "offer_id": "max_8005",
+        "catalog_anytour_id": 1417,
+        "telegram_mid": 1260,
+        "telegram_url": "https://t.me/anytour/1260",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8005.png",
+        "cover_sha256": "31fbcdaa75a3d8799708d65a41d44e82d4c65a0a859284b5123089e070c286a8"
+      },
+      {
+        "tvid": 58095,
+        "offer_id": "max_58095",
+        "catalog_anytour_id": 2684,
+        "telegram_mid": 1262,
+        "telegram_url": "https://t.me/anytour/1262",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_58095.png",
+        "cover_sha256": "c974d3a2043067b64a0f250b381668931fed016d82d83ff2ce022ba3f80678d1"
+      },
+      {
+        "tvid": 125787,
+        "offer_id": "max_125787",
+        "catalog_anytour_id": 15365,
+        "telegram_mid": 1269,
+        "telegram_url": "https://t.me/anytour/1269",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_125787.png",
+        "cover_sha256": "c4393b8aae57cb75d934d083bdeb1fdfd7162389cc9c54e421d5c3a205dc97e5"
+      },
+      {
+        "tvid": 63690,
+        "offer_id": "max_63690",
+        "catalog_anytour_id": 5979,
+        "telegram_mid": 1275,
+        "telegram_url": "https://t.me/anytour/1275",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_63690.png",
+        "cover_sha256": "64bc4dc76c62c51412d27675d01cf30b33d8e85fec7f6dd5f029e9aaec1255ff"
+      },
+      {
+        "tvid": 103281,
+        "offer_id": "max_103281",
+        "catalog_anytour_id": 7086,
+        "telegram_mid": 1276,
+        "telegram_url": "https://t.me/anytour/1276",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_103281.png",
+        "cover_sha256": "e4591e2d47b526c2f142ed544b5d3c5564133cf8ff77c6299dc1fa0e48487ca8"
+      }
+    ],
+    [
+      {
+        "tvid": 126756,
+        "offer_id": "max_126756",
+        "catalog_anytour_id": 3917,
+        "telegram_mid": 1277,
+        "telegram_url": "https://t.me/anytour/1277",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_126756.png",
+        "cover_sha256": "8e1487fc73c94d7a96ac3d46e6335aa751ee51279b776f2117065e1cbcfeeb5c"
+      },
+      {
+        "tvid": 128156,
+        "offer_id": "max_128156",
+        "catalog_anytour_id": 3956,
+        "telegram_mid": 1281,
+        "telegram_url": "https://t.me/anytour/1281",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_128156.png",
+        "cover_sha256": "32dbf774b7ab54934dd3aa6712442bfa4fbd77479a8632e4e9c5c44bdbb78464"
+      },
+      {
+        "tvid": 132999,
+        "offer_id": "max_132999",
+        "catalog_anytour_id": 4019,
+        "telegram_mid": 1283,
+        "telegram_url": "https://t.me/anytour/1283",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_132999.png",
+        "cover_sha256": "7024397bc64ab5f32511da7cbe80ef387c0b30c8d0af70be8795de84a2cdb5ea"
+      },
+      {
+        "tvid": 47466,
+        "offer_id": "max_47466",
+        "catalog_anytour_id": 2447,
+        "telegram_mid": 1284,
+        "telegram_url": "https://t.me/anytour/1284",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_47466.png",
+        "cover_sha256": "962eadd0c02d13cf26a6dcb78daf8c782bfbaa30b6061e30031820c380c94f99"
+      },
+      {
+        "tvid": 61633,
+        "offer_id": "max_61633",
+        "catalog_anytour_id": 12868,
+        "telegram_mid": 1285,
+        "telegram_url": "https://t.me/anytour/1285",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_61633.png",
+        "cover_sha256": "706f12c4a3dc14fc7cee857586cd91f395677eda14db1fdb5fcbca00c65ca458"
+      },
+      {
+        "tvid": 66523,
+        "offer_id": "max_66523",
+        "catalog_anytour_id": 3013,
+        "telegram_mid": 1287,
+        "telegram_url": "https://t.me/anytour/1287",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_66523.png",
+        "cover_sha256": "aae91cfab4a88ec46c4261339dddf3d16ba08003f9d670d3451f530d581d4dfa"
+      },
+      {
+        "tvid": 66558,
+        "offer_id": "max_66558",
+        "catalog_anytour_id": 3019,
+        "telegram_mid": 1289,
+        "telegram_url": "https://t.me/anytour/1289",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_66558.png",
+        "cover_sha256": "14c04e18cc13b76bf65b74e85ee3c95aa8a6f4ac7b91c0d9103fd39e52b1cf9f"
+      },
+      {
+        "tvid": 793,
+        "offer_id": "max_793",
+        "catalog_anytour_id": 359,
+        "telegram_mid": 1290,
+        "telegram_url": "https://t.me/anytour/1290",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_793.png",
+        "cover_sha256": "35ba7d460049be98de278095ff41f7d21d3705e65cf9ea921207b1c7578a105f"
+      },
+      {
+        "tvid": 3027,
+        "offer_id": "max_3027",
+        "catalog_anytour_id": 4638,
+        "telegram_mid": 1292,
+        "telegram_url": "https://t.me/anytour/1292",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_3027.png",
+        "cover_sha256": "4d7cd766db6c1479d5cc3eea48fce84c6c8609158f5293525077f2d07cac9976"
+      },
+      {
+        "tvid": 8162,
+        "offer_id": "max_8162",
+        "catalog_anytour_id": 8833,
+        "telegram_mid": 1293,
+        "telegram_url": "https://t.me/anytour/1293",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8162.png",
+        "cover_sha256": "419e621e7b29ba4d60b488d7674267e240a9659f70adfc8e9577c15ec8ca812c"
+      }
+    ],
+    [
+      {
+        "tvid": 28564,
+        "offer_id": "max_28564",
+        "catalog_anytour_id": 2055,
+        "telegram_mid": 1294,
+        "telegram_url": "https://t.me/anytour/1294",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_28564.png",
+        "cover_sha256": "5a92d769b0a08ff2086af7a788d24cfd548012b8a61b9ac7df4055b6f273a48e"
+      },
+      {
+        "tvid": 23253,
+        "offer_id": "max_23253",
+        "catalog_anytour_id": 5508,
+        "telegram_mid": 1297,
+        "telegram_url": "https://t.me/anytour/1297",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_23253.png",
+        "cover_sha256": "51fa98eb4f166d7a3d157a19933a29550b147ac7ceb2b8189b7fc445a67bc717"
+      },
+      {
+        "tvid": 52102,
+        "offer_id": "max_52102",
+        "catalog_anytour_id": 12231,
+        "telegram_mid": 1300,
+        "telegram_url": "https://t.me/anytour/1300",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_52102.png",
+        "cover_sha256": "42fcd98363b7c53cf5a0d85c4c9065ab7980abf5f361d0a9d6189aaf657445e1"
+      },
+      {
+        "tvid": 37931,
+        "offer_id": "max_37931",
+        "catalog_anytour_id": 2267,
+        "telegram_mid": 1302,
+        "telegram_url": "https://t.me/anytour/1302",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_37931.png",
+        "cover_sha256": "4bc077e049d8cc294ba820f73f04754ed14fc46a5e6c0f7117a850eba9a2e85b"
+      },
+      {
+        "tvid": 34556,
+        "offer_id": "max_34556",
+        "catalog_anytour_id": 2198,
+        "telegram_mid": 1304,
+        "telegram_url": "https://t.me/anytour/1304",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_34556.png",
+        "cover_sha256": "5fcdc6ccee6a603af0dfb21e3a203ac3e45cc3bc2600b6f12ea4d71f3319deea"
+      },
+      {
+        "tvid": 37932,
+        "offer_id": "max_37932",
+        "catalog_anytour_id": 2268,
+        "telegram_mid": 1305,
+        "telegram_url": "https://t.me/anytour/1305",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_37932.png",
+        "cover_sha256": "25b94abc5941bb386bfe4e82b37f4ffb888ae7216fa6fe6ee9e823da6b6f7594"
+      },
+      {
+        "tvid": 44420,
+        "offer_id": "max_44420",
+        "catalog_anytour_id": 11679,
+        "telegram_mid": 1306,
+        "telegram_url": "https://t.me/anytour/1306",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_44420.png",
+        "cover_sha256": "b88791f9daefa4691f23632b869ef7cdd74855e22a077253d96e814d9343bab6"
+      },
+      {
+        "tvid": 4056,
+        "offer_id": "max_4056",
+        "catalog_anytour_id": 1232,
+        "telegram_mid": 1312,
+        "telegram_url": "https://t.me/anytour/1312",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4056.png",
+        "cover_sha256": "ad522d58ca9aeb729ac5b26778236f4fa4756d82112758414982bcde6ff6e3af"
+      },
+      {
+        "tvid": 126441,
+        "offer_id": "max_126441",
+        "catalog_anytour_id": 3913,
+        "telegram_mid": 1313,
+        "telegram_url": "https://t.me/anytour/1313",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_126441.png",
+        "cover_sha256": "a7226d25bf5b9ef58368676e32db6f22cf3c9ed44a1ca19469d1845d674b0cc4"
+      },
+      {
+        "tvid": 102203,
+        "offer_id": "max_102203",
+        "catalog_anytour_id": 7078,
+        "telegram_mid": 1315,
+        "telegram_url": "https://t.me/anytour/1315",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_102203.png",
+        "cover_sha256": "e20185bd21fb7fba42d7ae663488b7d10cd405e1cb88bee4f03ad725cf38b9e9"
+      }
+    ],
+    [
+      {
+        "tvid": 20969,
+        "offer_id": "max_20969",
+        "catalog_anytour_id": 10105,
+        "telegram_mid": 1316,
+        "telegram_url": "https://t.me/anytour/1316",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_20969.png",
+        "cover_sha256": "df056cb1c0e041440eb342e4686c650a53163af5871f93d7bb2e0fb2d1105824"
+      },
+      {
+        "tvid": 55550,
+        "offer_id": "max_55550",
+        "catalog_anytour_id": 12355,
+        "telegram_mid": 1320,
+        "telegram_url": "https://t.me/anytour/1320",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_55550.png",
+        "cover_sha256": "49844636cc8f669dc33c93ceef59e29dd7775903880f3292fb54eb7f8ff12ed8"
+      },
+      {
+        "tvid": 57326,
+        "offer_id": "max_57326",
+        "catalog_anytour_id": 12500,
+        "telegram_mid": 1331,
+        "telegram_url": "https://t.me/anytour/1331",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_57326.png",
+        "cover_sha256": "09e82065586b85c84c84031f4e9d6f97a6511517bee07b47f16a42ee1901ccc4"
+      },
+      {
+        "tvid": 62816,
+        "offer_id": "max_62816",
+        "catalog_anytour_id": 12914,
+        "telegram_mid": 1341,
+        "telegram_url": "https://t.me/anytour/1341",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_62816.png",
+        "cover_sha256": "2ca860671ce76ab9ba9ba897ee2d904b7d9cd3a847da2a73456712599621eb36"
+      },
+      {
+        "tvid": 62819,
+        "offer_id": "max_62819",
+        "catalog_anytour_id": 12916,
+        "telegram_mid": 1342,
+        "telegram_url": "https://t.me/anytour/1342",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_62819.png",
+        "cover_sha256": "c3ceb6adf0407e784c30a4ec7dd24fd8e1e934271fba0985b379d0e9197268d2"
+      },
+      {
+        "tvid": 64555,
+        "offer_id": "max_64555",
+        "catalog_anytour_id": 13051,
+        "telegram_mid": 1360,
+        "telegram_url": "https://t.me/anytour/1360",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_64555.png",
+        "cover_sha256": "177e5b049c56ae858954e78dabe28c18252772966c8cdb6f8d468ceafb1af7b6"
+      },
+      {
+        "tvid": 64632,
+        "offer_id": "max_64632",
+        "catalog_anytour_id": 13061,
+        "telegram_mid": 1367,
+        "telegram_url": "https://t.me/anytour/1367",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_64632.png",
+        "cover_sha256": "0917c6c4dfc252a1a3a7a23531b64f10bf78b0f30ab19611b91274b6cc471a4d"
+      },
+      {
+        "tvid": 65251,
+        "offer_id": "max_65251",
+        "catalog_anytour_id": 13123,
+        "telegram_mid": 1369,
+        "telegram_url": "https://t.me/anytour/1369",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_65251.png",
+        "cover_sha256": "7724da9c0666f9eaada5be7f4b8906c98fe1aee27cfb4c08dc36567991bca1b0"
+      },
+      {
+        "tvid": 71256,
+        "offer_id": "max_71256",
+        "catalog_anytour_id": 13613,
+        "telegram_mid": 1390,
+        "telegram_url": "https://t.me/anytour/1390",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_71256.png",
+        "cover_sha256": "ee34aab9aba5951c09d4b63728fd116feb6455a5e0a7b52facab63ec91d1f48b"
+      },
+      {
+        "tvid": 74122,
+        "offer_id": "max_74122",
+        "catalog_anytour_id": 13729,
+        "telegram_mid": 1404,
+        "telegram_url": "https://t.me/anytour/1404",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_74122.png",
+        "cover_sha256": "dce9f389dced74c7bcac91a238c406e6acd788fdf116b9bd3e2b203dbfc06c57"
+      }
+    ],
+    [
+      {
+        "tvid": 80757,
+        "offer_id": "max_80757",
+        "catalog_anytour_id": 6272,
+        "telegram_mid": 1406,
+        "telegram_url": "https://t.me/anytour/1406",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_80757.png",
+        "cover_sha256": "18bff38c48a312ae7b82780c3634ee3472a7d5e2840f3dd847e83080f4ea842c"
+      },
+      {
+        "tvid": 103396,
+        "offer_id": "max_103396",
+        "catalog_anytour_id": 14580,
+        "telegram_mid": 1432,
+        "telegram_url": "https://t.me/anytour/1432",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_103396.png",
+        "cover_sha256": "b7447bca752019a326df154cf784757ea367ed7162c398b79b8d2fe82db8efc7"
+      },
+      {
+        "tvid": 112365,
+        "offer_id": "max_112365",
+        "catalog_anytour_id": 14882,
+        "telegram_mid": 1437,
+        "telegram_url": "https://t.me/anytour/1437",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_112365.png",
+        "cover_sha256": "d72656bb019a1ac275ea3d694cb27254c14c5568cd30ebf3f2fb64b723080fe2"
+      },
+      {
+        "tvid": 129510,
+        "offer_id": "max_129510",
+        "catalog_anytour_id": 7261,
+        "telegram_mid": 1462,
+        "telegram_url": "https://t.me/anytour/1462",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_129510.png",
+        "cover_sha256": "ec66f2c382f10dc21bf6399da17eb42f7ffb659abf8b4b50df802509e7fa7f0e"
+      },
+      {
+        "tvid": 132315,
+        "offer_id": "max_132315",
+        "catalog_anytour_id": 15630,
+        "telegram_mid": 1481,
+        "telegram_url": "https://t.me/anytour/1481",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_132315.png",
+        "cover_sha256": "cb5447591adaad2a3bf2728e2d3aafda8ef729be254da026e6243665519d6287"
+      },
+      {
+        "tvid": 2413,
+        "offer_id": "max_2413",
+        "catalog_anytour_id": 4505,
+        "telegram_mid": 1482,
+        "telegram_url": "https://t.me/anytour/1482",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2413.png",
+        "cover_sha256": "87645ebcf9856bf4186eeb4d2cd15580738316dfd04abe6796c5ab016074a400"
+      },
+      {
+        "tvid": 2634,
+        "offer_id": "max_2634",
+        "catalog_anytour_id": 1091,
+        "telegram_mid": 1483,
+        "telegram_url": "https://t.me/anytour/1483",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2634.png",
+        "cover_sha256": "0772a2280f2a6d46b3ecec1364e846a9e46815bca72d7422bd57fca7d6903c4b"
+      },
+      {
+        "tvid": 2666,
+        "offer_id": "max_2666",
+        "catalog_anytour_id": 1100,
+        "telegram_mid": 1493,
+        "telegram_url": "https://t.me/anytour/1493",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2666.png",
+        "cover_sha256": "287faea1e47bd86470e874a372e63765cf2370609854edf97967174942249245"
+      },
+      {
+        "tvid": 8876,
+        "offer_id": "max_8876",
+        "catalog_anytour_id": 1465,
+        "telegram_mid": 1495,
+        "telegram_url": "https://t.me/anytour/1495",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8876.png",
+        "cover_sha256": "ae796c39a2cfc692c2d8c2429606b852944dd92292820bc9d4bd6c8ebd8558f8"
+      },
+      {
+        "tvid": 26061,
+        "offer_id": "max_26061",
+        "catalog_anytour_id": 1985,
+        "telegram_mid": 1496,
+        "telegram_url": "https://t.me/anytour/1496",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_26061.png",
+        "cover_sha256": "71ad4dfc853c53b29262e9fcd20816782055321894c6cc0f0c0113a8f8e68121"
+      }
+    ],
+    [
+      {
+        "tvid": 35165,
+        "offer_id": "max_35165",
+        "catalog_anytour_id": 2203,
+        "telegram_mid": 1497,
+        "telegram_url": "https://t.me/anytour/1497",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_35165.png",
+        "cover_sha256": "8fc05a27d03d45aa2837cb9d4e7c24d66f83dec61502e9429a9b3c6afe28abc1"
+      },
+      {
+        "tvid": 2672,
+        "offer_id": "max_2672",
+        "catalog_anytour_id": 1102,
+        "telegram_mid": 1498,
+        "telegram_url": "https://t.me/anytour/1498",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2672.png",
+        "cover_sha256": "17c87538ba9d21940ddcbb01dfe6296e2d39884a9656eb08f7b677c914a91a5c"
+      },
+      {
+        "tvid": 62503,
+        "offer_id": "max_62503",
+        "catalog_anytour_id": 12902,
+        "telegram_mid": 1499,
+        "telegram_url": "https://t.me/anytour/1499",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_62503.png",
+        "cover_sha256": "bcedef22ba7362dc48f2ab8b0665bac0f039e2d2df9fb71741addd94e20fd1fe"
+      },
+      {
+        "tvid": 32230,
+        "offer_id": "max_32230",
+        "catalog_anytour_id": 2143,
+        "telegram_mid": 1500,
+        "telegram_url": "https://t.me/anytour/1500",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_32230.png",
+        "cover_sha256": "803667050eeebd2b7e71b9b516b7df3fbcd4d37bcb3577fcce269d8b97a69716"
+      },
+      {
+        "tvid": 128515,
+        "offer_id": "max_128515",
+        "catalog_anytour_id": 3964,
+        "telegram_mid": 1501,
+        "telegram_url": "https://t.me/anytour/1501",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_128515.png",
+        "cover_sha256": "0e6054968431d0623b24201809addd485b7570948c7239db0965f0cb5dae6137"
+      },
+      {
+        "tvid": 8934,
+        "offer_id": "max_8934",
+        "catalog_anytour_id": 8946,
+        "telegram_mid": 1502,
+        "telegram_url": "https://t.me/anytour/1502",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8934.png",
+        "cover_sha256": "88e05bb19e9dc8c53b83f2962549ac0e464f6e0b3404ccf356fc585d04c16648"
+      },
+      {
+        "tvid": 15758,
+        "offer_id": "max_15758",
+        "catalog_anytour_id": 1733,
+        "telegram_mid": 1504,
+        "telegram_url": "https://t.me/anytour/1504",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_15758.png",
+        "cover_sha256": "2948ef0d154a13b0ce6f6d1eea58f6243f47d48e05798c461a34e44b545cf4b7"
+      },
+      {
+        "tvid": 45573,
+        "offer_id": "max_45573",
+        "catalog_anytour_id": 11799,
+        "telegram_mid": 1505,
+        "telegram_url": "https://t.me/anytour/1505",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_45573.png",
+        "cover_sha256": "068aa201186660c04f42babf6dc2636fdc012bb5c45ffd2c7723c9680fbbc6fb"
+      },
+      {
+        "tvid": 69846,
+        "offer_id": "max_69846",
+        "catalog_anytour_id": 3132,
+        "telegram_mid": 1506,
+        "telegram_url": "https://t.me/anytour/1506",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_69846.png",
+        "cover_sha256": "8e696a50c6aeb33d3d9306b6fa3e021f1ca4b3877b502862bf409a613c90000d"
+      },
+      {
+        "tvid": 2412,
+        "offer_id": "max_2412",
+        "catalog_anytour_id": 975,
+        "telegram_mid": 1507,
+        "telegram_url": "https://t.me/anytour/1507",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2412.png",
+        "cover_sha256": "9434c71d5a86cde547ea05e3d1e3369a0e88ed2835fac79ef75ef32942a00ef2"
+      }
+    ],
+    [
+      {
+        "tvid": 66289,
+        "offer_id": "max_66289",
+        "catalog_anytour_id": 13249,
+        "telegram_mid": 1508,
+        "telegram_url": "https://t.me/anytour/1508",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_66289.png",
+        "cover_sha256": "1060b39165befb44eed4ba7c89f8ff6e0bf0e38b31789fb381f6f0d179862931"
+      },
+      {
+        "tvid": 11761,
+        "offer_id": "max_11761",
+        "catalog_anytour_id": 1599,
+        "telegram_mid": 1511,
+        "telegram_url": "https://t.me/anytour/1511",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11761.png",
+        "cover_sha256": "4001c23ccf382e0aaaf0706a13befcc6bd51064fa99bef64d180792106ac673d"
+      },
+      {
+        "tvid": 32213,
+        "offer_id": "max_32213",
+        "catalog_anytour_id": 11049,
+        "telegram_mid": 1516,
+        "telegram_url": "https://t.me/anytour/1516",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_32213.png",
+        "cover_sha256": "9bd359990d9de75c847feb049114ff0e6b1132c621bbf1b0449d2b1c20a406f1"
+      },
+      {
+        "tvid": 83646,
+        "offer_id": "max_83646",
+        "catalog_anytour_id": 5270,
+        "telegram_mid": 1517,
+        "telegram_url": "https://t.me/anytour/1517",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_83646.png",
+        "cover_sha256": "7e529df3bf02d3cb3b42760fd9ab9edc23dbb89408994ef8c1e1cf9954aa3d4f"
+      },
+      {
+        "tvid": 15916,
+        "offer_id": "max_15916",
+        "catalog_anytour_id": 1762,
+        "telegram_mid": 1519,
+        "telegram_url": "https://t.me/anytour/1519",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_15916.png",
+        "cover_sha256": "3d31fc9cfb2713d47a3fbf8488a27b4f9cbc1283adb2e6f1e05440972670036c"
+      },
+      {
+        "tvid": 32571,
+        "offer_id": "max_32571",
+        "catalog_anytour_id": 2163,
+        "telegram_mid": 1520,
+        "telegram_url": "https://t.me/anytour/1520",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_32571.png",
+        "cover_sha256": "b9662e4b8101d6cbb426b191139fda319ec42ede4f880de117a1a400b4b88a3f"
+      },
+      {
+        "tvid": 1635,
+        "offer_id": "max_1635",
+        "catalog_anytour_id": 785,
+        "telegram_mid": 1522,
+        "telegram_url": "https://t.me/anytour/1522",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_1635.png",
+        "cover_sha256": "0e52977a7278e64949ec3ef97c4ffe8d3e4b7f67bf243f49676722a4af5e164d"
+      },
+      {
+        "tvid": 74239,
+        "offer_id": "max_74239",
+        "catalog_anytour_id": 13752,
+        "telegram_mid": 1525,
+        "telegram_url": "https://t.me/anytour/1525",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_74239.png",
+        "cover_sha256": "20d57409dc5cb1ebd462563bf639b4cc7621640c87dca4703a7beb75ed7ebfdf"
+      },
+      {
+        "tvid": 80074,
+        "offer_id": "max_80074",
+        "catalog_anytour_id": 14111,
+        "telegram_mid": 1529,
+        "telegram_url": "https://t.me/anytour/1529",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_80074.png",
+        "cover_sha256": "060e931fa047c855f240f91378d6e225aaff2240864bca427a44836f44094590"
+      },
+      {
+        "tvid": 11758,
+        "offer_id": "max_11758",
+        "catalog_anytour_id": 1597,
+        "telegram_mid": 1533,
+        "telegram_url": "https://t.me/anytour/1533",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11758.png",
+        "cover_sha256": "a5c30031b98e148a21fc9df3fdd0afe39b8760c3194479fc3008394c9e041252"
+      }
+    ],
+    [
+      {
+        "tvid": 11767,
+        "offer_id": "max_11767",
+        "catalog_anytour_id": 1602,
+        "telegram_mid": 1536,
+        "telegram_url": "https://t.me/anytour/1536",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11767.png",
+        "cover_sha256": "5361c43cb3fac33a13135acd116dc72ea87966f05b0b65b5bcba17db2b301bb1"
+      },
+      {
+        "tvid": 2693,
+        "offer_id": "max_2693",
+        "catalog_anytour_id": 4561,
+        "telegram_mid": 1537,
+        "telegram_url": "https://t.me/anytour/1537",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2693.png",
+        "cover_sha256": "9fe3b308df860c846d74ea0c144cfa71c38812ec675ae45c431ae47e5865e130"
+      },
+      {
+        "tvid": 11748,
+        "offer_id": "max_11748",
+        "catalog_anytour_id": 1589,
+        "telegram_mid": 1538,
+        "telegram_url": "https://t.me/anytour/1538",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11748.png",
+        "cover_sha256": "40ebddbb6ef807f8bb6c7ebf22cfa83f415d58bb6d14738d9ed2a224d7575554"
+      },
+      {
+        "tvid": 15794,
+        "offer_id": "max_15794",
+        "catalog_anytour_id": 1736,
+        "telegram_mid": 1540,
+        "telegram_url": "https://t.me/anytour/1540",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_15794.png",
+        "cover_sha256": "1ec910431c20c00326807ca69f047a0bddffea4b8b3507b6955a435e5956bdf1"
+      },
+      {
+        "tvid": 2856,
+        "offer_id": "max_2856",
+        "catalog_anytour_id": 1136,
+        "telegram_mid": 1541,
+        "telegram_url": "https://t.me/anytour/1541",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2856.png",
+        "cover_sha256": "7f0ba13827c6fd7715958539509bd8d9a1f8cff7afdacd40eacecd4599368fef"
+      },
+      {
+        "tvid": 54252,
+        "offer_id": "max_54252",
+        "catalog_anytour_id": 2554,
+        "telegram_mid": 1543,
+        "telegram_url": "https://t.me/anytour/1543",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_54252.png",
+        "cover_sha256": "3e807c256e47cd6ec9ced15453126d41ffdb4b5a73415234ae4b2d2f8cd8fddf"
+      },
+      {
+        "tvid": 11760,
+        "offer_id": "max_11760",
+        "catalog_anytour_id": 1598,
+        "telegram_mid": 1547,
+        "telegram_url": "https://t.me/anytour/1547",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11760.png",
+        "cover_sha256": "1a675f89057b5655fc0b84e4d8e7d1a076b698ef26337101d296607e1d003785"
+      },
+      {
+        "tvid": 64066,
+        "offer_id": "max_64066",
+        "catalog_anytour_id": 2876,
+        "telegram_mid": 1551,
+        "telegram_url": "https://t.me/anytour/1551",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_64066.png",
+        "cover_sha256": "796d558e12d7fc1447d928b4bad4990a66a7d122e49fca55ce4f197c495f8ee9"
+      },
+      {
+        "tvid": 151010,
+        "offer_id": "max_151010",
+        "catalog_anytour_id": 7300,
+        "telegram_mid": 1552,
+        "telegram_url": "https://t.me/anytour/1552",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_151010.png",
+        "cover_sha256": "4eda022e2d7777326e8d4f155778010a8faa9efcdcbecf6b3cfee3d5f686f0ea"
+      },
+      {
+        "tvid": 57332,
+        "offer_id": "max_57332",
+        "catalog_anytour_id": 5880,
+        "telegram_mid": 1553,
+        "telegram_url": "https://t.me/anytour/1553",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_57332.png",
+        "cover_sha256": "73a56feab67c9807dd1c6bbeceb0014379570186f079ccd84ec1d52f7bc5e96b"
+      }
+    ],
+    [
+      {
+        "tvid": 67096,
+        "offer_id": "max_67096",
+        "catalog_anytour_id": 13331,
+        "telegram_mid": 1554,
+        "telegram_url": "https://t.me/anytour/1554",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_67096.png",
+        "cover_sha256": "49dbfb0fb66391a47509268ba5650520f1ad60ebb178ab4ac21fb220226de835"
+      },
+      {
+        "tvid": 78714,
+        "offer_id": "max_78714",
+        "catalog_anytour_id": 6248,
+        "telegram_mid": 1556,
+        "telegram_url": "https://t.me/anytour/1556",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_78714.png",
+        "cover_sha256": "728d81bf40d2d368081d5f7fb1fcbb06a50ca9e5a377b4e552e6e5d512a09531"
+      },
+      {
+        "tvid": 80894,
+        "offer_id": "max_80894",
+        "catalog_anytour_id": 6276,
+        "telegram_mid": 1557,
+        "telegram_url": "https://t.me/anytour/1557",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_80894.png",
+        "cover_sha256": "25ad5b47c60d13a4b02445130810291ed9ef54429e8e81ef5c723a828c68d9ed"
+      },
+      {
+        "tvid": 118530,
+        "offer_id": "max_118530",
+        "catalog_anytour_id": 7197,
+        "telegram_mid": 1558,
+        "telegram_url": "https://t.me/anytour/1558",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_118530.png",
+        "cover_sha256": "d2abf24ce0ff2dbc5fa73075f7d89567ed1496d9411214cf9c63b8e72161a222"
+      },
+      {
+        "tvid": 2507,
+        "offer_id": "max_2507",
+        "catalog_anytour_id": 1039,
+        "telegram_mid": 1582,
+        "telegram_url": "https://t.me/anytour/1582",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2507.png",
+        "cover_sha256": "2ade1ffdba8d2cd86fe803a4d782b99ba33872f7b50efea01217094ffdf95903"
+      },
+      {
+        "tvid": 4960,
+        "offer_id": "max_4960",
+        "catalog_anytour_id": 4747,
+        "telegram_mid": 1590,
+        "telegram_url": "https://t.me/anytour/1590",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4960.png",
+        "cover_sha256": "b453f0240606f046dc9e76381804545b12837b8d2722ef8aa72e42eedf3e66ec"
+      },
+      {
+        "tvid": 11796,
+        "offer_id": "max_11796",
+        "catalog_anytour_id": 1614,
+        "telegram_mid": 1591,
+        "telegram_url": "https://t.me/anytour/1591",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11796.png",
+        "cover_sha256": "f10be4f67f45e43a41e423165f769c32d984afa6c890727e863c3f2eec0456fa"
+      },
+      {
+        "tvid": 2434,
+        "offer_id": "max_2434",
+        "catalog_anytour_id": 990,
+        "telegram_mid": 1592,
+        "telegram_url": "https://t.me/anytour/1592",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2434.png",
+        "cover_sha256": "0bf6b9597e6391a6d6cb2aced69dce51a0d7cea78ad5e44b2ce9f1b1df653a0e"
+      },
+      {
+        "tvid": 8892,
+        "offer_id": "max_8892",
+        "catalog_anytour_id": 1467,
+        "telegram_mid": 1593,
+        "telegram_url": "https://t.me/anytour/1593",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8892.png",
+        "cover_sha256": "ae731518fda4b17b85a371b965daa9b64715f8f29f384b1653d87ccc90791c3e"
+      },
+      {
+        "tvid": 8953,
+        "offer_id": "max_8953",
+        "catalog_anytour_id": 1482,
+        "telegram_mid": 1600,
+        "telegram_url": "https://t.me/anytour/1600",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8953.png",
+        "cover_sha256": "576b0c9eb7dd527c83f625185d1445764dd259656326b4b09cf896a0e93cae43"
+      }
+    ],
+    [
+      {
+        "tvid": 11755,
+        "offer_id": "max_11755",
+        "catalog_anytour_id": 1594,
+        "telegram_mid": 1602,
+        "telegram_url": "https://t.me/anytour/1602",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11755.png",
+        "cover_sha256": "280cb833ea8179d33b3234e2d583a72a59da2c6e54a90e119d3618f683a010a1"
+      },
+      {
+        "tvid": 12189,
+        "offer_id": "max_12189",
+        "catalog_anytour_id": 1671,
+        "telegram_mid": 1612,
+        "telegram_url": "https://t.me/anytour/1612",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_12189.png",
+        "cover_sha256": "b799dfbdcbf78e1120830aef4db4f186ca8d4a1cd588eb953dd67ef5841631bc"
+      },
+      {
+        "tvid": 68217,
+        "offer_id": "max_68217",
+        "catalog_anytour_id": 3076,
+        "telegram_mid": 1613,
+        "telegram_url": "https://t.me/anytour/1613",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_68217.png",
+        "cover_sha256": "67ab0a5d65adbfd7975d2c7ea69246c88d52cc44d29a8828638808b97477dc3f"
+      },
+      {
+        "tvid": 15788,
+        "offer_id": "max_15788",
+        "catalog_anytour_id": 1735,
+        "telegram_mid": 1614,
+        "telegram_url": "https://t.me/anytour/1614",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_15788.png",
+        "cover_sha256": "86fcc74e20cb96a91e2bcfebe901a06eb375f9c9b58c070b0361eae0a4f30a05"
+      },
+      {
+        "tvid": 17368,
+        "offer_id": "max_17368",
+        "catalog_anytour_id": 1790,
+        "telegram_mid": 1615,
+        "telegram_url": "https://t.me/anytour/1615",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_17368.png",
+        "cover_sha256": "ffa7023a11fb4b5f645c17d93eebadef59499191fb491a0b41db17d98a195c58"
+      },
+      {
+        "tvid": 39191,
+        "offer_id": "max_39191",
+        "catalog_anytour_id": 4143,
+        "telegram_mid": 1619,
+        "telegram_url": "https://t.me/anytour/1619",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_39191.png",
+        "cover_sha256": "e4bf5bc8e933d9fbeec460abe7afff3386d83ad28e665f07062c62af53bd11bd"
+      },
+      {
+        "tvid": 43657,
+        "offer_id": "max_43657",
+        "catalog_anytour_id": 11649,
+        "telegram_mid": 1621,
+        "telegram_url": "https://t.me/anytour/1621",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_43657.png",
+        "cover_sha256": "8e45fd6a6eaa58439335806d05cd97d6c8b0cd267b83f4c72805159012167000"
+      },
+      {
+        "tvid": 52872,
+        "offer_id": "max_52872",
+        "catalog_anytour_id": 5825,
+        "telegram_mid": 1624,
+        "telegram_url": "https://t.me/anytour/1624",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_52872.png",
+        "cover_sha256": "167ee8613d94f8fd7aefa14c2f3773f3fd88caf4065be2b3fe8b0c9c141c98cc"
+      },
+      {
+        "tvid": 72203,
+        "offer_id": "max_72203",
+        "catalog_anytour_id": 5193,
+        "telegram_mid": 1625,
+        "telegram_url": "https://t.me/anytour/1625",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_72203.png",
+        "cover_sha256": "a9d94923c7f535ad42008f1c1a7471c138bde0f20f6d08e243c13abde84dcf9b"
+      },
+      {
+        "tvid": 11829,
+        "offer_id": "max_11829",
+        "catalog_anytour_id": 1632,
+        "telegram_mid": 1633,
+        "telegram_url": "https://t.me/anytour/1633",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_11829.png",
+        "cover_sha256": "31747b86bbf3b71aab8a46b69be58ba11ff651431ba2c14fdd4376908b52a168"
+      }
+    ],
+    [
+      {
+        "tvid": 3034,
+        "offer_id": "max_3034",
+        "catalog_anytour_id": 7673,
+        "telegram_mid": 1634,
+        "telegram_url": "https://t.me/anytour/1634",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_3034.png",
+        "cover_sha256": "41f9be9940bee6d6255ade132800cd0637b04f87f0a4f9ba2d591d9ba343c2ab"
+      },
+      {
+        "tvid": 4372,
+        "offer_id": "max_4372",
+        "catalog_anytour_id": 4698,
+        "telegram_mid": 1637,
+        "telegram_url": "https://t.me/anytour/1637",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4372.png",
+        "cover_sha256": "133c0c90de66ba8bafa1b2ff5ae29603a8f82f348a30df273f143588bdbfab85"
+      },
+      {
+        "tvid": 52217,
+        "offer_id": "max_52217",
+        "catalog_anytour_id": 2518,
+        "telegram_mid": 1638,
+        "telegram_url": "https://t.me/anytour/1638",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_52217.png",
+        "cover_sha256": "dc8867e3ce08d25cd1806cfad3e99b75bef0d363fa9b51912f4c23ed1ba70b83"
+      },
+      {
+        "tvid": 1590,
+        "offer_id": "max_1590",
+        "catalog_anytour_id": 769,
+        "telegram_mid": 1639,
+        "telegram_url": "https://t.me/anytour/1639",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_1590.png",
+        "cover_sha256": "3fb6704f0b19adb724696e2aad780fddfa6fd5c8fbb4cc4d67249a47fd7d88f1"
+      },
+      {
+        "tvid": 57680,
+        "offer_id": "max_57680",
+        "catalog_anytour_id": 4154,
+        "telegram_mid": 1652,
+        "telegram_url": "https://t.me/anytour/1652",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_57680.png",
+        "cover_sha256": "07f03c3215ddcb4e2c024c8808e6c3e911612835573b154e93567b6f90db66fb"
+      },
+      {
+        "tvid": 12141,
+        "offer_id": "max_12141",
+        "catalog_anytour_id": 4855,
+        "telegram_mid": 1664,
+        "telegram_url": "https://t.me/anytour/1664",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_12141.png",
+        "cover_sha256": "02c6988ebb4b3dd3982261fbd628d69c89bc2fc8f2e250030113501ef768b68d"
+      },
+      {
+        "tvid": 8017,
+        "offer_id": "max_8017",
+        "catalog_anytour_id": 8799,
+        "telegram_mid": 1677,
+        "telegram_url": "https://t.me/anytour/1677",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_8017.png",
+        "cover_sha256": "1093885248cfa15f4100efcf28015199b624791a6cabf083aa60784b3ffcc78f"
+      },
+      {
+        "tvid": 2484,
+        "offer_id": "max_2484",
+        "catalog_anytour_id": 1026,
+        "telegram_mid": 1693,
+        "telegram_url": "https://t.me/anytour/1693",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2484.png",
+        "cover_sha256": "d9aa370e09fab5e7a65c3acaf23bc8d4c159f8527c70336fd038cdeb0bae7bbf"
+      },
+      {
+        "tvid": 4514,
+        "offer_id": "max_4514",
+        "catalog_anytour_id": 1341,
+        "telegram_mid": 1694,
+        "telegram_url": "https://t.me/anytour/1694",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4514.png",
+        "cover_sha256": "d50ec4ea899fe0d9f725136b0d85c1bed1f148635af7d479d6144e4cd320822b"
+      },
+      {
+        "tvid": 2625,
+        "offer_id": "max_2625",
+        "catalog_anytour_id": 1087,
+        "telegram_mid": 1700,
+        "telegram_url": "https://t.me/anytour/1700",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2625.png",
+        "cover_sha256": "e43cc5ceba23f09a3a9cebe0b3c918452568b1679bb7e647bc2b218ecdf23b46"
+      }
+    ],
+    [
+      {
+        "tvid": 32354,
+        "offer_id": "max_32354",
+        "catalog_anytour_id": 5601,
+        "telegram_mid": 1701,
+        "telegram_url": "https://t.me/anytour/1701",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_32354.png",
+        "cover_sha256": "fefa70a107c8baae0bd9ca3f147c94b4dabcf59e6dec6bf80e3e92c3625d53f6"
+      },
+      {
+        "tvid": 64582,
+        "offer_id": "max_64582",
+        "catalog_anytour_id": 2906,
+        "telegram_mid": 1704,
+        "telegram_url": "https://t.me/anytour/1704",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_64582.png",
+        "cover_sha256": "923eab2797240dfc1a22e3f8e168a597d6906174e52c702b7c120362495b9fce"
+      },
+      {
+        "tvid": 12143,
+        "offer_id": "max_12143",
+        "catalog_anytour_id": 1668,
+        "telegram_mid": 1705,
+        "telegram_url": "https://t.me/anytour/1705",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_12143.png",
+        "cover_sha256": "d98383410621b0e63e3acfc2a0b98813e25b6f96b9bfbb45fe44a85bd731ecd1"
+      },
+      {
+        "tvid": 116719,
+        "offer_id": "max_116719",
+        "catalog_anytour_id": 3807,
+        "telegram_mid": 1707,
+        "telegram_url": "https://t.me/anytour/1707",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_116719.png",
+        "cover_sha256": "d98992c737db49b0c98f7c8eadb74df9513548df138038e1bc5acc9365797167"
+      },
+      {
+        "tvid": 23199,
+        "offer_id": "max_23199",
+        "catalog_anytour_id": 1935,
+        "telegram_mid": 1712,
+        "telegram_url": "https://t.me/anytour/1712",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_23199.png",
+        "cover_sha256": "6880d43aa5d007b9ebc62e0fd28dae0b769f78b8f22d976f391259adb6506eb4"
+      },
+      {
+        "tvid": 64753,
+        "offer_id": "max_64753",
+        "catalog_anytour_id": 2915,
+        "telegram_mid": 1713,
+        "telegram_url": "https://t.me/anytour/1713",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_64753.png",
+        "cover_sha256": "db21c259972c4d5cbbbb4dfc128f8eafdaa550d5771f1725fe349862a1de2100"
+      },
+      {
+        "tvid": 17569,
+        "offer_id": "max_17569",
+        "catalog_anytour_id": 1819,
+        "telegram_mid": 1722,
+        "telegram_url": "https://t.me/anytour/1722",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_17569.png",
+        "cover_sha256": "2cb7b69e1b709a4d43eabcc5feb20c535ff8ca9b99dc7ed7e6f8833562c9ff43"
+      },
+      {
+        "tvid": 69077,
+        "offer_id": "max_69077",
+        "catalog_anytour_id": 3095,
+        "telegram_mid": 1723,
+        "telegram_url": "https://t.me/anytour/1723",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_69077.png",
+        "cover_sha256": "9117ae90aead3017062ee6142173286dde8874c869b6eccf056150f142a3643b"
+      },
+      {
+        "tvid": 68218,
+        "offer_id": "max_68218",
+        "catalog_anytour_id": 6076,
+        "telegram_mid": 1727,
+        "telegram_url": "https://t.me/anytour/1727",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_68218.png",
+        "cover_sha256": "2273b2e185a83f60591c2c7492d6171228b67ef193878e8e5e0c1792e54d25fd"
+      },
+      {
+        "tvid": 1675,
+        "offer_id": "max_1675",
+        "catalog_anytour_id": 800,
+        "telegram_mid": 1739,
+        "telegram_url": "https://t.me/anytour/1739",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_1675.png",
+        "cover_sha256": "de539fd194028611821a529b25f1f9b847faaba5d95a8f733d125f459e00e6da"
+      }
+    ],
+    [
+      {
+        "tvid": 4454,
+        "offer_id": "max_4454",
+        "catalog_anytour_id": 4716,
+        "telegram_mid": 1741,
+        "telegram_url": "https://t.me/anytour/1741",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_4454.png",
+        "cover_sha256": "97c67c41d706d8ccca58f5e52605f188f4022031aea4ec759d7a65c1e0b51764"
+      },
+      {
+        "tvid": 44480,
+        "offer_id": "max_44480",
+        "catalog_anytour_id": 5732,
+        "telegram_mid": 1743,
+        "telegram_url": "https://t.me/anytour/1743",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_44480.png",
+        "cover_sha256": "78d81adb588b36e1dc6910269486f5497f720aff59ef94f1f0111fda40817a22"
+      },
+      {
+        "tvid": 2846,
+        "offer_id": "max_2846",
+        "catalog_anytour_id": 7647,
+        "telegram_mid": 1744,
+        "telegram_url": "https://t.me/anytour/1744",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2846.png",
+        "cover_sha256": "66c08fc32e1304204f86bef1c54fbda75a3a9480f19bbd4a0e98ea420fee413c"
+      },
+      {
+        "tvid": 47026,
+        "offer_id": "max_47026",
+        "catalog_anytour_id": 5051,
+        "telegram_mid": 1745,
+        "telegram_url": "https://t.me/anytour/1745",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_47026.png",
+        "cover_sha256": "b6d9eda73783cd6409833ecf49ca5a7ad2be2fb94e74048f2316d0a003a3f8b9"
+      },
+      {
+        "tvid": 2932,
+        "offer_id": "max_2932",
+        "catalog_anytour_id": 1145,
+        "telegram_mid": 1746,
+        "telegram_url": "https://t.me/anytour/1746",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2932.png",
+        "cover_sha256": "934d9d5493fd46451a6d2304278f3dbafd8d5bb1bb16ca6e7c3df2e40f92e907"
+      },
+      {
+        "tvid": 2447,
+        "offer_id": "max_2447",
+        "catalog_anytour_id": 1001,
+        "telegram_mid": 1749,
+        "telegram_url": "https://t.me/anytour/1749",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_2447.png",
+        "cover_sha256": "57d5da073e9c4857d140102db7e3482bab35b1949ea6770f34e19446de075273"
+      },
+      {
+        "tvid": 1598,
+        "offer_id": "max_1598",
+        "catalog_anytour_id": 4464,
+        "telegram_mid": 1750,
+        "telegram_url": "https://t.me/anytour/1750",
+        "cover_url": "https://raw.githubusercontent.com/pyatkoff/max-search-bot/6206d6ef28307495ede5393d7a07978404a907eb/.github/traffic-publish/step3-437-20261210/tg_1598.png",
+        "cover_sha256": "a8815d0df34f789f49fc82245d9119d53661711556adf532ddafc2c60b93c85b"
+      }
+    ]
+  ]
+}
