@@ -1,4 +1,4 @@
-name: "#1566 read original Telegram video provider response predicates"
+name: "#1566 verify prior Telegram video webhook receipts read-only"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-c262d6a6]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'ebda9f0d6711915fe66a3fb19d2a4b7157c59c58'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'cb688de23a5fb21013c5cbcf13c1e9f80cb60ece'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -61,7 +61,7 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Read original Telegram response predicates without a provider call
+      - name: Read only the original Telegram registry webhook outcomes
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -82,46 +82,29 @@ jobs:
               require_once 'tools/anytour_telegram_v36_transfer.php';
               require_once 'integrations/ChannelPostIncomingAdapter.php';
               $targets = json_decode('[["1714",null],["1740",18],["1726",72],["1699",29],["1698",28],["1697",50],["1692",9],["1690",38],["1676",16]]',true,32,JSON_THROW_ON_ERROR);
+              ob_start();
+              try {
+                  require_once $root.'/config.php';
+                  require_once $root.'/services/AnyTourPublisherBotConnection.php';
+                  require_once $root.'/services/ChannelPostRegistryService.php';
+                  require_once $root.'/services/ChannelPostButtonTransport.php';
+              } finally { ob_end_clean(); }
+              $pdo=ConversationDb::connection();
+              $pdo->exec('START TRANSACTION READ ONLY');
+              $query=$pdo->prepare("SELECT pp.id AS publication_id,
+                    (SELECT COUNT(*) FROM post_versions z WHERE z.publication_id=pp.id) AS history_count,
+                    v.id AS version_id,v.state,v.error_reason,v.write_attempts,
+                    JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.capability_reason')) AS capability_reason,
+                    JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.source_sequence_scope')) AS sequence_scope
+                  FROM post_publications pp LEFT JOIN post_versions v ON v.id=pp.current_version_id
+                  WHERE pp.post_channel_id=6 AND pp.external_message_id=? LIMIT 2");
               foreach ($targets as [$mid,$duration]) {
-                  $path=AnyTourPublisherV36WavePlan::transferJournalPath($mid);
-                  if (realpath($path)!==$path || !is_file($path)) continue;
-                  $stream=fopen($path,'rb');
-                  if (!is_resource($stream)||!flock($stream,LOCK_SH|LOCK_NB)) continue;
-                  try {
-                      $first=json_decode(fgets($stream,65536),true,32,JSON_THROW_ON_ERROR);
-                      $row=$first['row'];
-                      $events=Reader\v36Events($stream,$row,$first['plan_sha256'],true);
-                  } finally { fclose($stream); }
-                  $response=$events['preserving_response_saved']['response']??[];
-                  $raw=$response['data']['result']??[];
-                  $reservation=$events['identity_reserved']['reservation']??[];
-                  $snap=ChannelPostIncomingAdapter::telegramSnapshot($raw);
-                  $part=$snap['attachments'][0]??[];
-                  $report=[
-                      'mid'=>$mid, 'provider_writes'=>0,
-                      'http_ok'=>($response['http']??null)===200 && ($response['transport_error']??null)===false
-                          && ($response['data']['ok']??null)===true,
-                      'identity_ok'=>(string)($raw['message_id']??'')===$mid
-                          && (string)($raw['chat']['id']??'')==='-1001845835645'
-                          && ($raw['chat']['type']??'')==='channel'&&($raw['chat']['username']??'')==='anytour',
-                      'date_ok'=>($raw['date']??null)===($row['target_published_unixtime']??null)
-                          && is_int($raw['edit_date']??null) && $raw['edit_date']>$raw['date'] && $raw['edit_date']<=9999999999,
-                      'caption_ok'=>($raw['caption']??null)===($row['next_caption']??null) && !isset($raw['text']),
-                      'single_media_ok'=>empty($raw['media_group_id']),
-                      'caption_entities'=>array_map(static fn($v)=>$v['type']??null,$raw['caption_entities']??[]),
-                      'entities'=>array_map(static fn($v)=>$v['type']??null,$raw['entities']??[]),
-                      'protected'=>!empty($raw['has_protected_content']),'paid'=>!empty($raw['is_paid_post']),
-                      'actual_duration'=>$raw['video']['duration']??null,'expected_duration'=>$duration,
-                      'journal_duration'=>$events['preserving_write_started']['video_duration']??null,
-                      'keyboard_ok'=>($raw['reply_markup']['inline_keyboard']??null)
-                          ===[[['text'=>$row['button_text'],'url'=>$reservation['button_url']??null]]],
-                      'registry_snapshot_ok'=>($snap['metadata']['capability']??'')==='supported'
-                          && count($snap['attachments']??[])===1&&($part['type']??'')==='video'
-                          && ($part['provider']??'')==='telegram'&&!empty($part['file_unique_id'])
-                          && ($snap['post_url']??'')==='https://t.me/anytour/'.$mid,
-                  ];
-                  echo json_encode($report,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+                  $query->execute([$mid]);
+                  $record=$query->fetch(PDO::FETCH_ASSOC)?:[];
+                  $query->closeCursor();
+                  echo json_encode(['mid'=>$mid,'provider_writes'=>0]+$record,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
               }
+              $pdo->exec('ROLLBACK');
           } catch (Throwable $e) {
               echo json_encode(['provider_writes'=>0,'exception'=>get_class($e),'error'=>Reader\transferReason($e)],JSON_THROW_ON_ERROR),PHP_EOL;
               exit(2);
