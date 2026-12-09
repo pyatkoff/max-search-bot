@@ -1,0 +1,149 @@
+name: Read-only Manager2 post-installation check for PR1950
+
+on:
+  push:
+    branches: [ops/manager2-1950-live-readback-70849490]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+
+concurrency:
+  group: anytour-manager2-1938-style-readback
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 70849490d1b477676ab5b4830676dbab71c68ad5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-1950-live-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-1950-live-readback-70849490' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'style_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-1950-live-readback-70849490')).object.sha === env.GITHUB_SHA,
+              'style_readback_source_changed');
+            const publisher = await get('/issues/comments/6930365076');
+            const deploy = await get('/actions/runs/48302203391');
+            R.requireValue(deploy.head_sha === env.TARGET_SHA && deploy.conclusion === 'success' &&
+              publisher.body.trim() === 'PR1950: установлено, выпуск свободен', 'postcheck_terminal_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === '70849490d1b477676ab5b4830676dbab71c68ad5' && location.record.repository_release?.closure?.binding?.pr === 1950,
+              'style_readback_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('style_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Verify served Ghost Text assets and read bounded live measures
+        env:
+          TARGET_SHA: 70849490d1b477676ab5b4830676dbab71c68ad5
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 100s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" bash -s -- "$root" "$TARGET_SHA" '2026-12-09 12:38:13' <<'REMOTE'
+          set -euo pipefail
+          cd -P -- "$1"
+          test "$(git rev-parse HEAD)" = "$2"
+          since="$3 $4"
+          base=https://app.anytoour.ru
+          for asset in manager2/assets/reply-editor.js manager2/assets/manager2.css manager/assets/workspace-v2-ai-draft.js; do
+            expected="$(sha256sum "$asset" | cut -d' ' -f1)"
+            served="$(curl --fail --silent --show-error --proto '=https' --max-time 12 -H 'Cache-Control: no-cache' "$base/$asset" | sha256sum | cut -d' ' -f1)"
+            test "$expected" = "$served"
+            printf 'MANAGER2_GHOST_ASSET %s sha256=%s\n' "$asset" "$served"
+          done
+          printf 'MANAGER2_QWEN_PILOT '
+          timeout 20s php tools/manager_qwen_shadow.php pilot-status
+          MANAGER2_POSTCHECK_SINCE="$since" timeout 20s php -d display_errors=stderr <<'PHP'
+          <?php
+          declare(strict_types=1);
+          try {
+              $since = getenv('MANAGER2_POSTCHECK_SINCE');
+              if (!is_string($since) || !preg_match('/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\z/D', $since)) exit(2);
+              require_once getcwd() . '/config.php';
+              require_once getcwd() . '/services/ManagerAutomaticDraftService.php';
+              $pdo = ConversationDb::connection();
+              $pdo->exec('SET TRANSACTION READ ONLY');
+              $pdo->beginTransaction();
+              try {
+                  $q = $pdo->prepare("SELECT TIMESTAMPDIFF(SECOND, p.worker_started_at, p.prepared_at) AS elapsed
+                      FROM manager_prepared_replies p
+                      JOIN manager_prepared_reply_input_links l ON l.job_id = p.job_id
+                      JOIN manager_prepared_reply_inputs i ON i.receipt_id = l.receipt_id AND i.job_id = p.job_id
+                      WHERE p.project_key='anytour' AND p.status='ready' AND p.job_id LIKE ?
+                          AND p.worker_started_at >= ? AND p.prepared_at >= p.worker_started_at AND i.admin_id=0
+                      ORDER BY p.worker_started_at DESC LIMIT 50");
+                  $q->execute([ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX . '%', $since]);
+                  $times = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+              } finally {
+                  $pdo->rollBack();
+              }
+              sort($times);
+              $n = count($times);
+              echo 'MANAGER2_SOL_AUTOMATIC ' . json_encode([
+                  'sample_count' => $n, 'sample_cap' => 50,
+                  'worker_seconds_p50' => $n ? $times[(int)ceil($n * .5)-1] : null,
+                  'worker_seconds_p90' => $n ? $times[(int)ceil($n * .9)-1] : null,
+                  'prompt_cache' => 'not_recorded',
+              ], JSON_THROW_ON_ERROR) . "\n";
+          } catch (Throwable $ignored) {
+              fwrite(STDERR, "manager2_sol_readback_unavailable\n");
+              exit(3);
+          }
+          PHP
+          REMOTE
