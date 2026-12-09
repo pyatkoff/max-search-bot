@@ -1,0 +1,58 @@
+name: APP PR1964 read-only release admission
+on:
+  push:
+    branches: [ops/admit-pr1964-max2-2f5b5706]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 2f5b57061cda7032cb12a9e81c4c0c2a620b2250
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/1964")
+          test "$(jq -r .head.sha <<< "$pr")" = '2f5b57061cda7032cb12a9e81c4c0c2a620b2250'
+          test "$(jq -r .base.sha <<< "$pr")" = '58ce3cba7d462538bacdef43da282e4063cf21d8'
+          test "$(jq -r .draft <<< "$pr")" = false
+          for id in 48384429665 48384429601 48384429776; do
+            for poll in {1..28}; do
+              result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+              test "$(jq -r .head_sha <<< "$result")" = '2f5b57061cda7032cb12a9e81c4c0c2a620b2250'
+              if test "$(jq -r .status <<< "$result")" = completed; then
+                test "$(jq -r .conclusion <<< "$result")" = success
+                break
+              fi
+              test "$poll" -lt 28
+              sleep 15
+            done
+          done
+          for poll in {1..44}; do
+            slot=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076")
+            if test "$(jq -r .body <<< "$slot")" = 'PR1963: установлено, выпуск свободен'; then
+              break
+            fi
+            test "$(jq -r .body <<< "$slot")" = 'PR1963: выпуск занят'
+            test "$poll" -lt 44
+            sleep 7
+          done
+          updated=$(jq -er 'select(.id==6930365076 and .user.id==226193297 and .body=="PR1963: установлено, выпуск свободен") | .updated_at' <<< "$slot")
+          node tools/release_priority.js --admit 1964 '2f5b57061cda7032cb12a9e81c4c0c2a620b2250' '58ce3cba7d462538bacdef43da282e4063cf21d8'
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" \
+            | jq -e --arg updated "$updated" 'select(.id==6930365076 and .user.id==226193297
+                and .body=="PR1963: установлено, выпуск свободен"
+                and .updated_at==$updated) | {id,owner_id:.user.id,body,updated_at}'
