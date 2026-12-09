@@ -199,26 +199,28 @@ manifestCheck('deployment syntax still covers every non-vendor PHP file',
     str_contains($syntaxJob, "run: find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l"));
 
 $runtimePinned = true;
-$noIgnoredChecks = true;
+$coreRefGate = "    if: github.ref == 'refs/heads/main'\n";
+$noIgnoredChecks = substr_count($syntaxJob, $coreRefGate) === 1;
 foreach ([$inventoryJob, $syntaxJob, $groupsJob] as $job) {
     $runtimePinned = $runtimePinned
         && preg_match('/^    runs-on: ubuntu-latest$/m', $job) === 1
         && str_contains($job, "        uses: actions/checkout@v4\n        with:\n          ref: \${{ github.sha }}")
         && str_contains($job, "        uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.3'\n          extensions: mbstring\n          coverage: none");
-    $noIgnoredChecks = $noIgnoredChecks && preg_match('/^\s+(?:if|continue-on-error|shell|defaults):/m', $job) === 0;
+    $requiredJob = $job === $syntaxJob ? str_replace($coreRefGate, '', $job) : $job;
+    $noIgnoredChecks = $noIgnoredChecks && preg_match('/^\s+(?:if|continue-on-error|shell|defaults):/m', $requiredJob) === 0;
 }
 manifestCheck('every deployment source check uses the exact SHA and original PHP 8.3 environment', $runtimePinned);
-manifestCheck('deployment source checks cannot be conditionally skipped or ignore failures',
+manifestCheck('CORE source checks retain their sole ref boundary and never ignore failures',
     $noIgnoredChecks && preg_match('/^defaults:/m', $deployment) === 0);
 manifestCheck('deployment aggregate always requires all three source-check results',
-    preg_match('/^    if: always\(\)$/m', $deployJob) === 1
+    str_contains($deployJob, "    if: always() && github.ref == 'refs/heads/main'\n")
     && preg_match('/^    needs: \[verify-inventory, verify-syntax, verify-groups\]$/m', $deployJob) === 1
     && $sourceGate !== '' && !str_contains($sourceGate, 'continue-on-error:')
     && strpos($deployJob, '- name: Require the complete deployment verification') < strpos($deployJob, '- name: Checkout exact deployment SHA'));
 manifestCheck('production synchronization still requires successful verification',
     preg_match('/^    needs: deploy$/m', $verifyJob) === 1
     && preg_match('/^    (?:if|continue-on-error):/m', $verifyJob) === 0
-    && str_contains($deployment, "concurrency:\n  group: production-deploy\n  cancel-in-progress: false"));
+    && str_contains($deployment, "concurrency:\n  group: \${{ startsWith(github.ref, 'refs/heads/manager2-release/pr-') && 'manager2-release-routing' || 'production-deploy' }}\n  cancel-in-progress: false"));
 
 $gateInputs = [
     'INVENTORY_RESULT' => 'verify-inventory',

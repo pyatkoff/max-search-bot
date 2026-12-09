@@ -1,0 +1,273 @@
+name: Manager2 UI package
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/manager2-ui-package.yml'
+      - 'tools/manager2_ui_package.py'
+      - 'tools/manager2_ui_activation.js'
+      - 'services/Manager2WorkspaceAssets.php'
+      - 'manager2/assets/release.php'
+      - 'tests/run_manager2_ui_activation_regression.js'
+      - 'tests/run_manager2_ui_package_regression.py'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Build, activate, or roll back a Manager2 release'
+        type: choice
+        options: [package, activate, rollback]
+        default: package
+      previous:
+        description: 'Expected selected version, or bundled, for activation'
+        type: string
+        default: bundled
+      activation:
+        description: 'Recorded activation operation for rollback'
+        type: string
+      pr_number:
+        description: 'Reviewed Manager2 asset pull request'
+        type: string
+        required: false
+      source_sha:
+        description: 'Exact 40-character checked PR head'
+        type: string
+        required: false
+
+  workflow_call:
+    inputs:
+      action:
+        type: string
+        required: true
+      core_sha:
+        type: string
+        required: true
+      pr_number:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: read
+
+concurrency:
+  group: manager2-ui-package-${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha || github.sha }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: python3 -B tests/run_manager2_ui_package_regression.py
+      - run: node --test tests/run_manager2_ui_activation_regression.js
+
+  package:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.action != 'rollback') ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/manager2-release/pr-') && inputs.action == 'package'))
+    needs: test
+    outputs:
+      version: ${{ steps.artifact.outputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha || github.sha }}
+          persist-credentials: false
+      - name: Confirm exact Manager and Playwright evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CORE_SHA: ${{ inputs.core_sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$CORE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA"
+          gh api "$repo/pulls/$PR_NUMBER" | jq -e --arg repo "$GITHUB_REPOSITORY" \
+            --arg base "$CORE_SHA" --arg source "$SOURCE_SHA" '
+              .state=="open" and .draft==false and .mergeable==true
+              and .head.repo.full_name==$repo and .head.sha==$source
+              and .base.repo.full_name==$repo and .base.ref=="main" and .base.sha==$base' >/dev/null
+          check() {
+            local workflow="$1" required="$2" run
+            run="$(gh api "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$SOURCE_SHA&per_page=100" |
+              jq -er --arg repo "$GITHUB_REPOSITORY" --arg base "$CORE_SHA" --arg source "$SOURCE_SHA" \
+                --argjson pr "$PR_NUMBER" '
+                  select(.total_count == (.workflow_runs|length)) | [.workflow_runs[]
+                  | select(.head_sha==$source and .head_repository.full_name==$repo and .event=="pull_request"
+                    and any(.pull_requests[]; .number==$pr and .base.sha==$base and .head.sha==$source))]
+                  | sort_by(.id) | last | select(.status=="completed" and .conclusion=="success") | .id')"
+            gh api "$repo/actions/runs/$run/jobs?filter=latest&per_page=100" |
+              jq -e --arg required "$required" '
+              .total_count == (.jobs|length) and
+              ([.jobs[] | select(.name==$required)] | length==1 and all(.[]; .conclusion=="success"))' >/dev/null
+            printf 'Verified %s run %s, job %s\n' "$workflow" "$run" "$required"
+          }
+          check retired-domain-guard.yml guard
+          check regression-tests.yml regression
+          check regression-tests.yml 'required / manager'
+          check workspace-v2-visual-qa.yml screenshots
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: refs/pull/${{ inputs.pr_number }}/head
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Route the reviewed change and build the versioned artifact
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CORE_SHA: ${{ inputs.core_sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')" = "$SOURCE_SHA"
+          if [[ "$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$CORE_SHA" --source "$SOURCE_SHA")" != manager2-ui ]]; then
+            echo 'This change requires CORE; no Manager2 artifact was built.'
+            exit 1
+          fi
+          version="$(python3 -B tools/manager2_ui_package.py --repository candidate --base "$CORE_SHA" \
+            --source "$SOURCE_SHA" --output "$RUNNER_TEMP/manager2-ui")"
+          [[ "$version" =~ ^[a-f0-9]{64}$ ]]
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager2-ui-${{ steps.artifact.outputs.version }}
+          path: ${{ runner.temp }}/manager2-ui/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' &&
+      github.repository == 'pyatkoff/max-search-bot' && github.ref == 'refs/heads/main' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 && needs.test.result == 'success' &&
+      ((inputs.action == 'activate' && needs.package.result == 'success') ||
+       (inputs.action == 'rollback' && needs.package.result == 'skipped'))
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: manager2-ui-activation
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm the accepted installed CORE release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const api = R.makeReadApi(process.env.GITHUB_TOKEN);
+          (async () => {
+            const main = await api('GET', R.API_ROOT + '/git/ref/heads/main');
+            const source = process.env.GITHUB_SHA;
+            R.requireValue(main?.object?.sha === source, 'manager2_core_changed');
+            const result = await R.resolveCurrent(api, {sha: source}, await R.readRecord(api));
+            R.requireValue(result.ready && result.perform_actions && result.application_sha === source,
+              'manager2_core_unconfirmed');
+          })().catch(error => {
+            process.stderr.write('manager2_core_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+      - uses: actions/download-artifact@v4
+        if: inputs.action == 'activate'
+        with:
+          name: manager2-ui-${{ needs.package.outputs.version }}
+          path: ${{ runner.temp }}/manager2-ui
+      - name: Switch or roll back using the installed Manager2 activation command
+        env:
+          ACTION: ${{ inputs.action }}
+          VERSION: ${{ needs.package.outputs.version }}
+          PREVIOUS: ${{ inputs.previous }}
+          ACTIVATION: ${{ inputs.activation }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          app='/var/www/anytoour/data/www/app.anytoour.ru'
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]+$ ]]
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$DEPLOY_USER" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$ACTION" == activate ]]; then
+            [[ "$VERSION" =~ ^[a-f0-9]{64}$ && "$PREVIOUS" =~ ^(bundled|[a-f0-9]{64}-[a-f0-9]{64})$ &&
+               "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | jq -e --arg base "$GITHUB_SHA" --arg source "$SOURCE_SHA" '
+              .state=="open" and .draft==false and .mergeable==true and .head.sha==$source and .base.sha==$base' >/dev/null
+          else
+            [[ "$ACTION" == rollback && "$ACTIVATION" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{7,95}$ ]]
+          fi
+          work="$(mktemp -d "$RUNNER_TEMP/manager2-transport.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          if [[ "$KEY_VALUE" == *'PRIVATE KEY'* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE"; else printf '%s\n' "$KEY_VALUE"; fi | tr -d '\r' > "$work/key"
+          else
+            printf '%s' "$KEY_VALUE" | base64 --decode > "$work/key"
+          fi
+          unset KEY_VALUE
+          chmod 600 "$work/key"
+          ssh-keygen -y -f "$work/key" >/dev/null
+          ssh-keyscan -T 8 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [[ "$fingerprint" == 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]]; then printf '%s\n' "$line"; fi
+            done > "$work/known_hosts"
+          test -s "$work/known_hosts"
+          options=(-i "$work/key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$work/known_hosts")
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          operation="manager2-ui-$GITHUB_RUN_ID"
+          if [[ "$ACTION" == rollback ]]; then
+            timeout 45 ssh -T "${options[@]}" "$target" \
+              "cd '$app' && node tools/manager2_ui_activation.js rollback '$app' '$GITHUB_SHA' '$ACTIVATION' '$operation'"
+            exit 0
+          fi
+          remote="$(timeout 20 ssh -T "${options[@]}" "$target" 'umask 077; mktemp -d /tmp/manager2-artifact.XXXXXXXX')"
+          [[ "$remote" =~ ^/tmp/manager2-artifact\.[A-Za-z0-9]{8}$ ]]
+          trap 'timeout 15 ssh -T "${options[@]}" "$target" "rm -rf -- '\''$remote'\''" || true; rm -rf -- "$work"' EXIT
+          local_package="$RUNNER_TEMP/manager2-ui"
+          timeout 45 scp "${options[@]}" "$local_package"/{manifest.json,admin.css,manager2.css,manager2.js,reply-editor.js,request-profile-panel.js} "$target:$remote/"
+          receipt="$(timeout 60 ssh -T "${options[@]}" "$target" \
+            "cd '$app' && node tools/manager2_ui_activation.js activate '$app' '$GITHUB_SHA' '$PREVIOUS' '$remote' '$VERSION' '$operation'")"
+          selected="$(jq -er --arg version "$VERSION" --arg op "$operation" '
+            select(.contract=="manager2-ui-operation-v1" and .state=="activated" and .request.operation==$op)
+            | .to | select(type=="string" and startswith($version+"-") and test("^[a-f0-9]{64}-[a-f0-9]{64}$"))' <<< "$receipt")"
+          printf '%s\n' "$receipt"
+          for asset in admin.css manager2.css manager2.js reply-editor.js request-profile-panel.js; do
+            expected="$(jq -er --arg asset "$asset" '.assets[$asset]' "$local_package/manifest.json")"
+            curl --fail --silent --show-error --proto '=https' --connect-timeout 8 --max-time 15 --max-filesize 1048576 \
+              "https://app.anytoour.ru/manager2/assets/release.php?release=$selected&asset=$asset" --output "$work/served"
+            read -r observed _ < <(sha256sum "$work/served")
+            test "$observed" = "$expected"
+          done
+          echo 'Manager2 published assets match the reviewed manifest'
