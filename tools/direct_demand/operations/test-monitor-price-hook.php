@@ -911,7 +911,7 @@ hook_test_check(count($monitorPins)===23
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
     &&$monitorPins['services/ChannelPostButtonTransport.php']==='96732057da765a833df339e41a2c470eaedcec0a'
     &&$monitorPins['services/ChannelPostMediaService.php']==='31b49594a7cc59ca4ccbef54d920e32860fbbe15'
-    &&$monitorPins['services/ChannelPostRegistryService.php']==='11fb08c4e3e164ffe8bd3ce58f54936ce54b2597'
+    &&$monitorPins['services/ChannelPostRegistryService.php']==='50ee427b7fb22b49b6277681a6d7edba427cde72'
     &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
     &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_monitor_pins_missing');
 $bundlePath=tempnam(sys_get_temp_dir(),'monitor-pin-test-');
