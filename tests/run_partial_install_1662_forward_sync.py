@@ -62,6 +62,9 @@ class ProductionSync(unittest.TestCase):
         (self.tools / guard).write_bytes((ROOT / "tools" / guard).read_bytes())
         fence = (ROOT / "tools/check_public_runtime_log_fence.sh").read_bytes()
         (self.tools / "check_public_runtime_log_fence.sh").write_bytes(fence)
+        for name in ("run_deploy_sync.py", "deploy_locked_migrations.sh"):
+            source = (ROOT / "tools" / name).read_text()
+            (self.tools / name).write_text(source.replace("/usr/bin/php ", "php "))
         self.make_git_checkout()
         self.install_doubles()
 
@@ -111,10 +114,10 @@ class ProductionSync(unittest.TestCase):
                 cp "${@: -2:1}" "${dst#*:}"
             """,
             "ssh": """
-                [[ "${@: -1}" == "bash -s" ]]
+                [[ "${@: -1}" == bash\\ -c* ]]
                 echo ssh >> "$CALLS"
                 export LOCAL_REMOTE=1
-                exec bash -s
+                exec bash -c "${@: -1}"
             """,
             "git": """
                 if [[ "${LOCAL_REMOTE:-}" == 1 ]]; then
@@ -126,8 +129,16 @@ class ProductionSync(unittest.TestCase):
                 exec "$REAL_GIT" "$@"
             """,
             "php": """
-                [[ "$*" == tools/structured_runtime_log_smoke.php ]]
-                echo smoke >> "$CALLS"
+                if flock --nonblock "$LOCAL_JOURNAL" true; then exit 78; fi
+                if flock --nonblock "$CATALOGUE_LOCK" true; then exit 79; fi
+                case "$*" in
+                    tools/structured_runtime_log_smoke.php) echo smoke ;;
+                    "tools/hotel_retirement_ops.php migrate083") echo migrate083 ;;
+                    "tools/conversation_db.php migrate") echo migrate ;;
+                    "tools/hotel_retirement_ops.php retire-old") echo retire-old ;;
+                    "tools/conversation_db.php migration-status --require-clean") echo migration-status ;;
+                    *) exit 80 ;;
+                esac >> "$CALLS"
             """,
         }
         for name, body in wrappers.items():
@@ -145,14 +156,19 @@ class ProductionSync(unittest.TestCase):
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def check_run(self, succeeds, **kwargs):
+        # Each simulated workflow gets a fresh runner receipt.
+        (self.root / "locked-migrations.receipt").unlink(missing_ok=True)
         p = subprocess.run(**self.options(**kwargs), timeout=8)
         self.assertEqual(p.returncode == 0, succeeds, p.stdout + p.stderr)
-        return self.calls.read_text().splitlines()
+        calls = self.calls.read_text().splitlines()
+        if succeeds:
+            self.assertEqual(calls[-6:], ["http", "migrate083", "migrate", "retire-old",
+                                          "migration-status", "locked git rev-parse HEAD"])
+        return calls
 
     def test_both_allowed_statuses_and_complete_git_sync(self):
         calls = self.check_run(True, first="404", last="403")
         self.assertEqual(calls[:3], ["http", "scp", "ssh"])
-        self.assertEqual(calls[-1], "http")
         self.assertIn("smoke", calls)
         self.assertLess(calls.index("locked git rev-parse HEAD"),
                         next(i for i, c in enumerate(calls) if c.startswith("locked git fetch ")))
@@ -194,7 +210,6 @@ class ProductionSync(unittest.TestCase):
         calls = self.check_run(True, before=self.original, planned="", first="404")
         self.assertEqual(calls[:2], ["scp", "ssh"])
         self.assertEqual(calls.count("http"), 1)
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
     def test_both_transient_http_timeouts_recover_without_repeating_sync(self):
@@ -202,7 +217,7 @@ class ProductionSync(unittest.TestCase):
         calls = self.check_run(True, before=PR1702_MAIN, planned=PR1702_MAIN,
                                responses=["timeout", "403", "timeout", "404"])
         self.assertEqual(calls[:4], ["http", "http", "scp", "ssh"])
-        self.assertEqual(calls[-2:], ["http", "http"])
+        self.assertEqual(calls[-7:-5], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
@@ -210,7 +225,7 @@ class ProductionSync(unittest.TestCase):
 
     def test_connection_failure_after_checkout_retries_only_the_public_probe(self):
         calls = self.check_run(True, before=self.original, planned="", responses=["connect", "403"])
-        self.assertEqual(calls[-2:], ["http", "http"])
+        self.assertEqual(calls[-7:-5], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
@@ -243,7 +258,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1702_MAIN, planned=PR1702_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1702_MAIN, planned=PR1702_MAIN),
@@ -281,7 +295,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1721_MAIN, planned=PR1721_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
@@ -302,7 +315,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1918_MAIN, planned=PR1918_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1918_MAIN, planned=PR1918_MAIN),
@@ -320,7 +332,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1919_MAIN, planned=PR1918_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1919_MAIN, planned=PR1918_MAIN),
@@ -338,7 +349,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1818_MAIN, planned=PR1818_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1818_MAIN, planned=PR1818_MAIN),
@@ -351,7 +361,6 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(calls[:3], ["scp", "ssh", "locked git rev-parse HEAD"])
         self.assertTrue(any(c.startswith("locked git fetch ") for c in calls))
         self.assertTrue(any(c.startswith("locked git reset --hard ") for c in calls))
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.assertEqual((self.checkout / "version").read_text(), "successor\n")
 
