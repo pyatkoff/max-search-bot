@@ -2840,7 +2840,7 @@ $existingMessageCalls = [
 ];
 foreach ($existingMessageCalls as [$platform, $http, $path]) {
     channelPostCheck("existing-message operation remains permitted {$platform} {$path}",
-        ChannelPostWritePolicy::blockReason($platform, $http, $path), null);
+        ChannelPostApiTransport::channelWriteBlockReason($platform, $http, $path), null);
 }
 
 echo 'Channel post automation: ' . $passed . ' passed, ' . $failed . ' failed' . PHP_EOL;

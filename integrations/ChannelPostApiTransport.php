@@ -1,11 +1,27 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../services/MaxTlsConfig.php';
-require_once __DIR__ . '/../services/ChannelPostWritePolicy.php';
 
 /** Provider credentials and HTTP details stay inside the integration boundary. */
 final class ChannelPostApiTransport
 {
+    public const NEW_POST_BLOCKED = true;
+
+    public static function channelWriteBlockReason(string $platform, string $method, string $path): ?string
+    {
+        if (!self::NEW_POST_BLOCKED || $method !== 'POST') {
+            return null;
+        }
+        if ($platform === 'telegram' && (str_starts_with($path, 'send')
+            || str_starts_with($path, 'copy') || str_starts_with($path, 'forward'))) {
+            return 'new_post_blocked';
+        }
+        if ($platform === 'max' && in_array($path, ['/messages', '/messages/'], true)) {
+            return 'new_post_blocked';
+        }
+        return null;
+    }
+
     /** Fixed API hosts, deployment credentials, strict TLS, bounded time and bodies. */
     public static function buttonRequest(string $platform, string $method, string $path, array $query, ?array $body): array
     {
@@ -334,7 +350,7 @@ final class ChannelPostApiTransport
 
     private static function postRequest(string $platform, string $method, string $path, array $query, ?array $body, bool $caption, #[\SensitiveParameter] ?string $publisherToken = null, bool $hotelMedia = false, ?string $uploadBytes = null): array
     {
-        $blocked = \ChannelPostWritePolicy::blockReason($platform, $method, $path);
+        $blocked = self::channelWriteBlockReason($platform, $method, $path);
         if ($blocked !== null) {
             return ['http' => 0, 'data' => null, 'transport_error' => true, 'reason' => $blocked];
         }

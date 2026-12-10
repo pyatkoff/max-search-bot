@@ -6,7 +6,7 @@ require_once __DIR__.'/AppleService39TelegramCatalogue.php';
 require_once __DIR__.'/AppleService39PilotCatalog.php';
 require_once __DIR__.'/AppleService39TelegramConnection.php';
 require_once __DIR__.'/ConversationDb.php';
-require_once __DIR__.'/ChannelPostWritePolicy.php';
+require_once __DIR__.'/../integrations/ChannelPostApiTransport.php';
 
 /** Reviewed AppleService39 posts in one public Telegram channel. Provider writes are claimed before transport. */
 final class AppleService39TelegramDevicePublisher
@@ -75,7 +75,7 @@ final class AppleService39TelegramDevicePublisher
     private function publishRevision(int $managerId, string $campaign,
         AppleService39DeviceRevision|AppleService39TelegramCatalogue $revision, int $limit): array
     {
-        if ($this->useNativeTransport && ChannelPostWritePolicy::NEW_POST_BLOCKED) {
+        if ($this->useNativeTransport && ChannelPostApiTransport::NEW_POST_BLOCKED) {
             throw new RuntimeException('new_post_blocked');
         }
         $started = hrtime(true);
@@ -208,7 +208,7 @@ final class AppleService39TelegramDevicePublisher
     {
         if (!in_array($method, ['getMe','getChat','getChatMember','sendPhoto'], true)
             || !preg_match('/\A[0-9]+:[a-zA-Z0-9_-]+\z/D', $token)) throw new RuntimeException('telegram_request_invalid');
-        if (($reason = ChannelPostWritePolicy::blockReason('telegram', 'POST', $method)) !== null) {
+        if (($reason = ChannelPostApiTransport::channelWriteBlockReason('telegram', 'POST', $method)) !== null) {
             throw new RuntimeException($reason);
         }
         if ($method === 'sendPhoto') {
