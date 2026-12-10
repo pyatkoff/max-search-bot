@@ -907,7 +907,7 @@ $monitorMode=true;eval($pinSelection);$monitorPins=$accepted;
 hook_test_check($legacyPins['services/ChannelPostAutomationService.php']==='f5975ab95de5f45e087eb7a0f768f566c5bca648'
     &&$legacyPins['services/ChannelPostRegistryService.php']==='a407757b9ac54a9e286900d34385d519d22b8c84','legacy_manual_pin_scope_changed');
 hook_test_check(count($monitorPins)===23
-    &&$monitorPins['integrations/ChannelPostApiTransport.php']==='5f947f3410bb1b532f61d5494bb2ca230f95029f'
+    &&$monitorPins['integrations/ChannelPostApiTransport.php']==='1398ac908fce80d233950f0988586b7512ac39e1'
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
     &&$monitorPins['services/ChannelPostButtonTransport.php']==='96732057da765a833df339e41a2c470eaedcec0a'
     &&$monitorPins['services/ChannelPostMediaService.php']==='31b49594a7cc59ca4ccbef54d920e32860fbbe15'

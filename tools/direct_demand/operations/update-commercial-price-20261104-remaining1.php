@@ -172,7 +172,7 @@ try {
         // Legacy manual pins above remain unchanged; only scheduled monitoring admits these bytes.
         // The /1678 repair and PR1732's /1047 keyboard pilot use separately fenced paths.
         // PRICE retains the ordinary identities and admits these exact runtime files.
-        'integrations/ChannelPostApiTransport.php'=>'5f947f3410bb1b532f61d5494bb2ca230f95029f',
+        'integrations/ChannelPostApiTransport.php'=>'1398ac908fce80d233950f0988586b7512ac39e1',
         'services/ChannelPostAutomationService.php'=>'9f131fb514cc0261a1e85febba0a516be3eafb91',
         'services/ChannelPostEntryService.php'=>'67495424fdf415b489240e7115e9efedfb1d5c3b',
         'services/ConversationRecordClock.php'=>'8f1d5b9a4888174a0867408594a164fc776ddbe4',
