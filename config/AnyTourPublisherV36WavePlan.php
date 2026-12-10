@@ -195,6 +195,13 @@ final class AnyTourPublisherV36WavePlan
         }
     }
 
+    /** The public player truncates fractions that the Bot API can round up. */
+    public static function matchesNativeVideoDuration(mixed $native, mixed $public): bool
+    {
+        return is_int($native) && is_int($public) && $public > 0
+            && $native >= $public && $native - $public <= 1;
+    }
+
     /** Admit the webhook observation only for the exact journaled one-shot edit. */
     public static function matchesPreservingVideoObservation(array $message): bool
     {
@@ -222,8 +229,7 @@ final class AnyTourPublisherV36WavePlan
             return self::hash($intent['plan_sha256'] ?? null)
                 && $intent['plan_sha256'] === ($reservation['plan_digest'] ?? null)
                 && ($row['target_message_id'] ?? null) === $mid && ($reservation['target_message_id'] ?? null) === $mid
-                && is_int($started['video_duration'] ?? null) && $started['video_duration'] > 0
-                && ($message['video']['duration'] ?? null) === $started['video_duration']
+                && self::matchesNativeVideoDuration($message['video']['duration'] ?? null, $started['video_duration'] ?? null)
                 && ($message['date'] ?? null) === ($row['target_published_unixtime'] ?? null)
                 && is_string($message['caption'] ?? null) && $message['caption'] === ($row['next_caption'] ?? null)
                 && is_int($started['started_at'] ?? null)

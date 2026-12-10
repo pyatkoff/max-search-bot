@@ -13,6 +13,13 @@ Never change as incidental cleanup:
 - routing bonuses/eligibility merely to make diagnostics green;
 - production secrets or runtime config values.
 
+## Channel operations
+
+Creating new Telegram or MAX channel posts is prohibited at all hours and must
+be blocked before provider I/O. Existing messages may be edited silently
+around the clock. PRICE, ROUTE and XML may update against existing posts under
+their existing release and concurrency controls.
+
 ## Product priority
 
 Use this order when choosing work:
