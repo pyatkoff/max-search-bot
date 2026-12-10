@@ -374,6 +374,20 @@ function monitor_price_tv2458_recovery_binding(array $binding): ?array {
     return $binding;
 }
 
+/** The original TV50261 edit used the small-channel post before its accepted transfer. */
+function monitor_price_tv50261_recovery_binding(array $binding): ?array {
+    if (($binding['operation'] ?? null) !== 'commercial-monitor-price-h50261-b75055b01e24e6d3f5674560bc9b6226f629739849c1f4d612336b95c358c854'
+        || ($binding['manifest_hash'] ?? null) !== '07960a85bbbb232820c1f1cc0451726967b817eda1658d4e63acaa27546569da'
+        || ($binding['tourvisor_hotel_id'] ?? null) !== 50261
+        || ($binding['offer_ids']['telegram'] ?? null) !== 'tg_50261'
+        || ($binding['posts']['telegram'] ?? null) !== 'https://t.me/any_toour/713'
+        || ($binding['destinations']['telegram'] ?? null) !== 'https://t.me/any_toour/713') {
+        return null;
+    }
+    $binding['destinations']['telegram'] = 'https://t.me/anytour/1725';
+    return $binding;
+}
+
 /** Feed accepts only a completed two-channel journal from the existing editor. */
 function monitor_price_confirmed_journal(array $journal,array $binding,int $now):array {
     monitor_price_require(($journal['complete']??false)===true&&isset($journal['monitor_snapshot'])&&is_array($journal['monitor_snapshot']),'monitor_posts_not_confirmed');
@@ -393,7 +407,8 @@ function monitor_price_confirmed_journal(array $journal,array $binding,int $now)
     monitor_price_require(is_array($originalBinding),'monitor_feed_binding_changed');
     $originalWithIdentity=$originalBinding+['operation'=>$journal['operation'],'manifest_hash'=>$journal['manifest_hash']];
     monitor_price_require($originalBinding===$expectedBinding
-        ||monitor_price_tv2458_recovery_binding($originalWithIdentity)===$binding,'monitor_feed_binding_changed');
+        ||monitor_price_tv2458_recovery_binding($originalWithIdentity)===$binding
+        ||monitor_price_tv50261_recovery_binding($originalWithIdentity)===$binding,'monitor_feed_binding_changed');
     $receipts=[];
     foreach($journal['posts']??[] as $post){
         $r=$post['receipt']??[];$channel=$r['platform']??'';
