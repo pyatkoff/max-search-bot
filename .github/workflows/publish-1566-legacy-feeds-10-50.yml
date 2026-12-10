@@ -492,3 +492,28 @@ jobs:
           test "$(git rev-parse HEAD)" = '330e2b3b1eae4bbe0e9796d60f1a1b596650b4c5'
           node tools/release_priority.js --admit 1970 330e2b3b1eae4bbe0e9796d60f1a1b596650b4c5 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
           gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq '{id, owner_id:.user.id, body, updated_at}'
+
+  audit_final_channel_send_block_release:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == '7f3aff8d37bcdf26050b6938a3198b4fe67c78a2' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 6c6ae46a97de20a13425f6c701fdb8dc07877942
+          persist-credentials: false
+      - name: Verify the exact APP candidate and current release owner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '6c6ae46a97de20a13425f6c701fdb8dc07877942'
+          node tools/release_priority.js --admit 1970 6c6ae46a97de20a13425f6c701fdb8dc07877942 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq '{id, owner_id:.user.id, body, updated_at}'
