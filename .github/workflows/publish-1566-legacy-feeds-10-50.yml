@@ -1,87 +1,45 @@
-name: "#1566 Recover ten and append fifty existing hotel pairs after PRICE 02:30"
+name: "#1566 Continuation small-channel feed pilot apply"
 on:
   push:
     branches: [ops/1566-legacy-feeds-10-50-20261210]
+    paths: [.github/workflows/publish-1566-legacy-feeds-10-50.yml]
 permissions:
   contents: read
   actions: read
-  issues: write
+  issues: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
 jobs:
-  source:
-    if: >-
-      github.repository == 'pyatkoff/max-search-bot' &&
-      github.actor == 'pyatkoff' &&
-      github.event.created == true &&
-      github.event.before == '0000000000000000000000000000000000000000' &&
-      github.run_attempt == 1
+  legacy-pilot:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '7ac68866875ba59730684a4aa4705f747105f8b4' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Lint the one-shot carrier without production access
-        shell: bash
-        run: |
-          set -euo pipefail
-          php -l 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php'
-          python3 -m py_compile 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py'
-      - name: Record a read-only public baseline before the window
-        shell: bash
-        continue-on-error: true
-        run: python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' status
-  price-window:
-    needs: source
-    runs-on: ubuntu-latest
-    timeout-minutes: 125
-    steps:
-      - name: Wait until 03:15 MSK and verify the original PRICE terminal
-        shell: bash
-        run: |
-          set -euo pipefail
-          earliest=1796861700
-          deadline=1796863200
-          while (( $(date -u +%s) < earliest )); do sleep 25; done
-          while (( $(date -u +%s) < deadline )); do
-            result=$(curl --fail --silent --show-error --max-time 12 \
-              https://api.github.com/repos/pyatkoff/poisk-turov-test/actions/runs/48421400496 || true)
-            if [[ -n "$result" ]]; then
-              terminal=$(jq -er 'select(.id == 48421400496 and .run_attempt == 1 and .status == "completed") | .conclusion' <<< "$result" || true)
-              if [[ "$terminal" == success ]]; then exit 0; fi
-              if [[ -n "$terminal" ]]; then echo "PRICE original terminal is $terminal"; exit 1; fi
-            fi
-            sleep 35
-          done
-          exit 1
-  write-pilot:
-    needs: price-window
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    concurrency:
-      group: anytour-legacy-feed-publication
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Verify the accepted APP and free release slot
-        shell: bash
+      - name: Verify the accepted prerequisite and inspect exact existing-scope manifest bytes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          expected=6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
-          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = "$expected"
-          gh api 'repos/pyatkoff/max-search-bot/contents/deploy_status.json?ref=diagnostics' --jq .content |
-            base64 -d |
-            jq -e --arg sha "$expected" '.sha == $sha and .repository_release.application_sha == $sha and (.repository_release.release.run_id | tostring) == "48398674042"' > /dev/null
-          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body |
-            grep -Fxq 'PR1966: установлено, выпуск свободен'
-          for state in queued in_progress waiting; do
-            gh api "repos/pyatkoff/max-search-bot/actions/workflows/deploy.yml/runs?status=$state&per_page=5" --jq .total_count | grep -Fxq 0
-          done
-          php -l 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php'
-          mkdir pilot
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48563615207" | jq -e '.head_sha=="4da11f06a82c5e7687dd0f222868df16a5d1c9b3" and .status=="completed" and .conclusion=="success"' >/dev/null
+          mkdir -p legacy-pilot
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=2c1748e9aae88fa174f90c4e94f28cfd90aaa43e" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-pilot10-inputs.json?ref=2c1748e9aae88fa174f90c4e94f28cfd90aaa43e" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '57d2d85da08e41e3c884db0c0c59df7829287a7e'
+          printf '%s  %s\n' 'a57e0f3d69fc77de89a76068257ff687ee505dbc7b6d2a33e6900130762e6b01' 'legacy-pilot/manifest.json' | sha256sum --check
+          python3 - <<'PY'
+          from base64 import b64encode
+          from pathlib import Path
+          p=Path('legacy-pilot')
+          data=b64encode((p/'manifest.json').read_bytes()).decode()
+          checked=b64encode("{\"preimage_sha256\":{\"telegram\":\"0406fc9ad9eb92c9e04d82e94d1f14c164b448175abe17a7b185829f184d42ed\",\"max\":\"e090be991dd6a91f0a0b33e7aaf04768500d9f052fc87cbbf7aaf001a845b4fc\",\"all\":\"c0602a570acb3c2ab165bbf57a20a71128f51000c3a4520f74b9147a81647fd6\"},\"files_sha256\":{\"telegram\":\"32d006938af2c16b8956cfd58b0cf7debc8102875f0bd32ec154354641efb178\",\"max\":\"4f9d3574bb79196f245f4fb4cbc05dc1809340df0e6a82616c4b2b9254395ace\",\"all\":\"fc97ddaced737a6fd58a105363f113f1d88e24c443c6af5724a1c7dd8fabbf19\"},\"ids\":[143,164,228,234,307,356,357,359,372,438]}".encode()).decode()
+          tail="\npilotMain('%s','apply',json_decode(base64_decode('%s',true),true,32,JSON_THROW_ON_ERROR));\n"%(data,checked)
+          (p/'invoke.php').write_bytes((p/'writer.php').read_bytes()+tail.encode())
+          PY
+          php -l legacy-pilot/invoke.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -114,473 +72,140 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Observe free PRICE and CONTENT locks before choosing rows
-        shell: bash
+      - name: Execute the existing scoped operation under both native locks
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        run: |
-          set -euo pipefail
-          umask 077
-          cp 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php' pilot/preflight.php
-          printf '\npilotMain("");\n' >> pilot/preflight.php
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          while (( $(date -u +%s) < 1796863200 )); do
-            rc=0
-            ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pilot/preflight.php > pilot/window.json 2> pilot/window.stderr || rc=$?
-            cat pilot/window.stderr
-            if [[ "$rc" -eq 0 ]]; then break; fi
-            grep -Fxq 'pilot_stopped:window:price_or_content_busy:no_xml_write' pilot/window.stderr || exit "$rc"
-            sleep 25
-          done
-          jq -e '.state=="window_observed" and .writes==0' pilot/window.json > /dev/null
-      - name: Bind the original read-only inventory and verify the pilot stopped before writing
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/pyatkoff/max-search-bot/actions/runs/48411098711 --jq .conclusion | grep -Fxq success
-          gh api repos/pyatkoff/max-search-bot/actions/artifacts/16338321572/zip > pilot/reserve.zip
-          echo '788cf998e0954b221c5b7a8c9ff7117ac0f259f3aa39e055cc9dc7df52ab9b96  pilot/reserve.zip' | sha256sum -c
-          unzip -p pilot/reserve.zip reserve-outside-feeds.json > pilot/reserve-outside-feeds.json
-          gh api repos/pyatkoff/max-search-bot/actions/runs/48412740716 --jq '.conclusion' | grep -Fxq failure
-          gh api repos/pyatkoff/max-search-bot/actions/artifacts/16344660595/zip > pilot/old-pilot.zip
-          echo 'cef396b5b1e2e0474348d833fbd1d5a8001a13a5ff22fb65d53db5a0a3044461  pilot/old-pilot.zip' | sha256sum -c
-          unzip -p pilot/old-pilot.zip window.stderr | grep -Fxq 'pilot_stopped:window:unexpected_error:no_xml_write'
-      - name: Append 10 pairs under the established locks
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
-          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body | grep -Fxq 'PR1966: установлено, выпуск свободен'
-          for state in queued in_progress waiting; do
-            gh api "repos/pyatkoff/max-search-bot/actions/workflows/deploy.yml/runs?status=$state&per_page=5" --jq .total_count | grep -Fxq 0
-          done
-          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' select 10
-          cp 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php' pilot/operation.php
-          printf '\npilotMain("%s");\n' "$(base64 -w0 pilot/input-10.json)" >> pilot/operation.php
-          php -l pilot/operation.php
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pilot/operation.php > pilot/native-10.json 2> pilot/server-10.stderr || { cat pilot/server-10.stderr; exit 1; }
-          cat pilot/server-10.stderr
-          jq -e '.ok and .xml_files_written==3 and .posts_sent==0 and .supplier_searches==0' pilot/native-10.json > /dev/null
-      - name: Read back 10 pairs, prepare the next fifty and record the receipt
-        shell: bash
+          rc=0
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> legacy-pilot/native.stderr || rc=$?
+          cat legacy-pilot/native.json legacy-pilot/native.stderr
+          test "$rc" -eq 0
+          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy10-v1" and (.rows|length)==10 and .xml_files_written==3 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
+      - name: Independently verify the 20 resulting offers, routes and the three XML
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from hashlib import sha256
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          from xml.etree import ElementTree as ET
+          import json, time
+          receipt=json.loads(Path('legacy-pilot/native.json').read_bytes())
+          def fetch(url,limit):
+              with urlopen(Request(url,headers={'Cache-Control':'no-cache'}),timeout=10) as res:
+                  assert res.status==200 and res.geturl()==url
+                  body=res.read(limit+1)
+              assert 0<len(body)<=limit
+              return body
+          def route(row):
+              offer=f"tg_{row['tvid']}"
+              data=json.loads(fetch('https://app.anytoour.ru/hotel-posts-telegram-main19.php?offer='+offer,4000))
+              assert data.get('offer_id')==offer and data.get('post_url')==row['telegram']['url']
+              return data
+          for attempt in range(8):
+              try:
+                  found={}
+                  for feed,want in receipt['files_sha256'].items():
+                      raw=fetch('https://app.anytoour.ru/feed/hotel-posts-'+feed+'.xml',4_000_000)
+                      assert sha256(raw).hexdigest()==want
+                      rows=ET.fromstring(raw).findall('./shop/offers/offer')
+                      found[feed]={r.attrib['id']:r.findtext('./url') for r in rows}
+                      assert len(found[feed])==len(rows)
+                  assert found['telegram']|found['max']==found['all']
+                  assert len(found['all'])==receipt['all_offers']
+                  assert len({k.split('_',1)[1] for k in found['all']})==receipt['unique']
+                  for r in receipt['rows']:
+                      k=r['tvid']
+                      assert found['telegram'][f'tg_{k}']==r['telegram']['url']
+                      assert found['max'][f'max_{k}']==r['max']['url']
+                  with ThreadPoolExecutor(max_workers=8) as pool:
+                      routes=list(pool.map(route,receipt['rows']))
+                  summary={'counts':{k:len(v) for k,v in found.items()},'unique_tvid':receipt['unique'],'duplicates':0,'posts_sent':0}
+                  Path('legacy-pilot/public-readback.json').write_text(json.dumps(summary|{'routes':routes},indent=2)+'\n')
+                  print('LEGACY_PILOT_PUBLIC_VERIFIED '+json.dumps(summary))
+                  break
+              except Exception:
+                  if attempt==7: raise
+                  time.sleep(8)
+          PY
+      - name: Fresh anti-join for the next eligible old small-channel pairs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' verify 10
-          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' report 10
-          printf '\n[Запуск и квитанции](https://github.com/%s/actions/runs/%s)\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> pilot/issue-1566-report-10.md
-          gh issue comment 1566 --repo "$GITHUB_REPOSITORY" --body-file pilot/issue-1566-report-10.md || echo 'Pilot report requires reconciliation in issue #1566'
-      - name: Append 50 pairs under the established locks
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        run: |
-          set -euo pipefail
-          umask 077
-          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
-          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 --jq .body | grep -Fxq 'PR1966: установлено, выпуск свободен'
-          for state in queued in_progress waiting; do
-            gh api "repos/pyatkoff/max-search-bot/actions/workflows/deploy.yml/runs?status=$state&per_page=5" --jq .total_count | grep -Fxq 0
-          done
-          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' select 50
-          cp 'tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php' pilot/operation.php
-          printf '\npilotMain("%s");\n' "$(base64 -w0 pilot/input-50.json)" >> pilot/operation.php
-          php -l pilot/operation.php
-          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
-          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pilot/operation.php > pilot/native-50.json 2> pilot/server-50.stderr || { cat pilot/server-50.stderr; exit 1; }
-          cat pilot/server-50.stderr
-          jq -e '.ok and .xml_files_written==3 and .posts_sent==0 and .supplier_searches==0' pilot/native-50.json > /dev/null
-      - name: Read back 50 pairs, prepare the next fifty and record the receipt
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' verify 50
-          python3 'tools/direct_demand/operations/verify-legacy-feed-10-50-20261210.py' report 50
-          printf '\n[Запуск и квитанции](https://github.com/%s/actions/runs/%s)\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> pilot/issue-1566-report-50.md
-          gh issue comment 1566 --repo "$GITHUB_REPOSITORY" --body-file pilot/issue-1566-report-50.md
-      - name: Retain the pilot receipts and the next prepared fifty
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/actions/artifacts/16338321572/zip" > legacy-pilot/legacy-inventory.zip
+          printf '%s  %s\n' 788cf998e0954b221c5b7a8c9ff7117ac0f259f3aa39e055cc9dc7df52ab9b96 legacy-pilot/legacy-inventory.zip | sha256sum --check
+          gh api "$repo/contents/tools/direct_demand/operations/AnyTour-Step3-437-TG-218-MAX2-ready-inputs.json?ref=a5616661c1521272d70d10528f8eebba7148f981" --jq .content | base64 --decode > legacy-pilot/historical-step3.json
+          printf '%s  %s\n' f9f37d96d282e662c3d9f19f39ccc2502be5c7252236a5c418bd6d3d306dc453 legacy-pilot/historical-step3.json | sha256sum --check
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          from urllib.request import Request,urlopen
+          from xml.etree import ElementTree as ET
+          from zipfile import ZipFile
+          import json, re
+          root=Path('legacy-pilot')
+          native=json.loads((root/'native.json').read_bytes())
+          historical=json.loads((root/'historical-step3.json').read_bytes())
+          held={r['tvid'] for r in historical['telegram_catalog_hold']}
+          assert len(held)==63
+          protected={56471,42539,40860,20963,49213,2981,69444,43480,4272,4058,74123,51001,50652,41150,651,116979,111420,47126,162698,141972,110555,67916,47461,46562,45727,127413,126523,122902,101614,81859,8124,61602,8125,33324,33311,22770,78863,38299,22771,22619,9401,7889}|held
+          with ZipFile(root/'legacy-inventory.zip') as archive:
+              data=json.loads(archive.read('reserve-outside-feeds.json'))
+          pool=[]
+          for r in data:
+              canonical=r['catalog_anytour_ids']
+              if not isinstance(canonical,list) or len(canonical)!=1 or not isinstance(canonical[0],int) or canonical[0]<=0:
+                  continue
+              eligible={}
+              for name in ('small_tg','small_max'):
+                  eligible[name]=[p for p in r['posts'].get(name,[]) if p.get('photo') is True and p.get('bot_confirmed') is True
+                                  and isinstance(p.get('url'),str) and p['url'] and isinstance(p.get('mid'),str) and p['mid']]
+              if eligible['small_tg'] and eligible['small_max']:
+                  left=eligible['small_tg'][0]; right=eligible['small_max'][0]
+                  pool.append({'tvid':r['tvid'],'anytour_id':canonical[0],
+                               'telegram':{'url':left['url'],'mid':left['mid']},'max':{'url':right['url'],'mid':right['mid']}})
+          assert len(pool)==len({r['tvid'] for r in pool})==534
+          combined={}
+          sets={}
+          for feed,digest in native['files_sha256'].items():
+              url='https://app.anytoour.ru/feed/hotel-posts-'+feed+'.xml'
+              with urlopen(Request(url,headers={'Cache-Control':'no-cache'}),timeout=10) as res:
+                  assert res.status==200 and res.geturl()==url
+                  raw=res.read(4_000_001)
+              assert 0<len(raw)<=4_000_000 and sha256(raw).hexdigest()==digest
+              assert not re.search(br'<!DOCTYPE|<!ENTITY',raw,re.I)
+              offers=ET.fromstring(raw).findall('./shop/offers/offer')
+              sets[feed] = {r.attrib['id'] for r in offers}
+              assert len(sets[feed])==len(offers)
+          assert sets['telegram']|sets['max']==sets['all']
+          combined=sets['all']
+          absent=[r for r in pool if f"tg_{r['tvid']}" not in combined and f"max_{r['tvid']}" not in combined]
+          ready=[r for r in absent if r['tvid'] not in protected]
+          result={'inventory_pairs':len(pool),'already_present':len(pool)-len(absent),'absent_both':len(absent),
+                  'excluded_protected_or_big':len(absent)-len(ready),'remaining_to_preflight':len(ready),
+                  'unique_feed_tvid':len({k.split('_',1)[1] for k in combined}),'preimage_sha256':native['files_sha256'],'next_rows':ready[:50]}
+          (root/'next-legacy-candidates.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
+          print('LEGACY_REMAINING_ANTI_JOIN '+json.dumps({k:v for k,v in result.items() if k not in ('next_rows','preimage_sha256')}))
+          PY
+      - name: Retain the exact 10-pair evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: issue-1566-existing-hotel-feed-10-and-50
+          name: continuation-small-pilot-apply
           path: |
-            pilot/window.json
-            pilot/window.stderr
-            pilot/input-*.json
-            pilot/native-*.json
-            pilot/server-*.stderr
-            pilot/public-receipt-*.json
-            pilot/next-50-after-*.json
-            pilot/issue-1566-report-*.md
-          retention-days: 14
+            legacy-pilot/native.*
+            legacy-pilot/terminal.json
+            legacy-pilot/public-readback.json
+            legacy-pilot/next-legacy-candidates.json
+          retention-days: 7
           if-no-files-found: warn
       - name: Remove connection material
         if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pilot/operation.php pilot/preflight.php
-
-  remove_only_deleted_telegram_offers:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == 'cdcee41055086a5855ab5c9f311bb78686940642' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Remove exactly the fifteen deleted Telegram destinations and read back XML
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir cleanup-proof
-          scope=tools/direct_demand/operations
-          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
-          {
-            cat "$scope/publish-legacy-feed-10-50-20261210.php" "$scope/cleanup-telegram-1820-1834.php"
-            printf "\nremoveDeletedTelegramOffers(base64_decode('%s',true));\n" "$(base64 -w0 "$scope/cleanup-telegram-1820-1834.json")"
-          } > "$RUNNER_TEMP/cleanup-feeds.php"
-          php -l "$RUNNER_TEMP/cleanup-feeds.php"
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
-            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
-            'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' \
-            < "$RUNNER_TEMP/cleanup-feeds.php" > cleanup-proof/native.json
-          jq -e '.ok and .files_written==2 and .provider_writes==0 and (.removed|length)==15' cleanup-proof/native.json
-          python3 - <<'PYTHON'
-          import hashlib,json,xml.etree.ElementTree as ET
-          from pathlib import Path
-          from urllib.request import Request,urlopen
-          plan=json.loads(Path("tools/direct_demand/operations/cleanup-telegram-1820-1834.json").read_bytes())
-          indexed={}
-          for kind,want in {"telegram":1282,"max":1055,"all":2337}.items():
-            req=Request(f"https://app.anytoour.ru/feed/hotel-posts-{kind}.xml",headers={"Cache-Control":"no-cache"})
-            with urlopen(req,timeout=12) as result: raw=result.read(4_000_001)
-            assert hashlib.sha256(raw).hexdigest()==plan["postimages"][kind]
-            rows=ET.fromstring(raw).findall("./shop/offers/offer")
-            indexed[kind]={r.attrib["id"]:r.findtext("url") for r in rows}
-            assert len(rows)==len(indexed[kind])==want
-            assert not set(plan["remove"]).intersection(indexed[kind])
-          assert indexed["telegram"]|indexed["max"]==indexed["all"]
-          summary={"counts":{k:len(v) for k,v in indexed.items()},"duplicates":0,"sha256":plan["postimages"]}
-          Path("cleanup-proof/public.json").write_text(json.dumps(summary)+"\n")
-          print(summary)
-          PYTHON
-      - name: Save XML cleanup receipts
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: telegram-deleted-1820-1834-xml-cleanup
-          path: cleanup-proof/
-          if-no-files-found: warn
-      - name: Remove runner-only connection files
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/cleanup-feeds.php"
-
-  audit_owner_deleted_telegram_posts:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == '8f3739d2535a6dc502f068b0c3cea0509f3c3483' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Compare deleted posts with the historical registry and public widget
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir cleanup-proof
-          scope=tools/direct_demand/operations
-          {
-            cat "$scope/audit-owner-deleted-telegram-posts.php"
-            printf "\nauditIncident(base64_decode('%s',true));\n" "$(base64 -w0 "$scope/cleanup-telegram-1820-1834.json")"
-          } > "$RUNNER_TEMP/cleanup-feeds.php"
-          php -l "$RUNNER_TEMP/cleanup-feeds.php"
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
-            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
-            'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' \
-            < "$RUNNER_TEMP/cleanup-feeds.php" > cleanup-proof/audit.json
-      - name: Save XML cleanup receipts
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: telegram-deleted-1820-1834-native-audit
-          path: cleanup-proof/
-          if-no-files-found: warn
-      - name: Remove runner-only connection files
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/cleanup-feeds.php"
-
-  retire_owner_deleted_telegram_posts:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == '5de0440b8c78cd296dab5c7df3ca98111db6e0ad' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
-          for s in scan.stdout.splitlines():
-              q=s.split()
-              if len(q)<3 or q[0].startswith('#'):continue
-              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Retire 15 deleted posts from active registry and verify live routes
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir cleanup-proof
-          scope=tools/direct_demand/operations
-          {
-            cat "$scope/retire-owner-deleted-telegram-posts.php"
-            printf "\nretireDeletedTelegramPosts(base64_decode('%s',true));\n" "$(base64 -w0 "$scope/cleanup-telegram-1820-1834.json")"
-          } > "$RUNNER_TEMP/cleanup-feeds.php"
-          php -l "$RUNNER_TEMP/cleanup-feeds.php"
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
-            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
-            'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' \
-            < "$RUNNER_TEMP/cleanup-feeds.php" > cleanup-proof/registry.json
-      - name: Save XML cleanup receipts
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: telegram-deleted-1820-1834-registry-retirement
-          path: cleanup-proof/
-          if-no-files-found: warn
-      - name: Remove runner-only connection files
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/cleanup-feeds.php"
-
-  audit_channel_send_block_release:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == 'b380837ebace402e33a598d4f8d8787981804f18' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      issues: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 330e2b3b1eae4bbe0e9796d60f1a1b596650b4c5
-          persist-credentials: false
-      - name: Verify the exact APP candidate and current release owner
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = '330e2b3b1eae4bbe0e9796d60f1a1b596650b4c5'
-          node tools/release_priority.js --admit 1970 330e2b3b1eae4bbe0e9796d60f1a1b596650b4c5 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
-          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq '{id, owner_id:.user.id, body, updated_at}'
-
-  audit_final_channel_send_block_release:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == '7f3aff8d37bcdf26050b6938a3198b4fe67c78a2' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      issues: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 6c6ae46a97de20a13425f6c701fdb8dc07877942
-          persist-credentials: false
-      - name: Verify the exact APP candidate and current release owner
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = '6c6ae46a97de20a13425f6c701fdb8dc07877942'
-          node tools/release_priority.js --admit 1970 6c6ae46a97de20a13425f6c701fdb8dc07877942 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
-          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq '{id, owner_id:.user.id, body, updated_at}'
-
-  audit_bound_channel_send_block_release:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == '6b3d0421b5ef1b045b13c55c1bb8df858f7681ec' && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      issues: read
-      pull-requests: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GITHUB_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 6c6ae46a97de20a13425f6c701fdb8dc07877942
-          persist-credentials: false
-      - name: Verify the current release and the unclaimed publisher
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = '6c6ae46a97de20a13425f6c701fdb8dc07877942'
-          node tools/release_priority.js --admit 1970 6c6ae46a97de20a13425f6c701fdb8dc07877942 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
-          mkdir proof
-          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
-            jq -e 'select(.body == "PR1966: установлено, выпуск свободен" and .user.id == 226193297 and .author_association == "OWNER" and .updated_at == "2026-12-09T20:43:05Z") | {comment_id:.id, owner_id:.user.id, body, updated_at}' > proof/unclaimed.json
-      - name: Save fresh unclaimed publisher evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: pr1970-release-slot-unclaimed
-          path: proof/unclaimed.json
-          if-no-files-found: error
-      - name: Read the exact version of the acquired publisher record
-        shell: bash
-        run: |
-          set -euo pipefail
-          for attempt in {1..30}; do
-            record="$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076")"
-            if jq -e 'select(.body == "PR1970: выпуск занят" and .user.id == 226193297 and .author_association == "OWNER") | {comment_id:.id, head_sha:"6c6ae46a97de20a13425f6c701fdb8dc07877942", owner_id:.user.id, updated_at}' <<< "$record" > proof/binding.json; then
-              exit 0
-            fi
-            jq -e '.body == "PR1966: установлено, выпуск свободен" and .updated_at == "2026-12-09T20:43:05Z"' >/dev/null <<< "$record"
-            sleep 4
-          done
-          exit 2
-      - name: Save the version of the publisher lease
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: pr1970-release-slot-binding
-          path: proof/binding.json
-          if-no-files-found: error
-      - name: Verify the bound publisher and current APP before merge
-        shell: bash
-        run: |
-          set -euo pipefail
-          marker="<!-- release-slot-close:v1 $(jq -c . proof/binding.json) -->"
-          for attempt in {1..30}; do
-            pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/1970")"
-            jq -e '.state == "open" and .head.sha == "6c6ae46a97de20a13425f6c701fdb8dc07877942" and .base.sha == "6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54"' >/dev/null <<< "$pr"
-            if jq -e --arg marker "$marker" '.body | contains($marker)' >/dev/null <<< "$pr"; then
-              node tools/release_priority.js --admit 1970 6c6ae46a97de20a13425f6c701fdb8dc07877942 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54 --publisher 6930365076 226193297 "$(jq -er .updated_at proof/binding.json)"
-              exit 0
-            fi
-            sleep 4
-          done
-          exit 2
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" legacy-pilot/invoke.php
