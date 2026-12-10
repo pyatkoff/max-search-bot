@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   legacy-pilot:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'cfe9b97f33da2b7d9d84af8838196261e8e1b22e' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '8e804923730762429451d0f3a297e8199bd1a987' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -32,9 +32,9 @@ jobs:
           done
           mkdir -p legacy-pilot
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=e8ee5fd63ca043717c54b9f837812dd678f94395" --jq .content | base64 --decode > legacy-pilot/writer.php
-          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-pilot10-inputs.json?ref=e8ee5fd63ca043717c54b9f837812dd678f94395" --jq .content | base64 --decode > legacy-pilot/manifest.json
-          test "$(git hash-object legacy-pilot/writer.php)" = '5825ffc9092fe5ce840792f4d0d9dc087f796cec'
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=2c1748e9aae88fa174f90c4e94f28cfd90aaa43e" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-pilot10-inputs.json?ref=2c1748e9aae88fa174f90c4e94f28cfd90aaa43e" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '57d2d85da08e41e3c884db0c0c59df7829287a7e'
           printf '%s  %s\n' 'a57e0f3d69fc77de89a76068257ff687ee505dbc7b6d2a33e6900130762e6b01' 'legacy-pilot/manifest.json' | sha256sum --check
           python3 - <<'PY'
           from base64 import b64encode
