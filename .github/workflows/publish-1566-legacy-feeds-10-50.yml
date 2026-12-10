@@ -1,4 +1,4 @@
-name: "#1566 Continuation publish the verified third small-channel wave"
+name: "#1566 Continuation publish the verified fourth small-channel wave"
 on:
   push:
     branches: [ops/1566-legacy-feeds-10-50-20261210]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   legacy-pilot:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'e201e6acd44865fd2bbb5c9f0f050f1f364ebee8' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '9e5e39ba5859bdcfb99c094f254f81a5235b1161' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -23,19 +23,19 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48565929347" | jq -e '.head_sha=="2833fcc64ea20b640548ee280ee058c31e9c6584" and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48566989141" | jq -e '.head_sha=="8d0286136190711df6cbd700ca46a505f0a77d2d" and .status=="completed" and .conclusion=="success"' >/dev/null
           mkdir -p legacy-pilot
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=2bb44ffb7321e1c1f6fa1c71b0679c26297c731c" --jq .content | base64 --decode > legacy-pilot/writer.php
-          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave3-inputs.json?ref=2bb44ffb7321e1c1f6fa1c71b0679c26297c731c" --jq .content | base64 --decode > legacy-pilot/manifest.json
-          test "$(git hash-object legacy-pilot/writer.php)" = '93c7479103c31b104f0f5667d459512ca80f08d1'
-          printf '%s  %s\n' 'ae3cc37c7e80907a3251582449fb73d54182f56f10b96dd4cf6bbd411a713f36' 'legacy-pilot/manifest.json' | sha256sum --check
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=c7069b150eed78ad3acb653a71d60d5768563a6f" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave4-inputs.json?ref=c7069b150eed78ad3acb653a71d60d5768563a6f" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '3cccfad97524645af40ba872fd83f1f9aad94071'
+          printf '%s  %s\n' 'bd162156d6132c1a766cd01d2e2bf14719d7fabd4ca9cb67316180f9d8fc4e69' 'legacy-pilot/manifest.json' | sha256sum --check
           python3 - <<'PY'
           from base64 import b64encode
           from pathlib import Path
           p=Path('legacy-pilot')
           data=b64encode((p/'manifest.json').read_bytes()).decode()
-          checked=b64encode("{\"preimage_sha256\":{\"telegram\":\"8a15d5d59e0ee3222f47a142d9f4713e052e7c25e296c1d6e163ac3832d31e15\",\"max\":\"0ebd1fd658a5bbf50681883b88ed51d7a153b1d92e7aec511342bd964c1ab811\",\"all\":\"823d719d8c335914dec4459a0ff532a744ece2a56af96c8541d7c633008143d7\"},\"files_sha256\":{\"telegram\":\"e66eff355da02e8d288740b7d31854bd330e2d0cd3270ce16967ad6dc413f78f\",\"max\":\"8b90a5956541e6ca807d83c9fe2b4dce5a07b2bd15d780cafbb24cc7eaa898f9\",\"all\":\"be58270c757cc2d9254305113d78ff1ffa9dc887d6dda0d36c991b55b75ed682\"},\"ids\":[12140,13124,13875,13890,14132,15799,16776,16943,17489,17513,22617,22663,22676,23285,23287,24940,27478,28400,28470,28505,32333,35174,36449,37209,37225,39260,40880,40897,40913,42534,43238,43649,43701,44442,44491,44669,45544,46068,46323,46727,47023,47468,50533,50546,50645,50834,51002,51240,52409,54709],\"held\":[]}".encode()).decode()
+          checked=b64encode("{\"preimage_sha256\":{\"telegram\":\"e66eff355da02e8d288740b7d31854bd330e2d0cd3270ce16967ad6dc413f78f\",\"max\":\"8b90a5956541e6ca807d83c9fe2b4dce5a07b2bd15d780cafbb24cc7eaa898f9\",\"all\":\"be58270c757cc2d9254305113d78ff1ffa9dc887d6dda0d36c991b55b75ed682\"},\"files_sha256\":{\"telegram\":\"9dd3ff12befb0258cbabcb70c65b1a17f838bcba09d0aa71951392b1d0e08d85\",\"max\":\"8025c982ae7d6780b1202975307865be522b3e119697cb92fc909abf1f3f1d43\",\"all\":\"4e50c19e42712ef55042391acf020232a6a88585894df7a868a2653ce087d955\"},\"ids\":[54735,56078,57476,57802,58743,58808,59084,59539,59548,59604,59912,60163,60231,60233,61579,63688,63689,64061,64079,64110,64124,64360,64396,64528,64624,64955,64998,65154,65342,66299,66371,66611,66648,67048,67099,67299,67901,67903,68970,71238,73509,73893,73896,73995,74019,74447,74644,75042,75800,76109],\"held\":[]}".encode()).decode()
           tail="\npilotMain('%s','apply',json_decode(base64_decode('%s',true),true,32,JSON_THROW_ON_ERROR));\n"%(data,checked)
           (p/'invoke.php').write_bytes((p/'writer.php').read_bytes()+tail.encode())
           PY
@@ -84,7 +84,7 @@ jobs:
           ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> legacy-pilot/native.stderr || rc=$?
           cat legacy-pilot/native.json legacy-pilot/native.stderr
           test "$rc" -eq 0
-          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy-wave3-v1" and (.rows|length)==50 and .xml_files_written==3 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
+          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy-wave4-v1" and (.rows|length)==50 and .xml_files_written==3 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
       - name: Independently verify the resulting offers, routes and the three XML
         run: |
           set -euo pipefail
@@ -198,7 +198,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: continuation-small-wave3-apply
+          name: continuation-small-wave4-apply
           path: |
             legacy-pilot/native.*
             legacy-pilot/terminal.json
