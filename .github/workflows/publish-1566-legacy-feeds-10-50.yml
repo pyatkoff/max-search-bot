@@ -712,8 +712,8 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
-  price_install_reviewed_tv50261_once:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'cafd9239104e07f74b2856f4cbc7a01c64d69871' && github.run_attempt == 1
+  price_install_reviewed_tv50261_exact_app:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'd2902d080db40679064af939c10103b2e3d7b40f' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -773,7 +773,7 @@ jobs:
           app=pyatkoff/max-search-bot
           consumer=pyatkoff/poisk-turov-test
           echo "Checking app-main"
-          test "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" = e7aa6930f8b39191dd74c3948fa54785a5eb1aedd
+          test "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" = e7aa6930f8b39191dd74c3948fa54785a5eb1aed
           echo "Checking consumer-main"
           test "$(gh api "repos/$consumer/git/ref/heads/main" --jq .object.sha)" = 789fff8bc9c523318e07ffcc7d1d0023ae2cd569
           echo "Checking source-merge"

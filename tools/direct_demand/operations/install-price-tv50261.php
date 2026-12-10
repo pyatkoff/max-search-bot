@@ -5,7 +5,7 @@ const PRICE_APP='/var/www/anytoour/data/www/app.anytoour.ru';
 const PRICE_BASE='/var/www/anytoour/data';
 const PRICE_OLD='e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9';
 const PRICE_NEW='dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39';
-const PRICE_APP_SHA='e7aa6930f8b39191dd74c3948fa54785a5eb1aedd';
+const PRICE_APP_SHA='e7aa6930f8b39191dd74c3948fa54785a5eb1aed';
 const PRICE_PENDING=[2490,2588,2610,2611,2612,2936,32322,48184,50261,64957];
 
 function price_install_need(bool $valid,string $reason):void {
