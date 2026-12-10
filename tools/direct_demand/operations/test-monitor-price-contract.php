@@ -102,6 +102,29 @@ check(str_contains(monitor_price_render_feed($tv2458Xml,[$tv2458Update],'hotel-p
     'tv2458_original_receipt_renders_only_at_approved_destination');
 rejects(fn()=>monitor_price_render_feed(str_replace('/1272','/1273',$tv2458Xml),[$tv2458Update],'hotel-posts-telegram.xml',$now),
     'monitor_feed_destination_changed');
+$tv50261Original = [
+    'tourvisor_hotel_id'=>50261,
+    'offer_ids'=>['telegram'=>'tg_50261','max'=>'max_50261'],
+    'posts'=>['telegram'=>'https://t.me/any_toour/713','max'=>'https://max.ru/channel_anytour/AaHppGIuEp4'],
+    'destinations'=>['telegram'=>'https://t.me/any_toour/713','max'=>'https://max.ru/example'],
+    'operation'=>'commercial-monitor-price-h50261-b75055b01e24e6d3f5674560bc9b6226f629739849c1f4d612336b95c358c854',
+    'manifest_hash'=>'07960a85bbbb232820c1f1cc0451726967b817eda1658d4e63acaa27546569da',
+];
+$tv50261Expected = $tv50261Original;
+$tv50261Expected['destinations']['telegram'] = 'https://t.me/anytour/1725';
+$tv50261Recovered = monitor_price_tv50261_recovery_binding($tv50261Original);
+check($tv50261Recovered === $tv50261Expected, 'tv50261_preserves_original_operation_and_native_posts');
+check(monitor_price_tv50261_recovery_binding($tv50261Recovered) === null, 'tv50261_cannot_redirect_twice');
+foreach (['tourvisor_hotel_id'=>50262,'operation'=>'wrong','manifest_hash'=>str_repeat('f',64)] as $field=>$value) {
+    check(monitor_price_tv50261_recovery_binding(array_replace($tv50261Original,[$field=>$value])) === null,
+        'tv50261_rejects_changed_'.$field);
+}
+$tv50261Xml='<yml_catalog date="2026-12-10 18:00"><shop><offers><offer id="tg_50261"><url>https://t.me/anytour/1725</url><description>Old</description></offer></offers></shop></yml_catalog>';
+$tv50261Update=['binding'=>$tv50261Recovered,'price'=>['price'=>123456],'receipts'=>['telegram'=>['text'=>'Confirmed price']]];
+check(str_contains(monitor_price_render_feed($tv50261Xml,[$tv50261Update],'hotel-posts-telegram.xml',$now),'<price>123456</price>'),
+    'tv50261_original_receipt_renders_only_at_approved_destination');
+rejects(fn()=>monitor_price_render_feed(str_replace('/1725','/1726',$tv50261Xml),[$tv50261Update],'hotel-posts-telegram.xml',$now),
+    'monitor_feed_destination_changed');
 $other='<offer id="tg_other"><url>https://t.me/any_toour/999</url><picture>preserve.jpg</picture><description>Untouched</description></offer>';
 $xml='<?xml version="1.0" encoding="UTF-8"?>'."\n".'<yml_catalog date="2026-11-11 00:00"><shop><currencies><currency id="RUB" rate="1"/></currencies><offers>';
 foreach(['max','telegram'] as $platform)$xml.='<offer id="'.$binding['offer_ids'][$platform].'"><url><![CDATA['.$binding['destinations'][$platform].']]></url><picture>exact-photo.jpg</picture><description>Original</description></offer>';
