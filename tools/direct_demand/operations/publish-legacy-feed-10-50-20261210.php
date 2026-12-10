@@ -3,15 +3,14 @@ declare(strict_types=1);
 
 const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
 const OPS = '/var/www/anytoour/data/channel-post-operations';
-const APP_HEAD = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54';
-const PRICE = '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e';
-const PRICE_SLOT = 1796859000;
-const FROM = 1796861700;
-const UNTIL = 1796863200;
-const BATCHES = [
-    'commercial-channel-hotel-feeds-20261210-update1' => [10, 1282, 1055],
-    'commercial-channel-hotel-feeds-20261210-update2' => [50, 1292, 1065],
-];
+const APP_HEAD = '75821d104973687ee9d830239cdc175ada7dda25';
+const PRICE = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111';
+const PRICE_SLOT = 1796907600;
+const FROM = 1796909160;
+const UNTIL = 1796912280;
+const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy10-v1';
+const LEGACY_TVIDS = [143,164,228,234,307,356,357,359,372,438];
+const LEGACY_XML_DATE = '2026-12-10 16:51';
 const FEEDS = ['telegram','max','all'];
 
 ini_set('display_errors','0');
@@ -56,12 +55,14 @@ function checkPrice(): void
 {
     $path='/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
     need(hash_file('sha256',$path)===PRICE,'installed_price_changed');
-    $receipt=json_decode(bytes('/var/www/anytoour/data/hotel-price-monitor/last-collection.json',262144),true,64,JSON_THROW_ON_ERROR);
+    $native=bytes('/var/www/anytoour/data/hotel-price-monitor/last-collection.json',262144);
+    need(hash('sha256',$native)==='dfabd4c255d81bfca26db4d19d3a669058cb911a3b1d93540ffffe4ef830ae7b','price_terminal_changed');
+    $receipt=json_decode($native,true,64,JSON_THROW_ON_ERROR);
     $started=strtotime((string)($receipt['started_at']??''));
     $ended=strtotime((string)($receipt['finished_at']??''));
     need(is_int($started) && $started>=PRICE_SLOT && $started<PRICE_SLOT+60 && $ended!==false && $ended >= $started && $ended <= time()
         && in_array([$receipt['state']??null,$receipt['exit']??null],[['collected',0],['partial',2]],true),
-        'price_0230_terminal_not_verified');
+        'price_terminal_not_verified');
 }
 
 function getPublic(string $url, int $max = 4000000): string
@@ -143,7 +144,7 @@ function canonical(array $rows): array
         $country=is_array($country)?($country['name']??null):$country;
         $destination=displayText($country,25);
         if ($destination==='') $destination=displayText($profile['regionName']??null,25);
-        need($name!=='','catalog_name_missing');
+        need($name!=='' && $destination!=='' && !preg_match('/доминикан|dominican|punta cana/iu',(string)$country),'catalog_identity_protected');
         $out[$tvid]=['name'=>$name,'destination'=>$destination];
     }
     return $out;
@@ -213,7 +214,7 @@ function nativePosts(PDO $pdo, ChannelPostRegistryService $registry, array $rows
             need(parse_url($button,PHP_URL_HOST)===($isTg?'t.me':'max.ru')
                 && (!$isTg || strtolower((string)parse_url($button,PHP_URL_PATH))==='/anyru_bot'),'unexpected_hotel_bot');
             if ($isTg) {
-                $html=getPublic($url.'?embed=1&mode=tme',1000000);
+                $html=getPublic('https://t.me/s/any_toour?before='.((int)$mid+1),1000000);
                 $doc=new DOMDocument();
                 need(@$doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET),'telegram_public_html_invalid');
                 $xp=new DOMXPath($doc);
@@ -255,7 +256,7 @@ function offerXml(string $platform, int $id, array $post, array $labels, string 
         ."      </offer>\n";
 }
 
-function pilotMain(string $encoded): void
+function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): void
 {
     $phase='window';
     $pdo=null; $timer=null; $editor=null;
@@ -263,34 +264,38 @@ function pilotMain(string $encoded): void
     $mayHaveWritten=false;
     try {
         appCheck(); window();
+        need(in_array($execution,['inspect','apply'],true),'wrong_execution_mode');
+        $raw=base64_decode($encoded,true);
+        need(is_string($raw)&&hash('sha256',$raw)==='a57e0f3d69fc77de89a76068257ff687ee505dbc7b6d2a33e6900130762e6b01','pilot_manifest_changed');
+        $input=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+        $operation=$input['operation']??'';
+        $rows=$input['rows']??[];
+        $ids=array_column($rows,'tvid');
+        need($operation===LEGACY_PILOT&&$ids===LEGACY_TVIDS,'operation_scope_changed');
+        $count=count($ids);
+        require_once APP.'/services/PromotedHotelPriceWriter.php';
+        $publicHashes=[];
+        foreach (FEEDS as $feed) {
+            $publicHashes[$feed]=hash('sha256',getPublic('https://app.anytoour.ru/feed/hotel-posts-'.$feed.'.xml'));
+        }
+
+        $phase='mutex';
         $timer=acquire('/var/www/anytoour/data/hotel-price-monitor/timer.lock',LOCK_SH);
         $editor=acquire(OPS.'/monitor-price-after-collection-v1.jsonl',LOCK_EX);
         checkPrice();
-        if ($encoded==='') {
-            echo json_encode(['ok'=>true,'state'=>'window_observed','app'=>APP_HEAD,'price'=>PRICE,'writes'=>0],JSON_THROW_ON_ERROR),"\n";
-            return;
-        }
+        need(realpath(OPS)===OPS && !file_exists(OPS.'/'.$operation) && !is_link(OPS.'/'.$operation),'publication_attempt_exists_reconcile_first');
 
-        $phase='manifest';
-        $input=json_decode(base64_decode($encoded,true),true,64,JSON_THROW_ON_ERROR);
-        $operation=$input['operation']??'';
-        need(isset(BATCHES[$operation]),'operation_scope_changed');
-        [$count,$oldTelegram,$oldMax]=BATCHES[$operation];
-        need(count($input['rows']??[])===$count
-            && array_keys($input['expected_xml_sha256']??[])===FEEDS,'operation_scope_changed');
-        need($count===10 || is_file(OPS.'/commercial-channel-hotel-feeds-20261210-update1/receipt.json'),'pilot_terminal_missing');
-        $rows=$input['rows'];
-        $ids=array_column($rows,'tvid');
-        need($ids===array_values(array_unique($ids)) && $ids===array_values(array_filter($ids,static fn($x)=>is_int($x)&&$x>0)),'bad_pilot_identities');
         $phase='read_preimages'; $before=[]; $index=[]; $dest=[];
         foreach (FEEDS as $feed) {
             $dest[$feed]=APP.'/feed/hotel-posts-'.$feed.'.xml';
             need(realpath($dest[$feed])===$dest[$feed] && is_file($dest[$feed]) && !is_link($dest[$feed]),'feed_file_identity_changed');
             $before[$feed]=bytes($dest[$feed]);
-            need(hash_equals($input['expected_xml_sha256'][$feed],hash('sha256',$before[$feed])),'public_preimage_changed');
+            need(hash_equals($publicHashes[$feed],hash('sha256',$before[$feed])),'public_preimage_changed');
             $index[$feed]=offerIndex($before[$feed]);
             foreach ($ids as $id) need(!isset($index[$feed]['tg_'.$id])&&!isset($index[$feed]['max_'.$id]),'offer_already_present');
         }
+        $oldTelegram=count($index['telegram']); $oldMax=count($index['max']);
+        need($oldTelegram>=1302&&$oldMax>=1055,'prior_feed_coverage_lower');
         validateUnion($index,$oldTelegram,$oldMax);
 
         $phase='canonical_and_media';
@@ -332,7 +337,7 @@ function pilotMain(string $encoded): void
 
         $phase='stage';
         $after=[]; $indexAfter=[];
-        $date=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d H:i');
+        $date=LEGACY_XML_DATE;
         foreach (FEEDS as $feed) {
             need(substr_count($before[$feed],'    </offers>')===1,'offers_end_changed');
             $after[$feed]=str_replace('    </offers>',$offers[$feed].'    </offers>',$before[$feed]);
@@ -344,6 +349,15 @@ function pilotMain(string $encoded): void
         validateUnion($indexAfter,$oldTelegram+$count,$oldMax+$count);
         window(); appCheck(); checkPrice();
         foreach (FEEDS as $feed) need(bytes($dest[$feed])===$before[$feed],'preimage_changed_under_lock');
+
+        $hashes=array_map(static fn(string $s):string=>hash('sha256',$s),$after);
+        $plan=['preimage_sha256'=>$publicHashes,'files_sha256'=>$hashes,'ids'=>$ids];
+        if ($execution==='inspect') {
+            echo json_encode($plan+['mode'=>$execution,'operation'=>$operation,'state'=>'ready','rows'=>$receiptRows,
+                'old_telegram'=>$oldTelegram,'old_max'=>$oldMax,'posts_sent'=>0,'supplier_searches'=>0,'xml_files_written'=>0],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+            return;
+        }
+        need($plan===$checkedPlan,'checked_pilot_plan_changed');
 
         $dir=OPS.'/'.$operation;
         need(time()+180<UNTIL,'window_too_short_for_commit');
@@ -360,7 +374,7 @@ function pilotMain(string $encoded): void
             need(hash_file('sha256',$stages[$feed])===hash('sha256',$after[$feed]),'feed_stage_hash_changed');
         }
         $hashes=array_map(static fn(string $s):string=>hash('sha256',$s),$after);
-        appendText($dir.'/intent.json',json_encode(['operation'=>$operation,'preimage'=>$input['expected_xml_sha256'],'next'=>$hashes,'ids'=>$ids],JSON_THROW_ON_ERROR)."\n");
+        appendText($dir.'/intent.json',json_encode(['operation'=>$operation,'preimage'=>$publicHashes,'next'=>$hashes,'ids'=>$ids],JSON_THROW_ON_ERROR)."\n");
         window();
         $phase='commit';
         foreach (FEEDS as $feed) {
