@@ -1,16 +1,14 @@
-name: Focused Manager2 WebKit edit-candidate lifecycle
+name: Focused Manager2 WebKit collector navigation
 on:
   push:
     branches: ['ops/verify-manager2-webkit-pagehide-1959']
+    paths: ['.github/workflows/verify-manager2-webkit-pagehide-1959.yml']
 permissions:
   contents: read
   packages: read
 jobs:
   browser:
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, webkit]
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.before == '8ccb8e01eff55d10e77baa441e28c37d923c2229' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     container:
@@ -25,16 +23,46 @@ jobs:
     env:
       QA_BROWSER_IMAGE: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
       TZ: UTC
-      ENGINE: ${{ matrix.browser }}
+      PR_HEAD: '3a0a832d6e3b0f67f807e0865b76c8928cddd0c4'
+      MAIN_BASE: 'e7aa6930f8b39191dd74c3948fa54785a5eb1aed'
+      INTEGRATED_TREE: 'f186e5e16225483904e103509a3f72eaa187fe81'
+      TRACE_PATCH: 'ZGlmZiAtLWdpdCBhL3Rlc3RzL3Zpc3VhbC9tYW5hZ2VyMi13b3Jrc3BhY2Uuc3BlYy5qcyBiL3Rlc3RzL3Zpc3VhbC9tYW5hZ2VyMi13b3Jrc3BhY2Uuc3BlYy5qcwppbmRleCAwYTQ1YTVmYi4uZjMwNzdmYmMgMTAwNjQ0Ci0tLSBhL3Rlc3RzL3Zpc3VhbC9tYW5hZ2VyMi13b3Jrc3BhY2Uuc3BlYy5qcworKysgYi90ZXN0cy92aXN1YWwvbWFuYWdlcjItd29ya3NwYWNlLnNwZWMuanMKQEAgLTU5NCwxOSArNTk0LDcyIEBAIGZvcihjb25zdCBhY3RvciBvZiBbNyw4XSl0ZXN0KCdNYW5hZ2VyMiBjb25zdW1lcyBhIGNvbGxlY3RvciByZXR1cm4gb25jZSBmb3IgYWN0CiAgIGV4cGVjdChzLnNlbmRzKS50b0VxdWFsKFtdKTtleHBlY3Qocy51bmV4cGVjdGVkKS50b0VxdWFsKFtdKTtleHBlY3Qocy5lcnJvcnMpLnRvRXF1YWwoW10pOwogfSk7CiAKK2Z1bmN0aW9uIG9ic2VydmVDb2xsZWN0b3JBcGlOYXZpZ2F0aW9uKHBhZ2UpeworICBjb25zdCBldmVudHM9W10scmVxdWVzdHM9bmV3IFdlYWtNYXAoKTsKKyAgY29uc3Qgc3RhcnQ9cGVyZm9ybWFuY2Uubm93KCk7CisgIGxldCBuZXh0SWQ9MCxwaGFzZT0nc2V0dXAnLGRyb3BwZWQ9MDsKKyAgZnVuY3Rpb24gcmVjb3JkKGV2ZW50LGRldGFpbHM9e30peworICAgIGV2ZW50cy5wdXNoKHttczpNYXRoLnJvdW5kKHBlcmZvcm1hbmNlLm5vdygpLXN0YXJ0KSxldmVudCxwaGFzZSwuLi5kZXRhaWxzfSk7CisgICAgaWYoZXZlbnRzLmxlbmd0aD4xMjgpe2V2ZW50cy5zaGlmdCgpO2Ryb3BwZWQrK30KKyAgfQorICBwYWdlLm9uKCdyZXF1ZXN0JyxyZXE9PnsKKyAgICBjb25zdCB1cmw9bmV3IFVSTChyZXEudXJsKCkpOworICAgIGlmKHVybC5vcmlnaW4hPT1vcmlnaW58fHVybC5wYXRobmFtZSE9PScvbWFuYWdlci9hcGkucGhwJ3x8cmVxLm1ldGhvZCgpIT09J1BPU1QnKXJldHVybjsKKyAgICBsZXQgYWN0aW9uPSd1bmF2YWlsYWJsZSc7CisgICAgdHJ5eworICAgICAgY29uc3QgdmFsdWU9cmVxLnBvc3REYXRhSlNPTigpPy5hY3Rpb247CisgICAgICBpZih0eXBlb2YgdmFsdWU9PT0nc3RyaW5nJyYmL15bYS16XVthLXowLTlfXXswLDM5fSQvLnRlc3QodmFsdWUpKWFjdGlvbj12YWx1ZTsKKyAgICB9Y2F0Y2h7fQorICAgIGNvbnN0IGRldGFpbHM9e2lkOisrbmV4dElkLGFjdGlvbn07CisgICAgcmVxdWVzdHMuc2V0KHJlcSxkZXRhaWxzKTtyZWNvcmQoJ3JlcXVlc3QnLGRldGFpbHMpOworICB9KTsKKyAgcGFnZS5vbigncmVzcG9uc2UnLHJlc3BvbnNlPT57CisgICAgY29uc3QgZGV0YWlscz1yZXF1ZXN0cy5nZXQocmVzcG9uc2UucmVxdWVzdCgpKTsKKyAgICBpZihkZXRhaWxzKXJlY29yZCgncmVzcG9uc2UnLHsuLi5kZXRhaWxzLHN0YXR1czpyZXNwb25zZS5zdGF0dXMoKX0pOworICB9KTsKKyAgcGFnZS5vbigncmVxdWVzdGZpbmlzaGVkJyxyZXE9PnsKKyAgICBjb25zdCBkZXRhaWxzPXJlcXVlc3RzLmdldChyZXEpOworICAgIGlmKGRldGFpbHMpcmVjb3JkKCdmaW5pc2hlZCcsZGV0YWlscyk7CisgIH0pOworICBwYWdlLm9uKCdyZXF1ZXN0ZmFpbGVkJyxyZXE9PnsKKyAgICBjb25zdCBkZXRhaWxzPXJlcXVlc3RzLmdldChyZXEpOworICAgIGlmKGRldGFpbHMpcmVjb3JkKCdmYWlsZWQnLHsuLi5kZXRhaWxzLGFjY2Vzc0NvbnRyb2w6L2FjY2VzcyBjb250cm9sL2kudGVzdChyZXEuZmFpbHVyZSgpPy5lcnJvclRleHR8fCcnKX0pOworICB9KTsKKyAgcGFnZS5vbigncGFnZWVycm9yJyxlcnJvcj0+eworICAgIGNvbnN0IHN0YWNrPVN0cmluZyhlcnJvci5zdGFja3x8JycpLnNwbGl0KCdcbicpLmZsYXRNYXAobGluZT0+eworICAgICAgY29uc3QgbG9jYXRpb249bGluZS5tYXRjaCgvaHR0cDpcL1wvMTI3XC4wXC4wXC4xOjQxNzMoXC9tYW5hZ2VyKD86Mik/XC9hc3NldHNcL1thLXowLTktXStcLmpzKSg/Olw/W15cczopXSspPzooXGQrKTooXGQrKS9pKTsKKyAgICAgIHJldHVybiBsb2NhdGlvbj9be2ZpbGU6bG9jYXRpb25bMV0sbGluZTpOdW1iZXIobG9jYXRpb25bMl0pLGNvbHVtbjpOdW1iZXIobG9jYXRpb25bM10pfV06W107CisgICAgfSkuc2xpY2UoMCw4KTsKKyAgICByZWNvcmQoJ3BhZ2VlcnJvcicse21hbmFnZXJBcGk6ZXJyb3IubWVzc2FnZS5pbmNsdWRlcygnL21hbmFnZXIvYXBpLnBocCcpLGFjY2Vzc0NvbnRyb2w6L2FjY2VzcyBjb250cm9sL2kudGVzdChlcnJvci5tZXNzYWdlKSxzdGFja30pOworICB9KTsKKyAgcmV0dXJuIHsKKyAgICBtYXJrKGxhYmVsKXtwaGFzZT1sYWJlbDtyZWNvcmQoJ3BoYXNlJyl9LAorICAgIHNuYXBzaG90KCl7cmV0dXJuIHtkcm9wcGVkLGV2ZW50czpldmVudHMuc2xpY2UoKX19CisgIH07Cit9CisKIHRlc3QoJ01hbmFnZXIyIGNvbnN1bWVzIG5vbi10cmF2ZWwgYW5kIHVua25vd24gY29sbGVjdG9yIGhpbnRzIHdpdGhvdXQgb3BlbmluZyBhbiBlZGl0b3InLGFzeW5jKHtwYWdlfSk9PnsKLSAgY29uc3QgYXNzZXRzPXNlbGVjdGlvbkFzc2V0UmVxdWVzdHMocGFnZSk7YXdhaXQgcGFnZS5zZXRWaWV3cG9ydFNpemUoe3dpZHRoOjM5MCxoZWlnaHQ6OTAwfSk7Ci0gIGNvbnN0IHM9YXdhaXQgc2V0dXAocGFnZSx7c2VsZWN0aW9uRWRpdG9yRW50cnk6J2h0dHBzOi8vdG91cnMuYW55dG9vdXIucnUvZWRpdG9yLnBocCcsaW5pdGlhbEZpeHR1cmU6cz0+cy5zZXRDb252ZXJzYXRpb24oMTEse3JlcXVlc3Rfa2luZDonZGV2aWNlX3JlcGFpcid9KX0pLHJlYWRzPWF3YWl0IHNlbGVjdGlvblJlYWRGaXh0dXJlKHBhZ2UpOwotICBmb3IoY29uc3Qga2luZCBvZiBbJ2RldmljZV9yZXBhaXInLCdnZW5lcmFsJyx1bmRlZmluZWQsJ3VuZXhwZWN0ZWRfcHJvZmlsZSddKXsKLSAgICBzLnNldENvbnZlcnNhdGlvbigxMSx7cmVxdWVzdF9raW5kOmtpbmR9KTthd2FpdCBwYWdlLmdvdG8ob3JpZ2luKycvbWFuYWdlcjIvaW5kZXgucGhwP3NlbGVjdGlvbj0xMSZjb2xsZWN0b3JfYWN0b3I9NyNjb252ZXJzYXRpb249MTEnKTsKLSAgICBhd2FpdCBleHBlY3QocGFnZS5sb2NhdG9yKCcjY29udmVyc2F0aW9uVGl0bGUnKSkudG9IYXZlVGV4dCgn0JDQvdC90LAg0JzQvtGA0L7Qt9C+0LLQsCcpO2F3YWl0IGVkaXRvclJlYWR5KHBhZ2UpOwotICAgIGF3YWl0IGV4cGVjdC5wb2xsKCgpPT5uZXcgVVJMKHBhZ2UudXJsKCkpLnNlYXJjaFBhcmFtcy5oYXMoJ3NlbGVjdGlvbicpKS50b0JlKGZhbHNlKTtleHBlY3QobmV3IFVSTChwYWdlLnVybCgpKS5zZWFyY2hQYXJhbXMuaGFzKCdjb2xsZWN0b3JfYWN0b3InKSkudG9CZShmYWxzZSk7Ci0gICAgYXdhaXQgbm9UcmF2ZWxUb29scyhwYWdlKTsKLSAgICBzLnNldENvbnZlcnNhdGlvbigxMSx7cmVxdWVzdF9raW5kOid0cmF2ZWwnfSk7ZXhwZWN0KGF3YWl0IHBhZ2UuZXZhbHVhdGUoKCk9PldvcmtzcGFjZVYyQ29udmVyc2F0aW9uLnJlZnJlc2hWaXNpYmxlKCkpKS50b0JlKHRydWUpOwotICAgIGF3YWl0IGV4cGVjdChwYWdlLmxvY2F0b3IoJyN0b3VyU2VsZWN0aW9uT3BlbicpKS50b0hhdmVDb3VudCgxKTthd2FpdCBleHBlY3QocGFnZS5sb2NhdG9yKCcjdG91clNlbGVjdGlvbkRpYWxvZycpKS5ub3QudG9CZVZpc2libGUoKTsKLSAgICBleHBlY3QocmVhZHMpLnRvRXF1YWwoW10pO2V4cGVjdChhc3NldHMpLnRvRXF1YWwoW10pOworICBjb25zdCBkaWFnbm9zdGljPW9ic2VydmVDb2xsZWN0b3JBcGlOYXZpZ2F0aW9uKHBhZ2UpOworICB0cnl7CisgICAgY29uc3QgYXNzZXRzPXNlbGVjdGlvbkFzc2V0UmVxdWVzdHMocGFnZSk7YXdhaXQgcGFnZS5zZXRWaWV3cG9ydFNpemUoe3dpZHRoOjM5MCxoZWlnaHQ6OTAwfSk7CisgICAgY29uc3Qgcz1hd2FpdCBzZXR1cChwYWdlLHtzZWxlY3Rpb25FZGl0b3JFbnRyeTonaHR0cHM6Ly90b3Vycy5hbnl0b291ci5ydS9lZGl0b3IucGhwJyxpbml0aWFsRml4dHVyZTpzPT5zLnNldENvbnZlcnNhdGlvbigxMSx7cmVxdWVzdF9raW5kOidkZXZpY2VfcmVwYWlyJ30pfSkscmVhZHM9YXdhaXQgc2VsZWN0aW9uUmVhZEZpeHR1cmUocGFnZSk7CisgICAgZm9yKGNvbnN0IGtpbmQgb2YgWydkZXZpY2VfcmVwYWlyJywnZ2VuZXJhbCcsdW5kZWZpbmVkLCd1bmV4cGVjdGVkX3Byb2ZpbGUnXSl7CisgICAgICBkaWFnbm9zdGljLm1hcmsoJ25hdmlnYXRlOicrU3RyaW5nKGtpbmQpKTsKKyAgICAgIHMuc2V0Q29udmVyc2F0aW9uKDExLHtyZXF1ZXN0X2tpbmQ6a2luZH0pO2F3YWl0IHBhZ2UuZ290byhvcmlnaW4rJy9tYW5hZ2VyMi9pbmRleC5waHA/c2VsZWN0aW9uPTExJmNvbGxlY3Rvcl9hY3Rvcj03I2NvbnZlcnNhdGlvbj0xMScpOworICAgICAgZGlhZ25vc3RpYy5tYXJrKCdsb2FkZWQ6JytTdHJpbmcoa2luZCkpOworICAgICAgYXdhaXQgZXhwZWN0KHBhZ2UubG9jYXRvcignI2NvbnZlcnNhdGlvblRpdGxlJykpLnRvSGF2ZVRleHQoJ9CQ0L3QvdCwINCc0L7RgNC+0LfQvtCy0LAnKTthd2FpdCBlZGl0b3JSZWFkeShwYWdlKTsKKyAgICAgIGF3YWl0IGV4cGVjdC5wb2xsKCgpPT5uZXcgVVJMKHBhZ2UudXJsKCkpLnNlYXJjaFBhcmFtcy5oYXMoJ3NlbGVjdGlvbicpKS50b0JlKGZhbHNlKTtleHBlY3QobmV3IFVSTChwYWdlLnVybCgpKS5zZWFyY2hQYXJhbXMuaGFzKCdjb2xsZWN0b3JfYWN0b3InKSkudG9CZShmYWxzZSk7CisgICAgICBhd2FpdCBub1RyYXZlbFRvb2xzKHBhZ2UpOworICAgICAgZGlhZ25vc3RpYy5tYXJrKCdyZWZyZXNoOicrU3RyaW5nKGtpbmQpKTsKKyAgICAgIHMuc2V0Q29udmVyc2F0aW9uKDExLHtyZXF1ZXN0X2tpbmQ6J3RyYXZlbCd9KTtleHBlY3QoYXdhaXQgcGFnZS5ldmFsdWF0ZSgoKT0+V29ya3NwYWNlVjJDb252ZXJzYXRpb24ucmVmcmVzaFZpc2libGUoKSkpLnRvQmUodHJ1ZSk7CisgICAgICBhd2FpdCBleHBlY3QocGFnZS5sb2NhdG9yKCcjdG91clNlbGVjdGlvbk9wZW4nKSkudG9IYXZlQ291bnQoMSk7YXdhaXQgZXhwZWN0KHBhZ2UubG9jYXRvcignI3RvdXJTZWxlY3Rpb25EaWFsb2cnKSkubm90LnRvQmVWaXNpYmxlKCk7CisgICAgICBleHBlY3QocmVhZHMpLnRvRXF1YWwoW10pO2V4cGVjdChhc3NldHMpLnRvRXF1YWwoW10pOworICAgIH0KKyAgICBleHBlY3Qocy5zZW5kcykudG9FcXVhbChbXSk7ZXhwZWN0KHMuY2FsbHMuZmlsdGVyKGNhbGw9Pi9ec2V0X3xeY3JlYXRlX3xec2F2ZV98XnJlYXNzaWduLy50ZXN0KGNhbGwuYWN0aW9ufHwnJykpKS50b0VxdWFsKFtdKTtleHBlY3Qocy51bmV4cGVjdGVkKS50b0VxdWFsKFtdKTtleHBlY3Qocy5lcnJvcnMpLnRvRXF1YWwoW10pOworICB9Y2F0Y2goZXJyb3IpeworICAgIGNvbnNvbGUubG9nKCdNQU5BR0VSMl9DT0xMRUNUT1JfQVBJX1RSQUNFICcrSlNPTi5zdHJpbmdpZnkoZGlhZ25vc3RpYy5zbmFwc2hvdCgpKSk7CisgICAgdGhyb3cgZXJyb3I7CiAgIH0KLSAgZXhwZWN0KHMuc2VuZHMpLnRvRXF1YWwoW10pO2V4cGVjdChzLmNhbGxzLmZpbHRlcihjYWxsPT4vXnNldF98XmNyZWF0ZV98XnNhdmVffF5yZWFzc2lnbi8udGVzdChjYWxsLmFjdGlvbnx8JycpKSkudG9FcXVhbChbXSk7ZXhwZWN0KHMudW5leHBlY3RlZCkudG9FcXVhbChbXSk7ZXhwZWN0KHMuZXJyb3JzKS50b0VxdWFsKFtdKTsKIH0pOwogCiAK'
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
-      - run: |
+      - name: Trace the collector navigation in WebKit
+        run: |
           set -euo pipefail
           chown "$(id -u):$(id -g)" "$HOME"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD^)" = 'c070dbe460d70cf680f93cf9aa4cff8711f7bb05'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = '8ccb8e01eff55d10e77baa441e28c37d923c2229'
+          test "$(git rev-parse origin/main)" = "$MAIN_BASE"
+          test "$(git rev-parse origin/fix/manager2-webkit-edit-candidate-pagehide-20261209)" = "$PR_HEAD"
+          test "$(git merge-tree --write-tree "$MAIN_BASE" "$PR_HEAD")" = "$INTEGRATED_TREE"
+          candidate=$(git -c user.name='Manager2 QA' -c user.email='qa@users.noreply.github.com' commit-tree "$INTEGRATED_TREE" -p "$MAIN_BASE" -p "$PR_HEAD" -m 'Local tested integration')
+          git switch --detach "$candidate"
           node /opt/manager2-qa/verify-runtime.js --require-source
-          npx playwright test tests/visual/manager-media-compose.spec.js --browser="$ENGINE" --workers=1 --grep='message edit candidates pause' --reporter=line
+          printf '%s' "$TRACE_PATCH" | base64 -d | git apply --whitespace=error -
+          test "$(git diff --name-only)" = 'tests/visual/manager2-workspace.spec.js'
+          git diff --check
+          node --check tests/visual/manager2-workspace.spec.js
+          printf 'MANAGER2_WEBKIT_TARGET head=%s base=%s tree=%s engine=webkit\n' "$PR_HEAD" "$MAIN_BASE" "$INTEGRATED_TREE"
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/manager2-webkit-1959.json"
+          result=0
+          npx playwright test tests/visual/manager2-workspace.spec.js --browser=webkit --workers=1 \
+            --grep='Manager2 consumes non-travel and unknown collector hints without opening an editor' \
+            --repeat-each=24 --retries=0 --reporter=line,json || result=$?
+          python3 - "$PLAYWRIGHT_JSON_OUTPUT_NAME" "$result" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as file:
+              report = json.load(file)
+          stats = report['stats']
+          assert not report['errors'] and stats['expected'] + stats['unexpected'] == 24
+          assert stats['skipped'] == 0 and stats['flaky'] == 0
+          assert int(sys.argv[2]) == (stats['unexpected'] > 0)
+          print('MANAGER2_WEBKIT_COLLECTOR_RESULT', json.dumps(stats))
+          PY
+          exit "$result"
