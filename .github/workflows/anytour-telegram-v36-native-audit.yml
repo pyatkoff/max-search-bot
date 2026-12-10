@@ -1,4 +1,4 @@
-name: "#1566 Continuation small-channel feed pilot inspect"
+name: "#1566 Continuation inspect up to 50 old small-channel pairs"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   legacy-pilot:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '8e804923730762429451d0f3a297e8199bd1a987' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '4da11f06a82c5e7687dd0f222868df16a5d1c9b3' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -20,22 +20,13 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
-          for attempt in {1..12}; do
-            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48563264521")
-            jq -e '.head_sha=="93db903f139a5b02b982a0fdf30ad2b695dd0b76" and .run_attempt==1' <<< "$info" >/dev/null
-            if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
-              jq -e '.conclusion=="success"' <<< "$info" >/dev/null
-              break
-            fi
-            test "$attempt" -lt 12
-            sleep 7
-          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48564037769" | jq -e '.head_sha=="3e4e93797478dc03d94cd8ad56a50f2d512e2068" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
           mkdir -p legacy-pilot
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=2c1748e9aae88fa174f90c4e94f28cfd90aaa43e" --jq .content | base64 --decode > legacy-pilot/writer.php
-          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-pilot10-inputs.json?ref=2c1748e9aae88fa174f90c4e94f28cfd90aaa43e" --jq .content | base64 --decode > legacy-pilot/manifest.json
-          test "$(git hash-object legacy-pilot/writer.php)" = '57d2d85da08e41e3c884db0c0c59df7829287a7e'
-          printf '%s  %s\n' 'a57e0f3d69fc77de89a76068257ff687ee505dbc7b6d2a33e6900130762e6b01' 'legacy-pilot/manifest.json' | sha256sum --check
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=936bf026b91eeb4e024005417ac5d2db03397fb4" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave1-inputs.json?ref=936bf026b91eeb4e024005417ac5d2db03397fb4" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '592767fa41becd109aa186b11912af37ba27b54e'
+          printf '%s  %s\n' 'ff92bc7cb613f42d6e1c7b2c1512c0257517c163aef98856171d4fe433fe6c59' 'legacy-pilot/manifest.json' | sha256sum --check
           python3 - <<'PY'
           from base64 import b64encode
           from pathlib import Path
@@ -89,12 +80,12 @@ jobs:
           ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> legacy-pilot/native.stderr || rc=$?
           cat legacy-pilot/native.json legacy-pilot/native.stderr
           test "$rc" -eq 0
-          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy10-v1" and (.rows|length)==10 and .xml_files_written==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
-      - name: Retain the exact 10-pair evidence
+          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy-wave1-v1" and (.rows|length)<=50 and .xml_files_written==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
+      - name: Retain the exact batch evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: continuation-small-pilot-inspect
+          name: continuation-small-wave1-inspect
           path: |
             legacy-pilot/native.*
             legacy-pilot/terminal.json
