@@ -8,9 +8,9 @@ const PRICE = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9'
 const PRICE_SLOT = 1796907600;
 const FROM = 1796909160;
 const UNTIL = 1796912280;
-const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy10-v1';
-const LEGACY_TVIDS = [143,164,228,234,307,356,357,359,372,438];
-const LEGACY_XML_DATE = '2026-12-10 16:51';
+const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy-wave1-v1';
+const LEGACY_TVIDS = [516,537,557,581,650,677,682,712,728,772,773,843,877,1000,1064,1078,1083,1108,1111,1253,1321,1428,1489,1517,1554,1615,1618,1654,1679,1683,2026,2061,2077,2139,2357,2424,2429,2433,2437,2462,2477,2483,2495,2497,2511,2572,2583,2584,2590,2593];
+const LEGACY_XML_DATE = '2026-12-10 17:08';
 const FEEDS = ['telegram','max','all'];
 
 ini_set('display_errors','0');
@@ -137,14 +137,14 @@ function canonical(array $rows): array
     foreach ($j['links']??[] as $l) $links[(int)$l['legacyHotelId']][(int)$l['anytourHotelId']]=true;
     $out=[];
     foreach ($idMap as $tvid=>$id) {
-        need(array_keys($links[$tvid]??[])===[$id] && isset($profiles[$id]),'catalog_binding_unconfirmed');
+        if (array_keys($links[$tvid]??[])!==[$id] || !isset($profiles[$id])) continue;
         $profile=$profiles[$id];
         $name=displayText($profile['name']??null,46);
         $country=$profile['countryName']??$profile['country']??null;
         $country=is_array($country)?($country['name']??null):$country;
         $destination=displayText($country,25);
         if ($destination==='') $destination=displayText($profile['regionName']??null,25);
-        need($name!=='' && $destination!=='' && !preg_match('/доминикан|dominican|punta cana/iu',(string)$country),'catalog_identity_protected');
+        if ($name==='' || $destination==='' || preg_match('/доминикан|dominican|punta cana/iu',(string)$country)) continue;
         $out[$tvid]=['name'=>$name,'destination'=>$destination];
     }
     return $out;
@@ -266,12 +266,12 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         appCheck(); window();
         need(in_array($execution,['inspect','apply'],true),'wrong_execution_mode');
         $raw=base64_decode($encoded,true);
-        need(is_string($raw)&&hash('sha256',$raw)==='a57e0f3d69fc77de89a76068257ff687ee505dbc7b6d2a33e6900130762e6b01','pilot_manifest_changed');
+        need(is_string($raw)&&hash('sha256',$raw)==='ff92bc7cb613f42d6e1c7b2c1512c0257517c163aef98856171d4fe433fe6c59','pilot_manifest_changed');
         $input=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
         $operation=$input['operation']??'';
         $rows=$input['rows']??[];
         $ids=array_column($rows,'tvid');
-        need($operation===LEGACY_PILOT&&$ids===LEGACY_TVIDS,'operation_scope_changed');
+        need($operation===LEGACY_PILOT&&$ids===LEGACY_TVIDS&&count($ids)>0&&count($ids)<=50,'operation_scope_changed');
         $count=count($ids);
         require_once APP.'/services/PromotedHotelPriceWriter.php';
         $publicHashes=[];
@@ -295,7 +295,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
             foreach ($ids as $id) need(!isset($index[$feed]['tg_'.$id])&&!isset($index[$feed]['max_'.$id]),'offer_already_present');
         }
         $oldTelegram=count($index['telegram']); $oldMax=count($index['max']);
-        need($oldTelegram>=1302&&$oldMax>=1055,'prior_feed_coverage_lower');
+        need($oldTelegram>=1324&&$oldMax>=1065,'prior_feed_coverage_lower');
         validateUnion($index,$oldTelegram,$oldMax);
 
         $phase='canonical_and_media';
@@ -316,23 +316,55 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         $pdo->exec('SET SESSION TRANSACTION READ ONLY');
         $pdo->beginTransaction();
         $registry=new ChannelPostRegistryService($pdo);
-        $verified=nativePosts($pdo,$registry,$rows);
-        $pdo->rollBack();
+        $verified=[];
+        $held=[];
+        $errorCode=static function(RuntimeException $e):string {
+            $reason=$e->getMessage();
+            return preg_match('/\A[a-z][a-z0-9_]{1,80}\z/D',$reason) ? $reason : 'source_readback_unconfirmed';
+        };
+        try {
+            foreach ($rows as $item) {
+                $id=$item['tvid'];
+                if (!isset($labels[$id])) {
+                    $held[$id]='catalog_identity_unconfirmed';
+                    continue;
+                }
+                try {
+                    $verified[$id]=nativePosts($pdo,$registry,[$item])[$id];
+                } catch (RuntimeException $error) {
+                    if ($error instanceof PDOException) throw $error;
+                    $held[$id]=$errorCode($error);
+                }
+            }
+        } finally { $pdo->rollBack(); }
         $offers=['telegram'=>'','max'=>'','all'=>''];
         $receiptRows=[];
         foreach ($rows as $item) {
             $id=$item['tvid'];
-            $left=$photoArchive[$id]['-1002262666616'][$item['telegram']['mid']]??[];
-            $right=$photoArchive[$id]['-80492244209683'][$item['max']['mid']]??[];
-            $paired=array_intersect_key($left,$right);
-            need(count($paired)===1,'paired_original_picture_unconfirmed');
-            $h=array_key_first($paired); $url=$paired[$h];
-            $image=getPublic($url,1800000);
-            need(hash_equals($h,hash('sha256',$image)) && str_starts_with($image,"\x89PNG\r\n\x1a\n"),'original_picture_readback_failed');
-            foreach (['telegram','max'] as $side) $offers[$side].=offerXml($side,$id,$verified[$id][$side],$labels[$id],$url);
-            $receiptRows[]=['tvid'=>$id,'anytour_id'=>$item['anytour_id'],'name'=>$labels[$id]['name'],
-                'telegram'=>$verified[$id]['telegram'],'max'=>$verified[$id]['max'],'picture_sha256'=>$h];
+            if (isset($held[$id])) continue;
+            try {
+                $left=$photoArchive[$id]['-1002262666616'][$item['telegram']['mid']]??[];
+                $right=$photoArchive[$id]['-80492244209683'][$item['max']['mid']]??[];
+                $paired=array_intersect_key($left,$right);
+                need(count($paired)===1,'paired_original_picture_unconfirmed');
+                $h=array_key_first($paired); $url=$paired[$h];
+                $image=getPublic($url,1800000);
+                need(hash_equals($h,hash('sha256',$image)) && str_starts_with($image,"\x89PNG\r\n\x1a\n"),'original_picture_readback_failed');
+                foreach (['telegram','max'] as $side) $offers[$side].=offerXml($side,$id,$verified[$id][$side],$labels[$id],$url);
+                $receiptRows[]=['tvid'=>$id,'anytour_id'=>$item['anytour_id'],'name'=>$labels[$id]['name'],
+                    'telegram'=>$verified[$id]['telegram'],'max'=>$verified[$id]['max'],'picture_sha256'=>$h];
+            } catch (RuntimeException $error) {
+                $held[$id]=$errorCode($error);
+            }
         }
+        $ids=array_column($receiptRows,'tvid');
+        $count=count($ids);
+        if ($count===0 && $execution==='inspect') {
+            echo json_encode(['mode'=>$execution,'operation'=>$operation,'state'=>'hold','held'=>$held,
+                'rows'=>[],'posts_sent'=>0,'supplier_searches'=>0,'xml_files_written'=>0],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+            return;
+        }
+        need($count>0,'no_eligible_legacy_pairs');
         $offers['all']=$offers['telegram'].$offers['max'];
 
         $phase='stage';
@@ -351,7 +383,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         foreach (FEEDS as $feed) need(bytes($dest[$feed])===$before[$feed],'preimage_changed_under_lock');
 
         $hashes=array_map(static fn(string $s):string=>hash('sha256',$s),$after);
-        $plan=['preimage_sha256'=>$publicHashes,'files_sha256'=>$hashes,'ids'=>$ids];
+        $plan=['preimage_sha256'=>$publicHashes,'files_sha256'=>$hashes,'ids'=>$ids,'held'=>$held];
         if ($execution==='inspect') {
             echo json_encode($plan+['mode'=>$execution,'operation'=>$operation,'state'=>'ready','rows'=>$receiptRows,
                 'old_telegram'=>$oldTelegram,'old_max'=>$oldMax,'posts_sent'=>0,'supplier_searches'=>0,'xml_files_written'=>0],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
@@ -386,7 +418,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         foreach (FEEDS as $feed) need(hash_file('sha256',$dest[$feed])===$hashes[$feed],'feed_disk_readback_failed');
         $receipt=['ok'=>true,'state'=>'three_xml_written','operation'=>$operation,'app'=>APP_HEAD,'price'=>PRICE,'finished_at'=>gmdate(DATE_ATOM),
             'files_sha256'=>$hashes,'old_unique'=>$oldTelegram,'unique'=>$oldTelegram+$count,'all_offers'=>$oldTelegram+$oldMax+2*$count,
-            'rows'=>$receiptRows,'posts_sent'=>0,'supplier_searches'=>0,'xml_files_written'=>3];
+            'rows'=>$receiptRows,'held'=>$held,'posts_sent'=>0,'supplier_searches'=>0,'xml_files_written'=>3];
         $line=json_encode($receipt,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
         $phase='terminal_receipt';
         appendText($dir.'/receipt.json',$line);
