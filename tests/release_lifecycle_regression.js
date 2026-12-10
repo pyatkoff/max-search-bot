@@ -278,9 +278,19 @@ async function verifyReleaseSlot() {
     await rejects(()=>selectReleaseRuns(sample,observerContext,read),code,label);
   }
   const otherSource={...observerContext,sha:source};
-  const otherSnapshot={...observerSnapshot,workflow_runs:observerSnapshot.workflow_runs.map(run=>({...run,head_sha:source}))};
-  const otherSelection=await selectReleaseRuns(otherSnapshot,otherSource,async()=>{throw Error('unexpected read');});
-  await rejects(()=>gateState(otherSelection.runs,otherSource),'unclassified_gate','observer on another release');
+  const nextRun={...observerRun,id:9002,head_sha:source};
+  const nextJob={...observerJob,id:9003,run_id:nextRun.id,head_sha:source};
+  const nextSnapshot={total_count:runs.length+1,workflow_runs:[...runs,nextRun]};
+  const readNext=async path=>path==='/actions/runs/9002/attempts/1/jobs?per_page=100'
+    ?{total_count:1,jobs:[nextJob]}:observerRead()(path.replace('?ref='+source,'?ref='+observerSha));
+  const otherSelection=await selectReleaseRuns(nextSnapshot,otherSource,readNext);
+  check(gateState(otherSelection.runs,otherSource),'ready','verified skipped observer on a subsequent release');
+  const queued={...nextSnapshot,workflow_runs:[...runs,{...nextRun,status:'queued',conclusion:null}]};
+  const waiting=await selectReleaseRuns(queued,otherSource,readNext);
+  check(waiting.waiting,true,'wait for an in-flight observer before closing the next release');
+  await rejects(()=>selectReleaseRuns(nextSnapshot,otherSource,
+    path=>observerRead(observerJob,head)(path.replace('?ref='+source,'?ref='+observerSha))),
+    'unclassified_gate','changed observer source on a subsequent release');
   const laterRun={...observerRun,id:48627589890,created_at:'2026-12-10T19:23:42Z',conclusion:'success'};
   const laterJob={...observerJob,id:149442436225,run_id:laterRun.id,conclusion:'success',
     steps:['Set up job','Run actions/checkout@v4','Observe current native CI and canonical read-only admission',
