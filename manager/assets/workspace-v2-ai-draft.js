@@ -162,7 +162,7 @@
     const target=editablePreview()?panel:host;
     if(preparationNotice.parentElement!==target){target.insertBefore(preparationNotice,before);changed=true}
     preparationNotice.classList.toggle('aiPreparationReadonly',readonly);
-    const failed=attempt.phase==='failed',text=failed?(attempt.error==='preparation_queue_full'?'Очередь AI-подсказок занята. Попробуйте подготовить позже.':'Автоматическая подготовка AI-подсказки временно недоступна.'):late?'Подготовка AI-подсказки задерживается.':'✨ Готовлю ответ…';
+    const failed=attempt.phase==='failed',text=failed?(attempt.error==='preparation_queue_full'?'Очередь AI-подсказок занята. Попробуйте подготовить позже.':'Автоматическая подготовка AI-подсказки временно недоступна.'):late?'Подготовка AI-подсказки задерживается.':'AI готовит подсказку автоматически…';
     if(preparationLabel.textContent!==text){preparationLabel.textContent=text;changed=true}
     const retry=failed||late;
     if(preparationRetry.hidden===retry){preparationRetry.hidden=!retry;changed=true}

@@ -780,10 +780,16 @@ The fast Sol response has a 240-token output limit and a two-field schema
 reports cache tokens only when the provider supplies them. The private
 `manager_ghost_sol_metrics` row joins the same preparation job to
 server-side webhook, recording, model start and observed ready times in
-milliseconds. Only a committed usable Sol draft supplies a ready timestamp.
+milliseconds. Only a committed usable draft supplies a ready timestamp.
+`fallback_attempted` separates Qwen fallback from Sol. Sol timings record
+transport time to first byte and total time, with token timing unavailable.
+The existing scheduled shadow reader excludes automatic Ghost Text jobs.
+Their frozen input receipts remain available for offline comparison.
 The UI's `shown` receipt is a separate, second-granularity server event;
 acceptance requires a prior impression and edits require actual input
-after acceptance.
+after acceptance. The existing `ghost-stats` readback reports acceptance
+among shown job/manager pairs and edits among their accepted pairs through
+the end of the observation window. Unobserved acceptance has no rejection label.
 
 The audit stores the text of the first successfully sent manual reply (plain
 text or a media caption) for a shown Sol draft when both texts can be redacted. A Qwen fallback, a generated

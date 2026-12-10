@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS manager_ghost_sol_metrics (
     total_ms INT UNSIGNED NULL,
     input_tokens INT UNSIGNED NULL,
     cached_tokens INT UNSIGNED NULL,
+    fallback_attempted TINYINT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (job_id),
     KEY manager_ghost_sol_metrics_started (request_started_ms),
     CONSTRAINT manager_ghost_sol_metrics_job_fk FOREIGN KEY (job_id) REFERENCES manager_prepared_replies(job_id) ON DELETE CASCADE

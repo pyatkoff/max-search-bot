@@ -77,8 +77,7 @@ final class ManagerAutomaticDraftService
             if($proposal===null){
                 $context=$packet['context'];
                 $images=$packet['image_inputs'];
-                $sol ??= static function(string $instructions,array $context,array $images,bool $fast)use(&$timing,&$requestAt): array {
-                    $requestAt=(int)(microtime(true)*1000);
+                $sol ??= static function(string $instructions,array $context,array $images,bool $fast)use(&$timing): array {
                     return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
                         static function(array $metadata) use (&$timing):void{$timing+=$metadata;});
                 };
@@ -89,6 +88,7 @@ final class ManagerAutomaticDraftService
                     $proposal=self::projectCompact($result,$context,false);
                 }else{
                     ++$calls;
+                    $requestAt=(int)(microtime(true)*1000);
                     $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast]);
                     $proposal=$fast?self::projectCompact($result,$context,false):$result;
                 }
@@ -118,7 +118,7 @@ final class ManagerAutomaticDraftService
                 $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
             );
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
-            if($state==='ready'&&$fallback===0&&!empty($proposal['should_draft']))$readyAt=(int)(microtime(true)*1000);
+            if($state==='ready'&&!empty($proposal['should_draft']))$readyAt=(int)(microtime(true)*1000);
             return compact('state','calls','fallback');
         } finally {
             try {
@@ -127,7 +127,7 @@ final class ManagerAutomaticDraftService
                 try {if($slot!==null)ManagerPreparedReplyService::releaseAutomaticSlot($slot);}
                 finally {ManagerPreparedReplyService::releaseGeneration($cid);}
             }
-            if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing);
+            if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing,$fallback);
             if($state==='stale'){
                 try {
                     $next=ManagerPreparationEligibility::source(ConversationDb::connection(),$cid);
@@ -138,17 +138,17 @@ final class ManagerAutomaticDraftService
         }
     }
 
-    private static function recordMetrics(string $job,int $start,?int $ready,?array $clock,array $timing): void
+    private static function recordMetrics(string $job,int $start,?int $ready,?array $clock,array $timing,int $fallback): void
     {
         try {
             $input=$timing['usage']['input_tokens']??null;
             $cached=$timing['usage']['input_tokens_details']['cached_tokens']??null;
             if($input===null||$cached>$input)$cached=null;
             $q=ConversationDb::connection()->prepare("INSERT INTO manager_ghost_sol_metrics
-                (job_id,request_started_ms,recorded_ms,webhook_ms,ready_observed_ms,ttfb_ms,total_ms,input_tokens,cached_tokens)
-                VALUES (?,?,?,?,?,?,?,?,?)");
+                (job_id,request_started_ms,recorded_ms,webhook_ms,ready_observed_ms,ttfb_ms,total_ms,input_tokens,cached_tokens,fallback_attempted)
+                VALUES (?,?,?,?,?,?,?,?,?,?)");
             $q->execute([$job,$start,$clock['recorded_ms']??null,$clock['received_ms']??null,$ready,
-                $timing['ttfb_ms']??null,$timing['total_ms']??null,$input,$cached]);
+                $timing['ttfb_ms']??null,$timing['total_ms']??null,$input,$cached,$fallback]);
         }catch(Throwable $ignored){/* A metric cannot invalidate a saved suggestion. */}
     }
 
