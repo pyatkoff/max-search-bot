@@ -1,4 +1,5 @@
 'use strict';
+const {isDeepStrictEqual}=require('node:util');
 const {observeReleaseEvent}=require('../tools/release_ci_event');
 const REPOSITORY="pyatkoff/max-search-bot", REPOSITORY_ID=1342493152;
 const WORKFLOWS={
@@ -53,7 +54,14 @@ module.exports=async function fixtureTests(check){
       }
       throw Error("unplanned fixture path");
     };
-    const result=await observeReleaseEvent({event:patch.event||event,policySha:patch.policySha||base,read,admit:async a=>{admitted++;check(a,{repository:REPOSITORY,prNumber:pr,headSha:head,baseSha:base},"canonical exact admission");return {allowed:patch.deny!==true};}});
+    let admissionRequest;
+    const result=await observeReleaseEvent({event:patch.event||event,policySha:patch.policySha||base,read,admit:async a=>{
+      admitted++;
+      admissionRequest=a;
+      return {allowed:patch.deny!==true};
+    }});
+    if(admitted)check(isDeepStrictEqual(admissionRequest,{repository:REPOSITORY,prNumber:pr,headSha:head,baseSha:base}),
+      true,"canonical exact admission");
     check(result.release_authority,false,"observer never authorizes release");
     return {result,admitted};
   }
