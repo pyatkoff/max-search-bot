@@ -925,3 +925,31 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/legacy-diagnose.php"
+
+  stop_exact_telegram_direct_run:
+    if: github.event_name == 'push' && github.actor == 'pyatkoff' && github.event.before == '171e35f6d0294e69205f98e683f6aeb59f7d2b00' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Stop exact run on owner request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="/repos/$GITHUB_REPOSITORY/actions/runs/48439089514"
+          run="$(gh api "$api")"
+          jq -e '.id==48439089514 and .head_sha=="171e35f6d0294e69205f98e683f6aeb59f7d2b00" and .run_attempt==1' <<<"$run" >/dev/null
+          if jq -e '.status!="completed"' <<<"$run" >/dev/null; then
+            gh api --method POST "$api/force-cancel" >/dev/null
+          fi
+          for i in {1..15}; do
+            run="$(gh api "$api")"
+            if jq -e '.status=="completed"' <<<"$run" >/dev/null; then
+              jq '{id,status,conclusion}' <<<"$run"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
