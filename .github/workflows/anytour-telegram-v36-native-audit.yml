@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   legacy-pilot:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '8d0286136190711df6cbd700ca46a505f0a77d2d' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '8d1751d49468d748645f5894c65005e2700a8e56' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
