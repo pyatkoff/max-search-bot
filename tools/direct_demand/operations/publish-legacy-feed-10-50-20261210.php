@@ -8,9 +8,9 @@ const PRICE = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9'
 const PRICE_SLOT = 1796907600;
 const FROM = 1796909160;
 const UNTIL = 1796912700;
-const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy-wave2-v1';
-const LEGACY_TVIDS = [2600,2601,2635,2643,2680,2803,2820,2822,2826,2835,2921,2980,2990,3418,3726,3737,4040,4053,4081,4088,4339,4355,4518,4920,4957,5399,5545,7455,7899,8033,8096,8114,8164,8212,8923,8988,11742,11743,11744,11749,11770,11772,11773,11786,11788,11792,11794,11802,11832,11873];
-const LEGACY_XML_DATE = '2026-12-10 17:13';
+const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy-wave3-v1';
+const LEGACY_TVIDS = [12140,13124,13875,13890,14132,15799,16776,16943,17489,17513,22617,22663,22676,23285,23287,24940,27478,28400,28470,28505,32333,35174,36449,37209,37225,39260,40880,40897,40913,42534,43238,43649,43701,44442,44491,44669,45544,46068,46323,46727,47023,47468,50533,50546,50645,50834,51002,51240,52409,54709];
+const LEGACY_XML_DATE = '2026-12-10 17:17';
 const FEEDS = ['telegram','max','all'];
 
 ini_set('display_errors','0');
@@ -266,7 +266,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         appCheck(); window();
         need(in_array($execution,['inspect','apply'],true),'wrong_execution_mode');
         $raw=base64_decode($encoded,true);
-        need(is_string($raw)&&hash('sha256',$raw)==='c523ede3de1303ef63b13f9d55950f24971bb44b273f8fbfe71aebcc9690723d','pilot_manifest_changed');
+        need(is_string($raw)&&hash('sha256',$raw)==='ae3cc37c7e80907a3251582449fb73d54182f56f10b96dd4cf6bbd411a713f36','pilot_manifest_changed');
         $input=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
         $operation=$input['operation']??'';
         $rows=$input['rows']??[];
@@ -295,7 +295,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
             foreach ($ids as $id) need(!isset($index[$feed]['tg_'.$id])&&!isset($index[$feed]['max_'.$id]),'offer_already_present');
         }
         $oldTelegram=count($index['telegram']); $oldMax=count($index['max']);
-        need($oldTelegram>=1374&&$oldMax>=1115,'prior_feed_coverage_lower');
+        need($oldTelegram>=1424&&$oldMax>=1165,'prior_feed_coverage_lower');
         validateUnion($index,$oldTelegram,$oldMax);
 
         $phase='canonical_and_media';
