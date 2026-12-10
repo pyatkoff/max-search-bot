@@ -1,4 +1,4 @@
-name: "#1566 Continuation inspect the fourth small-channel wave"
+name: "#1566 Continuation inspect the fifth small-channel wave"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   legacy-pilot:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '184f3c42c717e4cc6d68e8abeaaaf1cf329691d1' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '8d0286136190711df6cbd700ca46a505f0a77d2d' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -20,13 +20,13 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48566352649" | jq -e '.head_sha=="9e5e39ba5859bdcfb99c094f254f81a5235b1161" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48567205832" | jq -e '.head_sha=="d945d1884d82843ef0042f66714d801f07535e33" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
           mkdir -p legacy-pilot
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=c7069b150eed78ad3acb653a71d60d5768563a6f" --jq .content | base64 --decode > legacy-pilot/writer.php
-          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave4-inputs.json?ref=c7069b150eed78ad3acb653a71d60d5768563a6f" --jq .content | base64 --decode > legacy-pilot/manifest.json
-          test "$(git hash-object legacy-pilot/writer.php)" = '3cccfad97524645af40ba872fd83f1f9aad94071'
-          printf '%s  %s\n' 'bd162156d6132c1a766cd01d2e2bf14719d7fabd4ca9cb67316180f9d8fc4e69' 'legacy-pilot/manifest.json' | sha256sum --check
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=495febba36fdf8160d208afa1b1fd439819eda5c" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave5-inputs.json?ref=495febba36fdf8160d208afa1b1fd439819eda5c" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '190c33212ee43ae2a8282e0ab580b9308c2b4d32'
+          printf '%s  %s\n' 'a8e2062f3e948ccc2288b4c973da438ad867796a0afbe3fd13fef984f5a67ac4' 'legacy-pilot/manifest.json' | sha256sum --check
           python3 - <<'PY'
           from base64 import b64encode
           from pathlib import Path
@@ -80,12 +80,12 @@ jobs:
           ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> legacy-pilot/native.stderr || rc=$?
           cat legacy-pilot/native.json legacy-pilot/native.stderr
           test "$rc" -eq 0
-          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy-wave4-v1" and (.rows|length)<=50 and .xml_files_written==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
+          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy-wave5-v1" and (.rows|length)<=50 and .xml_files_written==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
       - name: Retain the exact batch evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: continuation-small-wave4-inspect
+          name: continuation-small-wave5-inspect
           path: |
             legacy-pilot/native.*
             legacy-pilot/terminal.json
