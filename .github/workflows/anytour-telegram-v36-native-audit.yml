@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   legacy-pilot:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '2833fcc64ea20b640548ee280ee058c31e9c6584' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '184f3c42c717e4cc6d68e8abeaaaf1cf329691d1' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -23,9 +23,9 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/48566352649" | jq -e '.head_sha=="9e5e39ba5859bdcfb99c094f254f81a5235b1161" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
           mkdir -p legacy-pilot
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=54cd8670fd885d23725c1f06c45056cbdb9578d3" --jq .content | base64 --decode > legacy-pilot/writer.php
-          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave4-inputs.json?ref=54cd8670fd885d23725c1f06c45056cbdb9578d3" --jq .content | base64 --decode > legacy-pilot/manifest.json
-          test "$(git hash-object legacy-pilot/writer.php)" = '2f44b0913e8efcd277a226c45bb986ea8e97105e'
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=c7069b150eed78ad3acb653a71d60d5768563a6f" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave4-inputs.json?ref=c7069b150eed78ad3acb653a71d60d5768563a6f" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '3cccfad97524645af40ba872fd83f1f9aad94071'
           printf '%s  %s\n' 'bd162156d6132c1a766cd01d2e2bf14719d7fabd4ca9cb67316180f9d8fc4e69' 'legacy-pilot/manifest.json' | sha256sum --check
           python3 - <<'PY'
           from base64 import b64encode
