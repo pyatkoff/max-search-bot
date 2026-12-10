@@ -380,6 +380,21 @@ function hook_flush_feed_batch(array &$state,$lock,string $installed,array &$out
                 }
                 $confirmed[$tv]=monitor_price_confirmed_journal($journal,$redirect,monitor_price_time($pair['post_started_at']));
             }
+            $redirect=monitor_price_tv50261_recovery_binding($binding);
+            if($redirect!==null){
+                $canonical=$publication(4255);
+                $target=$redirect['destinations']['telegram'];
+                hook_need(($canonical['state']??null)==='sent'&&(int)($canonical['version_id']??0)===22097
+                    &&($canonical['external_message_id']??null)==='1725'
+                    &&($canonical['snapshot']['post_url']??null)===$target
+                    &&(int)($canonical['snapshot']['metadata']['hotel_catalog_id']??0)===50261,
+                    'hook_tv50261_canonical_publication_changed_stop');
+                foreach(['hotel-posts-telegram.xml','hotel-posts-all.xml'] as $name){
+                    hook_need(monitor_hook_telegram_offer_url(hook_read(getcwd().'/feed/'.$name,4000000),'tg_50261')===$target,
+                        'hook_tv50261_canonical_feed_changed_stop');
+                }
+                $confirmed[$tv]=monitor_price_confirmed_journal($journal,$redirect,monitor_price_time($pair['post_started_at']));
+            }
         }
         $fresh[$tv]=$confirmed[$tv];
     }
