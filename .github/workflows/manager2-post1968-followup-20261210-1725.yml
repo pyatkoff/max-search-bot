@@ -1,0 +1,349 @@
+name: Read-only Manager2 PR1968 cohort continuation
+
+on:
+  push:
+    branches: [ops/manager2-post1968-followup-20261210-1725]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+
+concurrency:
+  group: anytour-manager2-post1957-first-native
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 093b0d0fa011811d851b083c2e08af4e9a35403f
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/manager2-post1968-followup-20261210-1725.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/manager2-post1968-followup-20261210-1725' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'style_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/manager2-post1968-followup-20261210-1725')).object.sha === env.GITHUB_SHA,
+              'style_readback_source_changed');
+            const deploy = await get('/actions/runs/48589751053');
+            R.requireValue(deploy.head_sha === env.TARGET_SHA && deploy.event === 'push' &&
+              deploy.run_attempt === 1 && deploy.conclusion === 'success', 'readback_deploy_changed');
+            const location = await R.readRecord(api);
+            const record = location.record;
+            R.requireValue(record.sha === env.TARGET_SHA && record.run_id === '48589751053' &&
+              record.repository_release?.kind === 'installed' &&
+              record.repository_release.application_sha === env.TARGET_SHA &&
+              record.sync === 'success' && record.migration === 'success' &&
+              record.install_checks === 'success' && record.smoke === 'success' && record.diagnostics === 'success',
+              'readback_install_receipt_changed');
+            const closure = record.repository_release.closure;
+            R.requireValue(closure?.binding?.pr === 1968 &&
+              closure.binding.comment_id === 6930365076 &&
+              /^\d+$/.test(closure.run_id),
+              'readback_terminal_binding_missing');
+            const tail = await get('/actions/runs/' + closure.run_id);
+            const steps = await get('/actions/runs/' + closure.run_id + '/jobs');
+            const publisher = await get('/issues/comments/6930365076');
+            R.requireValue(tail.head_sha === env.TARGET_SHA && tail.conclusion === 'success' &&
+              steps.jobs.some(job => job.name === 'release-slot' && job.conclusion === 'success' &&
+                job.steps.some(step => step.name === closure.terminal_step && step.conclusion === 'success')) &&
+              publisher.body.trim() === 'PR1968: установлено, выпуск свободен',
+              'readback_terminal_changed');
+          })().catch(error => {
+            process.stderr.write('style_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Verify served Ghost Text assets and read bounded live measures
+        env:
+          TARGET_SHA: 093b0d0fa011811d851b083c2e08af4e9a35403f
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 100s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" bash -s -- "$root" "$TARGET_SHA" '1796919137' '1796919701' <<'REMOTE'
+          set -euo pipefail
+          cd -P -- "$1"
+          test "$(git rev-parse HEAD)" = "$2"
+          marker="$3"
+          upper="$4"
+          base=https://app.anytoour.ru
+          for asset in manager2/assets/reply-editor.js manager2/assets/manager2.css manager/assets/workspace-v2-ai-draft.js; do
+            expected="$(sha256sum "$asset" | cut -d' ' -f1)"
+            served="$(curl --fail --silent --show-error --proto '=https' --max-time 12 -H 'Cache-Control: no-cache' "$base/$asset" | sha256sum | cut -d' ' -f1)"
+            test "$expected" = "$served"
+            printf 'MANAGER2_GHOST_ASSET %s sha256=%s\n' "$asset" "$served"
+          done
+          receipt_output="$(python3 -B - "$2" "$marker" "$upper" <<'PY'
+          from datetime import datetime, timezone
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+          import tools.deploy_app_writer_state as sealed
+          
+          app = Path.cwd()
+          sha = sys.argv[1]
+          assert sealed.git(app, "rev-parse", "HEAD").decode("ascii").strip() == sha
+          path = app.parent / "max-search-bot-private-logs" / "app-writer-state.json"
+          assert path.is_file() and not path.is_symlink() and path.stat().st_size <= 800000
+          raw = path.read_bytes()
+          r = json.loads(raw)
+          assert r["schema"] == "anytour.app-writer-state.v1" and r["app_sha"] == sha
+          assert r["pending"] == 0 and r["checksum_mismatch"] == 0
+          assert r["dependencies_sha256"] == sealed.inventory(app, sha)
+          assert sealed.git(app, "rev-parse", "HEAD").decode("ascii").strip() == sha and path.read_bytes() == raw
+          ns = path.stat().st_mtime_ns
+          installed = ns // 1000000000
+          assert int(sys.argv[2]) <= installed <= int(sys.argv[3])
+          receipt_time = datetime.fromtimestamp(installed, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + f".{ns % 1000000000:09d}Z"
+          print((ns + 999999) // 1000000)
+          print("APP_WRITER_RECEIPT " + json.dumps({
+              "install_time_epoch": installed, "publication_utc": receipt_time,
+              "schema": r["schema"], "app_sha": sha, "pending": 0, "checksum_mismatch": 0,
+              "dependencies": len(r["dependencies_sha256"]), "sha256": hashlib.sha256(raw).hexdigest(),
+          }))
+          PY
+          )"
+          installed_at="${receipt_output%%$'\n'*}"
+          printf '%s\n' "${receipt_output#*$'\n'}"
+          printf 'MANAGER2_QWEN_PILOT '
+          timeout 20s php tools/manager_qwen_shadow.php pilot-status
+          MANAGER2_POSTCHECK_SINCE="$installed_at" timeout 35s php -d display_errors=stderr <<'PHP'
+          <?php
+          declare(strict_types=1);
+          try {
+              $cut = filter_var(getenv('MANAGER2_POSTCHECK_SINCE'), FILTER_VALIDATE_INT);
+              $oldEnd = 1796921239878;
+              $firstMax = 1796919765950;
+              $now = (int)(microtime(true) * 1000);
+              if ($cut !== 1796919488156 || $oldEnd >= $now || $now - $cut > 10800000) exit(2);
+              require_once getcwd().'/config.php';
+              require_once getcwd().'/services/ManagerAutomaticDraftService.php';
+              require_once getcwd().'/services/ManagerGhostTextTelemetry.php';
+              $pdo = ConversationDb::connection();
+              $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+              ProjectAccessService::initializeReadOnly();
+              $pdo->beginTransaction();
+              $customer = ManagerPreparationEligibility::customerSql('m', 'mysql');
+              $internal = InternalOwnerDialogueScope::conversationSql('c');
+              $rows = $pdo->query("SELECT /*+ MAX_EXECUTION_TIME(2000) */ m.id,c.id cid,m.channel,m.metadata_json
+                  FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                  WHERE c.project_key='anytour' AND c.is_test=0 AND NOT ($internal)
+                    AND m.channel IN ('max','telegram') AND $customer ORDER BY m.id DESC LIMIT 201")->fetchAll(PDO::FETCH_ASSOC);
+              $old = $new = [];
+              $past = false;
+              $unclocked = $crossing = $newBoundary = 0;
+              foreach ($rows as $row) {
+                  $sec = ConversationRecordClock::read($row['metadata_json']);
+                  if ($sec === null) {
+                      if (!$past) ++$unclocked;
+                      continue;
+                  }
+                  if (($sec + 1) * 1000 <= $cut) { $past = true; continue; }
+                  $clock = ManagerAutomaticDraftDispatch::webhookMilliseconds($row['metadata_json']);
+                  if (($clock === null && $sec * 1000 < $cut) ||
+                      ($clock !== null && ($clock['recorded_ms'] < $cut || $clock['received_ms'] < $cut))) {
+                      ++$crossing; continue;
+                  }
+                  $at = $clock['recorded_ms'] ?? $sec * 1000;
+                  if ($at > $now) continue;
+                  if ($at <= $oldEnd && $clock === null && $at + 999 > $oldEnd) {
+                      ++$newBoundary; continue;
+                  }
+                  $row = [$at, (int)$row['id'], (int)$row['cid'], $row['channel'], $clock];
+                  if ($at <= $oldEnd) $old[] = $row; else $new[] = $row;
+              }
+              $sort = static fn(array $a, array $b): int => [$a[0],$a[1]] <=> [$b[0],$b[1]];
+              usort($old, $sort);
+              usort($new, $sort);
+              $covered = $past || count($rows) < 201;
+              $verifiedOld = $covered && $unclocked === 0 && $crossing === 0 && $newBoundary === 0 && count($old) === 39;
+              $history = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(1000) */ event_type,actor_id,payload_json FROM conversation_events
+                  WHERE conversation_id=? AND event_type IN ('waiting_manager','ai_resumed','manager_taken','manager_reassigned',
+                  'manager_selection_referral','manager_released','conversation_closed','conversation_reopened') ORDER BY id DESC LIMIT 32");
+              $job = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(1000) */ p.status,p.created_at,p.worker_started_at,p.prepared_at,p.proposal_sha256,
+                  SUBSTR(p.proposal_json,1,32769) proposal_json,g.request_started_ms,g.webhook_ms,g.recorded_ms,g.ready_observed_ms,
+                  g.ttfb_ms,g.total_ms,g.input_tokens,g.cached_tokens,g.fallback_attempted,
+                  EXISTS(SELECT 1 FROM manager_prepared_reply_input_links l JOIN manager_prepared_reply_inputs i
+                  ON i.receipt_id=l.receipt_id AND i.job_id=p.job_id WHERE l.job_id=p.job_id AND i.admin_id=0
+                  AND i.connection_id=REPEAT('0',32) AND i.packet_sha256=SHA2(i.packet_json,256)) sol_receipt
+                  FROM manager_prepared_replies p LEFT JOIN manager_ghost_sol_metrics g ON g.job_id=p.job_id
+                  WHERE p.job_id=? AND p.conversation_id=? AND p.project_key='anytour'");
+              $iso = static fn(int $ms): string => gmdate('Y-m-d\TH:i:s',intdiv($ms,1000)).sprintf('.%03dZ',$ms%1000);
+              $second = static function(mixed $value): ?int {
+                  if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$value)) return null;
+                  $stamp = strtotime($value.' UTC');
+                  return $stamp === false || $stamp <= 946684800 ? null : $stamp * 1000;
+              };
+              $read = static function(array $item,int $until) use ($history,$job,$second,$iso): array {
+                  [$at,$mid,$cid,$channel,$clock]=$item;
+                  $ownerLane = 'unknown';
+                  $history->execute([$cid]);
+                  $events = $history->fetchAll(PDO::FETCH_ASSOC);
+                  $history->closeCursor();
+                  foreach ($events as $ev) {
+                      $when=ConversationRecordClock::read($ev['payload_json']);
+                      if ($when===null || $when===intdiv($at,1000)) break;
+                      if ($when>intdiv($at,1000)) continue;
+                      $ownerLane=match($ev['event_type']) {
+                          'waiting_manager'=>'waiting','manager_taken','manager_reassigned','manager_selection_referral'=>'mine',
+                          'ai_resumed','conversation_closed'=>'outside',default=>'unknown'};
+                      break;
+                  }
+                  $job->execute([ManagerPreparedReplyService::automaticJobId($cid,$mid),$cid]);
+                  $j=$job->fetch(PDO::FETCH_ASSOC) ?: [];
+                  $job->closeCursor();
+                  $enqueue=$second($j['created_at']??null);
+                  $claim=$second($j['worker_started_at']??null);
+                  $prepared=$second($j['prepared_at']??null);
+                  $status=$j['status']??'missing';
+                  $status=in_array($status,['ready','pending','missing','failed','expired','superseded','cancelled'],true)?$status:'other';
+                  $eligible=$enqueue!==null && $enqueue+999 >= $at && $enqueue <= $until;
+                  $eligibility=$eligible?'eligible':($ownerLane==='outside'?'outside':'unknown');
+                  $raw=$j['proposal_json']??null;
+                  $hash=$j['proposal_sha256']??null;
+                  $proposal=is_string($raw)&&is_string($hash)&&hash_equals($hash,hash('sha256',$raw))?json_decode($raw,true,16):null;
+                  $matching=$clock!==null&&(int)($j['recorded_ms']??0)===$at&&(int)($j['webhook_ms']??0)===$clock['received_ms'];
+                  $observed=(int)($j['ready_observed_ms']??0);
+                  $readyInWindow=$eligible && $status==='ready' && is_array($proposal) && $prepared!==null &&
+                      $prepared+999 >= $at && ($matching && $observed>=$at ? $observed<=$until : $prepared+999<=$until);
+                  $should=$readyInWindow?($proposal['should_draft']??null):null;
+                  $action=$readyInWindow?($proposal['next_action']??null):null;
+                  $ready=$should===true&&is_string($action)&&$action!=='no_contact'&&is_string($proposal['draft']??null)&&trim($proposal['draft'])!=='';
+                  $started=(int)($j['request_started_ms']??0);
+                  $goodStart=$eligible&&$matching&&$started>=$at&&$started<=$until;
+                  $goodReady=$ready&&$matching&&$observed>=$at&&$observed<=$until;
+                  $fallback=$goodStart&&isset($j['fallback_attempted'])?(bool)$j['fallback_attempted']:null;
+                  $start=$goodStart?$started:null;
+                  $finish=$goodReady?$observed:null;
+                  $webhook=$clock['received_ms']??null;
+                  $marks=['webhook'=>$webhook===null?null:[$webhook,$webhook],'recorded'=>$clock===null?[$at,$at+999]:[$at,$at],
+                      'enqueued'=>$eligible?[$enqueue,$enqueue+999]:null,
+                      'claimed'=>$eligible&&$claim!==null&&$claim+999 >= $at&&$claim<=$until?[$claim,$claim+999]:null,
+                      'sol_requested'=>$start===null?null:[$start,$start],'ready'=>$finish===null?null:[$finish,$finish]];
+                  if ($finish===null&&$ready&&$prepared!==null) $marks['ready']=[$prepared,$prepared+999];
+                  $segments=[];
+                  foreach ([['webhook','recorded'],['recorded','enqueued'],['enqueued','claimed'],['claimed','sol_requested'],
+                      ['sol_requested','ready'],['webhook','ready']] as [$from,$to]) {
+                      $a=$marks[$from]; $b=$marks[$to];
+                      $segments[$from.'_to_'.$to]=$a===null||$b===null||$b[1]<$a[0]?null:[max(0,$b[0]-$a[1]),$b[1]-$a[0]];
+                  }
+                  $cached=(int)($j['cached_tokens']??-1);$tokens=(int)($j['input_tokens']??0);
+                  $cache=$goodStart&&$tokens>0&&$cached>=0&&$cached<=$tokens?[$cached,$tokens]:null;
+                  return ['channel'=>$channel,'lane'=>$ownerLane,'eligibility'=>$eligibility,'job_status'=>$status,'usable'=>$ready,
+                      'should_draft_false'=>$should===false,'no_contact'=>$action==='no_contact','fallback_attempted'=>$fallback,
+                      'sol_receipt'=>$goodStart&&(int)($j['sol_receipt']??0)===1,'cache'=>$cache,'segments_ms'=>$segments,
+                      'marks_utc'=>array_map(static fn(?array $mark)=>$mark===null?null:[$iso($mark[0]),$iso($mark[1])],$marks),
+                      'sol_transport_ttfb_ms'=>$goodStart&&isset($j['ttfb_ms'])?(int)$j['ttfb_ms']:null,
+                      'sol_transport_total_ms'=>$goodStart&&isset($j['total_ms'])?(int)$j['total_ms']:null];
+              };
+              $aggregate = static function(array $results): array {
+                  $out=['checked'=>count($results),'lanes'=>[],'cache'=>['observations'=>0,'hits'=>0,'cached_tokens'=>0,'input_tokens'=>0],
+                      'fallback'=>['attempted'=>0,'not_attempted'=>0,'unknown'=>0],'stages_ms'=>[],'job_status'=>[]];
+                  $samples=[];
+                  foreach ($results as $r) {
+                      $lane=$r['lane'];
+                      $out['lanes'][$lane]??=['natural'=>0,'eligible'=>0,'usable'=>0,'eligibility_unknown'=>0,'outside'=>0,'no_contact'=>0,'should_draft_false'=>0];
+                      ++$out['lanes'][$lane]['natural'];
+                      ++$out['lanes'][$lane][$r['eligibility']==='unknown'?'eligibility_unknown':$r['eligibility']];
+                      foreach (['usable','no_contact','should_draft_false'] as $k) $out['lanes'][$lane][$k]+=(int)$r[$k];
+                      $status=$r['job_status'];
+                      $out['job_status'][$status]=($out['job_status'][$status]??0)+1;
+                      if ($r['cache']!==null) {
+                          [$cached,$total]=$r['cache'];
+                          ++$out['cache']['observations'];
+                          $out['cache']['hits']+=(int)($cached>0);$out['cache']['cached_tokens']+=$cached;$out['cache']['input_tokens']+=$total;
+                      }
+                      if ($r['eligibility']==='eligible') {
+                          $fb=$r['fallback_attempted'];
+                          ++$out['fallback'][$fb===null?'unknown':($fb?'attempted':'not_attempted')];
+                      }
+                      foreach ($r['segments_ms'] as $k=>$bounds) {
+                          if ($bounds!==null) $samples[$lane][$k][]=$bounds;
+                      }
+                  }
+                  foreach ($samples as $lane=>$paths) foreach ($paths as $k=>$values) {
+                      $lo=array_column($values,0);$hi=array_column($values,1);sort($lo);sort($hi);$n=count($values);
+                      $agg=['n'=>$n];
+                      foreach ([50,90,95] as $p) {$i=(int)ceil($n*$p/100)-1;$agg['p'.$p]=[$lo[$i],$hi[$i]];}
+                      $out['stages_ms'][$lane][$k]=$agg;
+                  }
+                  return $out;
+              };
+              $lateOld=[];$first=null;
+              if ($verifiedOld) {
+                  foreach (array_slice($old,24) as $item) $lateOld[]=$read($item,$oldEnd);
+              }
+              $exact=array_values(array_filter($old,static fn(array $row):bool=>$row[0]===$firstMax&&$row[3]==='max'));
+              if (count($exact)===1) $first=$read($exact[0],$oldEnd);
+              if ($first!==null && (($first['marks_utc']['webhook'][0]??null)!=='2026-12-10T16:22:45.941Z' ||
+                  ($first['marks_utc']['ready'][0]??null)!=='2026-12-10T16:23:06.018Z')) $first=null;
+              $checkedNew=[];
+              foreach (array_slice($new,0,85) as $item) $checkedNew[]=$read($item,$now);
+              $newCards=$aggregate($checkedNew);
+              $ui=ManagerGhostTextTelemetry::stats($pdo,intdiv($oldEnd,1000)+1,intdiv($now,1000));
+              $pdo->rollBack();
+              echo 'MANAGER2_STAGE1_FOLLOWUP '.json_encode(['old_tail_to_utc'=>$iso($oldEnd),'old_natural_reconstructed'=>count($old),
+                  'old_confirmed_order_and_coverage'=>$verifiedOld,'old_tail'=>$aggregate($lateOld),'exact_old_max'=>$first,
+                  'new_from_utc'=>$iso($oldEnd+1),'new_to_utc'=>$iso($now),'new_natural'=>count($new),'lower_boundary_covered'=>$covered,
+                  'unclocked_near_window'=>$unclocked,'install_boundary_excluded'=>$crossing,'window_boundary_unassigned'=>$newBoundary,
+                  'new'=>$newCards,'ui'=>$ui,'ui_excludes_partial_boundary_seconds'=>true],JSON_THROW_ON_ERROR)."\n";
+          } catch (Throwable $e) {
+              fwrite(STDERR,"manager2_stage1_followup_unavailable ".get_class($e)."\n");
+              exit(3);
+          }
+          PHP
+          test "$(git rev-parse HEAD)" = "$2"
+          REMOTE
