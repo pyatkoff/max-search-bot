@@ -522,3 +522,129 @@ jobs:
       - name: Delete runner-local key and request material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/tg-step2-apply.php"
+
+  tg_all_confirmed_destinations:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '7c7a709a4709ea826e7bb4568e4ec3a5f6485e9c' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Apply 180 confirmed hotel destinations to TG and ALL in one guarded operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'b856d86c32f4db8e73ff0b451c125a6293e4a10f'
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e '.body == "PR1973: установлено, выпуск свободен" and .user.id == 226193297 and .author_association == "OWNER"' >/dev/null
+          mkdir result
+          code=tools/direct_demand/operations
+          manifest="$code/tg-step21-feed-pair-inputs.json"
+          digest=23d6b06181bd1f71e3575a7ce50bd7f9aa6ca7169ebe887d406aac5a6eebca7f
+          printf '%s  %s\n' "$digest" "$manifest" | sha256sum --check
+          {
+            cat "$code/tg-step21-feed-pair-writer.php"
+            printf "\napplyFeedPair(base64_decode('%s',true),'%s');\n" "$(base64 -w0 "$manifest")" "$digest"
+          } > "$RUNNER_TEMP/tg-step2-apply.php"
+          php -l "$RUNNER_TEMP/tg-step2-apply.php"
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          set +e
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < "$RUNNER_TEMP/tg-step2-apply.php" > result/receipt.json
+          code="$?"
+          set -e
+          cat result/receipt.json
+          test "$code" -eq 0
+          jq -e '.status == "committed" and .updated_rows == 180 and .files_written == ["hotel-posts-telegram.xml","hotel-posts-all.xml"] and .provider_writes == 0 and .price_writes == 0 and .route_writes == 0' result/receipt.json >/dev/null
+      - name: Verify publicly served TG and ALL and unchanged MAX
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,urllib.request,xml.etree.ElementTree as ET
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          receipt=json.loads(Path('result/receipt.json').read_text())
+          plan=json.loads(Path('tools/direct_demand/operations/tg-step21-feed-pair-inputs.json').read_text())
+          expected=receipt['hashes']
+          def load(k):
+              url='https://app.anytoour.ru/feed/hotel-posts-'+k+'.xml'
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'Cache-Control':'no-cache'}),timeout=15) as r:
+                  b=r.read(4000001)
+              assert hashlib.sha256(b).hexdigest()==expected[k],k
+              return k,b
+          with ThreadPoolExecutor(3) as pool:
+              files=dict(pool.map(load,expected))
+          keyed={}
+          expected_count={'telegram':1589,'all':2919,'max':1330}
+          for name,body in files.items():
+              offers=list(ET.fromstring(body).iter('offer'))
+              keyed[name]={e.get('id'):e for e in offers}
+              assert len(offers)==len(keyed[name])==expected_count[name]
+              assert all((c.text or '').strip() for e in offers for c in e)
+          tg_urls={k:e.findtext('url') for k,e in keyed['telegram'].items()}
+          all_tg_urls={k:e.findtext('url') for k,e in keyed['all'].items() if k.startswith('tg_')}
+          assert tg_urls==all_tg_urls
+          large={k:v for k,v in tg_urls.items() if v.startswith('https://t.me/anytour/')}
+          assert len(large)==len(set(large.values()))==477
+          known_removed={'https://t.me/anytour/'+str(i) for i in range(1820,1835)}
+          assert known_removed.isdisjoint(large.values())
+          for r in plan['rows']:
+              key='tg_'+str(r['tvid'])
+              assert large[key]=='https://t.me/anytour/'+str(r['mid'])
+              for name in ('telegram','all'):
+                  e=keyed[name][key]
+                  values=[i.text for i in e.findall('param') if i.get('name')=='Catalog ID']
+                  assert values==[str(r['catalog_id'])]
+          p={'offers':expected_count,'big_channel_offers_in_both':len(large),'updated_rows':len(plan['rows']),
+             'matching_telegram_offer_urls':len(tg_urls),'duplicate_offer_ids':0,'empty_present_fields':0,
+             'known_deleted_mid_links':0,'hashes':expected}
+          Path('result/public-readback.json').write_text(json.dumps(p)+'\n')
+          print(json.dumps(p))
+          PY
+      - name: Save native receipt and public readback
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-step21-180-tg-all-feed-pair
+          path: result/
+          if-no-files-found: warn
+      - name: Delete runner-local key and request material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/tg-step2-apply.php"
