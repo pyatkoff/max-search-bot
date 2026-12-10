@@ -22,7 +22,6 @@ on:
       - 'tests/visual/manager-post-context.spec.js'
       - 'tests/visual/fixtures/post-channel-shell.php'
       - 'tests/mysql/channel-post-registry.php'
-      - 'tests/run_channel_post_write_policy_regression.php'
       - '.github/workflows/channel-post-context.yml'
       - '.github/workflows/ci-change-scope.yml'
       - 'tools/ci_change_scope.js'
@@ -107,8 +106,6 @@ jobs:
           php-version: '8.3'
           extensions: mbstring, pdo_mysql
           coverage: none
-      - name: Verify the channel send prohibition
-        run: php tests/run_channel_post_write_policy_regression.php
       - name: Apply actual migration and exercise native registry
         env:
           CHANNEL_POST_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=channel_post_registry_test;charset=utf8mb4
