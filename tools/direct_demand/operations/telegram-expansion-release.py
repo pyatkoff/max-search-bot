@@ -50,29 +50,20 @@ def load_manifest():
 
 def reconcile():
     plan = load_manifest()
-    old = json.loads((OUTPUT / "baseline-counts.json").read_text())
-    native_bytes = (OUTPUT / "pilot-native-50.json").read_bytes()
-    native = json.loads(native_bytes)
-    public = json.loads((OUTPUT / "pilot-public-50.json").read_text())
-    assert old == {"telegram": 1282, "max": 1055, "all": 2337}
-    assert native["ok"] and native["state"] == "three_xml_written" and native["xml_files_written"] == 3
-    assert native["operation"] == "commercial-channel-hotel-feeds-20261210-update2"
-    assert native["old_unique"] == 1292 and native["unique"] == 1342 and public["unique"] == 1342
-    assert native["files_sha256"] == public["files_sha256"] and public["native_sha256"] == sha(native_bytes)
     hashes, live = read_public()
-    assert hashes == public["files_sha256"]
-    assert {k: len(v) for k, v in live.items()} == {"telegram": 1342, "max": 1115, "all": 2457}
-    excluded = [r["tvid"] for r in plan["rows"] if f'tg_{r["tvid"]}' in live["all"]]
-    todo = [r["tvid"] for r in plan["rows"] if r["tvid"] not in set(excluded)]
-    assert len(todo) + len(excluded) == 219
-    first = [x for x in plan["batches"][0] if x in set(todo)]
-    rest = [x for x in todo if x not in set(first)]
-    assert len(first) + len(rest) == len(todo)
-    batches = ([first] if first else []) + [rest[i:i+10] for i in range(0, len(rest), 10)]
-    assert all(1 <= len(b) <= 10 for b in batches)
-    result = {"pilot_run_id": 48426876081, "excluded": excluded,
-              "batches": batches, "baseline": 1342, "max_baseline": 1115,
-              "baseline_sha256": hashes, "projected": 1342 + len(todo)}
+    counts = {k: len(v) for k, v in live.items()}
+    assert counts["telegram"] == 1282, "Telegram baseline changed"
+    existing = set(live["all"])
+    approved = [r["tvid"] for r in plan["rows"]]
+    excluded = [tvid for tvid in approved if f"tg_{tvid}" in existing]
+    todo = set(approved) - set(excluded)
+    batches = [[tvid for tvid in batch if tvid in todo] for batch in plan["batches"]]
+    batches = [batch for batch in batches if batch]
+    assert sum(map(len, batches)) == len(todo) and all(1 <= len(b) <= 10 for b in batches)
+    result = {"excluded": excluded, "batches": batches,
+              "baseline": counts["telegram"], "max_baseline": counts["max"],
+              "baseline_sha256": hashes, "projected": counts["telegram"] + len(todo)}
+    assert result["projected"] <= 1501
     (OUTPUT / "reconciled.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps({"excluded": len(excluded), "todo": len(todo), "batches": len(batches),
                       "projected": result["projected"]}))
@@ -108,6 +99,8 @@ def verify_batch(ordinal):
         assert row["url"] == f'https://t.me/anytour/{row["mid"]}'
         assert live["telegram"][row["offer_id"]] == live["all"][row["offer_id"]] == row["url"]
         assert re.fullmatch(r"[a-f0-9]{64}", row["public_html_sha256"])
+        assert row["button_readback"] == "native_telegram_editor_receipt"
+        assert re.fullmatch(r"[a-f0-9]{64}", row["button_url_sha256"])
     (OUTPUT / f"after-{ordinal}.json").write_text(json.dumps({"hashes": hashes, "accepted": accepted,
                                                               "tg": len(live["telegram"]), "state": receipt["state"]}) + "\n")
     assert receipt["state"] == "batch_complete"

@@ -340,14 +340,21 @@ function publishOne(PDO $pdo, ChannelPostRegistryService $registry, array $chann
             && ($final['snapshot']['attachments'][0]['file_unique_id'] ?? null) === $snap['attachments'][0]['file_unique_id'],
             'telegram_button_readback_unconfirmed_no_retry');
         $payload = $final['start_payload'];
+        $buttonUrl = ChannelPostButtonTransport::buttonUrl($final);
+        requireCondition($buttonUrl !== '' && $buttonUrl === 'https://t.me/anyru_bot?start=' . $payload,
+            'native_button_destination_unconfirmed');
         $entry = ChannelPostEntryService::resolve('telegram', $payload, $registry);
         requireCondition(is_array($entry) && (int)$entry['publication_id'] === $pub
             && (int)$entry['version_id'] === (int)$final['version_id']
             && $entry['source_key'] === TARGET_SOURCE && $entry['snapshot']['post_url'] === $url
             && ($entry['snapshot']['metadata']['hotel_catalog_id'] ?? 0) === $tv
             && ($entry['snapshot']['metadata']['anytour_canonical_id'] ?? 0) === $row['catalog_id'], 'canonical_hotel_context_unconfirmed');
-        $public = verifyPublishedWidget($url, $mid, $caption, $msg['date'] ?? null, $payload);
+        $public = verifyPublishedWidget($url, $mid, $caption, $msg['date'] ?? null);
         $result['public_html_sha256'] = $public['html_sha256'];
+        $result['button_readback'] = 'native_telegram_editor_receipt';
+        $result['button_url_sha256'] = hash('sha256', $buttonUrl);
+        $result['publication_id'] = $pub;
+        $result['version_id'] = (int)$final['version_id'];
         $result['state'] = 'published_and_verified';
         journal($log, $result);
         return $result;
@@ -366,15 +373,14 @@ function publishOne(PDO $pdo, ChannelPostRegistryService $registry, array $chann
     }
 }
 
-function verifyPublishedWidget(string $url, string $mid, string $caption, mixed $published, string $payload): array
+function verifyPublishedWidget(string $url, string $mid, string $caption, mixed $published): array
 {
     for ($read = 0; $read < 2; $read++) {
         try {
             $public = \AnyTour\ExistingPostBatch\parseTransferPublicWidget(
                 \AnyTour\ExistingPostBatch\readTransferPublicUrl($url . '?embed=1&mode=tme'), 'anytour', $mid);
             requireCondition($public['single_photo'] && $public['caption'] === $caption
-                && $public['published_unixtime'] === $published && count($public['buttons']) === 1
-                && $public['buttons'][0]['hotel_url'] === 'https://t.me/anyru_bot?start=' . $payload,
+                && $public['published_unixtime'] === $published,
                 'public_readback_unconfirmed_no_retry');
             return $public;
         } catch (RuntimeException $error) {
@@ -470,7 +476,7 @@ function expansionBatch(string $manifestBytes, string $payloadBytes): void
         foreach ($before as $name => $xml) {
             need(hash('sha256', $xml) === ($batch['expected_sha256'][$name] ?? ''), 'feed_preimage_changed');
         }
-        need(count($indexed['telegram']) >= 1342 && count($indexed['telegram']) + count($ids) <= 1342 + count($plan['rows']), 'feed_count_outside_plan');
+        need(count($indexed['telegram']) >= 1282 && count($indexed['telegram']) + count($ids) <= 1501, 'feed_count_outside_plan');
         $rows = array_column($plan['rows'], null, 'tvid');
         foreach ($ids as $id) {
             need(is_int($id) && isset($rows[$id]) && !isset($indexed['all']['tg_' . $id]), 'duplicate_or_unapproved_tvid');

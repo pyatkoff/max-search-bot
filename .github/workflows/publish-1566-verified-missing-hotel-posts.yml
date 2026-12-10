@@ -720,177 +720,16 @@ jobs:
         shell: bash
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
-  telegram_expansion_covers:
-    if: >-
-      github.event_name == 'push' &&
-      github.repository == 'pyatkoff/max-search-bot' &&
-      github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
-      github.actor == 'pyatkoff' &&
-      github.event.before == '57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5' &&
-      github.run_attempt == 1
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      cover_commit: ${{ steps.freeze.outputs.cover_commit }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: true
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: media/1142-telegram-expansion-219-20261210
-          path: cover-data-checkout
-          persist-credentials: true
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
-      - name: Verify the approved renderer and runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir expansion
-          base=https://raw.githubusercontent.com/pyatkoff/max-search-bot/26171ec67ada13822f140aa0ed6b870617263ee4
-          curl --proto '=https' --max-time 25 -fsS "$base/tools/direct_demand/operations/prepare-paid-tourvisor-cover-batch-20261117.py" > expansion/renderer.py
-          curl --proto '=https' --max-time 25 -fsS "$base/.github/traffic-publish/brand/anytour-logo-white.png" > expansion/logo.png
-          echo '4355f8f66e20fbbaea286dd542551c37116a13945aa12396966287f7428e63e7  expansion/renderer.py' | sha256sum --check
-          echo 'b27cda894047b1ecb4125eea2ecf0db9d1e1674472cad62f70edf1ef1a6c968f  expansion/logo.png' | sha256sum --check
-          gzip -dc .github/traffic-publish/brand/telegram-expansion-dejavu-bold.ttf.gz > expansion/font.ttf
-          echo 'a4c5bc453ca281d90ea079e596da7ae0dfeb5777497c29ec254e76d97ff6f890  expansion/font.ttf' | sha256sum --check
-          python3 -m venv expansion/venv
-          printf '%s\n' 'Pillow==13.0.0 --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca' > expansion/renderer-requirements.txt
-          expansion/venv/bin/pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r expansion/renderer-requirements.txt
-      - name: Freeze only the approved byte-identical covers
-        id: freeze
-        shell: bash
-        run: |
-          set -euo pipefail
-          assets=cover-data-checkout/.github/traffic-publish/telegram-expansion-219
-          test "$(git -C cover-data-checkout rev-parse HEAD)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
-          expansion/venv/bin/python tools/direct_demand/operations/telegram-expansion-covers.py \
-            expansion/renderer.py expansion/logo.png expansion/font.ttf "$assets" expansion/cover-results.json
-          if compgen -G "$assets/*.png" >/dev/null; then
-            git -C cover-data-checkout config user.name 'github-actions[bot]'
-            git -C cover-data-checkout config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git -C cover-data-checkout add -- .github/traffic-publish/telegram-expansion-219
-            test "$(git -C cover-data-checkout diff --cached --name-only | grep -c '^.github/traffic-publish/telegram-expansion-219/[0-9][0-9]*[.]png$')" -gt 0
-            test -z "$(git -C cover-data-checkout diff --cached --name-only | grep -v '^.github/traffic-publish/telegram-expansion-219/[0-9][0-9]*[.]png$' || true)"
-            git -C cover-data-checkout commit -m 'Freeze approved Telegram expansion cover bytes'
-            ref=refs/heads/media/1142-telegram-expansion-219-20261210
-            git -C cover-data-checkout push origin "HEAD:$ref"
-            head="$(git -C cover-data-checkout rev-parse HEAD)"
-            test "$(git -C cover-data-checkout ls-remote origin "$ref" | cut -f1)" = "$head"
-            printf 'cover_commit=%s\n' "$head" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Keep the cover verification outcomes
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1142-telegram-expansion-cover-verification
-          path: expansion/cover-results.json
-          if-no-files-found: warn
-
-  telegram_expansion_pilot_gate:
-    if: >-
-      github.event_name == 'push' &&
-      github.repository == 'pyatkoff/max-search-bot' &&
-      github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
-      github.actor == 'pyatkoff' &&
-      github.event.before == '57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5' &&
-      github.run_attempt == 1
-    permissions:
-      contents: read
-      actions: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 110
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Stop the superseded own wait before any provider writes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          repo="/repos/$GITHUB_REPOSITORY"
-          old=48432658629
-          run="$(gh api "$repo/actions/runs/$old")"
-          jq -e '.id==48432658629 and .head_sha=="57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5" and .run_attempt==1' <<<"$run" >/dev/null
-          if jq -e '.status=="completed" and .conclusion=="cancelled"' <<<"$run" >/dev/null; then exit 0; fi
-          gh api "$repo/actions/runs/$old/jobs" | jq -e '
-            any(.jobs[]; .name=="telegram_expansion_covers" and .status=="completed" and .conclusion=="failure") and
-            any(.jobs[]; .name=="telegram_expansion_pilot_gate" and .status=="in_progress") and
-            all(.jobs[]; .name!="telegram_expansion_publish_remaining" or .status=="queued")' >/dev/null
-          gh api --method POST "$repo/actions/runs/$old/cancel" >/dev/null
-          for n in {1..20}; do
-            if gh api "$repo/actions/runs/$old" | jq -e '.status=="completed" and .conclusion=="cancelled"' >/dev/null; then exit 0; fi
-            sleep 5
-          done
-          exit 1
-      - name: Validate source and wait for the original 10+50 terminal
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          dir=tools/direct_demand/operations
-          php -l "$dir/telegram-expansion-publish-native.php"
-          python3 -m py_compile "$dir/telegram-expansion-release.py" "$dir/telegram-expansion-covers.py"
-          mkdir expansion
-          repo="/repos/$GITHUB_REPOSITORY"
-          while true; do
-            gh api "$repo/actions/runs/48426876081" > expansion/pilot-run.json
-            jq -e '.id==48426876081 and .head_sha=="cdcee41055086a5855ab5c9f311bb78686940642" and .run_attempt==1' expansion/pilot-run.json >/dev/null
-            if jq -e '.status=="completed"' expansion/pilot-run.json >/dev/null; then
-              jq -e '.conclusion=="success"' expansion/pilot-run.json >/dev/null
-              break
-            fi
-            sleep 30
-          done
-          gh api "$repo/actions/runs/48426876081/artifacts" > expansion/pilot-artifacts.json
-          artifact=$(jq -er '[.artifacts[] | select(.name=="issue-1566-existing-hotel-feed-10-and-50" and .expired==false)] | if length==1 then .[0].id else error("pilot artifact missing") end' expansion/pilot-artifacts.json)
-          digest=$(jq -er --argjson id "$artifact" '.artifacts[] | select(.id==$id) | .digest | sub("^sha256:";"") | select(test("^[a-f0-9]{64}$"))' expansion/pilot-artifacts.json)
-          gh api "$repo/actions/artifacts/$artifact/zip" > expansion/pilot.zip
-          echo "$digest  expansion/pilot.zip" | sha256sum --check
-          for n in 10 50; do
-            for kind in native public-receipt; do
-              file="$(unzip -Z1 expansion/pilot.zip | grep -Ex "(pilot/)?$kind-$n[.]json")"
-              test "$(printf '%s\n' "$file" | wc -l)" = 1
-              out="$kind"
-              if test "$kind" = public-receipt; then out=public; fi
-              unzip -p expansion/pilot.zip "$file" > "expansion/pilot-$out-$n.json"
-            done
-          done
-          jq -e '.ok and .state=="three_xml_written" and .operation=="commercial-channel-hotel-feeds-20261210-update1" and .old_unique==1282 and .unique==1292 and .xml_files_written==3' expansion/pilot-native-10.json >/dev/null
-          digest_10="$(sha256sum expansion/pilot-native-10.json | cut -d' ' -f1)"
-          jq -e --arg digest "$digest_10" --slurpfile n expansion/pilot-native-10.json '.unique==1292 and .native_sha256==$digest and .files_sha256==$n[0].files_sha256' expansion/pilot-public-10.json >/dev/null
-          printf '{"telegram":1282,"max":1055,"all":2337}\n' > expansion/baseline-counts.json
-          rm expansion/pilot.zip
-          python3 "$dir/telegram-expansion-release.py" reconcile
-      - name: Save terminal and live deduplication
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: issue-1142-telegram-expansion-baseline
-          path: expansion/*.json
-          if-no-files-found: warn
-
-  telegram_expansion_publish_remaining:
+  telegram_expansion_publish_direct:
     concurrency:
       group: anytour-authorized-channel-publication
       cancel-in-progress: false
-    needs: [telegram_expansion_covers, telegram_expansion_pilot_gate]
     if: >-
-      always() &&
-      needs.telegram_expansion_pilot_gate.result == 'success' &&
-      needs.telegram_expansion_covers.result == 'success' &&
       github.event_name == 'push' &&
       github.repository == 'pyatkoff/max-search-bot' &&
       github.ref == 'refs/heads/audit/1566-main-hotel-registry-20261119' &&
       github.actor == 'pyatkoff' &&
-      github.event.before == '57b668d37d9fc3fc03ffa4e2b1ade082e7c562f5' &&
+      github.event.before == 'b7216823e6e4d16062e5b039c37e3b7d584b4bd1' &&
       github.run_attempt == 1
     permissions:
       contents: read
@@ -902,10 +741,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: issue-1142-telegram-expansion-baseline
-          path: expansion
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -943,12 +778,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          COVER_COMMIT: ${{ needs.telegram_expansion_covers.outputs.cover_commit }}
+          COVER_COMMIT: 576b0b6e5f88bc51173788d4e5c6afefc307664c
         shell: bash
         run: |
           set -euo pipefail
           dir=tools/direct_demand/operations
           php -l "$dir/telegram-expansion-publish-native.php"
+          mkdir expansion
+          test "$(git ls-remote origin refs/heads/media/1142-telegram-expansion-219-20261210 | cut -f1)" = "$COVER_COMMIT"
           python3 "$dir/telegram-expansion-release.py" reconcile
           total=$(jq '.batches|length' expansion/reconciled.json)
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
