@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '9cd2dfca2d63ae23af81ec0bb435f49721013690'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '3cdd5d4cef0405b31bdb882bbbb226e86762db7f'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -89,6 +89,7 @@ jobs:
           ob_start();
           try {
               require_once 'config.php';
+              require_once 'services/AnyTourPublisherBotConnection.php';
               require_once 'services/ChannelPostRegistryService.php';
               require_once 'services/ChannelPostButtonTransport.php';
               require_once 'services/PromotedHotelPriceWriter.php';
