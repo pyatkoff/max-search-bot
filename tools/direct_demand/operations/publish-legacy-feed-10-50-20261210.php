@@ -339,8 +339,8 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         $after=[]; $indexAfter=[];
         $date=LEGACY_XML_DATE;
         foreach (FEEDS as $feed) {
-            need(substr_count($before[$feed],'    </offers>')===1,'offers_end_changed');
-            $after[$feed]=str_replace('    </offers>',$offers[$feed].'    </offers>',$before[$feed]);
+            need(substr_count($before[$feed],'</offers>')===1,'offers_end_changed');
+            $after[$feed]=str_replace('</offers>',$offers[$feed].'</offers>',$before[$feed]);
             $after[$feed]=preg_replace('/<yml_catalog date="[^"<>]+">/','<yml_catalog date="'.$date.'">',$after[$feed],1,$changed);
             need(is_string($after[$feed]) && $changed===1,'feed_date_changed');
             $indexAfter[$feed]=offerIndex($after[$feed]);
