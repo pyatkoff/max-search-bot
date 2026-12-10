@@ -1,0 +1,184 @@
+name: AnyTour #1944 closed-night archive receipt readback
+
+on:
+  push:
+    branches: [ops/qwen-1944-night-20261210-readback]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: anytour-qwen-1944-night-20261210-readback
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: 75821d104973687ee9d830239cdc175ada7dda25
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/qwen-1944-night-20261210-readback.yml')"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/qwen-1944-night-20261210-readback' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'morning_snapshot_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/qwen-1944-night-20261210-readback')).object.sha === env.GITHUB_SHA,
+              'morning_snapshot_source_changed');
+            const location = await R.readRecord(api);
+            R.requireValue(location.record.sha === env.TARGET_SHA,
+              'morning_snapshot_deployment_changed');
+          })().catch(error => {
+            process.stderr.write('morning_snapshot_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Read sanitized APP archive aggregates once
+        env:
+          TARGET_SHA: 75821d104973687ee9d830239cdc175ada7dda25
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/qwen_status_key"
+          pin="$RUNNER_TEMP/qwen_status_known_hosts"
+          summary="$RUNNER_TEMP/qwen_status_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          root='/var/www/anytoour/data/www/app.anytoour.ru'
+          timeout 90s ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE"             "cd '$root' || exit 92; test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' || exit 93; git merge-base --is-ancestor 745966892875759619805ef836c2353e54c66f5d HEAD || exit 94; git diff --quiet 745966892875759619805ef836c2353e54c66f5d -- tools/anytour_archive_qwen_replay.php services/AnyTourArchiveQwenReplayReader.php || exit 95; /usr/bin/timeout 70s /usr/bin/php -d display_errors=stderr"             > "$summary" 2>/dev/null <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require_once getcwd() . '/services/AnyTourArchiveQwenReplayReader.php';
+          umask(0077);
+          $now = time();
+          $start = strtotime('2026-12-09T22:00:00Z');
+          $end = strtotime('2026-12-10T03:00:00Z');
+          $reader = AnyTourArchiveQwenReplayReader::forApp(getcwd());
+          $status = $reader->status($now, str_repeat('0', 64), 0);
+          if (($status['window']['start'] ?? null) !== gmdate(DATE_ATOM, $start)
+              || ($status['window']['end'] ?? null) !== gmdate(DATE_ATOM, $end)
+              || ($status['window']['active'] ?? null) !== false) exit(41);
+          unset($status['recent_ready']);
+          $directory = dirname(getcwd(), 2) . '/private/anytour-archive-qwen-replay';
+          $config = $directory . '/local-comparison.json';
+          if (!ManagerQwenShadowLedger::privateFile($config)
+              || (fileperms($config) & 0777) !== 0600) exit(42);
+          $enabled = AnyTourArchiveQwenReplay::comparisonEnabled($directory);
+          $snapshot = (new ReflectionMethod($reader, 'readyReceipts'))->invoke($reader, $start, $end);
+          $ticks = (new ReflectionMethod($reader, 'ticks'))->invoke($reader);
+          $models = AnyTourArchiveQwenReplay::MODELS;
+          $steps = [];
+          $first = $lastReady = null;
+          $elapsed = array_fill_keys($models, 0);
+          $maxElapsed = array_fill_keys($models, null);
+          $readyReceipts = array_fill_keys($models, 0);
+          foreach ($snapshot as $row) {
+              $steps[$row['step']]['dialogue'] = $row['dialogue'];
+              $steps[$row['step']]['models'][$row['model']] = true;
+              $readyReceipts[$row['model']]++;
+              $first = $first === null ? $row['at'] : min($first, $row['at']);
+              $lastReady = max($lastReady ?? 0, $row['at']);
+              if (is_int($row['elapsed_ms']) && $row['elapsed_ms'] >= 0) {
+                  $elapsed[$row['model']] += $row['elapsed_ms'];
+                  $maxElapsed[$row['model']] = max($maxElapsed[$row['model']] ?? 0, $row['elapsed_ms']);
+              }
+          }
+          $coverage = [1=>0, 2=>0, 3=>0];
+          $tripletDialogues = [];
+          foreach ($steps as $step) {
+              $n = count($step['models']);
+              $coverage[$n]++;
+              if ($n === count($models)) $tripletDialogues[$step['dialogue']] = true;
+          }
+          $slots = [];
+          $firstTick = null;
+          foreach ($ticks as $tick) {
+              $at = $tick['observed_at'] ?? null;
+              if (!is_int($at) || $at < $start || $at >= $end
+                  || !array_key_exists($tick['state'] ?? '', $status['tick_states'])) continue;
+              $slots[intdiv($at - $start, 120)] = true;
+              $firstTick = $firstTick === null ? $at : min($firstTick, $at);
+          }
+          $progress = is_file($directory . '/progress.json')
+              ? ManagerQwenShadowLedger::read($directory . '/progress.json', 4096) : [];
+          $lastKey = $progress['last_key'] ?? null;
+          $unfinished = ManagerQwenShadowLedger::digest($lastKey)
+              && !ManagerQwenShadowLedger::present($directory . '/' . $lastKey . '.receipt.json');
+          $iso = static fn(?int $at): ?string => $at === null ? null : gmdate(DATE_ATOM, $at);
+          echo ManagerQwenShadowLedger::json([
+              'source'=>'app_archive_receipt_readback',
+              'installed_sha'=>trim((string) shell_exec('git rev-parse HEAD')),
+              'fix_files_identical'=>true,
+              'sampled_at'=>$iso($now),
+              'comparison_enabled'=>$enabled,
+              'status'=>$status,
+              'coverage_steps_by_model_count'=>$coverage,
+              'triplet_dialogues'=>count($tripletDialogues),
+              'ready_receipts'=>$readyReceipts,
+              'elapsed_ready_ms_sum'=>$elapsed,
+              'elapsed_ready_ms_max'=>$maxElapsed,
+              'first_ready_at'=>$iso($first),
+              'last_ready_at'=>$iso($lastReady),
+              'first_tick_at'=>$iso($firstTick),
+              'observed_two_minute_slots'=>count($slots),
+              'unfinished_last_claim'=>$unfinished,
+          ]) . "\n";
+          PHP
+          python3 - "$summary" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if p.stat().st_size > 32768:
+              raise SystemExit('archive_status_size')
+          r = json.loads(p.read_bytes())
+          if r.get('source') != 'app_archive_receipt_readback' or r.get('installed_sha') != '75821d104973687ee9d830239cdc175ada7dda25' or r.get('fix_files_identical') is not True:
+              raise SystemExit('archive_status_invalid')
+          wire = json.dumps(r, separators=(',', ':'), sort_keys=True)
+          if any(k in wire for k in ('review_ref', 'recent_ready', 'step_key', 'dialogue_key', 'archive_model_input')):
+              raise SystemExit('archive_status_private_reference')
+          print('ARCHIVE_QWEN_ACCEPTANCE ' + wire)
+          PY
