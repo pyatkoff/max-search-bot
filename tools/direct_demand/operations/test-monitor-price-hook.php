@@ -166,8 +166,12 @@ try {
 
 $ads19Roster = json_decode(gzdecode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')), true, 64, JSON_THROW_ON_ERROR);
 $ads19Count = 0;
+$legacyAdsCount = 0;
 foreach ($ads19Roster['rows'] as $ads19Row) {
     $ads19Id = $ads19Row['tourvisor_hotel_id'];
+    if (monitor_hook_legacy_telegram_redirect($ads19Id) !== null) {
+        $legacyAdsCount++;
+    }
     $ads19Redirect = monitor_hook_telegram_redirect($ads19Id);
     $ads19Next = monitor_hook_apply_telegram_redirect($ads19Row);
     if ($ads19Redirect === null) {
@@ -193,7 +197,7 @@ foreach ($ads19Roster['rows'] as $ads19Row) {
         hook_test_check($ads19Error->getMessage() === 'hook_telegram_redirect_feed_not_ready', 'price_split_pair_accepted');
     }
 }
-hook_test_check($ads19Count === 20, 'price_ad_redirect_scope_count_changed');
+hook_test_check($legacyAdsCount === 20 && $ads19Count === 218, 'price_ad_redirect_scope_count_changed');
 unset($ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
 function hook_test_reject(callable $run,string $name):void {
     global $cases;$failed=false;try{$run();}catch(Throwable $e){$failed=true;}
