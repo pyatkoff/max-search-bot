@@ -1,4 +1,4 @@
-name: "#1566 Refresh the 17 remaining Telegram edit candidates"
+name: "#1566 Resolve canonical catalogue and existing offers for the 17 exact continuation TVIDs"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,265 +9,71 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '97dd924e138a693ea7d37556454d7e0644153977'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '05bb0da7c910c5262c5fe527b677f3255fdbf603'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 4
     steps:
-      - name: Await the verified predecessor of this native observation
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Read the saved canonical catalogue and existing feed identities
         shell: bash
         run: |
           set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/48443601644"
-          test "$(gh api "$run" --jq .head_sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
-          for attempt in {1..2}; do
-            metadata=$(gh api "$run")
-            state=$(jq -er .status <<< "$metadata")
-            if [[ "$state" == completed ]]; then
-              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
-              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
-              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1970: установлено, выпуск свободен' ]] &&
-                 [[ $(gh api "$repo/actions/runs/48559673481" --jq .conclusion) == success ]] &&
-                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48550721524' --jq .conclusion) == success ]]; then
-                exit 0
-              fi
-            fi
-            sleep 7
-          done
-          exit 2
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
           python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          from hashlib import sha256
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+          from xml.etree import ElementTree as ET
+          import json, re
+          ids=[127413,126523,122902,101614,81859,8124,61602,8125,33324,33311,22770,78863,38299,22771,22619,9401,7889]
+          assert len(set(ids))==17
+          def read(url, limit):
+              with urlopen(Request(url,headers={'Cache-Control':'no-cache'}),timeout=15) as result:
+                  assert result.geturl()==url and result.status==200
+                  raw=result.read(limit+1)
+              assert 0<len(raw)<=limit
+              return raw
+          url='https://anytoour.ru/_preview/search3-local-candidate/data/hotel-details-read-v1.php?'+urlencode([('catalog','anytour')]+[('legacyHotelIds[]',i) for i in ids])
+          catalog_raw=read(url,4_000_000)
+          catalog=json.loads(catalog_raw)
+          assert catalog.get('ok') is True and catalog.get('catalog')=='anytour' and catalog.get('source')=='anytour-canonical-catalog'
+          items={int(r['id']):r for r in catalog['items']}
+          bindings={}
+          for link in catalog['links']:
+              bindings.setdefault(int(link['legacyHotelId']),set()).add(int(link['anytourHotelId']))
+          feeds={}
+          seen={}
+          for name in ('telegram','max','all'):
+              raw=read('https://app.anytoour.ru/feed/hotel-posts-'+name+'.xml',4_000_000)
+              assert not re.search(br'<!DOCTYPE|<!ENTITY',raw,re.I)
+              offers=ET.fromstring(raw).findall('./shop/offers/offer')
+              seen[name]={o.attrib['id']:o.findtext('url') for o in offers}
+              assert len(seen[name])==len(offers)
+              feeds[name]={'sha256':sha256(raw).hexdigest(),'count':len(offers)}
+          assert seen['telegram']|seen['max']==seen['all']
+          rows=[]
+          for tv in ids:
+              b=bindings.get(tv,set())
+              candidate=items.get(next(iter(b))) if len(b)==1 else None
+              country=(candidate or {}).get('countryName') or (candidate or {}).get('country')
+              if isinstance(country,dict):
+                  country=country.get('name')
+              name=(candidate or {}).get('name')
+              exact=isinstance(name,str) and bool(name.strip()) and isinstance(country,str) and bool(country.strip()) and not re.search(r'dominican|доминикан|punta cana',country,re.I)
+              row={'tvid':tv,'state':'canonical_exact' if exact else 'HOLD_catalog_unconfirmed','anytour_id':next(iter(b)) if exact else None,
+                   'tg_offer':seen['telegram'].get(f'tg_{tv}'),'max_offer':seen['max'].get(f'max_{tv}')}
+              if exact:
+                  row.update(name=name,country=country)
+              rows.append(row)
+          result={'scope':'17-exact-continuation-tvids','catalog_sha256':sha256(catalog_raw).hexdigest(),'feeds':feeds,'production_writes':0,'rows':rows}
+          Path('continuation-wave2-catalog.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
+          print(json.dumps({'canonical_exact':sum(r['state']=='canonical_exact' for r in rows),
+                'existing_tg':sum(bool(r['tg_offer']) for r in rows),'existing_max':sum(bool(r['max_offer']) for r in rows),
+                'holds':[r['tvid'] for r in rows if r['state']!='canonical_exact']}))
           PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
-          found=[]
-          for line in scan.stdout.splitlines():
-              fields=line.split()
-              if len(fields)<3 or fields[0].startswith('#'):continue
-              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Compare exact Telegram identities and current public preimages without a write
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
-                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          cat > "$RUNNER_TEMP/1566-audit.php" <<'PHP'
-          <?php
-          use AnyTour\ExistingPostBatch as Reader;
-          require_once 'tools/anytour_existing_post_batch.php';
-          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $app = '75821d104973687ee9d830239cdc175ada7dda25';
-          Reader\transferRuntime($root, $app);
-          require_once 'config/AnyTourPublisherV36WavePlan.php';
-          ob_start();
-          try {
-              require_once $root.'/config.php';
-              require_once $root.'/services/AnyTourPublisherBotConnection.php';
-              require_once $root.'/services/ChannelPostRegistryService.php';
-              require_once $root.'/services/ChannelPostButtonTransport.php';
-          } finally {
-              ob_end_clean();
-          }
-          Reader\requirePost(ProjectConfig::projectId() === 'anytour', 'transfer_project_changed');
-          $pdo = ConversationDb::connection();
-          Reader\requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' && !$pdo->inTransaction(), 'transfer_native_database_required');
-          $registry = new ChannelPostRegistryService($pdo);
-          $source = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1002262666616');
-          $target = $registry->channel('anytour', 'telegram', 'anyru_bot', '-1001845835645');
-          Reader\requirePost((int)($source['id'] ?? 0) === 10 && (int)($target['id'] ?? 0) === 6
-              && (int)($target['config_version'] ?? 0) === 2, 'transfer_channel_config_changed');
-          $publisher = new AnyTourPublisherBotConnection();
-          $actor = Reader\publisherKeyboardActor($pdo, static fn(int $id): bool => $publisher->mayConfigure($id));
-          $state = $publisher->status($actor);
-          Reader\requirePost($state['configured'] === true && $state['username'] === AnyTourPublisherBotConnection::USERNAME,
-              'publisher_button_wave_not_configured');
-          $rights = $publisher->withPublisher($actor, (int)$state['version'], static function (array $binding, callable $request) use ($target): array {
-              return (new ChannelPostButtonTransport($request))->verifyPublisher($target, $binding);
-          });
-          Reader\requirePost(($rights['state'] ?? null) === 'ready' && ($rights['receipt']['write_attempts'] ?? null) === 0,
-              'publisher_button_rights_unconfirmed');
-          Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
-              === '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111','approved_price_not_installed');
-          $slots = json_decode('[["1067","video_caption"],["1065","video_caption"],["1062","video_caption"],["1060","video_caption"],["1050","video_caption"],["1041","video_caption"],["1036","video_caption"],["1031","video_caption"],["1017","video_caption"],["1014","video_caption"],["998","video_caption"],["994","video_caption"],["965","video_caption"],["939","video_caption"],["910","video_caption"],["786","video_caption"],["293","video_caption"],["1738","padding"],["1675","padding"],["1636","padding"],["1617","padding"],["1611","padding"],["1597","padding"],["1587","padding"],["1574","padding"],["1555","padding"],["1549","padding"],["1544","padding"],["1531","padding"],["1513","padding"],["1436","padding"],["1431","padding"],["1428","padding"],["1409","padding"],["1407","padding"],["1400","padding"],["1378","padding"],["1368","padding"],["1330","padding"],["1310","padding"],["1303","padding"],["1299","padding"],["1291","padding"],["1286","padding"],["1282","padding"],["1278","padding"],["1273","padding"],["1268","padding"],["1261","padding"],["1257","padding"]]',true,32,JSON_THROW_ON_ERROR);
-          $scope = 'tg-existing-posts-after-525-readonly';
-          $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
-          $pdo->exec('START TRANSACTION READ ONLY');
-          $excludedHotels = array_fill_keys([12141,57680,52217,11829,52872,43657,39191,17368,15788,11755,8953,8892,2434,11796,2507,118530,80894,78714,67096,57332,151010,5390,11760,2868,36549,2273,64066,54252,44409,2856,15794,11821,11748,2693,11767,11758,11800,146570,80074,75746,74239,11876,2855,1635,1385,32571,15916,83646,32213,11866,11761,66289,2412,69846,45573,15758,8934,128515,32230,62503,2672,35165,26061,8876,2666,2634,2413,132315,129510,124206,124031,121772,114182,113042,112408,112407,112365,104624,103561,103396,102201,100822,96963,81283,80757,74122,74116,71256,68198,65251,64632,64555,62819,62816,57326,55550,45862,45536,20969,102203,126441,4056,7463,44420,37932,34556,37931,61638,52102,50651,23253,778,28564,8162,3027,793,66558,66523,61633,47466,132999,128156,126756,103281,63690,61641,52252,126911,125787,110562,50943,24878,22737,58095,8005,622,11401,79499,8220,4317,78189,8007,2045,740,680,66561,58538,50644,23694,7990,4394,2997,738,731,560,4313,562,45728,8078,7988,7871,810,734,100315,56063,42552,33306,2032,1998,571,8064,126102,71248,58474,103130,65249,60132,28554,109852,104505,9228,112751,70031,66637,109849,7470,47496,671,142309,115740,79076,78860,66525,63684,22664,77986,57086,37940,126329,68025,43789,783,104497,44432,7838,116893,116721,70572,43537,103222,116764,54732,111709,2063,108039,64770,57721,23760,15859,83124,55569,43513,4369,81379,40908,67243,64529,49251,37936,66865,57631,24925,590,111554],true);
-          $excludedHotels += array_fill_keys([45663,33639,5406,4965,64072,41504,51257,75786,66865,64529,64770,104505,28554,8064,23694,78189,22737,24878,50943,110562,126911,52252,61641,778,50651,61638,7463,45536,45862,68198,74116,81283,96963,100822,102201,103561,104624,112407,112408,113042,114182,121772,124031,124206,11866,1385,2855,11876,75746,146570,11800,11821,44409,36549,2868,5390,67004,79279,36541,79154,2273,28569,1488,27652],true);
-          $excludedHotels += array_fill_keys([56471,42539,40860,20963,49213,2981,69444,43480,4272,4058,74123,51001,50652,41150,651,116979,111420,47126,162698,141972,110555,67916,47461,46562,45727],true);
-          $heldMids = array_fill_keys([904,921,1002,1012,1016,1033,1100,1104,1146,1151,1162,1201,1203,1211,1238,1249,1263,1264,1266,1267,1270,1271,1274,1296,1298,1301,1308,1318,1319,1379,1401,1408,1427,1429,1430,1433,1435,1451,1452,1454,1455,1458,1459,1460,1515,1521,1523,1524,1527,1530,1532,1539,1542,1545,1546,1550,1559,1571,1573,1596,1601,1702,1710,1319,1714,1141],true);
-          $lockStates = [];
-          foreach (['price_timer'=>'/var/www/anytoour/data/hotel-price-monitor/timer.lock',
-                    'content_price'=>'/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'] as $name=>$path) {
-              $lock = realpath($path)===$path && is_file($path) ? @fopen($path,'rb') : false;
-              $lockStates[$name] = !is_resource($lock) ? 'unobserved' : (flock($lock,LOCK_EX|LOCK_NB) ? 'observed_free' : 'busy');
-              if (is_resource($lock)) fclose($lock);
-          }
-          $freeMids = [];
-          $excludedHotelSql = implode(',',array_keys($excludedHotels)) ?: '0';
-          $sources = $pdo->query("SELECT p.id FROM post_publications p
-             JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
-             WHERE p.post_channel_id=10 AND v.state='sent'
-             AND CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) AS UNSIGNED)>0
-             AND CAST(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')) AS UNSIGNED) NOT IN ($excludedHotelSql)
-             AND NOT EXISTS (SELECT 1 FROM post_publications q
-                JOIN post_versions w ON w.id=q.current_version_id AND w.publication_id=q.id
-                WHERE q.post_channel_id=6 AND JSON_UNQUOTE(JSON_EXTRACT(w.snapshot_json,'$.metadata.hotel_catalog_id'))
-                  =JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.metadata.hotel_catalog_id')))
-             ORDER BY (p.id=725) DESC, p.id DESC LIMIT 220")->fetchAll(PDO::FETCH_COLUMN);
-          $bound = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=6 AND external_message_id=? LIMIT 1');
-          $assigned = $result = $adTargets = [];
-          $cursor = 0;
-          foreach ($slots as $offset=>[$mid,$method]) {
-              $item = ['position'=>$offset+1,'mid'=>$mid];
-              $urls = [];
-              try {
-                  Reader\requirePost($method!=='padding','outside_remaining_slots');
-                  Reader\requirePost(!isset($heldMids[$mid]),'historic_protected_hold');
-                  $bound->execute([$mid]);
-                  $exists = $bound->fetchColumn() !== false;
-                  $bound->closeCursor();
-                  $journal = AnyTourPublisherV36WavePlan::transferJournalPath($mid);
-                  Reader\requirePost(!$exists && !file_exists(dirname($journal)) && !is_link(dirname($journal)),
-                      'transfer_target_identity_exists');
-                  Reader\transferRequireOlderTarget($mid,$latest);
-                  $video = $method==='video_caption';
-                  $archive = Reader\readTransferPublicUrl('https://t.me/s/anytour?before='.((int)$mid+1));
-                  $embed = Reader\readTransferPublicUrl('https://t.me/anytour/'.$mid.'?embed=1&mode=tme');
-                  $right = Reader\parseTransferPublicWidget($archive,'anytour',$mid,false,false,$video);
-                  $left = Reader\parseTransferPublicWidget($embed,'anytour',$mid,false,true,$video);
-                  $keyboard = Reader\transferPublicUrlKeyboard($archive,$mid,true,'target_keyboard_unverified');
-                  $right['inline_keyboard'] = $keyboard;
-                  $left['inline_keyboard'] = Reader\transferPublicUrlKeyboard($embed,$mid,true,'target_keyboard_unverified');
-                  Reader\transferGuardTargetKeyboard($left,$right,$keyboard,$video);
-                  $dom = new DOMDocument('1.0','UTF-8');
-                  Reader\requirePost(@$dom->loadHTML($archive,LIBXML_NONET),'target_html_invalid');
-                  $xpath = new DOMXPath($dom);
-                  $node = $xpath->query('//*[@data-post="anytour/'.$mid.'"]')->item(0);
-                  Reader\requirePost($node instanceof DOMElement,'target_html_invalid');
-                  foreach ($xpath->query('.//a[@href]',$node) as $link) {
-                      $url = $link->getAttribute('href');
-                      if (preg_match('~\Ahttps://anytour\.online/poisk-turov-tg/[a-z0-9]+/?\z~D',$url)) {
-                          $urls[rtrim($url,'/')] = true;
-                          $urls[rtrim($url,'/').'/'] = true;
-                      }
-                  }
-                  if ($video) {
-                      $nodes = $xpath->query('.//video',$node);
-                      Reader\requirePost($nodes && $nodes->length===1,'target_video_unconfirmed');
-                      $mediaUrl = $nodes->item(0)->getAttribute('src');
-                      $parts = parse_url($mediaUrl);
-                      Reader\requirePost(is_array($parts) && ($parts['scheme']??'')==='https'
-                          && preg_match('/\Acdn[1-9][0-9]*\.telesco\.pe\z/D',$parts['host']??'')===1
-                          && !array_intersect(['user','pass','port','fragment'],array_keys($parts)),'target_video_origin_invalid');
-                      $curl = curl_init($mediaUrl);
-                      try {
-                          curl_setopt_array($curl,[CURLOPT_NOBODY=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,
-                              CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>6,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2]);
-                          Reader\requirePost(curl_exec($curl)!==false && in_array(curl_getinfo($curl,CURLINFO_HTTP_CODE),[200,206],true),
-                              'target_video_unavailable');
-                      } finally { curl_close($curl); }
-                  }
-                  Reader\requirePost(!preg_match('/отзыв|доминикан|dominican|review\s+by/iu',$node->textContent),'protected_review_or_region');
-                  $freeMids[] = $mid;
-                  Reader\requirePost(count($assigned)<25,'wave_ready_limit');
-                  $card = null;
-                  for ($probe=0; $probe<20 && isset($sources[$cursor]); $probe++) {
-                      $sourceId = (int)$sources[$cursor++];
-                      try {
-                          $publication = $registry->publication($sourceId);
-                          $hotel = (int)($publication['snapshot']['metadata']['hotel_catalog_id']??0);
-                          $caption = $publication['snapshot']['text']??null;
-                          $sourceMid = $publication['message_id']??null;
-                          $media = $publication['snapshot']['attachments']??[];
-                          Reader\requirePost($hotel>0 && !isset($assigned[$hotel]) && !isset($excludedHotels[$hotel]) && is_string($caption)
-                              && !preg_match('/доминикан|dominican|Punta Cana|Пунта-Кана/iu',$caption)
-                              && is_string($sourceMid) && ctype_digit($sourceMid) && count($media)===1
-                              && is_string($media[0]['telegram_file_id']??null) && is_string($media[0]['file_unique_id']??null),
-                              'source_available_photo_required');
-                          $source = ['hotel_id'=>$hotel,'source_message_id'=>$sourceMid,'source_publication_id'=>$sourceId,
-                              'source_version_id'=>$publication['version_id'],'source_content_hash'=>$publication['content_hash'],
-                              'source_caption_sha256'=>hash('sha256',$caption),
-                              'source_file_id_sha256'=>hash('sha256',$media[0]['telegram_file_id']),
-                              'source_file_unique_id_sha256'=>hash('sha256',$media[0]['file_unique_id'])];
-                          Reader\transferNoDuplicateHotel($pdo,$source);
-                          Reader\transferSource($pdo,$registry,$source);
-                          $sourceWidget = Reader\parseTransferPublicWidget(
-                              Reader\readTransferPublicUrl('https://t.me/any_toour/'.$sourceMid.'?embed=1&mode=tme'),
-                              'any_toour',$sourceMid);
-                          Reader\requirePost($sourceWidget['single_photo'] && $sourceWidget['caption_sha256']===$source['source_caption_sha256'],
-                              'transfer_source_public_changed');
-                          $caption = preg_replace('/^💰 От [^\r\n]* ₽ за двоих\R✈️ Вылет[^\r\n]*\R👥 [^\r\n]*\R🛏 [^\r\n]*\R🍽 [^\r\n]*(?:\R|$)/mu','',$caption);
-                          $caption = preg_replace('/^Цена найдена мониторингом [^\r\n]*(?:\R|$)/mu','',$caption??'');
-                          $caption = trim(preg_replace('/\R{3,}/u',"\n\n",$caption??'')??'');
-                          Reader\requirePost($caption!=='' && Reader\transferCaptionOmitsMonitorPrice($caption)
-                              && strlen(mb_convert_encoding($caption,'UTF-16LE','UTF-8'))<=2048,'source_caption_not_ready');
-                          $card = ['tvid'=>$hotel,'source_mid'=>$sourceMid,'source'=>$source,
-                              'next_caption'=>$caption,'next_caption_sha256'=>hash('sha256',$caption)];
-                          break;
-                      } catch (RuntimeException $error) { continue; }
-                  }
-                  Reader\requirePost(is_array($card),'source_candidates_unavailable');
-                  $assigned[$card['tvid']] = true;
-                  $row = $item+$card+['state'=>'native_preimage_observed','target_published_unixtime'=>$right['published_unixtime'],
-                      'prior_keyboard'=>$keyboard,'target_caption_sha256'=>$right['caption_sha256'],
-                      'target_photo_marker_sha256'=>$video?$right['video_preimage_sha256']:$right['photo_marker_sha256']];
-                  if ($video) $row += ['edit_method'=>'photo','target_video_duration'=>$right['video_duration'],
-                      'target_video_preimage_sha256'=>$right['video_preimage_sha256']];
-                  $result[] = $row;
-              } catch (RuntimeException $error) {
-                  $result[] = $item+['state'=>'held_before_provider','reason'=>Reader\transferReason($error)];
-              }
-              $adTargets[] = ['post_id'=>$mid,'price_urls'=>array_keys($urls)];
-          }
-          $pdo->exec('ROLLBACK');
-          
-          Reader\transferRuntime($root,$app);
-          $adData = json_encode($adTargets,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
-          echo json_encode(['schema'=>1,'scope'=>$scope,'application_sha'=>$app,'asof'=>gmdate('c'),
-              'target_list_sha256'=>hash('sha256',$adData),'ad_targets'=>$adTargets,'provider_writes'=>0,'production_writes'=>0,
-              'free_mids'=>$freeMids,'locks'=>$lockStates,'rows'=>$result],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
-          PHP
-          php -l "$RUNNER_TEMP/1566-audit.php"
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < "$RUNNER_TEMP/1566-audit.php" > v36-native-preflight.json
-          jq -c '{scope,application_sha,asof,provider_writes,production_writes,n:(.rows|length),free_mids_count:(.free_mids|length),locks,status_counts:(.rows | group_by(.reason // .state) | map({status:(.[0].reason // .[0].state),count:length}))}' v36-native-preflight.json
-      - name: Retain the checked positional data
-        uses: actions/upload-artifact@v4
+      - name: Retain the exact read-only canonical evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: anytour-telegram-v36-native-preflight
-          path: v36-native-preflight.json
+          name: continuation-wave2-canonical
+          path: continuation-wave2-catalog.json
           retention-days: 7
           if-no-files-found: error
-      - name: Remove runner connection material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/1566-audit.php"
-
