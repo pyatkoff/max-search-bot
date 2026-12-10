@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../services/ChannelPostAutomationService.php';
 require_once __DIR__ . '/../integrations/MaxIncomingAdapter.php';
+require_once __DIR__ . '/../integrations/ChannelPostApiTransport.php';
 $fixtures = require __DIR__ . '/fixtures/channel_post_automation.php';
 $failed = 0; $passed = 0;
 function channelPostCheck(string $name, $actual, $expected = true): void {
@@ -2812,6 +2813,35 @@ $waveReadbackRefusal = null;
 try { AnyTour\ExistingPostBatch\publisherLegacyWaveSavedResponse($serializeWaveJournal($journal),$waveApproved,$waveDigest,str_repeat('f',40),'42'); }
 catch (RuntimeException $error) { $waveReadbackRefusal = $error->getMessage(); }
 channelPostCheck('completion rejects an uncertain original without attempting another edit',$waveReadbackRefusal,'publisher_wave_saved_response_unconfirmed');
+
+$blockedCalls = [
+    ['telegram', 'POST', 'sendPhoto'],
+    ['telegram', 'POST', 'sendMessage'],
+    ['telegram', 'POST', 'sendVideo'],
+    ['telegram', 'POST', 'sendMediaGroup'],
+    ['telegram', 'POST', 'copyMessage'],
+    ['telegram', 'POST', 'forwardMessages'],
+    ['max', 'POST', '/messages'],
+    ['max', 'POST', '/messages/'],
+];
+foreach ($blockedCalls as [$platform, $http, $path]) {
+    $response = ChannelPostApiTransport::buttonRequest($platform, $http, $path, [], null);
+    channelPostCheck("native channel send is blocked before I/O {$platform} {$path}",
+        [$response['reason'] ?? null, $response['http']], ['new_post_blocked', 0]);
+}
+$existingMessageCalls = [
+    ['telegram', 'POST', 'editMessageText'],
+    ['telegram', 'POST', 'editMessageCaption'],
+    ['telegram', 'POST', 'editMessageMedia'],
+    ['telegram', 'POST', 'editMessageReplyMarkup'],
+    ['telegram', 'POST', 'getChat'],
+    ['max', 'PUT', '/messages'],
+    ['max', 'GET', '/messages/mid.test'],
+];
+foreach ($existingMessageCalls as [$platform, $http, $path]) {
+    channelPostCheck("existing-message operation remains permitted {$platform} {$path}",
+        ChannelPostApiTransport::channelWriteBlockReason($platform, $http, $path), null);
+}
 
 echo 'Channel post automation: ' . $passed . ' passed, ' . $failed . ' failed' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);
