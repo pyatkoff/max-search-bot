@@ -1,170 +1,61 @@
-name: "#1566 Stage 20 immutable covers for the accepted continuation wave"
+name: "#1566 Pin the verified covers for the accepted continuation wave"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
     paths: [.github/workflows/anytour-telegram-v36-native-audit.yml]
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
   cover-freeze:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'f832f0cbf31e3a3dacb5f6150a61609668f24404' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'c44713f43e771596b865075076d59036af2471f9' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Freeze exact public photos and validate canonical labels
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Identify the exact staging output and verify the cover files
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 -m pip install --disable-pip-version-check pillow==11.3.0 requests==2.32.5
+          run="repos/$GITHUB_REPOSITORY/actions/runs/48554305128"
+          gh api "$run" | jq -e '.head_sha=="c44713f43e771596b865075076d59036af2471f9" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16410221101/zip" > exact-artifact.zip
           python3 - <<'PY'
-          """Build the approved Step 3 candidate and freeze the original Telegram covers."""
-          from concurrent.futures import ThreadPoolExecutor
           from hashlib import sha256
-          from html.parser import HTMLParser
-          from io import BytesIO
           from pathlib import Path
-          from urllib.parse import urlencode, urlsplit
-          from xml.etree import ElementTree as ET
+          from zipfile import ZipFile
           import json
-          import re
-          
-          from PIL import Image, ImageOps
-          import requests
-          
-          PUBLIC = 'https://app.anytoour.ru/feed/hotel-posts-'
-          CATALOG = 'https://anytoour.ru/_preview/search3-local-candidate/data/hotel-details-read-v1.php'
-          
-          def need(ok, reason):
-              if not ok:
-                  raise ValueError(reason)
-          
-          def read(url, limit, tries=3):
-              for attempt in range(tries):
-                  try:
-                      with requests.get(url, timeout=(10, 25), stream=True, allow_redirects=False,
-                                        headers={'User-Agent':'Mozilla/5.0 AnyTour approved feed cover preparation'}) as r:
-                          need(r.status_code == 200, f'HTTP_{r.status_code}')
-                          data = bytearray()
-                          for part in r.iter_content(65536):
-                              data.extend(part)
-                              need(len(data) <= limit, 'HTTP_OVER_LIMIT')
-                          need(bool(data), 'HTTP_EMPTY')
-                          return bytes(data)
-                  except (requests.RequestException, ValueError):
-                      if attempt == tries - 1:
-                          raise
-              raise AssertionError
-          
-          class Photo(HTMLParser):
-              def __init__(self, mid):
-                  super().__init__(convert_charrefs=True)
-                  self.mid = str(mid)
-                  self.posts = []
-                  self.urls = []
-              def handle_starttag(self, tag, attrib):
-                  a = dict(attrib)
-                  if 'data-post' in a:
-                      self.posts.append(a['data-post'])
-                  if 'tgme_widget_message_photo_wrap' in (a.get('class') or '').split():
-                      m = re.search(r'background-image\s*:\s*url\(\s*([\'"])(https://[^\'"]+)\1\s*\)', a.get('style') or '')
-                      if m:
-                          self.urls.append(m[2])
-              def source(self):
-                  need(self.posts==['anytour/'+self.mid] and len(self.urls)==1,'PUBLIC_PHOTO_IDENTITY_UNCONFIRMED')
-                  u = urlsplit(self.urls[0])
-                  h = u.hostname or ''
-                  need(u.scheme=='https' and u.username is None and u.port is None and
-                       any(h.endswith('.'+s) for s in ('telesco.pe','telegram-cdn.org','cdn-telegram.org','telegram.org')),
-                       'PUBLIC_PHOTO_HOST_UNEXPECTED')
-                  return self.urls[0]
-          
-          def cover(row):
-              mid, tv = row['mid'], row['tvid']
-              try:
-                  page = Photo(mid)
-                  page.feed(read(f'https://t.me/anytour/{mid}?embed=1&mode=tme',1_000_000).decode())
-                  source = page.source()
-                  raw = read(source, 8_000_000)
-                  with Image.open(BytesIO(raw)) as im:
-                      need(im.format in ('JPEG','PNG','WEBP') and 200<=im.width<=5000 and 150<=im.height<=5000,'PHOTO_DIMENSIONS_OUT_OF_RANGE')
-                      img = ImageOps.exif_transpose(im).convert('RGB')
-                      img.thumbnail((1200,1200), Image.Resampling.LANCZOS)
-                      path=COVER_DIR / f'tg_{tv}.png'
-                      need(not path.exists(),'COVER_ALREADY_EXISTS')
-                      img.save(path, format='PNG', optimize=True)
-                  b=path.read_bytes()
-                  need(len(b)<=3_000_000,'PNG_SIZE_OVER_LIMIT')
-                  return {'offer_id':row['offer_id'],'tvid':tv,'mid':mid,'path':str(path),'sha256':sha256(b).hexdigest(),
-                          'source_photo_sha256':sha256(raw).hexdigest()}
-              except Exception as e:
-                  raise RuntimeError(f'tg_{tv}/MID_{mid}:{type(e).__name__}:{str(e)[:100]}') from e
-          
-          def labels(batch):
-              qs=urlencode([('catalog','anytour')]+[('legacyHotelIds[]',r['tvid']) for r in batch])
-              j=json.loads(read(CATALOG+'?'+qs,4_000_000))
-              need(j.get('ok') is True and j.get('source')=='anytour-canonical-catalog' and j.get('catalog')=='anytour',
-                   'CATALOG_IDENTITY_CHANGED')
-              profiles={int(r['id']):r for r in j['items']}
-              links={}
-              for x in j['links']:
-                  links.setdefault(int(x['legacyHotelId']),set()).add(int(x['anytourHotelId']))
-              out={}
-              for r in batch:
-                  tv, i=r['tvid'],r['catalog_anytour_id']
-                  need(links.get(tv)=={i} and i in profiles,f'CATALOG_BINDING_CHANGED_{tv}')
-                  item=profiles[i]
-                  country=item.get('countryName') or item.get('country') or item.get('regionName') or ''
-                  if isinstance(country,dict):
-                      country=country.get('name','')
-                  name=' '.join(item.get('name','').split())[:46].strip()
-                  need(name and not any(ord(c)<32 for c in name),'CATALOG_NAME_EMPTY')
-                  out[tv]={'name':name,'destination':' '.join(str(country).split())[:25].strip()}
-              return out
-          
-          def index(raw):
-              need(not re.search(br'<!DOCTYPE|<!ENTITY',raw,re.I),'INVALID_XML')
-              items=ET.fromstring(raw).findall('./shop/offers/offer')
-              out={o.attrib['id']:o for o in items}
-              need(len(out)==len(items) and all(re.fullmatch(r'(?:tg|max)_[1-9][0-9]*',k) for k in out),'DUPLICATE_XML_OFFER')
-              return out
-          
-          
-          def exact_feed_preimage(rows):
-              feeds = {name:read(PUBLIC+name+'.xml',4_000_000) for name in ('telegram','max','all')}
-              sets = {name:index(raw) for name,raw in feeds.items()}
-              telegram,max_feed,all_feed = (sets[name] for name in ('telegram','max','all'))
-              need(telegram.keys() | max_feed.keys() == all_feed.keys() and not (telegram.keys() & max_feed.keys()),'FEED_UNION_CHANGED')
-              need(all(r['offer_id'] not in all_feed and 'max_'+str(r['tvid']) not in all_feed for r in rows),'TARGET_OFFER_NOW_PRESENT')
-              return {name:{'count':len(sets[name]),'sha256':sha256(raw).hexdigest()} for name,raw in feeds.items()}
-          
-          pending=json.loads("[{\"mid\":1635,\"tvid\":56471,\"publication_id\":4800,\"version_id\":26605,\"catalog_anytour_id\":12432,\"offer_id\":\"tg_56471\"},{\"mid\":1518,\"tvid\":42539,\"publication_id\":4801,\"version_id\":26606,\"catalog_anytour_id\":2327,\"offer_id\":\"tg_42539\"},{\"mid\":1514,\"tvid\":40860,\"publication_id\":4802,\"version_id\":26607,\"catalog_anytour_id\":5684,\"offer_id\":\"tg_40860\"},{\"mid\":1512,\"tvid\":20963,\"publication_id\":4803,\"version_id\":26608,\"catalog_anytour_id\":10103,\"offer_id\":\"tg_20963\"},{\"mid\":1139,\"tvid\":2981,\"publication_id\":4805,\"version_id\":26610,\"catalog_anytour_id\":7665,\"offer_id\":\"tg_2981\"},{\"mid\":1138,\"tvid\":69444,\"publication_id\":4806,\"version_id\":26611,\"catalog_anytour_id\":13507,\"offer_id\":\"tg_69444\"},{\"mid\":1137,\"tvid\":43480,\"publication_id\":4807,\"version_id\":26612,\"catalog_anytour_id\":5709,\"offer_id\":\"tg_43480\"},{\"mid\":1134,\"tvid\":4272,\"publication_id\":4808,\"version_id\":26613,\"catalog_anytour_id\":4676,\"offer_id\":\"tg_4272\"},{\"mid\":1127,\"tvid\":4058,\"publication_id\":4809,\"version_id\":26614,\"catalog_anytour_id\":1234,\"offer_id\":\"tg_4058\"},{\"mid\":1124,\"tvid\":74123,\"publication_id\":4810,\"version_id\":26615,\"catalog_anytour_id\":13730,\"offer_id\":\"tg_74123\"},{\"mid\":1119,\"tvid\":51001,\"publication_id\":4811,\"version_id\":26616,\"catalog_anytour_id\":5802,\"offer_id\":\"tg_51001\"},{\"mid\":1116,\"tvid\":50652,\"publication_id\":4812,\"version_id\":26617,\"catalog_anytour_id\":12158,\"offer_id\":\"tg_50652\"},{\"mid\":1114,\"tvid\":41150,\"publication_id\":4813,\"version_id\":26618,\"catalog_anytour_id\":2305,\"offer_id\":\"tg_41150\"},{\"mid\":1096,\"tvid\":651,\"publication_id\":4814,\"version_id\":26619,\"catalog_anytour_id\":4374,\"offer_id\":\"tg_651\"},{\"mid\":1094,\"tvid\":116979,\"publication_id\":4815,\"version_id\":26620,\"catalog_anytour_id\":3818,\"offer_id\":\"tg_116979\"},{\"mid\":1091,\"tvid\":111420,\"publication_id\":4816,\"version_id\":26621,\"catalog_anytour_id\":7152,\"offer_id\":\"tg_111420\"},{\"mid\":1088,\"tvid\":47126,\"publication_id\":4817,\"version_id\":26622,\"catalog_anytour_id\":5774,\"offer_id\":\"tg_47126\"},{\"mid\":1084,\"tvid\":141972,\"publication_id\":4819,\"version_id\":26624,\"catalog_anytour_id\":4277,\"offer_id\":\"tg_141972\"},{\"mid\":1082,\"tvid\":110555,\"publication_id\":4820,\"version_id\":26625,\"catalog_anytour_id\":3732,\"offer_id\":\"tg_110555\"},{\"mid\":1075,\"tvid\":47461,\"publication_id\":4822,\"version_id\":26627,\"catalog_anytour_id\":5775,\"offer_id\":\"tg_47461\"}]")
-          need(len(pending)==len({r['tvid'] for r in pending})==len({r['mid'] for r in pending})==20,'COVER_SCOPE_CHANGED')
-          before=exact_feed_preimage(pending)
-          supply=labels(pending)
-          COVER_DIR=Path('continuation-1566-wave1-covers')
-          COVER_DIR.mkdir()
-          results=[]
-          holds=[]
-          with ThreadPoolExecutor(max_workers=8) as pool:
-              jobs=[(row,pool.submit(cover,row)) for row in pending]
-              for row,job in jobs:
-                  try:
-                      built=job.result()
-                  except RuntimeError as err:
-                      holds.append({'tvid':row['tvid'],'mid':row['mid'],'reason':str(err)})
-                      continue
-                  fields={key:row[key] for key in ('publication_id','version_id','catalog_anytour_id')}
-                  results.append(built | supply[row['tvid']] | fields)
-          after=exact_feed_preimage(pending)
-          receipt={'state':'staged_only','scope':'continuation-1566-existing-telegram-wave-1','input_sha256':'97648c388fff2ef775b4b0342483a906056b8b181a09c584e85f71ccf996fde1',
-                   'native_readback':48553639181,'feed_preimage_before':before,'feed_preimage_after':after,
-                   'covers':results,'holds':holds,'supplier_calls':0,'production_writes':0}
-          (COVER_DIR/'receipt.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n')
-          print(json.dumps({'covers':len(results),'holds':holds,'production_writes':0},ensure_ascii=False))
+          p=Path('exact-artifact.zip')
+          assert p.stat().st_size==20180886
+          assert sha256(p.read_bytes()).hexdigest()=='bedd76ba5945c11a996386c83a8c55bcf7b66cc1eda8dc3b08d3fc4df6244f88'
+          root=Path('.github/traffic-publish/continuation-1566-wave1-20261210')
+          with ZipFile(p) as z:
+              raw=z.read('receipt.json')
+              assert sha256(raw).hexdigest()=='d7b2b894d454d688986b28734809972fdf3192e507187de469299c6ff547fc59'
+              m=json.loads(raw)
+              rows=m['covers']
+              assert m['production_writes']==0 and not m['holds']
+              assert len(rows)==len({r['tvid'] for r in rows})==20
+              assert set(z.namelist())=={f"tg_{r['tvid']}.png" for r in rows}|{'receipt.json'}
+              root.mkdir(parents=True,exist_ok=False)
+              for row in rows:
+                  name=f"tg_{row['tvid']}.png"
+                  data=z.read(name)
+                  assert len(data)<=3_000_000 and data.startswith(b'\x89PNG\r\n\x1a\n') and sha256(data).hexdigest()==row['sha256']
+                  (root/name).write_bytes(data)
+              (root/'receipt.json').write_bytes(raw)
           PY
-      - name: Retain verified covers and immutable receipt
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: continuation-1566-existing-telegram-wave1-covers
-          path: continuation-1566-wave1-covers/
-          retention-days: 7
-          if-no-files-found: error
+      - name: Pin the 20 covers by commit in the existing cover directory
+        run: |
+          set -euo pipefail
+          target='refs/heads/audit/anytour-telegram-v36-native-20261209-1e355b8e'
+          test "$(git ls-remote origin "$target" | cut -f1)" = "$GITHUB_SHA"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          scope='.github/traffic-publish/continuation-1566-wave1-20261210'
+          git add "$scope"
+          test "$(git diff --cached --name-only | wc -l)" -eq 21
+          git commit -m 'ops(1566 continuation): pin 20 accepted Telegram advertising covers'
+          git push origin "HEAD:$target"
+          printf 'CONTINUATION_COVER_COMMIT=%s\n' "$(git rev-parse HEAD)"
