@@ -1,249 +1,116 @@
-name: "#1566 Pin the proven covers and catalogue identities for the final Telegram continuation wave"
+name: "#1566 Continuation Telegram 12 ROUTE and XML inspect"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
     paths: [.github/workflows/anytour-telegram-v36-native-audit.yml]
 permissions:
-  contents: write
+  contents: read
   actions: read
+  issues: read
 jobs:
-  cover-freeze:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'c0cb240dabf8ff338ed753754e5f10e64baf7de2' && github.run_attempt == 1
+  publish-step3:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - name: Fetch and authenticate the exact accepted terminal and catalogue evidence
+        with:
+          persist-credentials: false
+      - name: Verify the exact APP receipt, scope and immutable covers
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          for attempt in {1..18}; do
-            info=$(gh api "$repo/actions/runs/48561455024")
-            jq -e '.head_sha=="01223659932f2dc6a0144f8aff7b91192c6076cc" and .run_attempt==1' <<< "$info" >/dev/null
-            if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
-              jq -e '.conclusion=="success"' <<< "$info" >/dev/null
-              break
-            fi
-            test "$attempt" -lt 18
-            sleep 7
-          done
-          item=$(gh api "$repo/actions/runs/48561455024/artifacts" | jq -cer '[.artifacts[] | select(.name=="telegram-v36-wave-outcomes" and .expired==false)] | if length==1 then .[0] else error("terminal_artifact_missing") end')
-          accept_id=$(jq -er '.id | select(type=="number")' <<< "$item")
-          accept_sha=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$")) | ltrimstr("sha256:")' <<< "$item")
-          gh api "$repo/actions/artifacts/$accept_id/zip" > "$RUNNER_TEMP/accepted.zip"
-          gh api "$repo/actions/artifacts/16411343515/zip" > "$RUNNER_TEMP/canonical.zip"
-          printf '%s  %s\n' "$accept_sha" "$RUNNER_TEMP/accepted.zip" | sha256sum --check
-          printf '%s  %s\n' ba75a1be22a6676736f4bb4192626dd7858e81ee08c770562273b20b02c9ecb0 "$RUNNER_TEMP/canonical.zip" | sha256sum --check
-      - name: Freeze accepted public photos and exact catalogue labels
-        run: |
-          set -euo pipefail
-          python3 -m pip install --disable-pip-version-check pillow==11.3.0 requests==2.32.5
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48443601644" | jq -e '.head_sha=="75821d104973687ee9d830239cdc175ada7dda25" and .status=="completed" and .conclusion=="success"' >/dev/null
+          mkdir -p continuation
+          curl --proto '=https' --max-time 25 -fsS 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/receipt.json' > continuation/covers.json
           python3 - <<'PY'
-          """Build the approved Step 3 candidate and freeze the original Telegram covers."""
-          from concurrent.futures import ThreadPoolExecutor
-          from hashlib import sha256
-          from html.parser import HTMLParser
-          from io import BytesIO
-          from pathlib import Path
-          from urllib.parse import urlencode, urlsplit
-          from xml.etree import ElementTree as ET
-          import json
-          import re
-          
-          from PIL import Image, ImageOps
-          import requests
-          
-          PUBLIC = 'https://app.anytoour.ru/feed/hotel-posts-'
-          CATALOG = 'https://anytoour.ru/_preview/search3-local-candidate/data/hotel-details-read-v1.php'
-          
-          def need(ok, reason):
-              if not ok:
-                  raise ValueError(reason)
-          
-          def read(url, limit, tries=3):
-              for attempt in range(tries):
-                  try:
-                      with requests.get(url, timeout=(10, 25), stream=True, allow_redirects=False,
-                                        headers={'User-Agent':'Mozilla/5.0 AnyTour approved feed cover preparation'}) as r:
-                          need(r.status_code == 200, f'HTTP_{r.status_code}')
-                          data = bytearray()
-                          for part in r.iter_content(65536):
-                              data.extend(part)
-                              need(len(data) <= limit, 'HTTP_OVER_LIMIT')
-                          need(bool(data), 'HTTP_EMPTY')
-                          return bytes(data)
-                  except (requests.RequestException, ValueError):
-                      if attempt == tries - 1:
-                          raise
-              raise AssertionError
-          
-          class Photo(HTMLParser):
-              def __init__(self, mid):
-                  super().__init__(convert_charrefs=True)
-                  self.mid = str(mid)
-                  self.posts = []
-                  self.urls = []
-              def handle_starttag(self, tag, attrib):
-                  a = dict(attrib)
-                  if 'data-post' in a:
-                      self.posts.append(a['data-post'])
-                  if 'tgme_widget_message_photo_wrap' in (a.get('class') or '').split():
-                      m = re.search(r'background-image\s*:\s*url\(\s*([\'"])(https://[^\'"]+)\1\s*\)', a.get('style') or '')
-                      if m:
-                          self.urls.append(m[2])
-              def source(self):
-                  need(self.posts==['anytour/'+self.mid] and len(self.urls)==1,'PUBLIC_PHOTO_IDENTITY_UNCONFIRMED')
-                  u = urlsplit(self.urls[0])
-                  h = u.hostname or ''
-                  need(u.scheme=='https' and u.username is None and u.port is None and
-                       any(h.endswith('.'+s) for s in ('telesco.pe','telegram-cdn.org','cdn-telegram.org','telegram.org')),
-                       'PUBLIC_PHOTO_HOST_UNEXPECTED')
-                  return self.urls[0]
-          
-          def cover(row):
-              mid, tv = row['mid'], row['tvid']
-              try:
-                  page = Photo(mid)
-                  page.feed(read(f'https://t.me/anytour/{mid}?embed=1&mode=tme',1_000_000).decode())
-                  source = page.source()
-                  raw = read(source, 8_000_000)
-                  with Image.open(BytesIO(raw)) as im:
-                      need(im.format in ('JPEG','PNG','WEBP') and 200<=im.width<=5000 and 150<=im.height<=5000,'PHOTO_DIMENSIONS_OUT_OF_RANGE')
-                      img = ImageOps.exif_transpose(im).convert('RGB')
-                      img.thumbnail((1200,1200), Image.Resampling.LANCZOS)
-                      path=COVER_DIR / f'tg_{tv}.png'
-                      need(not path.exists(),'COVER_ALREADY_EXISTS')
-                      img.save(path, format='PNG', optimize=True)
-                  b=path.read_bytes()
-                  need(len(b)<=3_000_000,'PNG_SIZE_OVER_LIMIT')
-                  return {'offer_id':row['offer_id'],'tvid':tv,'mid':mid,'path':str(path),'sha256':sha256(b).hexdigest(),
-                          'source_photo_sha256':sha256(raw).hexdigest()}
-              except Exception as e:
-                  raise RuntimeError(f'tg_{tv}/MID_{mid}:{type(e).__name__}:{str(e)[:100]}') from e
-          
-          def labels(batch):
-              qs=urlencode([('catalog','anytour')]+[('legacyHotelIds[]',r['tvid']) for r in batch])
-              j=json.loads(read(CATALOG+'?'+qs,4_000_000))
-              need(j.get('ok') is True and j.get('source')=='anytour-canonical-catalog' and j.get('catalog')=='anytour',
-                   'CATALOG_IDENTITY_CHANGED')
-              profiles={int(r['id']):r for r in j['items']}
-              links={}
-              for x in j['links']:
-                  links.setdefault(int(x['legacyHotelId']),set()).add(int(x['anytourHotelId']))
-              out={}
-              for r in batch:
-                  tv, i=r['tvid'],r['catalog_anytour_id']
-                  need(links.get(tv)=={i} and i in profiles,f'CATALOG_BINDING_CHANGED_{tv}')
-                  item=profiles[i]
-                  country=item.get('countryName') or item.get('country') or item.get('regionName') or ''
-                  if isinstance(country,dict):
-                      country=country.get('name','')
-                  name=' '.join(item.get('name','').split())[:46].strip()
-                  need(name and not any(ord(c)<32 for c in name),'CATALOG_NAME_EMPTY')
-                  out[tv]={'name':name,'destination':' '.join(str(country).split())[:25].strip()}
-              return out
-          
-          def index(raw):
-              need(not re.search(br'<!DOCTYPE|<!ENTITY',raw,re.I),'INVALID_XML')
-              items=ET.fromstring(raw).findall('./shop/offers/offer')
-              out={o.attrib['id']:o for o in items}
-              need(len(out)==len(items) and all(re.fullmatch(r'(?:tg|max)_[1-9][0-9]*',k) for k in out),'DUPLICATE_XML_OFFER')
-              return out
-          
-          
-          def exact_feed_preimage(rows):
-              feeds = {name:read(PUBLIC+name+'.xml',4_000_000) for name in ('telegram','max','all')}
-              sets = {name:index(raw) for name,raw in feeds.items()}
-              telegram,max_feed,all_feed = (sets[name] for name in ('telegram','max','all'))
-              need(telegram.keys() | max_feed.keys() == all_feed.keys() and not (telegram.keys() & max_feed.keys()),'FEED_UNION_CHANGED')
-              need(all(r['offer_id'] not in all_feed and 'max_'+str(r['tvid']) not in all_feed for r in rows),'TARGET_OFFER_NOW_PRESENT')
-              return {name:{'count':len(sets[name]),'sha256':sha256(raw).hexdigest()} for name,raw in feeds.items()}
-          
-          
-          from zipfile import ZipFile
-          from io import BytesIO
-          import os
-          
-          with ZipFile(os.environ['RUNNER_TEMP']+'/accepted.zip') as archive:
-              candidate=[name for name in archive.namelist() if name.endswith('.jsonl')]
-              assert len(candidate)==1 and archive.getinfo(candidate[0]).file_size<1_000_000
-              outcomes=[json.loads(line) for line in archive.read(candidate[0]).splitlines() if line.startswith(b'{')]
-          with ZipFile(os.environ['RUNNER_TEMP']+'/canonical.zip') as archive:
-              canonical=json.loads(archive.read('continuation-wave2-catalog.json'))
-          identities={str(mid):tv for mid,tv in [["1067",127413],["1065",126523],["1062",122902],["1060",101614],["1050",81859],["1041",8124],["1036",61602],["1031",8125],["1017",33324],["1014",33311],["998",22770],["994",78863],["965",38299],["939",22771],["910",22619],["786",9401],["293",7889]]}
-          accepted=[r for r in outcomes if r.get('state')=='accepted']
-          assert len(accepted)>0 and len({r.get('message_id') for r in accepted})==len(accepted)
-          catalog={r['tvid']:r for r in canonical['rows']}
-          assert canonical['scope']=='17-exact-continuation-tvids' and set(catalog)==set(identities.values())
-          all_rows=[]
-          pending=[]
-          for row in accepted:
-              mid=str(row['message_id'])
-              tv=row['hotel_id']
-              receipt=row['receipt']
-              assert identities[mid]==tv and receipt['public_readback_verified'] is True
-              assert row['provider_writes']==0 and receipt['photo_writes']==receipt['button_writes']==1
-              proof=catalog[tv]
-              exact=proof['state']=='canonical_exact'
-              entry={'tvid':tv,'mid':int(mid),'telegram_post_url':f'https://t.me/anytour/{mid}',
-                     'publication_id':receipt['publication_id'],'version_id':receipt['version_id'],
-                     'catalog_anytour_id':proof['anytour_id'] if exact else None,
-                     'state':'candidate_requires_fresh_route_feed_preimage' if exact else 'HOLD_catalog_unconfirmed'}
-              assert entry['publication_id']>0 and entry['version_id']>0
-              all_rows.append(entry)
-              if exact:
-                  pending.append(entry | {'offer_id':f'tg_{tv}'})
-          assert len({r['tvid'] for r in all_rows})==len(all_rows) and 0<len(pending)<=12
-          before=exact_feed_preimage(pending)
-          supply=labels(pending)
-          COVER_DIR=Path('.github/traffic-publish/continuation-1566-wave2-20261210')
-          COVER_DIR.mkdir(parents=True,exist_ok=False)
-          results=[]
-          with ThreadPoolExecutor(max_workers=8) as pool:
-              jobs=[(row,pool.submit(cover,row)) for row in pending]
-              for row,job in jobs:
-                  built=job.result()
-                  fields={key:row[key] for key in ('publication_id','version_id','catalog_anytour_id')}
-                  results.append(built | supply[row['tvid']] | fields)
-          after=exact_feed_preimage(pending)
-          manifest={'schema':1,'scope':'continuation-1566-existing-telegram-wave-2','application_sha':'75821d104973687ee9d830239cdc175ada7dda25',
-                    'native_readback':48561455024,'catalog_readback':48561106090,'rows':all_rows}
-          raw=(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n').encode()
-          (COVER_DIR/'route-inputs.json').write_bytes(raw)
-          receipt={'state':'staged_only','scope':manifest['scope'],'input_sha256':sha256(raw).hexdigest(),
-                   'native_readback':48561455024,'feed_preimage_before':before,'feed_preimage_after':after,
-                   'covers':results,'holds':[],'supplier_calls':0,'production_writes':0}
-          receipt_raw=(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n').encode()
-          (COVER_DIR/'receipt.json').write_bytes(receipt_raw)
-          print(json.dumps({'accepted':len(accepted),'covers':len(results),'catalog_holds':len(all_rows)-len(pending),
-                            'manifest_sha256':sha256(raw).hexdigest(),'cover_receipt_sha256':sha256(receipt_raw).hexdigest(),
-                            'production_writes':0}))
+          import base64, concurrent.futures, hashlib, json, pathlib, urllib.request
+          p=pathlib.Path('.')
+          approved=(p/'tools/direct_demand/operations/continuation-1566-existing-telegram-wave-2-route-inputs.json').read_bytes()
+          covers=(p/'continuation/covers.json').read_bytes()
+          assert hashlib.sha256(approved).hexdigest()=='a46fd7e27429cf94a9e2d9bff75775dc40a523b99268205fcee6f989bb24921e'
+          assert hashlib.sha256(covers).hexdigest()=='5ef77f121c4537fdf4ecd8a7c6f1c5978776b79a604b365caacf783bf2437311'
+          rows=json.loads(covers)['covers']
+          ids={r['tvid'] for r in rows}
+          assert len(rows)==len(ids)==12
+          assert not ids.intersection({2144,68971,12120,1074,3434,49345,17424,2931,2458,8945,502,1456,140013,27349})
+          def verify(r):
+              assert r['offer_id']==f"tg_{r['tvid']}" and r['path']=='.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
+              url='https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
+              with urllib.request.urlopen(url,timeout=15) as result:
+                  assert result.geturl()==url and result.status==120
+                  b=result.read(3_000_001)
+              assert b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)<=3_000_000 and hashlib.sha256(b).hexdigest()==r['sha256'],r['offer_id']
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+              list(pool.map(verify,rows))
+          builder=(p/'tools/direct_demand/operations/publish-step3-437-approved.php').read_bytes()
+          args=[base64.b64encode(b).decode() for b in (approved,covers)]
+          (p/'continuation-exact.php').write_bytes(builder+("\nstep3Build(base64_decode('%s',true),base64_decode('%s',true),'inspect');\n"%tuple(args)).encode())
           PY
-      - name: Pin the exact candidate assets in the existing cover directory
+          php -l continuation-exact.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
         run: |
           set -euo pipefail
-          target='refs/heads/audit/anytour-telegram-v36-native-20261209-1e355b8e'
-          test "$(git ls-remote origin "$target" | cut -f1)" = "$GITHUB_SHA"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          scope='.github/traffic-publish/continuation-1566-wave2-20261210'
-          count=$(jq -r '.covers|length' "$scope/receipt.json")
-          test "$count" -ge 1
-          test "$count" -le 12
-          git add "$scope"
-          test "$(git diff --cached --name-only | wc -l)" -eq "$((count+2))"
-          git commit -m 'ops(1566 continuation): pin covers for accepted edits in the final Telegram wave'
-          git push origin "HEAD:$target"
-          printf 'CONTINUATION_WAVE2_COVER_COMMIT=%s\n' "$(git rev-parse HEAD)"
-      - name: Retain the checked catalogue and media inputs
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Run the existing feed operation under its production locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          rc=0
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < continuation-exact.php > continuation/native.json 2> continuation/native.stderr || rc=$?
+          cat continuation/native.json continuation/native.stderr
+          test "$rc" -eq 0
+          jq -se 'last | .ok and .telegram_routes==12 and .xml_files_written==0 and .posts_sent==0' continuation/native.json > continuation/terminal.json
+      - name: Retain the native and independent evidence
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: continuation-wave2-route-and-cover-receipts
+          name: continuation-wave2-inspect
           path: |
-            .github/traffic-publish/continuation-1566-wave2-20261210/receipt.json
-            .github/traffic-publish/continuation-1566-wave2-20261210/route-inputs.json
+            continuation/native.*
+            continuation/terminal.json
+            continuation/public-readback.json
           retention-days: 7
-          if-no-files-found: error
-          include-hidden-files: true
+          if-no-files-found: warn
+      - name: Remove connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" continuation-exact.php
