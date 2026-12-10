@@ -953,3 +953,54 @@ jobs:
             sleep 2
           done
           exit 1
+
+  pause_channel_publication_on_owner_request:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' && github.actor == 'pyatkoff' && github.event.before == 'eedf08aa7ff14236356fac97ea57aac159dc77bc' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: write
+    steps:
+      - name: Stop and disable dedicated Telegram and MAX channel publishers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="/repos/$GITHUB_REPOSITORY/actions"
+          names=(
+            publish-1566-verified-missing-hotel-posts.yml
+            publish-1566-dana-beach-telegram.yml
+            publish-1566-dana-beach-max.yml
+            publish-1566-meraki-hurghada-max.yml
+            publish-appleservice39-pilot.yml
+          )
+          mkdir emergency
+          gh api --paginate "$api/workflows?per_page=100" --jq '.workflows[]|[.id,.path,.state]|@tsv' > emergency/workflows.tsv
+          for name in "${names[@]}"; do
+            awk -F '\t' -v p=".github/workflows/$name" '$2==p {print $1}' emergency/workflows.tsv
+          done | sort -u > emergency/ids.txt
+          gh api --paginate "$api/runs?per_page=100" --jq '.workflow_runs[]|select(.status!="completed")|[.id,.workflow_id,.path,.status]|@tsv' > emergency/runs-before.tsv
+          while IFS=$'\t' read -r run workflow path state; do
+            if test "$run" != "$GITHUB_RUN_ID" && grep -Fxq "$workflow" emergency/ids.txt; then
+              gh api -X POST "$api/runs/$run/force-cancel" >/dev/null
+            fi
+          done < emergency/runs-before.tsv
+          printf 'workflow_id\tpath\tstate\n' > emergency/disabled.tsv
+          failed=0
+          while read -r workflow; do
+            current="$(gh api "$api/workflows/$workflow")"
+            if ! jq -e '.state|startswith("disabled")' <<<"$current" >/dev/null; then
+              gh api -X PUT "$api/workflows/$workflow/disable" >/dev/null || failed=1
+            fi
+            gh api "$api/workflows/$workflow" --jq '[.id,.path,.state]|@tsv' | tee -a emergency/disabled.tsv
+          done < emergency/ids.txt
+          gh api --paginate "$api/runs?per_page=100" --jq '.workflow_runs[]|select(.status!="completed")|[.id,.workflow_id,.path,.status]|@tsv' > emergency/runs-after.tsv
+          awk -F '\t' 'NR>1 && $3 !~ /^disabled/ {exit 1}' emergency/disabled.tsv || failed=1
+          test "$failed" -eq 0
+      - name: Save the emergency stop evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: channel-publication-emergency-pause
+          path: emergency/
+          if-no-files-found: warn
