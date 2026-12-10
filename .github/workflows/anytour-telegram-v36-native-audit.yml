@@ -23,9 +23,9 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/48567205832" | jq -e '.head_sha=="d945d1884d82843ef0042f66714d801f07535e33" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
           mkdir -p legacy-pilot
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=495febba36fdf8160d208afa1b1fd439819eda5c" --jq .content | base64 --decode > legacy-pilot/writer.php
-          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave5-inputs.json?ref=495febba36fdf8160d208afa1b1fd439819eda5c" --jq .content | base64 --decode > legacy-pilot/manifest.json
-          test "$(git hash-object legacy-pilot/writer.php)" = '190c33212ee43ae2a8282e0ab580b9308c2b4d32'
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=ca180ae11766ef601fb67f86c3432df133423908" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-wave5-inputs.json?ref=ca180ae11766ef601fb67f86c3432df133423908" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '8a16dd0b43074c5b6a61c28710fc4011e3dbcd21'
           printf '%s  %s\n' 'a8e2062f3e948ccc2288b4c973da438ad867796a0afbe3fd13fef984f5a67ac4' 'legacy-pilot/manifest.json' | sha256sum --check
           python3 - <<'PY'
           from base64 import b64encode
