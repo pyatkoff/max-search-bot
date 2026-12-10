@@ -1,0 +1,47 @@
+name: Release CI completion observer
+
+on:
+  workflow_run:
+    workflows:
+      - Regression tests
+      - Retired domain guard
+      - Workspace V2 visual QA
+      - Workspace incoming sound
+      - Channel post context
+      - Workspace photo opening
+      - Manager personal workspace
+      - Manager personal workspace capacity
+      - Manager inbox decoration
+      - Manager inbox native query page
+      - Manager internal notes
+      - Manager read profile
+      - Tour selection editor module
+      - Tour selection public module
+    types: [completed]
+
+# Trusted default-branch code, read-only. This workflow is not its own trigger.
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  checks: read
+  issues: read
+
+concurrency:
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  observe:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Observe current native CI and canonical read-only admission
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/release_ci_event.js
