@@ -3,8 +3,8 @@ const {execFileSync}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../..'),origin='http://127.0.0.1:4173';
 const shell=execFileSync('php',['manager2/index.php'],{cwd:root,encoding:'utf8'});
-async function setup(page,{failSecond=false,unknown=false,unknownSecond=false,holdFirst=false,suspendedSecond=false,failedRefresh=false,allowTextSend=false,unknownAt=0,lostAckAt=0,notFoundAt=0,holdReceipt=false}={}){
- const uploads=[],uploadFiles=[],texts=[],errors=[],held=[],mediaReads=[],mediaCancels=[],attempts=new Map(),detailOverrides=new Map();let lists=0,details=0;
+async function setup(page,{failSecond=false,unknown=false,unknownSecond=false,holdFirst=false,suspendedSecond=false,failedRefresh=false,allowTextSend=false,unknownAt=0,lostAckAt=0,notFoundAt=0,holdReceipt=false,withEditCandidate=false}={}){
+ const uploads=[],uploadFiles=[],texts=[],errors=[],held=[],mediaReads=[],mediaCancels=[],attempts=new Map(),detailOverrides=new Map();let lists=0,details=0,legacyEditReads=0;
  const manager={id:7,display_name:'Мария',role:'manager',is_working:true};
  const conversation=id=>({id,customer_id:id,display_name:id===11?'Анна':'Алексей',manager_id:manager.id,status:'manager',channel:'telegram'});
  // Current host Chrome can omit binary multipart postData from interception.
@@ -48,8 +48,17 @@ async function setup(page,{failSecond=false,unknown=false,unknownSecond=false,ho
    if(['me','login'].includes(d.action))return reply({ok:true,manager,csrf:'fixture',projects:[]});
    if(d.action==='logout')return reply({ok:true});
    if(d.action==='counts')return reply({ok:true,counts:{mine:{count:2}}});
-   if(d.action==='detail'){details++;if(failedRefresh&&details>1)return reply({ok:false,error:'temporary_failure'},503);const override=detailOverrides.get(d.conversation_id);if(override?.httpStatus)return reply({ok:false,error:'forbidden'},override.httpStatus);return reply({ok:true,conversation:{...conversation(d.conversation_id),...override},messages:[{id:1,sender_type:'customer',text:'Здравствуйте!',created_at:'2026-10-14 08:00:00'}]})}
-   if(d.action==='edit_candidates')return reply({ok:true,messages:[],candidates:[]});
+   if(d.action==='detail'){
+    details++;
+    if(failedRefresh&&details>1)return reply({ok:false,error:'temporary_failure'},503);
+    const override=detailOverrides.get(d.conversation_id);
+    if(override?.httpStatus)return reply({ok:false,error:'forbidden'},override.httpStatus);
+    const messages=[{id:1,sender_type:'customer',text:'Здравствуйте!',created_at:'2026-10-14 08:00:00'}];
+    if(withEditCandidate)messages.push({id:2,sender_type:'manager',text:'Могу помочь',created_at:'2026-10-14 08:01:00'});
+    return reply({ok:true,conversation:{...conversation(d.conversation_id),...override},messages,
+      edit_candidates:withEditCandidate?[{message_id:2,remaining_seconds:10}]:[]});
+   }
+   if(d.action==='edit_candidates'){legacyEditReads++;return reply({ok:true,messages:[],candidates:[]})}
    if(d.action==='send'&&allowTextSend){expect(d.csrf).toBe('fixture');expect(d.conversation_id).toBe(11);expect(d.operation_id).toMatch(/^[a-f0-9]{32}$/);texts.push(d);return reply({ok:true})}
    throw new Error('Unexpected API '+d.action);
   }
@@ -67,7 +76,7 @@ async function setup(page,{failSecond=false,unknown=false,unknownSecond=false,ho
   throw new Error('Unexpected endpoint '+url.pathname);
  });
  await page.goto(origin+'/manager2/');await expect(page.locator('#inboxList .leadItem')).toHaveCount(2);await page.locator('[data-conversation-id="11"]').click();await expect(page.locator('#composer')).toBeVisible();
- return{uploads,uploadFiles,texts,errors,mediaReads,mediaCancels,attempts,setAttempt:(operation,attempt)=>attempts.set(operation,attempt),switchManager:next=>Object.assign(manager,next),setDetail:(id,value)=>detailOverrides.set(id,value),release:()=>held.shift()?.(),lists:()=>lists};
+ return{uploads,uploadFiles,texts,errors,mediaReads,mediaCancels,attempts,setAttempt:(operation,attempt)=>attempts.set(operation,attempt),switchManager:next=>Object.assign(manager,next),setDetail:(id,value)=>detailOverrides.set(id,value),release:()=>held.shift()?.(),lists:()=>lists,legacyEditReads:()=>legacyEditReads};
 }
 const files=[{name:'Маршрут.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic')},{name:'Билеты.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF synthetic')}];
 async function observeDraftDatabase(page){
@@ -118,25 +127,15 @@ for(const denied of ['another actor','403','other owner','closed'])test(`attachm
  if(denied==='another actor')s.switchManager({id:8,display_name:'Ольга'});else s.setDetail(11,denied==='403'?{httpStatus:403}:denied==='other owner'?{manager_id:8}:{status:'closed'});
  await page.reload();await expect(page.locator('#inboxList .leadItem')).toHaveCount(2);await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.booting)).toBe(false);await expect(page.locator('#composer')).toBeHidden();await expect(page.locator('.mediaSelectedItem')).toHaveCount(0);await expect(page.locator('#replyText')).toHaveValue('');expect(await page.evaluate(()=>mediaDraftDatabaseProof.reads)).toBe(0);expect(s.uploads).toHaveLength(0);expect(s.texts).toHaveLength(0);expect(s.errors).toEqual([]);
 });
-test('message edit candidates pause while a document is leaving and resume after pageshow',async({page})=>{
+test('message edit eligibility arrives with detail and expires without a background read',async({page})=>{
  await page.clock.install();
- const s=await setup(page);
- await page.evaluate(()=>{
-  const fetch=window.fetch;
-  window.syntheticEditCandidateReads=0;
-  window.fetch=function(url,options){
-   if(String(url)==='api.php'&&typeof options?.body==='string'&&JSON.parse(options.body).action==='edit_candidates')window.syntheticEditCandidateReads++;
-   return fetch.apply(this,arguments);
-  };
-  WorkspaceV2MessageEdit.refresh();
-  window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
-  WorkspaceV2MessageEdit.refresh();
- });
- await page.clock.runFor(100);
- expect(await page.evaluate(()=>window.syntheticEditCandidateReads)).toBe(0);
- await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
- await page.clock.runFor(100);
- expect(await page.evaluate(()=>window.syntheticEditCandidateReads)).toBe(1);
+ const s=await setup(page,{withEditCandidate:true});
+ const button=page.locator('#messages .messageEditButton');
+ await expect(button).toHaveCount(1);
+ await page.clock.runFor(10500);
+ await expect(button).toHaveCount(0);
+ await page.reload();await expect(button).toHaveCount(1);
+ expect(s.legacyEditReads()).toBe(0);
  expect(s.uploads).toHaveLength(0);expect(s.texts).toHaveLength(0);expect(s.errors).toEqual([]);
 });
 test('an untouched AI preview is not restored as human draft beside saved attachments',async({page})=>{

@@ -198,9 +198,7 @@ for(const width of [390,430,768,1440])test.describe('Messenger layout '+width,()
     await page.locator('#replyText').fill('Черновик остаётся при открытии карточки');
     await page.locator('#replyFile').setInputFiles({name:'messenger-fixture.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment, never sent')});
     const attachment=await settledMediaSelectionText(page);
-    // Message editing performs one canonical debounced read after transcript rendering.
-    // Drain that initial request before measuring the disclosure's zero extra reads.
-    await expect.poll(()=>fixture.calls.filter(call=>call.action==='edit_candidates').length).toBe(1);await settle(fixture);
+    await settle(fixture);
     const before=fixture.calls.length;
     await expect(page.locator('#mobileLeadBtn')).toBeHidden();
     for(const opener of ['#conversationTitle']){
@@ -224,6 +222,7 @@ for(const width of [390,430,768,1440])test.describe('Messenger layout '+width,()
     await expect(page.getByRole('button',{name:'Закрыть',exact:true})).toHaveCount(0);
     await actions.press('Escape');await expect(actions).toBeFocused();await expect(card).not.toBeVisible();
     await settle(fixture);expect(fixture.calls.length).toBe(before);
+    expect(fixture.calls.filter(call=>call.action==='edit_candidates')).toEqual([]);
     await page.setViewportSize({width,height:420});
     await page.locator('#replyText').focus();
     await fitsViewport(page);

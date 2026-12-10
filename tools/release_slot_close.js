@@ -8,6 +8,16 @@ const release = require('./deployment_release');
 const REPOSITORY = 'pyatkoff/max-search-bot';
 const PREFIX = '.github/workflows/';
 const CLOSER = PREFIX + 'modeled-conversion-value-export.yml';
+const RELEASE_1973_OBSERVER = {
+  sha: release.OBSERVER_TERMINAL_RECOVERY.sha,
+  path: PREFIX + 'release-ci-observer.yml',
+  name: 'Release CI completion observer',
+  runId: Number(release.OBSERVER_TERMINAL_RECOVERY.observer_run_id),
+  workflowId: 448821500,
+  repositoryId: 1342493152,
+  jobId: release.OBSERVER_TERMINAL_RECOVERY.observer_job_id,
+  closerCompletedAt: '2026-12-10T19:07:01Z',
+};
 const ACTIVATION = {
   file: 'modeled-pipeline-monitor-activation.yml',
   name: 'Activate the AnyTour pipeline monitor once',
@@ -138,11 +148,47 @@ function gateState(snapshot, c, pending = []) {
   requireValue(own.length === 1 && own[0].id === c.run, 'ambiguous_closer');
   validRun(own[0], c, CLOSER, 'workflow_run', 'Configure AnyTour modeled value goal', origin('modeled-conversion-value-export.yml'));
   if(c.terminalRecovery)requireValue(String(own[0].id)===(c.pr1751Heartbeat?'45918089456':c.publisherTimestampRecovery?release.PUBLISHER_TIMESTAMP_RECOVERY.run_id:c.publisherBodyRecovery?release.PUBLISHER_BODY_RECOVERY.run_id:c.priorWaveRecovery?release.PRIOR_WAVE_RECOVERY.run_id:c.unpublishedRecovery?release.unpublishedTerminalProfileForPr(c.unpublishedRecoveryPr).run_id:
-    c.gateRecovery?release.GATE_RECOVERY.run_id:release.TERMINAL_RECOVERY.run_id)
+    c.observerRecovery?release.OBSERVER_TERMINAL_RECOVERY.run_id:c.gateRecovery?release.GATE_RECOVERY.run_id:release.TERMINAL_RECOVERY.run_id)
     &&own[0].status==='completed'&&own[0].conclusion==='failure','original_terminal_not_failed');
   else if (c.skippedTerminal) requireValue(own[0].status === 'completed' && own[0].conclusion === 'success', 'original_terminal_not_skipped');
   else requireValue(own[0].status === 'in_progress' && own[0].conclusion === null, 'closer_not_active');
   return waiting ? 'waiting' : 'ready';
+}
+async function verifyObserverSource(c,get) {
+  for(const [path,blob] of [
+    [RELEASE_1973_OBSERVER.path,'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39'],
+    ['tools/release_ci_event.js','292c552413b8ddecf99730fd9cbbb9be1dc2e217'],
+  ]){
+    const file=await get('/contents/'+path+'?ref='+c.sha);
+    requireValue(file?.path===path&&file.type==='file'&&file.sha===blob,'unclassified_gate');
+  }
+}
+async function verifyObserver(run,c,get) {
+  // Later PR-completion deliveries attach to the same main SHA. Authenticate
+  // their read-only code and exact native job before excluding them as advisory.
+  const observer=RELEASE_1973_OBSERVER;
+  validRun(run,c,observer.path,'workflow_run',observer.name);
+  const historical=c.sha===observer.sha;
+  const original=historical&&run.id===observer.runId;
+  requireValue((!historical||original||Date.parse(run.created_at)>Date.parse(observer.closerCompletedAt))
+    &&run.workflow_id===observer.workflowId
+    &&run.repository?.id===observer.repositoryId&&run.repository.full_name===REPOSITORY
+    &&run.head_repository.id===observer.repositoryId&&run.display_title===observer.name,'unclassified_gate');
+  if(!historical&&['queued','in_progress','waiting','pending','requested'].includes(run.status)
+    &&run.conclusion===null)return false;
+  requireValue(run.status==='completed'&&(run.conclusion==='skipped'||(!original&&run.conclusion==='success')),
+    'unclassified_gate');
+  const jobs=await get('/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100');
+  const [job]=release.boundedList(jobs,'jobs','unclassified_gate');
+  requireValue(jobs.total_count===1&&id(job.id)&&(!original||job.id===observer.jobId)&&job.name==='observe'
+    &&job.run_id===run.id&&job.run_attempt===1&&job.head_sha===c.sha
+    &&job.status==='completed'&&job.conclusion===run.conclusion&&Array.isArray(job.steps),'unclassified_gate');
+  if(run.conclusion==='skipped')requireValue(job.steps.length===0,'unclassified_gate');
+  else requireValue(release.same(job.steps.map(step=>step.name),[
+    'Set up job','Run actions/checkout@v4','Observe current native CI and canonical read-only admission',
+    'Post Run actions/checkout@v4','Complete job',
+  ])&&job.steps.every(step=>step.status==='completed'&&step.conclusion==='success'),'unclassified_gate');
+  return true;
 }
 // A scheduled monitor can create a separate, deliberately skipped activation.
 // GitHub attaches the child to current main, including across a main update.
@@ -152,8 +198,19 @@ async function selectReleaseRuns(snapshot,c,get) {
     &&snapshot.total_count===runs.length&&runs.length<100
     &&new Set(runs.map(r=>r.id)).size===runs.length,'incomplete_runs');
   const selected=[],origins=new Set(),pending=[];
+  const observers=runs.filter(run=>run.path===RELEASE_1973_OBSERVER.path&&run.event==='workflow_run');
+  if(c.observerRecovery)requireValue(c.sha===RELEASE_1973_OBSERVER.sha
+    &&observers.some(run=>run.id===RELEASE_1973_OBSERVER.runId),'unclassified_gate');
+  if(observers.length)await verifyObserverSource(c,get);
   let waiting=false;
   for(const run of runs) {
+    if(observers.includes(run)){
+      if(!await verifyObserver(run,c,get)){
+        pending.push({workflow:run.path.slice(PREFIX.length),status:run.status,run_id:String(run.id)});
+        waiting=true;
+      }
+      continue;
+    }
     const match=run.path===PREFIX+ACTIVATION.file&&run.event==='workflow_run'
       &&typeof run.display_title==='string'
       &&/^monitor-proof:v1:([1-9][0-9]*):1$/.exec(run.display_title);
@@ -978,6 +1035,8 @@ async function resumeTerminal({env,event,api,prepare=false,proofFile=null,readOp
     return resumePublisherBodyTerminal({env,event,api,prepare,proofFile});
   if(env.GITHUB_REF==='refs/heads/'+release.PUBLISHER_TIMESTAMP_RECOVERY.branch)
     return resumePublisherBodyTerminal({env,event,api,prepare,proofFile},release.PUBLISHER_TIMESTAMP_RECOVERY);
+  if(env.GITHUB_REF==='refs/heads/'+release.OBSERVER_TERMINAL_RECOVERY.branch)
+    return resumePublisherBodyTerminal({env,event,api,prepare,proofFile},release.OBSERVER_TERMINAL_RECOVERY);
   if(env.GITHUB_REF==='refs/heads/'+release.PRIOR_WAVE_RECOVERY.branch)
     return resumePriorWaveTerminal({env,event,api,prepare,proofFile});
   if(release.unpublishedTerminalProfileForRef(env.GITHUB_REF))
@@ -1178,7 +1237,9 @@ async function resumePublisherBodyTerminal({env,event,api,prepare=false,proofFil
     await main();
     requireValue(release.same(bindingSnapshot(binding(await get('/pulls/'+p.pr),p.sha)),bindingSnapshot(b)),'binding_changed');
     const current=await get('/issues/comments/'+p.comment_id);
-    if(p===release.PUBLISHER_TIMESTAMP_RECOVERY){
+    if(p===release.OBSERVER_TERMINAL_RECOVERY){
+      requireValue(recordState(current,b)==='active','prepared_terminal_already_released');
+    }else if(p===release.PUBLISHER_TIMESTAMP_RECOVERY){
       requireValue(recordState(current,{...b,updated_at:p.active_updated_at})==='active','publisher_timestamp_changed');
     }else requireValue(publisherBodyRecord(current,b)==='active','publisher_body_changed');
   };
