@@ -522,9 +522,11 @@ const OBSERVER_TERMINAL_RECOVERY=Object.freeze({
   original_code:'445fb9c870920f1c3082be826dc6a22585e9513b',priority_code:'9464606dfe3558974e526a4f8ff84229ba6110b6',
   observer_run_id:'48622387601',observer_job_id:149423900301,
   source_files:Object.freeze(['tools/deployment_release.js','tools/release_slot_close.js','tools/release_priority.js',
-    'tests/release_lifecycle_regression.js','tests/run_deployment_release_regression.js','tests/check_ci_workflow_scopes.py',CLOSER]),
+    'tests/release_lifecycle_regression.js','tests/run_deployment_release_regression.js','tests/check_ci_workflow_scopes.py',
+    'resources/max2-common-v2/release-manifest.json',CLOSER]),
   changed_files:Object.freeze(['tools/deployment_release.js','tools/release_slot_close.js',
-    'tests/release_lifecycle_regression.js','tests/run_deployment_release_regression.js','tests/check_ci_workflow_scopes.py',CLOSER])
+    'tests/release_lifecycle_regression.js','tests/run_deployment_release_regression.js','tests/check_ci_workflow_scopes.py',
+    'resources/max2-common-v2/release-manifest.json',CLOSER])
 });
 function publisherRecoveryProfile(kind){
   if(kind==='publisher_body_format_v1')return PUBLISHER_BODY_RECOVERY;
