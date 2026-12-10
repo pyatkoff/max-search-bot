@@ -5,12 +5,12 @@ const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
 const OPS = '/var/www/anytoour/data/channel-post-operations';
 const APP_HEAD = '75821d104973687ee9d830239cdc175ada7dda25';
 const PRICE = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9';
-const PRICE_SLOT = 1796907600;
-const FROM = 1796909160;
-const UNTIL = 1796913000;
-const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy-wave4-v1';
-const LEGACY_TVIDS = [54735,56078,57476,57802,58743,58808,59084,59539,59548,59604,59912,60163,60231,60233,61579,63688,63689,64061,64079,64110,64124,64360,64396,64528,64624,64955,64998,65154,65342,66299,66371,66611,66648,67048,67099,67299,67901,67903,68970,71238,73509,73893,73896,73995,74019,74447,74644,75042,75800,76109];
-const LEGACY_XML_DATE = '2026-12-10 17:21';
+const PRICE_SLOT = 1796913000;
+const FROM = 1796915160;
+const UNTIL = 1796918400;
+const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy-wave5-v1';
+const LEGACY_TVIDS = [76112,76226,76458,76940,77595,78210,78317,78385,78929,78938,78964,79690,79974,79992,80048,80224,80620,80656,80856,80866,81420,81449,81503,81577,82135,82538,82676,100893,103280,103733,103745,104048,107941,108372,109335,109889,111404,111406,111488,112109,112266,113052,113096,113387,115905,116757,118906,118996,121821,122841];
+const LEGACY_XML_DATE = '2026-12-10 18:07';
 const FEEDS = ['telegram','max','all'];
 
 ini_set('display_errors','0');
@@ -56,7 +56,7 @@ function checkPrice(): void
     $path='/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
     need(hash_file('sha256',$path)===PRICE,'installed_price_changed');
     $native=bytes('/var/www/anytoour/data/hotel-price-monitor/last-collection.json',262144);
-    need(hash('sha256',$native)==='dfabd4c255d81bfca26db4d19d3a669058cb911a3b1d93540ffffe4ef830ae7b','price_terminal_changed');
+    need(hash('sha256',$native)==='9897c6784468b08027d5466d50571c7616c7d07d505d340169cbff0b1ed480ac','price_terminal_changed');
     $receipt=json_decode($native,true,64,JSON_THROW_ON_ERROR);
     $started=strtotime((string)($receipt['started_at']??''));
     $ended=strtotime((string)($receipt['finished_at']??''));
@@ -266,7 +266,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         appCheck(); window();
         need(in_array($execution,['inspect','apply'],true),'wrong_execution_mode');
         $raw=base64_decode($encoded,true);
-        need(is_string($raw)&&hash('sha256',$raw)==='bd162156d6132c1a766cd01d2e2bf14719d7fabd4ca9cb67316180f9d8fc4e69','pilot_manifest_changed');
+        need(is_string($raw)&&hash('sha256',$raw)==='a8e2062f3e948ccc2288b4c973da438ad867796a0afbe3fd13fef984f5a67ac4','pilot_manifest_changed');
         $input=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
         $operation=$input['operation']??'';
         $rows=$input['rows']??[];
@@ -295,7 +295,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
             foreach ($ids as $id) need(!isset($index[$feed]['tg_'.$id])&&!isset($index[$feed]['max_'.$id]),'offer_already_present');
         }
         $oldTelegram=count($index['telegram']); $oldMax=count($index['max']);
-        need($oldTelegram>=1474&&$oldMax>=1215,'prior_feed_coverage_lower');
+        need($oldTelegram>=1524&&$oldMax>=1265,'prior_feed_coverage_lower');
         validateUnion($index,$oldTelegram,$oldMax);
 
         $phase='canonical_and_media';
