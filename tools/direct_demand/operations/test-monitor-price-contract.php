@@ -96,7 +96,7 @@ foreach (['tourvisor_hotel_id'=>2459,'operation'=>'wrong','manifest_hash'=>str_r
     check(monitor_price_tv2458_recovery_binding(array_replace($tv2458Original,[$field=>$value])) === null,
         'tv2458_rejects_changed_'.$field);
 }
-$tv2458Xml='<yml_catalog><shop><offers><offer id="tg_2458"><url>https://t.me/anytour/1272</url><description>Old</description></offer></offers></shop></yml_catalog>';
+$tv2458Xml='<yml_catalog date="2026-12-10 16:00"><shop><offers><offer id="tg_2458"><url>https://t.me/anytour/1272</url><description>Old</description></offer></offers></shop></yml_catalog>';
 $tv2458Update=['binding'=>$tv2458Recovered,'price'=>['price'=>123456],'receipts'=>['telegram'=>['text'=>'Confirmed price']]];
 check(str_contains(monitor_price_render_feed($tv2458Xml,[$tv2458Update],'hotel-posts-telegram.xml',$now),'<price>123456</price>'),
     'tv2458_original_receipt_renders_only_at_approved_destination');
