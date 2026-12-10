@@ -1,61 +1,116 @@
-name: "#1566 Pin the verified covers for the accepted continuation wave"
+name: "#1566 Continuation Telegram 20 ROUTE and XML inspect"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
     paths: [.github/workflows/anytour-telegram-v36-native-audit.yml]
 permissions:
-  contents: write
+  contents: read
   actions: read
+  issues: read
 jobs:
-  cover-freeze:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'c44713f43e771596b865075076d59036af2471f9' && github.run_attempt == 1
+  publish-step3:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '7c99484adc93339228377d5fc1e12bdf7e2fa7fb' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - name: Identify the exact staging output and verify the cover files
+        with:
+          persist-credentials: false
+      - name: Verify the exact APP receipt, scope and immutable covers
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
-          run="repos/$GITHUB_REPOSITORY/actions/runs/48554305128"
-          gh api "$run" | jq -e '.head_sha=="c44713f43e771596b865075076d59036af2471f9" and .conclusion=="success"' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16410221101/zip" > exact-artifact.zip
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48443601644" | jq -e '.head_sha=="75821d104973687ee9d830239cdc175ada7dda25" and .status=="completed" and .conclusion=="success"' >/dev/null
+          mkdir -p continuation
+          curl --proto '=https' --max-time 25 -fsS 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/7c99484adc93339228377d5fc1e12bdf7e2fa7fb/.github/traffic-publish/continuation-1566-wave1-20261210/receipt.json' > continuation/covers.json
           python3 - <<'PY'
-          from hashlib import sha256
-          from pathlib import Path
-          from zipfile import ZipFile
-          import json
-          p=Path('exact-artifact.zip')
-          assert p.stat().st_size==20180886
-          assert sha256(p.read_bytes()).hexdigest()=='bedd76ba5945c11a996386c83a8c55bcf7b66cc1eda8dc3b08d3fc4df6244f88'
-          root=Path('.github/traffic-publish/continuation-1566-wave1-20261210')
-          with ZipFile(p) as z:
-              raw=z.read('receipt.json')
-              assert sha256(raw).hexdigest()=='d7b2b894d454d688986b28734809972fdf3192e507187de469299c6ff547fc59'
-              m=json.loads(raw)
-              rows=m['covers']
-              assert m['production_writes']==0 and not m['holds']
-              assert len(rows)==len({r['tvid'] for r in rows})==20
-              assert set(z.namelist())=={f"tg_{r['tvid']}.png" for r in rows}|{'receipt.json'}
-              root.mkdir(parents=True,exist_ok=False)
-              for row in rows:
-                  name=f"tg_{row['tvid']}.png"
-                  data=z.read(name)
-                  assert len(data)<=3_000_000 and data.startswith(b'\x89PNG\r\n\x1a\n') and sha256(data).hexdigest()==row['sha256']
-                  (root/name).write_bytes(data)
-              (root/'receipt.json').write_bytes(raw)
+          import base64, concurrent.futures, hashlib, json, pathlib, urllib.request
+          p=pathlib.Path('.')
+          approved=(p/'tools/direct_demand/operations/continuation-1566-existing-telegram-wave-1-route-inputs.json').read_bytes()
+          covers=(p/'continuation/covers.json').read_bytes()
+          assert hashlib.sha256(approved).hexdigest()=='97648c388fff2ef775b4b0342483a906056b8b181a09c584e85f71ccf996fde1'
+          assert hashlib.sha256(covers).hexdigest()=='d7b2b894d454d688986b28734809972fdf3192e507187de469299c6ff547fc59'
+          rows=json.loads(covers)['covers']
+          ids={r['tvid'] for r in rows}
+          assert len(rows)==len(ids)==20
+          assert not ids.intersection({2144,68971,12120,1074,3434,49345,17424,2931,2458,8945,502,1456,140013,27349})
+          def verify(r):
+              assert r['offer_id']==f"tg_{r['tvid']}" and r['path']=='continuation-1566-wave1-covers/'+r['offer_id']+'.png'
+              url='https://raw.githubusercontent.com/pyatkoff/max-search-bot/7c99484adc93339228377d5fc1e12bdf7e2fa7fb/.github/traffic-publish/continuation-1566-wave1-20261210/'+r['offer_id']+'.png'
+              with urllib.request.urlopen(url,timeout=15) as result:
+                  assert result.geturl()==url and result.status==200
+                  b=result.read(3_000_001)
+              assert b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)<=3_000_000 and hashlib.sha256(b).hexdigest()==r['sha256'],r['offer_id']
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+              list(pool.map(verify,rows))
+          builder=(p/'tools/direct_demand/operations/publish-step3-437-approved.php').read_bytes()
+          args=[base64.b64encode(b).decode() for b in (approved,covers)]
+          (p/'continuation-exact.php').write_bytes(builder+("\nstep3Build(base64_decode('%s',true),base64_decode('%s',true),'inspect');\n"%tuple(args)).encode())
           PY
-      - name: Pin the 20 covers by commit in the existing cover directory
+          php -l continuation-exact.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
         run: |
           set -euo pipefail
-          target='refs/heads/audit/anytour-telegram-v36-native-20261209-1e355b8e'
-          test "$(git ls-remote origin "$target" | cut -f1)" = "$GITHUB_SHA"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          scope='.github/traffic-publish/continuation-1566-wave1-20261210'
-          git add "$scope"
-          test "$(git diff --cached --name-only | wc -l)" -eq 21
-          git commit -m 'ops(1566 continuation): pin 20 accepted Telegram advertising covers'
-          git push origin "HEAD:$target"
-          printf 'CONTINUATION_COVER_COMMIT=%s\n' "$(git rev-parse HEAD)"
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Run the existing feed operation under its production locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          rc=0
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < continuation-exact.php > continuation/native.json 2> continuation/native.stderr || rc=$?
+          cat continuation/native.json continuation/native.stderr
+          test "$rc" -eq 0
+          jq -se 'last | .ok and .telegram_routes==20 and .xml_files_written==0 and .posts_sent==0' continuation/native.json > continuation/terminal.json
+      - name: Retain the native and independent evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: continuation-wave1-inspect
+          path: |
+            continuation/native.*
+            continuation/terminal.json
+            continuation/public-readback.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" continuation-exact.php
