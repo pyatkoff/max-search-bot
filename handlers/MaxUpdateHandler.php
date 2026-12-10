@@ -87,12 +87,16 @@ class MaxUpdateHandler
 
         http_response_code(200);
         echo 'ok';
+        if (class_exists(ManagerAutomaticDraftDispatch::class,false)) {
+            ManagerAutomaticDraftDispatch::afterResponse($archiveExternalMessageId !== '');
+        } elseif ($archiveExternalMessageId !== '' && function_exists('fastcgi_finish_request')) {
+            @fastcgi_finish_request();
+        }
 
         // Do not make MAX wait for a potentially slow media download. The customer
         // message is already recorded and the 200 response is flushed first in FPM.
         // If archival fails, the authenticated media endpoint can retry from saved mid.
         if ($archiveExternalMessageId !== '') {
-            if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
             try { MaxInboundMediaArchiveService::archiveRecordedMessage($archiveExternalMessageId); }
             catch (Throwable $ignored) {}
         }
