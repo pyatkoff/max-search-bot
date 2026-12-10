@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   publish-step3:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '7c99484adc93339228377d5fc1e12bdf7e2fa7fb' && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '833d482fca6f999118474bf1ee81a0e1193faba3' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:

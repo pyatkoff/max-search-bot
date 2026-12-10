@@ -144,7 +144,7 @@ function continuationPriceCheck(): void
         && in_array([$receipt['state']??null,$receipt['exit']??null],[['collected',0],['partial',2]],true),'price_terminal_not_verified');
 }
 
-function step3Build(string $manifest,string $pictures,string $mode): void
+function step3Build(string $manifest,string $pictures,string $mode,?array $checkedPlan=null): void
 {
     $phase='verify_input'; $renamed=[];$after=[];$before=[];$backups=[];$dest=[];$timer=null;$editor=null;
     try {
@@ -161,6 +161,14 @@ function step3Build(string $manifest,string $pictures,string $mode): void
         $covers=array_column($cover['covers'],null,'offer_id');
         need(count($input['rows'])===25&&count($planned)===20&&count($cover['covers'])===20&&count($covers)===20,'accepted_scope_changed');
 
+        $phase='public_preimage';
+        require_once APP.'/services/PromotedHotelPriceWriter.php';
+        $publicHashes=[];
+        foreach (FEEDS as $feed) {
+            $url='https://app.anytoour.ru/feed/hotel-posts-'.$feed.'.xml';
+            $publicHashes[$feed]=hash('sha256',PromotedHotelPriceWriter::publicBytes($url,4000000));
+        }
+
         $phase='mutex';
         $timer=acquire('/var/www/anytoour/data/hotel-price-monitor/timer.lock',LOCK_SH);
         $editor=acquire(OPS.'/monitor-price-after-collection-v1.jsonl',LOCK_EX);
@@ -172,10 +180,17 @@ function step3Build(string $manifest,string $pictures,string $mode): void
             $dest[$feed]=APP.'/feed/hotel-posts-'.$feed.'.xml';
             need(realpath($dest[$feed])===$dest[$feed] && is_file($dest[$feed]) && !is_link($dest[$feed]),'feed_file_identity_changed');
             $before[$feed]=bytes($dest[$feed]);
-            need(hash('sha256',$before[$feed])===$cover['feed_preimage_after'][$feed]['sha256'],'public_preimage_changed');
+            $localHash=hash('sha256',$before[$feed]);
             $index[$feed]=offerIndex($before[$feed]);
+            if (!hash_equals($publicHashes[$feed],$localHash)) {
+                fwrite(STDERR,json_encode(['feed'=>$feed,'local_sha256'=>$localHash,'public_sha256'=>$publicHashes[$feed],
+                    'previous_sha256'=>$cover['feed_preimage_after'][$feed]['sha256'],'local_count'=>count($index[$feed])],JSON_THROW_ON_ERROR)."\n");
+                throw new RuntimeException('public_preimage_changed');
+            }
         }
-        step3Union($index,['telegram'=>1282,'max'=>1055,'all'=>2337]);
+        $baseline=array_map('count',$index);
+        need($baseline['telegram']>=1282&&$baseline['max']>=1055&&$baseline['all']>=2337,'prior_feed_coverage_lower');
+        step3Union($index,$baseline);
 
         $phase='bindings';
         ob_start();
@@ -232,18 +247,21 @@ function step3Build(string $manifest,string $pictures,string $mode): void
             $final[$feed]=offerIndex($xml);
             need(array_intersect_key($final[$feed],$index[$feed])==$index[$feed],'existing_offer_changed');
         }
-        $counts=['telegram'=>1302,'max'=>1055,'all'=>2357];
+        $counts=['telegram'=>$baseline['telegram']+20,'max'=>$baseline['max'],'all'=>$baseline['all']+20];
         step3Union($final,$counts);
         $effective=step3Routes($after['telegram'],$targets);
         need(count($targets)===20&&array_intersect_key($effective,$targets)==$targets,'telegram_route_postimage_changed');
         $hashes=array_map(static fn(string $s):string=>hash('sha256',$s),$after);
         $receipt=['ok'=>true,'mode'=>$mode,'operation'=>OP,'counts'=>$counts,'sha256'=>$hashes,'routes'=>$targets,
+            'preimage_sha256'=>$publicHashes,'baseline_counts'=>$baseline,
             'telegram_routes'=>20,'telegram_changed_existing'=>0,'new_offers'=>20,'posts_sent'=>0];
         if ($mode==='inspect') {
             echo json_encode($receipt+['xml_files_written'=>0],JSON_THROW_ON_ERROR),"\n";
             return;
         }
 
+        need(($checkedPlan['preimage_sha256']??null)===$publicHashes
+            &&($checkedPlan['sha256']??null)===$hashes,'checked_feed_plan_changed');
         $phase='stage';
         $dir=OPS.'/'.OP;
         need(!file_exists($dir)&&mkdir($dir,0700),'existing_operation_requires_readback');
