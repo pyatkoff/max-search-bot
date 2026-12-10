@@ -712,8 +712,8 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
-  price_install_reviewed_tv50261:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'da1b585b1dd2c6b11e5552af1dd25481dde32f97' && github.run_attempt == 1
+  price_install_reviewed_tv50261_once:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'cafd9239104e07f74b2856f4cbc7a01c64d69871' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -769,16 +769,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          trap 'printf "INSTALL_GATE_FAILED line=%s\n" "$LINENO"' ERR
           app=pyatkoff/max-search-bot
           consumer=pyatkoff/poisk-turov-test
+          echo "Checking app-main"
           test "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" = e7aa6930f8b39191dd74c3948fa54785a5eb1aedd
+          echo "Checking consumer-main"
           test "$(gh api "repos/$consumer/git/ref/heads/main" --jq .object.sha)" = 789fff8bc9c523318e07ffcc7d1d0023ae2cd569
+          echo "Checking source-merge"
           gh api "repos/$app/pulls/1974" | jq -e '.merged and .head.sha == "cfccdbb47cd8a9dde5d4d335670dc5b57049f070" and .merge_commit_sha == "58711511f1efa6326234808628f48c7302b99f54"' >/dev/null
+          echo "Checking consumer-merge"
           gh api "repos/$consumer/pulls/5466" | jq -e '.merged and .head.sha == "7e3d1619d3ac5f1c8fa0fb779594e0e321d3677b" and .merge_commit_sha == "789fff8bc9c523318e07ffcc7d1d0023ae2cd569"' >/dev/null
+          echo "Checking app-slot"
           gh api "repos/$app/issues/comments/6930365076" |
             jq -e '.user.id == 226193297 and .author_association == "OWNER" and .body == "PR1976: установлено, выпуск свободен"' >/dev/null
+          echo "Checking app-ci"
           gh api "repos/$app/actions/runs/48635574218" | jq -e '.status == "completed" and .conclusion == "success"' >/dev/null
+          echo "Checking consumer-guard"
           gh api "repos/$consumer/actions/runs/48665303525" | jq -e '.status == "completed" and .conclusion == "success"' >/dev/null
+          echo "Checking consumer-ci"
           gh api "repos/$consumer/actions/runs/48665303507" | jq -e '.status == "completed" and .conclusion == "success"' >/dev/null
           pinned=dd4b2c4d152016490284530d95a7e23762cd5b4af92650a370e128ae81e58a39
           bundle="$RUNNER_TEMP/approved-price-bundle.php"
