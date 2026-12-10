@@ -1,0 +1,51 @@
+name: Recalculate installed APP 1970 writer receipt from Git
+on:
+  push:
+    branches: ['review/app1970-writer-receipt-readback-proof-20261210']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Hash the exact Git inputs and compare to the server readback
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import subprocess
+
+          app = '75821d104973687ee9d830239cdc175ada7dda25'
+          readback = 'f569ef07351abd7eda91907a53d208389217fb7a815876faa78df1f920b223c0'
+          assert subprocess.check_output(['git', 'rev-parse', 'HEAD^'], text=True).strip() == app
+          roots = ('config', 'integrations', 'migrations', 'services', 'tools')
+          content = 'hotel-posts-telegram-main19.php'
+          entries = subprocess.check_output(['git', 'ls-tree', '-r', '-z', app, '--', *roots, content])
+          assert entries.endswith(b'\0')
+          dependencies = {}
+          for entry in entries[:-1].split(b'\0'):
+              metadata, raw_path = entry.split(b'\t', 1)
+              mode, kind, oid = metadata.split()
+              assert mode in (b'100644', b'100755') and kind == b'blob'
+              path = raw_path.decode('ascii')
+              assert path not in dependencies
+              payload = subprocess.check_output(['git', 'cat-file', 'blob', oid.decode('ascii')])
+              dependencies[path] = hashlib.sha256(payload).hexdigest()
+          assert len(dependencies) == 893
+          state = {'schema': 'anytour.app-writer-state.v1', 'app_sha': app, 'pending': 0,
+                   'checksum_mismatch': 0, 'dependencies_sha256': dependencies}
+          payload = (json.dumps(state, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
+          digest = hashlib.sha256(payload).hexdigest()
+          print('APP_RECEIPT_GIT_PROOF ' + json.dumps({'app': app, 'dependencies': len(dependencies),
+                'sha256': digest, 'matches_server_readback': digest == readback,
+                'server_reader_run_id': 48459004732, 'server_reader_job_id': 148854310434,
+                'release_authority': False}))
+          assert digest == readback, 'writer receipt differs from exact Git blobs'
+          PY
