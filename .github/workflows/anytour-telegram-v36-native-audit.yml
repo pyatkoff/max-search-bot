@@ -1,287 +1,170 @@
-name: "#1566 read exact ROUTE and XML preimages after the first Telegram continuation wave"
+name: "#1566 Stage 20 immutable covers for the accepted continuation wave"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
     paths: [.github/workflows/anytour-telegram-v36-native-audit.yml]
 permissions:
   contents: read
-  actions: read
-  issues: read
 jobs:
-  native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '928255db1d5e155a640cf2e10637b326550ea54b'
+  cover-freeze:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'f832f0cbf31e3a3dacb5f6150a61609668f24404' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
-      - name: Await the verified predecessor of this native observation
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+      - name: Freeze exact public photos and validate canonical labels
         run: |
           set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/48443601644"
-          test "$(gh api "$run" --jq .head_sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
-          for attempt in {1..2}; do
-            metadata=$(gh api "$run")
-            state=$(jq -er .status <<< "$metadata")
-            if [[ "$state" == completed ]]; then
-              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
-              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
-              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1970: установлено, выпуск свободен' ]] &&
-                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48550721524' --jq .conclusion) == success ]]; then
-                exit 0
-              fi
-            fi
-            sleep 7
-          done
-          exit 2
-      - name: Pin established SSH host continuity and authentication identity
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
+          python3 -m pip install --disable-pip-version-check pillow==11.3.0 requests==2.32.5
           python3 - <<'PY'
-          import os,re
-          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
-          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
-          PY
-          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
-            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
-          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
-          chmod 600 "$RUNNER_TEMP/channel_key"
-          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
-          python3 - <<'PY'
-          import base64,hashlib,os,pathlib,subprocess
-          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
-          found=[]
-          for line in scan.stdout.splitlines():
-              fields=line.split()
-              if len(fields)<3 or fields[0].startswith('#'):continue
-              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
-              except Exception:continue
-              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
-          assert found,'HOST_PIN_MISMATCH_STOP'
-          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
-          print('ESTABLISHED_HOST_PIN_VERIFIED')
-          PY
-      - name: Read the 20 accepted Telegram identities and 10 disjoint legacy candidates
-        env:
-          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
-                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
-                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          cat > "$RUNNER_TEMP/1566-audit.php" <<'PHP'
-          <?php
-          use AnyTour\ExistingPostBatch as Reader;
-          require_once 'tools/anytour_existing_post_batch.php';
-          $app = '75821d104973687ee9d830239cdc175ada7dda25';
-          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          Reader\transferRuntime($root,$app);
-          ob_start();
-          try {
-              require_once 'config.php';
-              require_once 'services/AnyTourPublisherBotConnection.php';
-              require_once 'services/ChannelPostRegistryService.php';
-              require_once 'services/ChannelPostButtonTransport.php';
-              require_once 'services/PromotedHotelPriceWriter.php';
-              require_once 'integrations/ChannelPostApiTransport.php';
-              require_once 'integrations/ChannelPostIncomingAdapter.php';
-          } finally {
-              ob_end_clean();
-          }
-          function need(bool $ok, string $reason): void {
-              if (!$ok) throw new RuntimeException($reason);
-          }
-          function getPublic(string $url, int $max = 4000000): string {
-              return PromotedHotelPriceWriter::publicBytes($url,$max);
-          }
-          function offerIndex(string $xml): array
-          {
-              need(!preg_match('/<!\s*(?:DOCTYPE|ENTITY)\b/i',$xml),'unsafe_xml');
-              $dom=new DOMDocument();
-              need(@$dom->loadXML($xml,LIBXML_NONET),'invalid_xml');
-              $xp=new DOMXPath($dom);
-              $nodes=$xp->query('/yml_catalog/shop/offers/offer');
-              need($nodes!==false && $nodes->length===$dom->getElementsByTagName('offer')->length,'bad_offer_envelope');
-              $rows=[];
-              foreach ($nodes as $node) {
-                  $id=$node->getAttribute('id');
-                  $url=$xp->query('./url',$node);
-                  need(preg_match('/\A(?:tg|max)_[1-9][0-9]*\z/D',$id)===1 && !isset($rows[$id]) && $url->length===1,'duplicate_or_bad_offer');
-                  $rows[$id]=$url->item(0)->textContent;
-              }
-              return $rows;
-          }
+          """Build the approved Step 3 candidate and freeze the original Telegram covers."""
+          from concurrent.futures import ThreadPoolExecutor
+          from hashlib import sha256
+          from html.parser import HTMLParser
+          from io import BytesIO
+          from pathlib import Path
+          from urllib.parse import urlencode, urlsplit
+          from xml.etree import ElementTree as ET
+          import json
+          import re
           
-          function photoId(array $s,string $key): string
-          {
-              $images=array_values(array_filter($s['attachments']??[],static fn($r)=>is_array($r)&&($r['type']??'')==='image'));
-              need(count($images)===1 && is_scalar($images[0][$key]??null),'one_photo_not_confirmed');
-              return (string)$images[0][$key];
-          }
+          from PIL import Image, ImageOps
+          import requests
           
-          function nativePosts(PDO $pdo, ChannelPostRegistryService $registry, array $rows): array
-          {
-              $query=$pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=?');
-              $result=[];
-              foreach ($rows as $item) {
-                  $tvid=$item['tvid'];
-                  foreach (['telegram'=>[10,'-1002262666616'],'max'=>[9,'-80492244209683']] as $platform=>[$cid,$channel]) {
-                      $source=$item[$platform]; $mid=$source['mid']; $url=$source['url'];
-                      $isTg=$platform==='telegram';
-                      if ($isTg) {
-                          need(preg_match('/\A[1-9][0-9]*\z/D',$mid)===1 && $url==='https://t.me/any_toour/'.$mid,'telegram_destination_invalid');
-                      } else {
-                          need(preg_match('/\Amid\.[A-Za-z0-9_-]+\z/D',$mid)===1
-                              && preg_match('~\Ahttps://max\.ru/(?:channel_anytour|c/-80492244209683)/[A-Za-z0-9_-]{1,100}\z~D',$url)===1,'max_destination_invalid');
-                      }
-                      $query->execute([$cid,$mid]); $ids=$query->fetchAll(PDO::FETCH_COLUMN); $query->closeCursor();
-                      need(count($ids)===1,'registry_publication_not_unique');
-                      $p=$registry->publication((int)$ids[0]);
-                      need(is_array($p) && $p['state']==='sent' && $p['platform']===$platform && $p['channel_id']===$channel
-                          && empty($p['claim_token']) && ($p['snapshot']['post_url']??null)===$url,'registry_publication_current_state_changed');
-                      $meta=$p['snapshot']['metadata']??[];
-                      foreach (['hotel_catalog_id','tourvisor_hotel_id','tourvisor_id'] as $key) {
-                          need(!isset($meta[$key]) || (int)$meta[$key]===$tvid,'registry_hotel_conflict');
-                      }
-                      if (preg_match('/\Acommercial-(?:main-)?hotel-([1-9][0-9]*)-v[1-9][0-9]*\z/',(string)($meta['logical_id']??''),$m)) {
-                          need((int)$m[1]===$tvid,'commercial_binding_conflict');
-                      }
-                      $button=ChannelPostButtonTransport::buttonUrl($p);
-                      $resolved=$registry->resolveToken('anytour',$platform,$p['bot_key'],$p['start_payload']);
-                      need($button!=='' && ($resolved['publication_id']??0)===$p['publication_id'] && ($resolved['version_id']??0)===$p['version_id'],'hotel_bot_context_changed');
-                      need(parse_url($button,PHP_URL_HOST)===($isTg?'t.me':'max.ru')
-                          && (!$isTg || strtolower((string)parse_url($button,PHP_URL_PATH))==='/anyru_bot'),'unexpected_hotel_bot');
-                      if ($isTg) {
-                          $html=getPublic('https://t.me/s/any_toour?before='.((int)$mid+1),1000000);
-                          $doc=new DOMDocument();
-                          need(@$doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET),'telegram_public_html_invalid');
-                          $xp=new DOMXPath($doc);
-                          $node=$xp->query('//*[@data-post="any_toour/'.$mid.'"]');
-                          need($node->length===1,'telegram_public_mid_unconfirmed');
-                          $images=$xp->query('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_photo_wrap ")]',$node->item(0));
-                          $buttons=$xp->query('.//a[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_inline_button ")]',$node->item(0));
-                          need($images->length===1 && $buttons->length===1 && $buttons->item(0)->getAttribute('href')===$button,'telegram_photo_or_button_changed');
-                          photoId($p['snapshot'],'file_unique_id');
-                      } else {
-                          $resp=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
-                          $d=$resp['data']??[];
-                          need(!($resp['transport_error']??true) && ($resp['http']??null)===200 && ($d['body']['mid']??null)===$mid
-                              && (string)($d['recipient']['chat_id']??'')===$channel,'max_public_mid_unconfirmed');
-                          $s=ChannelPostIncomingAdapter::maxSnapshot($d);
-                          need(is_array($s) && ChannelPostIncomingAdapter::containsOnlyButton($s,$button,(string)$p['channel']['button_text'])
-                              && photoId($s,'photo_id')===photoId($p['snapshot'],'photo_id'),'max_photo_or_button_changed');
-                      }
-                      $result[$tvid][$platform]=['mid'=>$mid,'url'=>$url,'context_verified'=>true,'photo_verified'=>true];
-                  }
-              }
-              return $result;
-          }
-          $pdo=ConversationDb::connection();
-          need(ProjectConfig::projectId()==='anytour' && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' && !$pdo->inTransaction(),'wrong_registry');
-          $registry=new ChannelPostRegistryService($pdo);
-          require_once 'hotel-posts-telegram-main19.php';
-          $price = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111';
-          $pricePath = '/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php';
-          need(hash_file('sha256',$pricePath)===$price,'installed_price_changed');
-          $large = json_decode('[{"tvid":56471,"mid":"1635","publication_id":4800,"version_id":26605,"catalog_anytour_id":12432,"telegram_post_url":"https://t.me/anytour/1635"},{"tvid":42539,"mid":"1518","publication_id":4801,"version_id":26606,"catalog_anytour_id":2327,"telegram_post_url":"https://t.me/anytour/1518"},{"tvid":40860,"mid":"1514","publication_id":4802,"version_id":26607,"catalog_anytour_id":5684,"telegram_post_url":"https://t.me/anytour/1514"},{"tvid":20963,"mid":"1512","publication_id":4803,"version_id":26608,"catalog_anytour_id":10103,"telegram_post_url":"https://t.me/anytour/1512"},{"tvid":2981,"mid":"1139","publication_id":4805,"version_id":26610,"catalog_anytour_id":7665,"telegram_post_url":"https://t.me/anytour/1139"},{"tvid":69444,"mid":"1138","publication_id":4806,"version_id":26611,"catalog_anytour_id":13507,"telegram_post_url":"https://t.me/anytour/1138"},{"tvid":43480,"mid":"1137","publication_id":4807,"version_id":26612,"catalog_anytour_id":5709,"telegram_post_url":"https://t.me/anytour/1137"},{"tvid":4272,"mid":"1134","publication_id":4808,"version_id":26613,"catalog_anytour_id":4676,"telegram_post_url":"https://t.me/anytour/1134"},{"tvid":4058,"mid":"1127","publication_id":4809,"version_id":26614,"catalog_anytour_id":1234,"telegram_post_url":"https://t.me/anytour/1127"},{"tvid":74123,"mid":"1124","publication_id":4810,"version_id":26615,"catalog_anytour_id":13730,"telegram_post_url":"https://t.me/anytour/1124"},{"tvid":51001,"mid":"1119","publication_id":4811,"version_id":26616,"catalog_anytour_id":5802,"telegram_post_url":"https://t.me/anytour/1119"},{"tvid":50652,"mid":"1116","publication_id":4812,"version_id":26617,"catalog_anytour_id":12158,"telegram_post_url":"https://t.me/anytour/1116"},{"tvid":41150,"mid":"1114","publication_id":4813,"version_id":26618,"catalog_anytour_id":2305,"telegram_post_url":"https://t.me/anytour/1114"},{"tvid":651,"mid":"1096","publication_id":4814,"version_id":26619,"catalog_anytour_id":4374,"telegram_post_url":"https://t.me/anytour/1096"},{"tvid":116979,"mid":"1094","publication_id":4815,"version_id":26620,"catalog_anytour_id":3818,"telegram_post_url":"https://t.me/anytour/1094"},{"tvid":111420,"mid":"1091","publication_id":4816,"version_id":26621,"catalog_anytour_id":7152,"telegram_post_url":"https://t.me/anytour/1091"},{"tvid":47126,"mid":"1088","publication_id":4817,"version_id":26622,"catalog_anytour_id":5774,"telegram_post_url":"https://t.me/anytour/1088"},{"tvid":141972,"mid":"1084","publication_id":4819,"version_id":26624,"catalog_anytour_id":4277,"telegram_post_url":"https://t.me/anytour/1084"},{"tvid":110555,"mid":"1082","publication_id":4820,"version_id":26625,"catalog_anytour_id":3732,"telegram_post_url":"https://t.me/anytour/1082"},{"tvid":47461,"mid":"1075","publication_id":4822,"version_id":26627,"catalog_anytour_id":5775,"telegram_post_url":"https://t.me/anytour/1075"}]',true,32,JSON_THROW_ON_ERROR);
-          $small = json_decode('[{"tvid":143,"anytour_id":21,"telegram":{"mid":"1129","url":"https://t.me/any_toour/1129"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a437e3a40","url":"https://max.ru/channel_anytour/AaHsCkN-OkA"}},{"tvid":164,"anytour_id":35,"telegram":{"mid":"1148","url":"https://t.me/any_toour/1148"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0dadc4357c","url":"https://max.ru/channel_anytour/AaHsDa3ENXw"}},{"tvid":228,"anytour_id":69,"telegram":{"mid":"34","url":"https://t.me/any_toour/34"},"max":{"mid":"mid.ffffb6caf0606fed01a19b9e178253dc","url":"https://max.ru/channel_anytour/AaGbnheCU9w"}},{"tvid":234,"anytour_id":75,"telegram":{"mid":"1132","url":"https://t.me/any_toour/1132"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a601e326c","url":"https://max.ru/channel_anytour/AaHsCmAeMmw"}},{"tvid":307,"anytour_id":119,"telegram":{"mid":"1135","url":"https://t.me/any_toour/1135"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a7c0e507c","url":"https://max.ru/channel_anytour/AaHsCnwOUHw"}},{"tvid":356,"anytour_id":148,"telegram":{"mid":"1170","url":"https://t.me/any_toour/1170"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb3a0337ebc","url":"https://max.ru/channel_anytour/AaHss6Azfrw"}},{"tvid":357,"anytour_id":4332,"telegram":{"mid":"1138","url":"https://t.me/any_toour/1138"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0bd28f1fe1","url":"https://max.ru/channel_anytour/AaHsC9KPH-E"}},{"tvid":359,"anytour_id":150,"telegram":{"mid":"1146","url":"https://t.me/any_toour/1146"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0c1e0650df","url":"https://max.ru/channel_anytour/AaHsDB4GUN8"}},{"tvid":372,"anytour_id":157,"telegram":{"mid":"1180","url":"https://t.me/any_toour/1180"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb58e010701","url":"https://max.ru/channel_anytour/AaHstY4BBwE"}},{"tvid":438,"anytour_id":196,"telegram":{"mid":"1126","url":"https://t.me/any_toour/1126"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec08d2123e30","url":"https://max.ru/channel_anytour/AaHsCNISPjA"}}]',true,32,JSON_THROW_ON_ERROR);
-          need(count($large)===20 && count($small)===10
-              && count(array_unique(array_merge(array_column($large,'tvid'),array_column($small,'tvid'))))===30,'input_scope_changed');
-          $lockStates=[];
-          foreach (['price_timer'=>'/var/www/anytoour/data/hotel-price-monitor/timer.lock',
-                    'content_price'=>'/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'] as $name=>$path) {
-              $file=realpath($path)===$path && is_file($path) ? @fopen($path,'rb') : false;
-              $lockStates[$name]=is_resource($file) ? (flock($file,LOCK_EX|LOCK_NB) ? 'observed_free' : 'busy') : 'unobserved';
-              if (is_resource($file)) fclose($file);
-          }
-          $feeds=[];
-          $hashes=[];
-          $effective=[];
-          foreach (['telegram'=>'tg_','max'=>'max_','all'=>''] as $kind=>$prefix) {
-              $feed=getPublic('https://app.anytoour.ru/feed/hotel-posts-'.$kind.'.xml');
-              $hashes[$kind]=hash('sha256',$feed);
-              $feeds[$kind]=offerIndex($feed);
-              if ($prefix!=='') {
-                  foreach ($feeds[$kind] as $offer=>$url) need(str_starts_with($offer,$prefix),'feed_platform_changed');
-              }
-              if ($kind==='telegram') {
-                  $effective=anytourTelegramFeedDestinationPosts(anytourTelegramFeedOfferUrls($feed));
-              }
-          }
-          $union=$feeds['telegram']+$feeds['max'];
-          need($union==$feeds['all'],'feed_union_changed');
-          $q=$pdo->prepare("SELECT pp.id,v.id AS version_id,v.state,v.snapshot_json, v.claim_token IS NOT NULL AS claimed
-              FROM post_publications pp JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
-              WHERE pp.post_channel_id=6 AND pp.external_message_id=?");
-          $rows=[];
-          $pdo->exec('START TRANSACTION READ ONLY');
-          try {
-              foreach ($large as $r) {
-                  $id=$r['tvid']; $tg='tg_'.$id; $max='max_'.$id;
-                  $result=['tvid'=>$id,'mid'=>$r['mid'],'catalog_anytour_id'=>$r['catalog_anytour_id'],'tg_offer'=>$feeds['telegram'][$tg]??null,
-                           'tg_effective_post'=>$effective[$tg]??null,'max_offer_exists'=>isset($feeds['max'][$max])];
-                  $q->execute([$r['mid']]);
-                  $publications=$q->fetchAll(PDO::FETCH_ASSOC);
-                  $q->closeCursor();
-                  $p=$publications[0]??[];
-                  $snapshot=json_decode($p['snapshot_json']??'{}',true,64,JSON_THROW_ON_ERROR);
-                  $ids=[];
-                  foreach (['hotel_catalog_id','tourvisor_hotel_id','tourvisor_id'] as $key) {
-                      if ((int)($snapshot['metadata'][$key]??0)>0) $ids[(int)$snapshot['metadata'][$key]]=true;
-                  }
-                  $exact=count($publications)===1 && ($p['state']??null)==='sent' && (int)($p['claimed']??1)===0
-                      && (int)$p['id']===$r['publication_id'] && (int)$p['version_id']===$r['version_id']
-                      && ($snapshot['post_url']??null)===$r['telegram_post_url'] && array_keys($ids)===[$id];
-                  $rows['large'][]=$result+['state'=>$exact?'registry_exact':'hold_registry_changed',
-                                            'publication_id'=>isset($p['id'])?(int)$p['id']:null,
-                                            'version_id'=>isset($p['version_id'])?(int)$p['version_id']:null];
-              }
-              foreach ($small as $r) {
-                  $id=$r['tvid'];
-                  if (isset($union['tg_'.$id]) || isset($union['max_'.$id])) {
-                      $rows['small'][]=['tvid'=>$id,'state'=>'hold_existing_offer'];
-                      continue;
-                  }
-                  try {
-                      $posts=nativePosts($pdo,$registry,[$r]);
-                      $rows['small'][]=['tvid'=>$id,'state'=>'archive_and_native_exact','posts'=>$posts[$id]];
-                  } catch (RuntimeException $error) {
-                      $reason=$error->getMessage();
-                      $rows['small'][]=['tvid'=>$id,'state'=>'hold','reason'=>preg_match('/\A[a-z0-9_]{1,80}\z/D',$reason) ? $reason : 'native_public_unconfirmed'];
-                  }
-              }
-          } finally { $pdo->exec('ROLLBACK'); }
-          foreach (['telegram','max','all'] as $kind) {
-              $feed=getPublic('https://app.anytoour.ru/feed/hotel-posts-'.$kind.'.xml');
-              need(hash('sha256',$feed)===$hashes[$kind],'public_preimage_changed_during_read');
-          }
-          Reader\transferRuntime($root,$app);
-          need(hash_file('sha256',$pricePath)===$price,'installed_price_changed');
-          $unique=count(array_unique(array_map(static fn(string $id): string => substr($id,strpos($id,'_')+1),array_keys($union))));
-          echo json_encode(['app'=>$app,'price'=>$price,'asof'=>gmdate('c'),'observed_locks'=>$lockStates,'public_feed_counts'=>array_map('count',$feeds),
-              'unique_tvid'=>$unique,'duplicates'=>0,'feed_sha256'=>$hashes,'provider_writes'=>0,'production_writes'=>0,'rows'=>$rows],
-              JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
-          PHP
-          php -l "$RUNNER_TEMP/1566-audit.php"
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; timeout 65s php' < "$RUNNER_TEMP/1566-audit.php" > route-feed-preimages.json
-          jq -c 'del(.rows) + {states:(.rows|map_values(group_by(.state)|map({status:.[0].state,count:length})))}' route-feed-preimages.json
-      - name: Retain the exact read-only route and feed evidence
+          PUBLIC = 'https://app.anytoour.ru/feed/hotel-posts-'
+          CATALOG = 'https://anytoour.ru/_preview/search3-local-candidate/data/hotel-details-read-v1.php'
+          
+          def need(ok, reason):
+              if not ok:
+                  raise ValueError(reason)
+          
+          def read(url, limit, tries=3):
+              for attempt in range(tries):
+                  try:
+                      with requests.get(url, timeout=(10, 25), stream=True, allow_redirects=False,
+                                        headers={'User-Agent':'Mozilla/5.0 AnyTour approved feed cover preparation'}) as r:
+                          need(r.status_code == 200, f'HTTP_{r.status_code}')
+                          data = bytearray()
+                          for part in r.iter_content(65536):
+                              data.extend(part)
+                              need(len(data) <= limit, 'HTTP_OVER_LIMIT')
+                          need(bool(data), 'HTTP_EMPTY')
+                          return bytes(data)
+                  except (requests.RequestException, ValueError):
+                      if attempt == tries - 1:
+                          raise
+              raise AssertionError
+          
+          class Photo(HTMLParser):
+              def __init__(self, mid):
+                  super().__init__(convert_charrefs=True)
+                  self.mid = str(mid)
+                  self.posts = []
+                  self.urls = []
+              def handle_starttag(self, tag, attrib):
+                  a = dict(attrib)
+                  if 'data-post' in a:
+                      self.posts.append(a['data-post'])
+                  if 'tgme_widget_message_photo_wrap' in (a.get('class') or '').split():
+                      m = re.search(r'background-image\s*:\s*url\(\s*([\'"])(https://[^\'"]+)\1\s*\)', a.get('style') or '')
+                      if m:
+                          self.urls.append(m[2])
+              def source(self):
+                  need(self.posts==['anytour/'+self.mid] and len(self.urls)==1,'PUBLIC_PHOTO_IDENTITY_UNCONFIRMED')
+                  u = urlsplit(self.urls[0])
+                  h = u.hostname or ''
+                  need(u.scheme=='https' and u.username is None and u.port is None and
+                       any(h.endswith('.'+s) for s in ('telesco.pe','telegram-cdn.org','cdn-telegram.org','telegram.org')),
+                       'PUBLIC_PHOTO_HOST_UNEXPECTED')
+                  return self.urls[0]
+          
+          def cover(row):
+              mid, tv = row['mid'], row['tvid']
+              try:
+                  page = Photo(mid)
+                  page.feed(read(f'https://t.me/anytour/{mid}?embed=1&mode=tme',1_000_000).decode())
+                  source = page.source()
+                  raw = read(source, 8_000_000)
+                  with Image.open(BytesIO(raw)) as im:
+                      need(im.format in ('JPEG','PNG','WEBP') and 200<=im.width<=5000 and 150<=im.height<=5000,'PHOTO_DIMENSIONS_OUT_OF_RANGE')
+                      img = ImageOps.exif_transpose(im).convert('RGB')
+                      img.thumbnail((1200,1200), Image.Resampling.LANCZOS)
+                      path=COVER_DIR / f'tg_{tv}.png'
+                      need(not path.exists(),'COVER_ALREADY_EXISTS')
+                      img.save(path, format='PNG', optimize=True)
+                  b=path.read_bytes()
+                  need(len(b)<=3_000_000,'PNG_SIZE_OVER_LIMIT')
+                  return {'offer_id':row['offer_id'],'tvid':tv,'mid':mid,'path':str(path),'sha256':sha256(b).hexdigest(),
+                          'source_photo_sha256':sha256(raw).hexdigest()}
+              except Exception as e:
+                  raise RuntimeError(f'tg_{tv}/MID_{mid}:{type(e).__name__}:{str(e)[:100]}') from e
+          
+          def labels(batch):
+              qs=urlencode([('catalog','anytour')]+[('legacyHotelIds[]',r['tvid']) for r in batch])
+              j=json.loads(read(CATALOG+'?'+qs,4_000_000))
+              need(j.get('ok') is True and j.get('source')=='anytour-canonical-catalog' and j.get('catalog')=='anytour',
+                   'CATALOG_IDENTITY_CHANGED')
+              profiles={int(r['id']):r for r in j['items']}
+              links={}
+              for x in j['links']:
+                  links.setdefault(int(x['legacyHotelId']),set()).add(int(x['anytourHotelId']))
+              out={}
+              for r in batch:
+                  tv, i=r['tvid'],r['catalog_anytour_id']
+                  need(links.get(tv)=={i} and i in profiles,f'CATALOG_BINDING_CHANGED_{tv}')
+                  item=profiles[i]
+                  country=item.get('countryName') or item.get('country') or item.get('regionName') or ''
+                  if isinstance(country,dict):
+                      country=country.get('name','')
+                  name=' '.join(item.get('name','').split())[:46].strip()
+                  need(name and not any(ord(c)<32 for c in name),'CATALOG_NAME_EMPTY')
+                  out[tv]={'name':name,'destination':' '.join(str(country).split())[:25].strip()}
+              return out
+          
+          def index(raw):
+              need(not re.search(br'<!DOCTYPE|<!ENTITY',raw,re.I),'INVALID_XML')
+              items=ET.fromstring(raw).findall('./shop/offers/offer')
+              out={o.attrib['id']:o for o in items}
+              need(len(out)==len(items) and all(re.fullmatch(r'(?:tg|max)_[1-9][0-9]*',k) for k in out),'DUPLICATE_XML_OFFER')
+              return out
+          
+          
+          def exact_feed_preimage(rows):
+              feeds = {name:read(PUBLIC+name+'.xml',4_000_000) for name in ('telegram','max','all')}
+              sets = {name:index(raw) for name,raw in feeds.items()}
+              telegram,max_feed,all_feed = (sets[name] for name in ('telegram','max','all'))
+              need(telegram.keys() | max_feed.keys() == all_feed.keys() and not (telegram.keys() & max_feed.keys()),'FEED_UNION_CHANGED')
+              need(all(r['offer_id'] not in all_feed and 'max_'+str(r['tvid']) not in all_feed for r in rows),'TARGET_OFFER_NOW_PRESENT')
+              return {name:{'count':len(sets[name]),'sha256':sha256(raw).hexdigest()} for name,raw in feeds.items()}
+          
+          pending=json.loads("[{\"mid\":1635,\"tvid\":56471,\"publication_id\":4800,\"version_id\":26605,\"catalog_anytour_id\":12432,\"offer_id\":\"tg_56471\"},{\"mid\":1518,\"tvid\":42539,\"publication_id\":4801,\"version_id\":26606,\"catalog_anytour_id\":2327,\"offer_id\":\"tg_42539\"},{\"mid\":1514,\"tvid\":40860,\"publication_id\":4802,\"version_id\":26607,\"catalog_anytour_id\":5684,\"offer_id\":\"tg_40860\"},{\"mid\":1512,\"tvid\":20963,\"publication_id\":4803,\"version_id\":26608,\"catalog_anytour_id\":10103,\"offer_id\":\"tg_20963\"},{\"mid\":1139,\"tvid\":2981,\"publication_id\":4805,\"version_id\":26610,\"catalog_anytour_id\":7665,\"offer_id\":\"tg_2981\"},{\"mid\":1138,\"tvid\":69444,\"publication_id\":4806,\"version_id\":26611,\"catalog_anytour_id\":13507,\"offer_id\":\"tg_69444\"},{\"mid\":1137,\"tvid\":43480,\"publication_id\":4807,\"version_id\":26612,\"catalog_anytour_id\":5709,\"offer_id\":\"tg_43480\"},{\"mid\":1134,\"tvid\":4272,\"publication_id\":4808,\"version_id\":26613,\"catalog_anytour_id\":4676,\"offer_id\":\"tg_4272\"},{\"mid\":1127,\"tvid\":4058,\"publication_id\":4809,\"version_id\":26614,\"catalog_anytour_id\":1234,\"offer_id\":\"tg_4058\"},{\"mid\":1124,\"tvid\":74123,\"publication_id\":4810,\"version_id\":26615,\"catalog_anytour_id\":13730,\"offer_id\":\"tg_74123\"},{\"mid\":1119,\"tvid\":51001,\"publication_id\":4811,\"version_id\":26616,\"catalog_anytour_id\":5802,\"offer_id\":\"tg_51001\"},{\"mid\":1116,\"tvid\":50652,\"publication_id\":4812,\"version_id\":26617,\"catalog_anytour_id\":12158,\"offer_id\":\"tg_50652\"},{\"mid\":1114,\"tvid\":41150,\"publication_id\":4813,\"version_id\":26618,\"catalog_anytour_id\":2305,\"offer_id\":\"tg_41150\"},{\"mid\":1096,\"tvid\":651,\"publication_id\":4814,\"version_id\":26619,\"catalog_anytour_id\":4374,\"offer_id\":\"tg_651\"},{\"mid\":1094,\"tvid\":116979,\"publication_id\":4815,\"version_id\":26620,\"catalog_anytour_id\":3818,\"offer_id\":\"tg_116979\"},{\"mid\":1091,\"tvid\":111420,\"publication_id\":4816,\"version_id\":26621,\"catalog_anytour_id\":7152,\"offer_id\":\"tg_111420\"},{\"mid\":1088,\"tvid\":47126,\"publication_id\":4817,\"version_id\":26622,\"catalog_anytour_id\":5774,\"offer_id\":\"tg_47126\"},{\"mid\":1084,\"tvid\":141972,\"publication_id\":4819,\"version_id\":26624,\"catalog_anytour_id\":4277,\"offer_id\":\"tg_141972\"},{\"mid\":1082,\"tvid\":110555,\"publication_id\":4820,\"version_id\":26625,\"catalog_anytour_id\":3732,\"offer_id\":\"tg_110555\"},{\"mid\":1075,\"tvid\":47461,\"publication_id\":4822,\"version_id\":26627,\"catalog_anytour_id\":5775,\"offer_id\":\"tg_47461\"}]")
+          need(len(pending)==len({r['tvid'] for r in pending})==len({r['mid'] for r in pending})==20,'COVER_SCOPE_CHANGED')
+          before=exact_feed_preimage(pending)
+          supply=labels(pending)
+          COVER_DIR=Path('continuation-1566-wave1-covers')
+          COVER_DIR.mkdir()
+          results=[]
+          holds=[]
+          with ThreadPoolExecutor(max_workers=8) as pool:
+              jobs=[(row,pool.submit(cover,row)) for row in pending]
+              for row,job in jobs:
+                  try:
+                      built=job.result()
+                  except RuntimeError as err:
+                      holds.append({'tvid':row['tvid'],'mid':row['mid'],'reason':str(err)})
+                      continue
+                  fields={key:row[key] for key in ('publication_id','version_id','catalog_anytour_id')}
+                  results.append(built | supply[row['tvid']] | fields)
+          after=exact_feed_preimage(pending)
+          receipt={'state':'staged_only','scope':'continuation-1566-existing-telegram-wave-1','input_sha256':'97648c388fff2ef775b4b0342483a906056b8b181a09c584e85f71ccf996fde1',
+                   'native_readback':48553639181,'feed_preimage_before':before,'feed_preimage_after':after,
+                   'covers':results,'holds':holds,'supplier_calls':0,'production_writes':0}
+          (COVER_DIR/'receipt.json').write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n')
+          print(json.dumps({'covers':len(results),'holds':holds,'production_writes':0},ensure_ascii=False))
+          PY
+      - name: Retain verified covers and immutable receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: continuation-1566-exact-route-feed-preimages
-          path: route-feed-preimages.json
+          name: continuation-1566-existing-telegram-wave1-covers
+          path: continuation-1566-wave1-covers/
           retention-days: 7
           if-no-files-found: error
-      - name: Remove runner connection material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/1566-audit.php"
