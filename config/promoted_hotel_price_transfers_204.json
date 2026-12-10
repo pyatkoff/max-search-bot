@@ -1,0 +1,1226 @@
+[
+  {
+    "hotel_id": 106,
+    "platform": "telegram",
+    "publication_id": 3734,
+    "url": "https://t.me/anytour/928"
+  },
+  {
+    "hotel_id": 109,
+    "platform": "telegram",
+    "publication_id": 3794,
+    "url": "https://t.me/anytour/819"
+  },
+  {
+    "hotel_id": 111,
+    "platform": "telegram",
+    "publication_id": 4302,
+    "url": "https://t.me/anytour/1742"
+  },
+  {
+    "hotel_id": 114,
+    "platform": "telegram",
+    "publication_id": 3750,
+    "url": "https://t.me/anytour/948"
+  },
+  {
+    "hotel_id": 125,
+    "platform": "telegram",
+    "publication_id": 3795,
+    "url": "https://t.me/anytour/852"
+  },
+  {
+    "hotel_id": 132,
+    "platform": "telegram",
+    "publication_id": 3576,
+    "url": "https://t.me/anytour/1793"
+  },
+  {
+    "hotel_id": 133,
+    "platform": "telegram",
+    "publication_id": 3796,
+    "url": "https://t.me/anytour/867"
+  },
+  {
+    "hotel_id": 139,
+    "platform": "telegram",
+    "publication_id": 3725,
+    "url": "https://t.me/anytour/905"
+  },
+  {
+    "hotel_id": 140,
+    "platform": "telegram",
+    "publication_id": 3751,
+    "url": "https://t.me/anytour/949"
+  },
+  {
+    "hotel_id": 150,
+    "platform": "telegram",
+    "publication_id": 3771,
+    "url": "https://t.me/anytour/1034"
+  },
+  {
+    "hotel_id": 195,
+    "platform": "telegram",
+    "publication_id": 3752,
+    "url": "https://t.me/anytour/952"
+  },
+  {
+    "hotel_id": 206,
+    "platform": "telegram",
+    "publication_id": 3753,
+    "url": "https://t.me/anytour/963"
+  },
+  {
+    "hotel_id": 218,
+    "platform": "telegram",
+    "publication_id": 3673,
+    "url": "https://t.me/anytour/579"
+  },
+  {
+    "hotel_id": 231,
+    "platform": "telegram",
+    "publication_id": 3754,
+    "url": "https://t.me/anytour/969"
+  },
+  {
+    "hotel_id": 232,
+    "platform": "telegram",
+    "publication_id": 3872,
+    "url": "https://t.me/anytour/831"
+  },
+  {
+    "hotel_id": 233,
+    "platform": "telegram",
+    "publication_id": 4284,
+    "url": "https://t.me/anytour/1099"
+  },
+  {
+    "hotel_id": 237,
+    "platform": "telegram",
+    "publication_id": 3916,
+    "url": "https://t.me/anytour/1021"
+  },
+  {
+    "hotel_id": 240,
+    "platform": "telegram",
+    "publication_id": 3683,
+    "url": "https://t.me/anytour/501"
+  },
+  {
+    "hotel_id": 241,
+    "platform": "telegram",
+    "publication_id": 4294,
+    "url": "https://t.me/anytour/968"
+  },
+  {
+    "hotel_id": 246,
+    "platform": "telegram",
+    "publication_id": 3755,
+    "url": "https://t.me/anytour/970"
+  },
+  {
+    "hotel_id": 247,
+    "platform": "telegram",
+    "publication_id": 3797,
+    "url": "https://t.me/anytour/889"
+  },
+  {
+    "hotel_id": 262,
+    "platform": "telegram",
+    "publication_id": 3904,
+    "url": "https://t.me/anytour/1080"
+  },
+  {
+    "hotel_id": 264,
+    "platform": "telegram",
+    "publication_id": 4245,
+    "url": "https://t.me/anytour/1288"
+  },
+  {
+    "hotel_id": 266,
+    "platform": "telegram",
+    "publication_id": 3757,
+    "url": "https://t.me/anytour/1003"
+  },
+  {
+    "hotel_id": 267,
+    "platform": "telegram",
+    "publication_id": 4246,
+    "url": "https://t.me/anytour/1317"
+  },
+  {
+    "hotel_id": 272,
+    "platform": "telegram",
+    "publication_id": 3798,
+    "url": "https://t.me/anytour/894"
+  },
+  {
+    "hotel_id": 278,
+    "platform": "telegram",
+    "publication_id": 4272,
+    "url": "https://t.me/anytour/1253"
+  },
+  {
+    "hotel_id": 280,
+    "platform": "telegram",
+    "publication_id": 3875,
+    "url": "https://t.me/anytour/292"
+  },
+  {
+    "hotel_id": 287,
+    "platform": "telegram",
+    "publication_id": 3799,
+    "url": "https://t.me/anytour/964"
+  },
+  {
+    "hotel_id": 288,
+    "platform": "telegram",
+    "publication_id": 3772,
+    "url": "https://t.me/anytour/1128"
+  },
+  {
+    "hotel_id": 293,
+    "platform": "telegram",
+    "publication_id": 3713,
+    "url": "https://t.me/anytour/249"
+  },
+  {
+    "hotel_id": 302,
+    "platform": "telegram",
+    "publication_id": 3800,
+    "url": "https://t.me/anytour/972"
+  },
+  {
+    "hotel_id": 310,
+    "platform": "telegram",
+    "publication_id": 4286,
+    "url": "https://t.me/anytour/1708"
+  },
+  {
+    "hotel_id": 325,
+    "platform": "telegram",
+    "publication_id": 3677,
+    "url": "https://t.me/anytour/208"
+  },
+  {
+    "hotel_id": 352,
+    "platform": "telegram",
+    "publication_id": 3681,
+    "url": "https://t.me/anytour/540"
+  },
+  {
+    "hotel_id": 358,
+    "platform": "telegram",
+    "publication_id": 3701,
+    "url": "https://t.me/anytour/328"
+  },
+  {
+    "hotel_id": 371,
+    "platform": "telegram",
+    "publication_id": 3758,
+    "url": "https://t.me/anytour/1037"
+  },
+  {
+    "hotel_id": 380,
+    "platform": "telegram",
+    "publication_id": 4279,
+    "url": "https://t.me/anytour/1572"
+  },
+  {
+    "hotel_id": 381,
+    "platform": "telegram",
+    "publication_id": 4285,
+    "url": "https://t.me/anytour/1721"
+  },
+  {
+    "hotel_id": 389,
+    "platform": "telegram",
+    "publication_id": 4268,
+    "url": "https://t.me/anytour/1105"
+  },
+  {
+    "hotel_id": 393,
+    "platform": "telegram",
+    "publication_id": 3702,
+    "url": "https://t.me/anytour/1083"
+  },
+  {
+    "hotel_id": 408,
+    "platform": "telegram",
+    "publication_id": 3710,
+    "url": "https://t.me/anytour/997"
+  },
+  {
+    "hotel_id": 416,
+    "platform": "telegram",
+    "publication_id": 3759,
+    "url": "https://t.me/anytour/1051"
+  },
+  {
+    "hotel_id": 418,
+    "platform": "telegram",
+    "publication_id": 3678,
+    "url": "https://t.me/anytour/300"
+  },
+  {
+    "hotel_id": 435,
+    "platform": "telegram",
+    "publication_id": 3726,
+    "url": "https://t.me/anytour/906"
+  },
+  {
+    "hotel_id": 441,
+    "platform": "telegram",
+    "publication_id": 3801,
+    "url": "https://t.me/anytour/1001"
+  },
+  {
+    "hotel_id": 454,
+    "platform": "telegram",
+    "publication_id": 3784,
+    "url": "https://t.me/anytour/956"
+  },
+  {
+    "hotel_id": 456,
+    "platform": "telegram",
+    "publication_id": 3876,
+    "url": "https://t.me/anytour/476"
+  },
+  {
+    "hotel_id": 462,
+    "platform": "telegram",
+    "publication_id": 4276,
+    "url": "https://t.me/anytour/1438"
+  },
+  {
+    "hotel_id": 465,
+    "platform": "telegram",
+    "publication_id": 3760,
+    "url": "https://t.me/anytour/1052"
+  },
+  {
+    "hotel_id": 466,
+    "platform": "telegram",
+    "publication_id": 3736,
+    "url": "https://t.me/anytour/925"
+  },
+  {
+    "hotel_id": 483,
+    "platform": "telegram",
+    "publication_id": 3773,
+    "url": "https://t.me/anytour/603"
+  },
+  {
+    "hotel_id": 497,
+    "platform": "telegram",
+    "publication_id": 3761,
+    "url": "https://t.me/anytour/1057"
+  },
+  {
+    "hotel_id": 513,
+    "platform": "telegram",
+    "publication_id": 3727,
+    "url": "https://t.me/anytour/908"
+  },
+  {
+    "hotel_id": 599,
+    "platform": "telegram",
+    "publication_id": 3802,
+    "url": "https://t.me/anytour/995"
+  },
+  {
+    "hotel_id": 613,
+    "platform": "telegram",
+    "publication_id": 4267,
+    "url": "https://t.me/anytour/1709"
+  },
+  {
+    "hotel_id": 632,
+    "platform": "telegram",
+    "publication_id": 3803,
+    "url": "https://t.me/anytour/955"
+  },
+  {
+    "hotel_id": 706,
+    "platform": "telegram",
+    "publication_id": 3804,
+    "url": "https://t.me/anytour/355"
+  },
+  {
+    "hotel_id": 713,
+    "platform": "telegram",
+    "publication_id": 3774,
+    "url": "https://t.me/anytour/731"
+  },
+  {
+    "hotel_id": 768,
+    "platform": "telegram",
+    "publication_id": 3775,
+    "url": "https://t.me/anytour/516"
+  },
+  {
+    "hotel_id": 932,
+    "platform": "telegram",
+    "publication_id": 3762,
+    "url": "https://t.me/anytour/1059"
+  },
+  {
+    "hotel_id": 948,
+    "platform": "telegram",
+    "publication_id": 3763,
+    "url": "https://t.me/anytour/1087"
+  },
+  {
+    "hotel_id": 949,
+    "platform": "telegram",
+    "publication_id": 4304,
+    "url": "https://t.me/anytour/1748"
+  },
+  {
+    "hotel_id": 954,
+    "platform": "telegram",
+    "publication_id": 3805,
+    "url": "https://t.me/anytour/1055"
+  },
+  {
+    "hotel_id": 955,
+    "platform": "telegram",
+    "publication_id": 3806,
+    "url": "https://t.me/anytour/1095"
+  },
+  {
+    "hotel_id": 961,
+    "platform": "telegram",
+    "publication_id": 3897,
+    "url": "https://t.me/anytour/971"
+  },
+  {
+    "hotel_id": 964,
+    "platform": "telegram",
+    "publication_id": 3764,
+    "url": "https://t.me/anytour/1110"
+  },
+  {
+    "hotel_id": 975,
+    "platform": "telegram",
+    "publication_id": 3765,
+    "url": "https://t.me/anytour/1131"
+  },
+  {
+    "hotel_id": 996,
+    "platform": "telegram",
+    "publication_id": 3768,
+    "url": "https://t.me/anytour/1063"
+  },
+  {
+    "hotel_id": 1013,
+    "platform": "telegram",
+    "publication_id": 3766,
+    "url": "https://t.me/anytour/920"
+  },
+  {
+    "hotel_id": 1014,
+    "platform": "telegram",
+    "publication_id": 3823,
+    "url": "https://t.me/anytour/1604"
+  },
+  {
+    "hotel_id": 1015,
+    "platform": "telegram",
+    "publication_id": 3920,
+    "url": "https://t.me/anytour/1526"
+  },
+  {
+    "hotel_id": 1026,
+    "platform": "telegram",
+    "publication_id": 3922,
+    "url": "https://t.me/anytour/676"
+  },
+  {
+    "hotel_id": 1032,
+    "platform": "telegram",
+    "publication_id": 3807,
+    "url": "https://t.me/anytour/1069"
+  },
+  {
+    "hotel_id": 1033,
+    "platform": "telegram",
+    "publication_id": 3888,
+    "url": "https://t.me/anytour/698"
+  },
+  {
+    "hotel_id": 1035,
+    "platform": "telegram",
+    "publication_id": 3785,
+    "url": "https://t.me/anytour/610"
+  },
+  {
+    "hotel_id": 1055,
+    "platform": "telegram",
+    "publication_id": 3808,
+    "url": "https://t.me/anytour/1090"
+  },
+  {
+    "hotel_id": 1067,
+    "platform": "telegram",
+    "publication_id": 3809,
+    "url": "https://t.me/anytour/1066"
+  },
+  {
+    "hotel_id": 1074,
+    "platform": "telegram",
+    "publication_id": 3676,
+    "url": "https://t.me/anytour/232"
+  },
+  {
+    "hotel_id": 1096,
+    "platform": "telegram",
+    "publication_id": 3885,
+    "url": "https://t.me/anytour/743"
+  },
+  {
+    "hotel_id": 1100,
+    "platform": "telegram",
+    "publication_id": 3810,
+    "url": "https://t.me/anytour/1072"
+  },
+  {
+    "hotel_id": 1105,
+    "platform": "telegram",
+    "publication_id": 3786,
+    "url": "https://t.me/anytour/1018"
+  },
+  {
+    "hotel_id": 1142,
+    "platform": "telegram",
+    "publication_id": 3811,
+    "url": "https://t.me/anytour/1081"
+  },
+  {
+    "hotel_id": 1143,
+    "platform": "telegram",
+    "publication_id": 3889,
+    "url": "https://t.me/anytour/738"
+  },
+  {
+    "hotel_id": 1149,
+    "platform": "telegram",
+    "publication_id": 3887,
+    "url": "https://t.me/anytour/890"
+  },
+  {
+    "hotel_id": 1151,
+    "platform": "telegram",
+    "publication_id": 3812,
+    "url": "https://t.me/anytour/1102"
+  },
+  {
+    "hotel_id": 1196,
+    "platform": "telegram",
+    "publication_id": 3891,
+    "url": "https://t.me/anytour/860"
+  },
+  {
+    "hotel_id": 1221,
+    "platform": "telegram",
+    "publication_id": 3813,
+    "url": "https://t.me/anytour/1078"
+  },
+  {
+    "hotel_id": 1246,
+    "platform": "telegram",
+    "publication_id": 3892,
+    "url": "https://t.me/anytour/885"
+  },
+  {
+    "hotel_id": 1257,
+    "platform": "telegram",
+    "publication_id": 3886,
+    "url": "https://t.me/anytour/865"
+  },
+  {
+    "hotel_id": 1258,
+    "platform": "telegram",
+    "publication_id": 3893,
+    "url": "https://t.me/anytour/418"
+  },
+  {
+    "hotel_id": 1260,
+    "platform": "telegram",
+    "publication_id": 3703,
+    "url": "https://t.me/anytour/288"
+  },
+  {
+    "hotel_id": 1273,
+    "platform": "telegram",
+    "publication_id": 3687,
+    "url": "https://t.me/anytour/1098"
+  },
+  {
+    "hotel_id": 1313,
+    "platform": "telegram",
+    "publication_id": 4257,
+    "url": "https://t.me/anytour/1056"
+  },
+  {
+    "hotel_id": 1334,
+    "platform": "telegram",
+    "publication_id": 3814,
+    "url": "https://t.me/anytour/664"
+  },
+  {
+    "hotel_id": 1336,
+    "platform": "telegram",
+    "publication_id": 3815,
+    "url": "https://t.me/anytour/1032"
+  },
+  {
+    "hotel_id": 1354,
+    "platform": "telegram",
+    "publication_id": 3894,
+    "url": "https://t.me/anytour/453"
+  },
+  {
+    "hotel_id": 1362,
+    "platform": "telegram",
+    "publication_id": 3909,
+    "url": "https://t.me/anytour/950"
+  },
+  {
+    "hotel_id": 1402,
+    "platform": "telegram",
+    "publication_id": 3830,
+    "url": "https://t.me/anytour/1085"
+  },
+  {
+    "hotel_id": 1420,
+    "platform": "telegram",
+    "publication_id": 3890,
+    "url": "https://t.me/anytour/769"
+  },
+  {
+    "hotel_id": 1421,
+    "platform": "telegram",
+    "publication_id": 3816,
+    "url": "https://t.me/anytour/1076"
+  },
+  {
+    "hotel_id": 1429,
+    "platform": "telegram",
+    "publication_id": 3817,
+    "url": "https://t.me/anytour/1125"
+  },
+  {
+    "hotel_id": 1433,
+    "platform": "telegram",
+    "publication_id": 3898,
+    "url": "https://t.me/anytour/1314"
+  },
+  {
+    "hotel_id": 1439,
+    "platform": "telegram",
+    "publication_id": 3688,
+    "url": "https://t.me/anytour/954"
+  },
+  {
+    "hotel_id": 1451,
+    "platform": "telegram",
+    "publication_id": 3787,
+    "url": "https://t.me/anytour/702"
+  },
+  {
+    "hotel_id": 1456,
+    "platform": "telegram",
+    "publication_id": 3895,
+    "url": "https://t.me/anytour/919"
+  },
+  {
+    "hotel_id": 1494,
+    "platform": "telegram",
+    "publication_id": 4159,
+    "url": "https://t.me/anytour/647"
+  },
+  {
+    "hotel_id": 1569,
+    "platform": "telegram",
+    "publication_id": 3884,
+    "url": "https://t.me/anytour/674"
+  },
+  {
+    "hotel_id": 1588,
+    "platform": "telegram",
+    "publication_id": 4269,
+    "url": "https://t.me/anytour/1279"
+  },
+  {
+    "hotel_id": 1649,
+    "platform": "telegram",
+    "publication_id": 3919,
+    "url": "https://t.me/anytour/882"
+  },
+  {
+    "hotel_id": 1659,
+    "platform": "telegram",
+    "publication_id": 4247,
+    "url": "https://t.me/anytour/1350"
+  },
+  {
+    "hotel_id": 1702,
+    "platform": "telegram",
+    "publication_id": 3910,
+    "url": "https://t.me/anytour/953"
+  },
+  {
+    "hotel_id": 1715,
+    "platform": "telegram",
+    "publication_id": 4274,
+    "url": "https://t.me/anytour/1416"
+  },
+  {
+    "hotel_id": 1716,
+    "platform": "telegram",
+    "publication_id": 3921,
+    "url": "https://t.me/anytour/1250"
+  },
+  {
+    "hotel_id": 1959,
+    "platform": "telegram",
+    "publication_id": 3831,
+    "url": "https://t.me/anytour/526"
+  },
+  {
+    "hotel_id": 1960,
+    "platform": "telegram",
+    "publication_id": 3788,
+    "url": "https://t.me/anytour/578"
+  },
+  {
+    "hotel_id": 1963,
+    "platform": "telegram",
+    "publication_id": 3901,
+    "url": "https://t.me/anytour/587"
+  },
+  {
+    "hotel_id": 1972,
+    "platform": "telegram",
+    "publication_id": 3715,
+    "url": "https://t.me/anytour/316"
+  },
+  {
+    "hotel_id": 2015,
+    "platform": "telegram",
+    "publication_id": 4280,
+    "url": "https://t.me/anytour/1640"
+  },
+  {
+    "hotel_id": 2435,
+    "platform": "telegram",
+    "publication_id": 4240,
+    "url": "https://t.me/anytour/1256"
+  },
+  {
+    "hotel_id": 2436,
+    "platform": "telegram",
+    "publication_id": 4296,
+    "url": "https://t.me/anytour/1309"
+  },
+  {
+    "hotel_id": 2457,
+    "platform": "telegram",
+    "publication_id": 4242,
+    "url": "https://t.me/anytour/1265"
+  },
+  {
+    "hotel_id": 2470,
+    "platform": "telegram",
+    "publication_id": 3728,
+    "url": "https://t.me/anytour/914"
+  },
+  {
+    "hotel_id": 2490,
+    "platform": "telegram",
+    "publication_id": 3877,
+    "url": "https://t.me/anytour/912"
+  },
+  {
+    "hotel_id": 2493,
+    "platform": "telegram",
+    "publication_id": 3585,
+    "url": "https://t.me/anytour/1797"
+  },
+  {
+    "hotel_id": 2514,
+    "platform": "telegram",
+    "publication_id": 3848,
+    "url": "https://t.me/anytour/1058"
+  },
+  {
+    "hotel_id": 2588,
+    "platform": "telegram",
+    "publication_id": 3716,
+    "url": "https://t.me/anytour/346"
+  },
+  {
+    "hotel_id": 2651,
+    "platform": "telegram",
+    "publication_id": 3925,
+    "url": "https://t.me/anytour/605"
+  },
+  {
+    "hotel_id": 2673,
+    "platform": "telegram",
+    "publication_id": 3926,
+    "url": "https://t.me/anytour/1534"
+  },
+  {
+    "hotel_id": 3405,
+    "platform": "telegram",
+    "publication_id": 74,
+    "url": "https://t.me/anytour/1760"
+  },
+  {
+    "hotel_id": 3415,
+    "platform": "telegram",
+    "publication_id": 3789,
+    "url": "https://t.me/anytour/755"
+  },
+  {
+    "hotel_id": 4060,
+    "platform": "telegram",
+    "publication_id": 3820,
+    "url": "https://t.me/anytour/916"
+  },
+  {
+    "hotel_id": 4074,
+    "platform": "telegram",
+    "publication_id": 4283,
+    "url": "https://t.me/anytour/1724"
+  },
+  {
+    "hotel_id": 4091,
+    "platform": "telegram",
+    "publication_id": 3769,
+    "url": "https://t.me/anytour/1092"
+  },
+  {
+    "hotel_id": 4181,
+    "platform": "telegram",
+    "publication_id": 3588,
+    "url": "https://t.me/anytour/1798"
+  },
+  {
+    "hotel_id": 4270,
+    "platform": "telegram",
+    "publication_id": 3790,
+    "url": "https://t.me/anytour/911"
+  },
+  {
+    "hotel_id": 4432,
+    "platform": "telegram",
+    "publication_id": 4278,
+    "url": "https://t.me/anytour/1503"
+  },
+  {
+    "hotel_id": 8020,
+    "platform": "telegram",
+    "publication_id": 3821,
+    "url": "https://t.me/anytour/839"
+  },
+  {
+    "hotel_id": 8094,
+    "platform": "telegram",
+    "publication_id": 3870,
+    "url": "https://t.me/anytour/567"
+  },
+  {
+    "hotel_id": 12112,
+    "platform": "telegram",
+    "publication_id": 3685,
+    "url": "https://t.me/anytour/1046"
+  },
+  {
+    "hotel_id": 12117,
+    "platform": "telegram",
+    "publication_id": 4244,
+    "url": "https://t.me/anytour/1280"
+  },
+  {
+    "hotel_id": 12119,
+    "platform": "telegram",
+    "publication_id": 3905,
+    "url": "https://t.me/anytour/1039"
+  },
+  {
+    "hotel_id": 13869,
+    "platform": "telegram",
+    "publication_id": 4271,
+    "url": "https://t.me/anytour/1307"
+  },
+  {
+    "hotel_id": 13872,
+    "platform": "telegram",
+    "publication_id": 3873,
+    "url": "https://t.me/anytour/842"
+  },
+  {
+    "hotel_id": 13873,
+    "platform": "telegram",
+    "publication_id": 3874,
+    "url": "https://t.me/anytour/774"
+  },
+  {
+    "hotel_id": 14140,
+    "platform": "telegram",
+    "publication_id": 3829,
+    "url": "https://t.me/anytour/909"
+  },
+  {
+    "hotel_id": 17595,
+    "platform": "telegram",
+    "publication_id": 3700,
+    "url": "https://t.me/anytour/862"
+  },
+  {
+    "hotel_id": 21475,
+    "platform": "telegram",
+    "publication_id": 3900,
+    "url": "https://t.me/anytour/445"
+  },
+  {
+    "hotel_id": 24909,
+    "platform": "telegram",
+    "publication_id": 3717,
+    "url": "https://t.me/anytour/372"
+  },
+  {
+    "hotel_id": 26044,
+    "platform": "telegram",
+    "publication_id": 3906,
+    "url": "https://t.me/anytour/1528"
+  },
+  {
+    "hotel_id": 27652,
+    "platform": "telegram",
+    "publication_id": 4781,
+    "url": "https://t.me/anytour/1141"
+  },
+  {
+    "hotel_id": 28272,
+    "platform": "telegram",
+    "publication_id": 4264,
+    "url": "https://t.me/anytour/1642"
+  },
+  {
+    "hotel_id": 28326,
+    "platform": "telegram",
+    "publication_id": 3896,
+    "url": "https://t.me/anytour/967"
+  },
+  {
+    "hotel_id": 28448,
+    "platform": "telegram",
+    "publication_id": 3917,
+    "url": "https://t.me/anytour/1434"
+  },
+  {
+    "hotel_id": 28460,
+    "platform": "telegram",
+    "publication_id": 3778,
+    "url": "https://t.me/anytour/1570"
+  },
+  {
+    "hotel_id": 28509,
+    "platform": "telegram",
+    "publication_id": 4254,
+    "url": "https://t.me/anytour/1077"
+  },
+  {
+    "hotel_id": 28512,
+    "platform": "telegram",
+    "publication_id": 3927,
+    "url": "https://t.me/anytour/1461"
+  },
+  {
+    "hotel_id": 28581,
+    "platform": "telegram",
+    "publication_id": 3679,
+    "url": "https://t.me/anytour/270"
+  },
+  {
+    "hotel_id": 28668,
+    "platform": "telegram",
+    "publication_id": 4273,
+    "url": "https://t.me/anytour/1405"
+  },
+  {
+    "hotel_id": 32322,
+    "platform": "telegram",
+    "publication_id": 3822,
+    "url": "https://t.me/anytour/1603"
+  },
+  {
+    "hotel_id": 32342,
+    "platform": "telegram",
+    "publication_id": 4303,
+    "url": "https://t.me/anytour/1747"
+  },
+  {
+    "hotel_id": 32575,
+    "platform": "telegram",
+    "publication_id": 3902,
+    "url": "https://t.me/anytour/596"
+  },
+  {
+    "hotel_id": 42647,
+    "platform": "telegram",
+    "publication_id": 3878,
+    "url": "https://t.me/anytour/957"
+  },
+  {
+    "hotel_id": 43676,
+    "platform": "telegram",
+    "publication_id": 3592,
+    "url": "https://t.me/anytour/1800"
+  },
+  {
+    "hotel_id": 43689,
+    "platform": "telegram",
+    "publication_id": 3723,
+    "url": "https://t.me/anytour/884"
+  },
+  {
+    "hotel_id": 47025,
+    "platform": "telegram",
+    "publication_id": 3724,
+    "url": "https://t.me/anytour/901"
+  },
+  {
+    "hotel_id": 50261,
+    "platform": "telegram",
+    "publication_id": 4255,
+    "url": "https://t.me/anytour/1725"
+  },
+  {
+    "hotel_id": 51238,
+    "platform": "telegram",
+    "publication_id": 3791,
+    "url": "https://t.me/anytour/431"
+  },
+  {
+    "hotel_id": 54605,
+    "platform": "telegram",
+    "publication_id": 3779,
+    "url": "https://t.me/anytour/892"
+  },
+  {
+    "hotel_id": 54914,
+    "platform": "telegram",
+    "publication_id": 4256,
+    "url": "https://t.me/anytour/1706"
+  },
+  {
+    "hotel_id": 55511,
+    "platform": "telegram",
+    "publication_id": 4265,
+    "url": "https://t.me/anytour/1641"
+  },
+  {
+    "hotel_id": 55828,
+    "platform": "telegram",
+    "publication_id": 3923,
+    "url": "https://t.me/anytour/1121"
+  },
+  {
+    "hotel_id": 56092,
+    "platform": "telegram",
+    "publication_id": 3729,
+    "url": "https://t.me/anytour/915"
+  },
+  {
+    "hotel_id": 57028,
+    "platform": "telegram",
+    "publication_id": 3719,
+    "url": "https://t.me/anytour/626"
+  },
+  {
+    "hotel_id": 57066,
+    "platform": "telegram",
+    "publication_id": 4295,
+    "url": "https://t.me/anytour/1583"
+  },
+  {
+    "hotel_id": 57217,
+    "platform": "telegram",
+    "publication_id": 4277,
+    "url": "https://t.me/anytour/1494"
+  },
+  {
+    "hotel_id": 59114,
+    "platform": "telegram",
+    "publication_id": 3730,
+    "url": "https://t.me/anytour/917"
+  },
+  {
+    "hotel_id": 61760,
+    "platform": "telegram",
+    "publication_id": 4306,
+    "url": "https://t.me/anytour/1714"
+  },
+  {
+    "hotel_id": 63191,
+    "platform": "telegram",
+    "publication_id": 3731,
+    "url": "https://t.me/anytour/918"
+  },
+  {
+    "hotel_id": 63833,
+    "platform": "telegram",
+    "publication_id": 3924,
+    "url": "https://t.me/anytour/1093"
+  },
+  {
+    "hotel_id": 64914,
+    "platform": "telegram",
+    "publication_id": 3780,
+    "url": "https://t.me/anytour/938"
+  },
+  {
+    "hotel_id": 65020,
+    "platform": "telegram",
+    "publication_id": 4301,
+    "url": "https://t.me/anytour/1734"
+  },
+  {
+    "hotel_id": 65164,
+    "platform": "telegram",
+    "publication_id": 4266,
+    "url": "https://t.me/anytour/1691"
+  },
+  {
+    "hotel_id": 65877,
+    "platform": "telegram",
+    "publication_id": 3720,
+    "url": "https://t.me/anytour/646"
+  },
+  {
+    "hotel_id": 66150,
+    "platform": "telegram",
+    "publication_id": 3907,
+    "url": "https://t.me/anytour/1736"
+  },
+  {
+    "hotel_id": 68984,
+    "platform": "telegram",
+    "publication_id": 4275,
+    "url": "https://t.me/anytour/1426"
+  },
+  {
+    "hotel_id": 70030,
+    "platform": "telegram",
+    "publication_id": 3686,
+    "url": "https://t.me/anytour/982"
+  },
+  {
+    "hotel_id": 70048,
+    "platform": "telegram",
+    "publication_id": 3581,
+    "url": "https://t.me/anytour/1795"
+  },
+  {
+    "hotel_id": 73055,
+    "platform": "telegram",
+    "publication_id": 3690,
+    "url": "https://t.me/anytour/927"
+  },
+  {
+    "hotel_id": 73342,
+    "platform": "telegram",
+    "publication_id": 4270,
+    "url": "https://t.me/anytour/1295"
+  },
+  {
+    "hotel_id": 73974,
+    "platform": "telegram",
+    "publication_id": 3594,
+    "url": "https://t.me/anytour/1801"
+  },
+  {
+    "hotel_id": 75100,
+    "platform": "telegram",
+    "publication_id": 3770,
+    "url": "https://t.me/anytour/1380"
+  },
+  {
+    "hotel_id": 77914,
+    "platform": "telegram",
+    "publication_id": 3733,
+    "url": "https://t.me/anytour/924"
+  },
+  {
+    "hotel_id": 78905,
+    "platform": "telegram",
+    "publication_id": 3899,
+    "url": "https://t.me/anytour/1510"
+  },
+  {
+    "hotel_id": 79071,
+    "platform": "telegram",
+    "publication_id": 3792,
+    "url": "https://t.me/anytour/846"
+  },
+  {
+    "hotel_id": 82106,
+    "platform": "telegram",
+    "publication_id": 3781,
+    "url": "https://t.me/anytour/983"
+  },
+  {
+    "hotel_id": 85417,
+    "platform": "telegram",
+    "publication_id": 3793,
+    "url": "https://t.me/anytour/737"
+  },
+  {
+    "hotel_id": 88750,
+    "platform": "telegram",
+    "publication_id": 3918,
+    "url": "https://t.me/anytour/926"
+  },
+  {
+    "hotel_id": 91404,
+    "platform": "telegram",
+    "publication_id": 3689,
+    "url": "https://t.me/anytour/913"
+  },
+  {
+    "hotel_id": 95159,
+    "platform": "telegram",
+    "publication_id": 4281,
+    "url": "https://t.me/anytour/1735"
+  },
+  {
+    "hotel_id": 107938,
+    "platform": "telegram",
+    "publication_id": 3782,
+    "url": "https://t.me/anytour/783"
+  },
+  {
+    "hotel_id": 108146,
+    "platform": "telegram",
+    "publication_id": 3908,
+    "url": "https://t.me/anytour/937"
+  },
+  {
+    "hotel_id": 112914,
+    "platform": "telegram",
+    "publication_id": 3903,
+    "url": "https://t.me/anytour/876"
+  },
+  {
+    "hotel_id": 118475,
+    "platform": "telegram",
+    "publication_id": 447,
+    "url": "https://t.me/anytour/1780"
+  }
+]
