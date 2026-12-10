@@ -517,3 +517,70 @@ jobs:
           test "$(git rev-parse HEAD)" = '6c6ae46a97de20a13425f6c701fdb8dc07877942'
           node tools/release_priority.js --admit 1970 6c6ae46a97de20a13425f6c701fdb8dc07877942 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
           gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq '{id, owner_id:.user.id, body, updated_at}'
+
+  audit_bound_channel_send_block_release:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == '6b3d0421b5ef1b045b13c55c1bb8df858f7681ec' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 6c6ae46a97de20a13425f6c701fdb8dc07877942
+          persist-credentials: false
+      - name: Verify the current release and the unclaimed publisher
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '6c6ae46a97de20a13425f6c701fdb8dc07877942'
+          node tools/release_priority.js --admit 1970 6c6ae46a97de20a13425f6c701fdb8dc07877942 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
+          mkdir proof
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" |
+            jq -e 'select(.body == "PR1966: установлено, выпуск свободен" and .user.id == 226193297 and .author_association == "OWNER" and .updated_at == "2026-12-09T20:43:05Z") | {comment_id:.id, owner_id:.user.id, body, updated_at}' > proof/unclaimed.json
+      - name: Save fresh unclaimed publisher evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pr1970-release-slot-unclaimed
+          path: proof/unclaimed.json
+          if-no-files-found: error
+      - name: Read the exact version of the acquired publisher record
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..30}; do
+            record="$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076")"
+            if jq -e 'select(.body == "PR1970: выпуск занят" and .user.id == 226193297 and .author_association == "OWNER") | {comment_id:.id, head_sha:"6c6ae46a97de20a13425f6c701fdb8dc07877942", owner_id:.user.id, updated_at}' <<< "$record" > proof/binding.json; then
+              exit 0
+            fi
+            jq -e '.body == "PR1966: установлено, выпуск свободен" and .updated_at == "2026-12-09T20:43:05Z"' >/dev/null <<< "$record"
+            sleep 4
+          done
+          exit 2
+      - name: Save the version of the publisher lease
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pr1970-release-slot-binding
+          path: proof/binding.json
+          if-no-files-found: error
+      - name: Verify the bound publisher and current APP before merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker="<!-- release-slot-close:v1 $(jq -c . proof/binding.json) -->"
+          for attempt in {1..30}; do
+            pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/1970")"
+            jq -e '.state == "open" and .head.sha == "6c6ae46a97de20a13425f6c701fdb8dc07877942" and .base.sha == "6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54"' >/dev/null <<< "$pr"
+            if jq -e --arg marker "$marker" '.body | contains($marker)' >/dev/null <<< "$pr"; then
+              node tools/release_priority.js --admit 1970 6c6ae46a97de20a13425f6c701fdb8dc07877942 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54 --publisher 6930365076 226193297 "$(jq -er .updated_at proof/binding.json)"
+              exit 0
+            fi
+            sleep 4
+          done
+          exit 2
