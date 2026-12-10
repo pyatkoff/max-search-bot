@@ -791,6 +791,22 @@ after acceptance. The existing `ghost-stats` readback reports acceptance
 among shown job/manager pairs and edits among their accepted pairs through
 the end of the observation window. Unobserved acceptance has no rejection label.
 
+`php tools/manager_prepared_replies.php ghost-latency <from-unix> <until-unix>`
+reads a bounded attempt cohort and emits aggregate stage timings in milliseconds
+by MAX/Telegram, queue lane and `event`/`cron`. The webhook attempt precedes
+CLI startup and the worker normally enters before the series quiet period ends.
+The cron attempt measures local job handoff inside the running tick. The
+event worker also measures job lookup and possible enqueue as one interval.
+A separate stop reason records a rejected job lookup, a still-open quiet
+window, a busy conversation lock, full model slots or a failed claim. Manager
+open and stale-recovery launches have no webhook or cron label. A failed
+event launch can have a trigger timestamp without a worker entry. The save
+timestamp is taken after the inbound INSERT returns in autocommit. It is
+unavailable if that receipt was never saved. The aggregate counts committed
+results and usable drafts separately, and uses the first accepted browser
+visibility receipt for this job. Each interval reports its own sample size.
+
+
 The audit stores the text of the first successfully sent manual reply (plain
 text or a media caption) for a shown Sol draft when both texts can be redacted. A Qwen fallback, a generated
 recommendation that was never shown, and failed or suppressed sends do

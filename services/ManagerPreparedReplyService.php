@@ -542,7 +542,9 @@ final class ManagerPreparedReplyService
         // For old second-only records use the latest possible instant in the second.
         $recorded=$clock['recorded_ms']??($seconds===null?null:($seconds+1)*1000);
         $remaining=$recorded===null?0:max(0,$recorded+$quiet-(int)(microtime(true)*1000));
-        return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock];
+        return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock,
+            'series_end_ms'=>$clock===null?null:$clock['recorded_ms']+$quiet,
+            'queue_lane'=>$quiet===2500?'waiting':'mine'];
     }
 
     /** Claim once even if two APP processes observe the same pending row. */

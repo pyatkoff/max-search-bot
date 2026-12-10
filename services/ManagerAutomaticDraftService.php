@@ -48,24 +48,36 @@ final class ManagerAutomaticDraftService
         return ['ok'=>true,'preparation_state'=>ManagerPreparedReplyService::automaticCurrent($job)?'pending':'unavailable'];
     }
 
-    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null): array
+    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null): array
     {
+        $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
         $calls=0;
         $fallback=0;
         $state='skipped';
         $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
-        if($gate===null||$gate['remaining_ms']!==0||!ManagerPreparedReplyService::tryGeneration($gate['conversation']))
+        if($gate!==null&&$trigger!==null){
+            [$source,$attempt]=$trigger;
+            if($source==='cron')ManagerGhostTriggerLatency::attempt($gate['message'],$source,$attempt,$runnerEntered);
+            ManagerGhostTriggerLatency::input($gate,$source,$attempt);
+        }
+        if($gate===null)return compact('state','calls','fallback');
+        if($gate['remaining_ms']!==0||!ManagerPreparedReplyService::tryGeneration($gate['conversation'])){
+            if($trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,
+                $gate['remaining_ms']!==0?'quiet_window_open':'generation_lock_busy');
             return compact('state','calls','fallback');
+        }
         $cid=$gate['conversation'];
-        $requestAt=$readyAt=null;
+        $requestAt=$readyAt=$completedAt=null;
         $timing=[];
         $slot=null;
         $claimed=false;
+        $stop=null;
         try {
             $slot=ManagerPreparedReplyService::tryAutomaticSlot();
-            if($slot===null)return compact('state','calls','fallback');
+            if($slot===null){$stop='model_slot_busy';return compact('state','calls','fallback');}
             $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
-            if(!$claimed)return compact('state','calls','fallback');
+            if(!$claimed){$stop='claim_not_acquired';return compact('state','calls','fallback');}
+            if($trigger!==null)ManagerGhostTriggerLatency::claimed($jobId,$gate,$source,$attempt,ManagerGhostTriggerLatency::now());
             $packet=ManagerPreparedReplyService::context($jobId,automatic:true);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
@@ -118,7 +130,10 @@ final class ManagerAutomaticDraftService
                 $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
             );
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
-            if($state==='ready'&&!empty($proposal['should_draft']))$readyAt=(int)(microtime(true)*1000);
+            if($state==='ready'){
+                $completedAt=ManagerGhostTriggerLatency::now();
+                if(!empty($proposal['should_draft']))$readyAt=$completedAt;
+            }
             return compact('state','calls','fallback');
         } finally {
             try {
@@ -127,6 +142,8 @@ final class ManagerAutomaticDraftService
                 try {if($slot!==null)ManagerPreparedReplyService::releaseAutomaticSlot($slot);}
                 finally {ManagerPreparedReplyService::releaseGeneration($cid);}
             }
+            if($stop!==null&&$trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
+            if($claimed&&$trigger!==null)ManagerGhostTriggerLatency::outcome($jobId,$requestAt,$completedAt,$readyAt!==null);
             if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing,$fallback);
             if($state==='stale'){
                 try {
