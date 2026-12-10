@@ -9,7 +9,7 @@ const root=path.resolve(__dirname,'../..'),origin='http://127.0.0.1:4173';
 // Render the actual PHP shell; no copied HTML or production traffic.
 const shell=execFileSync('php',['manager2/index.php'],{cwd:root,encoding:'utf8'});
 const stages=[['new','Новый лид'],['working','В работе'],['selection','Подбираем'],['proposal','Предложение отправлено'],['sold','Продано']].map(([stage_key,display_name],i)=>({id:i+1,stage_key,display_name,sort_order:i,is_terminal:stage_key==='sold'?1:0,is_won:stage_key==='sold'?1:0}));
-async function setup(page,{anonymous=false,otherOwner=false,role='manager',serviceEvents=false,taskResult='success',holdCreate=false,holdMetadata='',waitForInbox=true,savedFilters=null,replyAudio=false,tourChoices=null,selectionEditorEntry=null,selectionAssetPackage=null,leadSource={},initialFixture=null}={}){
+async function setup(page,{anonymous=false,otherOwner=false,role='manager',serviceEvents=false,taskResult='success',holdCreate=false,holdMetadata='',waitForInbox=true,savedFilters=null,replyAudio=false,tourChoices=null,selectionEditorEntry=null,selectionAssetPackage=null,leadSource={},initialFixture=null,filterFixtureQueues=false}={}){
   const pushProtocol=lifecycle(7);
   // Model the existing server admission field, retaining the real shell/assets.
   // This fixture does not claim an installed or authenticated production editor.
@@ -29,6 +29,18 @@ async function setup(page,{anonymous=false,otherOwner=false,role='manager',servi
   if(serviceEvents)messages.push({id:36,direction:'inbound',sender_type:'customer',text:'manager_after_tours',service_action:{type:'callback',label:'Клиент запросил менеджера после подбора туров',raw_payload:'manager_after_tours'},created_at:'2026-10-13 12:01:00'},{id:37,direction:'inbound',sender_type:'customer',text:'manager_after_tours',created_at:'2026-10-13 12:02:00'});
   const lead=id=>({ok:true,request_kind:'travel',can_edit_pipeline:!otherOwner,pipeline:{stage:stages[1],stage_history:[],tags:[],outcome:{outcome:'open'},...pipelineOverrides.get(id)},tasks:tasks.map(t=>({...t})),trip:{city:'Москва',country:'Турция',date:'24 октября',nights:'7–9',adults:2,children:1,child_ages:'8',meal:'all_inclusive',stars:'4,5',budget:{max:250000,currency:'RUB',basis:'total'}},contact:{phone:'+7 999 123-45-67'},source:{project_label:'AnyTour',origin_label:'TG · реклама',channel:'telegram',...leadSource},handoff:{technical_status:'manager',manager_name:conversation(id).manager_name},...leadOverrides.get(id)});
   const rows=()=>[11,12].map((id,i)=>({...conversation(id),can_edit_pipeline:!otherOwner,project_label:'AnyTour',origin_label:'TG · реклама',trip_summary:'Москва → Турция · 2 взрослых и ребёнок · 7–9 ночей',lead_stage:stages[1],lead_outcome:'open',unread_count:i?0:2,last_text:'Ждём варианты у моря',last_sender_type:'customer',last_message_at:'2026-10-13 12:00:00',next_task_id:21,next_task_title:tasks.find(t=>t.status==='open')?.title||'',next_task_due_state:'today',operational_task_due_state:'overdue',next_task_due_at_utc:'2026-10-14 07:00:00',next_task_pinned:1,contact_phone:'+7 999 123-45-67',...inboxOverrides.get(id)}));
+  function queueRows(queue){
+    const data=rows();
+    if(!filterFixtureQueues)return data;
+    if(queue==='waiting')return data.filter(item=>item.status==='waiting_manager');
+    if(queue==='mine')return data.filter(item=>item.status==='manager'&&Number(item.manager_id)===manager.id);
+    if(queue==='closed')return data.filter(item=>item.status==='closed');
+    return data.filter(item=>item.status!=='closed');
+  }
+  const queueCount=queue=>{
+    const data=queueRows(queue);
+    return {count:data.length,unread:data.reduce((sum,item)=>sum+Number(item.unread_count||0),0)};
+  };
   await page.addInitScript(savedFilters=>{
     if(!sessionStorage.getItem('manager2-fixture-initialized')){sessionStorage.clear();sessionStorage.setItem('manager2-fixture-initialized','1')}
     if(savedFilters)sessionStorage.setItem('anytour.manager.workspace.filters.v1',JSON.stringify(savedFilters));
@@ -88,7 +100,7 @@ async function setup(page,{anonymous=false,otherOwner=false,role='manager',servi
         return reply(result?.body||{ok:true},result?.status||200);
       }
       if(data.action==='edit_candidates')return reply({ok:true,messages:[],candidates:[]});
-      if(data.action==='counts')return reply({ok:true,counts:{waiting:{count:2,unread:2},mine:{count:2}}});
+      if(data.action==='counts')return reply({ok:true,counts:filterFixtureQueues?{waiting:queueCount('waiting'),mine:queueCount('mine')}:{waiting:{count:2,unread:2},mine:{count:2}}});
       if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:(messageOverrides.get(data.conversation_id)||messages).map(m=>({...m})),delivery_failure:null,...(draftSuggestions.has(Number(data.conversation_id))?{draft_suggestion:draftSuggestions.get(Number(data.conversation_id))}:{}),...(currentTourChoices&&Number(data.conversation_id)===11?{tour_choices:currentTourChoices}:{})});
       if(data.action==='ghost_text_event'&&draftSuggestions.has(Number(data.conversation_id)))return reply({ok:true,recorded:true});
       if((['take','release','close','reopen'].includes(data.action)&&lifecycleHandler)||(data.action==='lifecycle_state'&&stateHandler)){
@@ -113,7 +125,7 @@ async function setup(page,{anonymous=false,otherOwner=false,role='manager',servi
       }
       if(data.action==='catalog')return reply({ok:true,stages,tags:[{id:1,display_name:'Семья'}],outcomes:{open:'В работе',won:'Продажа',lost:'Отказ'},close_reasons:{price:'Цена'}});
       if(data.action==='filter_options')return reply({ok:true,filters:{sources:[],managers:[manager]}});
-      if(data.action==='list')return reply({ok:true,conversations:rows()});
+      if(data.action==='list')return reply({ok:true,conversations:queueRows(data.queue)});
       if(data.action==='detail')return reply(lead(data.conversation_id));
       if(data.action==='create_task'){if(holdCreate)await new Promise(resolve=>pendingCreates.push(resolve));tasks.push({id:30,title:data.title,due_at_utc:data.due_at,status:'open',due_state:'upcoming',assigned_manager_name:'Мария'});return reply({ok:true})}
       if(data.action==='set_task_completed'){if(taskResult==='unknown')return route.abort('failed');if(taskResult==='rejected')return reply({ok:false,error:'task_not_found'});tasks.find(t=>t.id===data.task_id).status=data.completed?'done':'open';return reply({ok:true})}
@@ -1905,7 +1917,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:520}]) {
       {id:34,sender_type:'customer',direction:'inbound',text:'Здравствуйте! Хотим летом отдохнуть в Турции с ребёнком.',created_at:earlier},
       {id:35,sender_type:'customer',direction:'inbound',text:question,created_at:received.toISOString()},
     ];
-    const state = await setup(page,{initialFixture:s=>{
+    const state = await setup(page,{filterFixtureQueues:true,initialFixture:s=>{
       s.setConversation(primary,{display_name:client,status:'waiting_manager',manager_id:null,manager_name:null,project_key:'anytour',channel:'telegram'});
       s.setConversation(12,{display_name:'Олег · тест',status:'waiting_manager',manager_id:null,manager_name:null,project_key:'anytour',channel:'max'});
       s.setInboxRow(primary,{origin_label:'Telegram · тест',trip_summary:'Калининград → Турция · 2 взрослых и ребёнок',last_text:question,last_message_at:received.toISOString(),awaiting_manager_reply:1,unread_count:1,contact_phone:'',next_task_id:null,next_task_title:''});
@@ -1916,6 +1928,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:520}]) {
         expect(data.action).toBe('take');
         expect(data.conversation_id).toBe(primary);
         s.setConversation(primary,{status:'manager',manager_id:s.manager.id,manager_name:s.manager.display_name});
+        s.setInboxRow(primary,{unread_count:0});
         s.setDraftSuggestion(primary,{state:'ready',last_tourist_message_id:35,latest_message_id:35,draft:proposal,next_action:'clarify',prepared_at:received.toISOString(),expires_at:new Date(received.getTime()+3_600_000).toISOString()});
         return {body:{ok:true}};
       });
@@ -1958,6 +1971,10 @@ for (const viewport of [{width:1440,height:900},{width:390,height:520}]) {
       console.log('MANAGER2_AUDIT_VIEWPORT ' + JSON.stringify(bounds));
       await saveManager2AuditFrame(page,browserName,390,'mobile-390x520-reduced');
     } else {
+      await expect(inbox).not.toContainText(client);
+      await page.locator('.queueTabs button[data-q="mine"]').click();
+      await expect(inbox).toContainText(client);
+      await expect(ghost).toBeVisible();
       await saveManager2AuditFrame(page,browserName,1440,'desktop-ghost');
       await ghost.getByRole('button',{name:'Принять подсказку',exact:true}).click();
       await expect(reply).toHaveValue(proposal);
@@ -1970,6 +1987,10 @@ for (const viewport of [{width:1440,height:900},{width:390,height:520}]) {
       const card = page.locator('#leadZone');
       await expect(card).toContainText('Турция');
       await expect(card).toContainText('Калининград');
+      await card.getByText('Все параметры поездки',{exact:true}).click();
+      const nights=card.locator('[data-trip-details]').getByText('8–10',{exact:true});
+      await expect(nights).toBeVisible();
+      await nights.scrollIntoViewIfNeeded();
       await expect(page.locator('#tourSelectionOpen')).toBeVisible();
       await saveManager2AuditFrame(page,browserName,1440,'desktop-card');
     }
