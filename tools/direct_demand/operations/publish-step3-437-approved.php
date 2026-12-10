@@ -4,11 +4,11 @@ declare(strict_types=1);
 const APP = '/var/www/anytoour/data/www/app.anytoour.ru';
 const OPS = '/var/www/anytoour/data/channel-post-operations';
 const APP_HEAD = '75821d104973687ee9d830239cdc175ada7dda25';
-const PRICE = '5da1fb87b4794641ef829ccce956bdac3d6250bbac0359456a66c4b6ce9a2111';
+const PRICE = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9';
 const PRICE_SLOT = 1796907600;
 const FROM = 1796909160;
 const UNTIL = 1796912280;
-const OP = 'commercial-channel-hotel-feeds-20261210-continuation-tg20-v1';
+const OP = 'commercial-channel-hotel-feeds-20261210-continuation-tg12-v1';
 const FEEDS = ['telegram','max','all'];
 
 ini_set('display_errors','0');
@@ -150,8 +150,8 @@ function step3Build(string $manifest,string $pictures,string $mode,?array $check
     try {
         appCheck();
         need(in_array($mode,['inspect','apply'],true),'wrong_mode');
-        need(hash('sha256',$manifest)==='97648c388fff2ef775b4b0342483a906056b8b181a09c584e85f71ccf996fde1','accepted_input_sha_changed');
-        need(hash('sha256',$pictures)==='d7b2b894d454d688986b28734809972fdf3192e507187de469299c6ff547fc59','cover_receipt_sha_changed');
+        need(hash('sha256',$manifest)==='a46fd7e27429cf94a9e2d9bff75775dc40a523b99268205fcee6f989bb24921e','accepted_input_sha_changed');
+        need(hash('sha256',$pictures)==='5ef77f121c4537fdf4ecd8a7c6f1c5978776b79a604b365caacf783bf2437311','cover_receipt_sha_changed');
         $input=json_decode($manifest,true,64,JSON_THROW_ON_ERROR);
         $cover=json_decode($pictures,true,32,JSON_THROW_ON_ERROR);
         need(($input['application_sha']??null)===APP_HEAD&&($cover['input_sha256']??null)===hash('sha256',$manifest)
@@ -159,7 +159,7 @@ function step3Build(string $manifest,string $pictures,string $mode,?array $check
         $planned=array_filter($input['rows'],static fn(array $r):bool=>($r['state']??null)==='candidate_requires_fresh_route_feed_preimage'
             &&is_int($r['catalog_anytour_id']??null)&&$r['catalog_anytour_id']>0);
         $covers=array_column($cover['covers'],null,'offer_id');
-        need(count($input['rows'])===25&&count($planned)===20&&count($cover['covers'])===20&&count($covers)===20,'accepted_scope_changed');
+        need(count($input['rows'])===17&&count($planned)===12&&count($cover['covers'])===12&&count($covers)===12,'accepted_scope_changed');
 
         $phase='public_preimage';
         require_once APP.'/services/PromotedHotelPriceWriter.php';
@@ -189,7 +189,7 @@ function step3Build(string $manifest,string $pictures,string $mode,?array $check
             }
         }
         $baseline=array_map('count',$index);
-        need($baseline['telegram']>=1282&&$baseline['max']>=1055&&$baseline['all']>=2337,'prior_feed_coverage_lower');
+        need($baseline['telegram']>=1302&&$baseline['max']>=1055&&$baseline['all']>=2357,'prior_feed_coverage_lower');
         step3Union($index,$baseline);
 
         $phase='bindings';
@@ -230,10 +230,10 @@ function step3Build(string $manifest,string $pictures,string $mode,?array $check
                 need(($c['mid']??0)===(int)$mid&&($c['tvid']??0)===$tv
                     &&($c['publication_id']??0)===$r['publication_id']&&($c['version_id']??0)===$r['version_id']
                     &&($c['catalog_anytour_id']??0)===$r['catalog_anytour_id']
-                    &&($c['path']??null)==='continuation-1566-wave1-covers/'.$id.'.png'
+                    &&($c['path']??null)==='.github/traffic-publish/continuation-1566-wave2-20261210/'.$id.'.png'
                     &&preg_match('/\A[a-f0-9]{64}\z/D',$c['sha256']??'')===1
                     &&is_string($c['name']??null)&&$c['name']!=='','cover_binding_changed');
-                $coverUrl='https://raw.githubusercontent.com/pyatkoff/max-search-bot/7c99484adc93339228377d5fc1e12bdf7e2fa7fb/.github/traffic-publish/continuation-1566-wave1-20261210/'.$id.'.png';
+                $coverUrl='https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/'.$id.'.png';
                 $added.=offerXml('telegram',$tv,['url'=>$url],$c,$coverUrl);
             }
         } finally { $pdo->exec('ROLLBACK'); }
@@ -247,14 +247,14 @@ function step3Build(string $manifest,string $pictures,string $mode,?array $check
             $final[$feed]=offerIndex($xml);
             need(array_intersect_key($final[$feed],$index[$feed])==$index[$feed],'existing_offer_changed');
         }
-        $counts=['telegram'=>$baseline['telegram']+20,'max'=>$baseline['max'],'all'=>$baseline['all']+20];
+        $counts=['telegram'=>$baseline['telegram']+12,'max'=>$baseline['max'],'all'=>$baseline['all']+12];
         step3Union($final,$counts);
         $effective=step3Routes($after['telegram'],$targets);
-        need(count($targets)===20&&array_intersect_key($effective,$targets)==$targets,'telegram_route_postimage_changed');
+        need(count($targets)===12&&array_intersect_key($effective,$targets)==$targets,'telegram_route_postimage_changed');
         $hashes=array_map(static fn(string $s):string=>hash('sha256',$s),$after);
         $receipt=['ok'=>true,'mode'=>$mode,'operation'=>OP,'counts'=>$counts,'sha256'=>$hashes,'routes'=>$targets,
             'preimage_sha256'=>$publicHashes,'baseline_counts'=>$baseline,
-            'telegram_routes'=>20,'telegram_changed_existing'=>0,'new_offers'=>20,'posts_sent'=>0];
+            'telegram_routes'=>12,'telegram_changed_existing'=>0,'new_offers'=>12,'posts_sent'=>0];
         if ($mode==='inspect') {
             echo json_encode($receipt+['xml_files_written'=>0],JSON_THROW_ON_ERROR),"\n";
             return;

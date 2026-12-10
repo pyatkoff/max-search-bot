@@ -1,4 +1,4 @@
-name: "#1566 Continuation Telegram 20 ROUTE and XML apply"
+name: "#1566 Continuation Telegram 12 ROUTE and XML apply"
 on:
   push:
     branches: [ops/1566-step3-437-native-publish-20261210]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish-step3:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'f3e3377b046b5a2ff5fbcbbd29e962cf4998393f' && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'd011cbd7445377c977438ee4d9e2cf2a6ac3c60a' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -28,24 +28,24 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/48443601644" | jq -e '.head_sha=="75821d104973687ee9d830239cdc175ada7dda25" and .status=="completed" and .conclusion=="success"' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48559402742" | jq -e '.head_sha=="97dd924e138a693ea7d37556454d7e0644153977" and .status=="completed" and .conclusion=="success"' >/dev/null
-          test "$(git rev-parse "HEAD:tools/direct_demand/operations/publish-step3-437-approved.php")" = '4acf9787796fa8f168c169b2635ba34148cb1b78'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48562989502" | jq -e '.head_sha=="cfe9b97f33da2b7d9d84af8838196261e8e1b22e" and .status=="completed" and .conclusion=="success"' >/dev/null
+          test "$(git rev-parse "HEAD:tools/direct_demand/operations/publish-step3-437-approved.php")" = 'de24745a68f8515a58c77253488b2d99149d8ac8'
           mkdir -p continuation
-          curl --proto '=https' --max-time 25 -fsS 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/7c99484adc93339228377d5fc1e12bdf7e2fa7fb/.github/traffic-publish/continuation-1566-wave1-20261210/receipt.json' > continuation/covers.json
+          curl --proto '=https' --max-time 25 -fsS 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/receipt.json' > continuation/covers.json
           python3 - <<'PY'
           import base64, concurrent.futures, hashlib, json, pathlib, urllib.request
           p=pathlib.Path('.')
-          approved=(p/'tools/direct_demand/operations/continuation-1566-existing-telegram-wave-1-route-inputs.json').read_bytes()
+          approved=(p/'tools/direct_demand/operations/continuation-1566-existing-telegram-wave-2-route-inputs.json').read_bytes()
           covers=(p/'continuation/covers.json').read_bytes()
-          assert hashlib.sha256(approved).hexdigest()=='97648c388fff2ef775b4b0342483a906056b8b181a09c584e85f71ccf996fde1'
-          assert hashlib.sha256(covers).hexdigest()=='d7b2b894d454d688986b28734809972fdf3192e507187de469299c6ff547fc59'
+          assert hashlib.sha256(approved).hexdigest()=='a46fd7e27429cf94a9e2d9bff75775dc40a523b99268205fcee6f989bb24921e'
+          assert hashlib.sha256(covers).hexdigest()=='5ef77f121c4537fdf4ecd8a7c6f1c5978776b79a604b365caacf783bf2437311'
           rows=json.loads(covers)['covers']
           ids={r['tvid'] for r in rows}
-          assert len(rows)==len(ids)==20
+          assert len(rows)==len(ids)==12
           assert not ids.intersection({2144,68971,12120,1074,3434,49345,17424,2931,2458,8945,502,1456,140013,27349})
           def verify(r):
-              assert r['offer_id']==f"tg_{r['tvid']}" and r['path']=='continuation-1566-wave1-covers/'+r['offer_id']+'.png'
-              url='https://raw.githubusercontent.com/pyatkoff/max-search-bot/7c99484adc93339228377d5fc1e12bdf7e2fa7fb/.github/traffic-publish/continuation-1566-wave1-20261210/'+r['offer_id']+'.png'
+              assert r['offer_id']==f"tg_{r['tvid']}" and r['path']=='.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
+              url='https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
               with urllib.request.urlopen(url,timeout=15) as result:
                   assert result.geturl()==url and result.status==200
                   b=result.read(3_000_001)
@@ -53,7 +53,7 @@ jobs:
           with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
               list(pool.map(verify,rows))
           builder=(p/'tools/direct_demand/operations/publish-step3-437-approved.php').read_bytes()
-          inspected="{\"preimage_sha256\":{\"telegram\":\"fd6db532fcb3a77a6987129d1be7be54a96b8b964af4c0f3f9172d1df5507eeb\",\"max\":\"e090be991dd6a91f0a0b33e7aaf04768500d9f052fc87cbbf7aaf001a845b4fc\",\"all\":\"ca6aedba7629b356dcdf85e470c1cd6d9e7e201ad88dddeae01eaa9248a0a4ba\"},\"sha256\":{\"telegram\":\"b4a4f7f0bb0467937e99dd11d7c9c4c57847d66baacb6e3ad11acd93deb7bdd5\",\"max\":\"e090be991dd6a91f0a0b33e7aaf04768500d9f052fc87cbbf7aaf001a845b4fc\",\"all\":\"27bffee71532a85880350badc93d3da3364bf1690ac664ee8b34d4fdfc0ec7c9\"}}".encode()
+          inspected="{\"preimage_sha256\":{\"telegram\":\"b4a4f7f0bb0467937e99dd11d7c9c4c57847d66baacb6e3ad11acd93deb7bdd5\",\"max\":\"e090be991dd6a91f0a0b33e7aaf04768500d9f052fc87cbbf7aaf001a845b4fc\",\"all\":\"27bffee71532a85880350badc93d3da3364bf1690ac664ee8b34d4fdfc0ec7c9\"},\"sha256\":{\"telegram\":\"0406fc9ad9eb92c9e04d82e94d1f14c164b448175abe17a7b185829f184d42ed\",\"max\":\"e090be991dd6a91f0a0b33e7aaf04768500d9f052fc87cbbf7aaf001a845b4fc\",\"all\":\"c0602a570acb3c2ab165bbf57a20a71128f51000c3a4520f74b9147a81647fd6\"}}".encode()
           args=[base64.b64encode(b).decode() for b in (approved,covers,inspected)]
           (p/'continuation-exact.php').write_bytes(builder+("\nstep3Build(base64_decode('%s',true),base64_decode('%s',true),'apply',json_decode(base64_decode('%s',true),true,32,JSON_THROW_ON_ERROR));\n"%tuple(args)).encode())
           PY
@@ -105,7 +105,7 @@ jobs:
           ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < continuation-exact.php > continuation/native.json 2> continuation/native.stderr || rc=$?
           cat continuation/native.json continuation/native.stderr
           test "$rc" -eq 0
-          jq -se 'last | .ok and .telegram_routes==20 and .xml_files_written==2 and .posts_sent==0' continuation/native.json > continuation/terminal.json
+          jq -se 'last | .ok and .telegram_routes==12 and .xml_files_written==2 and .posts_sent==0' continuation/native.json > continuation/terminal.json
       - name: Independently read every public route and all three XML
         shell: bash
         run: |
@@ -143,7 +143,7 @@ jobs:
                   assert all(found['telegram'][i]==v for i,v in receipt['routes'].items())
                   with ThreadPoolExecutor(max_workers=8) as pool:
                       routes=list(pool.map(route,receipt['routes'].items()))
-                  assert len(routes)==20
+                  assert len(routes)==12
                   result={'counts':receipt['counts'],'sha256':receipt['sha256'],'routes':routes,
                           'unique_tvid':len({k.split('_',1)[1] for k in found['all']}),'duplicate_offer_ids':0,'posts_sent':0}
                   Path('continuation/public-readback.json').write_text(json.dumps(result,indent=2)+'\n')
@@ -157,7 +157,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: continuation-wave1-apply
+          name: continuation-wave2-apply
           path: |
             continuation/native.*
             continuation/terminal.json
