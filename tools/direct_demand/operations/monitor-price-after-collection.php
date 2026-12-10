@@ -285,7 +285,8 @@ function hook_context(array $row,ChannelPostRegistryService $registry,?array $pr
         $id=(int)$proof['publication_id'];
         $p=$cached?($preloaded['publications'][$id]??null):$registry->publication($id);
         hook_need(is_array($p)&&$p['project_key']==='anytour'&&$p['platform']===$platform&&$p['state']==='sent'
-            &&$p['external_message_id']===(string)$proof['message_id']&&($p['snapshot']['post_url']??'')===$row['posts'][$platform],'hook_publication_changed');
+            &&$p['external_message_id']===(string)$proof['message_id'],'hook_publication_changed');
+        hook_route_check($platform,'registry',$row['posts'][$platform],$p['snapshot']['post_url']??null);
         if($legacy)hook_need(monitor_price_legacy_publication_matches($p,$row,$platform,ChannelPostButtonTransport::buttonUrl($p)),'existing_publication_identity_changed');
         if($caption)hook_need(monitor_price_caption_publication_matches($p,$row,$platform,ChannelPostButtonTransport::buttonUrl($p),$proof),'existing_publication_identity_changed');
         $record=$p['snapshot']['metadata']['monitor_price_record_id']??null;$prior=null;
@@ -574,8 +575,147 @@ function hook_output_and_exit(array $out,$lock=null):void {
     exit($out['ok']?0:2);
 }
 
+/** One routing index per locked pass. PRICE flushes change prices/text, never URLs. */
+function hook_route_index(string $xml):array {
+    $doc=new DOMDocument();
+    hook_need($xml!=='' && stripos($xml,'<!DOCTYPE')===false && stripos($xml,'<!ENTITY')===false
+        && stripos($xml,'available=')===false && @$doc->loadXML($xml,LIBXML_NONET) && $doc->documentElement?->tagName==='yml_catalog'
+        && $doc->getElementsByTagName('offers')->length===1,'hook_route_xml_invalid_stop');
+    $index=[];
+    foreach($doc->getElementsByTagName('offer') as $offer){
+        $id=$offer->getAttribute('id');
+        hook_need($id!==''&&!array_key_exists($id,$index),'hook_route_xml_duplicate_stop');
+        $urls=$offer->getElementsByTagName('url');
+        $index[$id]=$urls->length===1?$urls->item(0)->textContent:null;
+    }
+    hook_need($index!==[],'hook_route_xml_invalid_stop');
+    return $index;
+}
+
+/** Only a proven pre-write divergence gets this transient hold. Never clear a journal hold here. */
+final class HookRouteMismatch extends RuntimeException {
+    public function __construct(public readonly array $evidence){parent::__construct('route_mismatch_hold');}
+}
+
+function hook_route_check(string $platform,string $source,string $expected,?string $actual):void {
+    hook_need($expected!=='','hook_route_binding_invalid_stop');
+    if($actual===$expected)return;
+    // A provider or XML may return an untrusted URL. Do not log arbitrary query strings or credentials.
+    $safe=static function(?string $url):?string {
+        if($url===null)return null;
+        if(preg_match('~\Ahttps://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./%-]{1,256}(?:\?startapp=\{yclid\}_region_\{region_id\}_campaign_\{campaign_id\}_ctx1_[A-Za-z0-9_-]{1,512})?\z~D',$url))return $url;
+        return 'sha256:'.hash('sha256',$url);
+    };
+    throw new HookRouteMismatch(['platform'=>$platform,'source'=>$source,
+        'expected_url'=>$safe($expected),'actual_url'=>$safe($actual),'write_attempts'=>0]);
+}
+
+function hook_route_feeds(array &$cache,?int $deadline):array {
+    if($cache!==[])return $cache;
+    $feeds=[];
+    foreach(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $file){
+        $timeout=$deadline===null?10:min(10,$deadline-time()-1);
+        hook_need($timeout>0,'hook_route_deadline');
+        try{
+            $local=hook_read(getcwd().'/feed/'.$file,4000000);
+            $public=hook_get('https://app.anytoour.ru/feed/'.$file,4000000,$timeout);
+        }catch(RuntimeException $e){
+            throw new RuntimeException('hook_route_feed_unavailable_stop',0,$e);
+        }
+        $feeds['local'][$file]=hook_route_index($local);
+        $feeds['public'][$file]=$local===$public?$feeds['local'][$file]:hook_route_index($public);
+    }
+    return $cache=$feeds;
+}
+
+/** An ad destination can be a bot or a transferred post. Never substitute it for an edit target. */
+function hook_route_row(array $row,array $feeds,callable $publication):array {
+    $tv=$row['tourvisor_hotel_id'];
+    $target=monitor_hook_transferred_telegram_target($tv);
+    if(monitor_hook_telegram_redirect($tv)!==null){
+        $url=$feeds['local']['hotel-posts-telegram.xml']['tg_'.$tv]??null;
+        // Legacy redirects may still use the original destination, but all four copies must agree.
+        if($target!==null||$url!==$row['feed_binding']['destinations']['telegram']){
+            $row=monitor_hook_apply_telegram_redirect($row);
+        }
+    }
+    $binding=$row['feed_binding'];
+    hook_need(($binding['tourvisor_hotel_id']??null)===$tv,'hook_route_binding_invalid_stop');
+    foreach(['telegram'=>'tg_','max'=>'max_'] as $platform=>$prefix){
+        $id=$prefix.$tv;
+        hook_need(($binding['offer_ids'][$platform]??null)===$id
+            && ($binding['posts'][$platform]??null)===$row['posts'][$platform],'hook_route_binding_invalid_stop');
+        foreach(['public','local'] as $copy){
+            foreach(['hotel-posts-'.$platform.'.xml','hotel-posts-all.xml'] as $file){
+                hook_route_check($platform,$copy.'/'.$file,$binding['destinations'][$platform],$feeds[$copy][$file][$id]??null);
+            }
+        }
+    }
+    if($target!==null){
+        $post=$publication($target[2]);
+        if(is_array($post))hook_route_check('telegram','transferred_registry',$target[1],$post['snapshot']['post_url']??null);
+        monitor_hook_check_transferred_telegram_target($post,$tv,$target);
+    }
+    return $row;
+}
+
+function hook_route_telegram_url(string $html,string $channel,string $mid):string {
+    $doc=new DOMDocument();
+    hook_need(@$doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING),
+        'hook_route_telegram_unavailable');
+    $xpath=new DOMXPath($doc);
+    $posts=$xpath->query('//*[@data-post="'.$channel.'/'.$mid.'"]');
+    hook_need($posts!==false&&$posts->length===1,'hook_route_telegram_unavailable');
+    $links=$xpath->query('.//a[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_date ")]/@href',$posts->item(0));
+    hook_need($links!==false&&$links->length===1,'hook_route_telegram_unavailable');
+    return $links->item(0)->nodeValue;
+}
+
+function hook_route_provider_url(string $platform,array $publication):string {
+    $mid=(string)$publication['external_message_id'];
+    if($platform==='max'){
+        hook_need(preg_match('/\Amid\.[A-Za-z0-9._-]{1,187}\z/D',$mid)===1,'hook_route_max_identity');
+        $read=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+        $message=$read['data']??null;
+        hook_need(!in_array($read['http']??0,[401,403,429],true),'hook_route_provider_blocked_stop');
+        hook_need(($read['transport_error']??true)===false&&($read['http']??0)===200&&is_array($message),
+            'hook_route_max_unavailable');
+        hook_need(($message['body']['mid']??null)===$mid && ($message['recipient']['chat_type']??null)==='channel'
+            && (string)($message['recipient']['chat_id']??'')===(string)$publication['channel_id'],'hook_route_max_identity');
+        hook_need(is_string($message['url']??null)&&$message['url']!=='','hook_route_max_unavailable');
+        return $message['url'];
+    }
+    $url=$publication['snapshot']['post_url'];
+    hook_need($platform==='telegram'&&preg_match('~\Ahttps://t\.me/(any_toour|anytour)/([1-9][0-9]{0,9})\z~D',$url,$match)===1
+        &&$match[2]===$mid,'hook_route_telegram_identity');
+    static $loaded=false;
+    if(!$loaded){
+        $reader=getcwd().'/services/PromotedHotelPriceWriter.php';
+        hook_need(hook_git(['hash-object','--',$reader],'hook_runtime_changed_stop')==='3f0eab4a96af1396bf45b4df6174c9514f9d4537',
+            'hook_runtime_changed_stop');
+        require_once $reader;
+        $loaded=true;
+    }
+    $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/'.$match[1].'/'.$mid);
+    return hook_route_telegram_url($html,$match[1],$mid);
+}
+
+function hook_route_provider(array $row,array $context,?int $deadline):void {
+    foreach(['max','telegram'] as $platform){
+        $expected=$row['posts'][$platform];
+        hook_need($deadline===null||time()+($platform==='max'?6:15)<$deadline,'hook_route_deadline');
+        hook_route_check($platform,'provider',$expected,hook_route_provider_url($platform,$context[$platform]));
+    }
+    $target=$row['feed_binding']['destinations']['telegram'];
+    if($target!==$row['posts']['telegram']){
+        hook_need($deadline===null||time()+15<$deadline,'hook_route_deadline');
+        $post=['external_message_id'=>basename($target),'snapshot'=>['post_url'=>$target]];
+        hook_route_check('telegram','provider_destination',$target,hook_route_provider_url('telegram',$post));
+    }
+}
+
 /** Bind only the hotel's offer blocks; another pair can change other blocks in the same file. */
-function hook_attempt_offer_hashes(string $xml, string $file, array $binding): array {
+function hook_attempt_offer_hashes(string $xml, string $file, array $binding, bool $checkRoute=false): array {
     hook_need(stripos($xml,'<!DOCTYPE')===false && stripos($xml,'<!ENTITY')===false
         && str_contains($xml,'</yml_catalog>'),'hook_attempt_feed_invalid');
     $result=[];
@@ -585,6 +725,13 @@ function hook_attempt_offer_hashes(string $xml, string $file, array $binding): a
         hook_need(preg_match('/\A[A-Za-z0-9_-]+\z/D',$id)===1,'hook_attempt_feed_invalid');
         $pattern='~<offer id="'.preg_quote($id,'~').'">(?:(?!<offer\b|</offer>).)*</offer>~s';
         hook_need(preg_match_all($pattern,$xml,$matches)===1,'hook_attempt_feed_invalid');
+        if($checkRoute){
+            $offer=new DOMDocument();
+            hook_need(@$offer->loadXML($matches[0][0],LIBXML_NONET),'hook_route_xml_invalid_stop');
+            $urls=$offer->getElementsByTagName('url');
+            hook_route_check($platform,'local/'.$file,$binding['destinations'][$platform],
+                $urls->length===1?$urls->item(0)->textContent:null);
+        }
         $result[$platform]=hash('sha256',$matches[0][0]);
     }
     return $result;
@@ -606,7 +753,7 @@ function hook_attempt_before(array $input, string $manifest, array $context): ar
     }
     $feeds=[];
     foreach (['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'] as $file) {
-        $feeds[$file]=hook_attempt_offer_hashes(hook_read(getcwd().'/feed/'.$file,4000000),$file,$binding);
+        $feeds[$file]=hook_attempt_offer_hashes(hook_read(getcwd().'/feed/'.$file,4000000),$file,$binding,true);
     }
     return ['binding'=>$binding,'manifest_hash'=>$manifest,'posts'=>$posts,'before_feeds'=>$feeds];
 }
@@ -1343,6 +1490,7 @@ try{
         hook_need(time()<$pairPolicy['admit_until'],'hook_native_deadline_elapsed');
         return hook_retained_source($url);
     };
+    $routeCache=[];
     foreach($roster as $rosterIndex=>$row){
         $admittedPairs=$out['updated_pairs']+count($state['feed_batch']['pairs']??[]);
         if(!$inspect&&!monitor_hook_can_start_pair($pairPolicy,time(),$admittedPairs)){$out['bounded_pass_stopped']=true;break;}
@@ -1391,36 +1539,43 @@ try{
                 $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'saved_source_transport_unavailable'];
                 continue;
             }
-            if (monitor_hook_telegram_redirect($tv) !== null) {
-                $offerId = $row['feed_binding']['offer_ids']['telegram'];
-                $telegramUrl = monitor_hook_telegram_offer_url(hook_read(getcwd().'/feed/hotel-posts-telegram.xml', 4000000), $offerId);
-                $combinedUrl = monitor_hook_telegram_offer_url(hook_read(getcwd().'/feed/hotel-posts-all.xml', 4000000), $offerId);
-                $row = monitor_hook_select_telegram_redirect($row, $telegramUrl, $combinedUrl);
-                $target = monitor_hook_transferred_telegram_target($tv);
-                if ($target !== null) {
-                    monitor_price_require($telegramUrl === $target[1], 'hook_transferred_telegram_feed_not_ready');
-                    monitor_hook_check_transferred_telegram_target($registry->publication($target[2]), $tv, $target);
-                }
-            }
-            $context=$inspect?hook_measure($out,'post_context',fn()=>hook_context($row,$registry)):null;
-            if($inspect)$out['verified_ids'][]=$tv;
             $snapshot=$snapshots[$tv];
-            if(($snapshot['item']['state']??'')==='no_fresh_observation'){$out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'no_fresh_observation'];continue;}
-            $price=monitor_price_observation($snapshot,$tv,time());$op=monitor_price_operation($price);$prior=hook_journal($op);
+            $unpriced=($snapshot['item']['state']??'')==='no_fresh_observation';
+            if(!$inspect&&$unpriced){
+                $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'no_fresh_observation'];continue;
+            }
+            // An unresolved operation must never be hidden by a later change to its route.
+            $prior=null;
+            if(!$unpriced){
+                $price=monitor_price_observation($snapshot,$tv,time());
+                $op=monitor_price_operation($price);
+                $prior=hook_journal($op);
+            }
             if(is_array($prior)&&array_key_exists('terminal',$prior)){
                 hook_need(($prior['terminal']['state']??null)==='abandoned_before_write'&&($prior['operation']??null)===$op
                     &&is_string($prior['_terminal_journal_sha256']??null)&&preg_match('/\A[a-f0-9]{64}\z/D',$prior['_terminal_journal_sha256'])===1
                     &&($prior['posts']??null)===[]&&($prior['configs']??null)===[]&&($prior['complete']??false)===false,'hook_record_terminal_invalid_stop');
                 $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'abandoned_before_write_record'];continue;
             }
+            hook_need($prior===null||($prior['complete']??false)===true,'hook_post_outcome_unresolved_stop');
+            $routeDeadline=$inspect?null:$pairPolicy['admit_until']-($promotedCutoff!==null?45:0);
+            if($routeCache===[]){
+                hook_measure($out,'route_feeds',static function()use(&$routeCache,$routeDeadline):void{
+                    hook_route_feeds($routeCache,$routeDeadline);
+                });
+            }
+            $row=hook_route_row($row,$routeCache,static fn(int $id)=>$registry->publication($id));
+            $context=$inspect?hook_measure($out,'post_context',fn()=>hook_context($row,$registry)):null;
+            if($inspect)$out['verified_ids'][]=$tv;
+            if($unpriced){$out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'no_fresh_observation'];continue;}
             $context=$context??hook_measure($out,'post_context',fn()=>hook_context($row,$registry,$preloaded));
             if(!$inspect)$out['verified_ids'][]=$tv;
             $knownFailure=monitor_hook_known_failure($row,$price);hook_need($knownFailure===null,$knownFailure??'hook_known_failure');
             if($prior!==null){
-                hook_need(($prior['complete']??false)===true,'hook_post_outcome_unresolved_stop');
                 foreach($context as $p)hook_need(($p['snapshot']['metadata']['monitor_price_record_id']??null)===$price['record_id'],'hook_completed_record_no_longer_current');
                 $out['unchanged_pairs']++;$out['unchanged_ids'][]=$tv;continue;
             }
+            if(!$inspect)hook_measure($out,'route_provider',static fn()=>hook_route_provider($row,$context,$routeDeadline));
             $r=array_intersect_key($row,array_flip(['key','hotel_id','tourvisor_hotel_id','logical_id','original_publication_operation','cover_sha256']));$r['channel_texts']=[];
             if(array_key_exists('legacy_proof',$row)){$r['legacy_proof']=$row['legacy_proof'];$r['posts']=$row['posts'];}
             if(array_key_exists('caption_proof',$row)){$r['caption_proof']=$row['caption_proof'];$r['posts']=$row['posts'];}
@@ -1430,12 +1585,24 @@ try{
                 $r['channel_texts'][$channel]['expected_version_id']=(int)$p['version_id'];$r['channel_texts'][$channel]['expected_post_url']=$row['posts'][$channel];}
             $input=['operation'=>$op,'price_basis'=>'scheduled_monitor_result','monitor_snapshot'=>$snapshot,'button_text'=>'✈️ Узнать стоимость тура','feed_binding'=>$row['feed_binding'],'rows'=>[$r]];
             $raw=json_encode($input,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+            if(!$inspect){
+                try{$attemptReadback=hook_attempt_before($input,hash('sha256',$raw),$context);}
+                catch(HookRouteMismatch $conflict){throw $conflict;}
+                catch(Throwable $error){throw new RuntimeException('hook_attempt_evidence_unavailable_stop',0,$error);}
+            }
+        }catch(HookRouteMismatch $e){
+            $out['route_held_ids'][]=$tv;
+            $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'route_mismatch_hold']+$e->evidence;
+            continue;
         }catch(Throwable $e){
             if(str_contains($e->getMessage(),'unresolved')||str_contains($e->getMessage(),'incomplete')||str_ends_with($e->getMessage(),'_stop'))throw $e;
+            if($e->getMessage()==='hook_route_deadline'){
+                if($promotedCutoff!==null)$out['primary_stopped_for_feed_flush']=true;
+                $out['bounded_pass_stopped']=true;break;
+            }
             $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>preg_match('/\A[a-z0-9_]+\z/D',$e->getMessage())?$e->getMessage():'hook_candidate_invalid'];continue;
         }
         $out['eligible_pairs']++;$out['eligible_ids'][]=$tv;if($inspect)continue;
-        $attemptReadback=hook_attempt_before($input,hash('sha256',$raw),$context);
         if($native){
             try{
                 hook_fresh_write_permit($out,$checkWindow);
