@@ -1,4 +1,10 @@
 <?php
+// Manager3 has its own guarded, read-only presentation. Legacy paths below stay unchanged.
+if (($managerWorkspacePresentation ?? '') === 'manager3') {
+    require_once dirname(__DIR__).'/services/Manager3PreviewAccess.php';
+    Manager3PreviewAccess::serve(dirname(__DIR__));
+    return;
+}
 require_once __DIR__.'/lib/ManagerHttp.php';
 require_once dirname(__DIR__).'/services/ManagerQuickReplyMediaPolicy.php';
 $manager2=($managerWorkspacePresentation??'')==='manager2';
