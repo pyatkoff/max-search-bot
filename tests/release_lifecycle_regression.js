@@ -238,6 +238,49 @@ async function verifyReleaseSlot() {
   await rejects(() => gateState({ ...snapshot, total_count:100 },c), 'incomplete_runs', 'pagination incomplete');
   const unknown = copy(snapshot); unknown.workflow_runs.push({ ...runs[2], id:802, path:'.github/workflows/new-required.yml' }); unknown.total_count++;
   await rejects(() => gateState(unknown,c), 'unclassified_gate', 'new postdeploy gate cannot be silently ignored');
+  const observerSha='b856d86c32f4db8e73ff0b451c125a6293e4a10f';
+  const observerPath='.github/workflows/release-ci-observer.yml';
+  const observerName='Release CI completion observer';
+  const ownerRepo={id:1342493152,full_name:repository};
+  const observerRun={id:48622387601,workflow_id:448821500,path:observerPath,name:observerName,
+    display_title:observerName,event:'workflow_run',head_sha:observerSha,head_branch:'main',
+    repository:ownerRepo,head_repository:ownerRepo,run_attempt:1,created_at:created,
+    status:'completed',conclusion:'skipped'};
+  const observerJob={id:149423900301,name:'observe',run_id:observerRun.id,run_attempt:1,
+    head_sha:observerSha,status:'completed',conclusion:'skipped',steps:[]};
+  const observerContext={...c,sha:observerSha};
+  const observerSnapshot={total_count:runs.length+1,workflow_runs:[
+    ...runs.map(run=>({...run,head_sha:observerSha})),observerRun]};
+  const observerRead=(job=observerJob,workflowBlob='ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39')=>async path=>{
+    if(path==='/contents/'+observerPath+'?ref='+observerSha)
+      return {path:observerPath,type:'file',sha:workflowBlob};
+    if(path==='/contents/tools/release_ci_event.js?ref='+observerSha)
+      return {path:'tools/release_ci_event.js',type:'file',sha:'292c552413b8ddecf99730fd9cbbb9be1dc2e217'};
+    if(path==='/actions/runs/'+observerRun.id+'/attempts/1/jobs?per_page=100')return {total_count:1,jobs:[job]};
+    throw Error('unexpected observer metadata lookup: '+path);
+  };
+  const classified=await selectReleaseRuns(observerSnapshot,observerContext,observerRead());
+  check(classified.runs.total_count,runs.length,'release slot: only the exact zero-step observer is excluded');
+  check(gateState(classified.runs,observerContext),'ready','release slot: all original gates still required');
+  const failedDeploy=copy(classified.runs);
+  failedDeploy.workflow_runs[0].conclusion='failure';
+  await rejects(()=>gateState(failedDeploy,observerContext),'required_gate_failed','observer cannot replace Deploy');
+  for(const [changes,read,code,label] of [
+    [{run_attempt:2},observerRead(),'untrusted_run','observer second attempt'],
+    [{id:observerRun.id+1},observerRead(),'unclassified_gate','different observer run'],
+    [{repository:{...ownerRepo,id:1}},observerRead(),'unclassified_gate','different observer repository'],
+    [{conclusion:'success'},observerRead(),'unclassified_gate','executed observer'],
+    [{},observerRead({...observerJob,steps:[{name:'step'}]}),'unclassified_gate','observer with a recorded step'],
+    [{},observerRead(observerJob,head),'unclassified_gate','changed observer source'],
+  ]){
+    const sample={...observerSnapshot,workflow_runs:[
+      ...observerSnapshot.workflow_runs.slice(0,-1),{...observerRun,...changes}]};
+    await rejects(()=>selectReleaseRuns(sample,observerContext,read),code,label);
+  }
+  const otherSource={...observerContext,sha:source};
+  const otherSnapshot={...observerSnapshot,workflow_runs:observerSnapshot.workflow_runs.map(run=>({...run,head_sha:source}))};
+  const otherSelection=await selectReleaseRuns(otherSnapshot,otherSource,async()=>{throw Error('unexpected read');});
+  await rejects(()=>gateState(otherSelection.runs,otherSource),'unclassified_gate','observer on another release');
   const stale = copy(snapshot); stale.workflow_runs[2].created_at = '2026-11-03T18:59:59Z';
   await rejects(() => gateState(stale,c), 'stale_gate', 'old postdeploy result');
   const closer = copy(snapshot); closer.workflow_runs.at(-1).status = 'completed';
