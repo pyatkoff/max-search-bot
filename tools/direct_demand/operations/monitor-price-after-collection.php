@@ -1396,6 +1396,11 @@ try{
                 $telegramUrl = monitor_hook_telegram_offer_url(hook_read(getcwd().'/feed/hotel-posts-telegram.xml', 4000000), $offerId);
                 $combinedUrl = monitor_hook_telegram_offer_url(hook_read(getcwd().'/feed/hotel-posts-all.xml', 4000000), $offerId);
                 $row = monitor_hook_select_telegram_redirect($row, $telegramUrl, $combinedUrl);
+                $target = monitor_hook_transferred_telegram_target($tv);
+                if ($target !== null) {
+                    monitor_price_require($telegramUrl === $target[1], 'hook_transferred_telegram_feed_not_ready');
+                    monitor_hook_check_transferred_telegram_target($registry->publication($target[2]), $tv, $target);
+                }
             }
             $context=$inspect?hook_measure($out,'post_context',fn()=>hook_context($row,$registry)):null;
             if($inspect)$out['verified_ids'][]=$tv;
