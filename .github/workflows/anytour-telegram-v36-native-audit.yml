@@ -1,4 +1,4 @@
-name: "#1566 prepare the first audited Telegram edit packet without writes"
+name: "#1566 diagnose old small-channel public buttons in the archive (read only)"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -6,57 +6,201 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7f615ea6d9da7b277d06e0da337c3972a212c331'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '9cd2dfca2d63ae23af81ec0bb435f49721013690'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - name: Validate the finished exact native receipt and select fifty audited addresses
+      - name: Await the verified predecessor of this native observation
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
-          gh api "$repo/actions/runs/48542592182" | jq -e '.head_sha=="7f615ea6d9da7b277d06e0da337c3972a212c331" and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
-          gh api "$repo/actions/artifacts/16404890788/zip" > "$RUNNER_TEMP/complete-native.zip"
-          printf '%s  %s\n' '140095ec833d91fbd92b2ca279c152bb6abbb52cebf7e2bfdfe118c91a38d53a' "$RUNNER_TEMP/complete-native.zip" | sha256sum --check
+          run="$repo/actions/runs/48443601644"
+          test "$(gh api "$run" --jq .head_sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          for attempt in {1..2}; do
+            metadata=$(gh api "$run")
+            state=$(jq -er .status <<< "$metadata")
+            if [[ "$state" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1970: установлено, выпуск свободен' ]] &&
+                 [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48401858027' --jq .conclusion) == success ]]; then
+                exit 0
+              fi
+            fi
+            sleep 7
+          done
+          exit 2
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
           python3 - <<'PY'
-          import hashlib,json,os,zipfile
-          from pathlib import Path
-          with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"])/"complete-native.zip") as archive:
-              assert archive.namelist()==["v36-native-preflight.json"]
-              data=json.loads(archive.read("v36-native-preflight.json"))
-          assert data["application_sha"]=="75821d104973687ee9d830239cdc175ada7dda25"
-          assert data["scope"]=="tg-existing-posts-after-500-readonly"
-          assert data["provider_writes"]==data["production_writes"]==0
-          rows=data["rows"]
-          targets=data["ad_targets"]
-          assert len(rows)==len(targets)==104 and len({row["mid"] for row in rows})==104
-          assert [row["mid"] for row in rows]==[target["post_id"] for target in targets]
-          def target_bytes(values):
-              return json.dumps(values,ensure_ascii=False,separators=(",",":")).encode()
-          assert hashlib.sha256(target_bytes(targets)).hexdigest()==data["target_list_sha256"]
-          ready=[row for row in rows if row["state"]=="native_preimage_observed"]
-          assert len(ready)==25 and len({row["tvid"] for row in ready})==25
-          filler=[row for row in rows if row["state"]!="native_preimage_observed"][:25]
-          selected={row["mid"] for row in ready+filler}
-          packet={key:data[key] for key in ("schema","scope","application_sha","asof","provider_writes","production_writes")}
-          packet["rows"]=[row for row in rows if row["mid"] in selected]
-          packet["ad_targets"]=[target for target in targets if target["post_id"] in selected]
-          assert len(packet["rows"])==len(packet["ad_targets"])==50
-          packet["target_list_sha256"]=hashlib.sha256(target_bytes(packet["ad_targets"])).hexdigest()
-          packet["source_audit"]={"run_id":48542592182,"artifact_id":16404890788,
-                                  "artifact_sha256":"140095ec833d91fbd92b2ca279c152bb6abbb52cebf7e2bfdfe118c91a38d53a"}
-          Path("v36-native-preflight.json").write_text(json.dumps(packet,ensure_ascii=False,separators=(",",":"))+"\n")
-          print(json.dumps({"ready_for_direct":len(ready),"positional_rows":50,"provider_writes":0}))
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
           PY
-      - name: Retain the checked positional data
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35)
+          found=[]
+          for line in scan.stdout.splitlines():
+              fields=line.split()
+              if len(fields)<3 or fields[0].startswith('#'):continue
+              try:fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fingerprint=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(line)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Compare exact archive photo and button to the existing native registry
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          cat > "$RUNNER_TEMP/1566-audit.php" <<'PHP'
+          <?php
+          use AnyTour\ExistingPostBatch as Reader;
+          require_once 'tools/anytour_existing_post_batch.php';
+          $app = '75821d104973687ee9d830239cdc175ada7dda25';
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          Reader\transferRuntime($root,$app);
+          ob_start();
+          try {
+              require_once 'config.php';
+              require_once 'services/ChannelPostRegistryService.php';
+              require_once 'services/ChannelPostButtonTransport.php';
+              require_once 'services/PromotedHotelPriceWriter.php';
+              require_once 'integrations/ChannelPostApiTransport.php';
+              require_once 'integrations/ChannelPostIncomingAdapter.php';
+          } finally {
+              ob_end_clean();
+          }
+          function need(bool $ok, string $reason): void {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          function getPublic(string $url, int $max = 4000000): string {
+              return PromotedHotelPriceWriter::publicBytes($url,$max);
+          }
+          function photoId(array $s,string $key): string
+          {
+              $images=array_values(array_filter($s['attachments']??[],static fn($r)=>is_array($r)&&($r['type']??'')==='image'));
+              need(count($images)===1 && is_scalar($images[0][$key]??null),'one_photo_not_confirmed');
+              return (string)$images[0][$key];
+          }
+          
+          function nativePosts(PDO $pdo, ChannelPostRegistryService $registry, array $rows): array
+          {
+              $query=$pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=?');
+              $result=[];
+              foreach ($rows as $item) {
+                  $tvid=$item['tvid'];
+                  foreach (['telegram'=>[10,'-1002262666616'],'max'=>[9,'-80492244209683']] as $platform=>[$cid,$channel]) {
+                      $source=$item[$platform]; $mid=$source['mid']; $url=$source['url'];
+                      $isTg=$platform==='telegram';
+                      if ($isTg) {
+                          need(preg_match('/\A[1-9][0-9]*\z/D',$mid)===1 && $url==='https://t.me/any_toour/'.$mid,'telegram_destination_invalid');
+                      } else {
+                          need(preg_match('/\Amid\.[A-Za-z0-9_-]+\z/D',$mid)===1
+                              && preg_match('~\Ahttps://max\.ru/(?:channel_anytour|c/-80492244209683)/[A-Za-z0-9_-]{1,100}\z~D',$url)===1,'max_destination_invalid');
+                      }
+                      $query->execute([$cid,$mid]); $ids=$query->fetchAll(PDO::FETCH_COLUMN); $query->closeCursor();
+                      need(count($ids)===1,'registry_publication_not_unique');
+                      $p=$registry->publication((int)$ids[0]);
+                      need(is_array($p) && $p['state']==='sent' && $p['platform']===$platform && $p['channel_id']===$channel
+                          && empty($p['claim_token']) && ($p['snapshot']['post_url']??null)===$url,'registry_publication_current_state_changed');
+                      $meta=$p['snapshot']['metadata']??[];
+                      foreach (['hotel_catalog_id','tourvisor_hotel_id','tourvisor_id'] as $key) {
+                          need(!isset($meta[$key]) || (int)$meta[$key]===$tvid,'registry_hotel_conflict');
+                      }
+                      if (preg_match('/\Acommercial-(?:main-)?hotel-([1-9][0-9]*)-v[1-9][0-9]*\z/',(string)($meta['logical_id']??''),$m)) {
+                          need((int)$m[1]===$tvid,'commercial_binding_conflict');
+                      }
+                      $button=ChannelPostButtonTransport::buttonUrl($p);
+                      $resolved=$registry->resolveToken('anytour',$platform,$p['bot_key'],$p['start_payload']);
+                      need($button!=='' && ($resolved['publication_id']??0)===$p['publication_id'] && ($resolved['version_id']??0)===$p['version_id'],'hotel_bot_context_changed');
+                      need(parse_url($button,PHP_URL_HOST)===($isTg?'t.me':'max.ru')
+                          && (!$isTg || strtolower((string)parse_url($button,PHP_URL_PATH))==='/anyru_bot'),'unexpected_hotel_bot');
+                      if ($isTg) {
+                          $html=getPublic('https://t.me/s/any_toour?before='.((int)$mid+1),1000000);
+                          $doc=new DOMDocument();
+                          need(@$doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET),'telegram_public_html_invalid');
+                          $xp=new DOMXPath($doc);
+                          $node=$xp->query('//*[@data-post="any_toour/'.$mid.'"]');
+                          need($node->length===1,'telegram_public_mid_unconfirmed');
+                          $images=$xp->query('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_photo_wrap ")]',$node->item(0));
+                          $buttons=$xp->query('.//a[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_inline_button ")]',$node->item(0));
+                          need($images->length===1 && $buttons->length===1 && $buttons->item(0)->getAttribute('href')===$button,'telegram_photo_or_button_changed');
+                          photoId($p['snapshot'],'file_unique_id');
+                      } else {
+                          $resp=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+                          $d=$resp['data']??[];
+                          need(!($resp['transport_error']??true) && ($resp['http']??null)===200 && ($d['body']['mid']??null)===$mid
+                              && (string)($d['recipient']['chat_id']??'')===$channel,'max_public_mid_unconfirmed');
+                          $s=ChannelPostIncomingAdapter::maxSnapshot($d);
+                          need(is_array($s) && ChannelPostIncomingAdapter::containsOnlyButton($s,$button,(string)$p['channel']['button_text'])
+                              && photoId($s,'photo_id')===photoId($p['snapshot'],'photo_id'),'max_photo_or_button_changed');
+                      }
+                      $result[$tvid][$platform]=['mid'=>$mid,'url'=>$url,'context_verified'=>true,'photo_verified'=>true];
+                  }
+              }
+              return $result;
+          }
+          $pdo=ConversationDb::connection();
+          need(ProjectConfig::projectId()==='anytour' && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql' && !$pdo->inTransaction(),'wrong_registry');
+          $registry=new ChannelPostRegistryService($pdo);
+          $cases=json_decode('[{"tvid":143,"anytour_id":21,"telegram":{"mid":"1129","url":"https://t.me/any_toour/1129"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a437e3a40","url":"https://max.ru/channel_anytour/AaHsCkN-OkA"}},{"tvid":164,"anytour_id":35,"telegram":{"mid":"1148","url":"https://t.me/any_toour/1148"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0dadc4357c","url":"https://max.ru/channel_anytour/AaHsDa3ENXw"}},{"tvid":228,"anytour_id":69,"telegram":{"mid":"34","url":"https://t.me/any_toour/34"},"max":{"mid":"mid.ffffb6caf0606fed01a19b9e178253dc","url":"https://max.ru/channel_anytour/AaGbnheCU9w"}},{"tvid":234,"anytour_id":75,"telegram":{"mid":"1132","url":"https://t.me/any_toour/1132"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a601e326c","url":"https://max.ru/channel_anytour/AaHsCmAeMmw"}},{"tvid":307,"anytour_id":119,"telegram":{"mid":"1135","url":"https://t.me/any_toour/1135"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a7c0e507c","url":"https://max.ru/channel_anytour/AaHsCnwOUHw"}},{"tvid":356,"anytour_id":148,"telegram":{"mid":"1170","url":"https://t.me/any_toour/1170"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb3a0337ebc","url":"https://max.ru/channel_anytour/AaHss6Azfrw"}},{"tvid":357,"anytour_id":4332,"telegram":{"mid":"1138","url":"https://t.me/any_toour/1138"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0bd28f1fe1","url":"https://max.ru/channel_anytour/AaHsC9KPH-E"}},{"tvid":359,"anytour_id":150,"telegram":{"mid":"1146","url":"https://t.me/any_toour/1146"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0c1e0650df","url":"https://max.ru/channel_anytour/AaHsDB4GUN8"}},{"tvid":372,"anytour_id":157,"telegram":{"mid":"1180","url":"https://t.me/any_toour/1180"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb58e010701","url":"https://max.ru/channel_anytour/AaHstY4BBwE"}},{"tvid":438,"anytour_id":196,"telegram":{"mid":"1126","url":"https://t.me/any_toour/1126"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec08d2123e30","url":"https://max.ru/channel_anytour/AaHsCNISPjA"}},{"tvid":516,"anytour_id":238,"telegram":{"mid":"32","url":"https://t.me/any_toour/32"},"max":{"mid":"mid.ffffb6caf0606fed01a19b5942b34b26","url":"https://max.ru/channel_anytour/AaGbWUKzSyY"}},{"tvid":537,"anytour_id":4346,"telegram":{"mid":"1254","url":"https://t.me/any_toour/1254"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca5f9d5a52","url":"https://max.ru/channel_anytour/AaHvyl-dWlI"}},{"tvid":557,"anytour_id":256,"telegram":{"mid":"1259","url":"https://t.me/any_toour/1259"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca90806e78","url":"https://max.ru/channel_anytour/AaHvypCAbng"}},{"tvid":581,"anytour_id":264,"telegram":{"mid":"1375","url":"https://t.me/any_toour/1375"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff7e4a64dc5","url":"https://max.ru/channel_anytour/AaHv9-SmTcU"}},{"tvid":650,"anytour_id":298,"telegram":{"mid":"1373","url":"https://t.me/any_toour/1373"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff7d10867de","url":"https://max.ru/channel_anytour/AaHv99EIZ94"}},{"tvid":651,"anytour_id":4374,"telegram":{"mid":"1412","url":"https://t.me/any_toour/1412"},"max":{"mid":"mid.ffffb6caf0606fed01a1f00f7c95019d","url":"https://max.ru/channel_anytour/AaHwD3yVAZ0"}},{"tvid":677,"anytour_id":309,"telegram":{"mid":"1378","url":"https://t.me/any_toour/1378"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff8fab0256c","url":"https://max.ru/channel_anytour/AaHv-PqwJWw"}},{"tvid":682,"anytour_id":314,"telegram":{"mid":"1308","url":"https://t.me/any_toour/1308"},"max":{"mid":"mid.ffffb6caf0606fed01a1efec2a0e1721","url":"https://max.ru/channel_anytour/AaHv7CoOFyE"}},{"tvid":712,"anytour_id":7389,"telegram":{"mid":"1302","url":"https://t.me/any_toour/1302"},"max":{"mid":"mid.ffffb6caf0606fed01a1efea78ba75f5","url":"https://max.ru/channel_anytour/AaHv6ni6dfU"}},{"tvid":728,"anytour_id":328,"telegram":{"mid":"1379","url":"https://t.me/any_toour/1379"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff903e768d7","url":"https://max.ru/channel_anytour/AaHv-QPnaNc"}},{"tvid":772,"anytour_id":352,"telegram":{"mid":"1260","url":"https://t.me/any_toour/1260"},"max":{"mid":"mid.ffffb6caf0606fed01a1efcc32e667d6","url":"https://max.ru/channel_anytour/AaHvzDLmZ9Y"}},{"tvid":773,"anytour_id":4400,"telegram":{"mid":"1255","url":"https://t.me/any_toour/1255"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca69b60afb","url":"https://max.ru/channel_anytour/AaHvymm2Cvs"}},{"tvid":843,"anytour_id":380,"telegram":{"mid":"1257","url":"https://t.me/any_toour/1257"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca7d300ffc","url":"https://max.ru/channel_anytour/AaHvyn0wD_w"}},{"tvid":877,"anytour_id":390,"telegram":{"mid":"25","url":"https://t.me/any_toour/25"},"max":{"mid":"mid.ffffb6caf0606fed01a19af89eb73c4a","url":"https://max.ru/channel_anytour/AaGa-J63PEo"}},{"tvid":1000,"anytour_id":434,"telegram":{"mid":"1171","url":"https://t.me/any_toour/1171"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb3aa0a7050","url":"https://max.ru/channel_anytour/AaHss6oKcFA"}},{"tvid":1064,"anytour_id":4422,"telegram":{"mid":"1185","url":"https://t.me/any_toour/1185"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb5bda826a1","url":"https://max.ru/channel_anytour/AaHstb2oJqE"}},{"tvid":1078,"anytour_id":478,"telegram":{"mid":"1149","url":"https://t.me/any_toour/1149"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec42919b5c1c","url":"https://max.ru/channel_anytour/AaHsQpGbXBw"}},{"tvid":1083,"anytour_id":4425,"telegram":{"mid":"1160","url":"https://t.me/any_toour/1160"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb1bbe84ff2","url":"https://max.ru/channel_anytour/AaHssbvoT_I"}},{"tvid":1108,"anytour_id":494,"telegram":{"mid":"1162","url":"https://t.me/any_toour/1162"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb1cf545a42","url":"https://max.ru/channel_anytour/AaHssc9UWkI"}},{"tvid":1111,"anytour_id":4193,"telegram":{"mid":"1186","url":"https://t.me/any_toour/1186"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb5c77e0727","url":"https://max.ru/channel_anytour/AaHstcd-Byc"}}]',true,32,JSON_THROW_ON_ERROR);
+          $out=[];
+          $pdo->exec('START TRANSACTION READ ONLY');
+          try {
+              foreach ($cases as $case) {
+                  try {
+                      $posts=nativePosts($pdo,$registry,[$case]);
+                      $out[]=['tvid'=>$case['tvid'],'state'=>'archive_and_native_exact','posts'=>$posts[$case['tvid']]];
+                  } catch (RuntimeException $error) {
+                      $reason=$error->getMessage();
+                      $out[]=['tvid'=>$case['tvid'],'state'=>'hold','reason'=>preg_match('/^[a-z0-9_]{1,80}$/D',$reason)?$reason:'native_unconfirmed'];
+                  }
+              }
+          } finally {
+              $pdo->exec('ROLLBACK');
+          }
+          Reader\transferRuntime($root,$app);
+          echo json_encode(['application_sha'=>$app,'asof'=>gmdate('c'),'source_run'=>48542592182,'provider_writes'=>0,
+                            'production_writes'=>0,'surface'=>'diagnostic_archive_only_no_write_admission','rows'=>$out],
+                           JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+          PHP
+          php -l "$RUNNER_TEMP/1566-audit.php"
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < "$RUNNER_TEMP/1566-audit.php" > legacy-archive-readback.json
+          jq -c 'del(.rows) + {states:(.rows|group_by(.reason // .state)|map({status:(.[0].reason // .[0].state),count:length}))}' legacy-archive-readback.json
+      - name: Retain archive diagnostic results only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: anytour-telegram-v36-native-preflight
-          path: v36-native-preflight.json
+          name: legacy-archive-button-diagnostic
+          path: legacy-archive-readback.json
           retention-days: 7
           if-no-files-found: error
+      - name: Remove runner connection material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/1566-audit.php"
