@@ -81,6 +81,7 @@ manifestCheck('deployment routes the full architecture suite to three lanes and 
     && substr_count($inventoryJob, 'php tests/run_required_group.php architecture ci-apple-device') === 1
     && substr_count($groupsJob, 'php tests/run_required_group.php architecture ci-deploy-architecture-core') === 1
     && substr_count($groupsJob, 'php tests/run_required_group.php architecture ci-deploy-apple-publisher') === 1
+    && substr_count($groupsJob, 'php tests/run_required_group.php architecture ci-deploy-apple-search-publisher') === 1
     && substr_count($inventoryJob, 'php tests/run_required_group.php architecture "$DEPLOY_CHECK_PROFILE"') === 1
     && ($manifest['architecture'][0] ?? null) === 'php tests/run_required_checks_inventory_regression.php');
 
@@ -153,7 +154,7 @@ try {
     sort($expectedChecks);
     foreach ([
         'PR' => ['ci-architecture-core', 'ci-apple-coverage', 'ci-apple-device'],
-        'Deploy' => ['ci-deploy-architecture-core', 'ci-apple-coverage', 'ci-apple-device', 'ci-deploy-apple-publisher'],
+        'Deploy' => ['ci-deploy-architecture-core', 'ci-apple-coverage', 'ci-apple-device', 'ci-deploy-apple-publisher', 'ci-deploy-apple-search-publisher'],
     ] as $scope => $profiles) {
         $valid = true;
         $selected = [];
@@ -166,19 +167,24 @@ try {
         manifestCheck($scope . ' architecture selectors execute every canonical ID and command exactly once',
             $valid && $selected === $expectedChecks);
     }
-    $publisher = 'php tests/run_appleservice39_publisher_regression.php';
     [, $prCore] = probeArchitectureProfile($fixture, 'ci-architecture-core');
-    [, $deployPublisher] = probeArchitectureProfile($fixture, 'ci-deploy-apple-publisher');
-    manifestCheck('only Deploy moves the Apple publisher out of the core',
-        in_array($publisher, array_column($prCore, 1), true) && array_column($deployPublisher, 1) === [$publisher]);
-    $withoutPublisher = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] !== $publisher));
-    $publisherRows = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] === $publisher));
-    foreach ([$withoutPublisher, [...$architecture, ...$publisherRows]] as $invalidArchitecture) {
-        $writeFixture($invalidArchitecture);
-        [$coreStatus, $coreChecks] = probeArchitectureProfile($fixture, 'ci-deploy-architecture-core');
-        [$publisherStatus, $publisherChecks] = probeArchitectureProfile($fixture, 'ci-deploy-apple-publisher');
-        manifestCheck('Deploy selectors refuse an incomplete or repeated split command before execution',
-            $coreStatus === 2 && $publisherStatus === 2 && $coreChecks === [] && $publisherChecks === []);
+    foreach ([
+        'ci-deploy-apple-publisher' => 'php tests/run_appleservice39_publisher_regression.php',
+        'ci-deploy-apple-search-publisher' => 'php tests/run_appleservice39_search_publisher_regression.php',
+    ] as $profile => $publisher) {
+        [, $deployPublisher] = probeArchitectureProfile($fixture, $profile);
+        manifestCheck('only Deploy moves the Apple publisher out of the core: ' . $profile,
+            in_array($publisher, array_column($prCore, 1), true) && array_column($deployPublisher, 1) === [$publisher]);
+        $withoutPublisher = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] !== $publisher));
+        $publisherRows = array_values(array_filter($architecture, static fn(array $check): bool => $check['command'] === $publisher));
+        foreach ([$withoutPublisher, [...$architecture, ...$publisherRows]] as $invalidArchitecture) {
+            $writeFixture($invalidArchitecture);
+            [$coreStatus, $coreChecks] = probeArchitectureProfile($fixture, 'ci-deploy-architecture-core');
+            [$publisherStatus, $publisherChecks] = probeArchitectureProfile($fixture, $profile);
+            manifestCheck('Deploy selectors refuse an incomplete or repeated split command: ' . $profile,
+                $coreStatus === 2 && $publisherStatus === 2 && $coreChecks === [] && $publisherChecks === []);
+        }
+        $writeFixture($architecture);
     }
 } finally {
     foreach ($executables as $executable) {

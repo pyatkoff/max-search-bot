@@ -538,11 +538,26 @@ with tempfile.TemporaryDirectory() as stub_dir:
         '#!/usr/bin/env bash\nset -eu\n'
         'if [[ "$1" == tests/run_required_group.php ]]; then\n'
         '  shift\n  printf "%s\\n" "$*"\n'
+        '  if [[ "$*" == "architecture ci-deploy-apple-"* ]]; then\n'
+        '    [[ "$PWD" == "$RUNNER_TEMP"/deploy-apple-publishers.* ]] || exit 23\n'
+        '  fi\n'
         '  if [[ "$*" == "${FAIL_CHECK:-}" ]]; then exit 17; fi\n'
         'else\n  printf "catalogue:%s\\n" "$1"\nfi\n'
     )
     php_stub.chmod(0o755)
-    probe_env = {**os.environ, 'PATH': stub_dir + os.pathsep + os.environ['PATH']}
+    git_stub = Path(stub_dir)/'git'
+    git_stub.write_text(
+        '#!/usr/bin/env bash\nset -eu\n'
+        '[[ "$1" == worktree ]]\n'
+        'case "$2" in\n'
+        '  add) [[ "$3" == --quiet && "$4" == --detach && "$6" == HEAD && -d "$5" ]] ;;\n'
+        '  remove) [[ "$3" == --force ]] && rmdir "$4" ;;\n'
+        '  *) exit 2 ;;\n'
+        'esac\n'
+    )
+    git_stub.chmod(0o755)
+    probe_env = {**os.environ, 'PATH': stub_dir + os.pathsep + os.environ['PATH'],
+                 'RUNNER_TEMP': stub_dir}
     for profile, group, expected in [
         ('hotel-catalogue-data','architecture','architecture hotel-catalogue-data'),
         ('full','architecture','architecture ci-architecture-core'),
@@ -576,7 +591,8 @@ with tempfile.TemporaryDirectory() as stub_dir:
              'catalogue:tests/run_manager_ai_draft_context_regression.php',
              'catalogue:tests/run_manager_ai_draft_service_regression.php',
              'catalogue:tests/run_manager_preparation_mcp_regression.php']),
-        ('full','diagnostics','diagnostics',['architecture ci-deploy-apple-publisher','diagnostics']),
+        ('full','diagnostics','diagnostics',
+            ['architecture ci-deploy-apple-publisher','architecture ci-deploy-apple-search-publisher','diagnostics']),
         ('hotel-catalogue-data','diagnostics','diagnostics',['diagnostics']),
         ('telegram-public-observer','application','dialogue website manager',['dialogue','website','manager']),
         ('telegram-public-observer','diagnostics','diagnostics',['diagnostics']),
@@ -586,13 +602,15 @@ with tempfile.TemporaryDirectory() as stub_dir:
         probe = subprocess.run(['bash','-e','-c',production_group['run']], capture_output=True, text=True,
             env={**probe_env,
                  'DEPLOY_CHECK_PROFILE':profile,'DEPLOY_CHECK_LANE':lane,'DEPLOY_CHECK_GROUPS':groups})
+        actual = probe.stdout.splitlines()
+        if profile == 'full' and lane == 'diagnostics':
+            actual = sorted(actual)
         check((probe.returncode == 1 and not probe.stdout) if expected is None else
-              (probe.returncode == 0 and probe.stdout.splitlines() == expected),
+              (probe.returncode == 0 and actual == expected),
               'actual deployment command routing for '+profile+'/'+lane)
     for step, lane, groups, commands in [
         (production_inventory, '', '', ['architecture ci-apple-coverage','architecture ci-apple-device']),
         (production_group, 'application', 'dialogue website manager', ['architecture ci-deploy-architecture-core']),
-        (production_group, 'diagnostics', 'diagnostics', ['architecture ci-deploy-apple-publisher']),
     ]:
         for index, failed in enumerate(commands):
             probe = subprocess.run(['bash','-e','-c',step['run']], capture_output=True, text=True,
@@ -600,6 +618,17 @@ with tempfile.TemporaryDirectory() as stub_dir:
                      'DEPLOY_CHECK_GROUPS':groups, 'FAIL_CHECK':failed})
             check(probe.returncode == 17 and probe.stdout.splitlines() == commands[:index+1],
                   'failed architecture lane stops its production job: '+failed)
+    publisher_checks = ['architecture ci-deploy-apple-publisher',
+                        'architecture ci-deploy-apple-search-publisher']
+    for failed in [*publisher_checks, 'diagnostics']:
+        expected = [publisher_checks[0], 'diagnostics'] if failed == publisher_checks[0] else [
+            *publisher_checks, 'diagnostics']
+        probe = subprocess.run(['bash','-e','-c',production_group['run']], capture_output=True, text=True,
+            env={**probe_env, 'DEPLOY_CHECK_PROFILE':'full', 'DEPLOY_CHECK_LANE':'diagnostics',
+                 'DEPLOY_CHECK_GROUPS':'diagnostics', 'FAIL_CHECK':failed})
+        check(probe.returncode == 17 and sorted(probe.stdout.splitlines()) == expected,
+              'failed diagnostics or Apple publisher blocks installation: '+failed)
+        check(not list(Path(stub_dir).glob('deploy-apple-publishers.*')), 'Apple checkout is removed')
 check(dj['verify']['needs'] == 'deploy', 'verification cannot precede installation')
 vs = dj['verify']['steps']
 admit = next(i for i,s in enumerate(vs) if s.get('id') == 'admission')

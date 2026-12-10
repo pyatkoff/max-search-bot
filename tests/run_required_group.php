@@ -22,6 +22,7 @@ $prAppleLanes = [
 ];
 $deployAppleLanes = $prAppleLanes + [
     'ci-deploy-apple-publisher' => 'php tests/run_appleservice39_publisher_regression.php',
+    'ci-deploy-apple-search-publisher' => 'php tests/run_appleservice39_search_publisher_regression.php',
 ];
 $architectureProfiles = [
     'hotel-catalogue-data', 'telegram-public-observer',
