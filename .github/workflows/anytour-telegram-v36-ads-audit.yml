@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: "#1566 verify Telegram replacement one remaining target against Direct and XML"
+run-name: "#1566 verify Telegram replacement first wave after 500 against Direct and XML"
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261209-1e355b8e]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '7260260e376ce87328202cd57911d42b09de00b7'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'c9aaad99665db012d91cd75344035f5fb882c5b8'
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
@@ -27,10 +27,11 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run=48414456944
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          run=48543077649
           for attempt in {1..100}; do
             info=$(gh api "$repo/actions/runs/$run")
-            jq -e '.head_sha=="4531d2d1f0849c097ed82e5a50d2a86889cb3403" and .run_attempt==1' <<< "$info" >/dev/null
+            jq -e '.head_sha=="9cd2dfca2d63ae23af81ec0bb435f49721013690" and .run_attempt==1' <<< "$info" >/dev/null
             if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$info" >/dev/null
               break
@@ -50,8 +51,8 @@ jobs:
           import hashlib,json,os,re
           from pathlib import Path
           native=json.loads(Path(os.environ['RUNNER_TEMP']+'/native.json').read_bytes())
-          assert native['scope']=='tg-1566-video-slot-replacements-wave11'
-          assert native['application_sha']=='6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
+          assert native['scope']=='tg-existing-posts-after-500-readonly'
+          assert native['application_sha']=='75821d104973687ee9d830239cdc175ada7dda25'
           assert native['provider_writes']==native['production_writes']==0
           targets=native['ad_targets']
           assert len(targets)==50 and [t['post_id'] for t in targets]==[t['mid'] for t in native['rows']]
@@ -106,7 +107,7 @@ jobs:
             sleep 4
           done
           printf '%s  %s\n' "$ADS_SHA" "$RUNNER_TEMP/ads.zip" | sha256sum --check
-          gh api "$repo/contents/tools/verify_telegram_v36_wave.py?ref=6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54" --jq .content | base64 --decode > "$RUNNER_TEMP/verify.py"
+          gh api "$repo/contents/tools/verify_telegram_v36_wave.py?ref=75821d104973687ee9d830239cdc175ada7dda25" --jq .content | base64 --decode > "$RUNNER_TEMP/verify.py"
           digest=$(python3 "$RUNNER_TEMP/verify.py" --compose "$RUNNER_TEMP/native.zip" "$NATIVE_RUN" "$NATIVE_ID" "$NATIVE_SHA" "$RUNNER_TEMP/ads.zip" "$GITHUB_RUN_ID" "$ADS_ID" "$ADS_SHA" "$RUNNER_TEMP/packet.json")
           printf 'V36_PACKET_DIGEST %s\n' "$digest"
           jq -c '{ready:([.rows[]|select(.state=="ready")]|length),skip:([.rows[]|select(.state=="held")]|length)}' "$RUNNER_TEMP/packet.json"
