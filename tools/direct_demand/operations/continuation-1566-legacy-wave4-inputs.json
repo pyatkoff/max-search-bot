@@ -1,0 +1,610 @@
+{
+  "schema": 1,
+  "operation": "commercial-channel-hotel-feeds-20261210-continuation-legacy-wave4-v1",
+  "anti_join": {
+    "run_id": 48566352649,
+    "artifact_id": 16414229972
+  },
+  "rows": [
+    {
+      "tvid": 54735,
+      "anytour_id": 12331,
+      "telegram": {
+        "url": "https://t.me/any_toour/1381",
+        "mid": "1381"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv-RZeBuc",
+        "mid": "mid.ffffb6caf0606fed01a1eff9165e06e7"
+      }
+    },
+    {
+      "tvid": 56078,
+      "anytour_id": 2599,
+      "telegram": {
+        "url": "https://t.me/any_toour/1211",
+        "mid": "1211"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHt-06YdMA",
+        "mid": "mid.ffffb6caf0606fed01a1edfb4e9874c0"
+      }
+    },
+    {
+      "tvid": 57476,
+      "anytour_id": 2655,
+      "telegram": {
+        "url": "https://t.me/any_toour/1136",
+        "mid": "1136"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsCoWEXEw",
+        "mid": "mid.ffffb6caf0606fed01a1ec0a85845c4c"
+      }
+    },
+    {
+      "tvid": 57802,
+      "anytour_id": 12552,
+      "telegram": {
+        "url": "https://t.me/any_toour/1220",
+        "mid": "1220"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHt-6YFSKY",
+        "mid": "mid.ffffb6caf0606fed01a1edfba60548a6"
+      }
+    },
+    {
+      "tvid": 58743,
+      "anytour_id": 2704,
+      "telegram": {
+        "url": "https://t.me/any_toour/1232",
+        "mid": "1232"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHuM0yXTrI",
+        "mid": "mid.ffffb6caf0606fed01a1ee334c974eb2"
+      }
+    },
+    {
+      "tvid": 58808,
+      "anytour_id": 2707,
+      "telegram": {
+        "url": "https://t.me/any_toour/1166",
+        "mid": "1166"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHssfZcT3U",
+        "mid": "mid.ffffb6caf0606fed01a1ecb1f65c4f75"
+      }
+    },
+    {
+      "tvid": 59084,
+      "anytour_id": 5927,
+      "telegram": {
+        "url": "https://t.me/any_toour/1140",
+        "mid": "1140"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsC-ZpGLA",
+        "mid": "mid.ffffb6caf0606fed01a1ec0be66918b0"
+      }
+    },
+    {
+      "tvid": 59539,
+      "anytour_id": 2738,
+      "telegram": {
+        "url": "https://t.me/any_toour/1159",
+        "mid": "1159"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHssbKGIIw",
+        "mid": "mid.ffffb6caf0606fed01a1ecb1b286208c"
+      }
+    },
+    {
+      "tvid": 59548,
+      "anytour_id": 12707,
+      "telegram": {
+        "url": "https://t.me/any_toour/1072",
+        "mid": "1072"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHry2QTNOM",
+        "mid": "mid.ffffb6caf0606fed01a1ebcb641334e3"
+      }
+    },
+    {
+      "tvid": 59604,
+      "anytour_id": 5941,
+      "telegram": {
+        "url": "https://t.me/any_toour/1258",
+        "mid": "1258"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHvyoa9GDI",
+        "mid": "mid.ffffb6caf0606fed01a1efca86bd1832"
+      }
+    },
+    {
+      "tvid": 59912,
+      "anytour_id": 2747,
+      "telegram": {
+        "url": "https://t.me/any_toour/1323",
+        "mid": "1323"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv7kL3ZP4",
+        "mid": "mid.ffffb6caf0606fed01a1efee42f764fe"
+      }
+    },
+    {
+      "tvid": 60163,
+      "anytour_id": 5943,
+      "telegram": {
+        "url": "https://t.me/any_toour/1337",
+        "mid": "1337"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv8Ejhf0o",
+        "mid": "mid.ffffb6caf0606fed01a1eff048e17f4a"
+      }
+    },
+    {
+      "tvid": 60231,
+      "anytour_id": 5946,
+      "telegram": {
+        "url": "https://t.me/any_toour/1238",
+        "mid": "1238"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHuM4TGNeo",
+        "mid": "mid.ffffb6caf0606fed01a1ee3384c635ea"
+      }
+    },
+    {
+      "tvid": 60233,
+      "anytour_id": 2775,
+      "telegram": {
+        "url": "https://t.me/any_toour/1233",
+        "mid": "1233"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHuM1XedDU",
+        "mid": "mid.ffffb6caf0606fed01a1ee3355de7435"
+      }
+    },
+    {
+      "tvid": 61579,
+      "anytour_id": 5952,
+      "telegram": {
+        "url": "https://t.me/any_toour/1372",
+        "mid": "1372"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv98exByU",
+        "mid": "mid.ffffb6caf0606fed01a1eff7c7b10725"
+      }
+    },
+    {
+      "tvid": 63688,
+      "anytour_id": 5978,
+      "telegram": {
+        "url": "https://t.me/any_toour/1324",
+        "mid": "1324"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv7kvkfYw",
+        "mid": "mid.ffffb6caf0606fed01a1efee4be47d8c"
+      }
+    },
+    {
+      "tvid": 63689,
+      "anytour_id": 12960,
+      "telegram": {
+        "url": "https://t.me/any_toour/1298",
+        "mid": "1298"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv6lCjN4g",
+        "mid": "mid.ffffb6caf0606fed01a1efea50a33788"
+      }
+    },
+    {
+      "tvid": 64061,
+      "anytour_id": 2874,
+      "telegram": {
+        "url": "https://t.me/any_toour/1202",
+        "mid": "1202"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHt-XzObKo",
+        "mid": "mid.ffffb6caf0606fed01a1edf97cce6caa"
+      }
+    },
+    {
+      "tvid": 64079,
+      "anytour_id": 5133,
+      "telegram": {
+        "url": "https://t.me/any_toour/1280",
+        "mid": "1280"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv0BvXbxU",
+        "mid": "mid.ffffb6caf0606fed01a1efd01bd76f15"
+      }
+    },
+    {
+      "tvid": 64110,
+      "anytour_id": 2878,
+      "telegram": {
+        "url": "https://t.me/any_toour/1067",
+        "mid": "1067"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHryzSiUsg",
+        "mid": "mid.ffffb6caf0606fed01a1ebcb34a252c8"
+      }
+    },
+    {
+      "tvid": 64124,
+      "anytour_id": 2880,
+      "telegram": {
+        "url": "https://t.me/any_toour/1227",
+        "mid": "1227"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHuMZfof5U",
+        "mid": "mid.ffffb6caf0606fed01a1ee3197e87f95"
+      }
+    },
+    {
+      "tvid": 64360,
+      "anytour_id": 2899,
+      "telegram": {
+        "url": "https://t.me/any_toour/1212",
+        "mid": "1212"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHt-1hIdv0",
+        "mid": "mid.ffffb6caf0606fed01a1edfb584876fd"
+      }
+    },
+    {
+      "tvid": 64396,
+      "anytour_id": 2901,
+      "telegram": {
+        "url": "https://t.me/any_toour/1338",
+        "mid": "1338"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv8dBYLd4",
+        "mid": "mid.ffffb6caf0606fed01a1eff1d0582dde"
+      }
+    },
+    {
+      "tvid": 64528,
+      "anytour_id": 13049,
+      "telegram": {
+        "url": "https://t.me/any_toour/1382",
+        "mid": "1382"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHwCfCYaSQ",
+        "mid": "mid.ffffb6caf0606fed01a1f009f0986924"
+      }
+    },
+    {
+      "tvid": 64624,
+      "anytour_id": 13059,
+      "telegram": {
+        "url": "https://t.me/any_toour/1292",
+        "mid": "1292"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv0eDiTrk",
+        "mid": "mid.ffffb6caf0606fed01a1efd1e0e24eb9"
+      }
+    },
+    {
+      "tvid": 64955,
+      "anytour_id": 6013,
+      "telegram": {
+        "url": "https://t.me/any_toour/1234",
+        "mid": "1234"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHuM18aWEA",
+        "mid": "mid.ffffb6caf0606fed01a1ee335f1a5840"
+      }
+    },
+    {
+      "tvid": 64998,
+      "anytour_id": 2935,
+      "telegram": {
+        "url": "https://t.me/any_toour/1102",
+        "mid": "1102"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHr-0nzNQA",
+        "mid": "mid.ffffb6caf0606fed01a1ebfb49f33500"
+      }
+    },
+    {
+      "tvid": 65154,
+      "anytour_id": 6019,
+      "telegram": {
+        "url": "https://t.me/any_toour/1333",
+        "mid": "1333"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv8COHCNo",
+        "mid": "mid.ffffb6caf0606fed01a1eff0238708da"
+      }
+    },
+    {
+      "tvid": 65342,
+      "anytour_id": 13139,
+      "telegram": {
+        "url": "https://t.me/any_toour/1142",
+        "mid": "1142"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsC_jAXps",
+        "mid": "mid.ffffb6caf0606fed01a1ec0bf8c05e9b"
+      }
+    },
+    {
+      "tvid": 66299,
+      "anytour_id": 3005,
+      "telegram": {
+        "url": "https://t.me/any_toour/1076",
+        "mid": "1076"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHrzFfDFbg",
+        "mid": "mid.ffffb6caf0606fed01a1ebcc57c315b8"
+      }
+    },
+    {
+      "tvid": 66371,
+      "anytour_id": 13255,
+      "telegram": {
+        "url": "https://t.me/any_toour/1353",
+        "mid": "1353"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv8-bORyU",
+        "mid": "mid.ffffb6caf0606fed01a1eff3e6ce4725"
+      }
+    },
+    {
+      "tvid": 66611,
+      "anytour_id": 13292,
+      "telegram": {
+        "url": "https://t.me/any_toour/1354",
+        "mid": "1354"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv8_A4bt8",
+        "mid": "mid.ffffb6caf0606fed01a1eff3f0386edf"
+      }
+    },
+    {
+      "tvid": 66648,
+      "anytour_id": 4243,
+      "telegram": {
+        "url": "https://t.me/any_toour/1317",
+        "mid": "1317"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv7IHcL8A",
+        "mid": "mid.ffffb6caf0606fed01a1efec81dc2fc0"
+      }
+    },
+    {
+      "tvid": 67048,
+      "anytour_id": 6053,
+      "telegram": {
+        "url": "https://t.me/any_toour/1190",
+        "mid": "1190"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHst3RRYQ8",
+        "mid": "mid.ffffb6caf0606fed01a1ecb77451610f"
+      }
+    },
+    {
+      "tvid": 67099,
+      "anytour_id": 3044,
+      "telegram": {
+        "url": "https://t.me/any_toour/1189",
+        "mid": "1189"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHst2q1Cz4",
+        "mid": "mid.ffffb6caf0606fed01a1ecb76ab50b3e"
+      }
+    },
+    {
+      "tvid": 67299,
+      "anytour_id": 3050,
+      "telegram": {
+        "url": "https://t.me/any_toour/1250",
+        "mid": "1250"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHvyjmxWS8",
+        "mid": "mid.ffffb6caf0606fed01a1efca39b1592f"
+      }
+    },
+    {
+      "tvid": 67901,
+      "anytour_id": 3066,
+      "telegram": {
+        "url": "https://t.me/any_toour/1329",
+        "mid": "1329"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv7_2gRNw",
+        "mid": "mid.ffffb6caf0606fed01a1efeffda044dc"
+      }
+    },
+    {
+      "tvid": 67903,
+      "anytour_id": 3067,
+      "telegram": {
+        "url": "https://t.me/any_toour/1349",
+        "mid": "1349"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv88D0au0",
+        "mid": "mid.ffffb6caf0606fed01a1eff3c0f46aed"
+      }
+    },
+    {
+      "tvid": 68970,
+      "anytour_id": 4161,
+      "telegram": {
+        "url": "https://t.me/any_toour/1309",
+        "mid": "1309"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv7DOrTms",
+        "mid": "mid.ffffb6caf0606fed01a1efec33ab4e6b"
+      }
+    },
+    {
+      "tvid": 71238,
+      "anytour_id": 3191,
+      "telegram": {
+        "url": "https://t.me/any_toour/1307",
+        "mid": "1307"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv6qqnQUM",
+        "mid": "mid.ffffb6caf0606fed01a1efeaaaa74143"
+      }
+    },
+    {
+      "tvid": 73509,
+      "anytour_id": 3250,
+      "telegram": {
+        "url": "https://t.me/any_toour/1121",
+        "mid": "1121"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsCKA9ZyE",
+        "mid": "mid.ffffb6caf0606fed01a1ec08a03d6721"
+      }
+    },
+    {
+      "tvid": 73893,
+      "anytour_id": 3253,
+      "telegram": {
+        "url": "https://t.me/any_toour/1118",
+        "mid": "1118"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsCIPYG_8",
+        "mid": "mid.ffffb6caf0606fed01a1ec0883d81bff"
+      }
+    },
+    {
+      "tvid": 73896,
+      "anytour_id": 6158,
+      "telegram": {
+        "url": "https://t.me/any_toour/1156",
+        "mid": "1156"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsQtSbWrI",
+        "mid": "mid.ffffb6caf0606fed01a1ec42d49b5ab2"
+      }
+    },
+    {
+      "tvid": 73995,
+      "anytour_id": 3259,
+      "telegram": {
+        "url": "https://t.me/any_toour/1073",
+        "mid": "1073"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHry22hcX8",
+        "mid": "mid.ffffb6caf0606fed01a1ebcb6da1717f"
+      }
+    },
+    {
+      "tvid": 74019,
+      "anytour_id": 13718,
+      "telegram": {
+        "url": "https://t.me/any_toour/1153",
+        "mid": "1153"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsQrexJ1I",
+        "mid": "mid.ffffb6caf0606fed01a1ec42b7b12752"
+      }
+    },
+    {
+      "tvid": 74447,
+      "anytour_id": 3273,
+      "telegram": {
+        "url": "https://t.me/any_toour/1334",
+        "mid": "1334"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHv8CzEB84",
+        "mid": "mid.ffffb6caf0606fed01a1eff02cc407ce"
+      }
+    },
+    {
+      "tvid": 74644,
+      "anytour_id": 3280,
+      "telegram": {
+        "url": "https://t.me/any_toour/1078",
+        "mid": "1078"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHrzGsVBK0",
+        "mid": "mid.ffffb6caf0606fed01a1ebcc6b1504ad"
+      }
+    },
+    {
+      "tvid": 75042,
+      "anytour_id": 3285,
+      "telegram": {
+        "url": "https://t.me/any_toour/1188",
+        "mid": "1188"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHst2GXFyE",
+        "mid": "mid.ffffb6caf0606fed01a1ecb761971721"
+      }
+    },
+    {
+      "tvid": 75800,
+      "anytour_id": 13850,
+      "telegram": {
+        "url": "https://t.me/any_toour/1198",
+        "mid": "1198"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsuMPFUQg",
+        "mid": "mid.ffffb6caf0606fed01a1ecb8c3c55108"
+      }
+    },
+    {
+      "tvid": 76109,
+      "anytour_id": 3326,
+      "telegram": {
+        "url": "https://t.me/any_toour/1143",
+        "mid": "1143"
+      },
+      "max": {
+        "url": "https://max.ru/channel_anytour/AaHsDAJzef4",
+        "mid": "mid.ffffb6caf0606fed01a1ec0c027379fe"
+      }
+    }
+  ]
+}
