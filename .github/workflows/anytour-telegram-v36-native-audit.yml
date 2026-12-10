@@ -1,4 +1,4 @@
-name: "#1566 prepare replacement remaining Telegram target after wave 10 (read only)"
+name: "#1566 refresh existing Telegram slots and small-channel feed preimages (read only)"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -9,9 +9,9 @@ permissions:
   issues: read
 jobs:
   native-audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '0faff9206381179aee43d10e7d67015cde33badc'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '4531d2d1f0849c097ed82e5a50d2a86889cb3403'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 15
     steps:
       - name: Await the verified predecessor of this native observation
         env:
@@ -20,15 +20,15 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/48398674042"
-          test "$(gh api "$run" --jq .head_sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
-          for attempt in {1..190}; do
+          run="$repo/actions/runs/48443601644"
+          test "$(gh api "$run" --jq .head_sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+          for attempt in {1..2}; do
             metadata=$(gh api "$run")
             state=$(jq -er .status <<< "$metadata")
             if [[ "$state" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$metadata" >/dev/null
-              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54'
-              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1966: установлено, выпуск свободен' ]] &&
+              test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
+              if [[ $(gh api "$repo/issues/comments/6930365076" --jq .body) == 'PR1970: установлено, выпуск свободен' ]] &&
                  [[ $(gh api 'repos/pyatkoff/poisk-turov-test/actions/runs/48401858027' --jq .conclusion) == success ]]; then
                 exit 0
               fi
@@ -79,12 +79,12 @@ jobs:
           options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
                    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                    -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' <<'PHP' | tee v36-native-preflight.json
+          cat > "$RUNNER_TEMP/1566-audit.php" <<'PHP'
           <?php
           use AnyTour\ExistingPostBatch as Reader;
           require_once 'tools/anytour_existing_post_batch.php';
           $root = '/var/www/anytoour/data/www/app.anytoour.ru';
-          $app = '6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54';
+          $app = '75821d104973687ee9d830239cdc175ada7dda25';
           Reader\transferRuntime($root, $app);
           require_once 'config/AnyTourPublisherV36WavePlan.php';
           ob_start();
@@ -116,11 +116,21 @@ jobs:
               'publisher_button_rights_unconfirmed');
           Reader\requirePost(hash_file('sha256','/var/www/anytoour/data/www/anytoour.ru/data/monitor-price-hook.php')
               === '9d30a93c276578942748ff4975e0986f3f56f67de6e9670a956bd11648607f3e','approved_price_not_installed');
-          $slots = json_decode('[["1141","video_caption"],["1140","video_caption"],["1139","video_caption"],["1138","video_caption"],["1137","video_caption"],["1135","video_caption"],["1134","video_caption"],["1130","video_caption"],["1129","video_caption"],["1127","video_caption"],["1126","video_caption"],["1124","video_caption"],["1119","video_caption"],["1117","video_caption"],["1116","video_caption"],["1114","video_caption"],["1106","video_caption"],["1096","video_caption"],["1094","video_caption"],["1091","video_caption"],["1088","video_caption"],["1086","video_caption"],["1084","video_caption"],["1082","video_caption"],["1079","video_caption"],["1075","video_caption"],["1073","video_caption"],["1071","video_caption"],["1070","video_caption"],["1068","video_caption"],["1067","video_caption"],["1065","video_caption"],["1064","video_caption"],["1062","video_caption"],["1060","video_caption"],["1053","video_caption"],["1050","video_caption"],["1048","video_caption"],["1045","video_caption"],["1041","video_caption"],["1152","padding"],["1151","padding"],["1150","padding"],["1149","padding"],["1147","padding"],["1146","padding"],["1145","padding"],["1144","padding"],["1143","padding"],["1142","padding"]]',true,32,JSON_THROW_ON_ERROR);
-          $scope = 'tg-1566-video-slot-replacements-wave11';
+          $slots = json_decode('[["1738","video_caption"],["1675","video_caption"],["1636","video_caption"],["1635","video_caption"],["1617","video_caption"],["1611","video_caption"],["1597","video_caption"],["1587","video_caption"],["1574","video_caption"],["1555","video_caption"],["1549","video_caption"],["1544","video_caption"],["1531","video_caption"],["1518","video_caption"],["1514","video_caption"],["1513","video_caption"],["1512","video_caption"],["1436","video_caption"],["1431","video_caption"],["1428","video_caption"],["1409","video_caption"],["1407","video_caption"],["1400","video_caption"],["1378","video_caption"],["1368","video_caption"],["1330","video_caption"],["1310","video_caption"],["1303","video_caption"],["1299","video_caption"],["1291","video_caption"],["1286","video_caption"],["1282","video_caption"],["1278","video_caption"],["1273","video_caption"],["1268","video_caption"],["1261","video_caption"],["1257","video_caption"],["1251","video_caption"],["1245","video_caption"],["1240","video_caption"],["1235","video_caption"],["1231","video_caption"],["1228","video_caption"],["1223","video_caption"],["1217","video_caption"],["1199","video_caption"],["1196","video_caption"],["1147","video_caption"],["1140","video_caption"],["1139","video_caption"],["1138","video_caption"],["1137","video_caption"],["1135","video_caption"],["1134","video_caption"],["1130","video_caption"],["1129","video_caption"],["1127","video_caption"],["1126","video_caption"],["1124","video_caption"],["1119","video_caption"],["1117","video_caption"],["1116","video_caption"],["1114","video_caption"],["1106","video_caption"],["1096","video_caption"],["1094","video_caption"],["1091","video_caption"],["1088","video_caption"],["1086","video_caption"],["1084","video_caption"],["1082","video_caption"],["1079","video_caption"],["1075","video_caption"],["1073","video_caption"],["1071","video_caption"],["1070","video_caption"],["1068","video_caption"],["1067","video_caption"],["1065","video_caption"],["1064","video_caption"],["1062","video_caption"],["1060","video_caption"],["1053","video_caption"],["1050","video_caption"],["1048","video_caption"],["1045","video_caption"],["1041","video_caption"],["1040","video_caption"],["1038","video_caption"],["1036","video_caption"],["1031","video_caption"],["1017","video_caption"],["1015","video_caption"],["1014","video_caption"],["1013","video_caption"],["998","video_caption"],["996","video_caption"],["994","video_caption"],["966","photo"],["965","video_caption"],["939","video_caption"],["910","video_caption"],["786","video_caption"],["293","video_caption"]]',true,32,JSON_THROW_ON_ERROR);
+          $scope = 'tg-existing-posts-after-500-readonly';
           $latest = Reader\transferLatestVisibleMid(Reader\readTransferPublicUrl('https://t.me/s/anytour'));
           $pdo->exec('START TRANSACTION READ ONLY');
           $excludedHotels = array_fill_keys([12141,57680,52217,11829,52872,43657,39191,17368,15788,11755,8953,8892,2434,11796,2507,118530,80894,78714,67096,57332,151010,5390,11760,2868,36549,2273,64066,54252,44409,2856,15794,11821,11748,2693,11767,11758,11800,146570,80074,75746,74239,11876,2855,1635,1385,32571,15916,83646,32213,11866,11761,66289,2412,69846,45573,15758,8934,128515,32230,62503,2672,35165,26061,8876,2666,2634,2413,132315,129510,124206,124031,121772,114182,113042,112408,112407,112365,104624,103561,103396,102201,100822,96963,81283,80757,74122,74116,71256,68198,65251,64632,64555,62819,62816,57326,55550,45862,45536,20969,102203,126441,4056,7463,44420,37932,34556,37931,61638,52102,50651,23253,778,28564,8162,3027,793,66558,66523,61633,47466,132999,128156,126756,103281,63690,61641,52252,126911,125787,110562,50943,24878,22737,58095,8005,622,11401,79499,8220,4317,78189,8007,2045,740,680,66561,58538,50644,23694,7990,4394,2997,738,731,560,4313,562,45728,8078,7988,7871,810,734,100315,56063,42552,33306,2032,1998,571,8064,126102,71248,58474,103130,65249,60132,28554,109852,104505,9228,112751,70031,66637,109849,7470,47496,671,142309,115740,79076,78860,66525,63684,22664,77986,57086,37940,126329,68025,43789,783,104497,44432,7838,116893,116721,70572,43537,103222,116764,54732,111709,2063,108039,64770,57721,23760,15859,83124,55569,43513,4369,81379,40908,67243,64529,49251,37936,66865,57631,24925,590,111554],true);
+          $excludedHotels += array_fill_keys([45663,33639,5406,4965,64072,41504,51257,75786,66865,64529,64770,104505,28554,8064,23694,78189,22737,24878,50943,110562,126911,52252,61641,778,50651,61638,7463,45536,45862,68198,74116,81283,96963,100822,102201,103561,104624,112407,112408,113042,114182,121772,124031,124206,11866,1385,2855,11876,75746,146570,11800,11821,44409,36549,2868,5390,67004,79279,36541,79154,2273,28569,1488,27652],true);
+          $heldMids = array_fill_keys([904,921,1002,1012,1016,1033,1100,1104,1146,1151,1162,1201,1203,1211,1238,1249,1263,1264,1266,1267,1270,1271,1274,1296,1298,1301,1308,1318,1319,1379,1401,1408,1427,1429,1430,1433,1435,1451,1452,1454,1455,1458,1459,1460,1515,1521,1523,1524,1527,1530,1532,1539,1542,1545,1546,1550,1559,1571,1573,1596,1601,1702,1710,1319,1714,1141],true);
+          $lockStates = [];
+          foreach (['price_timer'=>'/var/www/anytoour/data/hotel-price-monitor/timer.lock',
+                    'content_price'=>'/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'] as $name=>$path) {
+              $lock = realpath($path)===$path && is_file($path) ? @fopen($path,'rb') : false;
+              $lockStates[$name] = !is_resource($lock) ? 'unobserved' : (flock($lock,LOCK_EX|LOCK_NB) ? 'observed_free' : 'busy');
+              if (is_resource($lock)) fclose($lock);
+          }
+          $freeMids = [];
           $excludedHotelSql = implode(',',array_keys($excludedHotels)) ?: '0';
           $sources = $pdo->query("SELECT p.id FROM post_publications p
              JOIN post_versions v ON v.id=p.current_version_id AND v.publication_id=p.id
@@ -140,7 +150,7 @@ jobs:
               $urls = [];
               try {
                   Reader\requirePost($method!=='padding','outside_remaining_slots');
-                  Reader\requirePost(count($assigned)<1,'wave_ready_limit');
+                  Reader\requirePost(!isset($heldMids[$mid]),'historic_protected_hold');
                   $bound->execute([$mid]);
                   $exists = $bound->fetchColumn() !== false;
                   $bound->closeCursor();
@@ -185,6 +195,9 @@ jobs:
                               'target_video_unavailable');
                       } finally { curl_close($curl); }
                   }
+                  Reader\requirePost(!preg_match('/отзыв|доминикан|dominican|review\s+by/iu',$node->textContent),'protected_review_or_region');
+                  $freeMids[] = $mid;
+                  Reader\requirePost(count($assigned)<25,'wave_ready_limit');
                   $card = null;
                   for ($probe=0; $probe<20 && isset($sources[$cursor]); $probe++) {
                       $sourceId = (int)$sources[$cursor++];
@@ -195,6 +208,7 @@ jobs:
                           $sourceMid = $publication['message_id']??null;
                           $media = $publication['snapshot']['attachments']??[];
                           Reader\requirePost($hotel>0 && !isset($assigned[$hotel]) && !isset($excludedHotels[$hotel]) && is_string($caption)
+                              && !preg_match('/доминикан|dominican|Punta Cana|Пунта-Кана/iu',$caption)
                               && is_string($sourceMid) && ctype_digit($sourceMid) && count($media)===1
                               && is_string($media[0]['telegram_file_id']??null) && is_string($media[0]['file_unique_id']??null),
                               'source_available_photo_required');
@@ -234,13 +248,150 @@ jobs:
               $adTargets[] = ['post_id'=>$mid,'price_urls'=>array_keys($urls)];
           }
           $pdo->exec('ROLLBACK');
+          
+          function legacyFeedRead(PDO $pdo, ChannelPostRegistryService $registry): array {
+              require_once 'services/PromotedHotelPriceWriter.php';
+              require_once 'integrations/ChannelPostApiTransport.php';
+              require_once 'integrations/ChannelPostIncomingAdapter.php';
+              $feeds = $hashes = [];
+              foreach (['telegram','max','all'] as $kind) {
+                  $xml = getPublic('https://app.anytoour.ru/feed/hotel-posts-'.$kind.'.xml');
+                  $hashes[$kind] = hash('sha256',$xml);
+                  $feeds[$kind] = offerIndex($xml);
+              }
+              $union = $feeds['telegram']+$feeds['max'];
+              need(count($union)===count($feeds['telegram'])+count($feeds['max'])
+                    && !array_diff_assoc($union,$feeds['all']) && !array_diff_assoc($feeds['all'],$union),'legacy_feed_union_changed');
+              $ids = array_fill_keys(array_map(static fn(string $id): int => (int)substr($id,strpos($id,'_')+1),array_keys($union)),true);
+              $pinned = [143,164,228,229,234,307,356,357,359,372,438,516,537,557,560,562,571,581,590,622,650,651,671,677,680,682,712,728,731,734,738,740,772,773,783,793,810,843,877,1000,1064,1078,1083,1108,1111,1253,1321,1428,1489,1517,1554,1590,1598,1615,1618,1635,1654,1670,1675,1679,1683,1998,2026,2032,2045,2061,2063,2077,2139,2244,2357,2412,2413,2414,2423,2424,2429,2433,2434,2437,2447,2462,2477,2483,2484,2495,2497,2507,2511,2572,2583,2584,2590,2593,2600,2601,2625,2634,2635,2643,2666,2672,2680,2693,2803,2805,2820,2822,2826,2835,2846,2856,2921,2932,2980,2981,2990,2997,3027,3034,3418,3726,3737,4040,4053,4056,4058,4081,4088,4272,4313,4317,4339,4355,4369,4372,4394,4454,4514,4518,4920,4957,4960,5399,5545,7455,7470,7838,7871,7889,7899,7988,7990,8005,8007,8017,8033,8078,8096,8114,8125,8162,8164,8212,8220,8876,8892,8923,8934,8953,8978,8988,9228,9401,11401,11742,11743,11744,11748,11749,11755,11758,11760,11761,11767,11770,11772,11773,11786,11788,11792,11794,11796,11802,11829,11832,11873,12140,12141,12143,12189,13124,13841,13875,13890,14132,15758,15788,15794,15799,15859,15916,16776,16943,17368,17489,17513,17569,20963,20969,22617,22619,22663,22664,22676,22770,22771,23199,23253,23285,23287,23760,24925,24940,26061,26062,27478,28400,28470,28505,28564,32213,32230,32333,32354,32571,33306,33311,33324,34556,35165,35174,36449,37209,37225,37931,37932,37936,37940,38299,39191,39260,40860,40880,40897,40908,40913,41150,42534,42539,42552,43238,43480,43513,43537,43649,43657,43701,43789,44420,44432,44442,44480,44491,44669,45152,45544,45573,45674,45728,46068,46323,46727,47023,47026,47126,47461,47466,47468,47496,49251,50533,50546,50644,50645,50652,50834,51001,51002,51240,52102,52217,52409,52872,54252,54709,54732,54735,55550,55569,56063,56078,56471,57086,57326,57332,57476,57631,57680,57721,57802,58095,58474,58538,58676,58743,58808,59084,59539,59548,59604,59912,60132,60163,60231,60233,61579,61602,61633,62503,62816,62819,63684,63688,63689,63690,64061,64066,64079,64110,64124,64360,64396,64528,64555,64582,64624,64632,64753,64955,64998,65154,65249,65251,65342,66289,66299,66371,66523,66525,66558,66561,66611,66637,66648,67048,67096,67099,67243,67299,67402,67901,67903,68025,68217,68218,68970,69077,69444,69846,70031,70572,71238,71248,71256,72203,73509,73893,73896,73995,74019,74122,74123,74239,74447,74644,75042,75800,76109,76112,76226,76458,76940,77595,77986,78210,78317,78385,78714,78860,78863,78929,78938,78964,79076,79499,79690,79974,79992,80048,80074,80224,80620,80656,80757,80856,80866,80894,81379,81420,81449,81503,81577,82135,82538,82676,83124,83646,100315,100893,102203,103130,103222,103280,103281,103396,103733,103745,104048,104497,107941,108039,108372,109335,109849,109852,109889,110555,111404,111406,111420,111488,111554,111709,112109,112266,112365,112751,113052,113096,113387,113788,115740,115905,116719,116721,116757,116764,116893,116979,118530,118906,118996,121821,122841,122902,125787,126013,126102,126132,126329,126441,126756,127001,128156,128282,128495,128515,129041,129510,129941,130774,131002,132315,132999,134103,135441,135442,141972,142309,150898,151010,159358,159960];
+              $outside = array_values(array_filter($pinned,static fn(int $id): bool => !isset($ids[$id])));
+              $cases = json_decode('[{"tvid":143,"anytour_id":21,"telegram":{"mid":"1129","url":"https://t.me/any_toour/1129"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a437e3a40","url":"https://max.ru/channel_anytour/AaHsCkN-OkA"}},{"tvid":164,"anytour_id":35,"telegram":{"mid":"1148","url":"https://t.me/any_toour/1148"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0dadc4357c","url":"https://max.ru/channel_anytour/AaHsDa3ENXw"}},{"tvid":228,"anytour_id":69,"telegram":{"mid":"34","url":"https://t.me/any_toour/34"},"max":{"mid":"mid.ffffb6caf0606fed01a19b9e178253dc","url":"https://max.ru/channel_anytour/AaGbnheCU9w"}},{"tvid":234,"anytour_id":75,"telegram":{"mid":"1132","url":"https://t.me/any_toour/1132"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a601e326c","url":"https://max.ru/channel_anytour/AaHsCmAeMmw"}},{"tvid":307,"anytour_id":119,"telegram":{"mid":"1135","url":"https://t.me/any_toour/1135"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0a7c0e507c","url":"https://max.ru/channel_anytour/AaHsCnwOUHw"}},{"tvid":356,"anytour_id":148,"telegram":{"mid":"1170","url":"https://t.me/any_toour/1170"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb3a0337ebc","url":"https://max.ru/channel_anytour/AaHss6Azfrw"}},{"tvid":357,"anytour_id":4332,"telegram":{"mid":"1138","url":"https://t.me/any_toour/1138"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0bd28f1fe1","url":"https://max.ru/channel_anytour/AaHsC9KPH-E"}},{"tvid":359,"anytour_id":150,"telegram":{"mid":"1146","url":"https://t.me/any_toour/1146"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec0c1e0650df","url":"https://max.ru/channel_anytour/AaHsDB4GUN8"}},{"tvid":372,"anytour_id":157,"telegram":{"mid":"1180","url":"https://t.me/any_toour/1180"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb58e010701","url":"https://max.ru/channel_anytour/AaHstY4BBwE"}},{"tvid":438,"anytour_id":196,"telegram":{"mid":"1126","url":"https://t.me/any_toour/1126"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec08d2123e30","url":"https://max.ru/channel_anytour/AaHsCNISPjA"}},{"tvid":516,"anytour_id":238,"telegram":{"mid":"32","url":"https://t.me/any_toour/32"},"max":{"mid":"mid.ffffb6caf0606fed01a19b5942b34b26","url":"https://max.ru/channel_anytour/AaGbWUKzSyY"}},{"tvid":537,"anytour_id":4346,"telegram":{"mid":"1254","url":"https://t.me/any_toour/1254"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca5f9d5a52","url":"https://max.ru/channel_anytour/AaHvyl-dWlI"}},{"tvid":557,"anytour_id":256,"telegram":{"mid":"1259","url":"https://t.me/any_toour/1259"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca90806e78","url":"https://max.ru/channel_anytour/AaHvypCAbng"}},{"tvid":581,"anytour_id":264,"telegram":{"mid":"1375","url":"https://t.me/any_toour/1375"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff7e4a64dc5","url":"https://max.ru/channel_anytour/AaHv9-SmTcU"}},{"tvid":650,"anytour_id":298,"telegram":{"mid":"1373","url":"https://t.me/any_toour/1373"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff7d10867de","url":"https://max.ru/channel_anytour/AaHv99EIZ94"}},{"tvid":651,"anytour_id":4374,"telegram":{"mid":"1412","url":"https://t.me/any_toour/1412"},"max":{"mid":"mid.ffffb6caf0606fed01a1f00f7c95019d","url":"https://max.ru/channel_anytour/AaHwD3yVAZ0"}},{"tvid":677,"anytour_id":309,"telegram":{"mid":"1378","url":"https://t.me/any_toour/1378"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff8fab0256c","url":"https://max.ru/channel_anytour/AaHv-PqwJWw"}},{"tvid":682,"anytour_id":314,"telegram":{"mid":"1308","url":"https://t.me/any_toour/1308"},"max":{"mid":"mid.ffffb6caf0606fed01a1efec2a0e1721","url":"https://max.ru/channel_anytour/AaHv7CoOFyE"}},{"tvid":712,"anytour_id":7389,"telegram":{"mid":"1302","url":"https://t.me/any_toour/1302"},"max":{"mid":"mid.ffffb6caf0606fed01a1efea78ba75f5","url":"https://max.ru/channel_anytour/AaHv6ni6dfU"}},{"tvid":728,"anytour_id":328,"telegram":{"mid":"1379","url":"https://t.me/any_toour/1379"},"max":{"mid":"mid.ffffb6caf0606fed01a1eff903e768d7","url":"https://max.ru/channel_anytour/AaHv-QPnaNc"}},{"tvid":772,"anytour_id":352,"telegram":{"mid":"1260","url":"https://t.me/any_toour/1260"},"max":{"mid":"mid.ffffb6caf0606fed01a1efcc32e667d6","url":"https://max.ru/channel_anytour/AaHvzDLmZ9Y"}},{"tvid":773,"anytour_id":4400,"telegram":{"mid":"1255","url":"https://t.me/any_toour/1255"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca69b60afb","url":"https://max.ru/channel_anytour/AaHvymm2Cvs"}},{"tvid":843,"anytour_id":380,"telegram":{"mid":"1257","url":"https://t.me/any_toour/1257"},"max":{"mid":"mid.ffffb6caf0606fed01a1efca7d300ffc","url":"https://max.ru/channel_anytour/AaHvyn0wD_w"}},{"tvid":877,"anytour_id":390,"telegram":{"mid":"25","url":"https://t.me/any_toour/25"},"max":{"mid":"mid.ffffb6caf0606fed01a19af89eb73c4a","url":"https://max.ru/channel_anytour/AaGa-J63PEo"}},{"tvid":1000,"anytour_id":434,"telegram":{"mid":"1171","url":"https://t.me/any_toour/1171"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb3aa0a7050","url":"https://max.ru/channel_anytour/AaHss6oKcFA"}},{"tvid":1064,"anytour_id":4422,"telegram":{"mid":"1185","url":"https://t.me/any_toour/1185"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb5bda826a1","url":"https://max.ru/channel_anytour/AaHstb2oJqE"}},{"tvid":1078,"anytour_id":478,"telegram":{"mid":"1149","url":"https://t.me/any_toour/1149"},"max":{"mid":"mid.ffffb6caf0606fed01a1ec42919b5c1c","url":"https://max.ru/channel_anytour/AaHsQpGbXBw"}},{"tvid":1083,"anytour_id":4425,"telegram":{"mid":"1160","url":"https://t.me/any_toour/1160"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb1bbe84ff2","url":"https://max.ru/channel_anytour/AaHssbvoT_I"}},{"tvid":1108,"anytour_id":494,"telegram":{"mid":"1162","url":"https://t.me/any_toour/1162"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb1cf545a42","url":"https://max.ru/channel_anytour/AaHssc9UWkI"}},{"tvid":1111,"anytour_id":4193,"telegram":{"mid":"1186","url":"https://t.me/any_toour/1186"},"max":{"mid":"mid.ffffb6caf0606fed01a1ecb5c77e0727","url":"https://max.ru/channel_anytour/AaHstcd-Byc"}}]',true,32,JSON_THROW_ON_ERROR);
+              $results = [];
+              $pdo->exec('START TRANSACTION READ ONLY');
+              try {
+                  foreach ($cases as $case) {
+                      $tvid = $case['tvid'];
+                      if (isset($ids[$tvid])) continue;
+                      try {
+                          $posts = nativePosts($pdo,$registry,[$case]);
+                          $results[] = ['tvid'=>$tvid,'state'=>'native_ready','row'=>$case,'posts'=>$posts[$tvid]];
+                      } catch (RuntimeException $error) {
+                          $reason = $error->getMessage();
+                          $results[] = ['tvid'=>$tvid,'state'=>'hold','reason'=>preg_match('/^[a-z0-9_]{1,80}$/D',$reason) ? $reason : 'native_public_unconfirmed'];
+                      }
+                  }
+              } finally { $pdo->exec('ROLLBACK'); }
+              return ['feed_counts'=>array_map('count',$feeds),'feed_sha256'=>$hashes,'unique_tvid'=>count($ids),
+                  'outside_both'=>count($outside),'outside_ids'=>$outside,'rows'=>$results];
+          }
+          function need(bool $ok, string $reason): void
+          {
+              if (!$ok) throw new RuntimeException($reason);
+          }
+          
+          function getPublic(string $url, int $max = 4000000): string
+          {
+              return PromotedHotelPriceWriter::publicBytes($url,$max);
+          }
+          
+          function offerIndex(string $xml): array
+          {
+              need(!preg_match('/<!\s*(?:DOCTYPE|ENTITY)\b/i',$xml),'unsafe_xml');
+              $dom=new DOMDocument();
+              need(@$dom->loadXML($xml,LIBXML_NONET),'invalid_xml');
+              $xp=new DOMXPath($dom);
+              $nodes=$xp->query('/yml_catalog/shop/offers/offer');
+              need($nodes!==false && $nodes->length===$dom->getElementsByTagName('offer')->length,'bad_offer_envelope');
+              $rows=[];
+              foreach ($nodes as $node) {
+                  $id=$node->getAttribute('id');
+                  $url=$xp->query('./url',$node);
+                  need(preg_match('/\A(?:tg|max)_[1-9][0-9]*\z/D',$id)===1 && !isset($rows[$id]) && $url->length===1,'duplicate_or_bad_offer');
+                  $rows[$id]=$url->item(0)->textContent;
+              }
+              return $rows;
+          }
+          
+          function photoId(array $s,string $key): string
+          {
+              $images=array_values(array_filter($s['attachments']??[],static fn($r)=>is_array($r)&&($r['type']??'')==='image'));
+              need(count($images)===1 && is_scalar($images[0][$key]??null),'one_photo_not_confirmed');
+              return (string)$images[0][$key];
+          }
+          
+          function nativePosts(PDO $pdo, ChannelPostRegistryService $registry, array $rows): array
+          {
+              $query=$pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=?');
+              $result=[];
+              foreach ($rows as $item) {
+                  $tvid=$item['tvid'];
+                  foreach (['telegram'=>[10,'-1002262666616'],'max'=>[9,'-80492244209683']] as $platform=>[$cid,$channel]) {
+            $source=$item[$platform]; $mid=$source['mid']; $url=$source['url'];
+            $isTg=$platform==='telegram';
+            if ($isTg) {
+                need(preg_match('/\A[1-9][0-9]*\z/D',$mid)===1 && $url==='https://t.me/any_toour/'.$mid,'telegram_destination_invalid');
+            } else {
+                need(preg_match('/\Amid\.[A-Za-z0-9_-]+\z/D',$mid)===1
+                    && preg_match('~\Ahttps://max\.ru/(?:channel_anytour|c/-80492244209683)/[A-Za-z0-9_-]{1,100}\z~D',$url)===1,'max_destination_invalid');
+            }
+            $query->execute([$cid,$mid]); $ids=$query->fetchAll(PDO::FETCH_COLUMN); $query->closeCursor();
+            need(count($ids)===1,'registry_publication_not_unique');
+            $p=$registry->publication((int)$ids[0]);
+            need(is_array($p) && $p['state']==='sent' && $p['platform']===$platform && $p['channel_id']===$channel
+                && empty($p['claim_token']) && ($p['snapshot']['post_url']??null)===$url,'registry_publication_current_state_changed');
+            $meta=$p['snapshot']['metadata']??[];
+            foreach (['hotel_catalog_id','tourvisor_hotel_id','tourvisor_id'] as $key) {
+                need(!isset($meta[$key]) || (int)$meta[$key]===$tvid,'registry_hotel_conflict');
+            }
+            if (preg_match('/\Acommercial-(?:main-)?hotel-([1-9][0-9]*)-v[1-9][0-9]*\z/',(string)($meta['logical_id']??''),$m)) {
+                need((int)$m[1]===$tvid,'commercial_binding_conflict');
+            }
+            $button=ChannelPostButtonTransport::buttonUrl($p);
+            $resolved=$registry->resolveToken('anytour',$platform,$p['bot_key'],$p['start_payload']);
+            need($button!=='' && ($resolved['publication_id']??0)===$p['publication_id'] && ($resolved['version_id']??0)===$p['version_id'],'hotel_bot_context_changed');
+            need(parse_url($button,PHP_URL_HOST)===($isTg?'t.me':'max.ru')
+                && (!$isTg || strtolower((string)parse_url($button,PHP_URL_PATH))==='/anyru_bot'),'unexpected_hotel_bot');
+            if ($isTg) {
+                $html=getPublic($url.'?embed=1&mode=tme',1000000);
+                $doc=new DOMDocument();
+                need(@$doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET),'telegram_public_html_invalid');
+                $xp=new DOMXPath($doc);
+                $node=$xp->query('//*[@data-post="any_toour/'.$mid.'"]');
+                need($node->length===1,'telegram_public_mid_unconfirmed');
+                $images=$xp->query('.//*[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_photo_wrap ")]',$node->item(0));
+                $buttons=$xp->query('.//a[contains(concat(" ",normalize-space(@class)," ")," tgme_widget_message_inline_button ")]',$node->item(0));
+                need($images->length===1 && $buttons->length===1 && $buttons->item(0)->getAttribute('href')===$button,'telegram_photo_or_button_changed');
+                photoId($p['snapshot'],'file_unique_id');
+            } else {
+                $resp=ChannelPostApiTransport::buttonRequest('max','GET','/messages/'.$mid,[],null);
+                $d=$resp['data']??[];
+                need(!($resp['transport_error']??true) && ($resp['http']??null)===200 && ($d['body']['mid']??null)===$mid
+                    && (string)($d['recipient']['chat_id']??'')===$channel,'max_public_mid_unconfirmed');
+                $s=ChannelPostIncomingAdapter::maxSnapshot($d);
+                need(is_array($s) && ChannelPostIncomingAdapter::containsOnlyButton($s,$button,(string)$p['channel']['button_text'])
+                    && photoId($s,'photo_id')===photoId($p['snapshot'],'photo_id'),'max_photo_or_button_changed');
+            }
+            $result[$tvid][$platform]=['mid'=>$mid,'url'=>$url,'context_verified'=>true,'photo_verified'=>true];
+                  }
+              }
+              return $result;
+          }
+          try {
+              $legacyAudit = legacyFeedRead($pdo,$registry);
+          } catch (Throwable $error) {
+              $reason = $error->getMessage();
+              $legacyAudit = ['error'=>preg_match('/^[a-z0-9_]{1,80}$/D',$reason) ? $reason : 'legacy_audit_failed'];
+          }
           Reader\transferRuntime($root,$app);
           $adData = json_encode($adTargets,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
           echo json_encode(['schema'=>1,'scope'=>$scope,'application_sha'=>$app,'asof'=>gmdate('c'),
               'target_list_sha256'=>hash('sha256',$adData),'ad_targets'=>$adTargets,'provider_writes'=>0,'production_writes'=>0,
-              'rows'=>$result],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
+              'legacy'=>$legacyAudit,'free_mids'=>$freeMids,'locks'=>$lockStates,'rows'=>$result],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),PHP_EOL;
           PHP
-          jq -c '{scope,application_sha,asof,provider_writes,production_writes,n:(.rows|length),status_counts:(.rows | group_by(.reason // .state) | map({status:(.[0].reason // .[0].state),count:length}))}' v36-native-preflight.json
+          php -l "$RUNNER_TEMP/1566-audit.php"
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < "$RUNNER_TEMP/1566-audit.php" | tee v36-native-preflight.json
+          jq -c '{scope,application_sha,asof,provider_writes,production_writes,n:(.rows|length),free_mids_count:(.free_mids|length),locks,status_counts:(.rows | group_by(.reason // .state) | map({status:(.[0].reason // .[0].state),count:length}))}' v36-native-preflight.json
+          jq -c '.legacy | if has("error") then . else del(.rows,.outside_ids) + {states:(.rows|group_by(.reason // .state)|map({status:(.[0].reason // .[0].state),count:length}))} end' v36-native-preflight.json
       - name: Retain the checked positional data
         uses: actions/upload-artifact@v4
         with:
@@ -250,5 +401,5 @@ jobs:
           if-no-files-found: error
       - name: Remove runner connection material
         if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/1566-audit.php"
 
