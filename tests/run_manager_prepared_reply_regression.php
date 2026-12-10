@@ -10,17 +10,19 @@ require_once dirname(__DIR__).'/services/ManagerDraftPilotCollector.php';
 /** Exercise the real authorization/snapshot services; only the cache may write. */
 final class PreparedReplyStatement extends PDOStatement
 {
-    protected function __construct(private PreparedReplyPdo $owner) {}
+    protected function __construct(private WeakReference $owner) {}
     public function execute(?array $params = null): bool
     {
-        $this->owner->observe($this->queryString);
+        $pdo = $this->owner->get();
+        if (!$pdo instanceof PreparedReplyPdo) throw new RuntimeException('fixture_connection_closed');
+        $pdo->observe($this->queryString);
         return parent::execute($params);
     }
 }
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -57,7 +59,9 @@ final class PreparedReplyPdo extends PDO
         } else {
             parent::__construct('sqlite::memory:', null, null, $options);
         }
-        $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PreparedReplyStatement::class, [$this]]);
+        // A strong reference in the statement attributes keeps this fixture
+        // connection alive after the next disposable fixture takes its place.
+        $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PreparedReplyStatement::class, [WeakReference::create($this)]]);
     }
 
     public function resetMysqlTables(): void
@@ -86,7 +90,7 @@ final class PreparedReplyPdo extends PDO
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY'], true)) return;
-        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links)\b/i', $sql)) {
+        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics)\b/i', $sql)) {
             ++$this->cacheWrites;
             return;
         }
@@ -166,6 +170,7 @@ INSERT INTO messages VALUES(2,101,'inbound','customer','Подберите ту�
         // The production cache migration has a BIGINT UNSIGNED conversation FK
         // and binary bounded proposal storage; exercise those actual constraints.
         $schema = str_replace('CREATE TABLE conversations(id INTEGER PRIMARY KEY', 'CREATE TABLE conversations(id BIGINT UNSIGNED PRIMARY KEY', $schema);
+        $schema = str_replace('CREATE TABLE messages(id INTEGER PRIMARY KEY', 'CREATE TABLE messages(id BIGINT UNSIGNED PRIMARY KEY', $schema);
         $schema = preg_replace('/CREATE TABLE manager_preparation_cursors\([^;]+;/s', '', $schema);
         $schema = preg_replace('/CREATE TABLE manager_prepared_replies\([^;]+;/s', '', $schema);
         $schema = preg_replace('/(CREATE TABLE [^;]+\));/s', '$1 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;', $schema);
@@ -607,6 +612,7 @@ function preparedReplyRun(): void
     if(getenv('PREPARATION_CONTROLS_ONLY')==='1'){echo 'PREPARATION CONTROLS PASS '.($preparedReplyPassed-$startedWith)."\n";return;}
     preparedReplyAutomaticFreshness();
     preparedReplySolAutomatic();
+    preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
     managerSupervisorRegression();
     preparedReplyOpenRequests();
@@ -852,7 +858,7 @@ function preparedReplySolAutomatic(): void
         $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
         preparedReplyCheck('fast Sol has stable prompt prefix, low reasoning and no rationale schema',
             $fast&&$wire['model']==='gpt-6.2-sol'&&$wire['reasoning']['effort']==='low'
-            &&$wire['max_output_tokens']===80
+            &&$wire['max_output_tokens']===240
             &&str_starts_with($wire['input'][0]['content'][0]['text'],ManagerAiDraftService::instructions())
             &&array_keys($wire['text']['format']['schema']['properties'])===['draft','next_action']);
         return ['next_action'=>'clarify','draft'=>'Подскажите, из какого города планируете вылет?'];
@@ -869,8 +875,8 @@ function preparedReplySolAutomatic(): void
     require_once dirname(__DIR__).'/services/ManagerQwenShadowBaselineReader.php';
     $pdo->mutate('CREATE TEMPORARY TABLE manager_ai_draft_inputs(draft_id CHAR(32) PRIMARY KEY,input_json TEXT,input_sha256 CHAR(64))');
     $baseline=(new ManagerQwenShadowBaselineReader($pdo,'all'))->next(static fn(array $candidate):bool=>false,time());
-    preparedReplyCheck('parallel Qwen can pair against successful Sol using the closed input receipt',
-        ($baseline['baseline_id']??null)===$job&&($baseline['baseline_proposal']['draft']??null)===$ready['draft']);
+    preparedReplyCheck('scheduled Qwen skips native Sol while the private input receipt remains linked',
+        $baseline===null&&ManagerPreparedInputService::linked($pdo,$job)!==null);
 
     $pdo=preparedReplyFixture();
     $job=ManagerAutomaticDraftService::request(101,2);
@@ -891,6 +897,11 @@ function preparedReplySolAutomatic(): void
         $run['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,3)===null);
 
     $pdo=preparedReplyFixture('max');
+    $pdo->mutate('CREATE TABLE manager_ghost_sol_metrics (
+        job_id CHAR(64) PRIMARY KEY,request_started_ms BIGINT,recorded_ms BIGINT,webhook_ms BIGINT,
+        ready_observed_ms BIGINT,ttfb_ms INTEGER,total_ms INTEGER,input_tokens INTEGER,cached_tokens INTEGER,
+        fallback_attempted INTEGER NOT NULL
+    )');
     preparedReplyShiftInboundClock($pdo);
     $job=ManagerAutomaticDraftService::request(101,2);
     $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
@@ -910,6 +921,161 @@ function preparedReplySolAutomatic(): void
         $run===['state'=>'ready','calls'=>2,'fallback'=>1]
         &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Какие даты вам подходят?'
         &&ManagerPreparedInputService::linked($pdo,$job)===null);
+    $metrics=$pdo->query('SELECT * FROM manager_ghost_sol_metrics')->fetch();
+    preparedReplyCheck('usable fallback has its own marker and ready observation',
+        ($metrics['job_id']??null)===$job&&(int)$metrics['fallback_attempted']===1
+        &&$metrics['ready_observed_ms']!==null&&(int)$metrics['ready_observed_ms']>=(int)$metrics['request_started_ms']);
+
+    require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+    $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')
+        $pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
+    $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+    $post=static function(int $id,int $at) use($pdo): void {
+        $pdo->guard=false;
+        try {
+            $q=$pdo->prepare("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json,sender_id,external_message_id)
+                VALUES (?,101,'inbound','customer','Нужен тур на двоих.',?,'max',?,'synthetic','synthetic')");
+            $q->execute([$id,gmdate('Y-m-d H:i:s',$at),json_encode(ConversationRecordClock::stamp(['type'=>'message'],$at),JSON_THROW_ON_ERROR)]);
+        } finally {$pdo->guard=true;}
+    };
+    $take=static function()use($pdo):void{
+        $pdo->guard=false;
+        try{
+            $pdo->beginTransaction();
+            $pdo->exec("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
+            ConversationControlService::event(101,'manager_taken','manager',1);
+            ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
+            $pdo->commit();
+        }finally{if($pdo->inTransaction())$pdo->rollBack();$pdo->guard=true;}
+    };
+    $post(3,time()-5);
+    $post(4,time());
+    preparedReplyCheck('waiting burst coalesces by latest input and the fresh job cannot be claimed early',
+        ManagerAutomaticDraftService::request(101,3)===null
+        &&is_string($waiting=ManagerAutomaticDraftService::request(101,4))
+        &&(ManagerPreparedReplyService::automaticQuietRemaining($waiting)['remaining_ms']??0)>0);
+    $post(5,time()-5);
+    $waiting=ManagerAutomaticDraftService::request(101,5);
+    $draft=static fn(): array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+    preparedReplyCheck('unassigned text can create and finish the same deterministic job',
+        $waiting===ManagerPreparedReplyService::automaticJobId(101,5)
+        &&ManagerAutomaticDraftService::run($waiting,true,$draft)['state']==='ready'
+        &&ManagerAutomaticDraftService::suggestion(101,1,5)===null);
+    $take();
+    preparedReplyCheck('lawful take makes the waiting draft available to its new owner without generation',
+        (ManagerAutomaticDraftService::suggestion(101,1,5)['draft']??null)==='Откуда вылет?'
+        &&ManagerAutomaticDraftService::suggestion(101,2,5)===null
+        &&ManagerAutomaticDraftService::request(101,5)===$waiting
+        &&ManagerAutomaticDraftService::run($waiting,true,$draft)['calls']===0);
+
+    $pdo->guard=false;
+    try{
+        preparedReplyCheck('ghost telemetry records owner-only display, acceptance and edit idempotently',
+            !ManagerGhostTextTelemetry::record(101,2,5,'shown')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'shown')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'accepted')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'accepted')
+            &&ManagerGhostTextTelemetry::record(101,1,5,'edited'));
+        $other=ManagerPreparedReplyService::automaticJobId(101,4);
+        ConversationControlService::event(101,'manager_ghost_accepted','manager',1,['job_id'=>$other]);
+        ConversationControlService::event(101,'manager_ghost_shown','manager',2,['job_id'=>$other]);
+    }finally{$pdo->guard=true;}
+    $stats=ManagerGhostTextTelemetry::stats($pdo,time()-60,time()+1);
+    preparedReplyCheck('read-only waiting coverage and UI counts do not count repeated reports',
+        $stats['eligible_waiting_dialogues']===1&&$stats['usable_ready_at_first_take']===1
+        &&$stats['distinct_jobs_by_ui_event']===['shown'=>2,'accepted'=>2,'edited'=>1]);
+    preparedReplyCheck('acceptance and editing denominators use the same job and manager shown in the window',
+        $stats['shown_cohort']===['shown'=>2,'accepted'=>1,'edited'=>1,'no_acceptance_observed_by_end'=>1,
+            'accepted_ratio'=>0.5,'edited_among_accepted_ratio'=>1]);
+
+    $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+    $post(6,time()-5);
+    $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel)
+        VALUES (7,101,'outbound','ai','Менеджер подключится.','2026-10-19 10:02:00','max')");
+    $inFlight=ManagerAutomaticDraftService::request(101,6);
+    $result=ManagerAutomaticDraftService::run($inFlight,true,static function()use($take,$draft):array{
+        $take();
+        return $draft();
+    });
+    preparedReplyCheck('taking the chat during generation keeps the same result and new input invalidates it',
+        $result['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,5)===null
+        &&(ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?'
+        &&(ManagerAutomaticDraftService::suggestion(101,1,7)['last_tourist_message_id']??null)===6);
+}
+
+function preparedReplyGhostAudit(): void
+{
+    require_once dirname(__DIR__).'/services/ManagerGhostAuditService.php';
+    require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+    $draft='Откуда планируете вылет?';
+    foreach([
+        'accepted_exact'=>[true,$draft],
+        'accepted_edited'=>[true,'Подскажите город вылета. Контакт: agent@example.test.'],
+        'rejected_rewritten'=>[false,'На какие даты ориентируетесь?'],
+    ] as $status=>[$accept,$reply]){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
+        if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+            $pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
+            $pdo->mutate(file_get_contents(dirname(__DIR__).'/migrations/115_manager_ghost_audit_pairs.sql'));
+        }else{
+            $pdo->mutate('CREATE TABLE manager_ghost_audit_pairs(message_id INTEGER PRIMARY KEY,job_id TEXT UNIQUE,
+                disposition TEXT,context_json TEXT,sol_draft TEXT,manager_reply TEXT,saved_at TEXT)');
+        }
+        $pdo->mutate("UPDATE messages SET text='Нужен тур. Мой email tourist@example.test.' WHERE id=2");
+        $job=ManagerAutomaticDraftService::request(101,2);
+        preparedReplyCheck($status.' uses one Sol proposal',is_string($job)
+            &&ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$draft])['state']==='ready');
+        $pdo->guard=false;
+        try{
+            preparedReplyCheck($status.' acceptance cannot precede a visible impression',
+                !ManagerGhostTextTelemetry::record(101,1,2,'accepted')&&ManagerGhostTextTelemetry::record(101,1,2,'shown'));
+            if($accept)ManagerGhostTextTelemetry::record(101,1,2,'accepted');
+            $fence=ManagerGhostAuditService::fence($pdo,101,1);
+            $q=$pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,channel,text)
+                VALUES(3,101,'outbound','manager','1','telegram',?)");
+            $q->execute([$reply]);unset($q);
+            preparedReplyCheck($status.' requires the same sender and the pre-send impression',
+                !ManagerGhostAuditService::record($pdo,3,101,2,2,$fence,$reply)
+                &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence-2,$reply));
+            preparedReplyCheck($status.' saves the auditable pair once',
+                ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply)
+                &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply));
+            $pairs=ManagerGhostAuditService::sample($pdo,10);
+            $json=json_encode($pairs,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+            preparedReplyCheck($status.' judge input keeps the classification and strips emails and joins',
+                count($pairs)===1&&$pairs[0]['disposition']===$status&&$pairs[0]['sol_draft']===$draft
+                &&!str_contains($json,'example.test')&&!str_contains($json,$job)&&!str_contains($json,'message_id'));
+        }finally{$pdo->guard=true;}
+        unset($pdo);
+    }
+
+    $pdo=preparedReplyFixture();
+    $pdo->mutate("UPDATE messages SET text='Пожалуйста, не звоните мне больше.' WHERE id=2");
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $run=ManagerAutomaticDraftService::run($job,true,static fn()=>throw new RuntimeException('unexpected inference'));
+    preparedReplyCheck('an explicit no-contact message generates no model call and no suggestion',
+        $run['state']==='ready'&&$run['calls']===0&&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+
+    $pdo=preparedReplyFixture();
+    $now=(int)(microtime(true)*1000);
+    $clocked=static function(int $quiet)use($pdo,$now):void {
+        $pdo->guard=false;
+        try{
+            $q=$pdo->prepare('UPDATE messages SET metadata_json=? WHERE id=2');
+            $q->execute([json_encode(ManagerAutomaticDraftDispatch::stampWebhookMessage(
+                ['type'=>'message','_ghost_quiet_ms'=>$quiet],$now,$now-20),JSON_THROW_ON_ERROR)]);
+        }finally{$pdo->guard=true;}
+    };
+    $clocked(1000);
+    $mine=ManagerPreparedReplyService::inboundQuietGate(101,2);
+    $clocked(2500); // Assigned now, but this message was received while waiting.
+    $waiting=ManagerPreparedReplyService::inboundQuietGate(101,2);
+    preparedReplyCheck('the inbound clock keeps the original lane window even after an assignment',
+        ($mine['remaining_ms']??0)>500&&$mine['remaining_ms']<=1000
+        &&($waiting['remaining_ms']??0)>2000&&$waiting['remaining_ms']<=2500
+        &&($waiting['clock']['received_ms']??null)===$now-20);
 }
 
 function preparedReplyAutomaticFreshness(): void

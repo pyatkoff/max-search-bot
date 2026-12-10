@@ -103,7 +103,7 @@ test('binding is lazy and adds one stable button without another draft, file or 
 });
 const readiness=(changes={})=>({ok:true,prepared:true,should_draft:true,revision:'synthetic-revision-1',latest_message_id:8,prepared_at:preparedAt,expires_at:expiresAt,...changes});
 const automaticMiss={ok:true,prepared:false,automatic_preparation:true};
-async function pollAi(h){const timer=[...h.aiTimers.entries()].filter(([,value])=>value.ms===15000).at(-1);assert.ok(timer);h.aiTimers.delete(timer[0]);await timer[1].fn();await tick()}
+async function pollAi(h,expectedDelay=15000){const timer=[...h.aiTimers.entries()].filter(([,value])=>value.ms===expectedDelay).at(-1);assert.ok(timer,`expected status poll after ${expectedDelay} ms`);h.aiTimers.delete(timer[0]);await timer[1].fn();await tick()}
 for(const status of [400,503])test('unsupported project status stops passive polling and preserves the native composer '+status,async()=>{
   const h=await harness(()=>response({ok:false,error:'project_not_supported'},status),{manager2:true,projectKey:'appleservice39'});await tick();
   const reply=h.ids.get('replyText'),file={name:'repair-attachment.txt'};await h.draft('Мой ответ о ремонте');h.setFile(file);reply.focus();reply.setSelectionRange(1,5,'backward');
@@ -146,7 +146,8 @@ test('opening an empty own chat queues one automatic preparation and later shows
   const reply=h.ids.get('replyText'),file={name:'keep-auto.txt'};h.setFile(file);reply.focus();
   assert.deepEqual(h.aiCalls().map(call=>call.action),['prepared_status','ensure_prepared']);assert.match(h.ids.get('aiPreparationNotice').children[0].textContent,/готовит подсказку автоматически/);assert.equal(h.ids.get('aiDraftPanel').hidden,true);assert.equal(reply.value,'');
   queued.resolve(response({ok:true,requested:true,preparation_state:'pending',queued:true}));await tick();
-  await pollAi(h);h.ai.sync();await tick();assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);
+  await pollAi(h,1000);h.ai.sync();await tick();assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);
+  h.advanceAiClock(15000);await pollAi(h,1000);
   completed=true;await pollAi(h);assert.equal(h.ids.get('aiDraftSuggestion').hidden,false);assert.equal(h.ids.get('aiPreparationNotice').hidden,true);assert.equal(h.document.activeElement,reply);assert.equal(reply.value,'');assert.equal(h.getFile(),file);
   assert.equal(h.aiCalls().some(call=>call.action==='generate'),false);await pressInline(h);assert.equal(reply.value,generated().draft);assert.equal(h.getFile(),file);assertNoMutations(h);
 });
@@ -154,7 +155,7 @@ test('opening a foreign chat queues automatic preparation only for the workspace
   let completed=false;const first=deferred(),h=await harness(data=>data.action==='prepared_status'?completed?response(readiness()):first.promise:data.action==='ensure_prepared'?response({ok:true,requested:true,preparation_state:'pending',queued:true}):response(prepared()),{manager2:true});
   h.W.S.manager.role='admin';h.W.S.detail.owner_read=true;h.W.S.detail.supervisor_read=true;h.W.S.detail.conversation.manager_id=9;h.W.S.detail.conversation.manager_name='Другой менеджер';h.ids.get('composer').classList.add('hidden');h.ai.sync();first.resolve(response(automaticMiss));await tick();
   assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);assert.equal(h.ids.get('aiPreparationNotice').parentElement,h.ids.get('conversationZone'));assert.equal(h.ids.get('aiPreparationNotice').hidden,false);
-  completed=true;await pollAi(h);assert.equal(h.ids.get('aiDraftSuggestion').hidden,false);assert.match(h.ids.get('aiDraftSuggestion').querySelector('strong').textContent,/Только просмотр.*Другой менеджер/);assert.equal(h.ids.get('aiSuggestionAccept').hidden,true);assert.equal(h.ids.get('aiDraftPanel').hidden,true);assert.equal(h.aiCalls().some(call=>['generate','prepared','validate'].includes(call.action)),false);assertNoMutations(h);
+  completed=true;await pollAi(h,1000);assert.equal(h.ids.get('aiDraftSuggestion').hidden,false);assert.match(h.ids.get('aiDraftSuggestion').querySelector('strong').textContent,/Только просмотр.*Другой менеджер/);assert.equal(h.ids.get('aiSuggestionAccept').hidden,true);assert.equal(h.ids.get('aiDraftPanel').hidden,true);assert.equal(h.aiCalls().some(call=>['generate','prepared','validate'].includes(call.action)),false);assertNoMutations(h);
 });
 for(const state of ['typed draft','hidden preference','hidden tab','ordinary supervisor'])test('automatic preparation does not start for '+state,async()=>{
   const first=deferred(),h=await harness(()=>first.promise,{manager2:true});
@@ -163,8 +164,8 @@ for(const state of ['typed draft','hidden preference','hidden tab','ordinary sup
 });
 test('automatic preparation is reused after hiding and returning, and no-contact results do not create a loop',async()=>{
   let complete=false;const h=await harness(data=>response(data.action==='prepared_status'?complete?readiness({should_draft:false}):automaticMiss:data.action==='prepared_preview'?prepared({should_draft:false,draft:null,next_action:'no_contact',reason:'Нового вопроса нет.'}):{ok:true,requested:true,preparation_state:'pending',queued:true}),{manager2:true});await tick();
-  h.document.visibilityState='hidden';h.documentEvents.get('visibilitychange')();h.document.visibilityState='visible';h.documentEvents.get('visibilitychange')();await tick();await pollAi(h);
-  assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);complete=true;await pollAi(h);await pollAi(h);assert.equal(h.ids.get('aiPreparationNotice').hidden,true);assert.equal(h.ids.get('aiDraftOpen').textContent,'Помощник — Нужна проверка');assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);assert.equal(h.aiCalls().some(call=>call.action==='generate'),false);assertNoMutations(h);
+  h.document.visibilityState='hidden';h.documentEvents.get('visibilitychange')();h.document.visibilityState='visible';h.documentEvents.get('visibilitychange')();await tick();await pollAi(h,1000);
+  assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);complete=true;await pollAi(h,1000);await pollAi(h);assert.equal(h.ids.get('aiPreparationNotice').hidden,true);assert.equal(h.ids.get('aiDraftOpen').textContent,'Помощник — Нужна проверка');assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);assert.equal(h.aiCalls().some(call=>call.action==='generate'),false);assertNoMutations(h);
 });
 for(const error of ['preparation_unavailable','queue_unavailable','preparation_queue_full'])test('automatic '+error+' is visible and retries only after explicit retry',async()=>{
   const h=await harness(data=>response(data.action==='prepared_status'?automaticMiss:{ok:false,error},data.action==='ensure_prepared'?503:200),{manager2:true});await tick();
@@ -173,7 +174,7 @@ for(const error of ['preparation_unavailable','queue_unavailable','preparation_q
 });
 test('pending automatic preparation becomes a truthful delay after the bounded observer and can be retried explicitly',async()=>{
   const h=await harness(data=>response(data.action==='prepared_status'?automaticMiss:{ok:true,requested:true,preparation_state:'pending',queued:true}),{manager2:true});await tick();const calls=h.aiCalls().length;
-  h.advanceAiClock(600001);await pollAi(h);assert.equal(h.aiCalls().length,calls);assert.match(h.ids.get('aiPreparationNotice').children[0].textContent,/задерживается/);assert.equal(h.ids.get('aiPreparationRetry').hidden,false);
+  h.advanceAiClock(600001);await pollAi(h,1000);assert.equal(h.aiCalls().length,calls);assert.match(h.ids.get('aiPreparationNotice').children[0].textContent,/задерживается/);assert.equal(h.ids.get('aiPreparationRetry').hidden,false);
   await h.click('aiPreparationRetry');assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,2);assert.match(h.ids.get('aiPreparationNotice').children[0].textContent,/готовит подсказку автоматически/);assert.equal(h.aiCalls().some(call=>call.action==='generate'),false);assertNoMutations(h);
 });
 test('explicit preparation retry retains the policy deadline and rejects late passive work',async()=>{
@@ -188,8 +189,8 @@ test('explicit preparation retry retains the policy deadline and rejects late pa
   assert.equal(reply.value,'Свой незаконченный ответ');assert.equal(h.getFile(),file);assert.equal(h.aiCalls().some(call=>call.action==='generate'),false);assertNoMutations(h);
 });
 test('a fresh visible opening after the pending attempt expires re-ensures once and keeps the current observer bounded',async()=>{
-  const h=await harness(data=>response(data.action==='prepared_status'?automaticMiss:{ok:true,requested:true,preparation_state:'pending',queued:true}),{manager2:true});await tick();h.advanceAiClock(600001);await pollAi(h);assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);
-  h.document.visibilityState='hidden';h.documentEvents.get('visibilitychange')();h.document.visibilityState='visible';h.documentEvents.get('visibilitychange')();await tick();assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,2);await pollAi(h);assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,2);assert.match(h.ids.get('aiPreparationNotice').children[0].textContent,/готовит подсказку автоматически/);assertNoMutations(h);
+  const h=await harness(data=>response(data.action==='prepared_status'?automaticMiss:{ok:true,requested:true,preparation_state:'pending',queued:true}),{manager2:true});await tick();h.advanceAiClock(600001);await pollAi(h,1000);assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);
+  h.document.visibilityState='hidden';h.documentEvents.get('visibilitychange')();h.document.visibilityState='visible';h.documentEvents.get('visibilitychange')();await tick();assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,2);await pollAi(h,1000);assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,2);assert.match(h.ids.get('aiPreparationNotice').children[0].textContent,/готовит подсказку автоматически/);assertNoMutations(h);
 });
 test('an already-ready ensure receipt refreshes status immediately without waiting for a poll',async()=>{
   let complete=false;const h=await harness(data=>{if(data.action==='prepared_status')return response(complete?readiness():automaticMiss);if(data.action==='ensure_prepared'){complete=true;return response({ok:true,requested:true,preparation_state:'ready'})}return response(prepared())},{manager2:true});await tick();
@@ -610,7 +611,7 @@ test('current shell keeps pending work compact and only its owner receives edita
     if(readonly){h.W.S.manager.role='admin';h.W.S.detail.owner_read=true;h.W.S.detail.supervisor_read=true;h.W.S.detail.conversation.manager_id=9;h.ids.get('composer').classList.add('hidden');h.ai.sync()}
     first.resolve(response(automaticMiss));await tick();assert.equal(h.ids.get('aiPreparationNotice').hidden,true);assert.equal(h.ids.get('aiDraftPanel').hidden,true);
     h.ai.sync();h.observe();assert.equal(h.aiCalls().filter(call=>call.action==='ensure_prepared').length,1);
-    completed=true;await pollAi(h);assert.equal(h.ids.get('aiDraftSuggestion').hidden,true);assert.equal(h.ids.get('replyText').value,readonly?'':generated().draft);
+    completed=true;await pollAi(h,1000);assert.equal(h.ids.get('aiDraftSuggestion').hidden,true);assert.equal(h.ids.get('replyText').value,readonly?'':generated().draft);
     assert.equal(h.aiCalls().some(call=>['generate','prepared','validate'].includes(call.action)),false);assertNoMutations(h);
   }
 });

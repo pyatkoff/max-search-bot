@@ -54,6 +54,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     if(url.pathname==='/manager/api.php'){
       if(['me','login'].includes(data.action))return reply({ok:true,manager,csrf:'fixture-csrf',projects:[]});
       if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
+      if(data.action==='ghost_text_event'&&nativeGhost)return reply({ok:true,recorded:true});
       if(data.action==='counts')return reply({ok:true,counts:{waiting:{count:2,unread:0},mine:{count:2}}});
       if(data.action==='edit_candidates')return reply({ok:true,messages:[],candidates:[]});
     }
@@ -303,6 +304,10 @@ for(const key of ['Tab','ArrowRight'])test('Native Ghost Text accepts '+key+' at
   await reply.press(key);await expect(reply).toHaveValue(proposal().draft);await expect(reply).toBeFocused();
   expect(await reply.evaluate(el=>el.selectionEnd)).toBe(proposal().draft.length);
   await expect(ghost).toBeHidden();await refreshGhost(page,state,36);await expect(reply).toHaveValue(proposal().draft);
+  await reply.press('End');
+  await page.keyboard.insertText(' Спасибо.');
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown','accepted','edited']);
+  expect(state.calls.filter(x=>x.action==='ghost_text_event').every(x=>x.message_id===36&&x.text===undefined)).toBe(true);
   clean(state);
 });
 test.describe('Native Ghost Text at 390 with touch',()=>{
