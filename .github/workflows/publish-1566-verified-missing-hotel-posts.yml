@@ -955,7 +955,7 @@ jobs:
           exit 1
 
   pause_channel_publication_on_owner_request:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' && github.actor == 'pyatkoff' && github.event.before == 'eedf08aa7ff14236356fac97ea57aac159dc77bc' && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' && github.actor == 'pyatkoff' && github.event.before == '2b90ed5d408f31414f33ea06f478c3e114087830' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -978,10 +978,15 @@ jobs:
           gh api --paginate "$api/workflows?per_page=100" --jq '.workflows[]|[.id,.path,.state]|@tsv' > emergency/workflows.tsv
           for name in "${names[@]}"; do
             awk -F '\t' -v p=".github/workflows/$name" '$2==p {print $1}' emergency/workflows.tsv
-          done | sort -u > emergency/ids.txt
-          gh api --paginate "$api/runs?per_page=100" --jq '.workflow_runs[]|select(.status!="completed")|[.id,.workflow_id,.path,.status]|@tsv' > emergency/runs-before.tsv
+          done > emergency/ids.txt
+          awk -F '	' '$2 ~ /^\.github\/workflows\/fastfill-.*-native-publish-[0-9]+\.yml$/ {print $1}' emergency/workflows.tsv >> emergency/ids.txt
+          sort -u -o emergency/ids.txt emergency/ids.txt
+          test "$(wc -l < emergency/ids.txt)" -ge 5
+          for state in queued in_progress waiting pending requested; do
+            gh api "$api/runs?status=$state&per_page=100" --jq '.workflow_runs[]|[.id,.workflow_id,.path,.status]|@tsv'
+          done > emergency/runs-before.tsv
           while IFS=$'\t' read -r run workflow path state; do
-            if test "$run" != "$GITHUB_RUN_ID" && grep -Fxq "$workflow" emergency/ids.txt; then
+            if test "$run" != "$GITHUB_RUN_ID" && test "$run" != 48440363719 && grep -Fxq "$workflow" emergency/ids.txt; then
               gh api -X POST "$api/runs/$run/force-cancel" >/dev/null
             fi
           done < emergency/runs-before.tsv
@@ -994,7 +999,9 @@ jobs:
             fi
             gh api "$api/workflows/$workflow" --jq '[.id,.path,.state]|@tsv' | tee -a emergency/disabled.tsv
           done < emergency/ids.txt
-          gh api --paginate "$api/runs?per_page=100" --jq '.workflow_runs[]|select(.status!="completed")|[.id,.workflow_id,.path,.status]|@tsv' > emergency/runs-after.tsv
+          for state in queued in_progress waiting pending requested; do
+            gh api "$api/runs?status=$state&per_page=100" --jq '.workflow_runs[]|[.id,.workflow_id,.path,.status]|@tsv'
+          done > emergency/runs-after.tsv
           awk -F '\t' 'NR>1 && $3 !~ /^disabled/ {exit 1}' emergency/disabled.tsv || failed=1
           test "$failed" -eq 0
       - name: Save the emergency stop evidence
