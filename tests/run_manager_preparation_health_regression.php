@@ -64,7 +64,7 @@ class ManagerPreparationMcpService {
     public function hasActiveSubscriptions(){return ($this->connectionActive)(str_repeat('a',32),1)&&!is_file(__DIR__.'/waiting');}public function deliverPending(){return ['subscriptions'=>1,'accepted'=>0,'retried'=>0,'stopped'=>0,'unchanged'=>1];}}
 class ManagerDraftPilotCollector {public static function collect($pdo,$cohort,$limit){return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'conversations'=>[]];}}
 class ManagerPreparedReplyService {public static function collectAndEnqueue($cohort,$automatic=false){if(is_file(__DIR__.'/enqueuefail'))return ['ok'=>false,'stage'=>'enqueue'];if(is_file(__DIR__.'/collectionfail'))return ['ok'=>false];return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'queue'=>['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0]];}public static function pending($automatic=false){return ['ok'=>true,'jobs'=>[['job_id'=>'synthetic']]];}}
-class ManagerAutomaticDraftService {public static function run($job,$fast){if($job!=='synthetic'||$fast)throw new RuntimeException('PRIVATE BAD WORK');return ['state'=>'ready','calls'=>1,'fallback'=>0];}}
+class ManagerAutomaticDraftService {public static function run($job,$fast){if($job!=='synthetic'||$fast!==true)throw new RuntimeException('PRIVATE BAD WORK');return ['state'=>'ready','calls'=>1,'fallback'=>0];}}
 PHP;
     file_put_contents($app.'/config.php',$fixture);
     $checkpoint=$tmp.'/max-search-bot-private-logs/manager_preparation_health.json';

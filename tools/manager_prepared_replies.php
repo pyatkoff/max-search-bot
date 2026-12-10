@@ -8,13 +8,28 @@ if ($command==='open'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($arg
         require_once dirname(__DIR__).'/config.php';
         require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
         ProjectAccessService::initializeReadOnly();
-        $job=ManagerAutomaticDraftService::request((int)$argv[2],(int)$argv[3]);
+        $cid=(int)$argv[2];$expected=(int)$argv[3];
+        $gate=ManagerPreparedReplyService::inboundQuietGate($cid,$expected);
+        if($gate===null||$gate['remaining_ms']>3500)exit;
+        if($gate['remaining_ms']>0)usleep(($gate['remaining_ms']+1)*1000);
+        // Any newer input owns its own webhook attempt; an opening also stays
+        // bound to the exact input it observed before the quiet period.
+        $job=ManagerAutomaticDraftService::request($cid,$gate['message']);
         if($job!==null)ManagerAutomaticDraftService::run($job,true);
         exit;
     } catch (Throwable $ignored) { exit(1); }
 }
+if ($command==='ghost-stats'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
+    try {
+        require_once dirname(__DIR__).'/config.php';
+        require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+        ProjectAccessService::initializeReadOnly();
+        echo json_encode(ManagerGhostTextTelemetry::stats(ConversationDb::connection(),(int)$argv[2],(int)$argv[3]),JSON_THROW_ON_ERROR)."\n";
+        exit;
+    } catch (Throwable $ignored) { exit(1); }
+}
 if ($command!=='tick'||count($argv)!==2) {
-    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick|open <conversation> <message>\n");exit(2);
+    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick|open <conversation> <message>|ghost-stats <from-unix> <until-unix>\n");exit(2);
 }
 require_once dirname(__DIR__).'/services/ManagerPreparationHealth.php';
 $stage='bootstrap';$finished=false;
@@ -61,7 +76,7 @@ try {
         $delivered=['ready'=>0,'stale'=>0,'failed'=>0,'skipped'=>0,'fallback'=>0];
         foreach($inventory['jobs'] as $job){
             if(hrtime(true)>=$deadline)break;
-            $result=ManagerAutomaticDraftService::run($job['job_id'],false);
+            $result=ManagerAutomaticDraftService::run($job['job_id'],true);
             ++$delivered[$result['state']];
             $delivered['fallback']+=$result['fallback'];
             $providerCalls+=$result['calls'];

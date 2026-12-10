@@ -11,6 +11,7 @@ final class ManagerDraftClient
     public const MAX_IMAGE_REQUEST_BYTES = 6291456;
     private const DEFAULT_TIMEOUT_SECONDS = 20;
     public const AUTOMATIC_TIMEOUT_SECONDS = 6;
+    public const AUTOMATIC_FAST_OUTPUT_TOKENS = 240;
     private const ENDPOINT = 'https://api.openai.com/v1/responses';
 
     public static function requestJson(string $instructions,array $payload,?callable $metadataObserver=null,array $images=[]): array
@@ -158,7 +159,7 @@ final class ManagerDraftClient
         }catch(Throwable $ignored){return ['_error'=>'provider_metadata_unavailable'];}
     }
 
-    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=self::DEFAULT_TIMEOUT_SECONDS): array
+    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=self::DEFAULT_TIMEOUT_SECONDS,?callable $timingObserver=null): array
     {
         if (!defined('OPENAI_API_KEY') || !is_string(OPENAI_API_KEY) || trim(OPENAI_API_KEY)===''
             || OPENAI_API_KEY==='PASTE_OPENAI_API_KEY_HERE' || strlen(OPENAI_API_KEY)>4096
@@ -188,6 +189,16 @@ final class ManagerDraftClient
                 if (!$configured) return ['_error'=>'provider_unavailable'];
                 $success=curl_exec($handle);
                 $errno=curl_errno($handle);$status=(int)curl_getinfo($handle,CURLINFO_HTTP_CODE);
+                if ($timingObserver !== null) {
+                    $firstByte = curl_getinfo($handle,CURLINFO_STARTTRANSFER_TIME);
+                    $total = curl_getinfo($handle,CURLINFO_TOTAL_TIME);
+                    try {
+                        $timingObserver([
+                            'ttfb_ms'=>$firstByte>0 ? (int)round($firstByte*1000) : null,
+                            'total_ms'=>$total>0 ? (int)round($total*1000) : null,
+                        ]);
+                    } catch (Throwable $ignored) { /* Model transport is independent of metrics. */ }
+                }
             } finally {curl_close($handle);}
             if ($development) {
                 $meta=null;
@@ -204,11 +215,21 @@ final class ManagerDraftClient
             if ($oversized) return ['_error'=>'provider_response_too_large'];
             if ($errno===CURLE_OPERATION_TIMEDOUT) return ['_error'=>'provider_timeout'];
             if ($success===false || $errno!==0) return ['_error'=>'provider_unavailable'];
+            if ($timingObserver!==null && $status>=200 && $status<300) {
+                try {
+                    $response=json_decode($bytes,true,32,JSON_THROW_ON_ERROR);
+                    if (is_array($response)) $timingObserver(self::responseMetadata($response));
+                } catch (Throwable $ignored) { /* Usage is optional, including on incomplete responses. */ }
+            }
             return $hotel?self::parseHotelResponse($bytes,$status,$metadataObserver):self::parseResponse($bytes,$status,$metadataObserver);
         } catch (Throwable $ignored) {return ['_error'=>'provider_unavailable'];}
     }
 
-    public const AUTOMATIC_FAST_SUFFIX = "\n\nFor this fast suggestion, override the output format above. Return only next_action and draft. Keep the draft brief; use null when a safe reply is unavailable, including for no_contact.";
+    public const AUTOMATIC_FAST_SUFFIX = <<<'PROMPT'
+
+
+Быстрый режим Ghost Text. Верни только next_action и draft, без rationale, проверок и служебных полей. Напиши полноценный ответ туристу: ответь по существу на каждый открытый вопрос, опираясь на переписку, прочитанную цитату поста и доступные привязанные материалы. Не утверждай цену, наличие или условия без подтверждения, не выдавай старое объявление за актуальное предложение. Если факт неизвестен, назови конкретно, что известно и чего не хватает для ответа. Не подбирай туры, не имитируй поиск и не обещай проверить или вернуться. Не заменяй ответ заглушками «Сейчас посмотрю», «Уточню и вернусь» и их аналогами. Заверши одним или двумя точными вопросами, когда они помогают следующему шагу; не повторяй уже известные данные. Для no_contact и когда полезный безопасный ответ невозможен верни draft = null.
+PROMPT;
 
     public static function automaticBody(string $instructions, array $context, array $images, bool $fast): array
     {
@@ -225,15 +246,17 @@ final class ManagerDraftClient
             $body['text']['format']['schema'] = [
                 'type'=>'object','properties'=>$properties,'required'=>array_keys($properties),'additionalProperties'=>false,
             ];
-            $body['max_output_tokens'] = 80;
+            $body['max_output_tokens'] = self::AUTOMATIC_FAST_OUTPUT_TOKENS;
         }
         return $body;
     }
 
-    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast): array
+    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast, ?callable $observer=null): array
     {
         return self::requestPreparedJson(
-            self::automaticBody($instructions, $context, $images, $fast), ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES), timeout: self::AUTOMATIC_TIMEOUT_SECONDS
+            self::automaticBody($instructions, $context, $images, $fast),
+            ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES),
+            timeout:self::AUTOMATIC_TIMEOUT_SECONDS, timingObserver:$observer
         );
     }
 
