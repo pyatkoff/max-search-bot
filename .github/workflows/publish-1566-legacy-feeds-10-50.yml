@@ -812,3 +812,106 @@ jobs:
       - name: Delete runner-local authentication material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-install.php" "$RUNNER_TEMP/approved-price-bundle.php"
+
+  price_install_verified_204:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '8264836e4577aeb6a72b9181fa3c57b635b1630e' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+
+
+      - name: Build the merged and reviewed PRICE publisher
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: pyatkoff/max-search-bot
+          ref: b4c39ecd87ca7dedbeecfd15319865291d4f919b
+          path: approved-price-source
+          persist-credentials: false
+      - name: Install only the digest-verified PRICE registry with 204 bindings under the existing locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'printf "INSTALL_GATE_FAILED line=%s\n" "$LINENO"' ERR
+          app=pyatkoff/max-search-bot
+          consumer=pyatkoff/poisk-turov-test
+          echo "Checking app-main"
+          test "$(gh api "repos/$app/git/ref/heads/main" --jq .object.sha)" = e7aa6930f8b39191dd74c3948fa54785a5eb1aed
+          echo "Checking consumer-main"
+          test "$(gh api "repos/$consumer/git/ref/heads/main" --jq .object.sha)" = 830031d004dbc2e40d164aed6d77c0869f07c7ac
+          echo "Checking source-merge"
+          gh api "repos/$app/pulls/1978" | jq -e '.merged and .head.sha == "b4c39ecd87ca7dedbeecfd15319865291d4f919b" and .merge_commit_sha == "6b2f8d6471dca52d0cf9459e66daf66826fdd434"' >/dev/null
+          echo "Checking consumer-merge"
+          gh api "repos/$consumer/pulls/5467" | jq -e '.merged and .head.sha == "f376f00a7fc5b292cdea7af8ff9bbee0f9de26f1" and .merge_commit_sha == "830031d004dbc2e40d164aed6d77c0869f07c7ac"' >/dev/null
+          echo "Checking app-slot"
+          gh api "repos/$app/issues/comments/6930365076" |
+            jq -e '.user.id == 226193297 and .author_association == "OWNER" and .body == "PR1976: установлено, выпуск свободен"' >/dev/null
+          echo "Checking app-ci"
+          gh api "repos/$app/actions/runs/48635574218" | jq -e '.status == "completed" and .conclusion == "success"' >/dev/null
+          echo "Checking consumer-guard"
+          gh api "repos/$consumer/actions/runs/48668737973" | jq -e '.status == "completed" and .conclusion == "success"' >/dev/null
+          echo "Checking consumer-ci"
+          gh api "repos/$consumer/actions/runs/48668738073" | jq -e '.status == "completed" and .conclusion == "success"' >/dev/null
+          pinned=3b5aaafba1b7f3fde254b2b2f6ae8e876a53e65bbbfce749ccc13433b0dc351b
+          bundle="$RUNNER_TEMP/approved-price-bundle.php"
+          invoke="$RUNNER_TEMP/price-install.php"
+          python3 approved-price-source/tools/direct_demand/operations/build-monitor-price-hook.py "$bundle"
+          printf '%s  %s\n' "$pinned" "$bundle" | sha256sum --check
+          php -l "$bundle"
+          cat tools/direct_demand/operations/install-price-204.php > "$invoke"
+          manifest=approved-price-source/tools/direct_demand/operations/monitor-price-transferred-204-bindings.json
+          printf '%s  %s\n' '945b36e562ece39385012f9fa2b1abc86d1c6ccf491ace73f03bdf2f1854adf2' "$manifest" | sha256sum --check
+          printf "\ninstall_price_transferred(base64_decode('%s',true),base64_decode('%s',true));\n" "$(base64 -w0 "$bundle")" "$(base64 -w0 "$manifest")" >> "$invoke"
+          php -l "$invoke"
+          mkdir result
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < "$invoke" | tee result/install-receipt.json
+          jq -e --arg sha "$pinned" '.status=="installed" and .installed_sha256==$sha and .confirmed_destination_bindings==204 and .provider_writes==0 and .feeds_written==0 and .route_writes==0' result/install-receipt.json >/dev/null
+      - name: Save exact installation receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: anytour-price-204-installation
+          path: result/install-receipt.json
+          if-no-files-found: warn
+      - name: Delete runner-local authentication material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/price-install.php" "$RUNNER_TEMP/approved-price-bundle.php"
