@@ -396,6 +396,19 @@ function hook_flush_feed_batch(array &$state,$lock,string $installed,array &$out
                 }
                 $confirmed[$tv]=monitor_price_confirmed_journal($journal,$redirect,monitor_price_time($pair['post_started_at']));
             }
+            $transfer = monitor_price_pending_transfer_recovery_binding($binding);
+            if ($transfer !== null) {
+                $destination = $transfer['destinations']['telegram'];
+                $target = monitor_hook_transferred_telegram_target($tv);
+                hook_need($target !== null && $target[1] === $destination,
+                    'hook_pending_transfer_target_changed');
+                monitor_hook_check_transferred_telegram_target($publication($target[2]), $tv, $target);
+                foreach (['hotel-posts-telegram.xml', 'hotel-posts-all.xml'] as $name) {
+                    hook_need(monitor_hook_telegram_offer_url(hook_read(getcwd().'/feed/'.$name,4000000), 'tg_'.$tv) === $destination,
+                        'hook_pending_transfer_feed_changed');
+                }
+                $confirmed[$tv] = monitor_price_confirmed_journal($journal, $transfer, monitor_price_time($pair['post_started_at']));
+            }
         }
         $fresh[$tv]=$confirmed[$tv];
     }
