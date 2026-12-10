@@ -551,7 +551,7 @@ hook_test_check($reconcileAt!==false&&$storedGateAt!==false&&$reconcileAt<$store
 
 // The actual record gate skips only this validated operation; a new record keeps the normal path.
 $recordStart=strpos($driver,"            if(is_array(".'$prior)&&array_key_exists(\'terminal\',$prior)){');
-$recordEnd=strpos($driver,"            ".'$context=$context??',$recordStart);
+$recordEnd=strpos($driver,'            $routeDeadline=',$recordStart);
 hook_test_check($recordStart!==false&&$recordEnd!==false,'driver_record_terminal_gate_missing');
 $recordGate=substr($driver,$recordStart,$recordEnd-$recordStart);
 foreach([$terminalParsed,$crashJournal] as $parsed){
@@ -638,7 +638,7 @@ $retainedBadCta=0;foreach($expanded['rows'] as $row)foreach($row['templates'] as
 hook_test_check($retainedBadCta===0,'cta_exact_defect_retained_in_saved_roster');
 $legacyRows=array_values(array_filter($expanded['rows'],static fn($r)=>array_key_exists('legacy_proof',$r)));
 $packetStart=strpos($driver,"            ".'$r=array_intersect_key($row,');
-$packetEnd=strpos($driver,"        }catch(Throwable ".'$e)', $packetStart);
+$packetEnd=strpos($driver,'            if(!$inspect){', $packetStart);
 hook_test_check($packetStart!==false&&$packetEnd!==false,'actual_driver_packet_fixture_missing');
 foreach($legacyRows as $row){
     $tv=$row['tourvisor_hotel_id'];$snapshot=$terminalSnapshot;$snapshot['scope']['tourvisorHotelIds']=[$tv];$snapshot['item']['tourvisorHotelId']=$tv;

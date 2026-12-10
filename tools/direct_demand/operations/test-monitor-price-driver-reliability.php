@@ -245,13 +245,15 @@ check($fixture['reads']===[[10,20,30],[20,30]]&&$result['processed']===[10=>1]
 
 // Drive the native read/hold prefix and its actual cycle terminal using independent
 // completed-pair journal fixtures. No post editor or external source is invoked.
-$nativeLoop=source_between($driver,'    foreach($roster as','            if (monitor_hook_telegram_redirect');
+$nativeLoop=source_between($driver,'    foreach($roster as','            $snapshot=$snapshots[$tv];');
 $terminal=source_between($driver,"    if(\$nightly){\n        \$state['nightly_cycle']['state']=", "    if (\$native) {\n        // The original primary cycle");
-define_source('function run_native_batch_fixture(int $count,int $admitUntil):array {global $fixture;
+define_source('function run_native_batch_fixture(int $count,int $admitUntil,array $held=[]):array {global $fixture;
     $native=true;$nightly=true;$inspect=false;$startedAt=time();$lock=null;$today=new DateTimeImmutable("@0");
     $roster=array_map(static fn(int $id):array=>["tourvisor_hotel_id"=>$id],range(1,$count));
+    foreach(array_keys($held) as $id)$roster[]=["tourvisor_hotel_id"=>$id];
     $policy=["admit_until"=>$admitUntil,"pair_limit"=>100];$out=["updated_pairs"=>0,"unchanged_pairs"=>0,"eligible_pairs"=>0,"held_pairs"=>0,"scanned_pairs"=>0,"deferred"=>[]];
-    $state=["pending"=>null,"completed"=>[],"nightly_cycle"=>["state"=>"started"]];'.$reserve.$initialRead.$nativeLoop.'
+    $state=["pending"=>null,"completed"=>[],"nightly_cycle"=>["state"=>"started"]];
+    foreach($held as $id=>$hold)$state["tv".$id."_hold"]=$hold;'.$reserve.$initialRead.$nativeLoop.'
             $fixture["events"][]="complete:".$tv;$state["completed"][$tv]=["operation"=>"original-".$tv];$out["updated_pairs"]++;
             hook_append($lock,$state);$fixture["clock"]+=$fixture["after_pair"][$tv]??0;
         }catch(Throwable $e){throw $e;}
@@ -269,6 +271,17 @@ define_source('function run_promoted_reserve_fixture(array $input):array {
     $lock=null;$root="fixture";$installed="fixture";
     $checkWindow=static function ():void {};
     '.$promoted.'return $out;}');
+// Isolate the scan counter from the separately tested original TV630 child proof.
+function monitor_hook_tv630_original_child(array $child):bool {
+    return $child===['operation'=>monitor_hook_tv630_proof()['operation'],'fixture_checked'=>true];
+}
+reset_fixture();
+$holds=[630=>monitor_hook_tv630_proof(),1582=>['operation'=>MONITOR_TV1582_OPERATION]];
+$op=$holds[630]['operation'];
+$fixture['attempt_journals'][$op]=['operation'=>$op,'fixture_checked'=>true];
+$heldResult=run_native_batch_fixture(10,2000,$holds);
+check($heldResult['out']['held_pairs']===2&&$heldResult['out']['held_ids']===[630,1582]
+    &&$heldResult['out']['updated_pairs']===10&&$heldResult['state']['nightly_cycle']['held_pairs']===2,'changed_persistent_holds');
 reset_fixture();$fixture['unavailable']=range(26,30);$result=run_native_batch_fixture(51,2000);
 check($fixture['reads']===[range(1,25),range(26,50),[51]],'native_batch_changed_order_or_size');
 check(array_search('complete:25',$fixture['events'],true)<array_search('source:26',$fixture['events'],true),'native_first_pairs_waited_for_second_source_batch');
@@ -456,4 +469,31 @@ foreach ([
         check($recordedScope===$snapshot['scope'],'retained_source_receipt_binds_the_effective_scope');
     }
 }
+// Drive the real MAX request builder and reject another MID, chat or incomplete response.
+final class ChannelPostApiTransport {
+    public static array $reply=[];
+    public static function buttonRequest(...$args):array {
+        check($args===['max','GET','/messages/mid.123',[],null],'route_not_exact_max_read');
+        return self::$reply;
+    }
+}
+define_source(source_function($driver,'hook_route_provider_url'));
+$publication=['channel_id'=>'-11','external_message_id'=>'mid.123'];
+$reply=['http'=>200,'transport_error'=>false,'data'=>['body'=>['mid'=>'mid.123'],
+    'recipient'=>['chat_id'=>-11,'chat_type'=>'channel'],'url'=>'https://max.ru/example/123']];
+ChannelPostApiTransport::$reply=$reply;
+check(hook_route_provider_url('max',$publication)===$reply['data']['url'],'wrong_max_route');
+foreach([['body','mid','mid.456'],['recipient','chat_id',-12],['recipient','chat_type','dialog']] as [$k,$field,$value]){
+    ChannelPostApiTransport::$reply=$reply;
+    ChannelPostApiTransport::$reply['data'][$k][$field]=$value;
+    reject(fn()=>hook_route_provider_url('max',$publication),'hook_route_max_identity');
+}
+foreach([401,403,429] as $code){
+    ChannelPostApiTransport::$reply=['http'=>$code,'transport_error'=>false,'data'=>[]];
+    reject(fn()=>hook_route_provider_url('max',$publication),'hook_route_provider_blocked_stop');
+}
+ChannelPostApiTransport::$reply=['http'=>0,'transport_error'=>true,'data'=>null];
+reject(fn()=>hook_route_provider_url('max',$publication),'hook_route_max_unavailable');
+reject(fn()=>hook_route_provider_url('telegram',['snapshot'=>['post_url'=>'https://t.me/anytour/18'],
+    'external_message_id'=>'17']),'hook_route_telegram_identity');
 echo 'MONITOR_PRICE_DRIVER_RELIABILITY_OK cases='.$cases."\n";

@@ -184,7 +184,7 @@ function hook_verify_public_feed(string $url,string $hash,?int $deadline):void {
     $fixture=&$GLOBALS['batchFixture'];
     $fixture['https_reads']++;
     hook_need(!$fixture['offline'],'hook_public_feed_readback_pending');
-    hook_need(hash('sha256',$fixture['files'][basename($url)])===$hash,'fixture_bad_public_hash');
+    hook_need(hash('sha256',$fixture['remote'][basename($url)]??$fixture['files'][basename($url)])===$hash,'fixture_bad_public_hash');
 }
 define('HOOK_WRITER_B64',base64_encode('fixture-feed-writer'));
 define('HOOK_EDITOR_B64',base64_encode('fixture-editor'));
@@ -192,6 +192,7 @@ function hook_child(string $source,array $env,?array &$failure=null):array {
     $fixture=&$GLOBALS['batchFixture'];
     if($source==='fixture-editor'){
         $fixture['post_calls']++;
+        if($env!==[])reliability_route_editor($env);
         return [];
     }
     reliability_check($source==='fixture-feed-writer','unexpected_batch_child');
@@ -210,6 +211,7 @@ function hook_child(string $source,array $env,?array &$failure=null):array {
             &&hash('sha256',$new)===$file['sha256']
             &&monitor_price_render_feed($old,$updates,$file['name'],monitor_price_time($input['generated_at']))===$new,'batch_exact_writer_cas');
         $fixture['files'][$file['name']]=$new;
+        if(isset($fixture['remote'][$file['name']]))$fixture['remote'][$file['name']]=$new;
     }
     return [];
 }
@@ -226,7 +228,7 @@ function reliability_fixture_start(int $count, ?int $now=null):array {
     }
     $now??=time();$cycle=monitor_hook_nightly_gate([],$now,gmdate('c',$now),'481001')['cycle'];
     $dateFrom=gmdate('Y-m-d',$now+86400);$departure=gmdate('Y-m-d',$now+10*86400);
-    $journals=[];$pendingRows=[];
+    $journals=[];$pendingRows=[];$templates=[];
     foreach(range(1,$count) as $tv){
         $scope=['tourvisorHotelIds'=>[$tv],'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB',
             'nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>$dateFrom,'dateTo'=>$departure];
@@ -245,6 +247,7 @@ function reliability_fixture_start(int $count, ?int $now=null):array {
             'destinations'=>['max'=>'https://example.test/max/'.$tv,'telegram'=>'https://example.test/tg/'.$tv]];
         $template="✈️ Туры в Hotel ".$tv."\n\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]"
             ."\n[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\nУзнать стоимость тура";
+        $templates[$tv]=$template;
         $text=monitor_hook_draft($template,$price);
         $posts=[];
         foreach($binding['posts'] as $platform=>$url){
@@ -259,7 +262,7 @@ function reliability_fixture_start(int $count, ?int $now=null):array {
         $pendingRows[$tv]=['operation'=>$operation,'tourvisor_hotel_id'=>$tv,'collector_cycle'=>monitor_hook_preflight_cycle_identity($cycle),
             'at'=>gmdate('c',$now),'attempt_readback'=>['manifest_hash'=>$manifest],'requires_feed55'=>false];
     }
-    $GLOBALS['batchFixture']=['offline'=>false,'revoked'=>false,'receipts'=>$journals,'files'=>$files,'feed_calls'=>0,'post_calls'=>0,'https_reads'=>0];
+    $GLOBALS['batchFixture']=['offline'=>false,'revoked'=>false,'receipts'=>$journals,'templates'=>$templates,'files'=>$files,'feed_calls'=>0,'post_calls'=>0,'https_reads'=>0];
     return [['pending'=>null,'completed'=>[],'nightly_cycle'=>$cycle,'schema'=>1],
         ['updated_pairs'=>0,'updates'=>[],'deferred'=>[]],$pendingRows];
 }
@@ -340,5 +343,184 @@ hook_flush_feed_batch($state,null,'fixture',$recovered,static function():void{th
 reliability_check($GLOBALS['batchFixture']['post_calls']===2&&$GLOBALS['batchFixture']['feed_calls']===1
     &&$recovered['reconciled_prior_feed_pairs']===2&&$recovered['updated_pairs']===0&&count($state['completed'])===2
     &&!isset($state['feed_batch'])&&$state['nightly_cycle']['state']==='budget_exhausted','https_recovery_replayed_a_write_or_lost_terminal');
+
+// Exercise the real native scan, no-replay check and flush with only the transports replaced.
+require_once __DIR__.'/monitor-price-telegram-ads19.php';
+function reliability_driver_block(string $start,string $end):string {
+    global $batchDriver;
+    $from=strpos($batchDriver,$start);
+    $to=strpos($batchDriver,$end,$from===false?0:$from+strlen($start));
+    hook_need($from!==false&&$to!==false,'route_driver_block_changed');
+    return substr($batchDriver,$from,$to-$from);
+}
+eval(reliability_driver_block('function hook_context(','function hook_prepare_feed('));
+eval(reliability_driver_block('function hook_attempt_offer_hashes(','function hook_attempt_compare('));
+eval(reliability_driver_block('function hook_route_index(','function hook_route_provider_url(')
+    .reliability_driver_block('function hook_route_provider(','/** Bind only the hotel'));
+final class ChannelPostRegistryService {
+    public function publication(int $id):array { return $GLOBALS['batchFixture']['publications'][$id]; }
+}
+final class ChannelPostButtonTransport {
+    public static function buttonUrl(array $post):string { return 'https://example.test/button'; }
+}
+function hook_get(string $url,int $max=4000000,int $timeout=40):string {
+    $f=&$GLOBALS['batchFixture'];$f['route_reads']++;
+    hook_need(empty($f['feed_unreachable']),'hook_http_read_failed');
+    return $f['remote'][basename($url)]??$f['files'][basename($url)];
+}
+function hook_route_provider_url(string $platform,array $publication):string {
+    $id=$publication['publication_id']??$publication['snapshot']['post_url'];
+    $GLOBALS['batchFixture']['provider_reads'][]=$id;
+    hook_need(($GLOBALS['batchFixture']['unavailable']??null)!==$id,'hook_route_max_unavailable');
+    return $GLOBALS['batchFixture']['provider_urls'][$id]??$publication['snapshot']['post_url'];
+}
+function reliability_route_editor(array $env):void {
+    $f=&$GLOBALS['batchFixture'];$op=$env['APPROVED_UPDATE_OPERATION'];$tv=$env['APPROVED_UPDATE_TOURVISOR_ID'];
+    $raw=base64_decode($env['MANIFEST_BASE64'],true);
+    $input=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+    $journal=$f['planned'][$op];
+    reliability_check(!isset($f['receipts'][$op])&&$journal['feed_binding']===$input['feed_binding']
+        &&hash('sha256',$raw)===$env['APPROVED_MANIFEST_SHA256'],'unexpected_editor_replay_or_manifest');
+    foreach($journal['posts'] as $post){
+        $r=$post['receipt'];$platform=$r['platform'];$live=&$f['publications'][$r['publication_id']];
+        $text=$input['rows'][0]['channel_texts'][$platform];
+        reliability_check($text['expected_post_url']===$live['snapshot']['post_url']
+            &&$text['expected_version_id']===$live['version_id']&&$text['new_text']===$r['text'],'unexpected_edit_target');
+        $live['version_id']=$r['version_id'];$live['snapshot']['text']=$text['new_text'];
+        $live['snapshot']['metadata']['monitor_price_record_id']=$r['monitor_price']['record_id'];
+        $f['edits'][$platform][]=$tv;
+    }
+    $journal['manifest_hash']=$env['APPROVED_MANIFEST_SHA256'];$f['receipts'][$op]=$journal;
+}
+function reliability_route_pass(array &$state,int $pass):array {
+    $f=&$GLOBALS['batchFixture'];
+    $state['nightly_cycle']=monitor_hook_nightly_gate([],time(),gmdate('c'),(string)(481001+$pass))['cycle'];
+    $checkWindow='reliability_fixture_permit';$registry=new ChannelPostRegistryService();
+    $native=$nightly=true;$inspect=false;$installed='fixture';$lock=$promotedCutoff=null;
+    $nativeReceipt=['deadline'=>time()+1800];$pairPolicy=monitor_hook_pass_policy(true,10,time());
+    $routeCache=$feed55Ids=$snapshots=$roster=[];$snapshotsFetchedAt=time();
+    $preloaded=['publications'=>$f['publications'],'proofs'=>$f['proofs']];
+    foreach($f['planned'] as $journal){
+        $binding=$journal['feed_binding'];$tv=$binding['tourvisor_hotel_id'];$snapshots[$tv]=$journal['monitor_snapshot'];
+        $roster[]=['tourvisor_hotel_id'=>$tv,'hotel_id'=>$tv,'key'=>'h'.$tv,'logical_id'=>'hotel'.$tv,
+            'posts'=>$binding['posts'],'feed_binding'=>$binding,'templates'=>array_fill_keys(['max','telegram'],$f['templates'][$tv]),
+            'original_text_sha256'=>hash('sha256','before'),'expected_text_sha256'=>array_fill_keys(['max','telegram'],hash('sha256','before'))];
+    }
+    $out=['scanned_pairs'=>0,'eligible_pairs'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'held_pairs'=>0,'updates'=>[],'deferred'=>[]];
+    eval(reliability_driver_block('    foreach($roster as $rosterIndex=>$row){',"    if(\$nightly){\n        \$state['nightly_cycle']['state']="));
+    return $out;
+}
+function reliability_route_test(string $surface,string $platform):void {
+    [$state]=reliability_fixture_start(10);
+    $holds=['tv630_hold'=>monitor_hook_tv630_proof(),'tv1582_hold'=>['operation'=>MONITOR_TV1582_OPERATION]];
+    $state+=$holds;
+    $f=&$GLOBALS['batchFixture'];$f['planned']=$f['receipts'];$f['receipts']=[];$f['route_reads']=0;
+    foreach($f['planned'] as $j)foreach($j['posts'] as $post){
+        $r=$post['receipt'];$tv=$j['feed_binding']['tourvisor_hotel_id'];$id=$r['publication_id'];
+        $f['proofs'][$tv][$r['platform']]=$r;
+        $f['publications'][$id]=['state'=>'sent','project_key'=>'anytour','platform'=>$r['platform'],'publication_id'=>$id,
+            'version_id'=>1,'external_message_id'=>$r['message_id'],'snapshot'=>['text'=>'before','post_url'=>$r['post_url']]];
+    }
+    $target=$f['proofs'][5][$platform];$good=$target['post_url'];$bad='https://example.test/moved/5';
+    $file=$surface==='public'?'hotel-posts-'.$platform.'.xml':'hotel-posts-all.xml';
+    if(in_array($surface,['malformed','duplicate','unreachable'],true)){
+        $f['feed_unreachable']=$surface==='unreachable';
+        $f['remote'][$file]=$surface==='malformed'?'<broken>':str_replace('id="tg_6"','id="tg_5"',$f['files'][$file]);
+        $stop=['malformed'=>'hook_route_xml_invalid_stop','duplicate'=>'hook_route_xml_duplicate_stop',
+            'unreachable'=>'hook_route_feed_unavailable_stop'];
+        reliability_reject(static fn()=>reliability_route_pass($state,1),$stop[$surface]);
+        reliability_check($f['post_calls']===0&&$f['feed_calls']===0&&!isset($f['persisted']),'global_feed_fault_not_closed');
+        return;
+    }
+    if($surface==='unresolved'){
+        $first=$f['proofs'][1][$platform]['post_url'];
+        $f['files'][$file]=str_replace($first.'<',$bad.'<',$f['files'][$file]);
+        $f['receipts'][array_key_first($f['planned'])]=['complete'=>false];
+        reliability_reject(static fn()=>reliability_route_pass($state,1),'hook_post_outcome_unresolved_stop');
+        reliability_check($f['post_calls']===0&&$f['feed_calls']===0&&!isset($f['persisted']),'route_masked_unresolved');
+        return;
+    }
+    if($surface==='provider')$f['provider_urls'][$target['publication_id']]=$bad;
+    elseif($surface==='registry')$f['publications'][$target['publication_id']]['snapshot']['post_url']=$bad;
+    elseif($surface==='unavailable')$f['unavailable']=$target['publication_id'];
+    elseif($surface==='public')$f['remote'][$file]=str_replace($good.'<',$bad.'<',$f['files'][$file]);
+    else $f['files'][$file]=str_replace($good.'<',$bad.'<',$f['files'][$file]);
+    // TV5 is in the middle. A break after the mismatch would also lose TV6–TV10.
+    $first=reliability_route_pass($state,1);
+    $nine=[1,2,3,4,6,7,8,9,10];
+    $hold=$first['deferred'][0]??[];
+    reliability_check($first['scanned_pairs']===10&&$first['updated_pairs']===9&&$hold['tourvisor_hotel_id']===5,'route_scan_stopped');
+    if($surface==='unavailable'){
+        reliability_check(empty($first['route_held_ids'])&&$hold['reason']==='hook_route_max_unavailable','unreadable_is_not_mismatch');
+    }else{
+        reliability_check($first['route_held_ids']===[5]&&$hold['reason']==='route_mismatch_hold'&&$hold['platform']===$platform
+            &&$hold['write_attempts']===0&&$hold['expected_url']===$good&&$hold['actual_url']===$bad,'wrong_route_hold_'.$surface);
+    }
+    reliability_check($f['post_calls']===9&&$f['edits']===['max'=>$nine,'telegram'=>$nine]&&$f['feed_calls']===1
+        &&$f['https_reads']===3&&$f['route_reads']===3&&array_keys($state['completed'])===$nine,'unrelated_route_interrupted');
+    foreach($f['files'] as $name=>$xml){
+        $copies=$name==='hotel-posts-all.xml'?2:1;
+        foreach(range(1,10) as $tv)reliability_check(substr_count($xml,'<price>'.(100000+$tv).'</price>')===($tv===5?0:$copies),'first_flush_missing_price');
+    }
+    unset($f['remote'],$f['provider_urls'],$f['unavailable']);
+    $f['publications'][$target['publication_id']]['snapshot']['post_url']=$good;
+    $f['files'][$file]=str_replace($bad.'<',$good.'<',$f['files'][$file]);
+    // Restart from the actual checkpoint persisted by the previous pass, with the same observations.
+    $state=json_decode(reliability_line($f['persisted']),true,64,JSON_THROW_ON_ERROR);
+    $second=reliability_route_pass($state,2);
+    $sequence=[...$nine,5];
+    reliability_check($second['updated_pairs']===1&&$second['unchanged_pairs']===9&&$second['unchanged_ids']===$nine
+        &&$second['deferred']===[]&&$f['edits']===['max'=>$sequence,'telegram'=>$sequence]&&$f['post_calls']===10
+        &&$f['feed_calls']===2&&$f['https_reads']===6&&count($state['completed'])===10,'repaired_route_did_not_catch_up');
+    foreach($f['files'] as $name=>$xml)reliability_check(substr_count($xml,'<price>100005</price>')===($name==='hotel-posts-all.xml'?2:1),'repaired_xml_price_missing');
+    $third=reliability_route_pass($state,3);
+    reliability_check($third['unchanged_pairs']===10&&$f['post_calls']===10&&$f['feed_calls']===2
+        &&array_intersect_key($state,$holds)===$holds&&$state['pending']===null&&!isset($state['feed_batch']),'route_replay_or_holds_changed');
+}
+reliability_route_test('all','telegram');
+reliability_route_test('public','max');
+reliability_route_test('registry','telegram');
+reliability_route_test('provider','telegram');
+reliability_route_test('provider','max');
+reliability_route_test('unavailable','max');
+foreach(['malformed','duplicate','unreachable','unresolved'] as $fault)reliability_route_test($fault,'telegram');
+$widget='<div data-post="example/15"><a class="tgme_widget_message_date" href="https://t.me/example/15">date</a></div>';
+reliability_check(hook_route_telegram_url($widget,'example','15')==='https://t.me/example/15','tg_route_not_read');
+reliability_reject(static fn()=>hook_route_telegram_url($widget,'example','16'),'hook_route_telegram_unavailable');
+reliability_reject(static fn()=>hook_route_telegram_url($widget.$widget,'example','15'),'hook_route_telegram_unavailable');
+reliability_reject(static fn()=>hook_route_provider(['posts'=>['max'=>'https://max.ru/demo/1']],[],time()+5),'hook_route_deadline');
+$secret='https://example.test/5?token=dummy';
+try{
+    hook_route_check('telegram','provider','https://t.me/anytour/17',$secret);
+    throw new RuntimeException('query_mismatch_accepted');
+}catch(HookRouteMismatch $conflict){
+    reliability_check($conflict->evidence['actual_url']==='sha256:'.hash('sha256',$secret),'raw_query_in_receipt');
+}
+// Recreate the distinct ad and edit destinations involved in the two original incidents.
+foreach([2458,50261] as $tv){
+    [$old,$new]=monitor_hook_telegram_redirect($tv);
+    $posts=['max'=>'https://max.ru/example/1','telegram'=>$old];
+    $maxAd='https://max.ru/example_bot?startapp=ad';
+    $binding=['tourvisor_hotel_id'=>$tv,'posts'=>$posts,'destinations'=>['max'=>$maxAd,'telegram'=>$old],
+        'offer_ids'=>['telegram'=>'tg_'.$tv,'max'=>'max_'.$tv]];
+    $row=['tourvisor_hotel_id'=>$tv,'posts'=>$posts,'feed_binding'=>$binding];
+    $index=['hotel-posts-max.xml'=>['max_'.$tv=>$maxAd],'hotel-posts-telegram.xml'=>['tg_'.$tv=>$new],
+        'hotel-posts-all.xml'=>['max_'.$tv=>$maxAd,'tg_'.$tv=>$new]];
+    $registry=static fn(int $id)=>['state'=>'sent','project_key'=>'anytour','platform'=>'telegram',
+        'channel_id'=>'-1001845835645','publication_id'=>$id,'external_message_id'=>basename($new),
+        'snapshot'=>['post_url'=>$new,'metadata'=>['hotel_catalog_id'=>$tv]]];
+    $routed=hook_route_row($row,['local'=>$index,'public'=>$index],$registry);
+    reliability_check($routed['posts']===$posts&&$routed['feed_binding']['destinations']===['max'=>$maxAd,'telegram'=>$new],
+        'transferred_destination_replaced_edit_target');
+    $context=['max'=>['publication_id'=>101,'snapshot'=>['post_url'=>$posts['max']]],
+        'telegram'=>['publication_id'=>102,'snapshot'=>['post_url'=>$old]]];
+    $GLOBALS['batchFixture']['provider_reads']=[];
+    hook_route_provider($routed,$context,null);
+    reliability_check($GLOBALS['batchFixture']['provider_reads']===[101,102,$new],'transferred_post_not_verified');
+    $changed=$index;$changed['hotel-posts-all.xml']['tg_'.$tv]=$old;
+    reliability_reject(static fn()=>hook_route_row($row,['local'=>$index,'public'=>$changed],$registry),'route_mismatch_hold');
+}
+echo 'MONITOR_PRICE_ROUTE_OK surfaces=all,public_max,registry,provider_tg,provider_max first=9 catchup=1 replay=0' . PHP_EOL;
+
 echo 'MONITOR_PRICE_FEED_BATCH_FIXTURE '.json_encode($comparison,JSON_THROW_ON_ERROR)."\n";
 echo 'MONITOR_PRICE_RELIABILITY_OK checks='.$checks.' history_bytes='.$largeBytes." local_fixture_only=1 production_writes=0\n";
