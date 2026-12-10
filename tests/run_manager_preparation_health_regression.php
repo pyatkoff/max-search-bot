@@ -49,7 +49,20 @@ try {
 <?php
 $mode=$argv[0]; // mode is supplied by an isolated fixture file, never a production option.
 if (is_file(__DIR__.'/fail')) throw new RuntimeException('PRIVATE BOOTSTRAP ERROR');
-class ConversationDb {public static function connection(){return new class {function prepare($sql){return new class {function execute($args){} function fetchAll($mode){return [1];}};}};}}
+class ConversationDb {public static function connection(){
+    if(is_file(__DIR__.'/trace-fail')){
+        echo "telemetry unavailable\n";
+        throw new RuntimeException('fixture telemetry wait or failure');
+    }
+    return new class {
+        function prepare($sql){
+            return new class {
+                function execute($args){}
+                function fetchAll($mode){return [1];}
+            };
+        }
+    };
+}}
 class ProjectAccessService {public static function initializeReadOnly(){}}
 class ProjectConfig {public static function projectId(){return is_file(__DIR__.'/native')?'anytour':'legacy';}}
 class ManagerPreparationOAuth {
@@ -64,9 +77,23 @@ class ManagerPreparationMcpService {
     public function __construct($pdo=null,private $connectionActive=null){if(!is_callable($connectionActive))throw new RuntimeException('PRIVATE MISSING AUTHORITY');}
     public function hasActiveSubscriptions(){return ($this->connectionActive)(str_repeat('a',32),1)&&!is_file(__DIR__.'/waiting');}public function deliverPending(){return ['subscriptions'=>1,'accepted'=>0,'retried'=>0,'stopped'=>0,'unchanged'=>1];}}
 class ManagerDraftPilotCollector {public static function collect($pdo,$cohort,$limit){return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'conversations'=>[]];}}
-class ManagerPreparedReplyService {public static function collectAndEnqueue($cohort,$automatic=false){if(is_file(__DIR__.'/enqueuefail'))return ['ok'=>false,'stage'=>'enqueue'];if(is_file(__DIR__.'/collectionfail'))return ['ok'=>false];return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'queue'=>['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0]];}public static function pending($automatic=false){return ['ok'=>true,'jobs'=>[['job_id'=>'synthetic']]];}}
+class ManagerPreparedReplyService {public static function collectAndEnqueue($cohort,$automatic=false){if(is_file(__DIR__.'/enqueuefail'))return ['ok'=>false,'stage'=>'enqueue'];if(is_file(__DIR__.'/collectionfail'))return ['ok'=>false];return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'queue'=>['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0]];}public static function pending($automatic=false){return ['ok'=>true,'jobs'=>[['job_id'=>'synthetic']]];}
+    public static function inboundQuietGate(int $conversation,int $message): array {
+        if($conversation!==101||$message!==2)throw new RuntimeException('unexpected open input');
+        return ['message'=>$message,'remaining_ms'=>0];
+    }
+}
 class ManagerAutomaticDraftService {
+    public static function request(int $conversation,int $message): ?string {
+        return $conversation===101&&$message===2?'synthetic':null;
+    }
     public static function run(string $job, bool $fast, ?array $trigger=null): array {
+        if(($GLOBALS['argv'][1]??null)==='open'){
+            $expected=is_file(__DIR__.'/trace-fail')?'event':null;
+            if($job!=='synthetic'||!$fast||($trigger[0]??null)!==$expected)throw new RuntimeException('unexpected open request');
+            echo "open draft worker called\n";
+            return ['state'=>'ready','calls'=>1,'fallback'=>0];
+        }
         $timestamp=$trigger[1]??null;
         $now=(int)(microtime(true)*1000);
         if($job!=='synthetic'||!$fast||($trigger[0]??null)!=='cron'||!is_int($timestamp)||$timestamp<1||$timestamp>$now){
@@ -77,6 +104,19 @@ class ManagerAutomaticDraftService {
 }
 PHP;
     file_put_contents($app.'/config.php',$fixture);
+    $script=escapeshellarg(PHP_BINARY).' '.escapeshellarg($app.'/tools/manager_prepared_replies.php');
+    foreach(['absent'=>'','future'=>(string)((int)(microtime(true)*1000)+60_000),'malformed'=>'bad','zero'=>'0'] as $label=>$stamp){
+        $out=[];$code=-1;
+        $argument=$stamp===''?'':' '.escapeshellarg($stamp);
+        exec($script.' open 101 2'.$argument.' 2>&1',$out,$code);
+        healthCheck('real CLI processes open with '.$label.' telemetry stamp',$code===0&&$out===['open draft worker called']);
+    }
+    file_put_contents($app.'/trace-fail','1');
+    $past=(string)((int)(microtime(true)*1000)-1000);
+    $out=[];$code=-1;exec($script.' open 101 2 '.escapeshellarg($past).' 2>&1',$out,$code);
+    healthCheck('open processes the draft before attempting unavailable telemetry',
+        $code===0&&($out[0]??null)==='open draft worker called'&&in_array('telemetry unavailable',$out,true));
+    unlink($app.'/trace-fail');
     $checkpoint=$tmp.'/max-search-bot-private-logs/manager_preparation_health.json';
     foreach (['ok'=>0,'native'=>0,'waiting'=>0,'authfail'=>1,'collectionfail'=>1,'enqueuefail'=>1,'fail'=>1] as $mode=>$expected) {
         if ($mode!=='ok') file_put_contents($app.'/'.$mode,'1');

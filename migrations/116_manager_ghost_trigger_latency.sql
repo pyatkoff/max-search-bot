@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS manager_ghost_trigger_latency (
     sol_request_ms BIGINT UNSIGNED NULL,
     ready_ms BIGINT UNSIGNED NULL,
     has_draft TINYINT UNSIGNED NULL,
-    shown_ms BIGINT UNSIGNED NULL,
     job_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     PRIMARY KEY (incoming_message_id, trigger_source, trigger_attempt_ms),
     KEY manager_ghost_trigger_window (trigger_attempt_ms),

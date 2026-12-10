@@ -795,6 +795,12 @@ the end of the observation window. Unobserved acceptance has no rejection label.
 reads a bounded attempt cohort and emits aggregate stage timings in milliseconds
 by MAX/Telegram, queue lane and `event`/`cron`. The webhook attempt precedes
 CLI startup and the worker normally enters before the series quiet period ends.
+Event lane comes from the inbound routing decision. Cron lane comes from the
+conversation status at its quiet gate. Both retain the saved quiet period when
+the dialogue is assigned after the message arrives.
+The CLI captures attempt timestamps in memory and writes them after the open
+worker or the cron batch finishes draft processing. The reader matches the
+existing validated browser event by job and conversation.
 The cron attempt measures local job handoff inside the running tick. The
 event worker also measures job lookup and possible enqueue as one interval.
 A separate stop reason records a rejected job lookup, a still-open quiet

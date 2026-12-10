@@ -1039,15 +1039,23 @@ function preparedReplyGhostAudit(): void
                     incoming_message_id INTEGER,trigger_source TEXT,trigger_attempt_ms INTEGER,worker_enter_ms INTEGER,
                     saved_ms INTEGER,series_end_ms INTEGER,queue_lane TEXT,job_lookup_started_ms INTEGER,
                     job_lookup_finished_ms INTEGER,stop_stage TEXT,claimed_ms INTEGER,sol_request_ms INTEGER,
-                    ready_ms INTEGER,has_draft INTEGER,shown_ms INTEGER,job_id TEXT UNIQUE,
+                    ready_ms INTEGER,has_draft INTEGER,job_id TEXT UNIQUE,
                     PRIMARY KEY(incoming_message_id,trigger_source,trigger_attempt_ms))');
             }
-            $clock=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>1000],$now-3005,$now-3014);
+            $clock=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>2500],$now-3005,$now-3014);
             $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote(json_encode($clock,JSON_THROW_ON_ERROR))." WHERE id=2");
-            ManagerGhostTriggerLatency::attempt(2,'event',$now-3000,saved:$now-3002,lane:'mine');
-            // A second event enters before the parent persists its acknowledgement.
+            $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+            $waitingGate=ManagerPreparedReplyService::inboundQuietGate(101,2);
+            ManagerGhostTriggerLatency::attempt(2,'event',$now-3000,saved:$now-3002,lane:'waiting');
+            // The dialogue is taken before the second worker enters and its parent writes.
+            $pdo->mutate("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
+            $assignedGate=ManagerPreparedReplyService::inboundQuietGate(101,2);
             ManagerGhostTriggerLatency::attempt(2,'event',$now-2800,$now-2750);
-            ManagerGhostTriggerLatency::attempt(2,'event',$now-2800,saved:$now-3002,lane:'mine');
+            ManagerGhostTriggerLatency::input($assignedGate,'event',$now-2800);
+            ManagerGhostTriggerLatency::attempt(2,'event',$now-2800,saved:$now-3002,lane:'waiting');
+            preparedReplyCheck('taking the dialogue changes the observed status without changing the quiet window',
+                $waitingGate['queue_lane']==='waiting'&&$assignedGate['queue_lane']==='mine'
+                &&$waitingGate['series_end_ms']===$now-505&&$assignedGate['series_end_ms']===$waitingGate['series_end_ms']);
         }
         $job=ManagerAutomaticDraftService::request(101,2);
         if($trace){
@@ -1060,17 +1068,21 @@ function preparedReplyGhostAudit(): void
             } finally {ManagerPreparedReplyService::releaseGeneration(101);}
             ManagerGhostTriggerLatency::decision(2,'event',$now-2800,null,$now-1800,$now-1750);
         }
-        preparedReplyCheck($status.' uses one Sol proposal',is_string($job)
-            &&ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$draft],
-                trigger:$trace?['cron',$now]:null)['state']==='ready');
+        if($trace)ManagerGhostTriggerLatency::deferWrites();
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$draft],
+            trigger:$trace?['cron',$now]:null);
+        preparedReplyCheck($status.' uses one Sol proposal',$run['state']==='ready'&&$run['calls']===1);
         $pdo->guard=false;
         try{
             preparedReplyCheck($status.' acceptance cannot precede a visible impression',
                 !ManagerGhostTextTelemetry::record(101,1,2,'accepted')&&ManagerGhostTextTelemetry::record(101,1,2,'shown'));
             if($trace){
+                preparedReplyCheck('draft processing and browser receipt complete before cron telemetry writes',
+                    (int)$pdo->query("SELECT COUNT(*) FROM manager_ghost_trigger_latency WHERE trigger_source='cron'")->fetchColumn()===0);
+                ManagerGhostTriggerLatency::flushWrites();
                 $stats=ManagerGhostTriggerLatency::stats($pdo,intdiv($now-4000,1000),intdiv($now,1000)+5);
                 $channel=array_values($stats['groups'])[0];
-                $events=$channel['mine']['event'];
+                $events=$channel['waiting']['event'];
                 $cron=$channel['mine']['cron'];
                 preparedReplyCheck('event attempt without entry stays visible; child entry survives a late parent write',
                     $events['attempts']===2&&$events['counts']['worker_enter_ms']===1

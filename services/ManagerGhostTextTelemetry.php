@@ -50,7 +50,6 @@ final class ManagerGhostTextTelemetry
             $shown=$event==='shown'?ManagerGhostTriggerLatency::now():null;
             ConversationControlService::event($cid,$type,'manager',$manager,['job_id'=>$job]+($shown===null?[]:['shown_ms'=>$shown]));
             $pdo->commit();
-            if($shown!==null)ManagerGhostTriggerLatency::shown($job,$shown);
             return true;
         } finally {
             if($pdo->inTransaction())$pdo->rollBack();

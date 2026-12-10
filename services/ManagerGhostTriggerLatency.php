@@ -5,6 +5,34 @@ declare(strict_types=1);
 /** Private timings. A missing telemetry table or a failed write cannot stop draft preparation. */
 final class ManagerGhostTriggerLatency
 {
+    /** @var list<Closure>|null */
+    private static ?array $pending = null;
+
+    public static function deferWrites(): void
+    {
+        self::$pending = [];
+    }
+
+    public static function flushWrites(): void
+    {
+        $pending = self::$pending ?? [];
+        self::$pending = null;
+        foreach ($pending as $write) self::write($write);
+    }
+
+    private static function write(Closure $write): void
+    {
+        if (self::$pending !== null) {
+            self::$pending[] = $write;
+            return;
+        }
+        try {
+            $write();
+        } catch (Throwable $ignored) {
+            // Draft processing is independent of telemetry.
+        }
+    }
+
     public static function now(): int
     {
         return (int)(microtime(true)*1000);
@@ -12,7 +40,7 @@ final class ManagerGhostTriggerLatency
 
     public static function attempt(int $message, string $source, int $attempt, ?int $entered=null, ?int $saved=null, ?string $lane=null): void
     {
-        try {
+        self::write(static function () use ($message,$source,$attempt,$entered,$saved,$lane): void {
             $pdo=ConversationDb::connection();
             $insert=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'INSERT OR IGNORE':'INSERT IGNORE';
             $q=$pdo->prepare("$insert INTO manager_ghost_trigger_latency
@@ -23,63 +51,66 @@ final class ManagerGhostTriggerLatency
                 queue_lane=COALESCE(queue_lane,?)
                 WHERE incoming_message_id=? AND trigger_source=? AND trigger_attempt_ms=?');
             $q->execute([$entered,$saved,$lane,$message,$source,$attempt]);
-        }catch(Throwable $ignored){/* Draft processing is independent of telemetry. */}
+        });
     }
 
     public static function input(array $gate, string $source, int $attempt): void
     {
-        try {
+        self::write(static function () use ($gate,$source,$attempt): void {
             $q=ConversationDb::connection()->prepare('UPDATE manager_ghost_trigger_latency
                 SET series_end_ms=?,queue_lane=COALESCE(queue_lane,?)
                 WHERE incoming_message_id=? AND trigger_source=? AND trigger_attempt_ms=? AND series_end_ms IS NULL');
-            $q->execute([$gate['series_end_ms'],$gate['queue_lane'],
+            // Event lane comes from the inbound routing decision, even if the worker starts first.
+            $q->execute([$gate['series_end_ms'],$source==='cron'?$gate['queue_lane']:null,
                 $gate['message'],$source,$attempt]);
-        }catch(Throwable $ignored){}
+        });
     }
 
     public static function decision(int $message, string $source, int $attempt, ?string $stop,
         ?int $lookupStarted=null, ?int $lookupFinished=null): void
     {
-        try {
+        self::write(static function () use ($message,$source,$attempt,$stop,$lookupStarted,$lookupFinished): void {
             $q=ConversationDb::connection()->prepare('UPDATE manager_ghost_trigger_latency SET
                 stop_stage=COALESCE(stop_stage,?),job_lookup_started_ms=COALESCE(job_lookup_started_ms,?),
                 job_lookup_finished_ms=COALESCE(job_lookup_finished_ms,?)
                 WHERE incoming_message_id=? AND trigger_source=? AND trigger_attempt_ms=?');
             $q->execute([$stop,$lookupStarted,$lookupFinished,$message,$source,$attempt]);
-        }catch(Throwable $ignored){}
+        });
     }
 
     public static function claimed(string $job, array $gate, string $source, int $attempt, int $claimed): void
     {
-        try {
+        self::write(static function () use ($job,$gate,$source,$attempt,$claimed): void {
             $q=ConversationDb::connection()->prepare('UPDATE manager_ghost_trigger_latency SET job_id=?,claimed_ms=?
                 WHERE incoming_message_id=? AND trigger_source=? AND trigger_attempt_ms=? AND job_id IS NULL');
             $q->execute([$job,$claimed,$gate['message'],$source,$attempt]);
-        }catch(Throwable $ignored){}
+        });
     }
 
     public static function outcome(string $job, ?int $request, ?int $ready, bool $draft): void
     {
-        try {
+        self::write(static function () use ($job,$request,$ready,$draft): void {
             $q=ConversationDb::connection()->prepare('UPDATE manager_ghost_trigger_latency SET sol_request_ms=?,ready_ms=?,has_draft=? WHERE job_id=?');
             $q->execute([$request,$ready,$ready===null?null:(int)$draft,$job]);
-        }catch(Throwable $ignored){}
-    }
-
-    public static function shown(string $job, int $shown): void
-    {
-        try {
-            $q=ConversationDb::connection()->prepare('UPDATE manager_ghost_trigger_latency SET shown_ms=?
-                WHERE job_id=? AND shown_ms IS NULL');
-            $q->execute([$shown,$job]);
-        }catch(Throwable $ignored){}
+        });
     }
 
     /** Aggregate only. The window is an attempt cohort and includes attempts without a claim or a render. */
     public static function stats(PDO $pdo, int $from, int $until): array
     {
         if($from<1||$until<=$from||$until-$from>86400)throw new InvalidArgumentException('invalid_window');
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $payload="CASE WHEN JSON_VALID(v.payload_json) THEN v.payload_json ELSE '{}' END";
+        $job="JSON_EXTRACT($payload,'$.job_id')";
+        $stamp="JSON_EXTRACT($payload,'$.shown_ms')";
+        $isInteger=$mysql?"JSON_TYPE($stamp)='INTEGER'":"JSON_TYPE($payload,'$.shown_ms')='integer'";
+        if($mysql)$job="JSON_UNQUOTE($job)";
+        $stamp=$mysql?"CAST($stamp AS SIGNED)":$stamp;
         $q=$pdo->prepare("SELECT t.*,m.channel,m.metadata_json,s.input_tokens,s.cached_tokens,s.fallback_attempted,
+                (SELECT MIN($stamp) FROM conversation_events v
+                    WHERE v.conversation_id=m.conversation_id AND v.actor_type='manager'
+                    AND v.event_type='manager_ghost_shown' AND $job=t.job_id AND $isInteger
+                    AND $stamp>=t.claimed_ms) AS shown_ms,
                 COALESCE(t.saved_ms,(SELECT MIN(e.saved_ms) FROM manager_ghost_trigger_latency e
                     WHERE e.incoming_message_id=t.incoming_message_id AND e.trigger_source='event')) AS observed_saved_ms
             FROM manager_ghost_trigger_latency t
