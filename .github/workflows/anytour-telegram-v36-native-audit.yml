@@ -9,7 +9,7 @@ permissions:
   issues: read
 jobs:
   publish-step3:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8' && github.run_attempt == 1
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '7653f0b00553d62384ae630bb3c51eb3f632f9e3' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -42,7 +42,7 @@ jobs:
               assert r['offer_id']==f"tg_{r['tvid']}" and r['path']=='.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
               url='https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
               with urllib.request.urlopen(url,timeout=15) as result:
-                  assert result.geturl()==url and result.status==120
+                  assert result.geturl()==url and result.status==200
                   b=result.read(3_000_001)
               assert b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)<=3_000_000 and hashlib.sha256(b).hexdigest()==r['sha256'],r['offer_id']
           with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
