@@ -15,6 +15,9 @@ on:
       backend:
         description: Full server coverage or an exact audited component profile
         value: ${{ jobs.scope.outputs.backend }}
+      visual:
+        description: Full visual policy or an exact current-base documentation-only proof
+        value: ${{ jobs.scope.outputs.visual }}
 
 permissions:
   contents: read
@@ -28,6 +31,7 @@ jobs:
       tour-proof: ${{ steps.scope.outputs.tour-proof }}
       hotel-proof: ${{ steps.scope.outputs.hotel-proof }}
       backend: ${{ steps.scope.outputs.backend }}
+      visual: ${{ steps.scope.outputs.visual }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,9 +53,28 @@ jobs:
         run: |
           result="$(node tools/ci_change_scope.js)"
           printf '%s\n' "$result"
+          # A new shortcut is usable only when the trusted base implements the
+          # same policy and independently returns identical current-tree proof.
+          if [ "$(CI_SCOPE_RESULT="$result" node -e 'process.stdout.write(JSON.parse(process.env.CI_SCOPE_RESULT).visual || "full")')" = documentation-only ]; then
+            base="$(CI_SCOPE_RESULT="$result" node -e 'const p=JSON.parse(process.env.CI_SCOPE_RESULT).visualProof;if(!p||!/^[a-f0-9]{40}$/.test(p.base))process.exit(1);process.stdout.write(p.base)')"
+            policy="$(mktemp)"
+            trap 'rm -f "$policy"' EXIT
+            git show "$base:tools/ci_change_scope.js" > "$policy"
+            trusted="$(env -u GITHUB_OUTPUT node "$policy")"
+            CI_SCOPE_RESULT="$result" BASE_SCOPE_RESULT="$trusted" node -e '
+              const a=JSON.parse(process.env.CI_SCOPE_RESULT), b=JSON.parse(process.env.BASE_SCOPE_RESULT);
+              if(a.visual!=="documentation-only" || b.visual!==a.visual ||
+                 a.mode!=="full" || b.mode!==a.mode ||
+                 a.proveTourSelection!==false || b.proveTourSelection!==false ||
+                 a.proveHotelCatalogue!==false || b.proveHotelCatalogue!==false ||
+                 !a.visualProof || !b.visualProof ||
+                 !require("node:util").isDeepStrictEqual(a.visualProof,b.visualProof))process.exit(1);
+            '
+          fi
           CI_SCOPE_RESULT="$result" node -e '
             const result = JSON.parse(process.env.CI_SCOPE_RESULT);
             const backend = result.mode === "tour-selection" && result.backend === "selection-style" ? "selection-style" :
               result.mode === "full" && ["workspace-style", "hotel-catalogue-data", "telegram-public-observer"].includes(result.backend) ? result.backend : "full";
-            require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, `backend=${backend}\n`);
+            const visual = result.visual === "documentation-only" ? result.visual : "full";
+            require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, `backend=${backend}\nvisual=${visual}\n`);
           '

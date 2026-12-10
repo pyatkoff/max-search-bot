@@ -61,7 +61,7 @@ jobs:
 
   selection:
     needs: change-scope
-    if: needs.change-scope.outputs.mode == 'full'
+    if: needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.visual == 'full'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
@@ -335,7 +335,7 @@ jobs:
   # Preserve the existing per-engine check contexts and canonical artifacts.
   # No flat merge of reports or PNGs from different isolated browser runners.
   browser-tests:
-    if: always() && needs.change-scope.result == 'success' && needs.change-scope.outputs.mode == 'full'
+    if: always() && needs.change-scope.result == 'success' && needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.visual == 'full'
     needs: [change-scope, selection, browser-parts]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -386,7 +386,7 @@ jobs:
 
   firefox-history:
     needs: change-scope
-    if: needs.change-scope.outputs.mode == 'full'
+    if: needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.visual == 'full'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
@@ -437,7 +437,7 @@ jobs:
 
   firefox-notifications:
     needs: change-scope
-    if: needs.change-scope.outputs.mode == 'full'
+    if: needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.visual == 'full'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
@@ -703,8 +703,18 @@ jobs:
           OAUTH_RESULT: ${{ needs.oauth-browser.result }}
           TOUR_RESULT: ${{ needs.tour-browser.result }}
           TOUR_PROOF: ${{ needs.change-scope.outputs.tour-proof }}
+          VISUAL_SCOPE: ${{ needs.change-scope.outputs.visual }}
         run: |
           test "$SCOPE_RESULT" = success
+          if test "$VISUAL_SCOPE" = documentation-only; then
+            test "$CI_MODE:$TOUR_PROOF" = full:false
+            test "$FULL_RESULT" = skipped
+            test "$OAUTH_RESULT" = skipped
+            test "$TOUR_RESULT" = skipped
+            echo "Current-base documentation-only proof; no native visual assertions applicable."
+            exit 0
+          fi
+          test "$VISUAL_SCOPE" = full
           case "$CI_MODE:$TOUR_PROOF" in
             oauth:false)
               test "$OAUTH_RESULT" = success

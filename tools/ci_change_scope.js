@@ -2,6 +2,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { isDeepStrictEqual } = require('node:util');
 
@@ -348,6 +349,16 @@ function workspaceStyleOnlyChanges(changes) {
     change.oldMode === '100644' && change.newMode === '100644';
 }
 
+// The only initial fast visual profile is an existing prose-only Manager
+// architecture document that currently matches the broad manager/** trigger.
+// No directory-wide exemption for PHP, tests, instructions or unknown paths.
+function visualDocumentationOnly(changes) {
+  return Array.isArray(changes) && changes.length === 1 &&
+    changes[0]?.path === 'manager/ARCHITECTURE.md' &&
+    changes[0].status === 'M' && changes[0].oldMode === '100644' &&
+    changes[0].newMode === '100644' && changes[0].previousPath === undefined;
+}
+
 function selectScope(env = process.env) {
   if (env.GITHUB_EVENT_NAME !== 'pull_request') return full('not_pull_request');
   if (!env.GITHUB_EVENT_PATH) return full('missing_event_path');
@@ -398,7 +409,8 @@ function selectScope(env = process.env) {
         }
       }
     }
-    const changes = parseRawDiff(git(['diff', '--raw', '-z', '--no-renames', '--no-abbrev', base, head]));
+    const rawDiff = git(['diff', '--raw', '-z', '--no-renames', '--no-abbrev', base, head]);
+    const changes = parseRawDiff(rawDiff);
     // A forced full result still commissions changed CI rules from this diff.
     const result = snapshotFallback ? full(snapshotFallback) : classifySelectionCompanionChanges(changes, () => [
       git(['show', `${base}:${PUBLIC_MANIFEST}`]), git(['show', `${head}:${PUBLIC_MANIFEST}`])
@@ -419,7 +431,21 @@ function selectScope(env = process.env) {
       hotelCatalogueAddition(changes, (side, file) => git(['show', `${side === 'base' ? base : head}:${file}`]));
     const telegramObserver = !snapshotFallback && baseRef === 'main' && result.mode === 'full' &&
       telegramPublicObserverOnly(changes);
+    // The checked tree must match the exact current-base PR head. Missing,
+    // manual, stale, mixed or policy-changing inputs never get a fast profile.
+    let visualProof = null;
+    if (!snapshotFallback && baseRef === 'main' && result.mode === 'full' &&
+        visualDocumentationOnly(changes)) {
+      const tested = env.GITHUB_SHA;
+      if (typeof tested === 'string' && /^[a-f0-9]{40}$/.test(tested) &&
+          git(['rev-parse', '--verify', tested + '^{commit}']).trim() === tested &&
+          git(['rev-parse', tested + '^{tree}']).trim() === git(['rev-parse', head + '^{tree}']).trim()) {
+        visualProof = { base, head, tested,
+          diffSha256: createHash('sha256').update(rawDiff).digest('hex') };
+      }
+    }
     return { ...result,
+      ...(visualProof ? { visual: 'documentation-only', visualProof } : {}),
       reason: telegramObserver ? 'bounded_telegram_public_observer' : hotelData ? 'bounded_hotel_catalogue_addition' : workspaceStyle ? 'bounded_workspace_style_only' : result.reason,
       backend: result.mode === 'tour-selection' && selectionStyleOnlyChanges(changes) ? 'selection-style' :
         workspaceStyle ? 'workspace-style' : hotelData ? 'hotel-catalogue-data' :
@@ -443,4 +469,4 @@ if (require.main === module) {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-module.exports = { TOUR_SELECTION_PATHS, classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, publicManifestVersionOnlyChange, classifySelectionCompanionChanges, selectionStyleOnlyChanges, workspaceStyleOnlyChanges, hotelCatalogueAddition, telegramPublicObserverOnly, selectScope };
+module.exports = { TOUR_SELECTION_PATHS, classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, publicManifestVersionOnlyChange, classifySelectionCompanionChanges, selectionStyleOnlyChanges, workspaceStyleOnlyChanges, hotelCatalogueAddition, telegramPublicObserverOnly, visualDocumentationOnly, selectScope };
