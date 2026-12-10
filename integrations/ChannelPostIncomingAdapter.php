@@ -157,7 +157,8 @@ final class ChannelPostIncomingAdapter
     {
         $text = $message['text'] ?? $message['caption'] ?? '';
         if (!is_string($text)) return null;
-        $approvedVideo = self::approvedAloftVideo($message, $text);
+        $aloftVideo = self::approvedAloftVideo($message, $text);
+        $approvedVideo = $aloftVideo ?? self::approvedV36Video($message);
         $media = []; $reason = ''; $photo = null;
         foreach ((array)($message['photo'] ?? []) as $size) {
             if (!is_array($size) || !is_string($size['file_id'] ?? null) || !is_string($size['file_unique_id'] ?? null)) { $reason = 'image_stable_id_missing'; continue; }
@@ -185,7 +186,7 @@ final class ChannelPostIncomingAdapter
         elseif (preg_match('/\A-100([1-9][0-9]*)\z/', $chatId, $match) && preg_match('/\A[1-9][0-9]*\z/', $messageId)) $url = 'https://t.me/c/' . $match[1] . '/' . $messageId;
         $metadata = ['capability' => $reason === '' ? 'supported' : 'requires_attention', 'capability_reason' => $reason,
             'media_group_id' => (string)($message['media_group_id'] ?? ''), 'actual_message_id' => $messageId];
-        if ($approvedVideo !== null && $reason === '') $metadata['hotel_catalog_id'] = 61159;
+        if ($aloftVideo !== null && $reason === '') $metadata['hotel_catalog_id'] = 61159;
         return [
             'text' => $text, 'format' => 'native', 'attachments' => $media,
             'markup' => $message['entities'] ?? $message['caption_entities'] ?? [], 'keyboard' => $keyboard,
@@ -362,6 +363,21 @@ final class ChannelPostIncomingAdapter
             'keyboard'=>$keyboard, 'observation_kind'=>'public_read', 'channel_id'=>'-1001845835645',
             'actual_message_id'=>'1678', 'hotel_catalog_id'=>61159,
         ];
+    }
+
+    private static function approvedV36Video(array $message): ?array
+    {
+        $video = $message['video'] ?? null;
+        if (!is_array($video) || isset($message['photo']) || !empty($message['has_protected_content'])
+            || !empty($message['is_paid_post']) || !empty($message['media_group_id'])
+            || !is_string($video['file_id'] ?? null) || !preg_match('/\A[A-Za-z0-9_-]{8,1024}\z/D', $video['file_id'])
+            || !is_string($video['file_unique_id'] ?? null) || !preg_match('/\A[A-Za-z0-9_-]{5,160}\z/D', $video['file_unique_id'])) {
+            return null;
+        }
+        require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
+        if (!AnyTourPublisherV36WavePlan::matchesPreservingVideoObservation($message)) return null;
+        return ['type'=>'video', 'provider'=>'telegram', 'telegram_file_id'=>$video['file_id'],
+            'file_unique_id'=>$video['file_unique_id']];
     }
 
     /** The explicit Aloft archive edit preserves this one existing video. */

@@ -627,7 +627,7 @@ function parseTransferPublicWidget(string $body, string $channel, string $messag
             'url_sha256' => hash('sha256', $href)];
     }
     return ['url' => $url, 'caption' => $caption, 'caption_sha256' => hash('sha256', $caption),
-        'html_sha256' => hash('sha256', $body), 'published_at' => $dates->item(0)->getAttribute('datetime'),
+        'html_sha256' => hash('sha256', $body), 'caption_markup_sha256' => hash('sha256', $html), 'published_at' => $dates->item(0)->getAttribute('datetime'),
         'published_unixtime' => (new DateTimeImmutable($dates->item(0)->getAttribute('datetime')))->getTimestamp(),
         'single_photo' => $single && $photoUrl !== '', 'photo_url' => $photoUrl,
         'photo_marker_sha256' => $marker !== '' ? hash('sha256', $marker) : null, 'buttons' => $buttons]
@@ -665,7 +665,9 @@ function transferVideoWidgetEvidence(DOMXPath $xp, \DOMElement $node, \DOMElemen
         && !array_intersect(['user','pass','port','fragment'], array_keys($media)), $reason);
     $links = [];
     foreach ($xp->query('.//a[@href]', $caption) as $link) $links[] = $link->getAttribute('href');
-    return ['video_duration'=>$seconds, 'video_preimage_sha256'=>hash('sha256', json_encode(
+    return ['video_duration'=>$seconds, 'video_media_sha256'=>hash('sha256', json_encode(
+        [$url, $media['path'], $seconds], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+        'video_preimage_sha256'=>hash('sha256', json_encode(
         ['telegram-video-preimage-v1', $url, $media['path'], $seconds, $links],
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR))];
 }

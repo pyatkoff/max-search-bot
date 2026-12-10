@@ -39,8 +39,13 @@ try {
     TelegramWebhookHandler::dispatchUpdate($update);
     if (class_exists('ChannelPostRuntime')&&ChannelPostRuntime::storageFailed('telegram')) throw new RuntimeException('channel_post_storage_unavailable');
     echo json_encode(['ok'=>true]);
-    if (class_exists('ChannelPostRuntime')&&ChannelPostIncomingAdapter::isChannelUpdate('telegram',$update)) {
-        if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+    $finishChannel = class_exists('ChannelPostRuntime')&&ChannelPostIncomingAdapter::isChannelUpdate('telegram',$update);
+    if (class_exists(ManagerAutomaticDraftDispatch::class,false)) {
+        ManagerAutomaticDraftDispatch::afterResponse($finishChannel);
+    } elseif ($finishChannel && function_exists('fastcgi_finish_request')) {
+        @fastcgi_finish_request();
+    }
+    if ($finishChannel) {
         ChannelPostRuntime::finish('telegram');
     }
 } catch (Throwable $e) {

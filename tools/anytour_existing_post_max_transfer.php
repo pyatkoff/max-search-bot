@@ -33,7 +33,7 @@ function maxTransferPlan(string $root, string $approvedDigest): array
     return json_decode($bytes, true, 16, JSON_THROW_ON_ERROR);
 }
 
-function maxTransferRead(array $row): array
+function maxTransferRead(array $row, array $allowedMedia = ['image']): array
 {
     $response = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages/'.$row['message_id'], [], null);
     $message = $response['data'] ?? null;
@@ -44,8 +44,9 @@ function maxTransferRead(array $row): array
         && ($message['url'] ?? '') === $row['url'], 'max_transfer_native_identity_mismatch');
     $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message);
     requirePost(is_array($snapshot) && ($snapshot['metadata']['capability'] ?? '') === 'supported'
-        && count($snapshot['attachments']) === 1 && ($snapshot['attachments'][0]['type'] ?? '') === 'image',
-        'max_transfer_native_photo_unconfirmed');
+        && count($snapshot['attachments']) === 1
+        && in_array($snapshot['attachments'][0]['type'] ?? '', $allowedMedia, true),
+        $allowedMedia === ['image'] ? 'max_transfer_native_photo_unconfirmed' : 'max2_wave_single_media_unconfirmed');
     return [$message, $snapshot];
 }
 
@@ -259,9 +260,357 @@ function applyMaxTransfer(string $root, array $plan, string $applicationSha, str
     }
 }
 
+
+const MAX2_FIRST_HOTEL = 127349;
+const MAX2_FIRST_MID = 'mid.ffffbe59992f6fed019f0d62d9545fd5';
+
+function maxSecondChannelApplyRow(ChannelPostRegistryService $registry, array $row, array $target,
+    array $before, array $card, string $digest, string $root, string $applicationSha, array &$result): array
+{
+    $anchor = $row['mid'] === MAX2_FIRST_MID;
+    $desired = $anchor ? $before : $card;
+    $media = $desired['attachments'][0];
+    $text = $anchor ? null : $card['text'];
+    $desired['post_url'] = $before['post_url'];
+    $desired['published_at'] = $before['published_at'];
+    $desired['raw_body'] = $before['raw_body'];
+    $desired['keyboard'] = [];
+    if (!$anchor) {
+        $desired['markup'] = [];
+        $desired['metadata']['link'] = $before['metadata']['link'] ?? null;
+    }
+    $desired['metadata']['hotel_catalog_id'] = $row['tvid'];
+    $desired['metadata']['reviewed_max2_wave_sha256'] = $digest;
+    $desired['metadata']['reviewed_max2_wave_previous_version_id'] = $row['target_previous_version_id'];
+
+    $publication = $registry->registerReviewedMaxMediaPublication($row['mid'], $desired, true, $target['channel_id']);
+    requirePost(is_array($publication), 'max2_wave_reservation_refused');
+    $id = $publication['publication_id'];
+    $version = $publication['version_id'];
+    $claim = $registry->claimPublication($id, $version);
+    requirePost(is_array($claim), 'max2_wave_claim_refused');
+    $url = ChannelPostButtonTransport::buttonUrl($claim);
+    $mode = $media['type'] === 'video' ? 'scoped_media_button' : 'media_caption';
+    $token = (string)($media['token'] ?? '');
+    if (ChannelPostApiTransport::maxSecondChannelWavePayload($row['mid'], $text, $media['type'], $token, $url) === null) {
+        $registry->finishPublication($id, $version, $claim['claim_token'], 'requires_attention', 'max2_wave_payload_refused');
+        throw new RuntimeException('max2_wave_payload_refused');
+    }
+    transferRuntime($root, $applicationSha);
+    requirePost($registry->markExternalWriteStarted($id, $version, $claim['claim_token']), 'max2_wave_write_not_started');
+    $result['provider_write_attempts']++;
+    // MAX permits at most two channel edits per second. No PUT may be replayed.
+    usleep(510000);
+    try {
+        $reply = ChannelPostApiTransport::maxSecondChannelWaveRequest($row['mid'], $text, $media['type'], $token, $url);
+        // A separate native GET is authoritative even when the PUT response is lost.
+        [$message, $snapshot] = maxTransferRead($target, [$media['type']]);
+        requirePost((string)($message['timestamp'] ?? '') === (string)$row['published_timestamp'], 'max2_wave_readback_date_changed');
+        $receipt = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt($claim, $snapshot, $mode)
+            + ['plan_digest'=>$digest, 'verified'=>true, 'button_verified'=>true, 'content_preserved'=>true,
+                'http_status'=>(int)($reply['http'] ?? 0), 'write_attempts'=>1];
+        requirePost($registry->finishPublication($id, $version, $claim['claim_token'], 'sent', 'verified', $receipt),
+            'max2_wave_readback_not_saved');
+        return ['status'=>'sent', 'publication_id'=>$id, 'version_id'=>$version,
+            'post_url'=>$target['url'], 'media'=>$media['type']];
+    } catch (Throwable $error) {
+        try {
+            $registry->finishPublication($id, $version, $claim['claim_token'], 'unknown', 'max2_wave_readback_required',
+                ['plan_digest'=>$digest, 'write_attempts'=>1]);
+        } catch (Throwable $ignored) {
+            // The durable write_started marker still prevents another attempt.
+        }
+        throw new RuntimeException('max2_wave_readback_required', 0, $error);
+    }
+}
+
+function maxSecondChannelWaveContext(string $root): array
+{
+    ob_start();
+    try {
+        require_once $root.'/config.php';
+        require_once $root.'/services/ChannelPostRegistryService.php';
+        require_once $root.'/services/ChannelPostButtonTransport.php';
+        require_once $root.'/services/ChannelPostRuntime.php';
+        require_once $root.'/integrations/ChannelPostApiTransport.php';
+    } finally { ob_end_clean(); }
+    requirePost(ProjectConfig::projectId() === 'anytour', 'max_transfer_runtime_changed');
+    $channelId = ChannelPostRegistryService::REVIEWED_MAX_SECOND_CHANNEL;
+    $canonical = json_decode((string)file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'),
+        true, 32, JSON_THROW_ON_ERROR);
+    $bindings = $canonical['bindings_by_post_id'] ?? [];
+    $sourceChannel = '-80492244209683';
+    $botKey = 'id9704048781_1_bot';
+    requirePost(($canonical['channel_id'] ?? '') === $sourceChannel && ($canonical['post_bot_key'] ?? '') === $botKey
+        && ($canonical['project_key'] ?? '') === 'anytour' && count($bindings) === 1055
+        && count(array_unique(array_column($bindings, 'offer_id'))) === count($bindings),
+        'max2_wave_source_map_changed');
+    $pdo = ConversationDb::connection();
+    requirePost($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql', 'max_transfer_native_database_required');
+    $registry = new ChannelPostRegistryService($pdo);
+    $channel = $registry->channel('anytour', 'max', $botKey, $channelId);
+    requirePost(is_array($channel), 'max_transfer_channel_configuration_changed');
+
+    return [$pdo, $registry, $channel, $bindings, $sourceChannel, $botKey];
+}
+
+function maxSecondChannelPreimage(array $snapshot): string
+{
+    return hash('sha256', json_encode([ChannelPostIncomingAdapter::contentFingerprint($snapshot),
+        $snapshot['keyboard']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+}
+
+function maxSecondChannelCanonicalCard(ChannelPostRegistryService $registry, array $binding, string $sourceChannel,
+    string $botKey, int $sourceId, int $hotel, ?int $version = null): array
+{
+    requirePost(($binding['offer_id'] ?? '') === 'max_'.$hotel && ($binding['hotel_id'] ?? '') === (string)$hotel,
+        'max2_wave_hotel_not_available');
+    $source = $registry->publication($sourceId);
+    requirePost(is_array($source) && $source['project_key'] === 'anytour' && $source['platform'] === 'max'
+        && $source['channel_id'] === $sourceChannel && $source['bot_key'] === $botKey
+        && ($version === null || $source['version_id'] === $version) && $source['state'] === 'sent'
+        && in_array((int)($source['snapshot']['metadata']['hotel_catalog_id'] ?? 0), [0, $hotel], true)
+        && ($source['snapshot']['post_url'] ?? '') === ($binding['post_url'] ?? null), 'max2_wave_source_registry_changed');
+    [, $card] = maxTransferRead(['channel_id'=>$sourceChannel,
+        'message_id'=>$source['external_message_id'], 'url'=>$binding['post_url']], ['image', 'video']);
+    requirePost(ChannelPostIncomingAdapter::containsOnlyButton($card,
+            ChannelPostButtonTransport::buttonUrl($source), ChannelPostButtonTransport::buttonLabel($source))
+        && ChannelPostIncomingAdapter::contentFingerprint($card) ===
+            ChannelPostIncomingAdapter::contentFingerprint($source['snapshot'])
+        && trim($card['text']) !== '' && !empty($card['attachments'][0]['token']), 'max2_wave_source_native_changed');
+    return [$source, $card];
+}
+
+/** Select from the same existing channel archive captured at 2026-12-08 22:20:57 UTC. */
+function maxSecondChannelPrepareWave(string $root, string $applicationSha): array
+{
+    transferRuntime($root, $applicationSha);
+    [$pdo, $registry, $channel, $bindings, $sourceChannel, $botKey] = maxSecondChannelWaveContext($root);
+    $channelId = $channel['channel_id'];
+    $config = (int)$channel['config_version'];
+    maxTransferNativeEditor($channel, ['channel_id'=>$channelId, 'config_version'=>$config]);
+    $query = $pdo->prepare('SELECT external_message_id,id FROM post_publications WHERE post_channel_id=?');
+    $query->execute([(int)$channel['id']]);
+    $registered = $query->fetchAll(PDO::FETCH_KEY_PAIR);
+    $query->closeCursor();
+    $anchor = isset($registered[MAX2_FIRST_MID]) ? $registry->publication((int)$registered[MAX2_FIRST_MID]) : null;
+    $started = ($anchor['state'] ?? '') === 'sent'
+        && ($anchor['snapshot']['metadata']['hotel_catalog_id'] ?? null) === MAX2_FIRST_HOTEL;
+    requirePost($started || !isset($registered[MAX2_FIRST_MID]), 'max2_wave_anchor_readback_missing');
+    $targets = [];
+    $complete = false;
+    $cutoff = 1796768457999;
+    $cursor = $cutoff;
+    for ($page = 0; $page < 4; $page++) {
+        $reply = ChannelPostApiTransport::buttonRequest('max', 'GET', '/messages',
+            ['chat_id'=>$channelId, 'from'=>$cursor, 'to'=>1, 'count'=>100], null);
+        $messages = $reply['data']['messages'] ?? null;
+        requirePost(($reply['http'] ?? 0) === 200 && empty($reply['transport_error'])
+            && is_array($messages) && array_is_list($messages), 'max2_wave_archive_read_failed');
+        $minimum = $cursor;
+        foreach ($messages as $message) {
+            $mid = $message['body']['mid'] ?? '';
+            $stamp = (int)($message['timestamp'] ?? 0);
+            requirePost(is_string($mid) && preg_match('/\Amid\.ffffbe59992f6fed[0-9a-f]{16}\z/D', $mid) === 1
+                && $stamp > 1 && $stamp <= $cursor && (string)($message['recipient']['chat_id'] ?? '') === $channelId
+                && ($message['recipient']['chat_type'] ?? '') === 'channel', 'max2_wave_archive_identity_changed');
+            $minimum = min($minimum, $stamp);
+            $snapshot = ChannelPostIncomingAdapter::maxSnapshot($message);
+            $media = $snapshot['attachments'] ?? [];
+            if (count($media) !== 1 || !in_array($media[0]['type'] ?? '', ['image', 'video'], true)
+                || ($snapshot['metadata']['capability'] ?? '') !== 'supported' || empty($snapshot['post_url'])) continue;
+            $targets[$mid] = ['mid'=>$mid, 'published_timestamp'=>$stamp, 'target_media'=>$media[0]['type'],
+                'target_sha256'=>maxSecondChannelPreimage($snapshot)];
+        }
+        if (count($messages) < 100) {
+            $complete = true;
+            break;
+        }
+        requirePost($minimum < $cursor, 'max2_wave_archive_cursor_stalled');
+        $cursor = $minimum - 1;
+    }
+    requirePost($complete, 'max2_wave_archive_incomplete');
+    if (!$started) requirePost(isset($targets[MAX2_FIRST_MID]), 'max2_wave_anchor_not_in_archive');
+    $open = [];
+    foreach ($started ? $targets : [MAX2_FIRST_MID=>$targets[MAX2_FIRST_MID]] as $mid=>$target) {
+        $existing = isset($registered[$mid]) ? $registry->publication((int)$registered[$mid]) : null;
+        if (isset($registered[$mid]) && (!is_array($existing) || !ChannelPostRegistryService::reviewedMax2UnboundTarget($existing))) continue;
+        $open[] = $target + ['target_previous_version_id'=>$existing['version_id'] ?? 0];
+    }
+    usort($open, static fn(array $a, array $b): int => [$b['published_timestamp'], $b['mid']] <=> [$a['published_timestamp'], $a['mid']]);
+
+    $rows = [];
+    $limit = min(25, count($open));
+    foreach ($bindings as $sourceId=>$binding) {
+        if (count($rows) >= $limit) break;
+        $hotel = (int)($binding['hotel_id'] ?? 0);
+        if ($hotel <= 0 || (!$started && $hotel !== MAX2_FIRST_HOTEL) || $registry->reviewedMaxHotelAlreadyBound($hotel)) continue;
+        try {
+            [$source] = maxSecondChannelCanonicalCard($registry, $binding, $sourceChannel, $botKey, (int)$sourceId, $hotel);
+        } catch (RuntimeException $error) { continue; }
+        $rows[] = $open[count($rows)] + ['tvid'=>$hotel,
+            'source_publication_id'=>(int)$sourceId, 'source_version_id'=>$source['version_id']];
+    }
+    $bytes = json_encode(['schema'=>'anytour-max2-existing-post-wave-v1', 'channel_config_version'=>$config, 'rows'=>$rows],
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    return ['ok'=>count($rows) > 0, 'mode'=>'max2_wave_prepare', 'provider_write_attempts'=>0,
+        'archive_singletons'=>count($targets), 'available_singletons'=>count($open), 'first_hotel_verified'=>$started,
+        'plan_sha256'=>hash('sha256', $bytes), 'plan_json'=>$bytes];
+}
+
+/** Verify an immutable MAX2 wave against the existing canonical source map and native posts. */
+function maxSecondChannelWave(string $root, string $applicationSha, string $path, string $digest, bool $apply, array &$result): void
+{
+    transferRuntime($root, $applicationSha);
+    requirePost(preg_match('/\A[a-f0-9]{64}\z/D', $digest) === 1 && is_file($path) && !is_link($path),
+        'max2_wave_plan_invalid');
+    $bytes = file_get_contents($path, false, null, 0, 65537);
+    requirePost(is_string($bytes) && strlen($bytes) <= 65536 && hash_equals($digest, hash('sha256', $bytes)),
+        'max2_wave_plan_changed');
+    $plan = json_decode($bytes, true, 16, JSON_THROW_ON_ERROR);
+    $rows = $plan['rows'] ?? null;
+    requirePost(($plan['schema'] ?? '') === 'anytour-max2-existing-post-wave-v1'
+        && is_int($plan['channel_config_version'] ?? null) && $plan['channel_config_version'] > 0
+        && is_array($rows) && array_is_list($rows) && count($rows) >= 1 && count($rows) <= 25,
+        'max2_wave_plan_invalid');
+
+    [$pdo, $registry, $channel, $bindings, $sourceChannel, $botKey] = maxSecondChannelWaveContext($root);
+    $channelId = $channel['channel_id'];
+    maxTransferNativeEditor($channel, ['channel_id'=>$channelId, 'config_version'=>$plan['channel_config_version']]);
+
+    $seenMids = $seenHotels = [];
+    $result['plan_sha256'] = $digest;
+    foreach ($rows as $row) {
+        $mid = $row['mid'] ?? '';
+        $hotel = $row['tvid'] ?? null;
+        $sourceId = $row['source_publication_id'] ?? null;
+        $media = $row['target_media'] ?? '';
+        requirePost(is_string($mid) && preg_match('/\Amid\.ffffbe59992f6fed[0-9a-f]{16}\z/D', $mid) === 1
+            && is_int($hotel) && $hotel > 0 && is_int($sourceId) && $sourceId > 0
+            && is_int($row['source_version_id'] ?? null) && $row['source_version_id'] > 0
+            && is_int($row['target_previous_version_id'] ?? null) && $row['target_previous_version_id'] >= 0
+            && is_int($row['published_timestamp'] ?? null) && $row['published_timestamp'] > 0
+            && in_array($media, ['image', 'video'], true)
+            && is_string($row['target_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $row['target_sha256']) === 1,
+            'max2_wave_row_invalid');
+        requirePost(!isset($seenMids[$mid]) && !isset($seenHotels[$hotel]), 'max2_wave_duplicate_row');
+        $seenMids[$mid] = $seenHotels[$hotel] = true;
+        requirePost(($mid === MAX2_FIRST_MID) === ($hotel === MAX2_FIRST_HOTEL)
+            && ($mid !== MAX2_FIRST_MID || ($media === 'video' && count($rows) === 1)),
+            'max2_wave_anchor_requires_exact_single_row');
+    }
+
+    $lease = null;
+    if ($apply) {
+        $priceLock = POST_OPS.'/monitor-price-after-collection-v1.jsonl';
+        requirePost(realpath(POST_OPS) === POST_OPS && is_file($priceLock) && !is_link($priceLock),
+            'max_transfer_shared_lease_unconfirmed');
+        $lease = fopen($priceLock, 'rb');
+        requirePost(is_resource($lease), 'max_transfer_shared_lease_unconfirmed');
+    }
+    try {
+        if ($apply) requirePost(flock($lease, LOCK_EX | LOCK_NB), 'max_transfer_content_editor_busy');
+        $targetQuery = $pdo->prepare('SELECT id FROM post_publications WHERE post_channel_id=? AND external_message_id=? LIMIT 1');
+        if ($apply && !isset($seenMids[MAX2_FIRST_MID])) {
+            $targetQuery->execute([(int)$channel['id'], MAX2_FIRST_MID]);
+            $anchorId = (int)$targetQuery->fetchColumn();
+            $targetQuery->closeCursor();
+            $anchor = $anchorId > 0 ? $registry->publication($anchorId) : null;
+            requirePost(($anchor['state'] ?? '') === 'sent'
+                && ($anchor['snapshot']['metadata']['hotel_catalog_id'] ?? null) === MAX2_FIRST_HOTEL,
+                'max2_wave_anchor_readback_missing');
+        }
+        foreach ($rows as $row) {
+            $mid = $row['mid'];
+            $hotel = $row['tvid'];
+            $sourceId = $row['source_publication_id'];
+            $media = $row['target_media'];
+            $lock = null;
+            try {
+                if ($apply) {
+                    $name = ChannelPostRegistryService::reviewedMaxMediaLockName($mid, $channelId);
+                    $query = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+                    $query->execute([$name]);
+                    $locked = (int)$query->fetchColumn() === 1;
+                    $query->closeCursor();
+                    requirePost($locked, 'max2_wave_target_busy');
+                    $lock = $name;
+                }
+                $targetQuery->execute([(int)$channel['id'], $mid]);
+                $existingId = (int)$targetQuery->fetchColumn();
+                $targetQuery->closeCursor();
+                $existing = $existingId > 0 ? $registry->publication($existingId) : null;
+                if (($existing['state'] ?? '') === 'sent'
+                    && ($existing['snapshot']['metadata']['hotel_catalog_id'] ?? null) === $hotel
+                    && ($existing['snapshot']['metadata']['reviewed_max2_wave_sha256'] ?? '') === $digest) {
+                    $result['rows'][] = ['mid'=>$mid, 'tvid'=>$hotel, 'status'=>'already_sent',
+                        'publication_id'=>$existingId, 'version_id'=>$existing['version_id']];
+                    continue;
+                }
+                $available = $existingId === 0 ? $row['target_previous_version_id'] === 0
+                    : is_array($existing) && $existing['version_id'] === $row['target_previous_version_id']
+                        && ChannelPostRegistryService::reviewedMax2UnboundTarget($existing);
+                requirePost($available, 'max2_wave_target_already_registered');
+                requirePost(!$registry->reviewedMaxHotelAlreadyBound($hotel), 'max2_wave_hotel_not_available');
+                $slug = rtrim(strtr(base64_encode(hex2bin(substr($mid, -16))), '+/', '-_'), '=');
+                [, $card] = maxSecondChannelCanonicalCard($registry, $bindings[$sourceId] ?? [],
+                    $sourceChannel, $botKey, $sourceId, $hotel, $row['source_version_id']);
+                $target = ['channel_id'=>$channelId, 'message_id'=>$mid, 'url'=>'https://max.ru/channel_anytoour/'.$slug];
+                [$message, $snapshot] = maxTransferRead($target, [$media]);
+                $preimage = maxSecondChannelPreimage($snapshot);
+                requirePost((string)($message['timestamp'] ?? '') === (string)$row['published_timestamp']
+                    && hash_equals($row['target_sha256'], $preimage), 'max2_wave_target_changed');
+                $outcome = $apply
+                    ? maxSecondChannelApplyRow($registry, $row, $target, $snapshot, $card, $digest, $root, $applicationSha, $result)
+                    : ['status'=>'preflight_ok'];
+                $result['rows'][] = ['mid'=>$mid, 'tvid'=>$hotel, 'target_media'=>$media,
+                    'source_media'=>$card['attachments'][0]['type']] + $outcome;
+            } catch (RuntimeException $error) {
+                $reason = transferReason($error);
+                $result['rows'][] = ['mid'=>$mid, 'tvid'=>$hotel, 'status'=>'hold', 'reason'=>$reason];
+                if ($reason === 'max2_wave_readback_required') break;
+            } finally {
+                if ($lock !== null) {
+                    $query = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                    $query->execute([$lock]);
+                    $query->closeCursor();
+                }
+            }
+        }
+        $result['ok'] = count(array_filter($result['rows'], static fn(array $r): bool =>
+            in_array($r['status'], ['sent', 'already_sent', 'preflight_ok'], true))) === count($rows);
+    } finally {
+        if (is_resource($lease)) fclose($lease);
+    }
+}
+
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     ini_set('display_errors', '0');
     ini_set('log_errors', '0');
+    if (($argv[1] ?? '') === '--prepare-max2-wave') {
+        $result = ['ok'=>false, 'mode'=>'max2_wave_prepare', 'provider_write_attempts'=>0];
+        try {
+            requirePost(count($argv) === 3, 'max2_wave_command_invalid');
+            $result = maxSecondChannelPrepareWave(dirname(__DIR__), $argv[2]);
+        } catch (Throwable $error) {
+            $result['reason'] = transferReason($error);
+        }
+        echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), PHP_EOL;
+        exit($result['ok'] ? 0 : 2);
+    }
+    if (in_array($argv[1] ?? '', ['--check-max2-wave', '--apply-max2-wave'], true)) {
+        $apply = $argv[1] === '--apply-max2-wave';
+        $result = ['ok'=>false, 'mode'=>$apply ? 'max2_wave_apply' : 'max2_wave_readonly',
+            'provider_write_attempts'=>0, 'rows'=>[]];
+        try {
+            requirePost(count($argv) === 5, 'max2_wave_command_invalid');
+            maxSecondChannelWave(dirname(__DIR__), $argv[2], $argv[3], $argv[4], $apply, $result);
+        } catch (Throwable $error) {
+            $result['reason'] = transferReason($error);
+        }
+        echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), PHP_EOL;
+        exit($result['ok'] ? 0 : 2);
+    }
     $result = ['operation'=>MAX_TRANSFER_OPERATION, 'hotel_id'=>800, 'ok'=>false,
         'provider_write_attempts'=>0, 'supplier_requests'=>0, 'bot_starts'=>0];
     try {

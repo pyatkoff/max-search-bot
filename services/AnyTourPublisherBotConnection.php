@@ -329,6 +329,28 @@ final class AnyTourPublisherBotConnection
         return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, true, $approvedWave, $transport);
     }
 
+    public function withPublisherV36Caption(int $actor, int $version, string $digest, array $exactBody,
+        callable $operation): array
+    {
+        if (ChannelPostApiTransport::publisherV36CaptionPayload($exactBody, $digest) === null) {
+            throw new RuntimeException('publisher_operation_forbidden');
+        }
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageCaption' && $platform === 'telegram' && $method === 'POST'
+                && $query === [] && $body === $exactBody) return true;
+            if (!in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
+                throw new RuntimeException('publisher_operation_forbidden');
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path,
+            array $query, ?array $body): array
+            => ChannelPostApiTransport::publisherV36CaptionRequest($token, $method, $path, $query, $body, $digest);
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
     /** Separate media stage for the existing publisher; it sends the audited keyboard unchanged. */
     public function withPublisherV36Photo(int $actor, int $version, string $digest, array $exactBody,
         callable $operation): array
@@ -336,7 +358,8 @@ final class AnyTourPublisherBotConnection
         require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
         $id = $exactBody['message_id'] ?? null;
         $row = is_string($id) ? AnyTourPublisherV36WavePlan::row($digest, $id) : null;
-        if ($row === null || ($exactBody['reply_markup'] ?? null) !== ['inline_keyboard'=>$row['prior_keyboard']]) {
+        if ($row === null || AnyTourPublisherV36WavePlan::method($row) !== AnyTourPublisherV36WavePlan::PHOTO
+            || ($exactBody['reply_markup'] ?? null) !== ['inline_keyboard'=>$row['prior_keyboard']]) {
             throw new RuntimeException('publisher_operation_forbidden');
         }
         // Reuse the installed media validation for JPEG, caption, method scope and channel.
