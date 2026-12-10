@@ -8,9 +8,9 @@ const PRICE = 'e5c2024eee2dc5045526d7370e588b5087dd21acae00c6c774741ce3572656c9'
 const PRICE_SLOT = 1796913000;
 const FROM = 1796915160;
 const UNTIL = 1796918400;
-const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy-wave5-v1';
-const LEGACY_TVIDS = [76112,76226,76458,76940,77595,78210,78317,78385,78929,78938,78964,79690,79974,79992,80048,80224,80620,80656,80856,80866,81420,81449,81503,81577,82135,82538,82676,100893,103280,103733,103745,104048,107941,108372,109335,109889,111404,111406,111488,112109,112266,113052,113096,113387,115905,116757,118906,118996,121821,122841];
-const LEGACY_XML_DATE = '2026-12-10 18:07';
+const LEGACY_PILOT = 'commercial-channel-hotel-feeds-20261210-continuation-legacy-wave6-v1';
+const LEGACY_TVIDS = [126013,126132,127001,128282,128495,129041,129941,130774,131002,134103,135441,135442,150898,159358,159960];
+const LEGACY_XML_DATE = '2026-12-10 18:13';
 const FEEDS = ['telegram','max','all'];
 
 ini_set('display_errors','0');
@@ -266,7 +266,7 @@ function pilotMain(string $encoded,string $execution,?array $checkedPlan=null): 
         appCheck(); window();
         need(in_array($execution,['inspect','apply'],true),'wrong_execution_mode');
         $raw=base64_decode($encoded,true);
-        need(is_string($raw)&&hash('sha256',$raw)==='a8e2062f3e948ccc2288b4c973da438ad867796a0afbe3fd13fef984f5a67ac4','pilot_manifest_changed');
+        need(is_string($raw)&&hash('sha256',$raw)==='7b8a15d98c649bee9013424ed624bfeca9395d2a78e52e914861e390bb22c48e','pilot_manifest_changed');
         $input=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
         $operation=$input['operation']??'';
         $rows=$input['rows']??[];
