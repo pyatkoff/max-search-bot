@@ -1,4 +1,4 @@
-name: "#1566 Continuation Telegram 12 ROUTE and XML inspect"
+name: "#1566 Continuation small-channel feed pilot inspect"
 on:
   push:
     branches: [audit/anytour-telegram-v36-native-20261209-1e355b8e]
@@ -8,50 +8,43 @@ permissions:
   actions: read
   issues: read
 jobs:
-  publish-step3:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '7ccdd29964a0c77f8cc45e23dd18c0921824cabf' && github.run_attempt == 1
+  legacy-pilot:
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'cfe9b97f33da2b7d9d84af8838196261e8e1b22e' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Verify the exact APP receipt, scope and immutable covers
+      - name: Verify the accepted prerequisite and inspect exact existing-scope manifest bytes
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48443601644" | jq -e '.head_sha=="75821d104973687ee9d830239cdc175ada7dda25" and .status=="completed" and .conclusion=="success"' >/dev/null
-          mkdir -p continuation
-          curl --proto '=https' --max-time 25 -fsS 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/receipt.json' > continuation/covers.json
+          for attempt in {1..12}; do
+            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48563264521")
+            jq -e '.head_sha=="93db903f139a5b02b982a0fdf30ad2b695dd0b76" and .run_attempt==1' <<< "$info" >/dev/null
+            if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$info" >/dev/null
+              break
+            fi
+            test "$attempt" -lt 12
+            sleep 7
+          done
+          mkdir -p legacy-pilot
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/contents/tools/direct_demand/operations/publish-legacy-feed-10-50-20261210.php?ref=e8ee5fd63ca043717c54b9f837812dd678f94395" --jq .content | base64 --decode > legacy-pilot/writer.php
+          gh api "$repo/contents/tools/direct_demand/operations/continuation-1566-legacy-pilot10-inputs.json?ref=e8ee5fd63ca043717c54b9f837812dd678f94395" --jq .content | base64 --decode > legacy-pilot/manifest.json
+          test "$(git hash-object legacy-pilot/writer.php)" = '5825ffc9092fe5ce840792f4d0d9dc087f796cec'
+          printf '%s  %s\n' 'a57e0f3d69fc77de89a76068257ff687ee505dbc7b6d2a33e6900130762e6b01' 'legacy-pilot/manifest.json' | sha256sum --check
           python3 - <<'PY'
-          import base64, concurrent.futures, hashlib, json, pathlib, urllib.request
-          p=pathlib.Path('.')
-          approved=(p/'tools/direct_demand/operations/continuation-1566-existing-telegram-wave-2-route-inputs.json').read_bytes()
-          covers=(p/'continuation/covers.json').read_bytes()
-          assert hashlib.sha256(approved).hexdigest()=='a46fd7e27429cf94a9e2d9bff75775dc40a523b99268205fcee6f989bb24921e'
-          assert hashlib.sha256(covers).hexdigest()=='5ef77f121c4537fdf4ecd8a7c6f1c5978776b79a604b365caacf783bf2437311'
-          rows=json.loads(covers)['covers']
-          ids={r['tvid'] for r in rows}
-          assert len(rows)==len(ids)==12
-          assert not ids.intersection({2144,68971,12120,1074,3434,49345,17424,2931,2458,8945,502,1456,140013,27349})
-          def verify(r):
-              assert r['offer_id']==f"tg_{r['tvid']}" and r['path']=='.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
-              url='https://raw.githubusercontent.com/pyatkoff/max-search-bot/67688be45d5da6a7d4ff6c940ed3ff0b1c0e3bc8/.github/traffic-publish/continuation-1566-wave2-20261210/'+r['offer_id']+'.png'
-              with urllib.request.urlopen(url,timeout=15) as result:
-                  assert result.geturl()==url and result.status==200
-                  b=result.read(3_000_001)
-              assert b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)<=3_000_000 and hashlib.sha256(b).hexdigest()==r['sha256'],r['offer_id']
-          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-              list(pool.map(verify,rows))
-          builder=(p/'tools/direct_demand/operations/publish-step3-437-approved.php').read_bytes()
-          args=[base64.b64encode(b).decode() for b in (approved,covers)]
-          (p/'continuation-exact.php').write_bytes(builder+("\nstep3Build(base64_decode('%s',true),base64_decode('%s',true),'inspect');\n"%tuple(args)).encode())
+          from base64 import b64encode
+          from pathlib import Path
+          p=Path('legacy-pilot')
+          data=b64encode((p/'manifest.json').read_bytes()).decode()
+          tail="\npilotMain('%s','inspect');\n"%data
+          (p/'invoke.php').write_bytes((p/'writer.php').read_bytes()+tail.encode())
           PY
-          php -l continuation-exact.php
+          php -l legacy-pilot/invoke.php
       - name: Pin established SSH host continuity and authentication identity
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
@@ -84,33 +77,30 @@ jobs:
           pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
           print('ESTABLISHED_HOST_PIN_VERIFIED')
           PY
-      - name: Run the existing feed operation under its production locks
+      - name: Execute the existing scoped operation under both native locks
         env:
-          GH_TOKEN: ${{ github.token }}
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
-          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR1970: установлено, выпуск свободен'
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
           rc=0
-          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < continuation-exact.php > continuation/native.json 2> continuation/native.stderr || rc=$?
-          cat continuation/native.json continuation/native.stderr
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> legacy-pilot/native.stderr || rc=$?
+          cat legacy-pilot/native.json legacy-pilot/native.stderr
           test "$rc" -eq 0
-          jq -se 'last | .ok and .telegram_routes==12 and .xml_files_written==0 and .posts_sent==0' continuation/native.json > continuation/terminal.json
-      - name: Retain the native and independent evidence
+          jq -se 'last | .operation=="commercial-channel-hotel-feeds-20261210-continuation-legacy10-v1" and (.rows|length)==10 and .xml_files_written==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json > legacy-pilot/terminal.json
+      - name: Retain the exact 10-pair evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: continuation-wave2-inspect
+          name: continuation-small-pilot-inspect
           path: |
-            continuation/native.*
-            continuation/terminal.json
-            continuation/public-readback.json
+            legacy-pilot/native.*
+            legacy-pilot/terminal.json
+            legacy-pilot/public-readback.json
           retention-days: 7
           if-no-files-found: warn
       - name: Remove connection material
         if: always()
-        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" continuation-exact.php
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" legacy-pilot/invoke.php
