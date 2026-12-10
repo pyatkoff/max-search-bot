@@ -1080,6 +1080,9 @@ function preparedReplyGhostAudit(): void
                 preparedReplyCheck('draft processing and browser receipt complete before cron telemetry writes',
                     (int)$pdo->query("SELECT COUNT(*) FROM manager_ghost_trigger_latency WHERE trigger_source='cron'")->fetchColumn()===0);
                 ManagerGhostTriggerLatency::flushWrites();
+                $shown=$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=101
+                    AND actor_type='manager' AND event_type='manager_ghost_shown'")->fetchColumn();
+                $shown=json_decode((string)$shown,true,16,JSON_THROW_ON_ERROR);
                 $stats=ManagerGhostTriggerLatency::stats($pdo,intdiv($now-4000,1000),intdiv($now,1000)+5);
                 $channel=array_values($stats['groups'])[0];
                 $events=$channel['waiting']['event'];
@@ -1092,9 +1095,6 @@ function preparedReplyGhostAudit(): void
                     &&$events['intervals_ms']['job_lookup']['p50']===50);
                 $storedClaim=$pdo->query("SELECT incoming_message_id,job_id,claimed_ms,ready_ms
                     FROM manager_ghost_trigger_latency WHERE trigger_source='cron'")->fetch();
-                $shown=$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=101
-                    AND actor_type='manager' AND event_type='manager_ghost_shown'")->fetchColumn();
-                $shown=json_decode((string)$shown,true,16,JSON_THROW_ON_ERROR);
                 preparedReplyCheck('cron trace binds the exact inbound and prepared job',
                     (int)$storedClaim['incoming_message_id']===2&&$storedClaim['job_id']===$job
                     &&(int)$storedClaim['claimed_ms']>=$now&&(int)$storedClaim['ready_ms']>=(int)$storedClaim['claimed_ms']);
@@ -1104,7 +1104,23 @@ function preparedReplyGhostAudit(): void
                 preparedReplyCheck('cron aggregation reports one attempt, claim, and usable draft',
                     $cron['attempts']===1&&$cron['counts']['claimed_ms']===1&&$cron['counts']['draft_ready_ms']===1);
                 preparedReplyCheck('cron aggregation joins its validated shown receipt',
-                    $cron['counts']['shown_ms']===1&&$cron['intervals_ms']['webhook_to_shown']['n']===1);
+                    $cron['counts']['shown_ms']===1&&$cron['intervals_ms']['webhook_to_shown']['n']===1
+                    &&$cron['intervals_ms']['webhook_to_shown']['p50']===$shown['shown_ms']-($now-3014));
+                $pdo->beginTransaction();
+                try {
+                    $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
+                    ConversationControlService::event(102,'manager_ghost_shown','manager',1,$shown);
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>(string)$shown['shown_ms']]);
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>(int)$storedClaim['claimed_ms']-1]);
+                    $withoutShown=ManagerGhostTriggerLatency::stats($pdo,intdiv($now-4000,1000),intdiv($now,1000)+5);
+                    $withoutShown=array_values($withoutShown['groups'])[0]['mine']['cron'];
+                    preparedReplyCheck('other conversations, string timestamps and pre-claim events cannot supply shown',
+                        $withoutShown['counts']['shown_ms']===0&&$withoutShown['intervals_ms']['webhook_to_shown']['n']===0);
+                } finally {
+                    $pdo->rollBack();
+                }
                 preparedReplyCheck('cron aggregation uses the exact durable webhook save timestamp',
                     $cron['intervals_ms']['webhook_to_saved']['p50']===12);
                 preparedReplyCheck('cron aggregation preserves missing cache and observed fallback counters',

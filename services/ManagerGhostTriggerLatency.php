@@ -95,22 +95,43 @@ final class ManagerGhostTriggerLatency
         });
     }
 
+    private static function shownByJob(PDO $pdo, array $attempts): array
+    {
+        $claims = [];
+        $conversations = [];
+        foreach ($attempts as $attempt) {
+            if ($attempt['job_id'] === null || $attempt['claimed_ms'] === null) continue;
+            $conversation = (int)$attempt['conversation_id'];
+            $conversations[$conversation] = true;
+            $claims[$attempt['job_id']] = [$conversation, (int)$attempt['claimed_ms']];
+        }
+
+        $shown = [];
+        foreach (array_chunk(array_keys($conversations), 250) as $ids) {
+            $parameters = implode(',', array_fill(0, count($ids), '?'));
+            $events = $pdo->prepare("SELECT conversation_id,payload_json FROM conversation_events
+                WHERE conversation_id IN ($parameters)
+                AND actor_type='manager' AND event_type='manager_ghost_shown'");
+            $events->execute($ids);
+            while ($event = $events->fetch(PDO::FETCH_ASSOC)) {
+                $payload = json_decode($event['payload_json'] ?? '', true, 16);
+                $job = $payload['job_id'] ?? null;
+                $stamp = $payload['shown_ms'] ?? null;
+                if (!is_string($job) || !is_int($stamp) || !isset($claims[$job])) continue;
+                [$conversation, $claim] = $claims[$job];
+                if ((int)$event['conversation_id'] !== $conversation || $stamp < $claim) continue;
+                $shown[$job] = min($shown[$job] ?? $stamp, $stamp);
+            }
+            $events->closeCursor();
+        }
+        return $shown;
+    }
+
     /** Aggregate only. The window is an attempt cohort and includes attempts without a claim or a render. */
     public static function stats(PDO $pdo, int $from, int $until): array
     {
         if($from<1||$until<=$from||$until-$from>86400)throw new InvalidArgumentException('invalid_window');
-        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
-        $payload="CASE WHEN JSON_VALID(v.payload_json) THEN v.payload_json ELSE '{}' END";
-        $job="JSON_EXTRACT($payload,'$.job_id')";
-        $stamp="JSON_EXTRACT($payload,'$.shown_ms')";
-        $isInteger=$mysql?"JSON_TYPE($stamp)='INTEGER'":"JSON_TYPE($payload,'$.shown_ms')='integer'";
-        if($mysql)$job="JSON_UNQUOTE($job)";
-        $stamp=$mysql?"CAST($stamp AS SIGNED)":$stamp;
-        $q=$pdo->prepare("SELECT t.*,m.channel,m.metadata_json,s.input_tokens,s.cached_tokens,s.fallback_attempted,
-                (SELECT MIN($stamp) FROM conversation_events v
-                    WHERE v.conversation_id=m.conversation_id AND v.actor_type='manager'
-                    AND v.event_type='manager_ghost_shown' AND $job=t.job_id AND $isInteger
-                    AND $stamp>=t.claimed_ms) AS shown_ms,
+        $q=$pdo->prepare("SELECT t.*,m.conversation_id,m.channel,m.metadata_json,s.input_tokens,s.cached_tokens,s.fallback_attempted,
                 COALESCE(t.saved_ms,(SELECT MIN(e.saved_ms) FROM manager_ghost_trigger_latency e
                     WHERE e.incoming_message_id=t.incoming_message_id AND e.trigger_source='event')) AS observed_saved_ms
             FROM manager_ghost_trigger_latency t
@@ -119,9 +140,14 @@ final class ManagerGhostTriggerLatency
             WHERE t.trigger_attempt_ms>=? AND t.trigger_attempt_ms<?
             ORDER BY t.trigger_attempt_ms,t.incoming_message_id,t.trigger_source LIMIT 2001");
         $q->execute([$from*1000,$until*1000]);
-        $groups=[];$count=0;$covered=true;
-        while($r=$q->fetch(PDO::FETCH_ASSOC)){
-            if(++$count>2000){$covered=false;break;}
+        $attempts=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        $covered=count($attempts)<=2000;
+        if(!$covered)array_pop($attempts);
+        $shown=self::shownByJob($pdo,$attempts);
+        $groups=[];
+        foreach($attempts as $r){
+            $r['shown_ms']=$shown[$r['job_id']]??null;
             $channel=in_array($r['channel'],['max','telegram'],true)?$r['channel']:'other';
             $lane=$r['queue_lane']??'unknown';
             $group=&$groups[$channel][$lane][$r['trigger_source']];
