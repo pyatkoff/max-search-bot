@@ -1,0 +1,299 @@
+{
+  "state": "staged_only",
+  "scope": "continuation-1566-existing-telegram-wave-1",
+  "input_sha256": "97648c388fff2ef775b4b0342483a906056b8b181a09c584e85f71ccf996fde1",
+  "native_readback": 48553639181,
+  "feed_preimage_before": {
+    "telegram": {
+      "count": 1282,
+      "sha256": "ea9f3a1e6a1ac5c025a12843e22a17f95b1d33d5b1d2b8193b86420c72ba632d"
+    },
+    "max": {
+      "count": 1055,
+      "sha256": "fbc452777ede129ddcf5f331089b9173d3e22e2eda7445a5de083757d57a7ac6"
+    },
+    "all": {
+      "count": 2337,
+      "sha256": "b4ee039c66279d293dfc393811f2c86a72edae000e74d2d46379f5d62b6523f1"
+    }
+  },
+  "feed_preimage_after": {
+    "telegram": {
+      "count": 1282,
+      "sha256": "ea9f3a1e6a1ac5c025a12843e22a17f95b1d33d5b1d2b8193b86420c72ba632d"
+    },
+    "max": {
+      "count": 1055,
+      "sha256": "fbc452777ede129ddcf5f331089b9173d3e22e2eda7445a5de083757d57a7ac6"
+    },
+    "all": {
+      "count": 2337,
+      "sha256": "b4ee039c66279d293dfc393811f2c86a72edae000e74d2d46379f5d62b6523f1"
+    }
+  },
+  "covers": [
+    {
+      "offer_id": "tg_56471",
+      "tvid": 56471,
+      "mid": 1635,
+      "path": "continuation-1566-wave1-covers/tg_56471.png",
+      "sha256": "63de1996b4c3468ccfdf9528d30d89689210701cd33fc12f45d9cb187b18182e",
+      "source_photo_sha256": "94740660e0e225538c9a1b8cfd22db92db1063f0f07b8064afcb1d6f4ae01fdc",
+      "name": "MERCURE BANGKOK MAKKASAN",
+      "destination": "Таиланд",
+      "publication_id": 4800,
+      "version_id": 26605,
+      "catalog_anytour_id": 12432
+    },
+    {
+      "offer_id": "tg_42539",
+      "tvid": 42539,
+      "mid": 1518,
+      "path": "continuation-1566-wave1-covers/tg_42539.png",
+      "sha256": "8418a41751a52d2aaa27ecf3b54d5a26b791c522abbf02ca4c5c99cb338ca6a4",
+      "source_photo_sha256": "6a5272e17bd78647bbe2b0a991d94900a0ea23a1125651d80544aa7aeb993f3d",
+      "name": "RAMADA BY WYNDHAM PHUKET DEEVANA",
+      "destination": "Таиланд",
+      "publication_id": 4801,
+      "version_id": 26606,
+      "catalog_anytour_id": 2327
+    },
+    {
+      "offer_id": "tg_40860",
+      "tvid": 40860,
+      "mid": 1514,
+      "path": "continuation-1566-wave1-covers/tg_40860.png",
+      "sha256": "d44b689a94e72a78a8e8a75e01ca9d155e385746e95a0b63bf19a072caaca6dd",
+      "source_photo_sha256": "53e41bddbcb20f734a9f619638192215cc8901dc152ddaa3cfef22296196e574",
+      "name": "MERCURE BANGKOK SIAM",
+      "destination": "Таиланд",
+      "publication_id": 4802,
+      "version_id": 26607,
+      "catalog_anytour_id": 5684
+    },
+    {
+      "offer_id": "tg_20963",
+      "tvid": 20963,
+      "mid": 1512,
+      "path": "continuation-1566-wave1-covers/tg_20963.png",
+      "sha256": "7a01f2d8e268b7750611e2dbc88af2731d1b0e50f282ab28629c2dab5f811152",
+      "source_photo_sha256": "a24d533b63cf12166ffe3e38513657dacc0d86814fd2636d35bae1083b2d95b1",
+      "name": "HOLIDAY INN BANGKOK SILOM",
+      "destination": "Таиланд",
+      "publication_id": 4803,
+      "version_id": 26608,
+      "catalog_anytour_id": 10103
+    },
+    {
+      "offer_id": "tg_2981",
+      "tvid": 2981,
+      "mid": 1139,
+      "path": "continuation-1566-wave1-covers/tg_2981.png",
+      "sha256": "7a5380cd37b7f70d3ecdc551d8f06df68ac1f5467165b3f7cc292cdf93561a8d",
+      "source_photo_sha256": "be675f86623de788d33416571371c856d1dacfef0a6fbb8d415cccbf797c8cdb",
+      "name": "HOLIDAY INN BANGKOK",
+      "destination": "Таиланд",
+      "publication_id": 4805,
+      "version_id": 26610,
+      "catalog_anytour_id": 7665
+    },
+    {
+      "offer_id": "tg_69444",
+      "tvid": 69444,
+      "mid": 1138,
+      "path": "continuation-1566-wave1-covers/tg_69444.png",
+      "sha256": "6994054efd3c70b39adfa3c638b6932e5756c5ffdf4b3b1bf501f3cccba0bf03",
+      "source_photo_sha256": "3eab7b75856daf14c884f791cbfda799fb45f04f4a6da2c2d7211f5062e5fd77",
+      "name": "THANH LICH ROYAL BOUTIQUE",
+      "destination": "Вьетнам",
+      "publication_id": 4806,
+      "version_id": 26611,
+      "catalog_anytour_id": 13507
+    },
+    {
+      "offer_id": "tg_43480",
+      "tvid": 43480,
+      "mid": 1137,
+      "path": "continuation-1566-wave1-covers/tg_43480.png",
+      "sha256": "3f57de6d7e4a4e54e670cb063f5f641bf2e9c24852986c4e485b354d94142b30",
+      "source_photo_sha256": "a37c9ea4053ed9ee3a33170baf373c6a92fd755a8cdebf967e92981c35605626",
+      "name": "THE WATERS KHAO LAK BY KATATHANI",
+      "destination": "Таиланд",
+      "publication_id": 4807,
+      "version_id": 26612,
+      "catalog_anytour_id": 5709
+    },
+    {
+      "offer_id": "tg_4272",
+      "tvid": 4272,
+      "mid": 1134,
+      "path": "continuation-1566-wave1-covers/tg_4272.png",
+      "sha256": "4edb1fec6c36501e0947d4452143619f9e2764df5c97f11020f7223c88463213",
+      "source_photo_sha256": "d927c793f4dff23ee53a2f902cb46c8b6d9d0dbec85f1c8a4ed103d8d0521701",
+      "name": "EASTIN HOTEL MAKKASAN",
+      "destination": "Таиланд",
+      "publication_id": 4808,
+      "version_id": 26613,
+      "catalog_anytour_id": 4676
+    },
+    {
+      "offer_id": "tg_4058",
+      "tvid": 4058,
+      "mid": 1127,
+      "path": "continuation-1566-wave1-covers/tg_4058.png",
+      "sha256": "e904b29cb01f2537d001be9bb6738ac8e18f52af406e441974a4216a70b58417",
+      "source_photo_sha256": "78ff891682f9b5cce1bfdbc7ebdd0f6ae3a1686984095f7f2890e8058f48a109",
+      "name": "NOVOTEL NHA TRANG",
+      "destination": "Вьетнам",
+      "publication_id": 4809,
+      "version_id": 26614,
+      "catalog_anytour_id": 1234
+    },
+    {
+      "offer_id": "tg_74123",
+      "tvid": 74123,
+      "mid": 1124,
+      "path": "continuation-1566-wave1-covers/tg_74123.png",
+      "sha256": "f8a06c9f83cf29307a2611535426adf36729775cc6c657c337c51ba7b4d59db1",
+      "source_photo_sha256": "1cde31c934ca70acfadb35e9677ce52dcd32c83df7e29d5aebccad6e70f7b917",
+      "name": "GRAND CITIVIEW DANANG",
+      "destination": "Вьетнам",
+      "publication_id": 4810,
+      "version_id": 26615,
+      "catalog_anytour_id": 13730
+    },
+    {
+      "offer_id": "tg_51001",
+      "tvid": 51001,
+      "mid": 1119,
+      "path": "continuation-1566-wave1-covers/tg_51001.png",
+      "sha256": "aab10c7e8cccd20d30b5069f07d30367f45623f8ac14ea223e12a31733456344",
+      "source_photo_sha256": "64d9ab2ccc27b67ff29ba9fed56f4a9c112d0b8ba64e0e7b83cd268d756a963a",
+      "name": "NOVOTEL PHUKET PHOKEETHRA",
+      "destination": "Таиланд",
+      "publication_id": 4811,
+      "version_id": 26616,
+      "catalog_anytour_id": 5802
+    },
+    {
+      "offer_id": "tg_50652",
+      "tvid": 50652,
+      "mid": 1116,
+      "path": "continuation-1566-wave1-covers/tg_50652.png",
+      "sha256": "a8a37962c71ac04ffa2ef3aa030a8df3a3b09db71c622a65ba6628be5f1322d7",
+      "source_photo_sha256": "2dc890e2318292d392fcce9b934c189f2db32921fb74e0094baaf27fc724b80c",
+      "name": "GRAND SUNRISE BOUTIQUE DANANG",
+      "destination": "Вьетнам",
+      "publication_id": 4812,
+      "version_id": 26617,
+      "catalog_anytour_id": 12158
+    },
+    {
+      "offer_id": "tg_41150",
+      "tvid": 41150,
+      "mid": 1114,
+      "path": "continuation-1566-wave1-covers/tg_41150.png",
+      "sha256": "24492ea85f62a0bd58804849c4eb0987c16818b6980b464bee4f2c6e6ebfd6e0",
+      "source_photo_sha256": "902308af7da47c080bfbe5afc46aa0dc0a917e553a17c7dc6c0a04e57eba511b",
+      "name": "MUONG THANH GRAND DA NANG",
+      "destination": "Вьетнам",
+      "publication_id": 4813,
+      "version_id": 26618,
+      "catalog_anytour_id": 2305
+    },
+    {
+      "offer_id": "tg_651",
+      "tvid": 651,
+      "mid": 1096,
+      "path": "continuation-1566-wave1-covers/tg_651.png",
+      "sha256": "cefc792248fa32e844b9a7f4345f9a6941165db5b9eabebfccafb5e1c3843156",
+      "source_photo_sha256": "9adb6daa8cc36e7d20f9951800fc64aad096698f9ccdc987b88a3a7f13cffbe1",
+      "name": "HOLIDAY INN PATTAYA",
+      "destination": "Таиланд",
+      "publication_id": 4814,
+      "version_id": 26619,
+      "catalog_anytour_id": 4374
+    },
+    {
+      "offer_id": "tg_116979",
+      "tvid": 116979,
+      "mid": 1094,
+      "path": "continuation-1566-wave1-covers/tg_116979.png",
+      "sha256": "a4a6d55d99872fc3e382906bbf28d25f5e495a66dbd994518888410de4f997d4",
+      "source_photo_sha256": "e0a39b334801a92db2fdaf3acea327a4bb90f8372185c4c6b632c212db73fd49",
+      "name": "ADAMAS BOUTIQUE",
+      "destination": "Вьетнам",
+      "publication_id": 4815,
+      "version_id": 26620,
+      "catalog_anytour_id": 3818
+    },
+    {
+      "offer_id": "tg_111420",
+      "tvid": 111420,
+      "mid": 1091,
+      "path": "continuation-1566-wave1-covers/tg_111420.png",
+      "sha256": "69e865e5004af7207bcf846340ada14f9f3fdcc20c6134275935e93c94eee14f",
+      "source_photo_sha256": "d43db924424effc6567706068b08858a748758a0e4e9a3e711de795066baacbb",
+      "name": "GOLDEN LOTUS GRAND HOTEL DA NANG",
+      "destination": "Вьетнам",
+      "publication_id": 4816,
+      "version_id": 26621,
+      "catalog_anytour_id": 7152
+    },
+    {
+      "offer_id": "tg_47126",
+      "tvid": 47126,
+      "mid": 1088,
+      "path": "continuation-1566-wave1-covers/tg_47126.png",
+      "sha256": "02ae9e3b576f82a8ff1e744e9319cec39ff656e9519762940b2e7b55d70bd269",
+      "source_photo_sha256": "aa22f2185001795d0a67c46267306309ca82b0dceb56c3a501912fec0db0c0d6",
+      "name": "DIAMOND SEA",
+      "destination": "Вьетнам",
+      "publication_id": 4817,
+      "version_id": 26622,
+      "catalog_anytour_id": 5774
+    },
+    {
+      "offer_id": "tg_141972",
+      "tvid": 141972,
+      "mid": 1084,
+      "path": "continuation-1566-wave1-covers/tg_141972.png",
+      "sha256": "8e420de2dcb2daae1b8d8f1da1a92976296a5468d74ad7f22c15e7579ac382e5",
+      "source_photo_sha256": "10d5483c077b15c184a1f0f15724aaf470d03164571d1e90bcfd1cf481dd5bae",
+      "name": "AMIGO SOL PHAN THIET",
+      "destination": "Вьетнам",
+      "publication_id": 4819,
+      "version_id": 26624,
+      "catalog_anytour_id": 4277
+    },
+    {
+      "offer_id": "tg_110555",
+      "tvid": 110555,
+      "mid": 1082,
+      "path": "continuation-1566-wave1-covers/tg_110555.png",
+      "sha256": "5e83c4737bf6db3d21b31f4810b21951867ae6b90f9f9f71655de43ef02fc282",
+      "source_photo_sha256": "8f1fcaf64a9676232423855f019d7265ddcd13a36e30c6ed590eb767f0e5b496",
+      "name": "GOLDEN LOTUS",
+      "destination": "Вьетнам",
+      "publication_id": 4820,
+      "version_id": 26625,
+      "catalog_anytour_id": 3732
+    },
+    {
+      "offer_id": "tg_47461",
+      "tvid": 47461,
+      "mid": 1075,
+      "path": "continuation-1566-wave1-covers/tg_47461.png",
+      "sha256": "e8f642ccc911bab756c894b432f05e53171bf0eb72298825b576d0d9bb663375",
+      "source_photo_sha256": "09946396f5d3bf4193a7b2d0f4825bf6e91d0da8872accece42c4732f6805d45",
+      "name": "ROYAL LOTUS DA NANG",
+      "destination": "Вьетнам",
+      "publication_id": 4822,
+      "version_id": 26627,
+      "catalog_anytour_id": 5775
+    }
+  ],
+  "holds": [],
+  "supplier_calls": 0,
+  "production_writes": 0
+}
