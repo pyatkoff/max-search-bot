@@ -1,0 +1,35 @@
+name: APP PR1968 native release admission
+on:
+  push:
+    branches: [ops/admit-pr1968-manager2-75821d1]
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 895f487a4a1e029bd882682944127262c514f494
+          persist-credentials: false
+      - name: Verify the exact candidate and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/1968)
+          jq -e '(.state == "open") and (.draft == false) and (.head.sha == "895f487a4a1e029bd882682944127262c514f494") and (.base.sha == "75821d104973687ee9d830239cdc175ada7dda25")' <<< "$pr" >/dev/null
+          for id in 48581842933 48581843004 48581843152; do
+            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+            jq -e '(.head_sha == "895f487a4a1e029bd882682944127262c514f494") and (.status == "completed") and (.conclusion == "success")' <<< "$result" >/dev/null
+          done
+          node tools/release_priority.js --admit 1968 '895f487a4a1e029bd882682944127262c514f494' '75821d104973687ee9d830239cdc175ada7dda25'
