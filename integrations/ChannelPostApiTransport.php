@@ -334,7 +334,7 @@ final class ChannelPostApiTransport
 
     private static function postRequest(string $platform, string $method, string $path, array $query, ?array $body, bool $caption, #[\SensitiveParameter] ?string $publisherToken = null, bool $hotelMedia = false, ?string $uploadBytes = null): array
     {
-        $blocked = ChannelPostWritePolicy::blockReason($platform, $method, $path);
+        $blocked = \ChannelPostWritePolicy::blockReason($platform, $method, $path);
         if ($blocked !== null) {
             return ['http' => 0, 'data' => null, 'transport_error' => true, 'reason' => $blocked];
         }
