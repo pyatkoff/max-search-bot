@@ -1,0 +1,195 @@
+{
+  "state": "staged_only",
+  "scope": "continuation-1566-existing-telegram-wave-2",
+  "input_sha256": "a46fd7e27429cf94a9e2d9bff75775dc40a523b99268205fcee6f989bb24921e",
+  "native_readback": 48561455024,
+  "feed_preimage_before": {
+    "telegram": {
+      "count": 1302,
+      "sha256": "b4a4f7f0bb0467937e99dd11d7c9c4c57847d66baacb6e3ad11acd93deb7bdd5"
+    },
+    "max": {
+      "count": 1055,
+      "sha256": "e090be991dd6a91f0a0b33e7aaf04768500d9f052fc87cbbf7aaf001a845b4fc"
+    },
+    "all": {
+      "count": 2357,
+      "sha256": "27bffee71532a85880350badc93d3da3364bf1690ac664ee8b34d4fdfc0ec7c9"
+    }
+  },
+  "feed_preimage_after": {
+    "telegram": {
+      "count": 1302,
+      "sha256": "b4a4f7f0bb0467937e99dd11d7c9c4c57847d66baacb6e3ad11acd93deb7bdd5"
+    },
+    "max": {
+      "count": 1055,
+      "sha256": "e090be991dd6a91f0a0b33e7aaf04768500d9f052fc87cbbf7aaf001a845b4fc"
+    },
+    "all": {
+      "count": 2357,
+      "sha256": "27bffee71532a85880350badc93d3da3364bf1690ac664ee8b34d4fdfc0ec7c9"
+    }
+  },
+  "covers": [
+    {
+      "offer_id": "tg_122902",
+      "tvid": 122902,
+      "mid": 1062,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_122902.png",
+      "sha256": "ebac0e5743bbae376963c85d108ba81f82019800117bcc67cc30ac10d6e4a6e7",
+      "source_photo_sha256": "cd0be000ca604dff9dfb68c49841aaca6c48a979f053186badf9325520e9aee6",
+      "name": "EASTIN RAYONG RESORT",
+      "destination": "Таиланд",
+      "publication_id": 4829,
+      "version_id": 26671,
+      "catalog_anytour_id": 15269
+    },
+    {
+      "offer_id": "tg_61602",
+      "tvid": 61602,
+      "mid": 1036,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_61602.png",
+      "sha256": "936046692acaa43d4fe56cf00b46c2237e0c4b264c42145c5989fe064423b980",
+      "source_photo_sha256": "84cb86b429832463f2400f86a62acdec129ea4862462c4d894dc7e0cffd41da2",
+      "name": "OCEAN PLACE MUI NE RESORT",
+      "destination": "Вьетнам",
+      "publication_id": 4833,
+      "version_id": 26675,
+      "catalog_anytour_id": 5960
+    },
+    {
+      "offer_id": "tg_8125",
+      "tvid": 8125,
+      "mid": 1031,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_8125.png",
+      "sha256": "2d9e663b94df9fd00c76f37d25955509b5ee1051333b031dba195da46577129a",
+      "source_photo_sha256": "005d1af97e1204d99ca5d61e7d91ecc78a1a5bcab97b01113e78bec83d2471fa",
+      "name": "ROYAL PHAWADEE VILLAGE RESORT",
+      "destination": "Таиланд",
+      "publication_id": 4834,
+      "version_id": 26676,
+      "catalog_anytour_id": 1428
+    },
+    {
+      "offer_id": "tg_33324",
+      "tvid": 33324,
+      "mid": 1017,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_33324.png",
+      "sha256": "8e5ecff03676e7859a0804a07be8a5938f3d68d07da267e4b1ed4e367306b598",
+      "source_photo_sha256": "874d560afc97336ab1fb132b46f162667584d3bce77edc998e13af8821b178d8",
+      "name": "BEST WESTERN PATONG BEACH",
+      "destination": "Таиланд",
+      "publication_id": 4835,
+      "version_id": 26677,
+      "catalog_anytour_id": 2177
+    },
+    {
+      "offer_id": "tg_33311",
+      "tvid": 33311,
+      "mid": 1014,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_33311.png",
+      "sha256": "9470963b1ea49b368422a56766de9efd36c8725d19fbdb37c0450decf64538df",
+      "source_photo_sha256": "0c4c1c5f497cf9f87be6d2eb1fb45605f40759d9a04343836ef749b99d9eb15a",
+      "name": "MERCURE PATTAYA OCEAN RESORT",
+      "destination": "Таиланд",
+      "publication_id": 4836,
+      "version_id": 26678,
+      "catalog_anytour_id": 2174
+    },
+    {
+      "offer_id": "tg_22770",
+      "tvid": 22770,
+      "mid": 998,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_22770.png",
+      "sha256": "c88296282daca3dc49b81b4be21168e6c8ca91de90172e266714c31440984c73",
+      "source_photo_sha256": "7d9a1b3d9786b7ea4353f0f8448ec9e97b5a9d63602a46cc54bd8c925c47adf0",
+      "name": "NOVOTEL PHUKET KAMALA BEACH",
+      "destination": "Таиланд",
+      "publication_id": 4837,
+      "version_id": 26679,
+      "catalog_anytour_id": 1915
+    },
+    {
+      "offer_id": "tg_78863",
+      "tvid": 78863,
+      "mid": 994,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_78863.png",
+      "sha256": "513e2127af21ea03a80b37b93eb010677166b80ae73decacf7587bd540984e6e",
+      "source_photo_sha256": "b01b075a59f507c881230c4a433077b57cfec2a32a8f872c5b47ab996a1b5378",
+      "name": "EASTIN THANA CITY GOLF RESORT",
+      "destination": "Таиланд",
+      "publication_id": 4838,
+      "version_id": 26680,
+      "catalog_anytour_id": 14047
+    },
+    {
+      "offer_id": "tg_38299",
+      "tvid": 38299,
+      "mid": 965,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_38299.png",
+      "sha256": "633eaf37ab43e05bcff2c4511b6b7438e896b8d09f0aec13c0656c6f0d101c6d",
+      "source_photo_sha256": "ed308096fd949dca0de7290d8adfef0d346e948455c8968340d88d854d350068",
+      "name": "THE LEAF OCEANSIDE BY KATATHANI RESORT",
+      "destination": "Таиланд",
+      "publication_id": 4839,
+      "version_id": 26681,
+      "catalog_anytour_id": 2277
+    },
+    {
+      "offer_id": "tg_22771",
+      "tvid": 22771,
+      "mid": 939,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_22771.png",
+      "sha256": "8fe23ab28f69f98658a937fd867dfcc591d996b7b16bb488639a334ee65b7513",
+      "source_photo_sha256": "8f4bab7bb9b9e5b61e4e2045296a74f5f255c8e1202964808b8bd5a2c2097bc8",
+      "name": "NOVOTEL RAYONG RIM PAE RESORT",
+      "destination": "Таиланд",
+      "publication_id": 4840,
+      "version_id": 26682,
+      "catalog_anytour_id": 1916
+    },
+    {
+      "offer_id": "tg_22619",
+      "tvid": 22619,
+      "mid": 910,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_22619.png",
+      "sha256": "2df8649f10fe203018432553924a042e04d08b0a56340ac155d6282ef78fd8ae",
+      "source_photo_sha256": "f5e5bc2f6acc347b6e480a43804f1b62eef9232e1812265653f58c178da69e50",
+      "name": "OCEAN DUNES RESORT",
+      "destination": "Вьетнам",
+      "publication_id": 4841,
+      "version_id": 26683,
+      "catalog_anytour_id": 1897
+    },
+    {
+      "offer_id": "tg_9401",
+      "tvid": 9401,
+      "mid": 786,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_9401.png",
+      "sha256": "e9597874f2032c7d19f0833cd027bc40a7b8f30eb7cd15a25e03e5d06d6e952d",
+      "source_photo_sha256": "2ae8c966f3c04af66bf051a057b95208dc1b8bb253c8f4d74dfd4dc5c68d4538",
+      "name": "OCEAN BREEZE KHAO LAK",
+      "destination": "Таиланд",
+      "publication_id": 4842,
+      "version_id": 26684,
+      "catalog_anytour_id": 9039
+    },
+    {
+      "offer_id": "tg_7889",
+      "tvid": 7889,
+      "mid": 293,
+      "path": ".github/traffic-publish/continuation-1566-wave2-20261210/tg_7889.png",
+      "sha256": "0f6537b731a3c5aaaf1a91994cfa91a9d630ecf85852e1043723755fc39382c8",
+      "source_photo_sha256": "e6133ee2064d6481fb42ca4e8bef76dc1b47d18960714c846ddd7567aec05f63",
+      "name": "BEYOND RESORT KRABI",
+      "destination": "Таиланд",
+      "publication_id": 4843,
+      "version_id": 26685,
+      "catalog_anytour_id": 4777
+    }
+  ],
+  "holds": [],
+  "supplier_calls": 0,
+  "production_writes": 0
+}

@@ -1,0 +1,162 @@
+{
+  "schema": 1,
+  "scope": "continuation-1566-existing-telegram-wave-2",
+  "application_sha": "75821d104973687ee9d830239cdc175ada7dda25",
+  "native_readback": 48561455024,
+  "catalog_readback": 48561106090,
+  "rows": [
+    {
+      "tvid": 127413,
+      "mid": 1067,
+      "telegram_post_url": "https://t.me/anytour/1067",
+      "publication_id": 4827,
+      "version_id": 26669,
+      "catalog_anytour_id": null,
+      "state": "HOLD_catalog_unconfirmed"
+    },
+    {
+      "tvid": 126523,
+      "mid": 1065,
+      "telegram_post_url": "https://t.me/anytour/1065",
+      "publication_id": 4828,
+      "version_id": 26670,
+      "catalog_anytour_id": null,
+      "state": "HOLD_catalog_unconfirmed"
+    },
+    {
+      "tvid": 122902,
+      "mid": 1062,
+      "telegram_post_url": "https://t.me/anytour/1062",
+      "publication_id": 4829,
+      "version_id": 26671,
+      "catalog_anytour_id": 15269,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 101614,
+      "mid": 1060,
+      "telegram_post_url": "https://t.me/anytour/1060",
+      "publication_id": 4830,
+      "version_id": 26672,
+      "catalog_anytour_id": null,
+      "state": "HOLD_catalog_unconfirmed"
+    },
+    {
+      "tvid": 81859,
+      "mid": 1050,
+      "telegram_post_url": "https://t.me/anytour/1050",
+      "publication_id": 4831,
+      "version_id": 26673,
+      "catalog_anytour_id": null,
+      "state": "HOLD_catalog_unconfirmed"
+    },
+    {
+      "tvid": 8124,
+      "mid": 1041,
+      "telegram_post_url": "https://t.me/anytour/1041",
+      "publication_id": 4832,
+      "version_id": 26674,
+      "catalog_anytour_id": null,
+      "state": "HOLD_catalog_unconfirmed"
+    },
+    {
+      "tvid": 61602,
+      "mid": 1036,
+      "telegram_post_url": "https://t.me/anytour/1036",
+      "publication_id": 4833,
+      "version_id": 26675,
+      "catalog_anytour_id": 5960,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 8125,
+      "mid": 1031,
+      "telegram_post_url": "https://t.me/anytour/1031",
+      "publication_id": 4834,
+      "version_id": 26676,
+      "catalog_anytour_id": 1428,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 33324,
+      "mid": 1017,
+      "telegram_post_url": "https://t.me/anytour/1017",
+      "publication_id": 4835,
+      "version_id": 26677,
+      "catalog_anytour_id": 2177,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 33311,
+      "mid": 1014,
+      "telegram_post_url": "https://t.me/anytour/1014",
+      "publication_id": 4836,
+      "version_id": 26678,
+      "catalog_anytour_id": 2174,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 22770,
+      "mid": 998,
+      "telegram_post_url": "https://t.me/anytour/998",
+      "publication_id": 4837,
+      "version_id": 26679,
+      "catalog_anytour_id": 1915,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 78863,
+      "mid": 994,
+      "telegram_post_url": "https://t.me/anytour/994",
+      "publication_id": 4838,
+      "version_id": 26680,
+      "catalog_anytour_id": 14047,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 38299,
+      "mid": 965,
+      "telegram_post_url": "https://t.me/anytour/965",
+      "publication_id": 4839,
+      "version_id": 26681,
+      "catalog_anytour_id": 2277,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 22771,
+      "mid": 939,
+      "telegram_post_url": "https://t.me/anytour/939",
+      "publication_id": 4840,
+      "version_id": 26682,
+      "catalog_anytour_id": 1916,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 22619,
+      "mid": 910,
+      "telegram_post_url": "https://t.me/anytour/910",
+      "publication_id": 4841,
+      "version_id": 26683,
+      "catalog_anytour_id": 1897,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 9401,
+      "mid": 786,
+      "telegram_post_url": "https://t.me/anytour/786",
+      "publication_id": 4842,
+      "version_id": 26684,
+      "catalog_anytour_id": 9039,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    },
+    {
+      "tvid": 7889,
+      "mid": 293,
+      "telegram_post_url": "https://t.me/anytour/293",
+      "publication_id": 4843,
+      "version_id": 26685,
+      "catalog_anytour_id": 4777,
+      "state": "candidate_requires_fresh_route_feed_preimage"
+    }
+  ]
+}
