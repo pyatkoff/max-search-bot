@@ -25,28 +25,10 @@ final class ConversationRecordClock
         return $clock['unix'];
     }
 
-    /** High-resolution server stamps for the native webhook latency measurement. */
-    public static function stampWebhookMessage(array $metadata, int $recordedMs, int $receivedMs): array
-    {
-        return self::stamp($metadata,intdiv($recordedMs,1000))+['_webhook_clock_ms'=>[$receivedMs,$recordedMs]];
-    }
-
-    public static function webhookMilliseconds(?string $json): ?array
-    {
-        $seconds = self::read($json);
-        if ($seconds === null) return null;
-        $clock = json_decode($json,true,32)['_webhook_clock_ms'] ?? null;
-        if (!is_array($clock) || !array_is_list($clock) || count($clock)!==2
-            || !is_int($clock[0]) || !is_int($clock[1]) || intdiv($clock[1],1000)!==$seconds
-            || $clock[0]>$clock[1] || $clock[1]-$clock[0]>120_000) return null;
-        return ['received_ms'=>$clock[0],'recorded_ms'=>$clock[1]];
-    }
-
     /** Only internal column literals are accepted; malformed/unmarked rows remain NULL. */
     public static function sql(string $column, bool $mysql): string
     {
-        if (!in_array($column, ['metadata_json','payload_json','c.metadata_json','s.metadata_json','s.payload_json',
-            'mi.metadata_json','fresh_input.metadata_json','customer_last.metadata_json'], true)) throw new InvalidArgumentException('recording_clock_column');
+        if (!in_array($column, ['metadata_json','payload_json','c.metadata_json','s.metadata_json','s.payload_json'], true)) throw new InvalidArgumentException('recording_clock_column');
         $json = "CASE WHEN JSON_VALID($column) THEN $column ELSE '{}' END";
         $get = static fn(string $field): string => $mysql
             ? "JSON_UNQUOTE(JSON_EXTRACT($json,'$._recorded_clock.$field'))"

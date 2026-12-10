@@ -123,15 +123,21 @@ class ConversationRecorder
             $automatic = $projectKey==='anytour' && in_array($platform,['max','telegram'],true)
                 && !$bot && $type==='message' && trim($text)!=='' && !$pdo->inTransaction();
             if($automatic){
-                $lane=$pdo->prepare("SELECT status,manager_id FROM conversations WHERE id=? AND is_test=0");
-                $lane->execute([$conversationId]);$routing=$lane->fetch(PDO::FETCH_ASSOC);$lane->closeCursor();
-                $automatic=$routing!==false && in_array($routing['status'],['ai','waiting_manager','manager'],true);
-                if($automatic)$metadata['_ghost_quiet_ms']=$routing['status']==='manager'&&(int)$routing['manager_id']>0?1000:2500;
+                try {
+                    require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
+                    $lane=$pdo->prepare("SELECT status,manager_id FROM conversations WHERE id=? AND is_test=0");
+                    $lane->execute([$conversationId]);$routing=$lane->fetch(PDO::FETCH_ASSOC);$lane->closeCursor();
+                    $automatic=$routing!==false && in_array($routing['status'],['ai','waiting_manager','manager'],true);
+                    if($automatic)$metadata['_ghost_quiet_ms']=$routing['status']==='manager'&&(int)$routing['manager_id']>0?1000:2500;
+                } catch (Throwable $ignored) {
+                    $automatic = false;
+                    self::logFailure('ghost_routing',new RuntimeException('automatic_routing_unavailable'));
+                }
             }
             $recordedMs=(int)(microtime(true)*1000);
             $receivedMs=(int)(($_SERVER['REQUEST_TIME_FLOAT']??0)*1000);
             $meta = self::json($automatic && $receivedMs>0
-                ? ConversationRecordClock::stampWebhookMessage($metadata,$recordedMs,$receivedMs)
+                ? ManagerAutomaticDraftDispatch::stampWebhookMessage($metadata,$recordedMs,$receivedMs)
                 : ConversationRecordClock::stamp($metadata,intdiv($recordedMs,1000)));
             $stmt = $pdo->prepare('INSERT INTO messages (conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES (?,?,?,?,?,?,?,?)');
             $stmt->execute([$conversationId,'inbound','customer',$externalUserId,$platform,$messageId !== '' ? $messageId : null,$text,$meta]);
@@ -145,8 +151,11 @@ class ConversationRecorder
                 self::$wizardReceiptReason = 'ready';
             }
             if($automatic && ctype_digit($inputId) && (int)$inputId>0){
-                require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
-                ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId);
+                try {
+                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId);
+                } catch (Throwable $ignored) {
+                    self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
+                }
             }
             return true;
         } catch (Throwable $e) {

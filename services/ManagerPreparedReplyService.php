@@ -7,6 +7,7 @@ require_once __DIR__.'/ManagerAiDraftService.php';
 require_once __DIR__.'/InternalOwnerDialogueScope.php';
 require_once __DIR__.'/ManagerDraftPilotCollector.php';
 require_once __DIR__.'/ManagerPreparationEligibility.php';
+require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
 require_once __DIR__.'/ManagerPreparedInputService.php';
 require_once __DIR__.'/ManagerAiReplyAdmission.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
@@ -536,7 +537,7 @@ final class ManagerPreparedReplyService
         $metadata=json_decode($input['metadata_json']??'',true,32);
         $quiet=$metadata['_ghost_quiet_ms']??null;
         if(!in_array($quiet,[1000,2500],true))$quiet=$input['status']==='waiting_manager'?2500:1000;
-        $clock=ConversationRecordClock::webhookMilliseconds($input['metadata_json']);
+        $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($input['metadata_json']);
         $seconds=ConversationRecordClock::read($input['metadata_json']);
         // For old second-only records use the latest possible instant in the second.
         $recorded=$clock['recorded_ms']??($seconds===null?null:($seconds+1)*1000);

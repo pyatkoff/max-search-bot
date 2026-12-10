@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__.'/ConversationRecordClock.php';
+
 /** Schedule the APP worker without loading model clients into the webhook. */
 final class ManagerAutomaticDraftDispatch
 {
@@ -12,14 +14,35 @@ final class ManagerAutomaticDraftDispatch
         self::$inbound = [$conversationId,$messageId];
     }
 
+    /** High-resolution server stamps for the native webhook latency measurement. */
+    public static function stampWebhookMessage(array $metadata, int $recordedMs, int $receivedMs): array
+    {
+        return ConversationRecordClock::stamp($metadata,intdiv($recordedMs,1000))+['_webhook_clock_ms'=>[$receivedMs,$recordedMs]];
+    }
+
+    public static function webhookMilliseconds(?string $json): ?array
+    {
+        $seconds = ConversationRecordClock::read($json);
+        if ($seconds === null) return null;
+        $clock = json_decode($json,true,32)['_webhook_clock_ms'] ?? null;
+        if (!is_array($clock) || !array_is_list($clock) || count($clock)!==2
+            || !is_int($clock[0]) || !is_int($clock[1]) || intdiv($clock[1],1000)!==$seconds
+            || $clock[0]>$clock[1] || $clock[1]-$clock[0]>120_000) return null;
+        return ['received_ms'=>$clock[0],'recorded_ms'=>$clock[1]];
+    }
+
     /** Called at the provider ACK, with only the committed conversation ID retained. */
     public static function afterResponse(bool $flushForOtherWork = false): void
     {
         $inbound = self::$inbound;
         self::$inbound = null;
         if (($inbound === null && !$flushForOtherWork) || !function_exists('fastcgi_finish_request')) return;
-        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-        if (fastcgi_finish_request() && $inbound !== null) self::dispatch(...$inbound);
+        try {
+            if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+            if (fastcgi_finish_request() && $inbound !== null) self::dispatch(...$inbound);
+        } catch (Throwable $ignored) {
+            // The minute worker can use the committed input if the event path fails.
+        }
     }
 
     public static function dispatch(int $conversationId,int $messageId=0): void
