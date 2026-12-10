@@ -13,8 +13,10 @@ final class ManagerPreparationEligibility
     {
         $json="CASE WHEN JSON_VALID({$alias}.metadata_json) THEN {$alias}.metadata_json ELSE '{}' END";
         $type=$driver==='mysql'?"JSON_UNQUOTE(JSON_EXTRACT({$json},'$.type'))":"JSON_EXTRACT({$json},'$.type')";
+        $bot=$driver==='mysql'?"JSON_UNQUOTE(JSON_EXTRACT({$json},'$.is_bot')) = 'true'":"JSON_TYPE({$json},'$.is_bot') = 'true'";
         // No text-presence test: voice, photos and files remain real input.
-        return "{$alias}.direction='inbound' AND {$alias}.sender_type='customer' AND COALESCE({$type},'message') NOT IN ('callback','start','bot_started')";
+        return "{$alias}.direction='inbound' AND {$alias}.sender_type='customer' AND NOT COALESCE(($bot),0)
+            AND COALESCE({$type},'message') NOT IN ('callback','start','bot_started','spam')";
     }
 
     public static function latestSql(string $conversation, string $driver): string

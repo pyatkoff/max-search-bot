@@ -18,8 +18,13 @@ final class MaxSearchApi
 // only translate that existing latest-row predicate for actual SQLite execution.
 final class EntryRegionFixturePdo extends PDO
 {
+    public bool $failGhostRouting = false;
+
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
+        if ($this->failGhostRouting && str_starts_with($query, 'SELECT status,manager_id FROM conversations')) {
+            throw new PDOException('fixture-ghost-routing-unavailable');
+        }
         $suffix=" WHERE project_key=? AND channel=? AND external_chat_id=? AND status<>'closed' ORDER BY id DESC LIMIT 1";
         if (str_starts_with($query,'UPDATE conversations SET entry_channel=COALESCE(') && str_ends_with($query,$suffix)) {
             $query=substr($query,0,-strlen($suffix))." WHERE id=(SELECT id FROM conversations".$suffix.')';
@@ -59,7 +64,7 @@ $pdo->exec("CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,displa
     INSERT INTO conversation_sources VALUES(11,1,'max:fixture','MAX fixture','max',1,'immediate'),(12,1,'tg:fixture','TG fixture','telegram',1,'immediate'),(13,1,'web:fixture','Web fixture','website',1,'immediate'),(21,2,'max:other','Other fixture','max',1,'immediate');
     CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT,display_name TEXT);
     CREATE TABLE customer_channels(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_id INTEGER,project_key TEXT,channel TEXT,external_user_id TEXT,external_chat_id TEXT,username TEXT,metadata_json TEXT);
-    CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_id INTEGER,customer_channel_id INTEGER,project_key TEXT,source_id INTEGER,channel TEXT,external_chat_id TEXT,status TEXT,manager_id INTEGER,entry_channel TEXT,attribution_region TEXT,attribution_campaign TEXT,last_message_at TEXT,metadata_json TEXT);
+    CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_id INTEGER,customer_channel_id INTEGER,project_key TEXT,source_id INTEGER,channel TEXT,external_chat_id TEXT,status TEXT,manager_id INTEGER,is_test INTEGER NOT NULL DEFAULT 0,entry_channel TEXT,attribution_region TEXT,attribution_campaign TEXT,last_message_at TEXT,metadata_json TEXT);
     CREATE TABLE conversation_events(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INTEGER,event_type TEXT,actor_type TEXT,payload_json TEXT);
     CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INTEGER,direction TEXT,sender_type TEXT,sender_id TEXT,channel TEXT,external_message_id TEXT,text TEXT,metadata_json TEXT);");
 (new ReflectionProperty(ConversationDb::class,'pdo'))->setValue(null,$pdo);
@@ -114,6 +119,12 @@ ConversationRecorder::inbound($changedRetry);
 erCheck('duplicate native Telegram messages cannot change entry geography',ConversationEntryRegionService::forChat(9001002,'telegram',null,$pdo)===$tg);
 $ordinary=$telegram;$ordinary['text']='Мы живём в регионе 213';$ordinary['message_id']='92';
 erCheck('ordinary text is not treated as an advertising entry',ConversationEntryRegionService::candidate($ordinary)===null);
+$pdo->failGhostRouting = true;
+erCheck('Ghost Text routing failure preserves Telegram ingress success',ConversationRecorder::inbound($ordinary));
+$pdo->failGhostRouting = false;
+$saved = $pdo->query("SELECT metadata_json FROM messages WHERE channel='telegram' AND external_message_id='92'")->fetchAll(PDO::FETCH_COLUMN);
+erCheck('ordinary Telegram input is durably recorded with the canonical clock despite Ghost Text failure',
+    count($saved)===1 && ConversationRecordClock::read($saved[0])!==null && !str_contains($saved[0],'_ghost_quiet_ms'));
 
 $web=WebsiteIncomingAdapter::fromPayload(['action'=>'start','message_id'=>'web-entry-1','attribution'=>['region_id'=>'00054']],'synthetic-web-session',9001003);
 $web['source_key']='web:fixture';ConversationRecorder::inbound($web);
