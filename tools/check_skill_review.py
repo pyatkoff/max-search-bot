@@ -17,6 +17,7 @@ import argparse
 from pathlib import Path
 import posixpath
 import re
+import subprocess
 import sys
 from urllib.parse import unquote
 
@@ -45,6 +46,48 @@ SECTIONS = (
     "Владение и NEEDS_OWNER_DECISION",
     "Каноническая норма",
 )
+
+
+def architect_finding(root):
+    command = ["git", "-c", "core.fsmonitor=false", "-C", str(root)]
+
+    def git(*args):
+        return subprocess.run(
+            [*command, *args], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
+        )
+
+    state_exists = (root / ".architect").exists() or (root / ".architect").is_symlink()
+    try:
+        worktree = git("rev-parse", "--is-inside-work-tree")
+        if worktree.returncode == 0 and worktree.stdout.strip() == b"true":
+            index = git("ls-files", "-z", "--", ".architect")
+            if index.returncode:
+                return "architect_git_unavailable"
+            if index.stdout:
+                return "architect_tracked"
+            if not state_exists:
+                return None
+            ignored = git("check-ignore", "-q", "--", ".architect/")
+            if ignored.returncode not in (0, 1):
+                return "architect_git_unavailable"
+            return None if ignored.returncode == 0 else "architect_not_ignored"
+    except FileNotFoundError:
+        pass
+    except (OSError, subprocess.TimeoutExpired):
+        return "architect_git_unavailable"
+    if not state_exists:
+        return None
+    # Exported skill packages have no Git index. Check their local ignore entry.
+    ignore = root / ".gitignore"
+    try:
+        if not ignore.is_symlink() and re.search(
+            r"^/?\.architect/?\s*$", ignore.read_text(encoding="utf-8"), re.M
+        ):
+            return None
+    except (OSError, UnicodeError):
+        pass
+    return "architect_not_ignored"
 
 
 def lint(root):
@@ -163,16 +206,9 @@ def lint(root):
         pending.extend(linked)
     if references - reachable:
         report("orphan_reference")
-    if (root / ".architect").exists():
-        ignore = root / ".gitignore"
-        try:
-            ignored = not ignore.is_symlink() and re.search(
-                r"^/?\.architect/?\s*$", ignore.read_text(encoding="utf-8"), re.M
-            )
-        except (OSError, UnicodeError):
-            ignored = False
-        if not ignored:
-            report("architect_not_ignored")
+    architect_problem = architect_finding(root)
+    if architect_problem:
+        report(architect_problem)
     return findings
 
 

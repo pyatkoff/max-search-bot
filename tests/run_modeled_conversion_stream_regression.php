@@ -971,7 +971,7 @@ function modeledDateQuestionProfileAssertions(PDO $p,callable $check):void
     $id=$mysql?'BIGINT PRIMARY KEY AUTO_INCREMENT':'INTEGER PRIMARY KEY AUTOINCREMENT';
     $p->exec('ALTER TABLE customer_channels ADD external_chat_id VARCHAR(40)');
     $p->exec('ALTER TABLE customer_channels ADD username VARCHAR(80)');
-    foreach(['source_id BIGINT','status VARCHAR(32) DEFAULT \'ai\'','external_chat_id VARCHAR(40)','last_message_at DATETIME']as$column)
+    foreach(['source_id BIGINT','manager_id BIGINT','status VARCHAR(32) DEFAULT \'ai\'','external_chat_id VARCHAR(40)','last_message_at DATETIME']as$column)
         $p->exec('ALTER TABLE conversations ADD '.$column);
     $p->exec("UPDATE conversations SET source_id=1,external_chat_id='9011' WHERE id=11");
     $p->exec("UPDATE conversations SET source_id=2,external_chat_id='9010' WHERE id=10");
@@ -1075,7 +1075,7 @@ function modeledWizardProfileAssertions(PDO $p,callable $check):void
     $id=$mysql?'BIGINT PRIMARY KEY AUTO_INCREMENT':'INTEGER PRIMARY KEY AUTOINCREMENT';
     $p->exec('ALTER TABLE customer_channels ADD external_chat_id VARCHAR(40)');
     $p->exec('ALTER TABLE customer_channels ADD username VARCHAR(80)');
-    foreach(['source_id BIGINT','status VARCHAR(32) DEFAULT \'ai\'','external_chat_id VARCHAR(40)','last_message_at DATETIME']as$column)
+    foreach(['source_id BIGINT','manager_id BIGINT','status VARCHAR(32) DEFAULT \'ai\'','external_chat_id VARCHAR(40)','last_message_at DATETIME']as$column)
         $p->exec('ALTER TABLE conversations ADD '.$column);
     $p->exec("UPDATE conversations SET source_id=1,external_chat_id='9011' WHERE id=11");
     $p->exec("UPDATE conversations SET source_id=2,external_chat_id='9010' WHERE id=10");

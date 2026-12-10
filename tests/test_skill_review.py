@@ -113,6 +113,22 @@ class SkillReviewTest(unittest.TestCase):
         self.write(".gitignore", ".architect/\n")
         self.assertEqual(self.codes(), {})
 
+    def test_architect_state_in_git_index_is_reported_despite_ignore(self):
+        (self.root / ".architect").mkdir()
+        self.write(".gitignore", ".architect/\n")
+        self.write(".architect/review.md", "Synthetic review state")
+        git = ["git", "-C", str(self.root)]
+        subprocess.run([*git, "init", "-q"], check=True, capture_output=True)
+        self.assertEqual(self.codes(), {})
+        subprocess.run([*git, "add", "-f", ".architect/review.md"], check=True, capture_output=True)
+        self.assertIn("architect_tracked", self.codes())
+
+    def test_architect_ignore_uses_effective_git_rules(self):
+        (self.root / ".architect").mkdir()
+        self.write(".gitignore", ".architect/\n!.architect/\n")
+        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True, capture_output=True)
+        self.assertIn("architect_not_ignored", self.codes())
+
     def test_frontmatter_name_must_match_folder(self):
         self.write("SKILL.md", SKILL.replace("name: sample-skill", "name: wrong"))
         self.assertIn("frontmatter_name", self.codes())
