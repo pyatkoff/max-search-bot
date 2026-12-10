@@ -20,7 +20,7 @@ async function setup(page,{anonymous=false,otherOwner=false,role='manager',servi
   }
   const calls=[],unexpected=[],errors=[],sends=[],pendingCreates=[],pendingMetadata=[];
   let authenticated=!anonymous,subscribed=false,currentTourChoices=tourChoices;
-  let lifecycleHandler=null,stateHandler=null,readHandler=null,logoutHandler=null,bookingHandler=null,sendHandler=null;const conversationOverrides=new Map(),inboxOverrides=new Map(),pipelineOverrides=new Map(),leadOverrides=new Map(),messageOverrides=new Map();
+  let lifecycleHandler=null,stateHandler=null,readHandler=null,logoutHandler=null,bookingHandler=null,sendHandler=null;const conversationOverrides=new Map(),inboxOverrides=new Map(),pipelineOverrides=new Map(),leadOverrides=new Map(),messageOverrides=new Map(),draftSuggestions=new Map();
   const manager={id:7,role,display_name:'Мария',is_working:true};
   const tasks=[{id:21,title:'Проверить отели у моря в бюджете',status:'open',due_state:'today',due_at_utc:'2026-10-14 07:00:00',is_pinned:true,assigned_manager_name:'Мария'},{id:22,title:'Отправить подборку клиенту',status:'open',due_state:'overdue',due_at_utc:'2026-10-13 09:00:00',assigned_manager_name:'Мария'},{id:23,title:'Уточнить состав туристов',status:'done',due_state:'done',assigned_manager_name:'Мария'}];
   const conversation=id=>({id,request_kind:'travel',manager_id:otherOwner?8:7,manager_name:otherOwner?'Людмила':'Мария',status:'manager',channel:'telegram',source_id:1,source_name:'AnyTour',display_name:id===11?'Анна Морозова':'Алексей Иванов',...conversationOverrides.get(id)});
@@ -89,7 +89,8 @@ async function setup(page,{anonymous=false,otherOwner=false,role='manager',servi
       }
       if(data.action==='edit_candidates')return reply({ok:true,messages:[],candidates:[]});
       if(data.action==='counts')return reply({ok:true,counts:{waiting:{count:2,unread:2},mine:{count:2}}});
-      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:(messageOverrides.get(data.conversation_id)||messages).map(m=>({...m})),delivery_failure:null,...(currentTourChoices&&Number(data.conversation_id)===11?{tour_choices:currentTourChoices}:{})});
+      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:(messageOverrides.get(data.conversation_id)||messages).map(m=>({...m})),delivery_failure:null,...(draftSuggestions.has(Number(data.conversation_id))?{draft_suggestion:draftSuggestions.get(Number(data.conversation_id))}:{}),...(currentTourChoices&&Number(data.conversation_id)===11?{tour_choices:currentTourChoices}:{})});
+      if(data.action==='ghost_text_event'&&draftSuggestions.has(Number(data.conversation_id)))return reply({ok:true,recorded:true});
       if((['take','release','close','reopen'].includes(data.action)&&lifecycleHandler)||(data.action==='lifecycle_state'&&stateHandler)){
         expect(data.csrf).toBe('synthetic-csrf');const result=await (data.action==='lifecycle_state'?stateHandler:lifecycleHandler)(data);
         if(result.abort)return route.abort('failed').catch(()=>{});
@@ -142,7 +143,7 @@ async function setup(page,{anonymous=false,otherOwner=false,role='manager',servi
     }
     unexpected.push(req.method()+' '+url.pathname+' '+data.action);return reply({ok:false,error:'unexpected_fixture_action'},400);
   });
-  const state={calls,unexpected,errors,sends,tasks,manager,setLead:(id,patch)=>leadOverrides.set(id,{...leadOverrides.get(id),...patch}),setMessages:(id,value)=>messageOverrides.set(id,value),setBookingHandler:fn=>{bookingHandler=fn},setLogoutHandler:fn=>{logoutHandler=fn},setTourChoices:value=>{currentTourChoices=value},setConversation:(id,patch)=>conversationOverrides.set(id,{...conversationOverrides.get(id),...patch}),setInboxRow:(id,patch)=>inboxOverrides.set(id,{...inboxOverrides.get(id),...patch}),setReadHandler:fn=>{readHandler=fn},setSendHandler:fn=>{sendHandler=fn},setLifecycleHandler:fn=>{lifecycleHandler=fn},setStateHandler:fn=>{stateHandler=fn},releaseCreate:()=>pendingCreates.shift()?.(),metadataPending:()=>pendingMetadata.length,
+  const state={calls,unexpected,errors,sends,tasks,manager,setLead:(id,patch)=>leadOverrides.set(id,{...leadOverrides.get(id),...patch}),setMessages:(id,value)=>messageOverrides.set(id,value),setDraftSuggestion:(id,value)=>draftSuggestions.set(id,value),setBookingHandler:fn=>{bookingHandler=fn},setLogoutHandler:fn=>{logoutHandler=fn},setTourChoices:value=>{currentTourChoices=value},setConversation:(id,patch)=>conversationOverrides.set(id,{...conversationOverrides.get(id),...patch}),setInboxRow:(id,patch)=>inboxOverrides.set(id,{...inboxOverrides.get(id),...patch}),setReadHandler:fn=>{readHandler=fn},setSendHandler:fn=>{sendHandler=fn},setLifecycleHandler:fn=>{lifecycleHandler=fn},setStateHandler:fn=>{stateHandler=fn},releaseCreate:()=>pendingCreates.shift()?.(),metadataPending:()=>pendingMetadata.length,
     async releaseMetadata(status=200){const pending=pendingMetadata.splice(0);pending.forEach(item=>item.release(status));await Promise.all(pending.map(async item=>{const response=await item.request.response();if(response)await response.finished()}))}};
   // Project/channel fixtures must be settled before the first inbox and avatar requests.
   if(initialFixture)await initialFixture(state);
@@ -1877,3 +1878,101 @@ test('outcome trip a late draft cannot overwrite a different stored command even
  await expect.poll(async()=>(await first.s.calls()).filter(call=>call.action==='outcome_operation').length).toBe(1);await expect(page.locator('#outcomeSaveStatus')).toContainText('Не удалось проверить незавершённую запись');await expect(page.locator('#saveOutcome')).toBeDisabled();
  expect(await page.evaluate(key=>sessionStorage.getItem(key),outcomeTripStorageKey)).toBe(changed);expect(await first.s.writes()).toEqual([first.command]);await first.s.clean();
 });
+// Visual audit on a read-only preview branch. This fixture uses the existing
+// canonical workspace routes with fully synthetic messages and lifecycle IO.
+async function saveManager2AuditFrame(page, browser, width, name) {
+  await capture(page, browser, width, 'audit-' + name);
+  if (browser !== 'chromium') return;
+  // Keep the PNG in the preview artifact. A bounded JPEG copy lets the owner
+  // retrieve the same browser state through the existing read-only job log.
+  const bytes = await page.screenshot({type:'jpeg',quality:88,animations:'disabled',caret:'hide'});
+  const digest = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const chunks = bytes.toString('base64').match(/.{1,1900}/g);
+  console.log('MANAGER2_AUDIT_BEGIN ' + name + ' ' + bytes.length + ' ' + digest + ' ' + chunks.length);
+  chunks.forEach((chunk,index)=>console.log('MANAGER2_AUDIT_JPEG ' + name + ' ' + index + ' ' + chunk));
+}
+
+for (const viewport of [{width:1440,height:900},{width:390,height:520}]) {
+  test('actual shell boots, preserves canonical paths — Manager2 audit ' + viewport.width, async ({page,browserName}) => {
+    await page.setViewportSize(viewport);
+    const primary = 11;
+    const client = 'Ирина · тест';
+    const question = 'Можете подобрать отели в Турции на июль? Вылет из Калининграда, нас двое взрослых и сын 7 лет. На 8–10 ночей, бюджет до 220 000 ₽.';
+    const proposal = 'Ирина, здравствуйте! Подберу варианты на 8–10 ночей в Турции для двух взрослых и ребёнка с вылетом из Калининграда в пределах 220 000 ₽. Подскажите, какие недели июля вам подходят и что важнее для отеля: песчаный пляж или развлечения для ребёнка?';
+    const received = new Date();
+    const earlier = new Date(received.getTime()-120_000).toISOString();
+    const transcript = [
+      {id:34,sender_type:'customer',direction:'inbound',text:'Здравствуйте! Хотим летом отдохнуть в Турции с ребёнком.',created_at:earlier},
+      {id:35,sender_type:'customer',direction:'inbound',text:question,created_at:received.toISOString()},
+    ];
+    const state = await setup(page,{initialFixture:s=>{
+      s.setConversation(primary,{display_name:client,status:'waiting_manager',manager_id:null,manager_name:null,project_key:'anytour',channel:'telegram'});
+      s.setConversation(12,{display_name:'Олег · тест',status:'waiting_manager',manager_id:null,manager_name:null,project_key:'anytour',channel:'max'});
+      s.setInboxRow(primary,{origin_label:'Telegram · тест',trip_summary:'Калининград → Турция · 2 взрослых и ребёнок',last_text:question,last_message_at:received.toISOString(),awaiting_manager_reply:1,unread_count:1,contact_phone:'',next_task_id:null,next_task_title:''});
+      s.setInboxRow(12,{origin_label:'MAX · тест',trip_summary:'Москва → Египет · 2 взрослых',last_text:'Ищем отель в Шарм-эш-Шейхе на двоих.',last_message_at:earlier,awaiting_manager_reply:1,unread_count:1,contact_phone:'',next_task_id:null,next_task_title:''});
+      s.setMessages(primary,transcript);
+      s.setLead(primary,{trip:{city:'Калининград',country:'Турция',date:'Июль',nights:'8–10',adults:2,children:1,child_ages:'7',budget:{max:220000,currency:'RUB',basis:'total'}},contact:{},source:{project_label:'AnyTour',channel:'telegram',origin_label:'Telegram · тест'},tasks:[]});
+      s.setLifecycleHandler(async data=>{
+        expect(data.action).toBe('take');
+        expect(data.conversation_id).toBe(primary);
+        s.setConversation(primary,{status:'manager',manager_id:s.manager.id,manager_name:s.manager.display_name});
+        s.setDraftSuggestion(primary,{state:'ready',last_tourist_message_id:35,latest_message_id:35,draft:proposal,next_action:'clarify',prepared_at:received.toISOString(),expires_at:new Date(received.getTime()+3_600_000).toISOString()});
+        return {body:{ok:true}};
+      });
+      s.setSendHandler(async data=>{
+        expect(data.conversation_id).toBe(primary);
+        transcript.push({id:36,sender_type:'manager',direction:'outbound',manager_id:s.manager.id,text:data.text,created_at:new Date().toISOString()});
+        s.setDraftSuggestion(primary,null);
+      });
+    }});
+    const inbox = page.locator('#inboxList');
+    await expect(inbox).toContainText(client);
+    if (viewport.width === 1440) await saveManager2AuditFrame(page,browserName,1440,'desktop-inbox');
+    await inbox.locator('[data-conversation-id="11"] .m2RowOpen').click();
+    await expect(page.locator('#conversationTitle')).toHaveText(client);
+    const take = page.getByRole('button',{name:'Взять',exact:true});
+    if (!await take.isVisible()) await page.locator('#m2ConversationMenuToggle').click();
+    await take.click();
+    const reply = page.locator('#replyText');
+    const ghost = page.locator('.m2ReplyGhost');
+    await expect(reply).toBeEnabled();
+    await expect(reply).toHaveValue('');
+    await expect(ghost).toBeVisible();
+    await expect(ghost.locator('.m2ReplyGhostText')).toHaveText(proposal);
+
+    if (viewport.width === 390) {
+      await reply.focus();
+      await saveManager2AuditFrame(page,browserName,390,'mobile-390x520-focus');
+      await page.evaluate(()=>{
+        const viewport = window.visualViewport;
+        Object.defineProperty(viewport,'height',{configurable:true,get:()=>300});
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      await expect(page.locator('#conversationZone')).toHaveClass(/m2ReplyViewport/);
+      const bounds = await page.evaluate(()=>{
+        const box = selector=>document.querySelector(selector)?.getBoundingClientRect();
+        const rail = document.querySelector('.m2Rail');
+        const send = box('#sendReply');
+        return {innerHeight,visibleHeight:visualViewport.height,transcriptHeight:Math.round(box('#messages').height),railVisible:getComputedStyle(rail).display!=='none',sendWithinViewport:!!send&&send.top>=0&&send.bottom<=visualViewport.height};
+      });
+      console.log('MANAGER2_AUDIT_VIEWPORT ' + JSON.stringify(bounds));
+      await saveManager2AuditFrame(page,browserName,390,'mobile-390x520-reduced');
+    } else {
+      await saveManager2AuditFrame(page,browserName,1440,'desktop-ghost');
+      await ghost.getByRole('button',{name:'Принять подсказку',exact:true}).click();
+      await expect(reply).toHaveValue(proposal);
+      await reply.press('End');
+      await page.keyboard.insertText(' Спасибо!');
+      await page.getByRole('button',{name:'Отправить',exact:true}).click();
+      await expect.poll(()=>state.sends.length).toBe(1);
+      await expect(page.locator('#messages')).toContainText('Спасибо!');
+      await showCard(page);
+      const card = page.locator('#leadZone');
+      await expect(card).toContainText('Турция');
+      await expect(card).toContainText('Калининград');
+      await expect(page.locator('#tourSelectionOpen')).toBeVisible();
+      await saveManager2AuditFrame(page,browserName,1440,'desktop-card');
+    }
+    expect(state.errors).toEqual([]);
+  });
+}
