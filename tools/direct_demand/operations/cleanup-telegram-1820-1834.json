@@ -1,0 +1,34 @@
+{
+  "preimages": {
+    "telegram": "b1a65b775b9b2d840b9546a2a2d56cdd3629e9d89787aa48a55872fa92b5f2b5",
+    "max": "fbc452777ede129ddcf5f331089b9173d3e22e2eda7445a5de083757d57a7ac6",
+    "all": "1528427ec88678209bf290f9b2f015b95d116d4eacafe9961e1cfef1b9276bdf"
+  },
+  "counts": {
+    "telegram": 1297,
+    "max": 1055,
+    "all": 2352
+  },
+  "remove": {
+    "tg_56002": "https://t.me/anytour/1820",
+    "tg_55750": "https://t.me/anytour/1821",
+    "tg_319": "https://t.me/anytour/1822",
+    "tg_152750": "https://t.me/anytour/1823",
+    "tg_76638": "https://t.me/anytour/1824",
+    "tg_77792": "https://t.me/anytour/1825",
+    "tg_2631": "https://t.me/anytour/1826",
+    "tg_58808": "https://t.me/anytour/1827",
+    "tg_64061": "https://t.me/anytour/1828",
+    "tg_64124": "https://t.me/anytour/1829",
+    "tg_78938": "https://t.me/anytour/1830",
+    "tg_79690": "https://t.me/anytour/1831",
+    "tg_112266": "https://t.me/anytour/1832",
+    "tg_126132": "https://t.me/anytour/1833",
+    "tg_2635": "https://t.me/anytour/1834"
+  },
+  "postimages": {
+    "telegram": "ea9f3a1e6a1ac5c025a12843e22a17f95b1d33d5b1d2b8193b86420c72ba632d",
+    "max": "fbc452777ede129ddcf5f331089b9173d3e22e2eda7445a5de083757d57a7ac6",
+    "all": "b4ee039c66279d293dfc393811f2c86a72edae000e74d2d46379f5d62b6523f1"
+  }
+}

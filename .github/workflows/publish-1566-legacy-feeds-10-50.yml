@@ -232,3 +232,96 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pilot/operation.php pilot/preflight.php
+
+  remove_only_deleted_telegram_offers:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event_name == 'push' && github.event.before == 'cdcee41055086a5855ab5c9f311bb78686940642' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Remove exactly the fifteen deleted Telegram destinations and read back XML
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir cleanup-proof
+          scope=tools/direct_demand/operations
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 6c43bb2e7074f44433a9fa2b31d9a0e58ced3f54
+          {
+            cat "$scope/publish-legacy-feed-10-50-20261210.php" "$scope/cleanup-telegram-1820-1834.php"
+            printf "\nremoveDeletedTelegramOffers(base64_decode('%s',true));\n" "$(base64 -w0 "$scope/cleanup-telegram-1820-1834.json")"
+          } > "$RUNNER_TEMP/cleanup-feeds.php"
+          php -l "$RUNNER_TEMP/cleanup-feeds.php"
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" \
+            'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php' \
+            < "$RUNNER_TEMP/cleanup-feeds.php" > cleanup-proof/native.json
+          jq -e '.ok and .files_written==2 and .provider_writes==0 and (.removed|length)==15' cleanup-proof/native.json
+          python3 - <<'PYTHON'
+          import hashlib,json,xml.etree.ElementTree as ET
+          from pathlib import Path
+          from urllib.request import Request,urlopen
+          plan=json.loads(Path("tools/direct_demand/operations/cleanup-telegram-1820-1834.json").read_bytes())
+          indexed={}
+          for kind,want in {"telegram":1282,"max":1055,"all":2337}.items():
+            req=Request(f"https://app.anytoour.ru/feed/hotel-posts-{kind}.xml",headers={"Cache-Control":"no-cache"})
+            with urlopen(req,timeout=12) as result: raw=result.read(4_000_001)
+            assert hashlib.sha256(raw).hexdigest()==plan["postimages"][kind]
+            rows=ET.fromstring(raw).findall("./shop/offers/offer")
+            indexed[kind]={r.attrib["id"]:r.findtext("url") for r in rows}
+            assert len(rows)==len(indexed[kind])==want
+            assert not set(plan["remove"]).intersection(indexed[kind])
+          assert indexed["telegram"]|indexed["max"]==indexed["all"]
+          summary={"counts":{k:len(v) for k,v in indexed.items()},"duplicates":0,"sha256":plan["postimages"]}
+          Path("cleanup-proof/public.json").write_text(json.dumps(summary)+"\n")
+          print(summary)
+          PYTHON
+      - name: Save XML cleanup receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegram-deleted-1820-1834-xml-cleanup
+          path: cleanup-proof/
+          if-no-files-found: warn
+      - name: Remove runner-only connection files
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/cleanup-feeds.php"
