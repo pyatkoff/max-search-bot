@@ -21,6 +21,7 @@ function monitor_hook_telegram_redirect(int $hotelId): ?array {
         73974 => ['https://t.me/any_toour/207', 'https://t.me/anytour/455'],
         74503 => ['https://t.me/any_toour/146', 'https://t.me/anytour/474'],
         99713 => ['https://t.me/any_toour/641', 'https://t.me/anytour/483'],
+        2458 => ['https://t.me/any_toour/686', 'https://t.me/anytour/1272'],
     ];
     return $redirects[$hotelId] ?? null;
 }

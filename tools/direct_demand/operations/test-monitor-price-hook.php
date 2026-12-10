@@ -193,7 +193,7 @@ foreach ($ads19Roster['rows'] as $ads19Row) {
         hook_test_check($ads19Error->getMessage() === 'hook_telegram_redirect_feed_not_ready', 'price_split_pair_accepted');
     }
 }
-hook_test_check($ads19Count === 19, 'price_ad_redirect_scope_count_changed');
+hook_test_check($ads19Count === 20, 'price_ad_redirect_scope_count_changed');
 unset($ads19Count, $ads19Row, $ads19Id, $ads19Redirect, $ads19Next, $ads19Old, $ads19New, $ads19Expected, $ads19Changed);
 function hook_test_reject(callable $run,string $name):void {
     global $cases;$failed=false;try{$run();}catch(Throwable $e){$failed=true;}

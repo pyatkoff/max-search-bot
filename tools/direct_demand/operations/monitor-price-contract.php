@@ -360,6 +360,20 @@ function monitor_price_validate_text(string $text,array $price):void {
         &&str_contains($normal,'Цена найдена мониторингом '),'monitor_text_conditions_mismatch');
     monitor_price_require(mb_strlen($text,'UTF-8')>0&&strlen(mb_convert_encoding($text,'UTF-16LE','UTF-8'))/2<=1024,'monitor_caption_too_long');
 }
+/** The original TV2458 edit predates the accepted Telegram feed destination. */
+function monitor_price_tv2458_recovery_binding(array $binding): ?array {
+    if (($binding['operation'] ?? null) !== 'commercial-monitor-price-h2458-9e05cc0ad6b5dcf866ab5db7f42a81961a2dfbf04845b4627868165f2552201f'
+        || ($binding['manifest_hash'] ?? null) !== '0d6087ce9a9d1d07704b2d9afd84703eb56f79d73cc2adf051f57b5ce4ff9e23'
+        || ($binding['tourvisor_hotel_id'] ?? null) !== 2458
+        || ($binding['offer_ids']['telegram'] ?? null) !== 'tg_2458'
+        || ($binding['posts']['telegram'] ?? null) !== 'https://t.me/any_toour/686'
+        || ($binding['destinations']['telegram'] ?? null) !== 'https://t.me/any_toour/686') {
+        return null;
+    }
+    $binding['destinations']['telegram'] = 'https://t.me/anytour/1272';
+    return $binding;
+}
+
 /** Feed accepts only a completed two-channel journal from the existing editor. */
 function monitor_price_confirmed_journal(array $journal,array $binding,int $now):array {
     monitor_price_require(($journal['complete']??false)===true&&isset($journal['monitor_snapshot'])&&is_array($journal['monitor_snapshot']),'monitor_posts_not_confirmed');
@@ -375,7 +389,11 @@ function monitor_price_confirmed_journal(array $journal,array $binding,int $now)
     monitor_price_require(($journal['operation']??'')===monitor_price_operation($price)&&($binding['operation']??'')===$journal['operation']
         &&is_string($binding['manifest_hash']??null)&&hash_equals($journal['manifest_hash']??'',$binding['manifest_hash']),'monitor_journal_binding_changed');
     $expectedBinding=$binding;unset($expectedBinding['operation'],$expectedBinding['manifest_hash']);
-    monitor_price_require(($journal['feed_binding']??null)===$expectedBinding,'monitor_feed_binding_changed');
+    $originalBinding=$journal['feed_binding']??null;
+    monitor_price_require(is_array($originalBinding),'monitor_feed_binding_changed');
+    $originalWithIdentity=$originalBinding+['operation'=>$journal['operation'],'manifest_hash'=>$journal['manifest_hash']];
+    monitor_price_require($originalBinding===$expectedBinding
+        ||monitor_price_tv2458_recovery_binding($originalWithIdentity)===$binding,'monitor_feed_binding_changed');
     $receipts=[];
     foreach($journal['posts']??[] as $post){
         $r=$post['receipt']??[];$channel=$r['platform']??'';
