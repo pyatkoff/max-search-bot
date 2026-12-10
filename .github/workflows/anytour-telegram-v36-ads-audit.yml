@@ -1,5 +1,5 @@
 name: Audit active Direct and XML destinations for Telegram v36
-run-name: "#1566 verify Telegram replacement first wave after 500 against Direct and XML"
+run-name: "#1566 verify the final 17 eligible Telegram edit targets against Direct and XML"
 on:
   push:
     branches: [audit/anytour-telegram-v36-ads-20261209-1e355b8e]
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   audit:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'c9aaad99665db012d91cd75344035f5fb882c5b8'
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '228545f8d418a94914a7056bd917849c3873d354'
     runs-on: ubuntu-latest
     timeout-minutes: 24
     steps:
@@ -28,16 +28,16 @@ jobs:
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
           test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = '75821d104973687ee9d830239cdc175ada7dda25'
-          run=48543077649
-          for attempt in {1..100}; do
+          run=48560042175
+          for attempt in {1..20}; do
             info=$(gh api "$repo/actions/runs/$run")
-            jq -e '.head_sha=="9cd2dfca2d63ae23af81ec0bb435f49721013690" and .run_attempt==1' <<< "$info" >/dev/null
+            jq -e '.head_sha=="05bb0da7c910c5262c5fe527b677f3255fdbf603" and .run_attempt==1' <<< "$info" >/dev/null
             if [[ "$(jq -r .status <<< "$info")" == completed ]]; then
               jq -e '.conclusion=="success"' <<< "$info" >/dev/null
               break
             fi
-            test "$attempt" -lt 100
-            sleep 10
+            test "$attempt" -lt 20
+            sleep 7
           done
           item=$(gh api "$repo/actions/runs/$run/artifacts" | jq -cer '[.artifacts[] | select(.name=="anytour-telegram-v36-native-preflight" and .expired==false)] | if length==1 then .[0] else error("native_artifact_missing") end')
           native_id=$(jq -er '.id | select(type=="number")' <<< "$item")
@@ -51,7 +51,7 @@ jobs:
           import hashlib,json,os,re
           from pathlib import Path
           native=json.loads(Path(os.environ['RUNNER_TEMP']+'/native.json').read_bytes())
-          assert native['scope']=='tg-existing-posts-after-500-readonly'
+          assert native['scope']=='tg-existing-posts-after-525-readonly'
           assert native['application_sha']=='75821d104973687ee9d830239cdc175ada7dda25'
           assert native['provider_writes']==native['production_writes']==0
           targets=native['ad_targets']
