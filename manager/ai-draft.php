@@ -182,7 +182,13 @@ try {
             // UI hints are derived only after the exact saved proposal passed its
             // canonical checks. They are never part of its wire JSON or hash.
             $prepared['promise_candidates']=ManagerPromiseCandidates::project($proposal,$before);
-            if($passivePreview)unset($prepared['job_id']);
+            if($passivePreview){
+                unset($prepared['job_id']);
+                if(!$supervisor&&$before['project_key']==='anytour'&&$prepared['preparation_source']==='manager2_automatic'){
+                    require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+                    $prepared['draft_suggestion']=ManagerAutomaticDraftService::suggestion($cid,$actor,$expectedLatest);
+                }
+            }
             aiDraftRespond($proposal+$prepared+$projection+$policyProjection);
         }
         if (($data['check_preparation']??false)===true&&!empty($prepared['ok'])&&empty($prepared['prepared'])) {

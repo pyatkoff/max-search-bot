@@ -40,7 +40,7 @@ if($action==='login'){
 // Healthy startup and queue polling need only the existing project metadata.
 // Preserve the legacy startup recovery if the read-only check refuses.
 $startupRead=in_array($action,['me','list','counts'],true);
-if(($startupRead||in_array($action,['detail','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
+if(($startupRead||in_array($action,['detail','ghost_text_event','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
     try{ProjectAccessService::initializeReadOnly();}
     catch(Throwable $ignored){if(!$startupRead)out(['ok'=>false,'error'=>'project_unavailable'],503);}
 }
@@ -179,6 +179,17 @@ if($action==='detail'){
         }
     }
     out(['ok'=>true]+$d);
+}
+if($action==='ghost_text_event'){
+    $cid=$data['conversation_id']??null;$mid=$data['message_id']??null;$event=$data['event']??null;
+    if(!is_int($cid)||!is_int($mid)||!is_string($event))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    session_write_close();
+    try{
+        require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+        ProjectAccessService::initializeReadOnly();
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event);
+    }catch(Throwable $ignored){$recorded=false;}
+    out(['ok'=>true,'recorded'=>$recorded]);
 }
 if($action==='message_target'){
     foreach(['conversation_id','source_message_id'] as $field){

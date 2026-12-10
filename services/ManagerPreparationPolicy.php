@@ -70,7 +70,7 @@ final class ManagerPreparationPolicy
             // Owner-only explicit work outside the real waiting queue keeps its
             // legacy contract. A queue rule cannot broaden/reconfigure that lane.
             if(!$conversation||$conversation['manager_id']!==null||$conversation['status']!=='waiting_manager')return self::resolve(null,$owner,$cid,$project,$now);
-            $record=self::queueRecord($pdo,$project);$policy=$record['rule'];
+            return self::waitingQueueDecision($pdo,$cid,$project,$now);
         }
         else{
             $q=$pdo->prepare('SELECT state_json FROM manager_personal_workspace_states WHERE manager_id=?');$q->execute([$owner]);
@@ -78,6 +78,16 @@ final class ManagerPreparationPolicy
             $policy=self::personalPolicy($json);
         }
         return self::resolve($policy,$owner,$cid,$project,$now);
+    }
+
+    public static function waitingQueueDecision(PDO $pdo,int $cid,string $project,?int $now=null): array
+    {
+        return self::resolve(self::queueRecord($pdo,$project)['rule'],0,$cid,$project,$now);
+    }
+
+    public static function matchesWaitingBinding(PDO $pdo,array $row): bool
+    {
+        return self::decisionMatches(self::waitingQueueDecision($pdo,(int)$row['conversation_id'],$row['project_key']),$row);
     }
 
     public static function matchesJob(PDO $pdo,array $row,?int $now=null): bool
@@ -120,7 +130,7 @@ final class ManagerPreparationPolicy
     }
 
     /** Same stable locks as policy mutations, before the prepared-job lock/CAS. */
-    public static function lockJobPolicy(PDO $pdo,array $row): bool
+    public static function lockJobPolicy(PDO $pdo,array $row,?callable $allowTaken=null): bool
     {
         if(!$pdo->inTransaction())throw new LogicException('policy_lock_requires_transaction');
         $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
@@ -133,7 +143,7 @@ final class ManagerPreparationPolicy
             $q=$pdo->prepare('SELECT id FROM projects WHERE project_key=?'.$suffix);$q->execute([$row['project_key']]);
         }
         $exists=$q->fetchColumn();$q->closeCursor();
-        return $exists!==false&&self::matchesJob($pdo,$row);
+        return $exists!==false&&(self::matchesJob($pdo,$row)||($allowTaken!==null&&$allowTaken()));
     }
 
     public static function queueAllowed(PDO $pdo,int $actor,string $project,bool $lock=false): bool

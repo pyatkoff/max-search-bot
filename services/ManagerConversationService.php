@@ -740,6 +740,12 @@ class ManagerConversationService
             $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')->execute(['manager',$managerId,$conversationId]);
             $pdo->prepare('INSERT INTO manager_assignments (conversation_id,manager_id,assignment_type) VALUES (?,?,?)')->execute([$conversationId,$managerId,'manual']);
             ConversationControlService::event($conversationId,'manager_taken','manager',$managerId);
+            if($row['status']==='waiting_manager'&&$row['manager_id']===null&&$row['project_key']==='anytour'){
+                try {
+                    require_once __DIR__.'/ManagerPreparedReplyService.php';
+                    ManagerPreparedReplyService::recordWaitingTake($pdo,$conversationId,$managerId);
+                }catch(Throwable $ignored){/* Draft evidence must not block a manager from taking a chat. */}
+            }
             $pdo->commit();
             return ['ok'=>true];
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
