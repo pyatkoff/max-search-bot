@@ -1090,11 +1090,25 @@ function preparedReplyGhostAudit(): void
                     &&$events['counts']['claimed_ms']===0
                     &&($events['stopped']['generation_lock_busy']??0)===1
                     &&$events['intervals_ms']['job_lookup']['p50']===50);
-                preparedReplyCheck('the cron claim, ready draft and validated shown receipt join to the same incoming message',
-                    $cron['attempts']===1&&$cron['counts']['claimed_ms']===1&&$cron['counts']['draft_ready_ms']===1
-                    &&$cron['counts']['shown_ms']===1&&$cron['intervals_ms']['webhook_to_saved']['p50']===12
-                    &&$cron['intervals_ms']['webhook_to_shown']['n']===1
-                    &&$cron['counts']['cache_observed']===0&&$cron['counts']['fallback_observed']===1);
+                $storedClaim=$pdo->query("SELECT incoming_message_id,job_id,claimed_ms,ready_ms
+                    FROM manager_ghost_trigger_latency WHERE trigger_source='cron'")->fetch();
+                $shown=$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=101
+                    AND actor_type='manager' AND event_type='manager_ghost_shown'")->fetchColumn();
+                $shown=json_decode((string)$shown,true,16,JSON_THROW_ON_ERROR);
+                preparedReplyCheck('cron trace binds the exact inbound and prepared job',
+                    (int)$storedClaim['incoming_message_id']===2&&$storedClaim['job_id']===$job
+                    &&(int)$storedClaim['claimed_ms']>=$now&&(int)$storedClaim['ready_ms']>=(int)$storedClaim['claimed_ms']);
+                preparedReplyCheck('durable browser receipt carries the same job and an integer timestamp at or after claim',
+                    ($shown['job_id']??null)===$job&&is_int($shown['shown_ms']??null)
+                    &&$shown['shown_ms']>=(int)$storedClaim['claimed_ms']);
+                preparedReplyCheck('cron aggregation reports one attempt, claim, and usable draft',
+                    $cron['attempts']===1&&$cron['counts']['claimed_ms']===1&&$cron['counts']['draft_ready_ms']===1);
+                preparedReplyCheck('cron aggregation joins its validated shown receipt',
+                    $cron['counts']['shown_ms']===1&&$cron['intervals_ms']['webhook_to_shown']['n']===1);
+                preparedReplyCheck('cron aggregation uses the exact durable webhook save timestamp',
+                    $cron['intervals_ms']['webhook_to_saved']['p50']===12);
+                preparedReplyCheck('cron aggregation preserves missing cache and observed fallback counters',
+                    $cron['counts']['cache_observed']===0&&$cron['counts']['fallback_observed']===1);
             }
             if($accept)ManagerGhostTextTelemetry::record(101,1,2,'accepted');
             $fence=ManagerGhostAuditService::fence($pdo,101,1);
