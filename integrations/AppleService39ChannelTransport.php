@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../services/ProjectMaxConnection.php';
 require_once __DIR__.'/../services/MaxTlsConfig.php';
+require_once __DIR__.'/../services/ChannelPostWritePolicy.php';
 
 /** Fixed, project-bound channel operations. No global credentials or retry. */
 final class AppleService39ChannelTransport
@@ -74,6 +75,9 @@ final class AppleService39ChannelTransport
 
     private function api(string $method, string $path, array $query = [], ?array $body = null): array
     {
+        if ($this->wire === null && ($reason = ChannelPostWritePolicy::blockReason('max', $method, $path)) !== null) {
+            return self::failure() + ['reason' => $reason];
+        }
         $url = $this->connection->baseUrl().$path;
         if ($query !== []) $url .= '?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986);
         return $this->request(['method'=>$method,'url'=>$url,'token'=>$this->connection->token(),'body'=>$body,'file'=>null]);

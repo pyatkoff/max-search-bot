@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../services/MaxTlsConfig.php';
+require_once __DIR__ . '/../services/ChannelPostWritePolicy.php';
 
 /** Provider credentials and HTTP details stay inside the integration boundary. */
 final class ChannelPostApiTransport
@@ -333,6 +334,10 @@ final class ChannelPostApiTransport
 
     private static function postRequest(string $platform, string $method, string $path, array $query, ?array $body, bool $caption, #[\SensitiveParameter] ?string $publisherToken = null, bool $hotelMedia = false, ?string $uploadBytes = null): array
     {
+        $blocked = ChannelPostWritePolicy::blockReason($platform, $method, $path);
+        if ($blocked !== null) {
+            return ['http' => 0, 'data' => null, 'transport_error' => true, 'reason' => $blocked];
+        }
         $publisherUpload = $hotelMedia && $platform === 'telegram' && !$caption
             && $publisherToken !== null && $uploadBytes !== null && $path === 'editMessageMedia';
         if (($uploadBytes !== null && !$publisherUpload)
