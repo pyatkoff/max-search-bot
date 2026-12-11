@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/ManagerSelectionLinks.php';
 require_once __DIR__.'/ManagerSelectionPageParser.php';
+require_once __DIR__.'/ManagerDraftMaterialBudget.php';
 
 /** An observed-at, in-memory view, not a send-time archive or booking quote. */
 final class ManagerSelectionSnapshot
@@ -37,12 +38,18 @@ final class ManagerSelectionSnapshot
         }
         $observed = gmdate('Y-m-d\TH:i:s\Z'); $snapshots = []; $completeUrls = [];
         foreach ($urls as $url) {
-            $response = is_array($received) && is_array($received[$url] ?? null) ? $received[$url] : [];
+            $response = $budget?->remainingMilliseconds() !== 0
+                && is_array($received) && is_array($received[$url] ?? null) ? $received[$url] : [];
             $status = $response['status'] ?? 0;
             $parsed = ['state'=>in_array($status,[403,404,410],true)?'unavailable':'unread','offer_count'=>0,'offers'=>[],'truncated'=>false];
             if ($status === 200 && is_string($response['html'] ?? null)
                 && is_string($response['type'] ?? null) && preg_match('~\A(?:text/html|application/xhtml\+xml)(?:;|\z)~i', $response['type'])) {
-                $parsed = ManagerSelectionPageParser::parse($response['html']);
+                $candidate = ManagerSelectionPageParser::parse($response['html']);
+                if ($budget?->remainingMilliseconds() !== 0) {
+                    $parsed = $candidate;
+                } else {
+                    $status = 0;
+                }
             }
             $occurrences = [];
             foreach ($sources as $source) if ($source['url'] === $url) {
