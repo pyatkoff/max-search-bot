@@ -1,14 +1,16 @@
 """Package regression using only local synthetic Git repositories."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from manager2_ui_package import ASSETS, MANAGER3_ASSETS, build, changed_assets
+from manager2_ui_package import ASSETS, MANAGER3_ASSETS, build, changed_assets, verify
 
 
 class PackageTest(unittest.TestCase):
@@ -163,6 +165,122 @@ class PackageTest(unittest.TestCase):
                 build(self.repo, base, source, self.root / "refused", "manager3")
             self.assertFalse((self.root / "refused").exists())
             self.git("reset", "--hard", base)
+
+    def package_fixture(self, component="manager3"):
+        base = self.foundation() if component == "manager3" else self.base
+        asset = (MANAGER3_ASSETS if component == "manager3" else ASSETS)[0]
+        (self.repo / asset).write_text("approved CSS")
+        source = self.commit()
+        output = self.root / "package"
+        approved = build(self.repo, base, source, output, component)
+        return base, source, output, approved, Path(asset).name
+
+    def test_verify_exact_source_for_both_components(self):
+        # Separate tests per component need separate fixture roots.
+        base, source, output, approved, name = self.package_fixture("manager2")
+        expected = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.iterdir()}
+        receipt = verify(self.repo, base, source, output, approved, "manager2")
+        self.assertEqual(receipt, {"component": "manager2", "base": base, "source": source,
+                                  "manifest_sha256": approved,
+                                  "version": approved + "-" + hashlib.sha256(base.encode()).hexdigest(),
+                                  "members": 6})
+        self.assertEqual(expected, {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.iterdir()})
+
+    def test_manager3_verify_ignores_dirty_worktree_and_binds_expected_source(self):
+        base, source, output, approved, name = self.package_fixture()
+        (self.repo / MANAGER3_ASSETS[0]).write_text("later worktree")
+        receipt = verify(self.repo, base, source, output, approved, "manager3")
+        self.assertEqual(receipt["source"], source)
+        self.assertEqual(receipt["members"], 3)
+        later = self.commit()
+        with self.assertRaises(ValueError):
+            verify(self.repo, base, later, output, approved, "manager3")
+        with self.assertRaises(ValueError):
+            verify(self.repo, source, source, output, approved, "manager3")
+        with self.assertRaises(ValueError):
+            verify(self.repo, base, source, output, "a" * 64, "manager3")
+        with self.assertRaises(ValueError):
+            verify(self.repo, base, source, output, "not-a-digest", "manager3")
+
+    def test_verify_refuses_self_consistent_forged_manifest(self):
+        base, source, output, approved, name = self.package_fixture()
+        payload = b"forged payload"
+        (output / name).write_bytes(payload)
+        manifest = json.loads((output / "manifest.json").read_bytes())
+        manifest["assets"][name] = hashlib.sha256(payload).hexdigest()
+        wire = (json.dumps(manifest, separators=(",", ":")) + "\n").encode()
+        (output / "manifest.json").write_bytes(wire)
+        forged = hashlib.sha256(wire).hexdigest()
+        for pin in (approved, forged):
+            with self.assertRaises(ValueError):
+                verify(self.repo, base, source, output, pin, "manager3")
+
+    def test_verify_refuses_changed_bytes_extra_or_missing_members(self):
+        base, source, output, approved, name = self.package_fixture()
+        asset = output / name
+        original = asset.read_bytes()
+        asset.write_bytes(b"x" * len(original))
+        with self.assertRaises(ValueError):
+            verify(self.repo, base, source, output, approved, "manager3")
+        asset.write_bytes(original)
+        extra = output / "unexpected.txt"
+        extra.write_text("unexpected")
+        with self.assertRaises(ValueError):
+            verify(self.repo, base, source, output, approved, "manager3")
+        extra.unlink()
+        asset.unlink()
+        with self.assertRaises(ValueError):
+            verify(self.repo, base, source, output, approved, "manager3")
+        asset.write_bytes(original)
+        self.assertEqual(verify(self.repo, base, source, output, approved, "manager3")["members"], 3)
+
+    def test_verify_refuses_symlink_and_fifo_without_following_or_waiting(self):
+        base, source, output, approved, name = self.package_fixture()
+        asset = output / name
+        original = asset.read_bytes()
+        target = self.root / "outside"
+        target.write_bytes(original)
+        asset.unlink()
+        asset.symlink_to(target)
+        with self.assertRaises((ValueError, OSError)):
+            verify(self.repo, base, source, output, approved, "manager3")
+        asset.unlink()
+        os.mkfifo(asset)
+        with self.assertRaises((ValueError, OSError)):
+            verify(self.repo, base, source, output, approved, "manager3")
+        asset.unlink()
+        asset.write_bytes(original)
+        alias = self.root / "alias"
+        alias.symlink_to(output, target_is_directory=True)
+        with self.assertRaises((ValueError, OSError)):
+            verify(self.repo, base, source, alias, approved, "manager3")
+
+    def test_verify_refuses_mixed_source_and_ignores_git_environment_and_replace_refs(self):
+        base, source, output, approved, name = self.package_fixture()
+        (self.repo / "manager/api.php").write_text("mixed")
+        mixed = self.commit()
+        with self.assertRaises(ValueError):
+            verify(self.repo, base, mixed, output, approved, "manager3")
+        self.git("replace", source, mixed)
+        with patch.dict(os.environ, {"GIT_DIR": str(self.root / "missing"),
+                                     "GIT_WORK_TREE": str(self.root),
+                                     "GIT_NAMESPACE": "invalid"}):
+            self.assertEqual(verify(self.repo, base, source, output, approved, "manager3")["source"], source)
+
+    def test_verify_cli_requires_complete_inputs_and_is_read_only(self):
+        base, source, output, approved, name = self.package_fixture()
+        cli = Path(__file__).resolve().parents[1] / "tools/manager2_ui_package.py"
+        args = [sys.executable, "-B", str(cli), "--repository", str(self.repo),
+                "--base", base, "--source", source, "--component", "manager3"]
+        command = args + ["--verify-directory", str(output), "--expected-manifest-sha", approved]
+        result = subprocess.run(command, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["manifest_sha256"], approved)
+        for extra in (["--verify-directory", str(output)], ["--expected-manifest-sha", approved],
+                      ["--verify-directory", str(output), "--expected-manifest-sha", approved,
+                       "--output", str(self.root / "new")]):
+            self.assertNotEqual(subprocess.run(args + extra, capture_output=True, timeout=10).returncode, 0)
+        self.assertFalse((self.root / "new").exists())
 
 
 if __name__ == "__main__":
