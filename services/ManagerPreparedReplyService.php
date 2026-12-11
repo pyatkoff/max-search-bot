@@ -542,7 +542,10 @@ final class ManagerPreparedReplyService
         if(!$input||($expected>0&&(int)$input['id']!==$expected))return null;
         $metadata=json_decode($input['metadata_json']??'',true,32);
         $quiet=$metadata['_ghost_quiet_ms']??null;
-        if(!in_array($quiet,[1000,2500],true))$quiet=$input['status']==='waiting_manager'?2500:1000;
+        if(!in_array($quiet,[ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS,1000,2500],true)){
+            // Existing rows without a recognized stamp keep their historical fallback.
+            $quiet=$input['status']==='waiting_manager'?2500:1000;
+        }
         $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($input['metadata_json']);
         $seconds=ConversationRecordClock::read($input['metadata_json']);
         // For old second-only records use the latest possible instant in the second.

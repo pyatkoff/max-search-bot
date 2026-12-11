@@ -767,12 +767,17 @@ footer and editing stay with the constructor owner.
 
 ### Manager2 Ghost Text copilot and audit pairs
 
-The AnyTour MAX/Telegram webhook detaches the existing preparation worker after
-the provider acknowledgement. Burst windows are 2.5 seconds in «Ожидают»
-and 1.0 second in «Мои». The latest eligible message and current preparation
-policy are rechecked before claiming the job and before saving. Opening an
-owned chat can enqueue a missing draft. The minute tick is the fallback.
+The AnyTour MAX/Telegram webhook detaches the existing preparation worker for
+an already routed conversation after recording the input and before manager
+Web Push delivery. Inputs routed later in the webhook start after handling.
+New inputs record a 300 ms burst window in «Ожидают» and «Мои».
+Previously stored windows are honored. The latest eligible
+message and current preparation policy are rechecked before claiming the job
+and before saving. Opening an owned chat can enqueue a missing draft.
+The minute tick is the fallback.
 A completed waiting draft can follow an authorized take of the same input.
+An open editor briefly probes the exact latest input for a ready suggestion.
+A retired automatic job ends the probes while its deduplication key is retained.
 No background entry point delivers a reply.
 
 The fast Sol response has a 240-token output limit and a two-field schema
@@ -785,8 +790,9 @@ milliseconds. Only a committed usable draft supplies a ready timestamp.
 transport time to first byte and total time, with token timing unavailable.
 The existing scheduled shadow reader excludes automatic Ghost Text jobs.
 Their frozen input receipts remain available for offline comparison.
-The UI's `shown` receipt is a separate, second-granularity server event;
-acceptance requires a prior impression and edits require actual input
+The UI's `shown` receipt is a separate server event. When available, its
+millisecond server timestamp can be matched to the claim. Acceptance
+requires a prior impression and edits require actual input
 after acceptance. The existing `ghost-stats` readback reports acceptance
 among shown job/manager pairs and edits among their accepted pairs through
 the end of the observation window. Unobserved acceptance has no rejection label.

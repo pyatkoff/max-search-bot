@@ -8,6 +8,8 @@ require_once __DIR__.'/ManagerGhostTriggerLatency.php';
 /** Schedule the APP worker without loading model clients into the webhook. */
 final class ManagerAutomaticDraftDispatch
 {
+    public const INBOUND_QUIET_MS = 300;
+
     private static ?array $inbound = null;
 
     public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status): void
