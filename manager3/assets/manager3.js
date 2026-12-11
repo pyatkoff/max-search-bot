@@ -211,25 +211,44 @@
     if(button.getClientRects().length===0)chatName.focus({preventScroll:true});
   }
   for(const button of threads)button.addEventListener('click',()=>openThread(button));
+  let resetThreadList;
   if(search){
     const normalize=text=>text.toLowerCase().replace(/ё/g,'е');
     const status=document.getElementById('m3-search-status');
-    const records=threads.map(row=>{
+    const records=new Map(threads.map(row=>{
       const id=row.dataset.demoThread;
       const caption=row.querySelector('.m3-thread-copy span');
-      return {id,row,caption,preview:caption.textContent,text:normalize(examples[id].join(' ')+' '+caption.textContent)};
-    });
-    function filterThreads(){
-      const terms=normalize(search.value).match(/\S+/g)??[];
-      for(const {id,row,caption,preview,text} of records){
-        const missing=terms.filter(term=>!text.includes(term));
-        const draft=missing.length?normalize((id===activeThread?editor.value:drafts.get(id)?.value)??''):'';
-        row.hidden=!missing.every(term=>draft.includes(term));
-        // A match in a draft must never reveal the unfinished text in a list preview.
-        const label=!row.hidden&&missing.length?'Найдено в черновике':preview;
-        if(caption.textContent!==label)caption.textContent=label;
+      return [id,{id,row,caption,preview:caption.textContent,text:normalize(examples[id].join(' ')+' '+caption.textContent)}];
+    }));
+    let terms=[],visible=records.size;
+    function updateRow({id,row,caption,preview,text}){
+      const draft=id===activeThread?editor.value:(drafts.get(id)?.value??'');
+      const missing=terms.filter(term=>!text.includes(term));
+      const searchable=missing.length?normalize(draft):'';
+      const hidden=!missing.every(term=>searchable.includes(term));
+      if(row.hidden!==hidden){
+        row.hidden=hidden;
+        visible+=hidden?-1:1;
       }
-      status.textContent=threads.some(row=>!row.hidden)?'':'Диалоги не найдены';
+      // Only a fixed label may replace the original preview, never the draft text.
+      const label=!hidden&&missing.length?'Найдено в черновике':draft.trim()?'Черновик':preview;
+      if(caption.textContent!==label){
+        caption.textContent=label;
+        caption.classList.toggle('m3-draft-marker',label!==preview);
+      }
+    }
+    function updateStatus(){
+      const message=visible?'':'Диалоги не найдены';
+      if(status.textContent!==message)status.textContent=message;
+    }
+    function filterThreads(){
+      terms=normalize(search.value).match(/\S+/g)??[];
+      records.forEach(updateRow);
+      updateStatus();
+    }
+    function updateDraft(){
+      updateRow(records.get(activeThread));
+      if(terms.length)updateStatus();
     }
     search.value='';
     search.addEventListener('focus',()=>{
@@ -237,11 +256,14 @@
       body.dataset.mobile='list';
     });
     search.addEventListener('input',filterThreads);
-    editor.addEventListener('input',()=>{if(search.value)filterThreads()});
-    addEventListener('pagehide',()=>{
+    editor.addEventListener('input',event=>{if(!event.isComposing)updateDraft()});
+    // Some IMEs blur before compositionend. Use the actual field, never late event data.
+    editor.addEventListener('compositionend',updateDraft);
+    editor.addEventListener('blur',updateDraft);
+    resetThreadList=()=>{
       search.value='';
       filterThreads();
-    });
+    };
     threadList.addEventListener('keydown',event=>{
       if(event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
       const {key,target}=event;
@@ -287,6 +309,7 @@
     pendingSelection=null;
     enteringSelection=null;
     if(editor)editor.value='';
+    resetThreadList?.();
   });
   addEventListener('pageshow',event=>{if(event.persisted)location.replace('/manager/manager3-preview.php')});
 })();
