@@ -52,6 +52,11 @@
       if(event.key==='Tab'&&enteringSelection)editor.setSelectionRange(...enteringSelection);
       enteringSelection=null;
     });
+    editor.addEventListener('pointerdown',()=>{
+      // The pointer chooses a new caret position, including while Tab is still held.
+      pendingSelection=null;
+      enteringSelection=null;
+    });
     editor.addEventListener('keydown',()=>{enteringSelection=null});
     editor.addEventListener('blur',()=>{enteringSelection=null});
   }

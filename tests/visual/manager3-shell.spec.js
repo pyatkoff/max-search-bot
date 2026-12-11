@@ -150,15 +150,16 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     const {unexpected,errors} = await setup(page,m3Server);
     const editor = page.locator('#m3-demo-draft');
     const history = page.locator('.m3-messages');
+    const workspaceLink = page.locator('.m3-demo-editor-note a');
     const open = async (id) => {
       await thread(page,id).click();
       await expect(editor).toBeVisible();
       await expect(editor).not.toBeFocused();
     };
     const leave = async () => {if (mobile) await back(page).click();};
-    const focusEditor = async () => {
-      await history.focus();
-      await page.keyboard.press('Tab');
+    const focusEditor = async (backward = false) => {
+      await (backward ? workspaceLink : history).focus();
+      await page.keyboard.press(backward ? 'Shift+Tab' : 'Tab');
       await expect(editor).toBeFocused();
     };
 
@@ -198,7 +199,7 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     await open(1);
     await expect(editor).toHaveValue('Второй синтетический черновик');
     measured.otherRestored = await selection(editor);
-    await focusEditor();
+    await focusEditor(true);
     measured.otherRestoredOnFocus = await selection(editor);
     expect.soft(measured.otherRestoredOnFocus).toMatchObject({selectionStart:4,selectionEnd:4});
     await testInfo.attach('draft-selection-measurement',{body:JSON.stringify(measured),contentType:'application/json'});
@@ -221,6 +222,33 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     expect(unexpected).toEqual([]);
     expect(m3Server.unexpected).toEqual([]);
     expect(errors).toEqual([]);
+  });
+}
+
+for (const tabHeld of [false,true]) {
+  const entryMethod = tabHeld ? 'while Tab is held' : 'from the thread list';
+  test(`Manager3 respects pointer placement ${entryMethod}`,async ({page,m3Server}) => {
+    await page.setViewportSize({width:1440,height:900});
+    await setup(page,m3Server);
+    const editor = page.locator('#m3-demo-draft');
+    await thread(page,0).click();
+    await editor.fill('0123456789');
+    await editor.press('Control+Home');
+    for(let n=0;n<5;n++)await editor.press('ArrowRight');
+    await editor.press('Shift+ArrowLeft');
+    expect(await selection(editor)).toEqual({selectionStart:4,selectionEnd:5,selectionDirection:'backward'});
+    await thread(page,1).click();
+    await thread(page,0).click();
+    await expect(editor).not.toBeFocused();
+    if(tabHeld){
+      await page.locator('.m3-messages').focus();
+      await page.keyboard.down('Tab');
+      await expect(editor).toBeFocused();
+    }
+    await editor.click({position:{x:150,y:14}});
+    if(tabHeld)await page.keyboard.up('Tab');
+    await page.keyboard.type('X');
+    await expect(editor).toHaveValue('0123456789X');
   });
 }
 

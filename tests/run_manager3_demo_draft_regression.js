@@ -103,6 +103,21 @@ check('releasing Tab restores a range reset after focus and does not override la
   editor.fire('keyup',{key:'Tab'});
   assert.equal(editor.selectionStart,7);
 });
+check('pointer placement replaces a pending selection before focus and while Tab is held',()=>{
+  const {editor,threads}=fixture();
+  editor.value='0123456789';
+  for(const tabHeld of [false,true]){
+    editor.setSelectionRange(4,5,'backward');
+    threads[1].fire('click');
+    threads[0].fire('click');
+    if(tabHeld)editor.fire('focus');
+    editor.fire('pointerdown');
+    editor.setSelectionRange(10,10,'none');
+    if(tabHeld)editor.fire('keyup',{key:'Tab'});
+    else editor.fire('focus');
+    assert.deepEqual([editor.selectionStart,editor.selectionEnd],[10,10]);
+  }
+});
 check('reading position is separate for each thread and survives the mobile list and Ideas',()=>{
   const {threads,buttons,back,scroller}=fixture();
   threads[0].fire('click');
