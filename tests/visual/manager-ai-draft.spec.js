@@ -291,6 +291,48 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness after the
   await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35]]);
   clean(state);
 });
+for(const width of [390,1440])for(const change of ['unchanged','edited','other chat'])test('Native Ghost Text final readiness matches the refreshed transcript '+change+' '+width,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:900});await page.clock.install();
+  let probes=0,release;
+  const suggestion=nativeSuggestion(35,{latest_message_id:35});
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async data=>{
+    expect([data.conversation_id,data.latest_message_id]).toEqual([11,35]);
+    if(++probes<5)return {ok:true,ghost_pending:true,draft_suggestion:null};
+    await new Promise(resolve=>{release=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:suggestion};
+  }});
+  const statusResponse=()=>page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_text_status');
+  for(const delay of [500,900,1400,2100]){
+    const response=statusResponse();await page.clock.runFor(delay+100);await (await response).finished();
+  }
+  const last=statusResponse();await page.clock.runFor(3100);await expect.poll(()=>!!release).toBe(true);
+  if(change==='edited')state.messages.get(11)[19].text='Исправленный вопрос в той же строке';
+  if(change==='other chat')await openClient(page,12,'Алексей Иванов');
+  else expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  const detailCount=()=>state.calls.filter(x=>x.path==='/manager/api.php'&&x.action==='detail').length;
+  const before=detailCount(),ghost=page.locator('.m2ReplyGhost');
+  const releasedAt=performance.now();
+  let observedAfterReleaseMs=null;
+  try{
+    release();await (await last).finished();
+    if(change!=='unchanged'){
+      await page.clock.runFor(1000);
+      await expect(ghost).toBeHidden();
+      expect(state.calls.filter(x=>x.action==='ghost_text_event')).toEqual([]);
+    }else{
+      await expect(ghost).toBeVisible({timeout:1000});
+      await expect(ghost.locator('.m2ReplyGhostText')).toHaveText(suggestion.draft);
+      await page.clock.runFor(64);
+      await expect(ghost).toBeInViewport();
+      observedAfterReleaseMs=performance.now()-releasedAt;
+    }
+  }finally{
+    await testInfo.attach('readiness-outcome',{body:JSON.stringify({probes,visible:await ghost.isVisible(),observedAfterReleaseMs,additionalDetails:detailCount()-before}),contentType:'application/json'});
+  }
+  expect(probes).toBe(5);expect(detailCount()).toBe(before);
+  await expect(page.locator('#replyText')).toHaveValue('');
+  clean(state);
+});
 for(const width of [390,1440])test('Native Ghost Text gates transcript freshness, manual draft and attachments '+width,async({page})=>{
   await page.setViewportSize({width,height:900});
   const state=await setup(page,{nativeGhost:true,readiness:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
