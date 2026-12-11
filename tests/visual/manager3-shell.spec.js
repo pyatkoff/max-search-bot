@@ -143,3 +143,186 @@ for(const [width,height] of [[390,844],[390,420],[390,520],[430,932],[768,900],[
     });
   }
 }
+
+const thread = (page, id) => page.locator(`[data-demo-thread="${id}"]`);
+const back = (page) => page.getByRole('button', {name:'Вернуться к диалогам'});
+const selection = (editor) => editor.evaluate(({selectionStart, selectionEnd, selectionDirection}) =>
+  ({selectionStart, selectionEnd, selectionDirection}));
+
+for (const [width,height] of [[390,420],[1440,900]]) {
+  const mobile = width === 390;
+  test(`Manager3 restores isolated drafts at ${width}x${height}`, async ({page,m3Server}, testInfo) => {
+    const measured = {};
+    await page.setViewportSize({width,height});
+    const {unexpected,errors} = await setup(page,m3Server);
+    const editor = page.locator('#m3-demo-draft');
+    const history = page.locator('.m3-messages');
+    const workspaceLink = page.locator('.m3-demo-editor-note a');
+    const open = async (id) => {
+      await thread(page,id).click();
+      await expect(editor).toBeVisible();
+      await expect(editor).not.toBeFocused();
+    };
+    const leave = async () => {if (mobile) await back(page).click();};
+    const focusEditor = async (backward = false) => {
+      await (backward ? workspaceLink : history).focus();
+      await page.keyboard.press(backward ? 'Shift+Tab' : 'Tab');
+      await expect(editor).toBeFocused();
+    };
+
+    await open(0);
+    await expect(editor).toHaveAccessibleName('Демо-черновик · не отправляется');
+    await expect(editor).toHaveValue('');
+    await editor.fill('Первая строка\nЧерновик первого диалога');
+    await editor.press('Control+Home');
+    for (let n=0;n<7;n++) await editor.press('ArrowRight');
+    for (let n=0;n<5;n++) await editor.press('Shift+ArrowLeft');
+    measured.beforeLeaving = await selection(editor);
+    expect(measured.beforeLeaving).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
+    await leave();
+    measured.beforeSwitch = await selection(editor);
+    await open(1);
+    await expect(editor).toHaveValue('');
+    await editor.fill('Второй синтетический черновик');
+    await editor.press('Home');
+    for (let n=0;n<4;n++) await editor.press('ArrowRight');
+    await leave();
+    await open(0);
+    await expect(editor).toHaveValue('Первая строка\nЧерновик первого диалога');
+    await leave();
+    await open(2);
+    await leave();
+    await open(0);
+    measured.restored = await selection(editor);
+    await focusEditor();
+    measured.restoredOnFocus = await selection(editor);
+    expect.soft(measured.restoredOnFocus).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await expect(editor).toBeHidden();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await expect(editor).toHaveValue('Первая строка\nЧерновик первого диалога');
+    await expect(editor).not.toBeFocused();
+    await leave();
+    await open(1);
+    await expect(editor).toHaveValue('Второй синтетический черновик');
+    measured.otherRestored = await selection(editor);
+    await focusEditor(true);
+    measured.otherRestoredOnFocus = await selection(editor);
+    expect.soft(measured.otherRestoredOnFocus).toMatchObject({selectionStart:4,selectionEnd:4});
+    await testInfo.attach('draft-selection-measurement',{body:JSON.stringify(measured),contentType:'application/json'});
+    await editor.fill('');
+    await leave();
+    await open(2);
+    await expect(editor).toHaveValue('');
+    await leave();
+    await open(1);
+    await expect(editor).toHaveValue('');
+    expect(await page.evaluate(() => [localStorage.length,sessionStorage.length])).toEqual([0,0]);
+    await expect(page.getByRole('button',{name:'Отправить'})).toHaveCount(0);
+    await editor.fill('Удалить при перезагрузке');
+    await canonicalNavigation(page,await page.reload(),m3Server.origin);
+    await open(0);
+    await expect(editor).toHaveValue('');
+    await leave();
+    await open(1);
+    await expect(editor).toHaveValue('');
+    expect(unexpected).toEqual([]);
+    expect(m3Server.unexpected).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const tabHeld of [false,true]) {
+  const entryMethod = tabHeld ? 'while Tab is held' : 'from the thread list';
+  test(`Manager3 respects pointer placement ${entryMethod}`,async ({page,m3Server}) => {
+    await page.setViewportSize({width:1440,height:900});
+    await setup(page,m3Server);
+    const editor = page.locator('#m3-demo-draft');
+    await thread(page,0).click();
+    await editor.fill('0123456789');
+    await editor.press('Control+Home');
+    for(let n=0;n<5;n++)await editor.press('ArrowRight');
+    await editor.press('Shift+ArrowLeft');
+    expect(await selection(editor)).toEqual({selectionStart:4,selectionEnd:5,selectionDirection:'backward'});
+    await thread(page,1).click();
+    await thread(page,0).click();
+    await expect(editor).not.toBeFocused();
+    if(tabHeld){
+      await page.locator('.m3-messages').focus();
+      await page.keyboard.down('Tab');
+      await expect(editor).toBeFocused();
+    }
+    await editor.click({position:{x:150,y:14}});
+    if(tabHeld)await page.keyboard.up('Tab');
+    await page.keyboard.type('X');
+    await expect(editor).toHaveValue('0123456789X');
+  });
+}
+
+test('Manager3 keeps the active draft focused when the viewport becomes compact',async ({page,m3Server},testInfo) => {
+  await page.setViewportSize({width:768,height:620});
+  await setup(page,m3Server);
+  const editor = page.locator('#m3-demo-draft');
+  const list = page.locator('.m3-list');
+  await expect(page.locator('#m3-chat-name')).toHaveText('Ирина');
+  await expect(list).toBeVisible();
+  await editor.fill('0123456789');
+  await editor.press('Control+Home');
+  for(let n=0;n<5;n++)await editor.press('ArrowRight');
+  await editor.press('Shift+ArrowLeft');
+  const selected = {selectionStart:4,selectionEnd:5,selectionDirection:'backward'};
+  expect(await selection(editor)).toEqual(selected);
+
+  await page.setViewportSize({width:740,height:420});
+  await page.setViewportSize({width:390,height:420});
+  const focused = await editor.evaluate(field=>field===document.activeElement);
+  const range = await selection(editor);
+  await page.keyboard.type('X');
+  const value = await editor.inputValue();
+  await testInfo.attach('resize-draft-measurement',{
+    body:JSON.stringify({focused,range,value}),contentType:'application/json',
+  });
+  expect(focused).toBe(true);
+  expect(range).toEqual(selected);
+  expect(value).toBe('0123X56789');
+  await expect(list).toBeHidden();
+
+  await back(page).click();
+  await page.setViewportSize({width:768,height:620});
+  await expect(editor).toBeVisible();
+  await expect(editor).not.toBeFocused();
+  await page.setViewportSize({width:390,height:420});
+  await expect(list).toBeVisible();
+  await expect(editor).toBeHidden();
+});
+
+test('Manager3 restores transcript reading position after the mobile list', async ({page,m3Server}, testInfo) => {
+  await page.setViewportSize({width:390,height:420});
+  await setup(page,m3Server);
+  await thread(page,0).click();
+  const history = page.locator('.m3-messages');
+  const measure = () => history.evaluate(element => ({top:element.scrollTop,max:element.scrollHeight-element.clientHeight}));
+  const opened = await measure();
+  expect(opened.max).toBeGreaterThan(45);
+  expect(opened.top).toBe(opened.max);
+  const reading = await history.evaluate(element => {element.scrollTop=23;return element.scrollTop;});
+  expect(reading).toBe(23);
+  await back(page).click();
+  await thread(page,0).click();
+  const reopened = await measure();
+  expect.soft(reopened.top).toBe(reading);
+  await back(page).click();
+  await thread(page,1).click();
+  const otherOpened = await measure();
+  expect(otherOpened.top).toBe(otherOpened.max);
+  await back(page).click();
+  await thread(page,0).click();
+  const afterOtherThread = await measure();
+  expect.soft(afterOtherThread.top).toBe(reading);
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  const afterIdeas = await measure();
+  expect.soft(afterIdeas.top).toBe(reading);
+  const measured = {opened,reading,reopened,otherOpened,afterOtherThread,afterIdeas};
+  await testInfo.attach('transcript-scroll-measurement',{body:JSON.stringify(measured),contentType:'application/json'});
+});
