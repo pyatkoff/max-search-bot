@@ -16,7 +16,7 @@ const LEAF_SPECS = Object.freeze([
 const MAIN = Object.freeze([
   'workspace-send-feedback', 'workspace-notification-diagnostics', 'manager-browser-push-state',
   'workspace-emoji-picker', 'workspace-timezone', 'workspace-conversation-scroll',
-  'manager2-workspace', 'manager2-messenger-layout', 'manager2-inbox-compact',
+  'manager2-workspace', 'manager2-messenger-layout', 'manager2-inbox-compact', 'manager3-shell',
   'manager-admin-load', 'manager-admin-workspace', 'manager-client-onboarding', 'manager-quick-replies',
   'manager-personal-workspace', 'manager-manual-groups', 'manager-internal-notes', 'manager-client-events', 'manager-reply-queue', 'manager-tour-selection', 'manager-assistant',
   'manager-request-profile', 'manager-promise-task', 'manager-promise-selection', 'manager-promise-calculation', 'manager-promise-plan', 'manager-customer-name', 'manager2-customer-avatar', 'manager-media-compose', 'manager-ai-draft',
@@ -35,7 +35,7 @@ function allSpecs(browser) { return [CACHE_SPEC, ...mainSpecs(browser)]; }
 // Each part keeps workers=1 and its own runner, server and output namespace.
 const PART_SPECS = Object.freeze([
   ['workspace-v2-layout','manager-transcript-history','manager-customer-name',
-    'manager2-messenger-layout','workspace-conversation-scroll','manager-admin-load','manager-client-onboarding'],
+    'manager2-messenger-layout','workspace-conversation-scroll','manager-admin-load','manager-client-onboarding','manager3-shell'],
   ['manager-quick-replies','manager-ai-draft','manager-assistant','manager-internal-notes',
     'manager2-inbox-compact','manager-manual-groups','manager-admin-workspace',
     'workspace-send-feedback','manager-handoff-cancellation-shell'],
@@ -108,7 +108,7 @@ function assertCleanSource(root,testedSha) {
   // Include ignored files too: an ignored helper is still executable source.
   // Browser installs and normal screenshots/reports live outside these source
   // prefixes or use non-source extensions, so they do not make CI dirty.
-  const untracked=git(['ls-files','--others','-z','--','manager/','manager2/','tests/visual/','tests/fixtures/','tests/support/']).split('\0').filter(Boolean);
+  const untracked=git(['ls-files','--others','-z','--','manager/','manager2/','manager3/','tests/visual/','tests/fixtures/','tests/support/']).split('\0').filter(Boolean);
   if (untracked.some(file=>/\.(?:[cm]?js|jsx|tsx?|css|php|html?)$/i.test(file))) throw new Error('Untracked executable/source file in visual dependency tree');
   return true;
 }

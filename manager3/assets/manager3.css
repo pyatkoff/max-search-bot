@@ -1,0 +1,76 @@
+/* M3.1: presentation tokens and responsive foundation, no global Manager selectors. */
+:root{color-scheme:light;--bg:#fff;--panel:#fafafa;--fg:#202020;--muted:#6b6b6b;--line:#e9e9e9;--soft:#f3f3f3;--select:#ececec;--focus:#3e765e;--bubble:#f3f3f3;--own:#e7eee9;--shadow:0 12px 40px #00000012;--radius:18px}
+:root[data-theme=dark]{color-scheme:dark;--bg:#212121;--panel:#181818;--fg:#f2f2f2;--muted:#b3b3b3;--line:#363636;--soft:#303030;--select:#383838;--focus:#a5c9b5;--bubble:#303030;--own:#36443d;--shadow:0 12px 40px #0005}
+@media(prefers-color-scheme:dark){:root[data-theme=system]{color-scheme:dark;--bg:#212121;--panel:#181818;--fg:#f2f2f2;--muted:#b3b3b3;--line:#363636;--soft:#303030;--select:#383838;--focus:#a5c9b5;--bubble:#303030;--own:#36443d;--shadow:0 12px 40px #0005}}
+.manager3,.manager3 *{box-sizing:border-box}
+.manager3{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overscroll-behavior:none}
+.manager3 button,.manager3 input{font:inherit;color:inherit}
+.manager3 button,.manager3 summary{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.manager3 button{border:0;background:none;text-align:left}
+.manager3 a{color:inherit;text-decoration:none}
+.manager3 :focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.manager3 [hidden]{display:none!important}
+.manager3 svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.m3-app{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+.m3-header{position:relative;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;padding:calc(10px + env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 10px max(20px,env(safe-area-inset-left));border-bottom:1px solid var(--line);min-height:62px;background:var(--bg);z-index:2}
+.m3-brand{font-size:23px;letter-spacing:-1.3px;font-weight:650;justify-self:start;white-space:nowrap;line-height:1}
+.m3-brand sup{font-size:12px;letter-spacing:0;margin-left:4px;color:var(--muted)}
+.m3-nav{display:flex;gap:5px;align-items:center}
+.m3-nav button{display:flex;gap:8px;align-items:center;min-height:40px;padding:7px 15px;border-radius:22px;color:var(--muted);font-weight:550;white-space:nowrap}
+.m3-nav button[aria-current=page]{background:var(--soft);color:var(--fg)}
+.m3-menu{justify-self:end;position:relative}
+.m3-menu summary{list-style:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
+.m3-menu summary::-webkit-details-marker{display:none}
+.m3-menu summary:hover{background:var(--soft)}
+.m3-menu-panel{position:absolute;top:50px;right:0;width:228px;max-width:calc(100vw - 28px);padding:10px;background:var(--bg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+.m3-menu-panel fieldset{margin:0;border:0;padding:4px 8px 8px}
+.m3-menu-panel legend{font-size:12px;color:var(--muted);padding:0 8px}
+.m3-menu-panel label{display:flex;align-items:center;gap:9px;min-height:38px;cursor:pointer}
+.m3-menu-panel a{display:flex;justify-content:space-between;padding:10px 8px;border-top:1px solid var(--line)}
+.m3-menu-panel a:hover{background:var(--soft)}
+.m3-main,.m3-dialogues,.m3-chat,.m3-ideas{flex:1;min-height:0;min-width:0}
+.m3-main{display:flex;overflow:hidden}
+.m3-dialogues{display:grid;grid-template-columns:minmax(245px,320px) minmax(0,1fr)}
+.m3-list{padding:23px 12px;overflow:auto;background:var(--panel);border-right:1px solid var(--line);min-width:0}
+.m3-heading{padding:0 12px 20px}
+.manager3 h1,.manager3 h2,.manager3 p{margin:0}
+.manager3 h1{font-size:28px;line-height:1.2;font-weight:620;letter-spacing:-.8px}
+.m3-heading p{margin-top:7px;color:var(--muted);font-size:12px}
+.m3-thread{display:flex;align-items:center;gap:12px;width:100%;min-height:72px;padding:10px 12px;border-radius:13px}
+.m3-thread[aria-pressed=true],.m3-thread:hover{background:var(--select)}
+.m3-avatar{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:var(--soft);font-size:16px;font-weight:550;flex:none}
+.m3-thread-copy{display:grid;gap:3px;flex:1;min-width:0}
+.m3-thread-copy strong,.m3-thread-copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m3-thread-copy strong{font-weight:600}
+.m3-thread-copy span,.m3-thread time{color:var(--muted);font-size:13px}
+.m3-thread time{align-self:start;padding-top:5px;font-size:11px;font-variant-numeric:tabular-nums}
+.m3-chat{display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+.m3-chat-head{display:flex;gap:10px;align-items:center;padding:11px 22px;border-bottom:1px solid var(--line);min-height:61px}
+.m3-chat-head .m3-avatar{width:36px;height:36px;font-size:14px}
+.m3-chat-head h2{font-size:16px;font-weight:600;line-height:1.25}
+.m3-chat-head p{font-size:12px;color:var(--muted)}
+.m3-back{display:none;align-items:center;justify-content:center;width:44px;height:44px;font-size:32px!important;line-height:1}
+.m3-messages{flex:1;overflow:auto;min-height:0;padding:20px 24px;overscroll-behavior:contain}
+.m3-messages-inner{width:min(100%,760px);min-height:100%;margin:auto;display:flex;flex-direction:column;justify-content:flex-end;gap:10px}
+.m3-date{color:var(--muted);font-size:12px;text-align:center;padding:4px 0 12px}
+.m3-bubble{background:var(--bubble);border-radius:var(--radius) var(--radius) var(--radius) 5px;padding:11px 15px;max-width:min(82%,540px);width:fit-content;overflow-wrap:anywhere;align-self:start;line-height:1.45}
+.m3-out{background:var(--own);border-radius:var(--radius) var(--radius) 5px var(--radius);align-self:end}
+.m3-preview-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:12px 20px;color:var(--muted);font-size:12px}
+.m3-preview-footer a{flex:none;color:var(--fg);font-weight:550}
+.m3-ideas{overflow:auto}
+.m3-ideas-inner{min-height:100%;max-width:780px;margin:auto;padding:28px 24px;display:flex;flex-direction:column}
+.m3-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding:24px 12px;color:var(--muted)}
+.m3-empty svg{width:36px;height:36px}
+.m3-empty h2{font-size:19px;color:var(--fg);font-weight:600;letter-spacing:-.3px}
+.m3-empty p{max-width:260px;font-size:14px}
+@media(max-width:740px){.m3-header{padding:calc(6px + env(safe-area-inset-top)) 12px 7px;gap:5px;min-height:58px}.m3-brand{font-size:20px}.m3-brand sup{font-size:10px}.m3-nav{gap:0}.m3-nav button{padding:8px 11px;font-size:13px;gap:5px;min-height:44px}.m3-nav svg{width:17px;height:17px}.m3-menu summary{width:40px;height:44px}.m3-dialogues{display:flex;flex-direction:column}.m3-list{border:0;background:var(--bg);padding:20px 10px;flex:1}.m3-heading{padding:0 12px 15px}.m3-thread{min-height:74px}.m3-thread[aria-pressed=true]{background:none}.m3-thread:active{background:var(--soft)}.manager3[data-mobile=list] .m3-chat{display:none}.manager3[data-mobile=chat] .m3-list{display:none}.m3-back{display:flex}.m3-chat-head{padding:5px 12px}.m3-messages{padding:14px 14px}.m3-bubble{max-width:91%;font-size:15px}.m3-preview-footer{flex-wrap:wrap;padding:9px 14px;gap:3px}.m3-ideas-inner{padding:22px 22px}}
+@media(max-width:420px){.m3-nav svg{display:none}.m3-nav button{padding:8px 12px}}
+@media(max-height:520px){.m3-heading{padding-bottom:8px}.m3-list{padding-top:12px}.m3-messages{padding-top:8px;padding-bottom:8px}.m3-chat-head{min-height:50px}.m3-empty{padding:10px}.m3-ideas-inner{padding-top:16px}}
+@media(prefers-reduced-motion:no-preference){.m3-nav button,.m3-thread,.m3-menu summary{transition:background-color .14s ease,color .14s ease}}
+/* M3.2 synthetic editor only; no real delivery or persistence. */
+.m3-demo-editor{display:grid;gap:4px;flex:none;border-top:1px solid var(--line);padding:8px 20px;color:var(--muted);font-size:12px}
+.m3-demo-editor textarea{display:block;width:100%;min-width:0;min-height:44px;max-height:120px;resize:vertical;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--bg);color:var(--fg);font:inherit;font-size:16px;line-height:1.35}
+.m3-demo-editor-note{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.m3-demo-editor-note a{font-weight:550;color:var(--fg)}
+@media(max-width:740px){.m3-demo-editor{padding:7px 14px}}
+@media(max-height:520px){.m3-demo-editor textarea{max-height:64px}}
