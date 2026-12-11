@@ -422,6 +422,11 @@ for(const width of [390,1440])test('Native Ghost Text gates transcript freshness
   await page.locator('#replyFile').setInputFiles({name:'ghost-test.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
   await expect(page.locator('#mediaSelection')).toContainText('ghost-test.txt');await expect(ghost).toBeHidden();
   await page.locator('#mediaSelection .mediaRemove').click();await expect(ghost).toBeVisible();
+  // The footer appears before the first line during the editor height transition.
+  await expect.poll(()=>ghost.locator('.m2ReplyGhostText').evaluate(el=>{
+    const text=document.createRange();text.selectNodeContents(el);
+    return text.getClientRects()[0]?.bottom<=el.getBoundingClientRect().bottom;
+  })).toBe(true);
   await reply.press('Escape');await expect(ghost).toBeHidden();
   await refreshGhost(page,state,36);await expect(ghost).toBeHidden();
   await refreshGhost(page,state,37);await expect(ghost).toBeVisible();
@@ -433,10 +438,91 @@ for(const width of [390,1440])test('Native Ghost Text gates transcript freshness
   await refreshGhost(page,state,40,{next_action:'no_contact'});await expect(ghost).toBeHidden();
   clean(state);
 });
+test('Native Ghost Text preserves Tab after IME cancellation until the suggestion is visible',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  // CSS transitions use a separate timeline from the paused animation frames.
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const start=Date.now();
+  await page.clock.install({time:new Date(start)});
+  await page.clock.pauseAt(new Date(start+10000));
+  let release;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    await new Promise(resolve=>{release=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{latest_message_id:35})};
+  }});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event);
+  await page.clock.runFor(600);
+  await expect.poll(()=>!!release).toBe(true);
+  await reply.fill('Пишу свой ответ');
+  release();
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion?.latest_message_id)).toBe(35);
+  // Repeat after the first layout so a reused overlay cannot keep its old bounds.
+  for(const previousEvents of [[],['shown']]){
+    if(previousEvents.length)await reply.fill('Пишу снова');
+    await reply.evaluate(el=>{
+      el.select();
+      el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      el.value='';
+      el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+      el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+    });
+    await expect(ghost).toBeHidden();
+    await expect(reply).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(reply).toHaveValue('');
+    await expect(reply).not.toBeFocused();
+    expect(events()).toEqual(previousEvents);
+    await page.clock.runFor(64);
+    await expect(ghost).toBeInViewport();
+    await expect.poll(events).toEqual(['shown']);
+  }
+  await reply.press('Tab');
+  await expect(reply).toHaveValue(proposal().draft);
+  await expect.poll(events).toEqual(['shown','accepted']);
+  clean(state);
+});
+test('Native Ghost Text ignores a footer-only overlay until the text fits',async({page})=>{
+  await page.setViewportSize({width:860,height:280});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await refreshGhost(page,state,36);
+  await expect(ghost).toBeVisible();
+  await expect(page.locator('.m2ReplyGhostAccept')).toBeVisible();
+  expect(await ghost.evaluate(el=>el.querySelector('button.m2ReplyGhostAccept').getBoundingClientRect().top<=el.getBoundingClientRect().top)).toBe(true);
+  await reply.focus();
+  const passed=await reply.evaluate(el=>['Escape','Tab'].map(key=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))));
+  expect(passed).toEqual([true,true]);
+  await expect(reply).toHaveValue('');
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event);
+  expect(events()).toEqual([]);
+  await page.setViewportSize({width:860,height:800});
+  await expect.poll(events).toEqual(['shown']);
+  await reply.press('Escape');
+  await expect(ghost).toBeHidden();
+  clean(state);
+});
+test('Native Ghost Text leaves Tab alone when refreshed text differs from the overlay',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText');
+  await refreshGhost(page,state,36);
+  await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
+  await reply.focus();
+  // A refresh can install its detail and then fail before the editor renders it.
+  const result=await reply.evaluate(el=>{
+    const detail=WorkspaceV2.S.detail;
+    detail.draft_suggestion={...detail.draft_suggestion,draft:'Результат нового чтения'};
+    const event=new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true});
+    return {passThrough:el.dispatchEvent(event),value:el.value};
+  });
+  expect(result).toEqual({passThrough:true,value:''});
+  expect(state.calls.filter(x=>x.action==='ghost_text_event'&&x.event==='accepted')).toEqual([]);
+  clean(state);
+});
 for(const key of ['Tab','ArrowRight'])test('Native Ghost Text accepts '+key+' at 1440',async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
   await refreshGhost(page,state,36);await expect(ghost).toBeVisible();
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
   await reply.press(key);await expect(reply).toHaveValue(proposal().draft);await expect(reply).toBeFocused();
   expect(await reply.evaluate(el=>el.selectionEnd)).toBe(proposal().draft.length);
   await expect(ghost).toBeHidden();await refreshGhost(page,state,36);await expect(reply).toHaveValue(proposal().draft);
@@ -451,6 +537,7 @@ test.describe('Native Ghost Text at 390 with touch',()=>{
   for(const gesture of ['Space','soft Space','accept button','overlay tap'])test('accepts '+gesture+' into the empty editor',async({page})=>{
     const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
     await refreshGhost(page,state,36);await expect(ghost).toBeVisible();await expect(reply).toHaveValue('');
+    await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
     if(gesture==='Space')await reply.press('Space');
     else if(gesture==='soft Space'){await reply.focus();await page.keyboard.insertText(' ');}
     else if(gesture==='accept button')await ghost.getByRole('button',{name:'Принять подсказку',exact:true}).tap();

@@ -144,23 +144,34 @@
   }
   function reportVisibleGhost(){
     const suggestion=currentSuggestion();
-    if(!suggestion||ghost.hidden)return;
-    const bounds=ghost.getBoundingClientRect();
-    if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
-      reportGhost('shown',suggestion);
+    if(!suggestion||ghost.hidden||ghostText.textContent!==suggestion.text)return;
+    // On a short viewport the footer can occupy the entire editor. Measure
+    // actual text inside both clipping boxes only for impressions and actions.
+    const box=ghost.getBoundingClientRect(),clip=ghostText.getBoundingClientRect();
+    const range=document.createRange();range.selectNodeContents(ghostText);
+    const text=range.getBoundingClientRect(),footer=ghostAccept.getBoundingClientRect();
+    if(Math.max(0,box.left,clip.left,text.left)>=Math.min(innerWidth,box.right,clip.right,text.right)
+      ||Math.max(0,box.top,clip.top,text.top)>=Math.min(innerHeight,box.bottom,clip.bottom,text.bottom,footer.top))return;
+    reportGhost('shown',suggestion);
+    return suggestion;
   }
   if(typeof IntersectionObserver==='function'){
     new IntersectionObserver(entries=>{
       if(entries.some(entry=>entry.isIntersecting))reportVisibleGhost();
     }).observe(ghost);
   }
+  if(typeof ResizeObserver==='function')new ResizeObserver(reportVisibleGhost).observe(ghostText);
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
     const hidden=!suggestion;
     const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
     if(textChanged)ghostText.textContent=text;
     // The composer observes hidden attributes throughout its subtree.
-    if(visibilityChanged)ghost.hidden=hidden;
+    if(visibilityChanged){
+      ghost.hidden=hidden;
+      // A later compositionend must wait for its own layout, even on a reused overlay.
+      if(hidden)ghost.style.width=ghost.style.height='';
+    }
     if(suggestion&&(visibilityChanged||textChanged))requestAnimationFrame(reportVisibleGhost);
     const expires=suggestion?.expires||0;
     if(expires!==ghostExpiry){
@@ -212,8 +223,7 @@
   }
   function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
-    const suggestion=currentSuggestion();if(!suggestion)return false;
-    reportVisibleGhost();
+    const suggestion=reportVisibleGhost();if(!suggestion)return false;
     reply.value=suggestion.text;
     reply.dispatchEvent(new Event('input',{bubbles:true}));
     acceptedGhost=suggestion;
@@ -233,13 +243,14 @@
   });
   reply.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||event.repeat||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
-    const suggestion=currentSuggestion();if(!suggestion)return;
     if(event.key==='Escape'){
+      const suggestion=reportVisibleGhost();if(!suggestion)return;
       dismissedSuggestions.add(suggestion.key);
       if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
       syncGhost();
-    }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key))acceptGhost();
-    else return;
+    }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key)){
+      if(!acceptGhost())return;
+    }else return;
     event.preventDefault();event.stopImmediatePropagation();
   },true);
   document.addEventListener('visibilitychange',syncGhost);
