@@ -35,6 +35,62 @@ function search3NativeRace(PDO $pdo,string $dsn,array $keys,array $inputs): arra
         if($pdo->inTransaction())$pdo->rollBack();foreach($workers as [$process,$pipes]){foreach([1,2]as$i)if(is_resource($pipes[$i]))fclose($pipes[$i]);if(is_resource($process)){proc_terminate($process);proc_close($process);}}
     }
 }
+
+function search3NativeRetention(PDO $pdo, string $secret, string $templateId): void
+{
+    $prefix = bin2hex(random_bytes(6));
+    $idFor = static fn(int $serial): string => $prefix . sprintf('%020x', $serial);
+    $seed = $pdo->prepare(
+        'INSERT INTO search3_tour_handoffs (handoff_id,project_key,producer_key,operation_id,request_hash,snapshot_json,'
+        . 'telegram_token,max_token,bot_bindings_json,is_active,created_at,expires_at) '
+        . 'SELECT ?,?,producer_key,?,request_hash,snapshot_json,?,?,bot_bindings_json,is_active,?,expires_at '
+        . 'FROM search3_tour_handoffs WHERE handoff_id=?'
+    );
+    $now = time();
+    $insert = static function (int $serial, string $project, int $daysAgo) use ($seed, $idFor, $now, $templateId): void {
+        $id = $idFor($serial);
+        $seed->execute([$id, $project, $id, 's3_' . $id, 's3_' . $id, gmdate('Y-m-d H:i:s', $now - $daysAgo * 86400), $templateId]);
+    };
+    $pdo->beginTransaction();
+    for ($serial = 501; $serial >= 1; --$serial) {
+        $insert($serial, 'anytour', 9);
+    }
+    $insert(0, 'anytour', 8);
+    $insert(502, 'anytour', 6);
+    $insert(503, 'other_project', 10);
+    $pdo->commit();
+
+    $retained = static function () use ($pdo, $prefix): array {
+        $query = $pdo->prepare('SELECT handoff_id FROM search3_tour_handoffs WHERE handoff_id LIKE ? ORDER BY handoff_id');
+        $query->execute([$prefix . '%']);
+        return $query->fetchAll(PDO::FETCH_COLUMN);
+    };
+    $deleteCount = static fn(): int => (int)$pdo->query("SHOW SESSION STATUS LIKE 'Com_delete'")->fetchColumn(1);
+    $startDeletes = $deleteCount();
+    $created = search3FixtureCommand(search3FixtureIntent(), $secret);
+    $executed = $deleteCount() - $startDeletes;
+    deliveryCheck(
+        'native retention returns both links and deletes exactly the 500 oldest project rows, breaking ties by ID',
+        $created['state'] === 'ready' && count($created['links']) === 2
+            && $retained() === [$idFor(0), $idFor(501), $idFor(502), $idFor(503)]
+    );
+    deliveryCheck('native retention deletes 500 rows in one SQL execution (observed ' . $executed . ')', $executed === 1);
+
+    $startDeletes = $deleteCount();
+    $created = search3FixtureCommand(search3FixtureIntent(), $secret);
+    deliveryCheck(
+        'native retention clears a partial backlog in one execution and preserves recent and foreign rows',
+        $created['state'] === 'ready' && $deleteCount() - $startDeletes === 1 && $retained() === [$idFor(502), $idFor(503)]
+    );
+
+    $startDeletes = $deleteCount();
+    $created = search3FixtureCommand(search3FixtureIntent(), $secret);
+    deliveryCheck(
+        'native retention issues no DELETE when no project rows are due',
+        $created['state'] === 'ready' && $deleteCount() === $startDeletes && $retained() === [$idFor(502), $idFor(503)]
+    );
+}
+
 $admin=null;$native=null;$database=null;$start=$checks;
 try {
     $sourceDsn=(string)getenv('PREPARED_REPLY_MYSQL_DSN');if(!preg_match('/\Amysql:.*(?:\Amysql:|;)dbname=(maxbot_prepared_test(?:_[a-zA-Z0-9_]+)?)(?:;|\z)/D',$sourceDsn,$m))throw new RuntimeException('unsafe_fixture_database');
@@ -52,9 +108,21 @@ try {
     deliveryCheck('native concurrent create commands return one immutable capability pair',$race[0]['ok']&&$race[1]['ok']&&$race[0]['links']===$race[1]['links']&&$race[0]['duplicate']!==$race[1]['duplicate']);
     $q=$native->prepare('SELECT COUNT(*) FROM search3_tour_handoffs WHERE project_key=? AND operation_id=?');$q->execute(['anytour',$intent['operation_id']]);deliveryCheck('native operation unique key retains one receipt',(int)$q->fetchColumn()===1);
     $payload=search3FixturePayload($race[0]['links']['telegram']);$incoming=['mode'=>'native','incoming'=>search3FixtureNative('telegram',$payload,101)];$events=(int)$native->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='tour_search_inquiry'")->fetchColumn();$messages=(int)$native->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+    $selectCount = static fn(): int => (int)$native->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $startSelects = $selectCount();
+    $entry = Search3TourHandoffService::botEntry('telegram', $payload);
+    $selects = $selectCount() - $startSelects;
+    deliveryCheck('native active project and token resolved in one read (observed ' . $selects . ')',
+        $selects === 1 && $entry['handoff_id'] === $race[0]['context_id']);
     $entries=search3NativeRace($native,$dsn,$keys,[$incoming,$incoming]);deliveryCheck('native concurrent authentic entries commit one inquiry and one message',$entries[0]['ok']&&$entries[1]['ok']&&$entries[0]['changed']!==$entries[1]['changed']&&(int)$native->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='tour_search_inquiry'")->fetchColumn()===$events+1&&(int)$native->query('SELECT COUNT(*) FROM messages')->fetchColumn()===$messages+1);
     $revoke=['action'=>'revoke','operation_id'=>$intent['operation_id'],'request_hash'=>hash('sha256',$raw)];[$revokeRaw,$revokeServer]=search3FixtureSigned($revoke,$secret);$out=search3NativeRace($native,$dsn,$keys,[['mode'=>'command','raw'=>$revokeRaw,'server'=>$revokeServer],$incoming]);
     deliveryCheck('native revoke serializes with entry and forbids subsequent use',$out[0]['state']==='revoked'&&Search3TourHandoffService::botEntry('telegram',$payload)===null&&(int)$native->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='tour_search_inquiry'")->fetchColumn()===$events+1);
+    $updateCount = static fn(): int => (int)$native->query("SHOW SESSION STATUS LIKE 'Com_update'")->fetchColumn(1);
+    $startUpdates = $updateCount();
+    $retry = search3FixtureCommand($revoke, $secret);
+    deliveryCheck('native repeated revocation returns the same receipt without another write',
+        $retry === $out[0] && $updateCount() === $startUpdates);
+    search3NativeRetention($native, $secret, $race[0]['context_id']);
     echo 'NATIVE SEARCH3 TOTAL '.($checks-$start).' PASS'.PHP_EOL;
 } finally {
     if($native&&$native->inTransaction())$native->rollBack();$native=null;if($admin&&$database&&preg_match('/\Amaxbot_prepared_test_search3_[a-f0-9]{12}\z/D',$database))$admin->exec('DROP DATABASE `'.$database.'`');

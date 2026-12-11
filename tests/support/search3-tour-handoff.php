@@ -73,6 +73,15 @@ function search3Scenarios(PDO $pdo): array
     $forged=$tgIn;$forged['user']['external_user_id']=303;$forged['user']['chat_id']=303;deliveryCheck('normalized visitor cannot replace actual native sender',empty(TourSelectionBotEntryService::accept($forged)['ok'])&&$business()===$beforeNative);
     $group=$tgIn;$group['raw']['message']['chat']['type']='group';deliveryCheck('group start cannot save private native inquiry',empty(TourSelectionBotEntryService::accept($group)['ok']));
     deliveryCheck('capability is platform-specific',Search3TourHandoffService::botEntry('max',$tg)===null&&Search3TourHandoffService::botEntry('telegram',$max)===null);
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec("UPDATE projects SET is_active=0 WHERE project_key='anytour'");
+        deliveryCheck('inactive project blocks both native tokens even with an active handoff',
+            Search3TourHandoffService::botEntry('telegram', $tg) === null
+            && Search3TourHandoffService::botEntry('max', $max, true) === null);
+    } finally {
+        $pdo->rollBack();
+    }
     $first=TourSelectionBotEntryService::accept($tgIn);$saved=$business();$repeat=TourSelectionBotEntryService::accept($tgIn);
     deliveryCheck('actual native entry records exactly one event and one labelled message',$first['ok']&&$first['changed']&&$first['conversation_id']===1&&!$repeat['changed']&&$business()===$saved&&$events()===1&&(int)$pdo->query("SELECT COUNT(*) FROM messages WHERE metadata_json LIKE '%tour_search_inquiry%'")->fetchColumn()===1);
     $pdo->exec("INSERT INTO customers VALUES(3,'Synthetic relative','','');INSERT INTO customer_channels VALUES(3,3,'anytour','telegram','303','303');INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,status,manager_id,started_at,external_chat_id) VALUES(3,3,3,'anytour',1,'telegram','manager',8,'2026-10-23 00:00:00','303')");

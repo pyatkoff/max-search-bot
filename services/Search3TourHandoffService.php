@@ -32,10 +32,15 @@ final class Search3TourHandoffService
         try {
             $kid=$auth['producer']['id'];
             if (!self::lockProject($pdo)||!Search3TourHandoffTrust::producer($kid)) {$pdo->rollBack();return self::error('unavailable');}
-            $q=$pdo->prepare('SELECT * FROM search3_tour_handoffs WHERE project_key=? AND operation_id=?'.self::suffix($pdo));$q->execute([ProjectConfig::projectId(),$data['operation_id']]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            $q = $pdo->prepare(
+                'SELECT handoff_id,producer_key,request_hash,expires_at,is_active,bot_bindings_json,telegram_token,max_token '
+                . 'FROM search3_tour_handoffs WHERE project_key=? AND operation_id=?' . self::suffix($pdo)
+            );
+            $q->execute([ProjectConfig::projectId(), $data['operation_id']]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
             if ($row) {
                 if ($row['producer_key']!==$kid||!hash_equals($row['request_hash'],$hash)) {$pdo->rollBack();return self::error('operation_mismatch');}
-                if ($action==='revoke') {$q=$pdo->prepare('UPDATE search3_tour_handoffs SET is_active=0 WHERE handoff_id=?');$q->execute([$row['handoff_id']]);$row['is_active']=0;}
+                if ($action==='revoke' && (int)$row['is_active']!==0) {$q=$pdo->prepare('UPDATE search3_tour_handoffs SET is_active=0 WHERE handoff_id=?');$q->execute([$row['handoff_id']]);$row['is_active']=0;}
                 $out=self::result($row);$pdo->commit();return $out+['duplicate'=>true];
             }
             if ($action!=='create') {$pdo->commit();return ['ok'=>true,'state'=>'missing'];}
@@ -43,8 +48,15 @@ final class Search3TourHandoffService
             $bindings=ChannelPostRuntime::botIdentities();if (count($bindings)!==2) {$pdo->rollBack();return self::error('bots_unavailable');}
             $q=$pdo->prepare('SELECT COUNT(*) FROM search3_tour_handoffs WHERE project_key=? AND created_at>=?');$q->execute([ProjectConfig::projectId(),gmdate('Y-m-d H:i:s',$now-86400)]);
             if ((int)$q->fetchColumn()>=5000) {$pdo->rollBack();return self::error('rate_limited');}
-            $q=$pdo->prepare('SELECT handoff_id FROM search3_tour_handoffs WHERE project_key=? AND created_at<? ORDER BY created_at,handoff_id LIMIT 500');$q->execute([ProjectConfig::projectId(),gmdate('Y-m-d H:i:s',$now-7*86400)]);
-            $delete=$pdo->prepare('DELETE FROM search3_tour_handoffs WHERE handoff_id=? AND project_key=?');foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $id) $delete->execute([$id,ProjectConfig::projectId()]);
+            $project = ProjectConfig::projectId();
+            $q = $pdo->prepare('SELECT handoff_id FROM search3_tour_handoffs WHERE project_key=? AND created_at<? ORDER BY created_at,handoff_id LIMIT 500');
+            $q->execute([$project, gmdate('Y-m-d H:i:s', $now - 7 * 86400)]);
+            $expiredIds = $q->fetchAll(PDO::FETCH_COLUMN);
+            if ($expiredIds) {
+                $placeholders = implode(',', array_fill(0, count($expiredIds), '?'));
+                $delete = $pdo->prepare('DELETE FROM search3_tour_handoffs WHERE project_key=? AND handoff_id IN ('.$placeholders.')');
+                $delete->execute([$project, ...$expiredIds]);
+            }
             $row=['handoff_id'=>bin2hex(random_bytes(16)),'project_key'=>ProjectConfig::projectId(),'producer_key'=>$kid,'operation_id'=>$data['operation_id'],'request_hash'=>$hash,
                 'snapshot_json'=>json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'telegram_token'=>'s3_'.bin2hex(random_bytes(16)),'max_token'=>'s3_'.bin2hex(random_bytes(16)),
                 'bot_bindings_json'=>json_encode($bindings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),'is_active'=>1,'created_at'=>gmdate('Y-m-d H:i:s',$now),'expires_at'=>gmdate('Y-m-d H:i:s',$now+86400)];
@@ -65,9 +77,18 @@ final class Search3TourHandoffService
         if (!Search3TourHandoffTrust::keys()||!in_array($platform,['telegram','max'],true)||!preg_match('/\As3_[a-f0-9]{32}\z/D',$payload)) return null;
         $identity=ChannelPostRuntime::identity($platform);if (!$identity) return null;$pdo=ConversationDb::connection();
         if ($lock&&!$pdo->inTransaction()) throw new LogicException('Native search entry requires owning transaction');
-        $q=$pdo->prepare('SELECT * FROM search3_tour_handoffs WHERE project_key=? AND '.$platform.'_token=? AND is_active=1 AND expires_at>?'.($lock?self::suffix($pdo):''));$q->execute([ProjectConfig::projectId(),$payload,gmdate('Y-m-d H:i:s')]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        // Bind the same project in each table's collation. The caller still locks
+        // the project before the conversation and the handoff for a native write.
+        $project = ProjectConfig::projectId();
+        $q = $pdo->prepare(
+            'SELECT handoff_id,producer_key,bot_bindings_json,snapshot_json FROM search3_tour_handoffs '
+            . 'WHERE project_key=? AND ' . $platform . '_token=? AND is_active=1 AND expires_at>? '
+            . 'AND EXISTS (SELECT 1 FROM projects WHERE project_key=? AND is_active=1)'
+            . ($lock ? self::suffix($pdo) : '')
+        );
+        $q->execute([$project, $payload, gmdate('Y-m-d H:i:s'), $project]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!$row||!Search3TourHandoffTrust::producer($row['producer_key'])) return null;
-        $q=$pdo->prepare('SELECT is_active FROM projects WHERE project_key=?');$q->execute([ProjectConfig::projectId()]);if ((int)$q->fetchColumn()!==1) return null;
         $bindings=json_decode($row['bot_bindings_json'],true);$snapshot=json_decode($row['snapshot_json'],true);
         if (($bindings[$platform]??null)!==$identity||!is_array($snapshot)||Search3TourHandoffSnapshot::normalize($snapshot)===null) return null;
         return ['origin'=>'search3','handoff_id'=>$row['handoff_id'],'snapshot'=>$snapshot,'public_offer'=>['hotel'=>$snapshot['observation']['hotel']['name']]];
