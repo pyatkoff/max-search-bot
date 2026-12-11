@@ -148,6 +148,15 @@ const thread = (page, id) => page.locator(`[data-demo-thread="${id}"]`);
 const back = (page) => page.getByRole('button', {name:'Вернуться к диалогам'});
 const selection = (editor) => editor.evaluate(({selectionStart, selectionEnd, selectionDirection}) =>
   ({selectionStart, selectionEnd, selectionDirection}));
+const replyButtons = page => page.locator('.m3-messages [data-m3-reply]');
+async function tabThroughMessages(page) {
+  const replies=replyButtons(page);
+  await page.locator('.m3-messages').focus();
+  for(let i=0;i<3;i++){
+    await page.keyboard.press('Tab');
+    await expect(replies.nth(i)).toBeFocused();
+  }
+}
 
 for (const [width,height] of [[390,420],[1440,900]]) {
   const mobile = width === 390;
@@ -156,7 +165,6 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     await page.setViewportSize({width,height});
     const {unexpected,errors} = await setup(page,m3Server);
     const editor = page.locator('#m3-demo-draft');
-    const history = page.locator('.m3-messages');
     const workspaceLink = page.locator('.m3-demo-editor-note a');
     const open = async (id) => {
       await thread(page,id).click();
@@ -165,7 +173,8 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     };
     const leave = async () => {if (mobile) await back(page).click();};
     const focusEditor = async (backward = false) => {
-      await (backward ? workspaceLink : history).focus();
+      if(backward)await workspaceLink.focus();
+      else await tabThroughMessages(page);
       await page.keyboard.press(backward ? 'Shift+Tab' : 'Tab');
       await expect(editor).toBeFocused();
     };
@@ -248,7 +257,7 @@ for (const tabHeld of [false,true]) {
     await thread(page,0).click();
     await expect(editor).not.toBeFocused();
     if(tabHeld){
-      await page.locator('.m3-messages').focus();
+      await tabThroughMessages(page);
       await page.keyboard.down('Tab');
       await expect(editor).toBeFocused();
     }
@@ -403,7 +412,7 @@ for(const width of [390,1440]){
     await expect(width===390?page.locator('#m3-chat-name'):thread(page,0)).toBeFocused();
     expect(await history.evaluate(e=>e.scrollTop)).toBe(top);
     await expect(editor).toHaveValue('Проверить\nпоздний выезд');
-    await history.focus();
+    await tabThroughMessages(page);
     await page.keyboard.press('Tab');
     await expect(editor).toBeFocused();
     expect(await selection(editor)).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
@@ -454,5 +463,140 @@ test('Manager3 local search keeps the active query when the list narrows',async(
   await expect(search).toBeFocused();
   await search.press('Escape');
   await expect(page.locator('[data-demo-thread]:visible')).toHaveCount(3);
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});
+
+for(const [width,height] of [[390,844],[1440,900]]){
+  test('Manager3 contextual reply keeps the draft with its original message at '+width,async({page,m3Server},testInfo)=>{
+    await page.setViewportSize({width,height});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const replies=replyButtons(page);
+    const quote=page.locator('#m3-reply-context');
+    const cancel=page.locator('#m3-cancel-reply');
+    const editor=page.locator('#m3-demo-draft');
+    const first='Уточню варианты вылета.',second='Подберу даты в мае.';
+    const range={selectionStart:2,selectionEnd:6,selectionDirection:'backward'};
+    const checkRange=async()=>{
+      await expect(editor).toBeFocused();
+      expect(await selection(editor)).toEqual(range);
+    };
+    const open=async id=>{
+      if(width===390)await back(page).click();
+      await thread(page,id).click();
+    };
+    const check=async (text,author='',message='')=>{
+      await expect(editor).toHaveValue(text);
+      await expect(quote).toBeVisible({visible:!!message});
+      await expect(cancel).toBeVisible({visible:!!message});
+      await expect(quote.locator('#m3-reply-author, #m3-reply-excerpt')).toHaveText([author,message]);
+    };
+    await thread(page,0).click();
+    await expect(replies).toHaveCount(3,{timeout:1000});
+    await expect(page.locator('.m3-messages').getByRole('button',{name:/^Ответить\s/})).toHaveCount(3);
+    await check('');
+    const original=await page.locator('.m3-bubble').allTextContents();
+    await editor.fill(first);
+    await editor.evaluate(e=>e.setSelectionRange(2,6,'backward'));
+    await replies.first().click();
+    await checkRange();
+    await check(first,'Ирина',original[0]);
+    await tabThroughMessages(page);
+    await page.keyboard.press('Enter');
+    await checkRange();
+    await check(first,'Ирина',original[2]);
+    expect(await quote.locator('#m3-reply-excerpt').evaluate(e=>e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1)).toBe(true);
+    await expect(page.locator('.m3-bubble')).toHaveText(original);
+    await bounded(page);
+    await testInfo.attach('contextual-reply-'+width,{body:await page.screenshot(),contentType:'image/png'});
+
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await expect(quote).toBeHidden();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await check(first,'Ирина',original[2]);
+    await open(1);
+    await check('');
+    await replies.first().click();
+    await editor.fill(second);
+    const other=await page.locator('#m3-msg-in').innerText();
+    await check(second,'Александр',other);
+    await open(0);
+    await check(first,'Ирина',original[2]);
+    await tabThroughMessages(page);
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#m3-reply-quote')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(editor).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Enter');
+    await checkRange();
+    await check(first);
+    await open(1);
+    await check(second,'Александр',other);
+    await open(0);
+    await check(first);
+    await replies.last().click();
+    await check(first,'Ирина',original[2]);
+    await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+    await check('');
+    for(const id of [1,0]){
+      await open(id);
+      await check('');
+    }
+    await expect(page.getByRole('button',{name:'Отправить'})).toHaveCount(0);
+    expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+
+test('Manager3 contextual reply without typed text survives compact layout and the list',async({page,m3Server},testInfo)=>{
+  await page.setViewportSize({width:768,height:620});
+  const {unexpected,errors}=await setup(page,m3Server);
+  const editor=page.locator('#m3-demo-draft');
+  const quote=page.locator('#m3-reply-context');
+  const cancel=page.locator('#m3-cancel-reply');
+  const message=await page.locator('#m3-msg-out').innerText();
+  await replyButtons(page).nth(1).click();
+  await page.setViewportSize({width:390,height:420});
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('');
+  await expect(quote.locator('#m3-reply-author, #m3-reply-excerpt')).toHaveText(['Вы',message]);
+  for(const control of [quote,cancel,editor])await expect(control).toBeInViewport({ratio:0.98});
+  await bounded(page);
+  await testInfo.attach('contextual-reply-compact',{body:await page.screenshot(),contentType:'image/png'});
+  await back(page).click();
+  await expect(quote).toBeHidden();
+  await thread(page,2).click();
+  await expect(quote).toBeHidden();
+  await back(page).click();
+  await thread(page,0).click();
+  await expect(quote).toBeVisible();
+  await expect(quote).toContainText(message);
+  await expect(editor).toHaveValue('');
+  const history=page.locator('.m3-messages');
+  const gap=()=>history.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop);
+  const toBottom=()=>history.evaluate(e=>{e.scrollTop=e.scrollHeight});
+  const jump=page.locator('#m3-reply-quote');
+  await expect(jump).toHaveAccessibleName('Показать исходное сообщение');
+  await editor.fill('Проверю варианты.');
+  await toBottom();
+  await expect(replyButtons(page).nth(1)).not.toBeInViewport({ratio:0.98});
+  await jump.click();
+  await expect(replyButtons(page).nth(1)).toBeFocused();
+  await expect(replyButtons(page).nth(1)).toBeInViewport({ratio:0.98});
+  await expect(page.locator('#m3-msg-out')).toBeInViewport();
+  await expect(editor).toHaveValue('Проверю варианты.');
+  await cancel.click();
+  await expect(quote).toBeHidden();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('Проверю варианты.');
+  await toBottom();
+  await replyButtons(page).last().click();
+  await expect(quote).toBeVisible();
+  expect(Math.abs(await gap())).toBeLessThanOrEqual(1);
+  await cancel.click();
+  expect(Math.abs(await gap())).toBeLessThanOrEqual(1);
   expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
 });

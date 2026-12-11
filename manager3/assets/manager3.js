@@ -37,6 +37,7 @@
   const readingPositions=new Map();
   let activeThread='0';
   let compactChatForEditor=false;
+  let replyTo=null;
   let pendingSelection=null;
   let enteringSelection=null;
 
@@ -44,14 +45,18 @@
     if(editor)pendingSelection??=[editor.selectionStart,editor.selectionEnd,editor.selectionDirection];
   }
 
+  function keepChatVisible(){
+    if(body.dataset.mobile==='list'){
+      compactChatForEditor=true;
+      body.dataset.mobile='chat';
+    }
+  }
+
   if(editor){
     editor.value='';
     editor.addEventListener('focus',()=>{
       // Editing the default desktop dialogue should keep it visible in a compact layout.
-      if(body.dataset.mobile==='list'){
-        compactChatForEditor=true;
-        body.dataset.mobile='chat';
-      }
+      keepChatVisible();
       // Chromium can collapse a range after the thread click, before the editor receives focus.
       enteringSelection=pendingSelection;
       pendingSelection=null;
@@ -78,17 +83,92 @@
     });
   }
 
+  // The three slots are stable only in these fixed demo transcripts. A live
+  // reply must refer to an authorized message, never its position in a list.
+  function setupReplies(){
+    const composer=document.querySelector('.m3-demo-editor');
+    if(!composer||!editor)return;
+    const context=document.createElement('div');
+    context.id='m3-reply-context';
+    const quote=document.createElement('button');
+    quote.id='m3-reply-quote';
+    quote.type='button';
+    quote.title='Показать исходное сообщение';
+    quote.setAttribute('aria-label',quote.title);
+    quote.setAttribute('aria-describedby','m3-reply-author m3-reply-excerpt');
+    const author=document.createElement('strong');
+    author.id='m3-reply-author';
+    const excerpt=document.createElement('span');
+    excerpt.id='m3-reply-excerpt';
+    quote.append(author,excerpt);
+    const cancel=document.createElement('button');
+    cancel.type='button';
+    cancel.id='m3-cancel-reply';
+    cancel.setAttribute('aria-label','Убрать цитату');
+    cancel.textContent='×';
+    context.append(quote,cancel);
+    composer.prepend(context);
+    const actions=[...scroller.querySelectorAll('.m3-bubble')].map((bubble,index)=>{
+      const line=document.createElement('div');
+      line.className='m3-message-line';
+      if(bubble.classList.contains('m3-out'))line.classList.add('m3-own-line');
+      const action=document.createElement('button');
+      action.type='button';
+      action.dataset.m3Reply=String(index);
+      action.setAttribute('aria-label','Ответить на сообщение '+(index+1));
+      action.setAttribute('aria-describedby',bubble.id);
+      action.title='Ответить';
+      action.textContent='↩︎';
+      action.addEventListener('focus',keepChatVisible);
+      action.addEventListener('click',()=>choose(index));
+      bubble.before(line);
+      line.append(bubble,action);
+      return action;
+    });
+    function render(){
+      const row=examples[activeThread];
+      context.hidden=replyTo===null;
+      author.textContent=context.hidden?'':replyTo===1?'Вы':row[0];
+      excerpt.textContent=context.hidden?'':row[2+replyTo];
+      editor.setAttribute('aria-describedby',context.hidden?'m3-demo-draft-note':'m3-reply-author m3-reply-excerpt m3-demo-draft-note');
+      actions.forEach((action,index)=>action.setAttribute('aria-pressed',String(index===replyTo)));
+    }
+    function choose(index){
+      const atEnd=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<=1;
+      rememberSelection();
+      replyTo=index;
+      render();
+      editor.focus({preventScroll:true});
+      if(atEnd)scroller.scrollTop=scroller.scrollHeight;
+    }
+    quote.addEventListener('focus',keepChatVisible);
+    quote.addEventListener('click',()=>{
+      const action=actions[replyTo];
+      if(!action)return;
+      rememberSelection();
+      action.focus({preventScroll:true});
+      action.parentElement.scrollIntoView({block:'nearest'});
+    });
+    cancel.addEventListener('focus',keepChatVisible);
+    cancel.addEventListener('click',()=>choose(null));
+    render();
+    return render;
+  }
+  const renderReply=setupReplies();
+
   function switchDraft(next){
     if(next===activeThread)return;
     if(editor){
       rememberSelection();
-      drafts.set(activeThread,{value:editor.value,selection:pendingSelection});
+      drafts.set(activeThread,{value:editor.value,selection:pendingSelection,replyTo});
       const draft=drafts.get(next);
       editor.value=draft?.value??'';
+      replyTo=draft?.replyTo??null;
       pendingSelection=draft?.selection??null;
       if(pendingSelection)editor.setSelectionRange(...pendingSelection);
     }
     activeThread=next;
+    renderReply?.();
   }
 
   function rememberReadingPosition(){
@@ -201,6 +281,8 @@
   if(location.pathname==='/manager/manager3-preview.php')history.replaceState(null,'','/manager3/');
   addEventListener('pagehide',()=>{
     drafts.clear();
+    replyTo=null;
+    renderReply?.();
     readingPositions.clear();
     pendingSelection=null;
     enteringSelection=null;
