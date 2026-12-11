@@ -291,6 +291,73 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness after the
   await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35]]);
   clean(state);
 });
+for(const [width,outcome] of [[390,'clear'],[1440,'clear'],[390,'confirmed'],[1440,'confirmed from detail'],[1440,'unknown'],[390,'auth changed'],[1440,'auth expired']])test('Native Ghost Text keeps the first ready read behind an in-progress manual draft '+outcome+' '+width,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:900});
+  let release,probes=0;
+  const suggestion=nativeSuggestion(35,{latest_message_id:35});
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    ++probes;
+    await new Promise(resolve=>{release=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:suggestion};
+  }});
+  const ghost=page.locator('.m2ReplyGhost'),reply=page.locator('#replyText');
+  const details=()=>state.calls.filter(x=>x.path==='/manager/api.php'&&x.action==='detail').length;
+  const before=details();
+  await expect.poll(()=>!!release).toBe(true);
+  await reply.fill('Пишу свой ответ');
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_text_status');
+  release();await (await response).finished();
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion?.latest_message_id)).toBe(35);
+  await expect(reply).toHaveValue('Пишу свой ответ');await expect(ghost).toBeHidden();
+  expect(state.calls.filter(x=>x.action==='ghost_text_event')).toEqual([]);
+  if(outcome!=='clear'){
+    if(outcome.startsWith('auth')){
+      await page.evaluate(expired=>{
+        if(expired)WorkspaceV2.S.authExpired=true;
+        else WorkspaceV2.S.authGeneration++;
+      },outcome==='auth expired');
+      await reply.fill('');
+    }else{
+      if(outcome==='confirmed from detail'){
+        state.suggestions.set(11,suggestion);
+        await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+        expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion?.latest_message_id)).toBe(35);
+      }
+      const confirmed=outcome.startsWith('confirmed');
+      let sent=0,broken=0;
+      await page.route('**/manager/api.php',async route=>{
+        const d=route.request().postDataJSON();
+        if(d.action==='send'){sent++;return route.fulfill({json:{ok:confirmed,attempt:{state:confirmed?'confirmed':'unknown'}}})}
+        if(d.action==='detail'){broken++;return route.fulfill({status:500,json:{ok:false}})}
+        await route.fallback();
+      });
+      await page.evaluate(()=>WorkspaceV2Conversation.sendReply());
+      expect(sent).toBe(1);
+      if(confirmed){
+        expect(broken).toBeGreaterThan(0);
+        await expect(reply).toHaveValue('');
+      }else{
+        await expect(reply).toHaveValue('Пишу свой ответ');
+        await expect(page.locator('#sendReply')).toHaveAttribute('data-send-pending','true');
+        await reply.fill('');
+      }
+    }
+    await page.evaluate(()=>WorkspaceV2ReplyEditor.syncGhost());
+    await expect(ghost).toBeHidden();
+    expect(state.calls.filter(x=>x.action==='ghost_text_event')).toEqual([]);
+    expect(probes).toBe(1);
+    clean(state);return;
+  }
+  const clearedAt=performance.now();
+  await reply.fill('');
+  await expect(ghost).toBeVisible();
+  await expect(ghost.locator('.m2ReplyGhostText')).toHaveText(suggestion.draft);
+  await testInfo.attach('readiness-outcome',{body:JSON.stringify({probes,observedAfterClearMs:performance.now()-clearedAt,additionalDetails:details()-before}),contentType:'application/json'});
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+  await expect(reply).toHaveValue('');
+  expect(probes).toBe(1);expect(details()).toBe(before);
+  clean(state);
+});
 for(const width of [390,1440])for(const change of ['unchanged','edited','other chat'])test('Native Ghost Text final readiness matches the refreshed transcript '+change+' '+width,async({page},testInfo)=>{
   await page.setViewportSize({width,height:900});await page.clock.install();
   let probes=0,release;
