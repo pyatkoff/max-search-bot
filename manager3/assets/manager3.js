@@ -26,6 +26,8 @@
     ['Елена','MAX','Нам понравился первый вариант.','Елена, уточню, что для вас самое важное в отеле.','Можно ближе к морю?']
   ];
   const threads=[...document.querySelectorAll('[data-demo-thread]')];
+  const threadList=document.querySelector('.m3-list');
+  const chat=document.querySelector('.m3-chat');
   const scroller=document.querySelector('.m3-messages');
   const chatName=document.getElementById('m3-chat-name');
   // M3.2 synthetic preparation: drafts stay only in this page, isolated by demo thread.
@@ -33,6 +35,7 @@
   const drafts=new Map();
   const readingPositions=new Map();
   let activeThread='0';
+  let compactChatForEditor=false;
   let pendingSelection=null;
   let enteringSelection=null;
 
@@ -44,7 +47,10 @@
     editor.value='';
     editor.addEventListener('focus',()=>{
       // Editing the default desktop dialogue should keep it visible in a compact layout.
-      body.dataset.mobile='chat';
+      if(body.dataset.mobile==='list'){
+        compactChatForEditor=true;
+        body.dataset.mobile='chat';
+      }
       // Chromium can collapse a range after the thread click, before the editor receives focus.
       enteringSelection=pendingSelection;
       pendingSelection=null;
@@ -62,6 +68,13 @@
     });
     editor.addEventListener('keydown',()=>{enteringSelection=null});
     editor.addEventListener('blur',()=>{enteringSelection=null});
+    document.addEventListener('focusin',event=>{
+      // When both panes are visible, let focus leaving the chat restore the list for a narrow screen.
+      if(compactChatForEditor&&!chat.contains(event.target)&&threadList.getClientRects().length){
+        compactChatForEditor=false;
+        body.dataset.mobile='list';
+      }
+    });
   }
 
   function switchDraft(next){
@@ -110,6 +123,7 @@
     for(const thread of threads)thread.setAttribute('aria-pressed',String(thread===button));
     chatName.textContent=row[0];
     for(const [id,value] of [['m3-chat-avatar',row[0][0]],['m3-chat-channel',row[1]],['m3-msg-in',row[2]],['m3-msg-out',row[3]],['m3-msg-last',row[4]]])document.getElementById(id).textContent=value;
+    compactChatForEditor=false;
     body.dataset.mobile='chat';
     restoreReadingPosition();
     // On a single-pane layout the newly hidden row cannot hold focus.
@@ -119,6 +133,7 @@
   document.querySelector('.m3-back').addEventListener('click',()=>{
     rememberSelection();
     rememberReadingPosition();
+    compactChatForEditor=false;
     body.dataset.mobile='list';
     threads.find(t=>t.getAttribute('aria-pressed')==='true')?.focus({preventScroll:true});
   });

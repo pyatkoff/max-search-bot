@@ -296,6 +296,50 @@ test('Manager3 keeps the active draft focused when the viewport becomes compact'
   await expect(editor).toBeHidden();
 });
 
+for(const [name,target] of [['next list row','[data-demo-thread="1"]'],['Ideas navigation','.m3-nav [data-view="ideas"]']]){
+  test(`Manager3 keeps the focused ${name} visible after leaving the default draft and resizing`,async ({page,m3Server},testInfo) => {
+    await page.setViewportSize({width:768,height:620});
+    await setup(page,m3Server);
+    const list=page.locator('.m3-list');
+    const editor=page.locator('#m3-demo-draft');
+    const nextFocus=page.locator(target);
+    await editor.fill('Незавершённый черновик');
+    await nextFocus.focus();
+    await expect(nextFocus).toBeFocused();
+    await page.setViewportSize({width:390,height:420});
+    const observation={
+      listVisible:await list.isVisible(),
+      editorVisible:await editor.isVisible(),
+      focused:await nextFocus.evaluate(field=>field===document.activeElement),
+    };
+    await testInfo.attach('resize-after-editor-blur',{
+      body:JSON.stringify(observation),contentType:'application/json',
+    });
+    expect(observation).toEqual({listVisible:true,editorVisible:false,focused:true});
+    await thread(page,0).click();
+    await expect(editor).toHaveValue('Незавершённый черновик');
+    await expect(editor).not.toBeFocused();
+  });
+}
+
+test('Manager3 keeps an explicitly selected thread open when the viewport becomes compact',async ({page,m3Server}) => {
+  await page.setViewportSize({width:768,height:620});
+  await setup(page,m3Server);
+  await thread(page,1).click();
+  const editor=page.locator('#m3-demo-draft');
+  await editor.fill('Черновик выбранного диалога');
+  const navigation=page.getByRole('button',{name:'Идеи',exact:true});
+  await navigation.focus();
+  await page.setViewportSize({width:390,height:420});
+  await expect(navigation).toBeFocused();
+  await expect(page.locator('#m3-chat-name')).toHaveText('Александр');
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveValue('Черновик выбранного диалога');
+  await back(page).click();
+  await expect(thread(page,1)).toBeFocused();
+  await expect(editor).toBeHidden();
+});
+
 test('Manager3 restores transcript reading position after the mobile list', async ({page,m3Server}, testInfo) => {
   await page.setViewportSize({width:390,height:420});
   await setup(page,m3Server);

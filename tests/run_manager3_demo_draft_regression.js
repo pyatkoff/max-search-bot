@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
 const script=fs.readFileSync(path.join(__dirname,'../manager3/assets/manager3.js'),'utf8');
-function fixture(){
+function fixture({wide=false}={}){
   function element(dataset={}){
     const events=new Map(),attrs=new Map();
     return {dataset,value:'',selectionStart:0,selectionEnd:0,selectionDirection:'none',hidden:false,
@@ -21,6 +21,9 @@ function fixture(){
   const buttons=['dialogues','ideas'].map(view=>element({view}));
   const panels=['dialogues','ideas'].map(panel=>element({panel}));
   const editor=element(),menu=element(),back=element(),scroller=element();
+  const threadList=element(),chat=element();
+  threadList.getClientRects=()=>wide||body.dataset.mobile==='list'?[{}]:[];
+  chat.contains=target=>[editor,back,scroller].includes(target);
   let transcriptTop=0;
   scroller.scrollHeight=180;
   Object.defineProperties(scroller,{
@@ -33,14 +36,15 @@ function fixture(){
   const ids={'m3-demo-draft':editor};
   for(const id of ['m3-chat-avatar','m3-chat-name','m3-chat-channel','m3-msg-in','m3-msg-out','m3-msg-last'])ids[id]=element();
   const win=element(),storageWrites=[],navigations=[];
-  const document={body,documentElement:element(),querySelector:s=>({'.m3-menu':menu,'.m3-messages':scroller,'.m3-back':back}[s]),
+  const documentEvents=element();
+  const document={body,documentElement:element(),querySelector:s=>({'.m3-menu':menu,'.m3-list':threadList,'.m3-chat':chat,'.m3-messages':scroller,'.m3-back':back}[s]),
     querySelectorAll:s=>({'input[name=theme]':[],'.m3-nav button':buttons,'[data-panel]':panels,'[data-demo-thread]':threads}[s]),
-    getElementById:id=>ids[id],addEventListener(){}};
+    getElementById:id=>ids[id],addEventListener:documentEvents.addEventListener,fire:documentEvents.fire};
   const context={document,localStorage:{getItem:()=>null,setItem:(...args)=>storageWrites.push(args)},
     history:{replaceState(){}},location:{pathname:'/manager3/',replace:v=>navigations.push(v)},
     addEventListener:win.addEventListener,fetch:()=>assert.fail('network call')};
   vm.runInNewContext(script,context,{filename:'manager3.js'});
-  return {editor,threads,buttons,panels,body,back,scroller,win,storageWrites,navigations,ids};
+  return {editor,threads,buttons,panels,body,back,scroller,document,win,storageWrites,navigations,ids};
 }
 const f=fixture(),{editor,threads,buttons,body,back,win,storageWrites,navigations,ids}=f;
 let n=0;
@@ -80,6 +84,18 @@ check('editing the default dialogue makes it the compact pane until Back',()=>{
   assert.equal(body.dataset.mobile,'chat');
   back.fire('click');
   assert.equal(body.dataset.mobile,'list');
+});
+check('wide focus outside the chat undoes only the editor-induced pane choice',()=>{
+  const {editor,body,threads,scroller,document}=fixture({wide:true});
+  editor.fire('focus');
+  document.fire('focusin',{target:scroller});
+  assert.equal(body.dataset.mobile,'chat');
+  document.fire('focusin',{target:threads[1]});
+  assert.equal(body.dataset.mobile,'list');
+  threads[1].fire('click');
+  editor.fire('focus');
+  document.fire('focusin',{target:threads[0]});
+  assert.equal(body.dataset.mobile,'chat');
 });
 check('focus restores the saved selection after an unfocused native reset and another switch',()=>{
   const {editor,threads}=fixture();
