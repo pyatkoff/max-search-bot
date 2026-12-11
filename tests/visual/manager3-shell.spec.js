@@ -381,6 +381,45 @@ test('Manager3 restores transcript reading position after the mobile list', asyn
 });
 
 for(const width of [390,1440]){
+  test('Manager3 restores each long draft scroll position without focusing the editor at '+width,async({page,m3Server})=>{
+    await page.setViewportSize({width,height:width===390?420:900});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const editor=page.locator('#m3-demo-draft');
+    const open=async id=>{
+      if(width===390&&await back(page).isVisible())await back(page).click();
+      await thread(page,id).click();
+    };
+    const read=()=>editor.evaluate(async el=>{
+      await new Promise(requestAnimationFrame);
+      return [el.scrollTop,el.selectionStart,el.selectionEnd];
+    });
+    const prepare=async(id,top)=>{
+      await open(id);
+      await editor.fill(Array.from({length:48},(_,i)=>'Беседа '+id+', строка '+i).join('\n'));
+      await editor.evaluate((el,y)=>{el.setSelectionRange(2,8,'backward');el.scrollTop=y},top);
+      const position=await read();
+      expect(position[0]).toBeGreaterThan(0);
+      return position;
+    };
+    const first=await prepare(0,118);
+    const second=await prepare(1,270);
+    expect(first[0]).not.toBe(second[0]);
+    for(const [id,expected] of [[0,first],[1,second]]){
+      await open(id);
+      await expect(editor).not.toBeFocused();
+      expect((await read())[0]).toEqual(expected[0]);
+      // Chromium may collapse an unfocused range. Keyboard focus must restore it.
+      await editor.focus();
+      expect((await read()).slice(1)).toEqual(expected.slice(1));
+    }
+    await open(2);
+    await expect(editor).toHaveValue('');
+    expect((await read())[0]).toBe(0);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+
+for(const width of [390,1440]){
   test('Manager3 local search opens a saved draft and keeps the reading position at '+width,async ({page,m3Server},testInfo)=>{
     await page.setViewportSize({width,height:420});
     const {unexpected,errors}=await setup(page,m3Server);

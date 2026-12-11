@@ -172,11 +172,16 @@
   }
 
   function rememberReadingPosition(){
-    if(scroller.clientHeight>0)readingPositions.set(activeThread,scroller.scrollTop);
+    // A hidden mobile pane reports zero. Keep its last visible position.
+    if(scroller.clientHeight>0)readingPositions.set(activeThread,{
+      transcript:scroller.scrollTop,draft:editor?.scrollTop??0
+    });
   }
 
   function restoreReadingPosition(){
-    scroller.scrollTop=readingPositions.get(activeThread)??scroller.scrollHeight;
+    const saved=readingPositions.get(activeThread);
+    scroller.scrollTop=saved?.transcript??scroller.scrollHeight;
+    if(editor)editor.scrollTop=saved?.draft??0;
   }
 
   function view(value){
