@@ -36,6 +36,13 @@
 .manager3 h1,.manager3 h2,.manager3 p{margin:0}
 .manager3 h1{font-size:28px;line-height:1.2;font-weight:620;letter-spacing:-.8px}
 .m3-heading p{margin-top:7px;color:var(--muted);font-size:12px}
+.m3-search{margin:0 6px 10px}
+.m3-search label{display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:14px;background:var(--soft);color:var(--muted)}
+.m3-search label:focus-within{outline:2px solid var(--focus);outline-offset:1px}
+.manager3 .m3-search input{width:100%;min-width:0;height:44px;background:transparent;color:var(--fg);font-size:16px;outline:none;border:0;padding:0}
+.m3-search input::placeholder{color:var(--muted);opacity:1}
+.m3-search p:not(:empty){padding:20px 4px;color:var(--muted);text-align:center}
+@media(max-height:520px){.m3-list .m3-heading p{margin-top:2px}.m3-list .m3-search{margin-bottom:3px}.m3-list .m3-thread{min-height:68px}}
 .m3-thread{display:flex;align-items:center;gap:12px;width:100%;min-height:72px;padding:10px 12px;border-radius:13px}
 .m3-thread[aria-pressed=true],.m3-thread:hover{background:var(--select)}
 .m3-avatar{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:var(--soft);font-size:16px;font-weight:550;flex:none}
