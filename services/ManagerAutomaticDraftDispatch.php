@@ -3,15 +3,16 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ConversationRecordClock.php';
+require_once __DIR__.'/ManagerGhostTriggerLatency.php';
 
 /** Schedule the APP worker without loading model clients into the webhook. */
 final class ManagerAutomaticDraftDispatch
 {
     private static ?array $inbound = null;
 
-    public static function rememberInbound(int $conversationId,int $messageId): void
+    public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status): void
     {
-        self::$inbound = [$conversationId,$messageId];
+        self::$inbound = [$conversationId,$messageId,$savedMs,match($status){'manager'=>'mine','waiting_manager'=>'waiting',default=>null}];
     }
 
     /** High-resolution server stamps for the native webhook latency measurement. */
@@ -45,10 +46,17 @@ final class ManagerAutomaticDraftDispatch
         }
     }
 
-    public static function dispatch(int $conversationId,int $messageId=0): void
+    public static function dispatch(int $conversationId,int $messageId=0,?int $savedMs=null,?string $lane=null): void
     {
-        if ($conversationId < 1 || $messageId < 0 || !is_executable('/usr/bin/php') || !function_exists('exec')) return;
+        if ($conversationId < 1 || $messageId < 0) return;
+        $canLaunch=is_executable('/usr/bin/php')&&function_exists('exec');
         $script = escapeshellarg(dirname(__DIR__).'/tools/manager_prepared_replies.php');
-        @exec('/usr/bin/php '.$script.' open '.$conversationId.' '.$messageId.' </dev/null >/dev/null 2>&1 &');
+        $attempt=$savedMs!==null&&$messageId>0?ManagerGhostTriggerLatency::now():null;
+        try {
+            if($canLaunch)@exec('/usr/bin/php '.$script.' open '.$conversationId.' '.$messageId
+                .($attempt===null?'':' '.$attempt).' </dev/null >/dev/null 2>&1 &');
+        } finally {
+            if($attempt!==null)ManagerGhostTriggerLatency::attempt($messageId,'event',$attempt,saved:$savedMs,lane:$lane);
+        }
     }
 }

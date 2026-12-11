@@ -18,11 +18,23 @@ final class PreparedReplyStatement extends PDOStatement
         $pdo->observe($this->queryString);
         return parent::execute($params);
     }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT,
+        int $cursorOffset = 0): mixed
+    {
+        $row = parent::fetch($mode,$cursorOrientation,$cursorOffset);
+        $pdo = $this->owner->get();
+        if ($row !== false && $pdo instanceof PreparedReplyPdo && $pdo->shownRowsRead !== null
+            && str_contains($this->queryString,"event_type='manager_ghost_shown'")) {
+            ++$pdo->shownRowsRead;
+        }
+        return $row;
+    }
 }
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -30,6 +42,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeSupervisorAudit = null;
     public int $sourceWriteAttempts = 0;
     public int $cacheWrites = 0;
+    public ?int $shownRowsRead = null;
     public array $executed = [];
     public ?Closure $beforeCursorUpdate = null;
     public ?Closure $beforeRetire = null;
@@ -90,7 +103,7 @@ final class PreparedReplyPdo extends PDO
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY'], true)) return;
-        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics)\b/i', $sql)) {
+        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics|manager_ghost_trigger_latency)\b/i', $sql)) {
             ++$this->cacheWrites;
             return;
         }
@@ -1024,21 +1037,149 @@ function preparedReplyGhostAudit(): void
                 disposition TEXT,context_json TEXT,sol_draft TEXT,manager_reply TEXT,saved_at TEXT)');
         }
         $pdo->mutate("UPDATE messages SET text='Нужен тур. Мой email tourist@example.test.' WHERE id=2");
+        $trace=$status==='accepted_exact';
+        $now=ManagerGhostTriggerLatency::now();
+        if($trace){
+            if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+                $pdo->mutate(file_get_contents(dirname(__DIR__).'/migrations/116_manager_ghost_trigger_latency.sql'));
+            }else{
+                $pdo->mutate('CREATE TABLE manager_ghost_sol_metrics (
+                    job_id CHAR(64) PRIMARY KEY,request_started_ms BIGINT,recorded_ms BIGINT,webhook_ms BIGINT,
+                    ready_observed_ms BIGINT,ttfb_ms INTEGER,total_ms INTEGER,input_tokens INTEGER,cached_tokens INTEGER,
+                    fallback_attempted INTEGER NOT NULL
+                )');
+                $pdo->mutate('CREATE TABLE manager_ghost_trigger_latency(
+                    incoming_message_id INTEGER,trigger_source TEXT,trigger_attempt_ms INTEGER,worker_enter_ms INTEGER,
+                    saved_ms INTEGER,series_end_ms INTEGER,queue_lane TEXT,job_lookup_started_ms INTEGER,
+                    job_lookup_finished_ms INTEGER,stop_stage TEXT,claimed_ms INTEGER,sol_request_ms INTEGER,
+                    ready_ms INTEGER,has_draft INTEGER,job_id TEXT UNIQUE,
+                    PRIMARY KEY(incoming_message_id,trigger_source,trigger_attempt_ms))');
+            }
+            $clock=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>2500],$now-3005,$now-3014);
+            $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote(json_encode($clock,JSON_THROW_ON_ERROR))." WHERE id=2");
+            $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+            $waitingGate=ManagerPreparedReplyService::inboundQuietGate(101,2);
+            ManagerGhostTriggerLatency::attempt(2,'event',$now-3000,saved:$now-3002,lane:'waiting');
+            // The dialogue is taken before the second worker enters and its parent writes.
+            $pdo->mutate("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
+            $assignedGate=ManagerPreparedReplyService::inboundQuietGate(101,2);
+            ManagerGhostTriggerLatency::attempt(2,'event',$now-2800,$now-2750);
+            ManagerGhostTriggerLatency::input($assignedGate,'event',$now-2800);
+            ManagerGhostTriggerLatency::attempt(2,'event',$now-2800,saved:$now-3002,lane:'waiting');
+            preparedReplyCheck('taking the dialogue changes the observed status without changing the quiet window',
+                $waitingGate['queue_lane']==='waiting'&&$assignedGate['queue_lane']==='mine'
+                &&$waitingGate['series_end_ms']===$now-505&&$assignedGate['series_end_ms']===$waitingGate['series_end_ms']);
+        }
         $job=ManagerAutomaticDraftService::request(101,2);
-        preparedReplyCheck($status.' uses one Sol proposal',is_string($job)
-            &&ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$draft])['state']==='ready');
+        if($trace){
+            preparedReplyCheck('contention fixture acquires the original conversation lock',
+                ManagerPreparedReplyService::tryGeneration(101));
+            try {
+                preparedReplyCheck('a busy event cannot claim or invoke Sol',
+                    ManagerAutomaticDraftService::run($job,true,
+                        static fn()=>throw new LogicException('unexpected_sol'),trigger:['event',$now-2800])['calls']===0);
+            } finally {ManagerPreparedReplyService::releaseGeneration(101);}
+            ManagerGhostTriggerLatency::decision(2,'event',$now-2800,null,$now-1800,$now-1750);
+        }
+        if($trace)ManagerGhostTriggerLatency::deferWrites();
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$draft],
+            trigger:$trace?['cron',$now]:null);
+        preparedReplyCheck($status.' uses one Sol proposal',$run['state']==='ready'&&$run['calls']===1);
         $pdo->guard=false;
         try{
+            $beforeShown=ManagerGhostAuditService::fence($pdo,101,1);
             preparedReplyCheck($status.' acceptance cannot precede a visible impression',
                 !ManagerGhostTextTelemetry::record(101,1,2,'accepted')&&ManagerGhostTextTelemetry::record(101,1,2,'shown'));
+            if($trace){
+                preparedReplyCheck('draft processing and browser receipt complete before cron telemetry writes',
+                    (int)$pdo->query("SELECT COUNT(*) FROM manager_ghost_trigger_latency WHERE trigger_source='cron'")->fetchColumn()===0);
+                ManagerGhostTriggerLatency::flushWrites();
+                $shown=$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=101
+                    AND actor_type='manager' AND event_type='manager_ghost_shown'")->fetchColumn();
+                $shown=json_decode((string)$shown,true,16,JSON_THROW_ON_ERROR);
+                $stats=ManagerGhostTriggerLatency::stats($pdo,intdiv($now-4000,1000),intdiv($now,1000)+5);
+                $channel=array_values($stats['groups'])[0];
+                $events=$channel['waiting']['event'];
+                $cron=$channel['mine']['cron'];
+                preparedReplyCheck('event attempt without entry stays visible; child entry survives a late parent write',
+                    $events['attempts']===2&&$events['counts']['worker_enter_ms']===1
+                    &&$events['intervals_ms']['trigger_to_worker']===['n'=>1,'p50'=>50,'p90'=>50,'p95'=>50]
+                    &&$events['counts']['claimed_ms']===0
+                    &&($events['stopped']['generation_lock_busy']??0)===1
+                    &&$events['intervals_ms']['job_lookup']['p50']===50);
+                $storedClaim=$pdo->query("SELECT incoming_message_id,job_id,claimed_ms,ready_ms
+                    FROM manager_ghost_trigger_latency WHERE trigger_source='cron'")->fetch();
+                preparedReplyCheck('cron trace binds the exact inbound and prepared job',
+                    (int)$storedClaim['incoming_message_id']===2&&$storedClaim['job_id']===$job
+                    &&(int)$storedClaim['claimed_ms']>=$now&&(int)$storedClaim['ready_ms']>=(int)$storedClaim['claimed_ms']);
+                preparedReplyCheck('durable browser receipt carries the same job and an integer timestamp at or after claim',
+                    ($shown['job_id']??null)===$job&&is_int($shown['shown_ms']??null)
+                    &&$shown['shown_ms']>=(int)$storedClaim['claimed_ms']);
+                preparedReplyCheck('cron aggregation reports one attempt, claim, and usable draft',
+                    $cron['attempts']===1&&$cron['counts']['claimed_ms']===1&&$cron['counts']['draft_ready_ms']===1);
+                preparedReplyCheck('cron aggregation joins its validated shown receipt',
+                    $cron['counts']['shown_ms']===1&&$cron['intervals_ms']['webhook_to_shown']['n']===1
+                    &&$cron['intervals_ms']['webhook_to_shown']['p50']===$shown['shown_ms']-($now-3014));
+                $from=intdiv($now-4000,1000);
+                $until=intdiv($now,1000)+5;
+                $pdo->beginTransaction();
+                try {
+                    $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
+                    ConversationControlService::event(102,'manager_ghost_shown','manager',1,$shown);
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>(string)$shown['shown_ms']]);
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>(int)$storedClaim['claimed_ms']-1]);
+                    $invalidStamp=$pdo->prepare("INSERT INTO conversation_events(conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+                        VALUES (101,'manager_ghost_shown','manager','1',?,CURRENT_TIMESTAMP)");
+                    $invalidStamp->execute(['{"job_id":'.json_encode($job,JSON_THROW_ON_ERROR).',"shown_ms":9223372036854775808}']);
+                    $withoutShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    $withoutShown=array_values($withoutShown['groups'])[0]['mine']['cron'];
+                    preparedReplyCheck('other conversations, invalid timestamps and pre-claim events cannot supply shown',
+                        $withoutShown['counts']['shown_ms']===0&&$withoutShown['intervals_ms']['webhook_to_shown']['n']===0);
+
+                    $claim=(int)$storedClaim['claimed_ms'];
+                    $late=max($claim+1,$until*1000+1);
+                    $history=$pdo->prepare('INSERT INTO conversation_events(conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+                        VALUES '.implode(',',array_fill(0,250,"(101,'manager_ghost_shown','manager','1',?,CURRENT_TIMESTAMP)")));
+                    foreach ([['job_id'=>str_repeat('f',64),'shown_ms'=>$late],
+                        ['job_id'=>$job,'shown_ms'=>$claim-1], ['job_id'=>$job,'shown_ms'=>$late+1],
+                        ['job_id'=>strtoupper($job),'shown_ms'=>$claim]] as $payload) {
+                        $values=array_fill(0,250,json_encode($payload,JSON_THROW_ON_ERROR));
+                        for ($batch=0;$batch<20;++$batch) $history->execute($values);
+                    }
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>$late]);
+                    $pdo->shownRowsRead=0;
+                    $lateShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    $lateShown=array_values($lateShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
+                    preparedReplyCheck('long impression history returns one row and preserves the earliest post-window show',
+                        $pdo->shownRowsRead===1&&$lateShown['n']===1&&$lateShown['p50']===$late-($now-3014));
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>$claim]);
+                    $pdo->shownRowsRead=0;
+                    $firstShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    $firstShown=array_values($firstShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
+                    preparedReplyCheck('the earliest exact-job show includes the claim boundary',
+                        $pdo->shownRowsRead===1&&$firstShown['n']===1&&$firstShown['p50']===$claim-($now-3014));
+                } finally {
+                    $pdo->shownRowsRead=null;
+                    $pdo->rollBack();
+                }
+                preparedReplyCheck('cron aggregation uses the exact durable webhook save timestamp',
+                    $cron['intervals_ms']['webhook_to_saved']['p50']===12);
+                preparedReplyCheck('cron aggregation preserves missing cache and observed fallback counters',
+                    $cron['counts']['cache_observed']===0&&$cron['counts']['fallback_observed']===1);
+            }
             if($accept)ManagerGhostTextTelemetry::record(101,1,2,'accepted');
             $fence=ManagerGhostAuditService::fence($pdo,101,1);
             $q=$pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,channel,text)
                 VALUES(3,101,'outbound','manager','1','telegram',?)");
             $q->execute([$reply]);unset($q);
-            preparedReplyCheck($status.' requires the same sender and the pre-send impression',
-                !ManagerGhostAuditService::record($pdo,3,101,2,2,$fence,$reply)
-                &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence-2,$reply));
+            preparedReplyCheck($status.' requires the same sender',
+                !ManagerGhostAuditService::record($pdo,3,101,2,2,$fence,$reply));
+            preparedReplyCheck($status.' requires an impression before the send fence',
+                !ManagerGhostAuditService::record($pdo,3,101,1,2,$beforeShown,$reply));
             preparedReplyCheck($status.' saves the auditable pair once',
                 ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply)
                 &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply));

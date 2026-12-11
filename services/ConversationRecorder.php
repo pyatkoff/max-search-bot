@@ -141,6 +141,7 @@ class ConversationRecorder
                 : ConversationRecordClock::stamp($metadata,intdiv($recordedMs,1000)));
             $stmt = $pdo->prepare('INSERT INTO messages (conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES (?,?,?,?,?,?,?,?)');
             $stmt->execute([$conversationId,'inbound','customer',$externalUserId,$platform,$messageId !== '' ? $messageId : null,$text,$meta]);
+            $savedMs = $automatic ? (int)(microtime(true)*1000) : null;
             $inputId = (string)$pdo->lastInsertId();
             self::touch($conversationId);
             if ($legacy && $projectKey === 'anytour' && in_array($platform, ['max','telegram'], true)
@@ -152,7 +153,7 @@ class ConversationRecorder
             }
             if($automatic && ctype_digit($inputId) && (int)$inputId>0){
                 try {
-                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId);
+                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status']);
                 } catch (Throwable $ignored) {
                     self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
                 }
