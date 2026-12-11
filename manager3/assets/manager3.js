@@ -175,6 +175,27 @@
       toggle.setAttribute('aria-expanded',String(expanded));
       editor.classList.toggle('m3-expanded',expanded);
     }
+    // Only measure a moved caret on collapse, never while typing. Keep the
+    // suffix in the same line flow so a word can still wrap at the caret.
+    function revealCaret(){
+      if(editor.scrollHeight<=editor.clientHeight)return;
+      const caret=editor.selectionDirection==='backward'?editor.selectionStart:editor.selectionEnd;
+      const measure=document.createElement('div'),marker=document.createElement('span');
+      measure.className='m3-caret-measure';
+      measure.style.width=editor.clientWidth+'px';
+      measure.textContent=editor.value.slice(0,caret);
+      marker.textContent=editor.value.slice(caret)||'\u200b';
+      measure.appendChild(marker);
+      editor.after(measure);
+      try{
+        const style=getComputedStyle(editor);
+        const point=marker.getClientRects()[0]||marker.getBoundingClientRect();
+        const top=point.top-measure.getBoundingClientRect().top-parseFloat(style.paddingTop);
+        const bottom=top+parseFloat(style.lineHeight)+parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+        if(top<editor.scrollTop)editor.scrollTop=top;
+        else if(bottom>editor.scrollTop+editor.clientHeight)editor.scrollTop=bottom-editor.clientHeight;
+      }finally{measure.remove()}
+    }
     editor.addEventListener('input',()=>{compactAnchor=null});
     toggle.addEventListener('focus',keepChatVisible);
     toggle.addEventListener('click',()=>{
@@ -189,17 +210,21 @@
       // Expanding can clamp a middle offset to zero when all lines now fit.
       const [start,finish]=pendingSelection;
       const draft=anchors[1];
-      if(expanded&&compactAnchor&&compactAnchor.start===start&&compactAnchor.finish===finish&&
-          compactAnchor.visibleTop===draft.top){
+      const moved=expanded&&(!compactAnchor||compactAnchor.start!==start||compactAnchor.finish!==finish);
+      if(expanded&&!moved&&compactAnchor.visibleTop===draft.top){
         draft.top=compactAnchor.top;
         draft.end=compactAnchor.end;
       }
       expanded=!expanded;
       render();
       editor.focus({preventScroll:true});
-      for(const {field,top,end} of anchors)field.scrollTop=end?field.scrollHeight:top;
+      for(const {field,top,end} of anchors){
+        if(field===editor&&moved)continue;
+        field.scrollTop=end?field.scrollHeight:top;
+      }
+      if(moved)revealCaret();
       const visibleTop=editor.scrollTop;
-      compactAnchor=expanded&&visibleTop<draft.top?{top:draft.top,end:draft.end,visibleTop,start,finish}:null;
+      compactAnchor=expanded?{top:draft.top,end:draft.end,visibleTop,start,finish}:null;
     });
     render();
     return render;

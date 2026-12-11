@@ -933,6 +933,14 @@ test('Manager3 compact draft restores its middle only while the expanded text st
   await editor.press('Control+Home');
   await toggle.click();
   expect(await editor.evaluate(e=>[e.scrollTop,e.selectionStart])).toEqual([0,0]);
+  await toggle.click();
+  const nextCaret=reply.indexOf('7');
+  await editor.evaluate((e,at)=>e.setSelectionRange(at,at),nextCaret);
+  await toggle.click();
+  const moved=await editor.evaluate(e=>({index:e.selectionStart,gap:e.scrollHeight-e.scrollTop-e.clientHeight,line:parseFloat(getComputedStyle(e).lineHeight)}));
+  expect(moved.index).toBe(nextCaret);
+  expect(moved.gap).toBeLessThanOrEqual(moved.line+10);
+  await editor.press('Control+Home');
   await editor.evaluate((e,top)=>{e.scrollTop=top},top);
   await toggle.click();
   await editor.fill(reply.replace('8','9'));
