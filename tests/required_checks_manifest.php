@@ -72,7 +72,6 @@ return [
         'php tests/run_active_budget_regression.php',
         'php tests/run_messenger_adapters_regression.php',
         'php tests/run_conversation_entry_region_regression.php',
-        'php tests/run_manager_ghost_webhook_dispatch_regression.php',
         'php tests/run_departure_suggestion_regression.php',
         'php tests/run_regional_departure_policy_regression.php',
         'python3 tests/run_regional_departure_rules_regression.py',

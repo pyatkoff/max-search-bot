@@ -172,3 +172,5 @@ erCheck('closed conversations cannot accept entry reattribution',!ConversationEn
 erCheck('closed conversation geography is unavailable to new suggestions',ConversationEntryRegionService::forChat(-9001001,'max',null,$pdo)===null);
 
 echo $passed." entry-region checks passed\n";
+
+require __DIR__.'/support/manager-ghost-webhook-dispatch.php';

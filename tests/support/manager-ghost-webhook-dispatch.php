@@ -6,7 +6,7 @@ if (PHP_SAPI !== 'cli' && PHP_SAPI !== 'cli-server') {
     exit;
 }
 
-require_once __DIR__.'/../services/ManagerAutomaticDraftDispatch.php';
+require_once dirname(__DIR__,2).'/services/ManagerAutomaticDraftDispatch.php';
 
 if (PHP_SAPI === 'cli-server') {
     final class ConversationDb
