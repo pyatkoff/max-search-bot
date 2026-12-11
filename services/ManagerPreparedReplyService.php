@@ -175,9 +175,10 @@ final class ManagerPreparedReplyService
     }
 
     /** Rows come from the canonical bounded collector, but all bindings are rechecked here. */
-    public static function enqueue(array $candidateRows, bool $renewExpired = false, bool $automatic = false): array
+    public static function enqueue(array $candidateRows, bool $renewExpired = false, bool $automatic = false, bool $captureCurrent = false): array
     {
-        if (!array_is_list($candidateRows) || count($candidateRows) > self::MAX_BATCH) return self::failure('invalid_batch');
+        if (!array_is_list($candidateRows) || count($candidateRows) > self::MAX_BATCH
+            || ($captureCurrent && (!$automatic || count($candidateRows)!==1))) return self::failure('invalid_batch');
         $out = ['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0,'job_ids'=>[]];
         try {
             $pdo = ConversationDb::connection();
@@ -188,8 +189,8 @@ final class ManagerPreparedReplyService
                 $revision = is_array($candidate) ? ($candidate['revision'] ?? $candidate['context_revision'] ?? null) : null;
                 $latest = is_array($candidate) ? ($candidate['latest_message_id'] ?? null) : null;
                 $project = is_array($candidate) ? ($candidate['project_key'] ?? null) : null;
-                if (!is_int($cid) || $cid <= 0 || !is_int($actor) || $actor < 0 || !self::revision($revision)
-                    || !is_int($latest) || $latest <= 0 || !self::project($project)
+                if (!is_int($cid) || $cid <= 0 || !is_int($actor) || $actor < 0
+                    || (!$captureCurrent && (!self::revision($revision) || !is_int($latest) || $latest <= 0)) || !self::project($project)
                     || $project !== ProjectConfig::projectId()) { ++$out['skipped']; continue; }
                 if(self::projectFor($pdo,$cid,$actor)!==$project){++$out['skipped'];continue;}
                 $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
@@ -203,6 +204,11 @@ final class ManagerPreparedReplyService
                 $handled=$automatic?null:ManagerPreparationEligibility::handled($pdo,$cid,$actor,$project,$input);
                 if($handled!==null){++$out['existing'];$out['job_ids'][]=$handled;continue;}
                 $snapshot = ManagerAiDraftContextService::preparationSnapshot($cid, $actor);
+                if($captureCurrent){
+                    if(ManagerPreparationEligibility::source($pdo,$cid)!==$source){++$out['skipped'];continue;}
+                    $revision=$snapshot['revision']??null;
+                    $latest=$snapshot['latest_message_id']??null;
+                }
                 if (!self::matches($snapshot, $revision, $latest) || self::projectFor($pdo, $cid, $actor) !== $project) {
                     ++$out['skipped']; continue;
                 }
@@ -536,13 +542,18 @@ final class ManagerPreparedReplyService
         if(!$input||($expected>0&&(int)$input['id']!==$expected))return null;
         $metadata=json_decode($input['metadata_json']??'',true,32);
         $quiet=$metadata['_ghost_quiet_ms']??null;
-        if(!in_array($quiet,[1000,2500],true))$quiet=$input['status']==='waiting_manager'?2500:1000;
+        if(!in_array($quiet,[ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS,1000,2500],true)){
+            // Existing rows without a recognized stamp keep their historical fallback.
+            $quiet=$input['status']==='waiting_manager'?2500:1000;
+        }
         $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($input['metadata_json']);
         $seconds=ConversationRecordClock::read($input['metadata_json']);
         // For old second-only records use the latest possible instant in the second.
         $recorded=$clock['recorded_ms']??($seconds===null?null:($seconds+1)*1000);
         $remaining=$recorded===null?0:max(0,$recorded+$quiet-(int)(microtime(true)*1000));
-        return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock];
+        return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock,
+            'series_end_ms'=>$clock===null?null:$clock['recorded_ms']+$quiet,
+            'queue_lane'=>$input['status']==='waiting_manager'?'waiting':'mine'];
     }
 
     /** Claim once even if two APP processes observe the same pending row. */

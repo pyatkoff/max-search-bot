@@ -21,15 +21,10 @@ final class ManagerAutomaticDraftService
         $owner=$q->fetchColumn();
         if($owner===false)return null;
         $owner=(int)$owner;
-        $source=ManagerPreparationEligibility::source($pdo,$conversationId);
-        if($source===null||($expectedTouristId>0&&$source['id']!==$expectedTouristId))return null;
-        $snapshot=ManagerAiDraftContextService::preparationSnapshot($conversationId,$owner);
-        if(empty($snapshot['ok']))return null;
         $queued=ManagerPreparedReplyService::enqueue([[
             'conversation_id'=>$conversationId,'manager_id'=>$owner,'project_key'=>'anytour',
-            'revision'=>$snapshot['revision'],'latest_message_id'=>$snapshot['latest_message_id'],
-            'tourist_message_id'=>$source['id'],
-        ]],automatic:true);
+            'tourist_message_id'=>$expectedTouristId>0?$expectedTouristId:null,
+        ]],automatic:true,captureCurrent:true);
         return $queued['job_ids'][0]??null;
     }
 
@@ -48,24 +43,27 @@ final class ManagerAutomaticDraftService
         return ['ok'=>true,'preparation_state'=>ManagerPreparedReplyService::automaticCurrent($job)?'pending':'unavailable'];
     }
 
-    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null): array
+    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null): array
     {
+        $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
         $calls=0;
         $fallback=0;
         $state='skipped';
-        $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
-        if($gate===null||$gate['remaining_ms']!==0||!ManagerPreparedReplyService::tryGeneration($gate['conversation']))
+        $lease=self::acquireAutomaticLease($jobId,$trigger,$runnerEntered);
+        if($lease===null){
             return compact('state','calls','fallback');
+        }
+        [$gate,$slot]=$lease;
+        [$source,$attempt]=$trigger??[null,null];
         $cid=$gate['conversation'];
-        $requestAt=$readyAt=null;
+        $requestAt=$readyAt=$completedAt=null;
         $timing=[];
-        $slot=null;
         $claimed=false;
+        $stop=null;
         try {
-            $slot=ManagerPreparedReplyService::tryAutomaticSlot();
-            if($slot===null)return compact('state','calls','fallback');
             $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
-            if(!$claimed)return compact('state','calls','fallback');
+            if(!$claimed){$stop='claim_not_acquired';return compact('state','calls','fallback');}
+            if($trigger!==null)ManagerGhostTriggerLatency::claimed($jobId,$gate,$source,$attempt,ManagerGhostTriggerLatency::now());
             $packet=ManagerPreparedReplyService::context($jobId,automatic:true);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
@@ -118,15 +116,20 @@ final class ManagerAutomaticDraftService
                 $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
             );
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
-            if($state==='ready'&&!empty($proposal['should_draft']))$readyAt=(int)(microtime(true)*1000);
+            if($state==='ready'){
+                $completedAt=ManagerGhostTriggerLatency::now();
+                if(!empty($proposal['should_draft']))$readyAt=$completedAt;
+            }
             return compact('state','calls','fallback');
         } finally {
             try {
                 if($claimed&&$state!=='ready')ManagerPreparedReplyService::retireAutomatic($jobId);
             } finally {
-                try {if($slot!==null)ManagerPreparedReplyService::releaseAutomaticSlot($slot);}
+                try {ManagerPreparedReplyService::releaseAutomaticSlot($slot);}
                 finally {ManagerPreparedReplyService::releaseGeneration($cid);}
             }
+            if($stop!==null&&$trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
+            if($claimed&&$trigger!==null)ManagerGhostTriggerLatency::outcome($jobId,$requestAt,$completedAt,$readyAt!==null);
             if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing,$fallback);
             if($state==='stale'){
                 try {
@@ -135,6 +138,40 @@ final class ManagerAutomaticDraftService
                         ManagerAutomaticDraftDispatch::dispatch($cid,$next['id']);
                 }catch(Throwable $ignored){/* The minute tick is the fallback. */}
             }
+        }
+    }
+
+    private static function acquireAutomaticLease(string $jobId, ?array $trigger, ?int $runnerEntered): ?array
+    {
+        [$source,$attempt]=$trigger??[null,null];
+        $retryDelays=$source==='event'?[100_000,250_000,500_000]:[];
+        for($retry=0;;++$retry){
+            $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
+            if($gate===null)return null;
+            if($retry===0&&$source!==null){
+                if($source==='cron')ManagerGhostTriggerLatency::attempt($gate['message'],$source,$attempt,$runnerEntered);
+                ManagerGhostTriggerLatency::input($gate,$source,$attempt);
+            }
+            if($gate['remaining_ms']!==0){
+                $stop='quiet_window_open';
+            }elseif(!ManagerPreparedReplyService::tryGeneration($gate['conversation'])){
+                $stop='generation_lock_busy';
+            }else{
+                $slot=null;
+                try{
+                    $slot=ManagerPreparedReplyService::tryAutomaticSlot();
+                    if($slot!==null)return [$gate,$slot];
+                }finally{
+                    if($slot===null)ManagerPreparedReplyService::releaseGeneration($gate['conversation']);
+                }
+                $stop='model_slot_busy';
+            }
+            if($stop==='quiet_window_open'||!isset($retryDelays[$retry])){
+                if($source!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
+                return null;
+            }
+            // Retry before any claim or inference, with neither lock held.
+            usleep($retryDelays[$retry]);
         }
     }
 
@@ -208,21 +245,44 @@ final class ManagerAutomaticDraftService
 
     public static function suggestion(int $conversationId, int $viewer, int $displayedLatest): ?array
     {
+        return self::suggestionStatus($conversationId,$viewer,$displayedLatest,false)['draft_suggestion'];
+    }
+
+    /** The caller authorizes the owned conversation before using the pending hint. */
+    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true): array
+    {
         $pdo=ConversationDb::connection();
+        $status=['draft_suggestion'=>null,'ghost_pending'=>false];
         $source=ManagerPreparationEligibility::source($pdo,$conversationId);
-        if($source===null)return null;
+        if($source===null)return $status;
         $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND latest_message_id=? AND status='ready' AND expires_at>?");
-        $q->execute([$id,$viewer,$displayedLatest,gmdate('Y-m-d H:i:s')]);
-        if(!$q->fetchColumn())return null;
+        $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
+            AND latest_message_id=?");
+        $q->execute([$id,$viewer,$displayedLatest]);
+        $job=$q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        // A retired automatic job keeps its key and cannot be re-enqueued.
+        if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
+        if(($job['status']??null)!=='ready'){
+            // Only a recent server-stamped input may start a bounded browser probe.
+            if(!$checkPending||$source['id']!==$displayedLatest||$source['recorded_at']===null)return $status;
+            if($job!==false&&$job['status']!=='pending')return $status;
+            $age=time()-$source['recorded_at'];
+            if($age<0||$age>=12)return $status;
+            $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
+            $latest->execute([$conversationId]);
+            $status['ghost_pending']=(int)$latest->fetchColumn()===$displayedLatest
+                &&ManagerPreparationPolicy::effective($pdo,$viewer,$conversationId,'anytour')['allowed'];
+            return $status;
+        }
         $snapshot=ManagerAiDraftContextService::snapshot($conversationId,$viewer);
         $ready=ManagerPreparedReplyService::prepared($conversationId,$viewer,$snapshot,true,$id);
         $proposal=$ready['proposal']??null;
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
-            ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
-        if(ManagerPreparationEligibility::source($pdo,$conversationId)!==$source)return null;
-        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
+            ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return $status;
+        if(ManagerPreparationEligibility::source($pdo,$conversationId)!==$source)return $status;
+        $status['draft_suggestion']=['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
+        return $status;
     }
 }

@@ -2,34 +2,67 @@
 declare(strict_types=1);
 
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
+$workerEnteredMs=(int)(microtime(true)*1000);
 $command=$argv[1]??'';
-if ($command==='open'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
+if ($command==='open'&&in_array(count($argv),[4,5],true)&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
+    $trace=false;$openExit=0;
     try {
         require_once dirname(__DIR__).'/config.php';
         require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
         ProjectAccessService::initializeReadOnly();
         $cid=(int)$argv[2];$expected=(int)$argv[3];
+        $stamp=$argv[4]??'';
+        $attempt=ctype_digit($stamp)&&(int)$stamp>0&&(int)$stamp<=$workerEnteredMs?(int)$stamp:null;
+        if($attempt!==null){
+            ManagerGhostTriggerLatency::deferWrites();
+            $trace=true;
+            ManagerGhostTriggerLatency::attempt($expected,'event',$attempt,$workerEnteredMs);
+        }
         $gate=ManagerPreparedReplyService::inboundQuietGate($cid,$expected);
-        if($gate===null||$gate['remaining_ms']>3500)exit;
+        if($gate!==null&&$attempt!==null)ManagerGhostTriggerLatency::input($gate,'event',$attempt);
+        if($gate===null||$gate['remaining_ms']>3500){
+            if($attempt!==null){
+                ManagerGhostTriggerLatency::decision($expected,'event',$attempt,$gate===null?'input_unavailable':'quiet_window_limit');
+            }
+            return;
+        }
         if($gate['remaining_ms']>0)usleep(($gate['remaining_ms']+1)*1000);
         // Any newer input owns its own webhook attempt; an opening also stays
         // bound to the exact input it observed before the quiet period.
-        $job=ManagerAutomaticDraftService::request($cid,$gate['message']);
-        if($job!==null)ManagerAutomaticDraftService::run($job,true);
-        exit;
-    } catch (Throwable $ignored) { exit(1); }
+        $lookupStarted=$attempt===null?null:ManagerGhostTriggerLatency::now();
+        $lookupFinished=null;
+        $stop='job_lookup_failed';
+        try {
+            $job=ManagerAutomaticDraftService::request($cid,$gate['message']);
+            $lookupFinished=$attempt===null?null:ManagerGhostTriggerLatency::now();
+            $stop=$job===null?'job_unavailable':null;
+            if($job!==null)ManagerAutomaticDraftService::run($job,true,trigger:$attempt===null?null:['event',$attempt]);
+        } finally {
+            if($attempt!==null){
+                ManagerGhostTriggerLatency::decision($expected,'event',$attempt,$stop,
+                    $lookupStarted,$lookupFinished??ManagerGhostTriggerLatency::now());
+            }
+        }
+        return;
+    } catch (Throwable $ignored) {
+        $openExit=1;
+    } finally {
+        if($trace)ManagerGhostTriggerLatency::flushWrites();
+    }
+    exit($openExit);
 }
-if ($command==='ghost-stats'&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
+if (in_array($command,['ghost-stats','ghost-latency'],true)&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
     try {
         require_once dirname(__DIR__).'/config.php';
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        echo json_encode(ManagerGhostTextTelemetry::stats(ConversationDb::connection(),(int)$argv[2],(int)$argv[3]),JSON_THROW_ON_ERROR)."\n";
+        $stats=$command==='ghost-latency'?ManagerGhostTriggerLatency::stats(...):ManagerGhostTextTelemetry::stats(...);
+        echo json_encode($stats(ConversationDb::connection(),(int)$argv[2],(int)$argv[3]),JSON_THROW_ON_ERROR)."\n";
         exit;
     } catch (Throwable $ignored) { exit(1); }
 }
 if ($command!=='tick'||count($argv)!==2) {
-    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick|open <conversation> <message>|ghost-stats <from-unix> <until-unix>\n");exit(2);
+    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick|open <conversation> <message>|ghost-stats|ghost-latency <from-unix> <until-unix>\n");exit(2);
 }
 require_once dirname(__DIR__).'/services/ManagerPreparationHealth.php';
 $stage='bootstrap';$finished=false;
@@ -74,12 +107,17 @@ try {
         if(empty($inventory['ok']))throw new RuntimeException('worker_inventory_unavailable');
         $deadline=hrtime(true)+18_000_000_000;
         $delivered=['ready'=>0,'stale'=>0,'failed'=>0,'skipped'=>0,'fallback'=>0];
-        foreach($inventory['jobs'] as $job){
-            if(hrtime(true)>=$deadline)break;
-            $result=ManagerAutomaticDraftService::run($job['job_id'],true);
-            ++$delivered[$result['state']];
-            $delivered['fallback']+=$result['fallback'];
-            $providerCalls+=$result['calls'];
+        ManagerGhostTriggerLatency::deferWrites();
+        try {
+            foreach($inventory['jobs'] as $job){
+                if(hrtime(true)>=$deadline)break;
+                $result=ManagerAutomaticDraftService::run($job['job_id'],true,trigger:['cron',ManagerGhostTriggerLatency::now()]);
+                ++$delivered[$result['state']];
+                $delivered['fallback']+=$result['fallback'];
+                $providerCalls+=$result['calls'];
+            }
+        } finally {
+            ManagerGhostTriggerLatency::flushWrites();
         }
     }
     // Aggregate counters only; snapshots and proposals never go to cron logs.

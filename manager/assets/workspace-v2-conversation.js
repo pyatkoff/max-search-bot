@@ -519,10 +519,12 @@ async function refreshVisible(){
     const selectedText=captureMessageSelection($('messages'));accessLost=false;S.detail={...d,lead:previous.lead};setRefreshStatus();renderHeader(c);window.WorkspaceV2ConversationSearch?.setState('ready');
     if(changed){const box=$('messages'),top=box.scrollTop,atBottom=window.WorkspaceV2Jump?.isFollowingLatest()??(box.scrollHeight-box.clientHeight-top<=48);renderMessages(d.messages||[],{stickToBottom:atBottom,preserveScroll:!atBottom,selectionSnapshot:selectedText});if(!atBottom&&!window.WorkspaceV2Jump)box.scrollTop=top}
     if(!changed)restoreMessageSelection(selectedText);
+    window.WorkspaceV2MessageEdit?.refresh();
     if(failureChanged)renderDeliveryFailure(d.delivery_failure||null);
     if(actionsChanged)renderActions(c);
     if(choicesChanged)window.WorkspaceV2TourChoices?.enhanceCard(c);
     if(Number(c.manager_id)!==Number(S.manager.id)||c.status!=='manager')clearCurrentReply(target);
+    window.WorkspaceV2ReplyEditor?.syncGhost?.();
     acceptReadPage(d);window.WorkspaceV2RequestProfile?.refresh();void window.WorkspaceV2History?.recoverGap?.();accepted=true;return true;
   }catch(e){if(stillCurrent())setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
   finally{
@@ -594,6 +596,7 @@ async function open(id,options={}){
   window.WorkspaceV2ConversationSearch?.setState('ready');renderLeadLoading(c);
   window.WorkspaceV2Inbox?.markActive(target);
   if(window.WorkspaceV2Mobile?.isMobile())window.WorkspaceV2Mobile.conversationOpened(target,{historyMode:options.mobileHistory||'push'});else $('conversationZone').classList.add('open');
+  window.WorkspaceV2ReplyEditor?.syncGhost?.();
   if(openUnread&&Number(d.history?.initial_unread_id)>0)window.WorkspaceV2Jump?.scrollToMessage?.(Number(d.history.initial_unread_id));
   acceptReadPage(d);
   window.WorkspaceV2RequestProfile?.sync();

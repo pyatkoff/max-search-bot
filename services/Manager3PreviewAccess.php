@@ -50,6 +50,9 @@ final class Manager3PreviewAccess
         require_once $app.'/config.php';
         require_once $app.'/manager/lib/ManagerHttp.php';
         ManagerHttp::start();
+        // PHP's session cache limiter may replace the pre-session header.
+        // Keep the protected preview explicitly no-store without changing Manager2 session policy.
+        header('Cache-Control: no-store');
         try {
             $actor = ManagerHttp::managerId();
             if ($actor <= 0) { self::refuse(); return; }
