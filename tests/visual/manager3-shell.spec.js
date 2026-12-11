@@ -677,7 +677,7 @@ for(const width of [390,1440]){
     const {unexpected,errors}=await setup(page,m3Server);
     const editor=page.locator('#m3-demo-draft');
     const search=page.locator('#m3-search');
-    const filter=page.getByRole('button',{name:/^Черновики /});
+    const filter=page.getByRole('button',{name:'Черновики',exact:true});
     const rows=page.locator('[data-demo-thread]:visible');
     const leave=async()=>{if(width===390)await back(page).click()};
     const clear=async()=>{
@@ -693,11 +693,11 @@ for(const width of [390,1440]){
     await expect(page.locator('.m3-draft-filter')).toHaveJSProperty('hidden',true);
     await editor.fill('Уточнить условия визы');
     await leave();
-    await expect(filter).toHaveAccessibleName('Черновики 1',{timeout:1000});
+    await expect(filter).toBeVisible();
     await thread(page,2).click();
     await editor.fill('Проверить даты вылета');
     await leave();
-    await expect(filter).toHaveAccessibleName('Черновики 2');
+    await expect(filter).toHaveText('Черновики');
     await expect(filter).toHaveAttribute('aria-pressed','false');
     await filter.press('Enter');
     await expect(filter).toHaveAttribute('aria-pressed','true');
@@ -716,13 +716,32 @@ for(const width of [390,1440]){
     await expect(page.getByRole('status')).toHaveText('Диалоги не найдены');
     await search.press('Escape');
     await expect(rows).toHaveCount(2);
-    await search.fill('визы');
+    await search.evaluate(e=>{
+      e.dispatchEvent(new CompositionEvent('compositionstart'));
+      e.value='Промежуточный текст';
+      e.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));
+    });
+    await search.dispatchEvent('keydown',{key:'Enter',isComposing:true,bubbles:true});
+    await expect(search).toBeFocused();
+    await expect(rows).toHaveCount(2,{timeout:1000});
+    await expect(page.getByRole('status')).toBeEmpty();
+    await search.evaluate(e=>{
+      e.value='визы';
+      e.dispatchEvent(new CompositionEvent('compositionend',{data:e.value}));
+    });
     await expect(rows).toHaveCount(1);
     await expect(thread(page,0)).toContainText('Найдено в черновике');
     await search.press('Enter');
     await expect(editor).toHaveValue('Уточнить условия визы');
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await leave();
+    await expect(search).toHaveValue('визы');
+    await expect(filter).toHaveAttribute('aria-pressed','true');
+    await expect(rows).toHaveCount(1);
+    await thread(page,0).click();
     await clear();
-    await expect(filter).toHaveAccessibleName('Черновики 1');
+    await expect(filter).toHaveAttribute('aria-pressed','true');
     await expect(rows).toHaveCount(0);
     if(width===390)await expect(search).toBeFocused();
     await search.press('Escape');
