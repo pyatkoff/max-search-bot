@@ -11,6 +11,7 @@ require_once __DIR__.'/monitor-price-hook-contract.php';
 // Exercise source-extracted driver functions/blocks. Never include its main,
 // application config, transport, child process, database or production paths.
 $driver=(string)file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$editor=(string)file_get_contents(__DIR__.'/update-commercial-price-20261104-remaining1.php');
 $inspector=(string)file_get_contents(__DIR__.'/inspect-monitor-price-pending-20261116.php');
 $contract=(string)file_get_contents(__DIR__.'/monitor-price-hook-contract.php');
 $cases=0;$fixture=[];
@@ -119,6 +120,7 @@ define(__NAMESPACE__.'\HOOK_RUNTIME_PINS_B64',base64_encode(json_encode($pins,JS
 define(__NAMESPACE__.'\HOOK_WRITER_B64',base64_encode('fixture-writer'));
 foreach(['hook_need','hook_git','hook_runtime','hook_measure','hook_phase_metrics','hook_finish_feed','hook_verify_public_feed'] as $name)define_source(source_function($driver,$name));
 foreach(['need','read_git'] as $name)define_source(source_function($inspector,$name));
+define_source(source_function($editor,'monitorEditorVerifyPublishingSurface'));
 foreach(['monitor_hook_order','monitor_hook_can_start_pair','monitor_hook_snapshot_refresh_due'] as $name)define_source(source_function($contract,$name));
 function runtime_replies(string $head):array {
     global $pins;
@@ -159,6 +161,25 @@ foreach(['empty_failure','dirty','ancestor','hash_failure','hash_missing','hash_
     if($bad==='hash_reordered')$replies[3]['lines']=array_reverse($replies[3]['lines']);
     if($bad==='hash_changed')$replies[3]['lines'][0]=str_repeat('0',40);
     reset_fixture($replies);reject(fn()=>hook_runtime(),$reason);
+}
+
+// Every editor invocation still verifies its whole installed surface before
+// loading the application. No pin or earlier editor proof is reused.
+$editorCall=strpos($editor,'    monitorEditorVerifyPublishingSurface($accepted);');
+check($editorCall!==false&&$editorCall<strpos($editor,"require getcwd().'/config.php';"),'editor_pin_check_moved_past_config');
+reset_fixture([['command'=>'hash-object --','lines'=>array_values($pins),'status'=>0]]);
+monitorEditorVerifyPublishingSurface($pins);
+check(count($fixture['events'])===1&&$fixture['replies']===[],'editor_hash_read_not_batched');
+check(str_contains($fixture['events'][0],implode(' ',array_map('escapeshellarg',array_keys($pins)))),'editor_pin_arguments_changed');
+foreach(['failed','missing','reordered','changed','extra'] as $bad){
+    $lines=array_values($pins);$status=0;
+    if($bad==='failed')$status=128;
+    if($bad==='missing')array_pop($lines);
+    if($bad==='reordered')$lines=array_reverse($lines);
+    if($bad==='changed')$lines[0]=str_repeat('0',40);
+    if($bad==='extra')$lines[]=str_repeat('0',40);
+    $fixture['replies']=[['command'=>'hash-object --','lines'=>$lines,'status'=>$status]];
+    reject(fn()=>monitorEditorVerifyPublishingSurface($pins),'publishing_surface_changed');
 }
 
 // Run the real lock/history/init block, with only a memory stream and finite stat

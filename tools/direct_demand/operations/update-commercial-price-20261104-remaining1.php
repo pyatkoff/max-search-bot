@@ -6,6 +6,15 @@ ini_set('display_errors','0');ini_set('log_errors','0');
 $out=['operation'=>APPROVED_UPDATE_OPERATION,'mode'=>'update_existing_hotel_price_block','ok'=>false,'post_write_attempts'=>0,'price_block_updates'=>0,'channels'=>[]];
 
 function need(bool $v,string $reason):void{if(!$v)throw new RuntimeException($reason);}
+
+/** Hash each exact path again for this operation, using one read-only Git process. */
+function monitorEditorVerifyPublishingSurface(array $accepted):void {
+    $paths=array_map('escapeshellarg',array_keys($accepted));
+    $hashes=[];$status=0;
+    exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -c core.untrackedCache=false hash-object -- '.implode(' ',$paths).' 2>/dev/null',$hashes,$status);
+    need($status===0&&$hashes===array_values($accepted),'publishing_surface_changed');
+}
+
 function durable($f,array $s):void{need(fseek($f,0,SEEK_END)===0,'receipt_write_failed');$raw=json_encode($s,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";need(fwrite($f,$raw)===strlen($raw)&&fflush($f),'receipt_write_failed');if(function_exists('fsync'))need(fsync($f),'receipt_sync_failed');}
 function tg(string $method,array $body):array{
  need(in_array($method,['editMessageCaption','editMessageReplyMarkup'],true),'telegram_method_outside_update_scope');
@@ -184,7 +193,7 @@ try {
         'services/ProjectConfig.php'=>'63c17c8103412f8cff8cdcc4bbb062e744106af9',
         'services/ProjectConfiguration.php'=>'07019d473c588e3386ace42977db93092e8112e3',
     ]);
-    foreach($accepted as $path=>$blob)if(trim((string)shell_exec('git hash-object -- '.escapeshellarg($path)))!==$blob)throw new RuntimeException('publishing_surface_changed');
+    monitorEditorVerifyPublishingSurface($accepted);
     ob_start();try {
         require getcwd().'/config.php';
         require_once getcwd().'/services/ChannelPostRuntime.php';
