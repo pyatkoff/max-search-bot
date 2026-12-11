@@ -770,6 +770,8 @@ footer and editing stay with the constructor owner.
 The AnyTour MAX/Telegram webhook detaches the existing preparation worker for
 an already routed conversation after recording the input and before manager
 Web Push delivery. Inputs routed later in the webhook start after handling.
+The webhook writes the launch receipt after flushing its response. Launch
+timing still reflects the worker dispatch before Web Push for routed inputs.
 New inputs record a 300 ms burst window in «Ожидают» and «Мои».
 Previously stored windows are honored. The latest eligible
 message and current preparation policy are rechecked before claiming the job
