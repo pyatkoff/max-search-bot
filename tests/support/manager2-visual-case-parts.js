@@ -83,18 +83,28 @@ test('component profile cannot change the four-part full contract or add whole-s
   assert.deepEqual(choose(source(), 0, {profile: 'full'}), choose(source(), 0));
 });
 
-test('the observed full inventory keeps the two busy whole-spec parts below 500 cases', () => {
+test('the full run 48768443611 inventory fits all four parts below 500 cases with notes intact', () => {
+  const {partitionSpecs} = require('../../tools/manager2_visual_inventory.js');
+  const notes = 'tests/visual/manager-internal-notes.spec.js';
+  const media = 'tests/visual/manager-media-compose.spec.js';
+  const profile = 'tests/visual/manager-request-profile.spec.js';
   for (const browser of ['chromium', 'webkit']) {
-    const wholeCounts = [browser === 'chromium' ? 318 : 297, 493, 499];
+    const wholeCounts = [browser === 'chromium' ? 318 : 297, 479, 417];
     const expected = [
       ...componentSource(438, browser),
+      ...Array.from({length: 28}, (_, i) => row('note ' + i, notes, browser)),
+      ...Array.from({length: 50}, (_, i) => row('media ' + i, media, browser)),
+      ...Array.from({length: 47}, (_, i) => row('profile ' + i, profile, browser)),
       ...otherSpecs.flatMap((spec, part) => Array.from({length: wholeCounts[part]},
         (_, i) => row('whole case ' + part + ':' + i, spec, browser))),
     ];
-    const parts = [0, 1, 2, 3].map(part => choose(expected, part, {browser}));
+    const parts = [0, 1, 2, 3].map(part => choose(expected, part, {
+      browser, selectedSpecs: [...allSpecs, notes, media, profile],
+      wholeSpecs: [...partitionSpecs(browser, part), ...otherSpecs.slice(part, part + 1)],
+    }));
     exactCases(parts.flatMap(part => part.cases), expected);
-    assert(Math.max(...parts.map(part => part.cases.length)) < 500,
-      'selection cases must not add work to either busy whole-spec part');
+    assert.deepEqual(parts.map(part => part.cases.length), [wholeCounts[0] + 88, 479, 461, 431]);
+    exactCases(parts[3].cases.filter(item => item.spec === notes), expected.filter(item => item.spec === notes));
     for (let part = 0; part < 3; part++) {
       exactCases(parts[part].cases.filter(item => item.spec !== SELECTION_SPEC),
         expected.filter(item => item.spec === otherSpecs[part]));
@@ -105,10 +115,9 @@ test('the observed full inventory keeps the two busy whole-spec parts below 500 
 test('all 375 constructor cases execute once across four existing parts', () => {
   const expected = source(), parts = [0, 1, 2, 3].map(part => choose(expected, part));
   exactCases(parts.flatMap(part => part.cases), expected);
-  assert.deepEqual(parts.map(part => part.cases.filter(item => item.spec === SELECTION_SPEC).length), [113, 0, 0, 262]);
+  assert.deepEqual(parts.map(part => part.cases.filter(item => item.spec === SELECTION_SPEC).length), [76, 0, 37, 262]);
   for (let part = 0; part < 3; part++) assert(parts[part].cases.some(item => item.spec === otherSpecs[part]));
-  assert([1, 2].every(part => !parts[part].specs.includes(SELECTION_SPEC)),
-    'both busy whole-spec parts receive no extra selection work');
+  assert(!parts[1].specs.includes(SELECTION_SPEC), 'part 1 receives no extra selection work');
 });
 test('WebKit preserves the same complete selection, not a sampled second engine', () => {
   const expected = source(375, 'webkit');
@@ -279,7 +288,7 @@ test('uneven constructor inventories retain exact coverage without loading the b
   for (const count of [128, 129, 374, 375, 376, 1001]) {
     const expected = source(count), parts = [0, 1, 2, 3].map(part => choose(expected, part));
     exactCases(parts.flatMap(part => part.cases), expected);
-    assert([1, 2].every(part => parts[part].cases.every(item => item.spec !== SELECTION_SPEC)));
+    assert(parts[1].cases.every(item => item.spec !== SELECTION_SPEC));
   }
 });
 const {namespaceScreenshots, assertScreenshotNamespace} = caseParts;
@@ -291,7 +300,7 @@ function screenshotFixture(action) {
 }
 test('identical screenshot names retain separate original bytes in component and full parts', () => {
   const results = [];
-  for (const part of [0, 1, 3]) screenshotFixture((root, write) => {
+  for (const part of [0, 1, 2, 3]) screenshotFixture((root, write) => {
     const name = 'manager2-artifacts/tour-selection-photo-correction-webkit-1440.png';
     const original = write(name, 'native bytes from part ' + part);
     const bytes = fs.readFileSync(original);
@@ -300,7 +309,7 @@ test('identical screenshot names retain separate original bytes in component and
     assert(!fs.existsSync(original)); assert.deepEqual(fs.readFileSync(path.join(root, target)), bytes);
     assertScreenshotNamespace([{path:target}], part); results.push(target);
   });
-  assert.equal(new Set(results).size, 3);
+  assert.equal(new Set(results).size, 4);
 });
 test('nested screenshots and CLI captures retain all paths and non-PNG files', () => screenshotFixture((root, write) => {
   write('manager2-artifacts/nested/image.png', 'nested');

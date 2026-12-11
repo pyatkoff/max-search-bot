@@ -77,6 +77,7 @@ try {
       assert(parts[0].includes(history));
       assert(parts.slice(1).every(part=>!part.includes(history)));
       assert.deepEqual([...parts[3]].sort(),[
+        'tests/visual/manager-internal-notes.spec.js',
         'tests/visual/manager-media-compose.spec.js',
         'tests/visual/manager-request-profile.spec.js',
         'tests/visual/manager-tour-selection.spec.js',
