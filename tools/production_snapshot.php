@@ -20,6 +20,7 @@ require_once $baseDir.'/services/ManagerDeliveryStateService.php';
 require_once $baseDir.'/services/LeadTaskService.php';
 require_once $baseDir.'/services/CallbackGeneration.php';
 require_once $baseDir.'/services/ManagerResponseHealth.php';
+require_once $baseDir.'/services/AppleService39FirstReplyHealth.php';
 require_once $baseDir.'/services/ManagerPushHealth.php';
 require_once $baseDir.'/services/HandoffIntegrityHealth.php';
 require_once $baseDir.'/services/WebsiteAttributionHealth.php';
@@ -127,6 +128,7 @@ try{
         'manager_usage'=>[],
         'manager_visibility'=>[],
         'manager_response_health'=>[],
+        'appleservice39_first_reply_health'=>['ok'=>false,'error'=>'schema_missing'],
         'manager_push_health'=>[],
         'manager_lead_detail_health'=>[],
         'recent_telegram_manager_callback'=>[],
@@ -136,6 +138,7 @@ try{
             'manager_visibility_ok'=>true,
             'manager_visibility_anomalies'=>[],
             'manager_response_ok'=>true,
+            'appleservice39_first_reply_ok'=>false,
             'manager_push_ok'=>true,
             'manager_lead_detail_ok'=>true,
             'handoff_integrity_ok'=>true,
@@ -267,6 +270,13 @@ try{
         $managerResponseHealth=ManagerResponseHealth::collect($pdo);
         $snapshot['manager_response_health']=$managerResponseHealth;
         $snapshot['health']['manager_response_ok']=$managerResponseHealth['ok'];
+        try {
+            $replyHealth=AppleService39FirstReplyHealth::collect($pdo);
+            $snapshot['appleservice39_first_reply_health']=$replyHealth;
+            $snapshot['health']['appleservice39_first_reply_ok']=$replyHealth['ok'];
+        } catch (Throwable $unavailable) {
+            $snapshot['appleservice39_first_reply_health']=['ok'=>false,'error'=>'read_unavailable'];
+        }
     }
 
     if(tableExists($pdo,'conversations')&&tableExists($pdo,'conversation_events')&&tableExists($pdo,'manager_assignments')){
