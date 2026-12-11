@@ -43,8 +43,15 @@ final class Search3TourHandoffService
             $bindings=ChannelPostRuntime::botIdentities();if (count($bindings)!==2) {$pdo->rollBack();return self::error('bots_unavailable');}
             $q=$pdo->prepare('SELECT COUNT(*) FROM search3_tour_handoffs WHERE project_key=? AND created_at>=?');$q->execute([ProjectConfig::projectId(),gmdate('Y-m-d H:i:s',$now-86400)]);
             if ((int)$q->fetchColumn()>=5000) {$pdo->rollBack();return self::error('rate_limited');}
-            $q=$pdo->prepare('SELECT handoff_id FROM search3_tour_handoffs WHERE project_key=? AND created_at<? ORDER BY created_at,handoff_id LIMIT 500');$q->execute([ProjectConfig::projectId(),gmdate('Y-m-d H:i:s',$now-7*86400)]);
-            $delete=$pdo->prepare('DELETE FROM search3_tour_handoffs WHERE handoff_id=? AND project_key=?');foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $id) $delete->execute([$id,ProjectConfig::projectId()]);
+            $project = ProjectConfig::projectId();
+            $q = $pdo->prepare('SELECT handoff_id FROM search3_tour_handoffs WHERE project_key=? AND created_at<? ORDER BY created_at,handoff_id LIMIT 500');
+            $q->execute([$project, gmdate('Y-m-d H:i:s', $now - 7 * 86400)]);
+            $expiredIds = $q->fetchAll(PDO::FETCH_COLUMN);
+            if ($expiredIds) {
+                $placeholders = implode(',', array_fill(0, count($expiredIds), '?'));
+                $delete = $pdo->prepare('DELETE FROM search3_tour_handoffs WHERE project_key=? AND handoff_id IN ('.$placeholders.')');
+                $delete->execute([$project, ...$expiredIds]);
+            }
             $row=['handoff_id'=>bin2hex(random_bytes(16)),'project_key'=>ProjectConfig::projectId(),'producer_key'=>$kid,'operation_id'=>$data['operation_id'],'request_hash'=>$hash,
                 'snapshot_json'=>json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),'telegram_token'=>'s3_'.bin2hex(random_bytes(16)),'max_token'=>'s3_'.bin2hex(random_bytes(16)),
                 'bot_bindings_json'=>json_encode($bindings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),'is_active'=>1,'created_at'=>gmdate('Y-m-d H:i:s',$now),'expires_at'=>gmdate('Y-m-d H:i:s',$now+86400)];
