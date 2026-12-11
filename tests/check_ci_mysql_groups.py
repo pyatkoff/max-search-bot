@@ -17,7 +17,7 @@ import yaml
 GROUPS = {
     'replies': ['tests/run_manager_prepared_reply_regression.php'],
     'migrations': [
-        'tests/mysql/manager-preparation-migrations.php',
+        'tests/mysql/manager-preparation-migrations.php --split-modeled-readers',
         'tests/mysql/manager-reply-queue.php',
         'tests/mysql/virtual-reply-sampling.php',
         'tests/mysql/virtual-reply-controls.php',
@@ -27,9 +27,11 @@ GROUPS = {
     'queues': [
         'tests/mysql/hotel-work-queue.php',
         'tests/mysql/hotel-work-events.php',
+        'tests/mysql/modeled-conversion-status-auth.php',
     ],
     'regional-access': [
         'tests/mysql/manager-regional-routing.php --required-native',
+        'tests/mysql/modeled-conversion-acquisition.php',
         'tests/mysql/development-work-queue.php',
         'tests/mysql/development-work-events.php',
     ],
@@ -98,7 +100,7 @@ def verify(document):
     for group, commands in GROUPS.items():
         statements = ['php ' + command for command in commands]
         if group == 'regional-access':
-            statements[1:1] = [
+            statements[2:2] = [
                 'php ' + DEVELOPMENT_SCHEMA,
                 "export PREPARED_REPLY_MYSQL_DSN='" + DEVELOPMENT_DSN + "'",
             ]
@@ -106,8 +108,9 @@ def verify(document):
     expected.extend(['*) exit 2 ;;', 'esac'])
     script = step['run']
     check([line.strip() for line in script.splitlines() if line.strip()] == expected,
-          'all twelve commands must execute exactly once in their group order')
-    check(len({command for commands in GROUPS.values() for command in commands}) == 12,
+          'all fourteen commands must execute exactly once in their group order')
+    commands = [command for group in GROUPS.values() for command in group]
+    check(len(set(commands)) == len(commands) == 14,
           'partition must not duplicate any command')
     aggregate = jobs['regression']
     check('prepared-mysql' in aggregate['needs'] and aggregate['if'] == 'always()'
@@ -150,8 +153,8 @@ sys.exit(37 if sys.argv[1:] == shlex.split(os.environ.get('FAIL_ON', '')) else 0
             native_dsn = CONNECTION['PREPARED_REPLY_MYSQL_DSN']
             expected_dsns = [native_dsn] * len(commands)
             if group == 'regional-access':
-                commands = [commands[0], DEVELOPMENT_SCHEMA, *commands[1:]]
-                expected_dsns = [native_dsn, native_dsn, DEVELOPMENT_DSN, DEVELOPMENT_DSN]
+                commands = [*commands[:2], DEVELOPMENT_SCHEMA, *commands[2:]]
+                expected_dsns = [native_dsn] * 3 + [DEVELOPMENT_DSN] * 2
             code, calls = execute(group)
             check(code == 0 and calls == [
                 {'args': shlex.split(command), 'dsn': dsn}
