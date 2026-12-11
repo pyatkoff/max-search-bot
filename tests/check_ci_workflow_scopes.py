@@ -46,6 +46,11 @@ for command in ['node tests/run_ci_change_scope_regression.js', 'node tests/run_
 selection_steps = [step for step in scope_steps if step.get('id') == 'scope']
 check(len(selection_steps) == 1 and not selection_steps[0].get('if') and not selection_steps[0].get('continue-on-error', False), 'every caller must run the fail-closed selector')
 check(load('regression-tests.yml')['name'] == 'Regression tests', 'required regression always owns PR policy validation')
+syntax = next(s for s in regression['php-syntax']['steps'] if s.get('name') == 'PHP syntax check')
+check(syntax.get('shell') == 'bash' and not syntax.get('continue-on-error', False)
+      and not syntax.get('if'), 'both find and PHP lint failures must fail the mandatory step')
+check(syntax['run'].strip() == "find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -P 2 -n1 php -l",
+      'PHP 8.2 must lint each non-vendor file separately with bounded parallelism')
 for filename, name in [('workspace-v2-visual-qa.yml', 'Workspace V2 visual QA'), ('workspace-sound.yml', 'Workspace incoming sound'), ('channel-post-context.yml', 'Channel post context')]:
     check(load(filename)['name'] == name, 'known companion name changed: ' + filename)
 for filename in ['regression-tests.yml', 'workspace-sound.yml', 'channel-post-context.yml', 'manager-personal-capacity.yml']:

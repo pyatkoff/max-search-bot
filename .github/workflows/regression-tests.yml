@@ -47,7 +47,9 @@ jobs:
           extensions: mbstring
           coverage: none
       - name: PHP syntax check
-        run: find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+        # PHP 8.2 lints one file per invocation. Bash also enables pipefail for find.
+        shell: bash
+        run: find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -P 2 -n1 php -l
 
   required:
     if: needs.change-scope.outputs.mode == 'full' || needs.change-scope.outputs.mode == 'tour-selection'
