@@ -215,23 +215,31 @@
   if(search){
     const normalize=text=>text.toLowerCase().replace(/ё/g,'е');
     const status=document.getElementById('m3-search-status');
+    const draftIds=new Set();
+    const draftFilter=document.createElement('button');
+    draftFilter.type='button';
+    draftFilter.className='m3-draft-filter';
+    draftFilter.hidden=true;
+    draftFilter.setAttribute('aria-pressed','false');
+    threadList.querySelector('h1').after(draftFilter);
     const records=new Map(threads.map(row=>{
       const id=row.dataset.demoThread;
       const caption=row.querySelector('.m3-thread-copy span');
       return [id,{id,row,caption,preview:caption.textContent,text:normalize(examples[id].join(' ')+' '+caption.textContent)}];
     }));
-    let terms=[],visible=records.size;
+    let terms=[],visible=records.size,draftsOnly=false;
     function updateRow({id,row,caption,preview,text}){
+      const hasDraft=draftIds.has(id);
       const draft=id===activeThread?editor.value:(drafts.get(id)?.value??'');
       const missing=terms.filter(term=>!text.includes(term));
       const searchable=missing.length?normalize(draft):'';
-      const hidden=!missing.every(term=>searchable.includes(term));
+      const hidden=(draftsOnly&&!hasDraft)||!missing.every(term=>searchable.includes(term));
       if(row.hidden!==hidden){
         row.hidden=hidden;
         visible+=hidden?-1:1;
       }
       // Only a fixed label may replace the original preview, never the draft text.
-      const label=!hidden&&missing.length?'Найдено в черновике':draft.trim()?'Черновик':preview;
+      const label=!hidden&&missing.length?'Найдено в черновике':hasDraft?'Черновик':preview;
       if(caption.textContent!==label){
         caption.textContent=label;
         caption.classList.toggle('m3-draft-marker',label!==preview);
@@ -246,15 +254,35 @@
       records.forEach(updateRow);
       updateStatus();
     }
+    function showDraftsOnly(value){
+      draftsOnly=value;
+      draftFilter.setAttribute('aria-pressed',String(value));
+      filterThreads();
+    }
     function updateDraft(){
+      const hasDraft=!!editor.value.trim();
+      if(hasDraft!==draftIds.has(activeThread)){
+        if(hasDraft)draftIds.add(activeThread);
+        else draftIds.delete(activeThread);
+        draftFilter.hidden=!draftIds.size;
+        draftFilter.textContent='Черновики '+draftIds.size;
+        // Removing the final draft restores the search results without moving editor focus.
+        if(draftsOnly&&!draftIds.size)return showDraftsOnly(false);
+      }
       updateRow(records.get(activeThread));
-      if(terms.length)updateStatus();
+      if(terms.length||draftsOnly)updateStatus();
     }
     search.value='';
-    search.addEventListener('focus',()=>{
+    function focusList(){
       rememberReadingPosition();
       body.dataset.mobile='list';
+    }
+    draftFilter.addEventListener('focus',focusList);
+    draftFilter.addEventListener('click',()=>{
+      draftFilter.focus();
+      showDraftsOnly(!draftsOnly);
     });
+    search.addEventListener('focus',focusList);
     search.addEventListener('input',filterThreads);
     editor.addEventListener('input',event=>{if(!event.isComposing)updateDraft()});
     // Some IMEs blur before compositionend. Use the actual field, never late event data.
@@ -262,16 +290,22 @@
     editor.addEventListener('blur',updateDraft);
     resetThreadList=()=>{
       search.value='';
-      filterThreads();
+      draftIds.clear();
+      draftFilter.hidden=true;
+      draftFilter.textContent='';
+      showDraftsOnly(false);
     };
     threadList.addEventListener('keydown',event=>{
       if(event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
       const {key,target}=event;
+      if(!['Escape','Enter','ArrowDown','ArrowUp'].includes(key))return;
       const matches=threads.filter(row=>!row.hidden);
-      if(key==='Escape'&&search.value){
+      if(key==='Escape'&&(search.value||draftsOnly)){
         event.preventDefault();
-        search.value='';
-        filterThreads();
+        if(search.value){
+          search.value='';
+          filterThreads();
+        }else showDraftsOnly(false);
         search.focus();
       }else if(target===search&&key==='Enter'){
         event.preventDefault();
@@ -280,7 +314,7 @@
         openThread(matches[0]);
       }else if(key==='ArrowDown'||key==='ArrowUp'){
         const order=[search,...matches];
-        const index=order.indexOf(target);
+        const index=target===draftFilter?0:order.indexOf(target);
         if(index<0)return;
         event.preventDefault();
         order[index+(key==='ArrowDown'?1:-1)]?.focus();
