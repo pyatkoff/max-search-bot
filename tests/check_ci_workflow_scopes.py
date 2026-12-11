@@ -43,6 +43,24 @@ check(policy.get('if') == "github.event_name != 'pull_request' || !contains(from
 check(not policy.get('continue-on-error', False), 'policy validation failures remain fatal')
 for command in ['node tests/run_ci_change_scope_regression.js', 'node tests/run_oauth_browser_report_regression.js', 'python3 tests/check_ci_workflow_scopes.py']:
     check(command in policy['run'], 'required policy validation retains ' + command)
+# Run the real shell with isolated stand-ins. A later success must never hide
+# failure of the background regression or any of the foreground checks.
+policy_checks = ['tests/run_ci_change_scope_regression.js', 'tests/check_ci_public_manifest_scope.js',
+                 'tests/check_ci_selection_style_scope.js', 'tests/run_oauth_browser_report_regression.js']
+probe = """
+node() {
+  printf '%s\\n' "$1"
+  if [[ "$1" == "$FAIL_TEST" ]]; then return 17; fi
+}
+python3() { printf '%s\\n' "$*"; }
+"""
+python_checks = ['-m pip install --disable-pip-version-check PyYAML==6.0.2', 'tests/check_ci_workflow_scopes.py']
+for failed in ['', *policy_checks]:
+    run = subprocess.run(['bash', '-e', '-c', probe + policy['run']], text=True,
+                         env={**os.environ, 'FAIL_TEST': failed}, capture_output=True, timeout=10)
+    check(run.returncode == (17 if failed else 0), 'propagate policy failure ' + failed)
+    check(sorted(run.stdout.splitlines()) == sorted(policy_checks + ([] if failed else python_checks)),
+          'join all four suites exactly once before Python validation ' + failed)
 selection_steps = [step for step in scope_steps if step.get('id') == 'scope']
 check(len(selection_steps) == 1 and not selection_steps[0].get('if') and not selection_steps[0].get('continue-on-error', False), 'every caller must run the fail-closed selector')
 check(load('regression-tests.yml')['name'] == 'Regression tests', 'required regression always owns PR policy validation')
