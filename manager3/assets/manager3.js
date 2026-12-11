@@ -208,9 +208,11 @@
         return {field,top,end};
       });
       // Expanding can clamp a middle offset to zero when all lines now fit.
-      const [start,finish]=pendingSelection;
+      const [start,finish,direction]=pendingSelection;
+      // Reversing a range moves the caret without moving either boundary.
+      const backward=start!==finish&&direction==='backward';
       const draft=anchors[1];
-      const moved=expanded&&(!compactAnchor||compactAnchor.start!==start||compactAnchor.finish!==finish);
+      const moved=expanded&&(!compactAnchor||compactAnchor.start!==start||compactAnchor.finish!==finish||compactAnchor.backward!==backward);
       if(expanded&&!moved&&compactAnchor.visibleTop===draft.top){
         draft.top=compactAnchor.top;
         draft.end=compactAnchor.end;
@@ -224,7 +226,7 @@
       }
       if(moved)revealCaret();
       const visibleTop=editor.scrollTop;
-      compactAnchor=expanded?{top:draft.top,end:draft.end,visibleTop,start,finish}:null;
+      compactAnchor=expanded?{top:draft.top,end:draft.end,visibleTop,start,finish,backward}:null;
     });
     render();
     return render;

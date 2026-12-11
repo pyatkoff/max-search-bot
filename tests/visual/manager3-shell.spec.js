@@ -949,3 +949,26 @@ test('Manager3 compact draft restores its middle only while the expanded text st
   expect(await editor.evaluate(e=>[e.scrollTop,e.selectionStart])).toEqual([0,0]);
   expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
 });
+
+test('Manager3 compact draft follows the active end of a reversed selection',async({page,m3Server})=>{
+  await page.setViewportSize({width:1440,height:900});
+  const {unexpected,errors}=await setup(page,m3Server);
+  const editor=page.locator('#m3-demo-draft'),toggle=page.locator('#m3-editor-size');
+  const reply=Array.from({length:8},(_,i)=>'Строка '+(i+1)).join('\n');
+  const start=reply.indexOf('1'),end=reply.indexOf('7');
+  await thread(page,0).click();
+  await editor.fill(reply);
+  await editor.evaluate((e,[a,b])=>{e.setSelectionRange(a,b,'backward');e.scrollTop=0},[start,end]);
+  for(const direction of ['forward','backward']){
+    await toggle.click();
+    await editor.evaluate((e,dir)=>e.setSelectionRange(e.selectionStart,e.selectionEnd,dir),direction);
+    await toggle.click();
+    await expect(editor).toBeFocused();
+    expect(await selection(editor)).toEqual({selectionStart:start,selectionEnd:end,selectionDirection:direction});
+    const edge=await editor.evaluate(e=>({
+      top:e.scrollTop,bottom:e.scrollHeight-e.scrollTop-e.clientHeight,line:parseFloat(getComputedStyle(e).lineHeight)
+    }));
+    expect(direction==='backward'?edge.top:edge.bottom).toBeLessThanOrEqual(edge.line+10);
+  }
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});
