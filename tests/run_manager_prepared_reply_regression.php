@@ -1019,15 +1019,14 @@ function preparedReplySolAutomatic(): void
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?'
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['last_tourist_message_id']??null)===6);
 
-    $post(8,time());
-    $writes=$pdo->cacheWrites;
-    preparedReplyCheck('recent exact owned input can poll without enqueuing or exposing an older draft',
-        ManagerAutomaticDraftService::suggestionStatus(101,1,8)===['draft_suggestion'=>null,'ghost_pending'=>true]
-        &&ManagerAutomaticDraftService::suggestionStatus(101,1,7)===['draft_suggestion'=>null,'ghost_pending'=>false]
-        &&$pdo->cacheWrites===$writes);
-
     $pdo=preparedReplyFixture('max');
     preparedReplyShiftInboundClock($pdo);
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('only the exact recent input can poll, without enqueuing a draft',
+        ManagerAutomaticDraftService::suggestionStatus(101,1,2)===['draft_suggestion'=>null,'ghost_pending'=>true]
+        &&ManagerAutomaticDraftService::suggestionStatus(101,1,1)===['draft_suggestion'=>null,'ghost_pending'=>false]
+        &&$pdo->cacheWrites===$writes);
+
     $job=ManagerAutomaticDraftService::request(101,2);
     $held=ManagerPreparedReplyService::tryGeneration(101);
     $gateReads=0;
