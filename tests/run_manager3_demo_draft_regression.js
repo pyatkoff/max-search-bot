@@ -19,6 +19,15 @@ function fixture(){
   const buttons=['dialogues','ideas'].map(view=>element({view}));
   const panels=['dialogues','ideas'].map(panel=>element({panel}));
   const editor=element(),menu=element(),back=element(),scroller=element();
+  let transcriptTop=0;
+  scroller.scrollHeight=180;
+  Object.defineProperties(scroller,{
+    clientHeight:{get:()=>body.dataset.view==='dialogues'&&body.dataset.mobile==='chat'?100:0},
+    scrollTop:{
+      get:()=>scroller.clientHeight?transcriptTop:0,
+      set:value=>{if(scroller.clientHeight)transcriptTop=Math.min(value,scroller.scrollHeight-scroller.clientHeight)}
+    }
+  });
   const ids={'m3-demo-draft':editor};
   for(const id of ['m3-chat-avatar','m3-chat-name','m3-chat-channel','m3-msg-in','m3-msg-out','m3-msg-last'])ids[id]=element();
   const win=element(),storageWrites=[],navigations=[];
@@ -29,7 +38,7 @@ function fixture(){
     history:{replaceState(){}},location:{pathname:'/manager3/',replace:v=>navigations.push(v)},
     addEventListener:win.addEventListener,fetch:()=>assert.fail('network call')};
   vm.runInNewContext(script,context,{filename:'manager3.js'});
-  return {editor,threads,buttons,panels,body,back,win,storageWrites,navigations,ids};
+  return {editor,threads,buttons,panels,body,back,scroller,win,storageWrites,navigations,ids};
 }
 const f=fixture(),{editor,threads,buttons,body,back,win,storageWrites,navigations,ids}=f;
 let n=0;
@@ -57,4 +66,42 @@ check('no draft storage writes',()=>assert.deepEqual(storageWrites,[]));
 win.fire('pagehide');win.fire('pageshow',{persisted:true});
 check('leaving page clears draft and requires fresh admission on BFCache restore',()=>{assert.equal(editor.value,'');assert.deepEqual(navigations,['/manager/manager3-preview.php']);threads[1].fire('click');assert.equal(editor.value,'')});
 check('new page starts empty',()=>assert.equal(fixture().editor.value,''));
+check('focus restores the saved selection after an unfocused native reset and another switch',()=>{
+  const {editor,threads}=fixture();
+  editor.value='Привет, турист!';
+  editor.setSelectionRange(2,7,'backward');
+  threads[1].fire('click');
+  threads[0].fire('click');
+  editor.setSelectionRange(0,0,'none');
+  threads[2].fire('click');
+  threads[0].fire('click');
+  editor.setSelectionRange(0,0,'none');
+  editor.fire('focus');
+  assert.deepEqual([editor.selectionStart,editor.selectionEnd,editor.selectionDirection],[2,7,'backward']);
+  editor.setSelectionRange(4,4,'none');
+  threads[1].fire('click');
+  threads[0].fire('click');
+  editor.setSelectionRange(0,0,'none');
+  editor.fire('focus');
+  assert.equal(editor.selectionStart,4);
+});
+check('reading position is separate for each thread and survives the mobile list and Ideas',()=>{
+  const {threads,buttons,back,scroller}=fixture();
+  threads[0].fire('click');
+  assert.equal(scroller.scrollTop,80);
+  scroller.scrollTop=23;
+  back.fire('click');
+  threads[1].fire('click');
+  assert.equal(scroller.scrollTop,80);
+  scroller.scrollTop=44;
+  back.fire('click');
+  threads[0].fire('click');
+  assert.equal(scroller.scrollTop,23);
+  buttons[1].fire('click');
+  buttons[0].fire('click');
+  assert.equal(scroller.scrollTop,23);
+  back.fire('click');
+  threads[1].fire('click');
+  assert.equal(scroller.scrollTop,44);
+});
 console.log(n+' synthetic draft checks passed');
