@@ -219,6 +219,7 @@
     const draftFilter=document.createElement('button');
     draftFilter.type='button';
     draftFilter.className='m3-draft-filter';
+    draftFilter.textContent='Черновики';
     draftFilter.hidden=true;
     draftFilter.setAttribute('aria-pressed','false');
     threadList.querySelector('h1').after(draftFilter);
@@ -250,9 +251,15 @@
       if(status.textContent!==message)status.textContent=message;
     }
     function filterThreads(){
-      terms=normalize(search.value).match(/\S+/g)??[];
       records.forEach(updateRow);
       updateStatus();
+    }
+    function commitSearch(){
+      const next=normalize(search.value).match(/\S+/g)??[];
+      // Some engines send a final input after compositionend. Filter only once.
+      if(next.length===terms.length&&next.every((term,index)=>term===terms[index]))return;
+      terms=next;
+      filterThreads();
     }
     function showDraftsOnly(value){
       draftsOnly=value;
@@ -265,7 +272,6 @@
         if(hasDraft)draftIds.add(activeThread);
         else draftIds.delete(activeThread);
         draftFilter.hidden=!draftIds.size;
-        draftFilter.textContent='Черновики '+draftIds.size;
         // Removing the final draft restores the search results without moving editor focus.
         if(draftsOnly&&!draftIds.size)return showDraftsOnly(false);
       }
@@ -283,16 +289,17 @@
       showDraftsOnly(!draftsOnly);
     });
     search.addEventListener('focus',focusList);
-    search.addEventListener('input',filterThreads);
+    search.addEventListener('input',event=>{if(!event.isComposing)commitSearch()});
+    search.addEventListener('compositionend',commitSearch);
     editor.addEventListener('input',event=>{if(!event.isComposing)updateDraft()});
     // Some IMEs blur before compositionend. Use the actual field, never late event data.
     editor.addEventListener('compositionend',updateDraft);
     editor.addEventListener('blur',updateDraft);
     resetThreadList=()=>{
       search.value='';
+      terms=[];
       draftIds.clear();
       draftFilter.hidden=true;
-      draftFilter.textContent='';
       showDraftsOnly(false);
     };
     threadList.addEventListener('keydown',event=>{
@@ -304,7 +311,7 @@
         event.preventDefault();
         if(search.value){
           search.value='';
-          filterThreads();
+          commitSearch();
         }else showDraftsOnly(false);
         search.focus();
       }else if(target===search&&key==='Enter'){
