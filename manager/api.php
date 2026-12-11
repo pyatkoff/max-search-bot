@@ -164,6 +164,14 @@ if($action==='detail'){
     $supervisor=(int)($d['conversation']['manager_id']??0)!==(int)$m['id']&&ManagerSupervisorAccessService::canRead((int)$m['id'],$d['conversation']);
     $d['supervisor_read']=$supervisor;
     $d['read_state']=ManagerReadService::snapshot((int)$m['id'],$d['conversation']);
+    if($beforeId===0){
+        $d['edit_candidates']=[];
+        if(!$supervisor&&empty($d['owner_read'])&&!empty($d['messages'])&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
+            try{
+                $d['edit_candidates']=ManagerMessageEditService::editableForConversation($conversationId,(int)$m['id']);
+            }catch(Throwable $ignored){/* Edit hints must never block the transcript. */}
+        }
+    }
     if($beforeId===0&&($d['conversation']['project_key']??null)==='anytour'){
         $d['draft_suggestion']=null;
         if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){

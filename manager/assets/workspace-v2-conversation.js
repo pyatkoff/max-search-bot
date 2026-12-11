@@ -519,6 +519,7 @@ async function refreshVisible(){
     const selectedText=captureMessageSelection($('messages'));accessLost=false;S.detail={...d,lead:previous.lead};setRefreshStatus();renderHeader(c);window.WorkspaceV2ConversationSearch?.setState('ready');
     if(changed){const box=$('messages'),top=box.scrollTop,atBottom=window.WorkspaceV2Jump?.isFollowingLatest()??(box.scrollHeight-box.clientHeight-top<=48);renderMessages(d.messages||[],{stickToBottom:atBottom,preserveScroll:!atBottom,selectionSnapshot:selectedText});if(!atBottom&&!window.WorkspaceV2Jump)box.scrollTop=top}
     if(!changed)restoreMessageSelection(selectedText);
+    window.WorkspaceV2MessageEdit?.refresh();
     if(failureChanged)renderDeliveryFailure(d.delivery_failure||null);
     if(actionsChanged)renderActions(c);
     if(choicesChanged)window.WorkspaceV2TourChoices?.enhanceCard(c);

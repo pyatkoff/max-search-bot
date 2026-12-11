@@ -21,7 +21,12 @@ $api=(string)file_get_contents($root.'/manager/pipeline-api.php');$mediaApi=(str
 function mw2Check(string $name,bool $ok):void{global$passed,$failed;if($ok){echo "PASS  {$name}\n";$passed++;return;}echo "FAIL  {$name}\n";$failed++;}
 function mw2AssetLoaded(string $html,string $asset):bool{$file=basename($asset);return strpos($html,$asset)!==false||strpos($html,"workspaceAsset('{$file}')")!==false;}
 mw2Check('workspace loads extracted assets',mw2AssetLoaded($workspace,'assets/workspace-v2.css')&&mw2AssetLoaded($workspace,'assets/workspace-v2.js')&&mw2AssetLoaded($workspace,'assets/workspace-v2-outcome.js')&&strpos($workspace,'<style>')===false&&strpos($workspace,'<script>')===false);
-mw2Check('workspace loads isolated message edit module',mw2AssetLoaded($workspace,'assets/workspace-v2-message-edit.js')&&mw2AssetLoaded($workspace,'assets/workspace-v2-message-edit.css')&&strpos($editJs,"api('edit_candidates'")!==false&&strpos($editJs,"api('edit_message'")!==false&&strpos($editJs,'MutationObserver')!==false);
+$managerApi=(string)file_get_contents($root.'/manager/api.php');
+mw2Check('workspace loads isolated message edit module',mw2AssetLoaded($workspace,'assets/workspace-v2-message-edit.js')&&mw2AssetLoaded($workspace,'assets/workspace-v2-message-edit.css')&&strpos($editJs,"api('edit_candidates'")===false&&strpos($editJs,"api('edit_message'")!==false&&strpos($editJs,'MutationObserver')!==false);
+mw2Check('latest detail uses canonical server edit policy and older pages keep their existing contract',
+    strpos($managerApi,'$d[\'edit_candidates\']=ManagerMessageEditService::editableForConversation')!==false
+    &&strpos($managerApi,'$d[\'edit_candidates\']=[]')!==false
+    &&strpos($editJs,'S.detail?.edit_candidates')!==false);
 mw2Check('workspace has three-zone desktop structure',strpos($ui,'inboxZone')!==false&&strpos($ui,'conversationZone')!==false&&strpos($ui,'leadZone')!==false&&strpos($ui,'grid-template-columns:340px minmax(420px,1fr) 340px')!==false);
 mw2Check('workspace has mobile adaptation',strpos($ui,'@media(max-width:900px)')!==false&&strpos($ui,'.conversationZone.open')!==false&&strpos($ui,'.leadZone.open')!==false);
 mw2Check('transcript visually separates customer AI and manager',strpos($ui,"m.sender_type==='customer'?'customer':m.sender_type==='manager'?'manager':'ai'")!==false&&strpos($ui,'.msg.customer')!==false&&strpos($ui,'.msg.ai')!==false&&strpos($ui,'.msg.manager')!==false);
