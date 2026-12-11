@@ -64,7 +64,7 @@ final class ManagerAutomaticDraftService
             $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
             if(!$claimed){$stop='claim_not_acquired';return compact('state','calls','fallback');}
             if($trigger!==null)ManagerGhostTriggerLatency::claimed($jobId,$gate,$source,$attempt,ManagerGhostTriggerLatency::now());
-            $packet=ManagerPreparedReplyService::context($jobId,automatic:true);
+            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
                 return compact('state','calls','fallback');
@@ -256,16 +256,16 @@ final class ManagerAutomaticDraftService
         $source=ManagerPreparationEligibility::source($pdo,$conversationId);
         if($source===null)return $status;
         $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND latest_message_id=?");
-        $q->execute([$id,$viewer,$displayedLatest]);
+        $q=$pdo->prepare('SELECT status,expires_at,latest_message_id FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)');
+        $q->execute([$id,$viewer]);
         $job=$q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
-        // A retired automatic job keeps its key and cannot be re-enqueued.
-        if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
+        // A retired job keeps its key even when a later transcript event is visible.
+        if($job!==false&&($job['expires_at']<=gmdate('Y-m-d H:i:s')||(int)$job['latest_message_id']!==$displayedLatest))return $status;
         if(($job['status']??null)!=='ready'){
-            // Only a recent server-stamped input may start a bounded browser probe.
-            if(!$checkPending||$source['id']!==$displayedLatest||$source['recorded_at']===null)return $status;
+            // A service handoff notice can follow the tourist input. Bind the probe
+            // to the current transcript and the job to its own unanswered input.
+            if(!$checkPending||$source['id']>$displayedLatest||$source['recorded_at']===null)return $status;
             if($job!==false&&$job['status']!=='pending')return $status;
             $age=time()-$source['recorded_at'];
             if($age<0||$age>=12)return $status;

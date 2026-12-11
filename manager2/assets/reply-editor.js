@@ -161,6 +161,10 @@
     }
     return visibilityChanged||textChanged;
   }
+  function ghostReadBinding(detail){
+    return JSON.stringify([detail.conversation,detail.supervisor_read,detail.owner_read,detail.delivery_failure,
+      detail.messages,detail.has_manager_reply,detail.handoff_context,detail.handoff_cancellation,detail.tour_choices]);
+  }
   function scheduleGhostProbe(){
     const mobile=window.WorkspaceV2Mobile;
     const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
@@ -174,18 +178,22 @@
     const probe=ghostProbe;
     if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
     const current=()=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
+      &&window.WorkspaceV2Conversation.hasReadAccess()
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
-      const observed=S.detail;
+      const observed=S.detail,viewerRole=S.manager?.role;
       ++probe.next;
       probe.reading=true;
       try{
         const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
-        if(!current()||S.detail!==observed||!result?.ok)return;
-        if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
-        observed.ghost_pending=result.ghost_pending===true;
+        const latest=S.detail;
+        if(!current()||!result?.ok||S.manager?.role!==viewerRole)return;
+        // A background read can replace an unchanged snapshot while the final probe is in flight.
+        if(latest!==observed&&ghostReadBinding(latest)!==ghostReadBinding(observed))return;
+        if(result.draft_suggestion?.latest_message_id===latestId)latest.draft_suggestion=result.draft_suggestion;
+        latest.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
       finally{
         probe.reading=false;

@@ -11,6 +11,7 @@ final class ManagerAutomaticDraftDispatch
     public const INBOUND_QUIET_MS = 300;
 
     private static ?array $inbound = null;
+    private static bool $latencyDeferred = false;
 
     public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status): void
     {
@@ -38,13 +39,19 @@ final class ManagerAutomaticDraftDispatch
     public static function beforeManagerPush(int $conversationId): void
     {
         if (PHP_SAPI === 'cli' || self::$inbound === null || self::$inbound[0] !== $conversationId) return;
+        if (!self::$latencyDeferred) {
+            self::$latencyDeferred = true;
+            ManagerGhostTriggerLatency::deferWrites();
+            // Preserve the launch receipt if the webhook exits before its normal response tail.
+            register_shutdown_function([ManagerGhostTriggerLatency::class,'flushWrites']);
+        }
         self::startInbound();
     }
 
     /** Flush the ACK before other work, then start any input routed later in the webhook. */
     public static function afterResponse(bool $flushForOtherWork = false): void
     {
-        if (self::$inbound === null && !$flushForOtherWork) return;
+        if (self::$inbound === null && !self::$latencyDeferred && !$flushForOtherWork) return;
         try {
             if (function_exists('fastcgi_finish_request')) {
                 if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
@@ -54,6 +61,10 @@ final class ManagerAutomaticDraftDispatch
             // A response flush failure does not invalidate the committed input.
         }
         if (PHP_SAPI !== 'cli') self::startInbound();
+        if (self::$latencyDeferred) {
+            self::$latencyDeferred = false;
+            ManagerGhostTriggerLatency::flushWrites();
+        }
     }
 
     private static function startInbound(): void
