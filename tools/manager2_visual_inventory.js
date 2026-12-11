@@ -31,19 +31,19 @@ function allSpecs(browser) { return [CACHE_SPEC, ...mainSpecs(browser)]; }
 // Whole-spec, reviewed output ownership: part zero also owns all layout/CLI
 // captures and the daily-cache spec. Never split a spec's shared fixtures.
 // Allocate whole specs by observed native execution time. Part zero leaves
-// room for its cache/CLI captures; selection is the largest indivisible spec.
+// room for its cache/CLI captures. Only isolated selection cases can be split.
 // Each part keeps workers=1 and its own runner, server and output namespace.
 const PART_SPECS = Object.freeze([
   ['workspace-v2-layout','manager-transcript-history','manager-customer-name',
     'manager2-messenger-layout','workspace-conversation-scroll','manager-admin-load','manager-client-onboarding'],
-  ['manager-quick-replies','manager-ai-draft','manager-assistant','manager-internal-notes',
+  ['manager-quick-replies','manager-ai-draft','manager-assistant',
     'manager2-inbox-compact','manager-manual-groups','manager-admin-workspace',
     'workspace-send-feedback','manager-handoff-cancellation-shell'],
   ['manager2-workspace','manager2-customer-avatar','manager-personal-workspace',
     'workspace-notification-diagnostics','manager-browser-push-state',
     'workspace-timezone','workspace-emoji-picker','manager-client-events','manager-reply-queue','manager-handoff-cancellation','manager-promise-task','manager-promise-selection','manager-promise-calculation','manager-promise-plan'],
-  // Two whole specs balance the slower WebKit partition across the existing runners.
-  ['manager-tour-selection','manager-media-compose','manager-request-profile'],
+  // Keep the notes fixture intact alongside media and request-profile.
+  ['manager-tour-selection','manager-media-compose','manager-request-profile','manager-internal-notes'],
 ].map(group=>Object.freeze(group.map(name=>'tests/visual/'+name+'.spec.js'))));
 const PART_COUNT = PART_SPECS.length;
 function partitionSpecs(browser, part) {

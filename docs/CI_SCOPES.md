@@ -362,12 +362,13 @@ removing package installation does not establish an end-to-end latency SLA.
 
 Full Chromium and WebKit coverage uses four isolated parts, each retaining
 workers=1. Whole-spec allocation follows observed native execution time;
-the isolated selection cases use a fixed 30/0/0/70 cycle. The ordinary successful
-run 43707209563 measured 930s of native execution in WebKit part 2 and 595s in
-part 0. Moving only the former's selection share to part 0 leaves both busy
-whole-spec parts without extra selection cases. The native 438-case selection
-inventory keeps all identities; its largest full part changes from 543 to 499
-cases. This is workload allocation, not a measured elapsed-time improvement.
+the isolated selection cases use a fixed 20/0/10/70 cycle. For the 438-case
+inventory, 44 cases move from part zero to part two. The entire internal-notes
+spec (28 cases) moves from part one to part three. The two-part component
+profile keeps its own cycle. Replaying recorded durations from five full runs
+through 48768443611 and two earlier runs (48631393399, 48406124408) predicts
+42–107s less waiting for the slowest browser part. This assumes unchanged
+case durations and runner overhead. Some Chromium parts may take longer.
 History remains in part zero, alongside its existing layout/CLI and daily-cache
 ownership. No shared fixture is split and the complete spec/case inventory is
 unchanged. Every engine assembly downloads and validates all four original
