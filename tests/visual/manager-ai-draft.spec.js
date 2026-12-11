@@ -445,7 +445,7 @@ for(const mode of ['unchanged','changed','manual','late status','late refresh','
   await page.clock.install({time:new Date(start)});
   await page.clock.pauseAt(new Date(start+10000));
   const status=mode==='late status',prior=mode==='late refresh'||mode==='late open';
-  let releaseStatus,releaseDetail,reads=0,probes=0;
+  let releaseStatus,releaseDetail,releaseFresh,reads=0,probes=0;
   const suggestion=nativeSuggestion(35,{latest_message_id:35});
   const state=await setup(page,{nativeGhost:true,ghostProbe:status?async()=>{
     ++probes;
@@ -462,7 +462,11 @@ for(const mode of ['unchanged','changed','manual','late status','late refresh','
   }
   if(mode==='manual')await reply.fill('Пишу свой ответ');
   await page.route('**/manager/api.php',async route=>{
-    if(route.request().postDataJSON().action==='detail'&&++reads===1)await new Promise(resolve=>{releaseDetail=resolve});
+    if(route.request().postDataJSON().action==='detail'){
+      ++reads;
+      if(reads===1)await new Promise(resolve=>{releaseDetail=resolve});
+      else if(prior&&reads===2)await new Promise(resolve=>{releaseFresh=resolve});
+    }
     await route.fallback();
   });
   const visibility=hidden=>page.evaluate(hidden=>{
@@ -481,11 +485,26 @@ for(const mode of ['unchanged','changed','manual','late status','late refresh','
     state.suggestions.delete(11);
   }
   await visibility(false);await expect.poll(()=>!!releaseDetail).toBe(true);
+  if(prior){
+    await visibility(true);await visibility(false);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  }
   await page.clock.runFor(64);
   const visibleBeforeRead=await ghost.isVisible();
+  expect(reads).toBe(1);
   releaseDetail();
   await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail!==window.beforeHide)).toBe(true);
-  if(prior)await page.evaluate(()=>window.priorRead);
+  if(prior){
+    await page.evaluate(()=>window.priorRead);
+    // The pending pre-hide read must not consume the return refresh.
+    await expect.poll(()=>!!releaseFresh,{timeout:1800}).toBe(true);
+    await expect(ghost).toBeHidden();await reply.press('Tab');await expect(reply).toHaveValue('');
+    state.suggestions.set(11,{...suggestion,draft:'Уточните даты обратного вылета.'});
+    const old=await page.evaluateHandle(()=>WorkspaceV2.S.detail);
+    releaseFresh();
+    await expect.poll(()=>page.evaluate(previous=>WorkspaceV2.S.detail!==previous,old)).toBe(true);
+    await old.dispose();
+  }
   if(status){
     const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_text_status');
     releaseStatus();await (await response).finished();
@@ -495,9 +514,12 @@ for(const mode of ['unchanged','changed','manual','late status','late refresh','
   if(mode==='manual'){
     await expect(reply).toHaveValue('Пишу свой ответ');await expect(ghost).toBeHidden();await reply.fill('');
   }
-  if(mode==='unchanged'||mode==='manual')await expect(ghost).toBeInViewport();
+  if(prior){
+    await expect(ghost).toBeInViewport();
+    await expect(ghost).toContainText('Уточните даты обратного вылета.');
+  }else if(mode==='unchanged'||mode==='manual')await expect(ghost).toBeInViewport();
   else{await expect(ghost).toBeHidden();await reply.press('Tab');await expect(reply).toHaveValue('')}
-  expect(reads).toBe(1);expect(probes).toBe(status?1:0);
+  expect(reads).toBe(prior?2:1);expect(probes).toBe(status?1:0);
   expect(state.calls.filter(x=>x.action==='ghost_text_event'&&x.event==='accepted')).toEqual([]);
   clean(state);
 });

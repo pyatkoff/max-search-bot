@@ -208,6 +208,28 @@ test('only one visible refresh runs while its protected detail is pending',async
  pending.resolve(response({ok:true,conversation:h.conversation,messages:[first,next]}));assert.equal(await firstRefresh,true);
 });
 
+for(const mode of ['resume','push','hidden','logout','session','forbidden','failure','unassigned','legacy'])test('a stale tab read follows up only in its visible owned chat: '+mode,async()=>{
+ const h=await setup(),pending=deferred(),before=detailCount(h),lists=listCount(h);
+ let reads=0;
+ h.window.WorkspaceV2ReplyEditor={captureGhostRead:()=>{const stale=++reads===1;return ()=>mode==='legacy'?new WeakMap():stale}};
+ h.intercept((url,r)=>url==='api.php'&&r.action==='detail'?pending.promise:null);
+ const poll=h.C.refreshVisible();await flush();
+ if(mode==='push')assert.equal(h.C.refreshFromPush(h.C.capturePushTarget(),2),true);
+ assert.equal(await h.C.refreshVisible(),false);
+ assert.equal(detailCount(h),before+1);
+ if(mode==='hidden')h.document.visibilityState='hidden';
+ if(mode==='logout')h.W.S.logoutPending=true;
+ if(mode==='session')h.W.S.authGeneration++;
+ const conversation=mode==='unassigned'?{...h.conversation,manager_id:999}:h.conversation;
+ h.intercept(null);h.arrive();
+ pending.resolve(mode==='failure'||mode==='forbidden'?response({ok:false},mode==='failure'?500:403):response({ok:true,conversation,messages:[first]}));
+ await poll;await flush();
+ const resume=mode==='resume'||mode==='push';
+ assert.equal(detailCount(h),before+(resume?2:1));assert.equal(listCount(h),lists);
+ if(resume)assert.equal(h.W.S.detail.messages.at(-1).id,2);
+ assertNoMutations(h);
+});
+
 test('a matched push reads only the already visible conversation once and preserves its draft',async()=>{
  const h=await setup(),ctx=h.C.capturePushTarget(),before=detailCount(h),lists=listCount(h),counts=countRequests(h);
  await h.draft('Still editing');const file={name:'keep.png'};h.setFile(file);h.arrive();
