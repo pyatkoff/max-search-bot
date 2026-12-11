@@ -90,6 +90,8 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
   return {calls,unexpected,errors,personal,suggestions,setHandoffContext:(id,value)=>handoffContexts.set(Number(id),value),setPreparationHandler:handler=>{preparationHandler=handler},setProfileHandler:handler=>{profileHandler=handler},setAI:handler=>{ai=handler},setPreview:handler=>{preview=handler},setDeliveryBlocked:value=>{deliveryBlocked=value},completePreparation:()=>{automaticComplete=true},messages,aiCalls:()=>calls.filter(call=>call.path==='/manager/ai-draft.php'&&!['prepared_status','prepared_preview'].includes(call.action)),ensureCalls:()=>calls.filter(call=>call.action==='ensure_prepared'),previewCalls:()=>calls.filter(call=>call.action==='prepared_preview'),statusCalls:()=>calls.filter(call=>call.action==='prepared_status')};
 }
 function clean(state){expect(state.errors).toEqual([]);expect(state.unexpected).toEqual([]);expect(state.calls.filter(call=>['send','take','release','close','reopen'].includes(call.action))).toEqual([])}
+// Only inspect the in-memory route log here. Keep the full assertion timeout and event order.
+const pollGhostEvents=read=>expect.poll(read,{intervals:[50,100,200]});
 async function openClient(page,id,name){
   if(await page.locator('#mobileBack').isVisible()){await page.locator('#mobileBack').click();await expect(page.locator('#workspaceRoot')).toHaveAttribute('data-mobile-screen','inbox')}
   await page.locator(`#inboxList [data-conversation-id="${id}"] .m2RowOpen`).click();await expect(page.locator('#conversationTitle')).toHaveText(name);await expect(page.locator('#replyText')).toBeEnabled();
@@ -288,7 +290,7 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness after the
   expect(probes).toBe(2);
   expect(detailCount()).toBe(before);
   await expect(reply).toHaveValue('');
-  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35]]);
+  await pollGhostEvents(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35]]);
   clean(state);
 });
 for(const [width,outcome] of [[390,'clear'],[1440,'clear'],[390,'confirmed'],[1440,'confirmed from detail'],[1440,'unknown'],[390,'auth changed'],[1440,'auth expired']])test('Native Ghost Text keeps the first ready read behind an in-progress manual draft '+outcome+' '+width,async({page},testInfo)=>{
@@ -353,7 +355,7 @@ for(const [width,outcome] of [[390,'clear'],[1440,'clear'],[390,'confirmed'],[14
   await expect(ghost).toBeVisible();
   await expect(ghost.locator('.m2ReplyGhostText')).toHaveText(suggestion.draft);
   await testInfo.attach('readiness-outcome',{body:JSON.stringify({probes,observedAfterClearMs:performance.now()-clearedAt,additionalDetails:details()-before}),contentType:'application/json'});
-  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+  await pollGhostEvents(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
   await expect(reply).toHaveValue('');
   expect(probes).toBe(1);expect(details()).toBe(before);
   clean(state);
@@ -443,7 +445,7 @@ test('Native Ghost Text measures controls once per input and remeasures text onl
   await page.emulateMedia({reducedMotion:'reduce'});
   const state=await setup(page,{nativeGhost:true}),ghost=page.locator('.m2ReplyGhost');
   await refreshGhost(page,state,36);
-  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+  await pollGhostEvents(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
   const samples=await page.evaluate(()=>{
     const form=document.querySelector('#composer'),reply=document.querySelector('#replyText');
     const buttons=[...form.querySelector('.composerActions').children],measure=form.querySelector('.m2ReplyMeasure');
@@ -512,11 +514,11 @@ test('Native Ghost Text preserves Tab after IME cancellation until the suggestio
     expect(events()).toEqual(previousEvents);
     await page.clock.runFor(64);
     await expect(ghost).toBeInViewport();
-    await expect.poll(events).toEqual(['shown']);
+    await pollGhostEvents(events).toEqual(['shown']);
   }
   await reply.press('Tab');
   await expect(reply).toHaveValue(proposal().draft);
-  await expect.poll(events).toEqual(['shown','accepted']);
+  await pollGhostEvents(events).toEqual(['shown','accepted']);
   clean(state);
 });
 test('Native Ghost Text ignores a footer-only overlay until the text fits',async({page})=>{
@@ -533,7 +535,7 @@ test('Native Ghost Text ignores a footer-only overlay until the text fits',async
   const events=()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event);
   expect(events()).toEqual([]);
   await page.setViewportSize({width:860,height:800});
-  await expect.poll(events).toEqual(['shown']);
+  await pollGhostEvents(events).toEqual(['shown']);
   await reply.press('Escape');
   await expect(ghost).toBeHidden();
   clean(state);
@@ -559,13 +561,13 @@ for(const key of ['Tab','ArrowRight'])test('Native Ghost Text accepts '+key+' at
   await page.setViewportSize({width:1440,height:900});
   const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
   await refreshGhost(page,state,36);await expect(ghost).toBeVisible();
-  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+  await pollGhostEvents(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
   await reply.press(key);await expect(reply).toHaveValue(proposal().draft);await expect(reply).toBeFocused();
   expect(await reply.evaluate(el=>el.selectionEnd)).toBe(proposal().draft.length);
   await expect(ghost).toBeHidden();await refreshGhost(page,state,36);await expect(reply).toHaveValue(proposal().draft);
   await reply.press('End');
   await page.keyboard.insertText(' Спасибо.');
-  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown','accepted','edited']);
+  await pollGhostEvents(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown','accepted','edited']);
   expect(state.calls.filter(x=>x.action==='ghost_text_event').every(x=>x.message_id===36&&x.text===undefined)).toBe(true);
   clean(state);
 });
@@ -574,7 +576,7 @@ test.describe('Native Ghost Text at 390 with touch',()=>{
   for(const gesture of ['Space','soft Space','accept button','overlay tap'])test('accepts '+gesture+' into the empty editor',async({page})=>{
     const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
     await refreshGhost(page,state,36);await expect(ghost).toBeVisible();await expect(reply).toHaveValue('');
-    await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+    await pollGhostEvents(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
     if(gesture==='Space')await reply.press('Space');
     else if(gesture==='soft Space'){await reply.focus();await page.keyboard.insertText(' ');}
     else if(gesture==='accept button')await ghost.getByRole('button',{name:'Принять подсказку',exact:true}).tap();
