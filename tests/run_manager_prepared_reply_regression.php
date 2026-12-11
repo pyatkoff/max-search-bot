@@ -1130,9 +1130,12 @@ function preparedReplyGhostAudit(): void
                         ['job_id'=>$job,'shown_ms'=>(string)$shown['shown_ms']]);
                     ConversationControlService::event(101,'manager_ghost_shown','manager',1,
                         ['job_id'=>$job,'shown_ms'=>(int)$storedClaim['claimed_ms']-1]);
+                    $invalidStamp=$pdo->prepare("INSERT INTO conversation_events(conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+                        VALUES (101,'manager_ghost_shown','manager','1',?,CURRENT_TIMESTAMP)");
+                    $invalidStamp->execute(['{"job_id":'.json_encode($job,JSON_THROW_ON_ERROR).',"shown_ms":9223372036854775808}']);
                     $withoutShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
                     $withoutShown=array_values($withoutShown['groups'])[0]['mine']['cron'];
-                    preparedReplyCheck('other conversations, string timestamps and pre-claim events cannot supply shown',
+                    preparedReplyCheck('other conversations, invalid timestamps and pre-claim events cannot supply shown',
                         $withoutShown['counts']['shown_ms']===0&&$withoutShown['intervals_ms']['webhook_to_shown']['n']===0);
 
                     $claim=(int)$storedClaim['claimed_ms'];

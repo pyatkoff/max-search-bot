@@ -109,7 +109,8 @@ final class ManagerGhostTriggerLatency
         $stamp = "JSON_EXTRACT($payload,'$.shown_ms')";
         if ($mysql) {
             $job = "CASE WHEN JSON_TYPE($job)='STRING' THEN CAST(JSON_UNQUOTE($job) AS BINARY) END";
-            $stamp = "CASE WHEN JSON_TYPE($stamp)='INTEGER' THEN CAST(JSON_UNQUOTE($stamp) AS DECIMAL(20,0)) END";
+            $stamp = "CASE WHEN JSON_TYPE($stamp) IN ('INTEGER','UNSIGNED INTEGER')
+                THEN CAST(JSON_UNQUOTE($stamp) AS DECIMAL(20,0)) END";
         } else {
             $job = "CASE WHEN TYPEOF($job)='text' THEN $job COLLATE BINARY END";
             $stamp = "CASE WHEN JSON_TYPE($payload,'$.shown_ms')='integer' AND TYPEOF($stamp)='integer' THEN $stamp END";
