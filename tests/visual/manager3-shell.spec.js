@@ -1,11 +1,13 @@
 'use strict';
-const {test,expect}=require('@playwright/test');
+const {test:base,expect}=require('@playwright/test');
+const http=require('node:http');
 const {execFileSync}=require('node:child_process');
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const root=path.resolve(__dirname,'../..');
-const origin='http://127.0.0.1:4173';
+const entry='/manager3/';
+const protectedPath='/manager/manager3-preview.php';
 // The actual M3.1 template and pinned bundled assets, synthetic preview only.
 // Separate loopback PHP regression proves admission and cookie scope.
 const shell=execFileSync('php',['-r',"require 'services/Manager3WorkspaceAssets.php'; require 'manager3/workspace.php'; manager3Render(Manager3WorkspaceAssets::href(getcwd(),'manager3.css',null),Manager3WorkspaceAssets::href(getcwd(),'manager3.js',null));"],{cwd:root,encoding:'utf8'});
@@ -13,26 +15,70 @@ const assets=new Map(['manager3.css','manager3.js'].map(file=>{
   const body=fs.readFileSync(path.join(root,'manager3/assets',file));
   return [file,{body,sha:crypto.createHash('sha256').update(body).digest('hex')}];
 }));
-async function setup(page){
-  const unexpected=[],errors=[];
-  page.on('pageerror',error=>errors.push(String(error)));
-  await page.route('**/*',async route=>{
-    const url=new URL(route.request().url());
-    if(url.origin===origin&&route.request().method()==='GET'){
-      if(url.pathname==='/manager3/')return route.fulfill({status:302,headers:{location:'/manager/manager3-preview.php'},body:''});
-      if(url.pathname==='/manager/manager3-preview.php')return route.fulfill({contentType:'text/html; charset=utf-8',body:shell});
-      if(url.pathname==='/manager3/assets/release.php'){
-        const file=url.searchParams.get('asset'),asset=assets.get(file);
-        if(asset&&url.searchParams.get('release')==='bundled'&&url.searchParams.get('sha')===asset.sha)
-          return route.fulfill({contentType:file.endsWith('.css')?'text/css':'application/javascript',body:asset.body});
+// Serve the synthetic template over real loopback HTTP. Playwright cannot
+// fulfill an intercepted request with a redirect in every engine. The PHP
+// regression independently proves the actual server admission and cookie scope.
+function assetFor(url){
+  if(url.pathname!=='/manager3/assets/release.php'||[...url.searchParams.keys()].length!==3)return null;
+  const file=url.searchParams.get('asset'),asset=assets.get(file);
+  return asset&&url.searchParams.get('release')==='bundled'&&url.searchParams.get('sha')===asset.sha?{file,asset}:null;
+}
+function allowedPath(url){
+  return (!url.search&&[entry,protectedPath,'/favicon.ico'].includes(url.pathname))||!!assetFor(url);
+}
+const test=base.extend({
+  m3Server:async({},use)=>{
+    const unexpected=[],navigations=[];
+    const server=http.createServer((req,res)=>{
+      const url=new URL(req.url,'http://127.0.0.1');
+      if(req.method==='GET'&&allowedPath(url)){
+        if(url.pathname===entry){
+          navigations.push(entry);
+          res.writeHead(302,{Location:protectedPath,'Cache-Control':'no-store'});return res.end();
+        }
+        if(url.pathname===protectedPath){
+          navigations.push(protectedPath);
+          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(shell);
+        }
+        if(url.pathname==='/favicon.ico'){res.writeHead(204);return res.end();}
+        const {file,asset}=assetFor(url);
+        res.writeHead(200,{'Content-Type':file.endsWith('.css')?'text/css; charset=utf-8':'application/javascript; charset=utf-8','Cache-Control':'no-store'});
+        return res.end(asset.body);
       }
-      if(url.pathname==='/favicon.ico')return route.fulfill({status:204,body:''});
-    }
-    unexpected.push(route.request().method()+' '+url.pathname);return route.abort();
-  });
-  await page.goto(origin+'/manager3/');
-  await expect(page).toHaveURL(origin+'/manager3/');
+      unexpected.push(req.method+' '+url.pathname+url.search);
+      res.writeHead(404,{'Cache-Control':'no-store'});res.end();
+    });
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    const origin='http://127.0.0.1:'+server.address().port;
+    try{await use({origin,unexpected,navigations});}
+    finally{await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});}
+  }
+});
+async function canonicalNavigation(page,response,origin){
+  expect(response).not.toBeNull();
+  expect(response.status()).toBe(200);
+  expect(response.url()).toBe(origin+protectedPath);
+  const from=response.request().redirectedFrom();
+  expect(from).not.toBeNull();
+  expect(from.url()).toBe(origin+entry);
+  const redirect=await from.response();
+  expect(redirect).not.toBeNull();
+  expect(redirect.status()).toBe(302);
+  expect(redirect.headers().location).toBe(protectedPath);
+  // Shipped JS replaces only the address-bar URL after protected admission.
+  await expect(page).toHaveURL(origin+entry);
   await expect(page.locator('body')).toHaveClass('manager3');
+}
+async function setup(page,server){
+  const unexpected=[],errors=[];
+  const allowed=request=>{
+    const url=new URL(request.url());
+    return request.method()==='GET'&&url.origin===server.origin&&allowedPath(url);
+  };
+  page.on('pageerror',error=>errors.push(String(error)));
+  page.on('request',request=>{if(!allowed(request))unexpected.push(request.method()+' '+request.url());});
+  await page.route('**/*',route=>allowed(route.request())?route.continue():route.abort());
+  await canonicalNavigation(page,await page.goto(server.origin+entry),server.origin);
   return {unexpected,errors};
 }
 async function bounded(page){
@@ -51,9 +97,10 @@ async function bounded(page){
 }
 for(const [width,height] of [[390,844],[390,420],[390,520],[430,932],[768,900],[1440,900]]){
   for(const colorScheme of ['light','dark']){
-    test('Manager3 closed visual foundation '+width+'x'+height+' '+colorScheme,async({page},testInfo)=>{
+    test('Manager3 closed visual foundation '+width+'x'+height+' '+colorScheme,async({page,m3Server},testInfo)=>{
       await page.setViewportSize({width,height});await page.emulateMedia({colorScheme});
-      const {unexpected,errors}=await setup(page);
+      const {unexpected,errors}=await setup(page,m3Server);
+      await expect(page.locator('html')).toHaveAttribute('data-theme','system');
       await expect(page.locator('body')).toHaveCSS('background-color',colorScheme==='dark'?'rgb(33, 33, 33)':'rgb(255, 255, 255)');
       await expect(page.getByRole('heading',{name:'Диалоги',exact:true})).toBeVisible();
       await bounded(page);
@@ -82,9 +129,122 @@ for(const [width,height] of [[390,844],[390,420],[390,520],[430,932],[768,900],[
       await expect(page.locator('body')).toHaveCSS('background-color',colorScheme==='dark'?'rgb(255, 255, 255)':'rgb(33, 33, 33)');
       await page.keyboard.press('Escape');
       await expect(page.locator('.m3-menu')).not.toHaveAttribute('open','');
-      await page.reload();await expect(page).toHaveURL(origin+'/manager3/');
+      await canonicalNavigation(page,await page.reload(),m3Server.origin);
+      expect(m3Server.navigations).toEqual([entry,protectedPath,entry,protectedPath]);
       await expect(page.locator('body')).toHaveCSS('background-color',colorScheme==='dark'?'rgb(255, 255, 255)':'rgb(33, 33, 33)');
-      expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+      expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
     });
   }
 }
+
+const thread = (page, id) => page.locator(`[data-demo-thread="${id}"]`);
+const back = (page) => page.getByRole('button', {name:'Вернуться к диалогам'});
+const selection = (editor) => editor.evaluate(({selectionStart, selectionEnd, selectionDirection}) =>
+  ({selectionStart, selectionEnd, selectionDirection}));
+
+for (const [width,height] of [[390,420],[1440,900]]) {
+  const mobile = width === 390;
+  test(`Manager3 restores isolated drafts at ${width}x${height}`, async ({page,m3Server}, testInfo) => {
+    const measured = {};
+    await page.setViewportSize({width,height});
+    const {unexpected,errors} = await setup(page,m3Server);
+    const editor = page.locator('#m3-demo-draft');
+    const open = async (id) => {
+      await thread(page,id).click();
+      await expect(editor).toBeVisible();
+      await expect(editor).not.toBeFocused();
+    };
+    const leave = async () => {if (mobile) await back(page).click();};
+
+    await open(0);
+    await expect(editor).toHaveAccessibleName('Демо-черновик · не отправляется');
+    await expect(editor).toHaveValue('');
+    await editor.fill('Первая строка\nЧерновик первого диалога');
+    await editor.press('Control+Home');
+    for (let n=0;n<7;n++) await editor.press('ArrowRight');
+    for (let n=0;n<5;n++) await editor.press('Shift+ArrowLeft');
+    measured.beforeLeaving = await selection(editor);
+    expect(measured.beforeLeaving).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
+    await leave();
+    measured.beforeSwitch = await selection(editor);
+    await open(1);
+    await expect(editor).toHaveValue('');
+    await editor.fill('Второй синтетический черновик');
+    await editor.press('Home');
+    for (let n=0;n<4;n++) await editor.press('ArrowRight');
+    await leave();
+    await open(0);
+    await expect(editor).toHaveValue('Первая строка\nЧерновик первого диалога');
+    await leave();
+    await open(2);
+    await leave();
+    await open(0);
+    measured.restored = await selection(editor);
+    await editor.focus();
+    measured.restoredOnFocus = await selection(editor);
+    expect.soft(measured.restoredOnFocus).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await expect(editor).toBeHidden();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await expect(editor).toHaveValue('Первая строка\nЧерновик первого диалога');
+    await expect(editor).not.toBeFocused();
+    await leave();
+    await open(1);
+    await expect(editor).toHaveValue('Второй синтетический черновик');
+    measured.otherRestored = await selection(editor);
+    await editor.focus();
+    measured.otherRestoredOnFocus = await selection(editor);
+    expect.soft(measured.otherRestoredOnFocus).toMatchObject({selectionStart:4,selectionEnd:4});
+    await testInfo.attach('draft-selection-measurement',{body:JSON.stringify(measured),contentType:'application/json'});
+    await editor.fill('');
+    await leave();
+    await open(2);
+    await expect(editor).toHaveValue('');
+    await leave();
+    await open(1);
+    await expect(editor).toHaveValue('');
+    expect(await page.evaluate(() => [localStorage.length,sessionStorage.length])).toEqual([0,0]);
+    await expect(page.getByRole('button',{name:'Отправить'})).toHaveCount(0);
+    await editor.fill('Удалить при перезагрузке');
+    await canonicalNavigation(page,await page.reload(),m3Server.origin);
+    await open(0);
+    await expect(editor).toHaveValue('');
+    await leave();
+    await open(1);
+    await expect(editor).toHaveValue('');
+    expect(unexpected).toEqual([]);
+    expect(m3Server.unexpected).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('Manager3 restores transcript reading position after the mobile list', async ({page,m3Server}, testInfo) => {
+  await page.setViewportSize({width:390,height:420});
+  await setup(page,m3Server);
+  await thread(page,0).click();
+  const history = page.locator('.m3-messages');
+  const measure = () => history.evaluate(element => ({top:element.scrollTop,max:element.scrollHeight-element.clientHeight}));
+  const opened = await measure();
+  expect(opened.max).toBeGreaterThan(45);
+  expect(opened.top).toBe(opened.max);
+  const reading = await history.evaluate(element => {element.scrollTop=23;return element.scrollTop;});
+  expect(reading).toBe(23);
+  await back(page).click();
+  await thread(page,0).click();
+  const reopened = await measure();
+  expect.soft(reopened.top).toBe(reading);
+  await back(page).click();
+  await thread(page,1).click();
+  const otherOpened = await measure();
+  expect(otherOpened.top).toBe(otherOpened.max);
+  await back(page).click();
+  await thread(page,0).click();
+  const afterOtherThread = await measure();
+  expect.soft(afterOtherThread.top).toBe(reading);
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  const afterIdeas = await measure();
+  expect.soft(afterIdeas.top).toBe(reading);
+  const measured = {opened,reading,reopened,otherOpened,afterOtherThread,afterIdeas};
+  await testInfo.attach('transcript-scroll-measurement',{body:JSON.stringify(measured),contentType:'application/json'});
+});
