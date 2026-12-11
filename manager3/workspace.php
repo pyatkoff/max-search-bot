@@ -49,7 +49,7 @@ function manager3Render(string $css, string $js): void
         <button type="button" class="m3-thread" data-demo-thread="2" aria-pressed="false"><span class="m3-avatar">Е</span><span class="m3-thread-copy"><strong>Елена</strong><span>Можно ближе к морю?</span></span><time>12:05</time></button>
       </aside>
       <section class="m3-chat" aria-label="Демонстрационная переписка">
-        <header class="m3-chat-head"><button type="button" class="m3-back" aria-label="Вернуться к диалогам">‹</button><span class="m3-avatar" id="m3-chat-avatar">И</span><div><h2 id="m3-chat-name">Ирина</h2><p id="m3-chat-channel">MAX</p></div></header>
+        <header class="m3-chat-head"><button type="button" class="m3-back" aria-label="Вернуться к диалогам">‹</button><span class="m3-avatar" id="m3-chat-avatar">И</span><div><h2 id="m3-chat-name" tabindex="-1">Ирина</h2><p id="m3-chat-channel">MAX</p></div></header>
         <div class="m3-messages" tabindex="0" aria-label="Демонстрационная история">
           <div class="m3-messages-inner"><p class="m3-date">Сегодня</p><p class="m3-bubble" id="m3-msg-in">Добрый день! Хотим в Турцию в июне, двое взрослых и ребёнок. Желательно хороший пляж.</p><p class="m3-bubble m3-out" id="m3-msg-out">Ирина, здравствуйте! Подскажите, из какого города планируете вылет?</p><p class="m3-bubble" id="m3-msg-last">Из Москвы, ориентируемся на 200–220 тысяч.</p></div>
         </div>

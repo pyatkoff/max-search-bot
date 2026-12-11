@@ -105,10 +105,16 @@ for(const [width,height] of [[390,844],[390,420],[390,520],[430,932],[768,900],[
       await expect(page.getByRole('heading',{name:'Диалоги',exact:true})).toBeVisible();
       await bounded(page);
       await testInfo.attach('manager3-list-'+width+'x'+height+'-'+colorScheme,{body:await page.screenshot(),contentType:'image/png'});
-      await page.locator('[data-demo-thread="1"]').click();
-      await expect(page.locator('#m3-chat-name')).toHaveText('Александр');
+      const thread=page.locator('[data-demo-thread="1"]');
+      const chatName=page.locator('#m3-chat-name');
+      await thread.focus();
+      await page.keyboard.press('Enter');
+      await expect(chatName).toHaveText('Александр');
       await expect(page.locator('.m3-chat')).toBeVisible();
-      if(width<=740)await expect(page.locator('.m3-list')).toBeHidden();
+      if(width<=740){
+        await expect(page.locator('.m3-list')).toBeHidden();
+        await expect(chatName).toBeFocused();
+      }else await expect(thread).toBeFocused();
       await expect(page.getByRole('button',{name:'Отправить'})).toHaveCount(0);
       await bounded(page);
       await testInfo.attach('manager3-dialogue-'+width+'x'+height+'-'+colorScheme,{body:await page.screenshot(),contentType:'image/png'});
@@ -122,6 +128,7 @@ for(const [width,height] of [[390,844],[390,420],[390,520],[430,932],[768,900],[
       if(width<=740){
         await page.getByRole('button',{name:'Вернуться к диалогам'}).click();
         await expect(page.locator('.m3-list')).toBeVisible();
+        await expect(thread).toBeFocused();
       }
       await page.locator('.m3-menu summary').click();
       const other=colorScheme==='dark'?'Светлая':'Тёмная';

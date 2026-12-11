@@ -35,12 +35,16 @@
   ];
   const threads=[...document.querySelectorAll('[data-demo-thread]')];
   const scroller=document.querySelector('.m3-messages');
+  const chatName=document.getElementById('m3-chat-name');
   function openThread(button){
     const row=examples[Number(button.dataset.demoThread)];
     if(!row)return;
     for(const thread of threads)thread.setAttribute('aria-pressed',String(thread===button));
-    for(const [id,value] of [['m3-chat-avatar',row[0][0]],['m3-chat-name',row[0]],['m3-chat-channel',row[1]],['m3-msg-in',row[2]],['m3-msg-out',row[3]],['m3-msg-last',row[4]]])document.getElementById(id).textContent=value;
+    chatName.textContent=row[0];
+    for(const [id,value] of [['m3-chat-avatar',row[0][0]],['m3-chat-channel',row[1]],['m3-msg-in',row[2]],['m3-msg-out',row[3]],['m3-msg-last',row[4]]])document.getElementById(id).textContent=value;
     body.dataset.mobile='chat';scroller.scrollTop=scroller.scrollHeight;
+    // On a single-pane layout the newly hidden row cannot hold focus.
+    if(button.getClientRects().length===0)chatName.focus({preventScroll:true});
   }
   for(const button of threads)button.addEventListener('click',()=>openThread(button));
   document.querySelector('.m3-back').addEventListener('click',()=>{body.dataset.mobile='list';threads.find(t=>t.getAttribute('aria-pressed')==='true')?.focus({preventScroll:true})});
