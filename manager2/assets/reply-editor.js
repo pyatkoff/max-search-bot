@@ -113,8 +113,8 @@
       acceptedGhost=null;
     }
   });
-  function ghostEditorBlocked(){
-    return unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+  function ghostEditorBlocked(allowManualText=false){
+    return unavailable()||reply.disabled||(!allowManualText&&reply.value!=='')||document.hidden||composing
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
@@ -177,7 +177,7 @@
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
-    const current=()=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
+    const current=(allowManualText=false)=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked(allowManualText)
       &&window.WorkspaceV2Conversation.hasReadAccess()
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     probe.timer=setTimeout(async()=>{
@@ -187,9 +187,11 @@
       ++probe.next;
       probe.reading=true;
       try{
-        const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
+        // A manager may start typing after dispatch. Keep an authorized ready
+        // result in this detail, but never start a poll or display it over text.
+        const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:r=>current(r.ok)});
         const latest=S.detail;
-        if(!current()||!result?.ok||S.manager?.role!==viewerRole)return;
+        if(!result?.ok||!current(result.draft_suggestion?.latest_message_id===latestId)||S.manager?.role!==viewerRole)return;
         // A background read can replace an unchanged snapshot while the final probe is in flight.
         if(latest!==observed&&ghostReadBinding(latest)!==ghostReadBinding(observed))return;
         if(result.draft_suggestion?.latest_message_id===latestId)latest.draft_suggestion=result.draft_suggestion;
