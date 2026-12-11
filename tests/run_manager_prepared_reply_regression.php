@@ -52,6 +52,7 @@ final class PreparedReplyPdo extends PDO
     public bool $failSnapshotOnce = false;
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
+    public ?Closure $beforeQuietGate = null;
 
     public function __construct()
     {
@@ -97,6 +98,7 @@ final class PreparedReplyPdo extends PDO
         if ($this->beforeInputAnnotation !== null && str_starts_with($sql,'UPDATE manager_prepared_replies SET customer_input_revision=')){$callback=$this->beforeInputAnnotation;$this->beforeInputAnnotation=null;$callback($this);}
         if ($this->beforeOpenBindingRead !== null && str_starts_with($sql,"SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=?")){$callback=$this->beforeOpenBindingRead;$this->beforeOpenBindingRead=null;$callback($this);}
         if ($this->beforeAiInboxConfirmation !== null && str_starts_with($sql,'SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,v.role,')){$callback=$this->beforeAiInboxConfirmation;$this->beforeAiInboxConfirmation=null;$callback($this);}
+        if ($this->beforeQuietGate!==null&&str_starts_with($sql,'SELECT m.id,m.metadata_json,c.status FROM conversations'))($this->beforeQuietGate)($this);
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
         $this->executed[] = $sql;
         if (preg_match('/\A\s*SELECT\b/i', $sql)) return;
@@ -939,6 +941,7 @@ function preparedReplySolAutomatic(): void
         ($metrics['job_id']??null)===$job&&(int)$metrics['fallback_attempted']===1
         &&$metrics['ready_observed_ms']!==null&&(int)$metrics['ready_observed_ms']>=(int)$metrics['request_started_ms']);
 
+
     require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
     $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')
@@ -1015,6 +1018,31 @@ function preparedReplySolAutomatic(): void
         $result['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,5)===null
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?'
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['last_tourist_message_id']??null)===6);
+
+    $post(8,time());
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('recent exact owned input can poll without enqueuing or exposing an older draft',
+        ManagerAutomaticDraftService::suggestionStatus(101,1,8)===['draft_suggestion'=>null,'ghost_pending'=>true]
+        &&ManagerAutomaticDraftService::suggestionStatus(101,1,7)===['draft_suggestion'=>null,'ghost_pending'=>false]
+        &&$pdo->cacheWrites===$writes);
+
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $held=ManagerPreparedReplyService::tryGeneration(101);
+    $gateReads=0;
+    $pdo->beforeQuietGate=static function(PreparedReplyPdo $pdo)use(&$gateReads): void {
+        if(++$gateReads!==2)return;
+        $pdo->beforeQuietGate=null;
+        ManagerPreparedReplyService::releaseGeneration(101);
+    };
+    try {
+        preparedReplyCheck('event retries the original input after the conversation lock clears, with one Sol call',
+            $held&&ManagerAutomaticDraftService::run($job,true,
+                static fn():array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'],
+                trigger:['event',ManagerGhostTriggerLatency::now()])===['state'=>'ready','calls'=>1,'fallback'=>0]
+            &&$gateReads===2);
+    } finally { ManagerPreparedReplyService::releaseGeneration(101); }
 }
 
 function preparedReplyGhostAudit(): void

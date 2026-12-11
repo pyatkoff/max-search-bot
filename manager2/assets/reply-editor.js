@@ -88,7 +88,8 @@
   ghostAccept.className='m2ReplyGhostAccept';ghostAccept.type='button';ghostAccept.textContent='Принять подсказку';
   ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
 
-  let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null;
+  let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
+  const ghostProbeDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
   function reportGhost(event,suggestion){
     const previous=reportedGhostEvents.get(suggestion.key);
@@ -112,12 +113,15 @@
       acceptedGhost=null;
     }
   });
-  function currentSuggestion(){
-    const detail=S.detail,draft=detail?.draft_suggestion;
-    if(unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+  function ghostEditorBlocked(){
+    return unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
-      ||$('replyFile')?.files?.length||draft?.state!=='ready'||draft.next_action==='no_contact'
+      ||$('replyFile')?.files?.length;
+  }
+  function currentSuggestion(){
+    const detail=S.detail,draft=detail?.draft_suggestion;
+    if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
     const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
     const id=draft.last_tourist_message_id;
@@ -157,7 +161,37 @@
     }
     return visibilityChanged||textChanged;
   }
-  function syncGhost(){if(renderGhost())schedule()}
+  function scheduleGhostProbe(){
+    const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
+    if(ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    const scope=context(),key=JSON.stringify([scope,latestId]);
+    if(ghostProbe?.key!==key){
+      clearTimeout(ghostProbe?.timer);
+      ghostProbe={key,next:0,timer:0,reading:false};
+    }
+    const probe=ghostProbe;
+    if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
+    const current=()=>ghostProbe===probe&&sameContext(scope)&&!ghostEditorBlocked()
+      &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
+    probe.timer=setTimeout(async()=>{
+      probe.timer=0;
+      if(!current())return;
+      const observed=S.detail;
+      ++probe.next;
+      probe.reading=true;
+      try{
+        const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
+        if(!current()||S.detail!==observed||!result?.ok)return;
+        if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
+        observed.ghost_pending=result.ghost_pending===true;
+      }catch(e){/* Ordinary conversation refresh remains available. */}
+      finally{
+        probe.reading=false;
+        if(ghostProbe===probe)syncGhost();
+      }
+    },ghostProbeDelays[probe.next]);
+  }
+  function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
     const suggestion=currentSuggestion();if(!suggestion)return false;
     reportVisibleGhost();

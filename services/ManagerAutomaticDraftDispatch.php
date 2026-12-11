@@ -32,15 +32,35 @@ final class ManagerAutomaticDraftDispatch
         return ['received_ms'=>$clock[0],'recorded_ms'=>$clock[1]];
     }
 
-    /** Called at the provider ACK, with only the committed conversation ID retained. */
+    /** A routed message may start while the existing manager push is still being delivered. */
+    public static function beforeManagerPush(int $conversationId): void
+    {
+        if (PHP_SAPI === 'cli' || self::$inbound === null || self::$inbound[0] !== $conversationId) return;
+        self::startInbound();
+    }
+
+    /** Flush the ACK before other work, then start any input routed later in the webhook. */
     public static function afterResponse(bool $flushForOtherWork = false): void
+    {
+        if (self::$inbound === null && !$flushForOtherWork) return;
+        try {
+            if (function_exists('fastcgi_finish_request')) {
+                if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+                fastcgi_finish_request();
+            }
+        } catch (Throwable $ignored) {
+            // A response flush failure does not invalidate the committed input.
+        }
+        if (PHP_SAPI !== 'cli') self::startInbound();
+    }
+
+    private static function startInbound(): void
     {
         $inbound = self::$inbound;
         self::$inbound = null;
-        if (($inbound === null && !$flushForOtherWork) || !function_exists('fastcgi_finish_request')) return;
+        if ($inbound === null) return;
         try {
-            if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-            if (fastcgi_finish_request() && $inbound !== null) self::dispatch(...$inbound);
+            self::dispatch(...$inbound);
         } catch (Throwable $ignored) {
             // The minute worker can use the committed input if the event path fails.
         }

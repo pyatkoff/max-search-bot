@@ -175,9 +175,10 @@ final class ManagerPreparedReplyService
     }
 
     /** Rows come from the canonical bounded collector, but all bindings are rechecked here. */
-    public static function enqueue(array $candidateRows, bool $renewExpired = false, bool $automatic = false): array
+    public static function enqueue(array $candidateRows, bool $renewExpired = false, bool $automatic = false, bool $captureCurrent = false): array
     {
-        if (!array_is_list($candidateRows) || count($candidateRows) > self::MAX_BATCH) return self::failure('invalid_batch');
+        if (!array_is_list($candidateRows) || count($candidateRows) > self::MAX_BATCH
+            || ($captureCurrent && (!$automatic || count($candidateRows)!==1))) return self::failure('invalid_batch');
         $out = ['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0,'job_ids'=>[]];
         try {
             $pdo = ConversationDb::connection();
@@ -188,8 +189,8 @@ final class ManagerPreparedReplyService
                 $revision = is_array($candidate) ? ($candidate['revision'] ?? $candidate['context_revision'] ?? null) : null;
                 $latest = is_array($candidate) ? ($candidate['latest_message_id'] ?? null) : null;
                 $project = is_array($candidate) ? ($candidate['project_key'] ?? null) : null;
-                if (!is_int($cid) || $cid <= 0 || !is_int($actor) || $actor < 0 || !self::revision($revision)
-                    || !is_int($latest) || $latest <= 0 || !self::project($project)
+                if (!is_int($cid) || $cid <= 0 || !is_int($actor) || $actor < 0
+                    || (!$captureCurrent && (!self::revision($revision) || !is_int($latest) || $latest <= 0)) || !self::project($project)
                     || $project !== ProjectConfig::projectId()) { ++$out['skipped']; continue; }
                 if(self::projectFor($pdo,$cid,$actor)!==$project){++$out['skipped'];continue;}
                 $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
@@ -203,6 +204,11 @@ final class ManagerPreparedReplyService
                 $handled=$automatic?null:ManagerPreparationEligibility::handled($pdo,$cid,$actor,$project,$input);
                 if($handled!==null){++$out['existing'];$out['job_ids'][]=$handled;continue;}
                 $snapshot = ManagerAiDraftContextService::preparationSnapshot($cid, $actor);
+                if($captureCurrent){
+                    if(ManagerPreparationEligibility::source($pdo,$cid)!==$source){++$out['skipped'];continue;}
+                    $revision=$snapshot['revision']??null;
+                    $latest=$snapshot['latest_message_id']??null;
+                }
                 if (!self::matches($snapshot, $revision, $latest) || self::projectFor($pdo, $cid, $actor) !== $project) {
                     ++$out['skipped']; continue;
                 }
