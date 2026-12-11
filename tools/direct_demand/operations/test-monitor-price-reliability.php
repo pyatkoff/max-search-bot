@@ -3,6 +3,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 // Pure contracts and temporary local streams; no driver, runtime or provider is loaded.
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/../../../integrations/ChannelPostIncomingAdapter.php';
 $checks=0;
 function reliability_check(bool $ok,string $name):void {
     global $checks;if(!$ok)throw new RuntimeException($name);$checks++;
@@ -123,6 +124,138 @@ $attemptParent=['schema'=>1,'completed'=>[899=>['operation'=>'kept']],'holds'=>[
         'attempt_readback'=>['manifest_hash'=>$attemptChild['manifest_hash'],'binding'=>$attemptBinding]]];
 $oldPosts=['max'=>'old','telegram'=>'old'];
 $oldFeeds=array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old');
+$telegramStart='2026-12-11T02:30:02+00:00';
+$telegramRun=monitor_hook_native_cycle_id($telegramStart);
+$telegramOperation='commercial-monitor-price-h2591-'.str_repeat('c',64);
+$telegramBinding=['tourvisor_hotel_id'=>2591,'posts'=>[
+    'max'=>'https://max.ru/channel_anytour/AaHp6rt9fyg','telegram'=>'https://t.me/any_toour/775']];
+$telegramCycle=['night_date'=>'2026-12-11','collector_run_id'=>$telegramRun,'collection_started_at'=>$telegramStart,
+    'started_at'=>'2026-12-11T02:57:30+00:00','state'=>'started',
+    'native_receipt_sha256'=>'7ea916ace289cd36b918b5db929f6bd567ef7c6b82b9a1d6b3849ddff037973b'];
+$telegramPending=['operation'=>$telegramOperation,'tourvisor_hotel_id'=>2591,'phase'=>'post_started','defer_feed'=>true,
+    'at'=>'2026-12-11T03:02:55+00:00','collector_cycle'=>monitor_hook_preflight_cycle_identity($telegramCycle),
+    'child_failure'=>['exit_code'=>2,'error'=>'telegram_button_outcome_not_confirmed']];
+$telegramChild=['operation'=>$telegramOperation,'manifest_hash'=>str_repeat('d',64),'configs'=>[],
+    'feed_binding'=>$telegramBinding,'posts'=>[]];
+$telegramArtifact=['binding'=>$telegramBinding,'manifest_hash'=>$telegramChild['manifest_hash'],'posts'=>[]];
+$telegramButton='https://t.me/anyru_bot?start=p_testpricefixture';
+foreach (['max'=>['mid.max-fixture',89,'max-photo'],'telegram'=>['775',90,'telegram-photo']] as $platform=>[$mid,$publication,$photo]) {
+    $target='price text for '.$platform;
+    $telegramArtifact['posts'][$platform]=['publication_id'=>$publication,'version_id'=>100,'mid'=>$mid,
+        'url'=>$telegramBinding['posts'][$platform],'target'=>hash('sha256',$target),'button'=>$telegramButton,'photo'=>[$platform,$photo]];
+    $telegramChild['posts'][$platform.':commercial-hotel-2591-v1']=['provider_write_attempts'=>1,
+        'edit_request_start_ms'=>1796958176000,'plan'=>['platform'=>$platform,'logical_id'=>'commercial-hotel-2591-v1',
+            'message_id'=>$mid,'publication_id'=>$publication,'old_version_id'=>100,'post_url'=>$telegramBinding['posts'][$platform],
+            'text'=>$target,'photo_signature'=>$platform.':'.$photo,'price_link'=>['url'=>$telegramButton],
+            'monitor_price'=>['tourvisor_hotel_id'=>2591,'record_id'=>substr($telegramOperation,-64)]]];
+}
+$maxAttempt=&$telegramChild['posts']['max:commercial-hotel-2591-v1'];
+$maxAttempt['state']='confirmed';
+$maxAttempt['receipt']=['state'=>'sent','platform'=>'max','body_photo_button_verified'=>true,'price_link_verified'=>true,
+    'message_id'=>'mid.max-fixture','publication_id'=>89,'previous_version_id'=>100,'version_id'=>101];
+unset($maxAttempt);
+$telegramAttempt=&$telegramChild['posts']['telegram:commercial-hotel-2591-v1'];
+$telegramAttempt['state']='provider_response_recorded';
+$telegramEntity=['type'=>'text_link','offset'=>0,'length'=>5,'url'=>$telegramButton];
+$telegramAttempt['plan']['price_link']['telegram_entities']=[$telegramEntity];
+$telegramAttempt['provider_response']=['http'=>200,'data'=>['ok'=>true,'result'=>['message_id'=>775,
+    'chat'=>['id'=>-1002262666616,'username'=>'any_toour','type'=>'channel'],'caption'=>'price text for telegram',
+    'photo'=>[['width'=>800,'height'=>500,'file_id'=>'fixture-photo','file_unique_id'=>'telegram-photo']],
+    'reply_markup'=>['inline_keyboard'=>[[['text'=>'✈️ Узнать стоимость тура','url'=>$telegramButton]]]],
+    'caption_entities'=>[$telegramEntity]]]];
+$telegramAttempt['button_result']=['state'=>'unknown','publication_id'=>90,'version_id'=>101,'reconcile_only'=>false,
+    'receipt'=>['write_attempts'=>1]];
+unset($telegramAttempt);
+$telegramPending['attempt_readback']=$telegramArtifact;
+$telegramState=['schema'=>1,'pending'=>$telegramPending,'nightly_cycle'=>$telegramCycle,'holds'=>[],
+    'completed'=>[800=>['operation'=>'earlier record']],
+    'feed_batch'=>['cycle'=>$telegramPending['collector_cycle'],'started'=>null,'pairs'=>[77625=>['confirmed fixture']]]];
+$telegramNow=strtotime('2026-12-11T04:20:00Z');
+$telegramHold=monitor_hook_hold_telegram_button_attempt($telegramState,$telegramChild,$telegramNow);
+reliability_check($telegramHold['pending']===null && $telegramHold['feed_batch']===$telegramState['feed_batch']
+    && $telegramHold['completed']===$telegramState['completed'],'telegram_unknown_retains_only_confirmed_siblings_in_feed');
+$telegramAddressHold=$telegramHold['holds'][2591];
+reliability_check(monitor_hook_hold_reason(2591,$telegramAddressHold,$telegramChild)==='partial_write_or_readback_unavailable'
+    && !monitor_hook_attempt_recheck_due($telegramAddressHold,'later-cycle'),'telegram_unknown_durable_hold_never_auto_rechecks_or_replays');
+reliability_check($telegramHold['nightly_cycle']['attempt_recovery']['post_writes']===0
+    && $telegramHold['nightly_cycle']['attempt_recovery']['feed_writes']===0,'telegram_original_cycle_closes_without_any_external_write');
+$sameCycle=monitor_hook_attempted_collector_runs([reliability_line($telegramHold)]);
+$sameNative=['collection_started_at'=>$telegramStart,'collector_run_id'=>$telegramRun,'deadline'=>strtotime('2026-12-11T03:04:59Z')];
+$newStart='2026-12-11T04:00:02+00:00';
+$newRun=monitor_hook_native_cycle_id($newStart);
+$newNative=['collection_started_at'=>$newStart,'collector_run_id'=>$newRun,'deadline'=>strtotime('2026-12-11T04:31:00Z'),
+    'receipt_sha256'=>str_repeat('f',64)];
+reliability_check(isset($sameCycle['run:'.$telegramRun]) && !monitor_hook_nightly_gate($telegramHold,
+    strtotime('2026-12-11T02:59:00Z'),$telegramStart,$telegramRun,$sameCycle,$sameNative)['due']
+    && monitor_hook_nightly_gate($telegramHold,$telegramNow,$newStart,$newRun,$sameCycle,$newNative)['due'],
+    'only_a_distinct_native_cycle_can_continue');
+foreach ([
+    static function(array &$state,array &$child):void { $state['nightly_cycle']['native_receipt_sha256']=str_repeat('e',64); },
+    static function(array &$state,array &$child):void { $state['pending']['phase']='feed_started'; },
+    static function(array &$state,array &$child):void { $state['feed_batch']['pairs'][2591]=[]; },
+    static function(array &$state,array &$child):void { $state['feed_batch']['started']=['operation'=>'possibly written']; },
+    static function(array &$state,array &$child):void { $child['complete']=true; },
+    static function(array &$state,array &$child):void { unset($child['posts']['telegram:commercial-hotel-2591-v1']); },
+    static function(array &$state,array &$child):void { $child['posts']['telegram:commercial-hotel-2591-v1']['button_result']['state']='sent'; },
+    static function(array &$state,array &$child):void { $child['posts']['telegram:commercial-hotel-2591-v1']['button_result']['receipt']['write_attempts']=0; },
+    static function(array &$state,array &$child):void { $child['posts']['telegram:commercial-hotel-2591-v1']['provider_response']['data']['result']['message_id']=774; },
+    static function(array &$state,array &$child):void { $child['posts']['telegram:commercial-hotel-2591-v1']['provider_response']['data']['result']['photo'][0]['file_unique_id']='other'; },
+    static function(array &$state,array &$child):void { unset($child['posts']['telegram:commercial-hotel-2591-v1']['provider_response']['data']['result']['reply_markup']); },
+    static function(array &$state,array &$child):void { unset($child['posts']['telegram:commercial-hotel-2591-v1']['provider_response']['data']['result']['caption_entities']); },
+    static function(array &$state,array &$child):void { $child['posts']['telegram:commercial-hotel-2591-v1']['button_result']['version_id']=100; },
+    static function(array &$state,array &$child):void { $child['posts']['telegram:commercial-hotel-2591-v1']['plan']['old_version_id']=99; },
+] as $mutateTelegram) {
+    $foreignState=$telegramState;$foreignChild=$telegramChild;
+    $mutateTelegram($foreignState,$foreignChild);
+    reliability_reject(fn()=>monitor_hook_hold_telegram_button_attempt($foreignState,$foreignChild,$telegramNow),
+        'hook_telegram_button_evidence_changed_stop');
+}
+
+// Test the driver's two locks and original file checks against a temporary child receipt.
+$root=sys_get_temp_dir().'/telegram-price-fixture-'.bin2hex(random_bytes(6));
+$dir=$root.'/'.$telegramOperation;
+reliability_check(mkdir($dir,0700,true),'telegram_fixture_directory');
+$receipt=$dir.'/receipt.jsonl';
+$bytes=reliability_line($telegramChild);
+file_put_contents($receipt,$bytes);
+$driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$from=strpos($driver,'function hook_reconcile_telegram_button_hold(');
+$to=strpos($driver,'function hook_can_recover_interrupted_attempt(',$from);
+eval('namespace TelegramPriceHoldFixture;'
+    .' function hook_need(bool $ok,string $reason):void { if (!$ok) throw new \\RuntimeException($reason); }'
+    .' function hook_git(array $args,string $error):string { return "1b8f343c521af8a359e5c5a4f4c4e5f5938f8d6b"; }'
+    .' function hook_runtime():string { return "fixture-app"; }'
+    .' function hook_append($lock,array $state):void { $GLOBALS["telegramPriceAppends"][]=$state; }'
+    .str_replace('/var/www/anytoour/data/channel-post-operations',$root,substr($driver,$from,$to-$from)));
+$cwd=getcwd();
+chdir(__DIR__.'/../../..');
+$active=fopen($receipt,'rb');
+try{
+    $GLOBALS['telegramPriceAppends']=[];
+    $state=$telegramState;
+    reliability_check(flock($active,LOCK_EX|LOCK_NB),'telegram_original_writer_fixture_is_active');
+    $apply=static function(callable $permit)use(&$state):void {
+        TelegramPriceHoldFixture\hook_reconcile_telegram_button_hold($state,null,'fixture-app',$permit);
+    };
+    reliability_reject(fn()=>$apply(static function():void { throw new RuntimeException('unexpected_permit_read'); }),
+        'hook_telegram_button_receipt_busy_stop');
+    flock($active,LOCK_UN);
+    reliability_reject(fn()=>$apply(static function():void { throw new RuntimeException('fixture_permit_revoked'); }),
+        'fixture_permit_revoked');
+    reliability_check($state===$telegramState && $GLOBALS['telegramPriceAppends']===[],'no_hold_when_writer_busy_or_permit_revoked');
+    $apply(static function()use($active):void {
+        reliability_check(!flock($active,LOCK_EX|LOCK_NB),'original_child_locked_during_permit');
+    });
+    reliability_check($GLOBALS['telegramPriceAppends']===[$state] && $state['pending']===null && file_get_contents($receipt)===$bytes
+        && $state['feed_batch']===$telegramState['feed_batch'],'driver_appends_only_the_global_hold_and_preserves_siblings');
+}finally{
+    fclose($active);
+    chdir($cwd);
+    unlink($receipt);
+    rmdir($dir);
+    rmdir($root);
+    unset($GLOBALS['telegramPriceAppends']);
+}
 $unmodified=monitor_hook_apply_attempt_readback($attemptParent,$attemptChild,$oldPosts,$oldFeeds,1700000000);
 $hold=$unmodified['holds'][$attemptId];
 reliability_check($unmodified['pending']===null && $unmodified['completed']===$attemptParent['completed']

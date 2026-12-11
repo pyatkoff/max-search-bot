@@ -914,6 +914,43 @@ function hook_has_local_attempt(array $pending): bool {
     return true;
 }
 
+function hook_reconcile_telegram_button_hold(array &$state,$lock,string $installed,callable $allow):void {
+    $operation=$state['pending']['operation']??'';
+    hook_need(is_string($operation) && preg_match('/\Acommercial-monitor-price-h2591-[a-f0-9]{64}\z/D',$operation)===1,
+        'hook_telegram_button_evidence_changed_stop');
+    $path='/var/www/anytoour/data/channel-post-operations/'.$operation.'/receipt.jsonl';
+    hook_need(realpath($path)===$path && is_file($path) && !is_link($path),'hook_telegram_button_receipt_unavailable_stop');
+    $receipt=fopen($path,'rb');
+    hook_need(is_resource($receipt),'hook_telegram_button_receipt_unavailable_stop');
+    try{
+        hook_need(flock($receipt,LOCK_SH|LOCK_NB),'hook_telegram_button_receipt_busy_stop');
+        $opened=fstat($receipt);
+        $named=lstat($path);
+        hook_need($opened!==false && ($opened['dev']??null)===($named['dev']??null)
+            && ($opened['ino']??null)===($named['ino']??null),'hook_telegram_button_evidence_changed_stop');
+        $raw=stream_get_contents($receipt,10000001);
+        hook_need(is_string($raw) && strlen($raw)<=10000000 && strlen($raw)===($opened['size']??null),
+            'hook_telegram_button_receipt_unavailable_stop');
+        $child=monitor_hook_parse_journal($raw,$operation);
+        $adapter='integrations/ChannelPostIncomingAdapter.php';
+        hook_need(hook_git(['hash-object','--',$adapter],'hook_runtime_changed')==='1b8f343c521af8a359e5c5a4f4c4e5f5938f8d6b',
+            'hook_runtime_changed');
+        require_once getcwd().'/'.$adapter;
+        $next=monitor_hook_hold_telegram_button_attempt($state,$child,time());
+        $allow();
+        clearstatcache(true,$path);
+        $after=fstat($receipt);
+        $named=lstat($path);
+        foreach(['dev','ino','size','mtime','ctime'] as $field){
+            hook_need(isset($opened[$field]) && $opened[$field]===($after[$field]??null)
+                && $opened[$field]===($named[$field]??null),'hook_telegram_button_evidence_changed_stop');
+        }
+        hook_need(hook_runtime()===$installed,'hook_runtime_changed');
+        hook_append($lock,$next);
+        $state=$next;
+    }finally{fclose($receipt);}
+}
+
 function hook_can_recover_interrupted_attempt(array $pending): bool {
     if (!isset($pending['attempt_readback']) || !in_array($pending['phase']??null,['post_started','feed_started'],true)) return false;
     if (isset($pending['local_attempt_failure'])) return hook_has_local_attempt($pending);
@@ -1410,14 +1447,18 @@ try{
                 $pending=[];
             }
         }
-        if ($native && is_array($pending['collector_cycle']??null)
-            && !isset($attemptedRuns['run:'.$collectorRunId])
-            && ($state['nightly_cycle']['collector_run_id']??null)!==$collectorRunId
-            && hook_can_recover_interrupted_attempt($pending)) {
-            hook_measure($out,'writer_permit',$checkWindow);
-            hook_resolve_local_attempt($state,$lock,$installed,$checkWindow,$nativeReceipt['deadline'],true);
-            $out['reconciled_prior_collector']=['collector_run_id'=>$state['nightly_cycle']['collector_run_id']]
-                +$state['nightly_cycle']['attempt_recovery'];
+        if ($newNativeReceipt && is_array($pending['collector_cycle']??null)) {
+            $reconcileTelegram=monitor_hook_telegram_button_pending($state);
+            if ($reconcileTelegram || hook_can_recover_interrupted_attempt($pending)) {
+                hook_measure($out,'writer_permit',$checkWindow);
+                if ($reconcileTelegram) {
+                    hook_reconcile_telegram_button_hold($state,$lock,$installed,$checkWindow);
+                } else {
+                    hook_resolve_local_attempt($state,$lock,$installed,$checkWindow,$nativeReceipt['deadline'],true);
+                }
+                $out['reconciled_prior_collector']=['collector_run_id'=>$state['nightly_cycle']['collector_run_id']]
+                    +$state['nightly_cycle']['attempt_recovery'];
+            }
         }
         if(isset($state['feed_batch'])){
             hook_need($newNativeReceipt&&$state['pending']===null,'hook_feed_batch_pending_stop');
