@@ -13,3 +13,34 @@ Use only after independent review and approval of the isolated executor, identit
 Offline fixture command: PYTHONPATH=tools python3 -m unittest discover -s tests -p test_development_coding_pilot.py
 
 Local preparation evidence: 16/16 tests passed (including real subprocess, real focused test and Git tree comparison) in a temporary Git repository. The model executable was simulated. The actual Codex CLI/authentication and end-to-end queue dispatch have NOT run. Runner blob de3724b079616a095b81f9d5f80acbcdb60a4094, tests blob 97fe9b2cad508fa41df0431ebe93e285a1c3beb8. No CI or production proof is implied.
+
+## Independent source verification
+
+The separate development_coding_review.py helper checks a hash-pinned producer
+receipt and patch against the approved spec, applies the patch to an independent
+scratch index, verifies the complete changed-path/mode set and derived tree, and
+repeats the approved focused test in a separate disposable DEV checkout. The
+review cannot change the approved acceptance script. It retains distinct original
+producer and reviewer run identifiers, patch/receipt/test digests, and a
+source_verified/source_rejected/unknown observation. A matching string supplied
+as a run identifier is not proof of an authentic run. The trusted external
+controller must verify both actual run identities, containment, authorized
+claim, artifact transfer and complete original evidence before canonical acceptance.
+This helper never calls a model, claims queue work, marks a task accepted,
+creates a commit, pushes or releases anything. Its result has queue_accepted
+and release_authority both false. A failed or unknown result does not authorize
+a retry or release of an original claim.
+
+Run both offline suites: PYTHONPATH=tools python3 -m unittest discover -s tests -p 'test_development_coding_*.py'
+
+Preparation evidence: original producer 16/16, separate verifier 13/13 (29
+total) passed in local Python/Git fixtures including two distinct temporary
+repositories, real subprocess test, mismatching tree/path, altered receipt,
+same run, unknown, existing output, negative test and mutation during test.
+The producer model process was simulated. The actual hosted/isolated executor,
+credential, budget, native route, live DEV claim and canonical completion are
+still unverified. No live dispatch, CI, cron or production change is authorized
+by this source. Before first real invocation obtain a dedicated isolated DEV
+executor and a scoped authorized model access/budget; keep the trusted dispatcher
+and publication credentials outside the candidate sandbox. A live pilot must
+prove actual work on an admitted task, not manufacture a pending event.
