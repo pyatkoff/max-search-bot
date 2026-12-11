@@ -38,6 +38,7 @@
   let activeThread='0';
   let compactChatForEditor=false;
   let replyTo=null;
+  let expanded=false;
   let pendingSelection=null;
   let enteringSelection=null;
 
@@ -156,14 +157,53 @@
   }
   const renderReply=setupReplies();
 
+  function setupEditorSize(){
+    const label=document.querySelector('label[for="m3-demo-draft"]');
+    if(!editor||!label)return;
+    const tools=document.createElement('div');
+    tools.className='m3-editor-tools';
+    const toggle=document.createElement('button');
+    toggle.type='button';
+    toggle.id='m3-editor-size';
+    toggle.setAttribute('aria-controls',editor.id);
+    label.before(tools);
+    tools.append(label,toggle);
+    function render(){
+      toggle.textContent=expanded?'Свернуть':'Развернуть';
+      toggle.setAttribute('aria-label',toggle.textContent+' редактор');
+      toggle.setAttribute('aria-expanded',String(expanded));
+      editor.classList.toggle('m3-expanded',expanded);
+    }
+    toggle.addEventListener('focus',keepChatVisible);
+    toggle.addEventListener('click',()=>{
+      rememberSelection();
+      // Keep each pane at its last line or at the same reading offset.
+      const anchors=[scroller,editor].map(field=>{
+        const top=field.scrollTop;
+        const end=field.scrollHeight-field.clientHeight-top<=1&&
+          (field===scroller||top>0||editor.selectionEnd===editor.value.length);
+        return {field,top,end};
+      });
+      expanded=!expanded;
+      render();
+      editor.focus({preventScroll:true});
+      for(const {field,top,end} of anchors)field.scrollTop=end?field.scrollHeight:top;
+    });
+    render();
+    return render;
+  }
+  const renderEditorSize=setupEditorSize();
+
   function switchDraft(next){
     if(next===activeThread)return;
     if(editor){
       rememberSelection();
-      drafts.set(activeThread,{value:editor.value,selection:pendingSelection,replyTo});
+      drafts.set(activeThread,{value:editor.value,selection:pendingSelection,replyTo,expanded});
       const draft=drafts.get(next);
       editor.value=draft?.value??'';
       replyTo=draft?.replyTo??null;
+      expanded=draft?.expanded??false;
+      renderEditorSize?.();
       pendingSelection=draft?.selection??null;
       if(pendingSelection)editor.setSelectionRange(...pendingSelection);
     }
@@ -351,6 +391,8 @@
     drafts.clear();
     replyTo=null;
     renderReply?.();
+    expanded=false;
+    renderEditorSize?.();
     readingPositions.clear();
     pendingSelection=null;
     enteringSelection=null;

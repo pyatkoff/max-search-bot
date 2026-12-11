@@ -157,6 +157,11 @@ async function tabThroughMessages(page) {
     await expect(replies.nth(i)).toBeFocused();
   }
 }
+async function tabToEditorSize(page) {
+  await tabThroughMessages(page);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#m3-editor-size')).toBeFocused();
+}
 
 for (const [width,height] of [[390,420],[1440,900]]) {
   const mobile = width === 390;
@@ -174,7 +179,7 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     const leave = async () => {if (mobile) await back(page).click();};
     const focusEditor = async (backward = false) => {
       if(backward)await workspaceLink.focus();
-      else await tabThroughMessages(page);
+      else await tabToEditorSize(page);
       await page.keyboard.press(backward ? 'Shift+Tab' : 'Tab');
       await expect(editor).toBeFocused();
     };
@@ -257,7 +262,7 @@ for (const tabHeld of [false,true]) {
     await thread(page,0).click();
     await expect(editor).not.toBeFocused();
     if(tabHeld){
-      await tabThroughMessages(page);
+      await tabToEditorSize(page);
       await page.keyboard.down('Tab');
       await expect(editor).toBeFocused();
     }
@@ -451,7 +456,7 @@ for(const width of [390,1440]){
     await expect(width===390?page.locator('#m3-chat-name'):thread(page,0)).toBeFocused();
     expect(await history.evaluate(e=>e.scrollTop)).toBe(top);
     await expect(editor).toHaveValue('Проверить\nпоздний выезд');
-    await tabThroughMessages(page);
+    await tabToEditorSize(page);
     await page.keyboard.press('Tab');
     await expect(editor).toBeFocused();
     expect(await selection(editor)).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
@@ -566,7 +571,11 @@ for(const [width,height] of [[390,844],[1440,900]]){
     await page.keyboard.press('Tab');
     await expect(cancel).toBeFocused();
     await page.keyboard.press('Tab');
+    await expect(page.locator('#m3-editor-size')).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(editor).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#m3-editor-size')).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(cancel).toBeFocused();
     await page.keyboard.press('Enter');
@@ -804,6 +813,98 @@ for(const width of [390,1440]){
     await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
     await expect(filter).toHaveCount(0);
     await expect(rows).toHaveCount(3);
+    expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+for(const [width,height] of [[390,420],[1440,900]]){
+  test('Manager3 expanded editor preserves a quoted draft and reading anchors at '+width,async({page,m3Server},testInfo)=>{
+    await page.setViewportSize({width,height});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const editor=page.locator('#m3-demo-draft');
+    const toggle=page.locator('#m3-editor-size');
+    const history=page.locator('.m3-messages');
+    const quote=page.locator('#m3-reply-context');
+    const reply=[
+      'Ирина, спасибо за уточнение!', '',
+      'Подскажите, пожалуйста, какие даты вам удобны?',
+      'На сколько ночей планируете поездку?', '',
+      'Для подбора отеля мне ещё пригодятся',
+      '• возраст ребёнка на дату обратного вылета,',
+      '• предпочтения по питанию,',
+      '• пожелания к пляжу и заходу в воду.', '',
+      'Правильно понимаю, что в бюджет нужно включить',
+      'перелёт из Москвы и трансфер до отеля?', '',
+      'Если удобно, напишите, где вы уже отдыхали.',
+      'Что больше всего понравилось ребёнку?', '',
+      'Это поможет учесть ваши пожелания к отелю.',
+      'Сравню подходящие варианты по расположению,',
+      'времени в пути и условиям для семей с детьми.', '',
+      'Как вам удобнее получить подборку?'
+    ].join('\n');
+    const start=reply.indexOf('какие');
+    const open=async id=>{
+      if(width===390)await back(page).click();
+      await thread(page,id).click();
+      await expect(editor).not.toBeFocused();
+    };
+    const position=field=>field.evaluate(e=>e.scrollTop);
+    const gap=field=>field.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop);
+    const checkRange=async()=>{
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue(reply);
+      expect(await selection(editor)).toEqual({selectionStart:start,selectionEnd:start+5,selectionDirection:'backward'});
+      await expect(quote).toContainText('Из Москвы');
+    };
+    await thread(page,0).click();
+    await expect(toggle).toHaveAccessibleName('Развернуть редактор',{timeout:1000});
+    await expect(toggle).toHaveAttribute('aria-controls','m3-demo-draft');
+    await replyButtons(page).last().click();
+    await editor.fill(reply);
+    const small=await editor.evaluate(e=>e.clientHeight);
+    await editor.evaluate((e,start)=>{e.setSelectionRange(start,start+5,'backward');e.scrollTop=43},start);
+    const textTop=await position(editor);
+    const readTop=await history.evaluate(e=>{e.scrollTop=23;return e.scrollTop});
+    await toggle.click();
+    await expect(toggle).toHaveAccessibleName('Свернуть редактор');
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    await checkRange();
+    expect(await position(editor)).toBe(textTop);
+    expect(await position(history)).toBe(readTop);
+    expect(await editor.evaluate(e=>e.clientHeight)).toBeGreaterThan(small+30);
+    expect(await history.evaluate(e=>e.clientHeight)).toBeGreaterThanOrEqual(44);
+    let bottom=0;
+    for(const control of [history,quote,toggle,editor,page.locator('.m3-demo-editor-note')]){
+      await expect(control).toBeInViewport({ratio:0.98});
+      const box=await control.boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(bottom-1);
+      bottom=box.y+box.height;
+    }
+    await bounded(page);
+    await page.keyboard.press('Shift+Tab');
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(toggle).toHaveAttribute('aria-expanded','false');
+    await checkRange();
+    expect(await position(editor)).toBe(textTop);
+    expect(await position(history)).toBe(readTop);
+    expect(await editor.evaluate(e=>e.clientHeight)).toBe(small);
+    for(const field of [history,editor])await field.evaluate(e=>{e.scrollTop=e.scrollHeight});
+    await toggle.click();
+    for(const field of [history,editor])expect(Math.abs(await gap(field))).toBeLessThanOrEqual(1);
+    await editor.evaluate((e,top)=>{e.scrollTop=top},textTop);
+    await testInfo.attach('expanded-editor-'+width,{body:await page.screenshot(),contentType:'image/png'});
+    await open(1);
+    await expect(toggle).toHaveAttribute('aria-expanded','false');
+    await expect(editor).toHaveValue('');
+    await expect(quote).toBeHidden();
+    await open(0);
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    await expect(editor).toHaveValue(reply);
+    await expect(quote).toContainText('Из Москвы');
+    await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+    await expect(toggle).toHaveAttribute('aria-expanded','false');
+    await expect(editor).toHaveValue('');
     expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
     expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
   });

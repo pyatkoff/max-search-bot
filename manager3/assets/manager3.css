@@ -89,8 +89,12 @@
 @media(prefers-reduced-motion:no-preference){.m3-nav button,.m3-thread,.m3-menu summary{transition:background-color .14s ease,color .14s ease}}
 /* M3.2 synthetic editor only; no real delivery or persistence. */
 .m3-demo-editor{display:grid;gap:4px;flex:none;border-top:1px solid var(--line);padding:8px 20px;color:var(--muted);font-size:12px}
+.m3-editor-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#m3-editor-size{flex:none;padding:0 10px;min-height:32px;border-radius:10px;font-size:13px;font-weight:600;color:var(--focus);background:var(--soft)}
+#m3-editor-size:is(:hover,[aria-expanded=true]){background:var(--own)}
 .m3-demo-editor textarea{display:block;width:100%;min-width:0;min-height:44px;max-height:120px;resize:vertical;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--bg);color:var(--fg);font:inherit;font-size:16px;line-height:1.35}
 .m3-demo-editor-note{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .m3-demo-editor-note a{font-weight:550;color:var(--fg)}
 @media(max-width:740px){.m3-demo-editor{padding:7px 14px}}
 @media(max-height:520px){.m3-demo-editor textarea{max-height:64px}}
+.m3-demo-editor textarea.m3-expanded{--editor-space:clamp(80px,min(40dvh,100dvh - 316px),300px);min-height:var(--editor-space);max-height:var(--editor-space);resize:none}
