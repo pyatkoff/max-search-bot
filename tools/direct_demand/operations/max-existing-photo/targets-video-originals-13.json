@@ -1,0 +1,75 @@
+{
+  "purpose": "HOTEL/CONTENT target-only native review of existing @anytour single videos",
+  "project": "anytour",
+  "channel": "https://max.ru/anytour",
+  "channel_id": "-68765999669267",
+  "observed_release": {
+    "repository_sha": "342c56f98b7912727b76b9fb449603d806fb2cb2",
+    "receipt": "https://github.com/pyatkoff/max-search-bot/actions/runs/46721115215/job/142906507956"
+  },
+  "source_inventory": {
+    "artifact": "https://github.com/pyatkoff/max-search-bot/actions/runs/46195119335/artifacts/15283356330",
+    "zip_sha256": "b0ee7bc45acf99f52386043bed3fe0bc6267c549a208260e50fd3d5cd713a76d"
+  },
+  "occupancy_exclusion": "https://github.com/pyatkoff/tour-max/blob/4ba62c528dc39370e16b78c80fda652a429a7161/tools/anytour-hotel-route-batch/observations/20261130-route-46421358334.csv",
+  "journal": [
+    "https://github.com/pyatkoff/max-search-bot/issues/1566#issuecomment-7254525261",
+    "https://github.com/pyatkoff/max-search-bot/issues/1566#issuecomment-7263418238"
+  ],
+  "status": "candidates_for_native_read",
+  "write_admission": false,
+  "targets": [
+    {
+      "target_mid": "mid.ffffc1752b045fed01a0ed2fa0f23a78",
+      "target_url": "https://max.ru/anytour/AaDtL6DyOng"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019fe696f02a29b7",
+      "target_url": "https://max.ru/anytour/AZ_mlvAqKbc"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019f9df682123d5c",
+      "target_url": "https://max.ru/anytour/AZ-d9oISPVw"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019f5aa89db010e8",
+      "target_url": "https://max.ru/anytour/AZ9aqJ2wEOg"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019f3bef2b1e37c6",
+      "target_url": "https://max.ru/anytour/AZ877yseN8Y"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019f0d5c5c1d7732",
+      "target_url": "https://max.ru/anytour/AZ8NXFwddzI"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019edeb1059c170f",
+      "target_url": "https://max.ru/anytour/AZ7esQWcFw8"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019ebadec62531e8",
+      "target_url": "https://max.ru/anytour/AZ663sYlMeg"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019e931e37c94ef4",
+      "target_url": "https://max.ru/anytour/AZ6THjfJTvQ"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019e6e7d6d766da7",
+      "target_url": "https://max.ru/anytour/AZ5ufW12bac"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019e550da9155d07",
+      "target_url": "https://max.ru/anytour/AZ5VDakVXQc"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019dfcb7664b5819",
+      "target_url": "https://max.ru/anytour/AZ38t2ZLWBk"
+    },
+    {
+      "target_mid": "mid.ffffc1752b045fed019d8b79260c4e08",
+      "target_url": "https://max.ru/anytour/AZ2LeSYMTgg"
+    }
+  ]
+}
