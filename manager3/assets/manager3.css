@@ -50,6 +50,7 @@
 .m3-thread-copy strong,.m3-thread-copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .m3-thread-copy strong{font-weight:600}
 .m3-thread-copy span,.m3-thread time{color:var(--muted);font-size:13px}
+.m3-thread-copy .m3-draft-marker{color:var(--focus);font-weight:600}
 .m3-thread time{align-self:start;padding-top:5px;font-size:11px;font-variant-numeric:tabular-nums}
 .m3-chat{display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
 .m3-chat-head{display:flex;gap:10px;align-items:center;padding:11px 22px;border-bottom:1px solid var(--line);min-height:61px}
