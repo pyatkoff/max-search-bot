@@ -90,6 +90,7 @@
 
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   const ghostProbeDelays=[500,900,1400,2100,3000];
+  const ghostReadScopes=new WeakMap();
   const reportedGhostEvents=new Map();
   function reportGhost(event,suggestion){
     const previous=reportedGhostEvents.get(suggestion.key);
@@ -115,6 +116,7 @@
   });
   function ghostEditorBlocked(allowManualText=false){
     return unavailable()||reply.disabled||(!allowManualText&&reply.value!=='')||document.hidden||composing
+      ||$('sendReply')?.dataset.sendPending==='true'||!window.WorkspaceV2Conversation.hasReadAccess()
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
@@ -123,6 +125,9 @@
     const detail=S.detail,draft=detail?.draft_suggestion;
     if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
+    // A confirmed send may clear the editor but leave the prior detail on a failed reload.
+    const read=ghostReadScopes.get(draft);
+    if(read&&(!sameContext(read.scope)||S.manager?.role!==read.viewerRole))return null;
     const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
     const id=draft.last_tourist_message_id;
     if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(latestId))return null;
@@ -178,7 +183,6 @@
     const probe=ghostProbe;
     if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
     const current=(allowManualText=false)=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked(allowManualText)
-      &&window.WorkspaceV2Conversation.hasReadAccess()
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
@@ -194,7 +198,10 @@
         if(!result?.ok||!current(result.draft_suggestion?.latest_message_id===latestId)||S.manager?.role!==viewerRole)return;
         // A background read can replace an unchanged snapshot while the final probe is in flight.
         if(latest!==observed&&ghostReadBinding(latest)!==ghostReadBinding(observed))return;
-        if(result.draft_suggestion?.latest_message_id===latestId)latest.draft_suggestion=result.draft_suggestion;
+        if(result.draft_suggestion?.latest_message_id===latestId){
+          ghostReadScopes.set(result.draft_suggestion,{scope,viewerRole});
+          latest.draft_suggestion=result.draft_suggestion;
+        }
         latest.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
       finally{
