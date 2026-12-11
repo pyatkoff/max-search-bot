@@ -596,6 +596,7 @@ async function open(id,options={}){
   window.WorkspaceV2ConversationSearch?.setState('ready');renderLeadLoading(c);
   window.WorkspaceV2Inbox?.markActive(target);
   if(window.WorkspaceV2Mobile?.isMobile())window.WorkspaceV2Mobile.conversationOpened(target,{historyMode:options.mobileHistory||'push'});else $('conversationZone').classList.add('open');
+  window.WorkspaceV2ReplyEditor?.syncGhost?.();
   if(openUnread&&Number(d.history?.initial_unread_id)>0)window.WorkspaceV2Jump?.scrollToMessage?.(Number(d.history.initial_unread_id));
   acceptReadPage(d);
   window.WorkspaceV2RequestProfile?.sync();

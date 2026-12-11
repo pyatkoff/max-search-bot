@@ -162,8 +162,10 @@
     return visibilityChanged||textChanged;
   }
   function scheduleGhostProbe(){
+    const mobile=window.WorkspaceV2Mobile;
+    const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
     const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
-    if(ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    if(!isOpen()||ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
       clearTimeout(ghostProbe?.timer);
@@ -171,7 +173,7 @@
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
-    const current=()=>ghostProbe===probe&&sameContext(scope)&&!ghostEditorBlocked()
+    const current=()=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
