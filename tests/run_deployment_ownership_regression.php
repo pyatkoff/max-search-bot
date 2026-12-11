@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__);
 $production = (string)file_get_contents($root . '/.github/workflows/deploy.yml');
+$manager2Routing = (string)file_get_contents($root . '/.github/workflows/manager2-ui-route.yml');
 $lockedMigrations = (string)file_get_contents($root . '/tools/deploy_locked_migrations.sh');
 $diagnostics = (string)file_get_contents($root . '/.github/workflows/publish-conversation-diagnostics.yml');
 $standby = (string)file_get_contents($root . '/.github/workflows/deploy-standby.yml');
@@ -20,7 +21,10 @@ deploymentOwnershipAssert(substr_count($production, 'cat tools/deploy_locked_mig
     && !str_contains($production, 'php tools/conversation_db.php migrate')
     && substr_count($lockedMigrations, 'php tools/conversation_db.php migrate') === 1, 'production deploy must be the single automatic migration owner');
 deploymentOwnershipAssert(
-    str_contains($production, "push:\n    branches: [main, 'manager2-release/pr-*']")
+    str_contains($production, "push:\n    branches: [main]")
+    && !str_contains($production, 'manager2-release/pr-')
+    && str_contains($manager2Routing, "push:\n    branches: ['manager2-release/pr-*']")
+    && !str_contains($manager2Routing, 'deploy_locked_migrations.sh')
     && str_contains($production, "verify-syntax:\n    if: github.ref == 'refs/heads/main'")
     && str_contains($production, "deploy:\n    if: always() && github.ref == 'refs/heads/main'"),
     'production deployment remains automatic on main and Manager2 source refs cannot run migrations'
