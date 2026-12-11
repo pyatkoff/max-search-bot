@@ -438,6 +438,69 @@ for(const width of [390,1440])test('Native Ghost Text gates transcript freshness
   await refreshGhost(page,state,40,{next_action:'no_contact'});await expect(ghost).toBeHidden();
   clean(state);
 });
+for(const mode of ['unchanged','changed','manual','late status','late refresh','late open'])test('Native Ghost Text waits for a new visible read on return '+mode,async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const start=Date.now();
+  await page.clock.install({time:new Date(start)});
+  await page.clock.pauseAt(new Date(start+10000));
+  const status=mode==='late status',prior=mode==='late refresh'||mode==='late open';
+  let releaseStatus,releaseDetail,reads=0,probes=0;
+  const suggestion=nativeSuggestion(35,{latest_message_id:35});
+  const state=await setup(page,{nativeGhost:true,ghostProbe:status?async()=>{
+    ++probes;
+    await new Promise(resolve=>{releaseStatus=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:suggestion};
+  }:null});
+  const ghost=page.locator('.m2ReplyGhost'),reply=page.locator('#replyText');
+  if(status){
+    await page.clock.runFor(600);await expect.poll(()=>!!releaseStatus).toBe(true);
+  }else{
+    state.suggestions.set(11,suggestion);
+    await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());await page.clock.runFor(64);
+    await expect(ghost).toBeInViewport();
+  }
+  if(mode==='manual')await reply.fill('Пишу свой ответ');
+  await page.route('**/manager/api.php',async route=>{
+    if(route.request().postDataJSON().action==='detail'&&++reads===1)await new Promise(resolve=>{releaseDetail=resolve});
+    await route.fallback();
+  });
+  const visibility=hidden=>page.evaluate(hidden=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:hidden?'hidden':'visible'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  },hidden);
+  await page.evaluate(()=>{window.beforeHide=WorkspaceV2.S.detail});
+  if(prior){
+    await page.evaluate(open=>{window.priorRead=open?WorkspaceV2Conversation.open(11):WorkspaceV2Conversation.refreshVisible()},mode==='late open');
+    await expect.poll(()=>!!releaseDetail).toBe(true);
+  }
+  await visibility(true);await expect(ghost).toBeHidden();
+  if(mode==='changed'){
+    state.messages.get(11).push({id:36,sender_type:'customer',text:'Отбой, уже не нужно.'});
+    state.suggestions.delete(11);
+  }
+  await visibility(false);await expect.poll(()=>!!releaseDetail).toBe(true);
+  await page.clock.runFor(64);
+  const visibleBeforeRead=await ghost.isVisible();
+  releaseDetail();
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail!==window.beforeHide)).toBe(true);
+  if(prior)await page.evaluate(()=>window.priorRead);
+  if(status){
+    const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_text_status');
+    releaseStatus();await (await response).finished();
+  }
+  await page.clock.runFor(64);
+  expect(visibleBeforeRead).toBe(false);
+  if(mode==='manual'){
+    await expect(reply).toHaveValue('Пишу свой ответ');await expect(ghost).toBeHidden();await reply.fill('');
+  }
+  if(mode==='unchanged'||mode==='manual')await expect(ghost).toBeInViewport();
+  else{await expect(ghost).toBeHidden();await reply.press('Tab');await expect(reply).toHaveValue('')}
+  expect(reads).toBe(1);expect(probes).toBe(status?1:0);
+  expect(state.calls.filter(x=>x.action==='ghost_text_event'&&x.event==='accepted')).toEqual([]);
+  clean(state);
+});
 test('Native Ghost Text measures controls once per input and remeasures text only on wrap',async({page},testInfo)=>{
   await page.setViewportSize({width:1440,height:900});
   await page.emulateMedia({reducedMotion:'reduce'});

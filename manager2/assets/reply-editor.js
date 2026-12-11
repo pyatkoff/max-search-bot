@@ -90,6 +90,15 @@
 
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   const ghostProbeDelays=[500,900,1400,2100,3000];
+  let visibilityGeneration=0;
+  const detailReads=new WeakMap();
+  function captureGhostRead(conversationId){
+    // open() has advanced the generation but still points at the previous chat.
+    const scope={...context(),conversationId:Number(conversationId)};
+    const read={scope,viewerRole:S.manager?.role,visibilityGeneration};
+    // Older history pages copy the detail while retaining this conversation object.
+    return detail=>detailReads.set(detail.conversation,read);
+  }
   const ghostReadScopes=new WeakMap();
   const reportedGhostEvents=new Map();
   function reportGhost(event,suggestion){
@@ -115,7 +124,9 @@
     }
   });
   function ghostEditorBlocked(allowManualText=false){
+    const read=detailReads.get(S.detail?.conversation);
     return unavailable()||reply.disabled||(!allowManualText&&reply.value!=='')||document.hidden||composing
+      ||read?.visibilityGeneration!==visibilityGeneration||read.viewerRole!==S.manager?.role||!sameContext(read.scope)
       ||$('sendReply')?.dataset.sendPending==='true'||!window.WorkspaceV2Conversation.hasReadAccess()
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
@@ -189,14 +200,14 @@
     const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
     const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
     if(!isOpen()||ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
-    const scope=context(),key=JSON.stringify([scope,latestId]);
+    const scope=context(),key=JSON.stringify([scope,latestId]),generation=visibilityGeneration;
     if(ghostProbe?.key!==key){
       clearTimeout(ghostProbe?.timer);
       ghostProbe={key,next:0,timer:0,reading:false};
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
-    const current=(allowManualText=false)=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked(allowManualText)
+    const current=(allowManualText=false)=>generation===visibilityGeneration&&ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked(allowManualText)
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
@@ -253,7 +264,14 @@
     }else return;
     event.preventDefault();event.stopImmediatePropagation();
   },true);
-  document.addEventListener('visibilitychange',syncGhost);
+  function invalidateGhostReads(){
+    ++visibilityGeneration;
+    // Keep the five-attempt budget. Only the next ordinary detail can resume it.
+    if(ghostProbe?.timer){clearTimeout(ghostProbe.timer);ghostProbe.timer=0}
+    syncGhost();
+  }
+  document.addEventListener('visibilitychange',invalidateGhostReads);
+  window.addEventListener('pagehide',invalidateGhostReads);
   const media=$('mediaSelection');
   if(media&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(media,{attributes:true,childList:true});
   function ghostSuggestion(){return !ghost.hidden?ghost:reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
@@ -407,6 +425,6 @@
       pending.finally(()=>{clearTimeout(timer);resolve()});
     });
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents};
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,captureGhostRead};
   sync();
 })();
