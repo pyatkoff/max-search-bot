@@ -51,12 +51,14 @@ function search3NativeRetention(PDO $pdo, string $secret, string $templateId): v
         $id = $idFor($serial);
         $seed->execute([$id, $project, $id, 's3_' . $id, 's3_' . $id, gmdate('Y-m-d H:i:s', $now - $daysAgo * 86400), $templateId]);
     };
+    $pdo->beginTransaction();
     for ($serial = 501; $serial >= 1; --$serial) {
         $insert($serial, 'anytour', 9);
     }
     $insert(0, 'anytour', 8);
     $insert(502, 'anytour', 6);
     $insert(503, 'other_project', 10);
+    $pdo->commit();
 
     $retained = static function () use ($pdo, $prefix): array {
         $query = $pdo->prepare('SELECT handoff_id FROM search3_tour_handoffs WHERE handoff_id LIKE ? ORDER BY handoff_id');
@@ -64,7 +66,6 @@ function search3NativeRetention(PDO $pdo, string $secret, string $templateId): v
         return $query->fetchAll(PDO::FETCH_COLUMN);
     };
     $deleteCount = static fn(): int => (int)$pdo->query("SHOW SESSION STATUS LIKE 'Com_delete'")->fetchColumn(1);
-
     $startDeletes = $deleteCount();
     $created = search3FixtureCommand(search3FixtureIntent(), $secret);
     $executed = $deleteCount() - $startDeletes;
@@ -107,9 +108,20 @@ try {
     deliveryCheck('native concurrent create commands return one immutable capability pair',$race[0]['ok']&&$race[1]['ok']&&$race[0]['links']===$race[1]['links']&&$race[0]['duplicate']!==$race[1]['duplicate']);
     $q=$native->prepare('SELECT COUNT(*) FROM search3_tour_handoffs WHERE project_key=? AND operation_id=?');$q->execute(['anytour',$intent['operation_id']]);deliveryCheck('native operation unique key retains one receipt',(int)$q->fetchColumn()===1);
     $payload=search3FixturePayload($race[0]['links']['telegram']);$incoming=['mode'=>'native','incoming'=>search3FixtureNative('telegram',$payload,101)];$events=(int)$native->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='tour_search_inquiry'")->fetchColumn();$messages=(int)$native->query('SELECT COUNT(*) FROM messages')->fetchColumn();
+    $selectCount = static fn(): int => (int)$native->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $startSelects = $selectCount();
+    $entry = Search3TourHandoffService::botEntry('telegram', $payload);
+    $selects = $selectCount() - $startSelects;
+    deliveryCheck('native active project and token resolved in one read (observed ' . $selects . ')',
+        $selects === 1 && $entry['handoff_id'] === $race[0]['context_id']);
     $entries=search3NativeRace($native,$dsn,$keys,[$incoming,$incoming]);deliveryCheck('native concurrent authentic entries commit one inquiry and one message',$entries[0]['ok']&&$entries[1]['ok']&&$entries[0]['changed']!==$entries[1]['changed']&&(int)$native->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='tour_search_inquiry'")->fetchColumn()===$events+1&&(int)$native->query('SELECT COUNT(*) FROM messages')->fetchColumn()===$messages+1);
     $revoke=['action'=>'revoke','operation_id'=>$intent['operation_id'],'request_hash'=>hash('sha256',$raw)];[$revokeRaw,$revokeServer]=search3FixtureSigned($revoke,$secret);$out=search3NativeRace($native,$dsn,$keys,[['mode'=>'command','raw'=>$revokeRaw,'server'=>$revokeServer],$incoming]);
     deliveryCheck('native revoke serializes with entry and forbids subsequent use',$out[0]['state']==='revoked'&&Search3TourHandoffService::botEntry('telegram',$payload)===null&&(int)$native->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='tour_search_inquiry'")->fetchColumn()===$events+1);
+    $updateCount = static fn(): int => (int)$native->query("SHOW SESSION STATUS LIKE 'Com_update'")->fetchColumn(1);
+    $startUpdates = $updateCount();
+    $retry = search3FixtureCommand($revoke, $secret);
+    deliveryCheck('native repeated revocation returns the same receipt without another write',
+        $retry === $out[0] && $updateCount() === $startUpdates);
     search3NativeRetention($native, $secret, $race[0]['context_id']);
     echo 'NATIVE SEARCH3 TOTAL '.($checks-$start).' PASS'.PHP_EOL;
 } finally {
