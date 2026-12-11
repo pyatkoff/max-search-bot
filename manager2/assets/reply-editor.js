@@ -281,10 +281,10 @@
     const minimum=line+padding+border;
     const saved=selection(),surfaceStyle=getComputedStyle(surface),actionStyle=getComputedStyle(actions);
     const px=value=>parseFloat(value)||0,gap=px(surfaceStyle.columnGap)||5;
-    const controls=[...actions.children].filter(el=>el.getBoundingClientRect().width>0);
+    const controls=[...actions.children].map(el=>el.getBoundingClientRect()).filter(rect=>rect.width>0);
     // The expand button's auto margin is elastic space, not intrinsic width.
-    const actionWidth=controls.reduce((sum,el)=>sum+el.getBoundingClientRect().width,0)+Math.max(0,controls.length-1)*px(actionStyle.columnGap);
-    const actionHeight=Math.max(0,...controls.map(el=>el.getBoundingClientRect().height));
+    const actionWidth=controls.reduce((sum,rect)=>sum+rect.width,0)+Math.max(0,controls.length-1)*px(actionStyle.columnGap);
+    const actionHeight=Math.max(0,...controls.map(rect=>rect.height));
     const left=px(surfaceStyle.paddingLeft),right=px(surfaceStyle.paddingRight),top=px(surfaceStyle.paddingTop),bottom=px(surfaceStyle.paddingBottom);
     const surfaceBorder=px(surfaceStyle.borderTopWidth)+px(surfaceStyle.borderBottomWidth),width=surface.clientWidth-left-right;
     form.style.setProperty('--m2-reply-actions-width',Math.ceil(actionWidth)+'px');
@@ -307,12 +307,17 @@
       measure.textContent=(suggested||reply.value)+'\u200b';
       // Keep phone typing full width from the first character. Controls stay
       // below the draft, so wrapping or Return only changes its height.
-      const narrow=window.matchMedia('(max-width:740px)').matches;
-      measure.style.width=Math.max(40,narrow?width:width-actionWidth-gap)+'px';
-      multiline=narrow||!!suggested||measure.scrollHeight+border>minimum+line*.4||reply.value.includes('\n')||details.some(el=>el.getBoundingClientRect().height>0);
-      form.classList.toggle('m2ReplyMultiline',multiline);
+      multiline=narrow.matches||!!suggested||reply.value.includes('\n');
       measure.style.width=Math.max(40,multiline?width:width-actionWidth-gap)+'px';
-      desired=measure.scrollHeight+border+ghostFooter;
+      let textHeight=measure.scrollHeight;
+      // Only a switch from compact to full width changes the text measurement.
+      if(!multiline&&(textHeight+border>minimum+line*.4||details.some(el=>el.getBoundingClientRect().height>0))){
+        multiline=true;
+        measure.style.width=Math.max(40,width)+'px';
+        textHeight=measure.scrollHeight;
+      }
+      form.classList.toggle('m2ReplyMultiline',multiline);
+      desired=textHeight+border+ghostFooter;
     }finally{
       // Keep no reply text in presentation DOM between synchronous measurements,
       // including when account recovery hides the form before its next resize.
