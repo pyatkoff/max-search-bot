@@ -128,7 +128,7 @@ class ConversationRecorder
                     $lane=$pdo->prepare("SELECT status,manager_id FROM conversations WHERE id=? AND is_test=0");
                     $lane->execute([$conversationId]);$routing=$lane->fetch(PDO::FETCH_ASSOC);$lane->closeCursor();
                     $automatic=$routing!==false && in_array($routing['status'],['ai','waiting_manager','manager'],true);
-                    if($automatic)$metadata['_ghost_quiet_ms']=$routing['status']==='manager'&&(int)$routing['manager_id']>0?1000:2500;
+                    if($automatic)$metadata['_ghost_quiet_ms']=ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS;
                 } catch (Throwable $ignored) {
                     $automatic = false;
                     self::logFailure('ghost_routing',new RuntimeException('automatic_routing_unavailable'));

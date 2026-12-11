@@ -944,12 +944,14 @@ function preparedReplySolAutomatic(): void
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')
         $pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
     $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
-    $post=static function(int $id,int $at) use($pdo): void {
+    $post=static function(int $id,int $recordedMs) use($pdo): void {
         $pdo->guard=false;
         try {
             $q=$pdo->prepare("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json,sender_id,external_message_id)
                 VALUES (?,101,'inbound','customer','Нужен тур на двоих.',?,'max',?,'synthetic','synthetic')");
-            $q->execute([$id,gmdate('Y-m-d H:i:s',$at),json_encode(ConversationRecordClock::stamp(['type'=>'message'],$at),JSON_THROW_ON_ERROR)]);
+            $clock=ManagerAutomaticDraftDispatch::stampWebhookMessage(
+                ['type'=>'message','_ghost_quiet_ms'=>300],$recordedMs,$recordedMs-10);
+            $q->execute([$id,gmdate('Y-m-d H:i:s',intdiv($recordedMs,1000)),json_encode($clock,JSON_THROW_ON_ERROR)]);
         } finally {$pdo->guard=true;}
     };
     $take=static function()use($pdo):void{
@@ -962,13 +964,14 @@ function preparedReplySolAutomatic(): void
             $pdo->commit();
         }finally{if($pdo->inTransaction())$pdo->rollBack();$pdo->guard=true;}
     };
-    $post(3,time()-5);
-    $post(4,time());
-    preparedReplyCheck('waiting burst coalesces by latest input and the fresh job cannot be claimed early',
+    $nowMs=(int)(microtime(true)*1000);
+    $post(3,$nowMs-100);
+    $post(4,$nowMs);
+    preparedReplyCheck('waiting inputs 100 ms apart share the latest input and its 300 ms deadline',
         ManagerAutomaticDraftService::request(101,3)===null
         &&is_string($waiting=ManagerAutomaticDraftService::request(101,4))
-        &&(ManagerPreparedReplyService::automaticQuietRemaining($waiting)['remaining_ms']??0)>0);
-    $post(5,time()-5);
+        &&(ManagerPreparedReplyService::automaticQuietRemaining($waiting)['series_end_ms']??null)===$nowMs+300);
+    $post(5,$nowMs-5000);
     $waiting=ManagerAutomaticDraftService::request(101,5);
     $draft=static fn(): array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
     preparedReplyCheck('unassigned text can create and finish the same deterministic job',
@@ -1003,7 +1006,7 @@ function preparedReplySolAutomatic(): void
             'accepted_ratio'=>0.5,'edited_among_accepted_ratio'=>1]);
 
     $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
-    $post(6,time()-5);
+    $post(6,(int)(microtime(true)*1000)-5000);
     $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel)
         VALUES (7,101,'outbound','ai','Менеджер подключится.','2026-10-19 10:02:00','max')");
     $inFlight=ManagerAutomaticDraftService::request(101,6);
@@ -1217,6 +1220,10 @@ function preparedReplyGhostAudit(): void
         ($mine['remaining_ms']??0)>500&&$mine['remaining_ms']<=1000
         &&($waiting['remaining_ms']??0)>2000&&$waiting['remaining_ms']<=2500
         &&($waiting['clock']['received_ms']??null)===$now-20);
+    $clocked(300);
+    $fast=ManagerPreparedReplyService::inboundQuietGate(101,2);
+    preparedReplyCheck('new inputs keep the 300 ms window at the worker gate',
+        ($fast['series_end_ms']??null)===$now+300&&($fast['remaining_ms']??301)<=300);
 }
 
 function preparedReplyAutomaticFreshness(): void

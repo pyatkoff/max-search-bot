@@ -768,9 +768,10 @@ footer and editing stay with the constructor owner.
 ### Manager2 Ghost Text copilot and audit pairs
 
 The AnyTour MAX/Telegram webhook detaches the existing preparation worker after
-the provider acknowledgement. Burst windows are 2.5 seconds in «Ожидают»
-and 1.0 second in «Мои». The latest eligible message and current preparation
-policy are rechecked before claiming the job and before saving. Opening an
+the provider acknowledgement. New inputs record a 300 ms burst window in
+«Ожидают» and «Мои». Previously stored windows are honored. The latest eligible
+message and current preparation policy are rechecked before claiming the job
+and before saving. Opening an
 owned chat can enqueue a missing draft. The minute tick is the fallback.
 A completed waiting draft can follow an authorized take of the same input.
 No background entry point delivers a reply.
