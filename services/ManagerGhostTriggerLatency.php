@@ -98,29 +98,39 @@ final class ManagerGhostTriggerLatency
     private static function shownByJob(PDO $pdo, array $attempts): array
     {
         $claims = [];
-        $conversations = [];
         foreach ($attempts as $attempt) {
             if ($attempt['job_id'] === null || $attempt['claimed_ms'] === null) continue;
-            $conversation = (int)$attempt['conversation_id'];
-            $conversations[$conversation] = true;
-            $claims[$attempt['job_id']] = [$conversation, (int)$attempt['claimed_ms']];
+            $claims[] = [(int)$attempt['conversation_id'], $attempt['job_id'], (int)$attempt['claimed_ms']];
         }
 
+        $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $payload = "CASE WHEN JSON_VALID(e.payload_json) THEN e.payload_json ELSE '{}' END";
+        $job = "JSON_EXTRACT($payload,'$.job_id')";
+        $stamp = "JSON_EXTRACT($payload,'$.shown_ms')";
+        if ($mysql) {
+            $job = "CASE WHEN JSON_TYPE($job)='STRING' THEN CAST(JSON_UNQUOTE($job) AS BINARY) END";
+            $stamp = "CASE WHEN JSON_TYPE($stamp)='INTEGER' THEN CAST(JSON_UNQUOTE($stamp) AS DECIMAL(20,0)) END";
+        } else {
+            $job = "CASE WHEN TYPEOF($job)='text' THEN $job COLLATE BINARY END";
+            $stamp = "CASE WHEN JSON_TYPE($payload,'$.shown_ms')='integer' AND TYPEOF($stamp)='integer' THEN $stamp END";
+        }
+        $numberType = $mysql ? 'UNSIGNED' : 'INTEGER';
+        $jobType = $mysql ? 'BINARY' : 'TEXT';
+        $claimRow = "SELECT CAST(? AS $numberType) AS conversation_id, CAST(? AS $jobType) AS job_id,
+            CAST(? AS $numberType) AS claimed_ms";
         $shown = [];
-        foreach (array_chunk(array_keys($conversations), 250) as $ids) {
-            $parameters = implode(',', array_fill(0, count($ids), '?'));
-            $events = $pdo->prepare("SELECT conversation_id,payload_json FROM conversation_events
-                WHERE conversation_id IN ($parameters)
-                AND actor_type='manager' AND event_type='manager_ghost_shown'");
-            $events->execute($ids);
+        foreach (array_chunk($claims, 250) as $batch) {
+            // Return at most one row per claim, even with repeated or late impressions.
+            $cohort = implode(' UNION ALL ', array_fill(0, count($batch), $claimRow));
+            $events = $pdo->prepare("SELECT c.job_id, MIN($stamp) AS shown_ms
+                FROM ($cohort) c
+                JOIN conversation_events e ON e.conversation_id=c.conversation_id AND $job=c.job_id
+                WHERE e.actor_type='manager' AND e.event_type='manager_ghost_shown'
+                AND $stamp>=c.claimed_ms AND $stamp<=".PHP_INT_MAX."
+                GROUP BY c.job_id");
+            $events->execute(array_merge(...$batch));
             while ($event = $events->fetch(PDO::FETCH_ASSOC)) {
-                $payload = json_decode($event['payload_json'] ?? '', true, 16);
-                $job = $payload['job_id'] ?? null;
-                $stamp = $payload['shown_ms'] ?? null;
-                if (!is_string($job) || !is_int($stamp) || !isset($claims[$job])) continue;
-                [$conversation, $claim] = $claims[$job];
-                if ((int)$event['conversation_id'] !== $conversation || $stamp < $claim) continue;
-                $shown[$job] = min($shown[$job] ?? $stamp, $stamp);
+                $shown[$event['job_id']] = (int)$event['shown_ms'];
             }
             $events->closeCursor();
         }

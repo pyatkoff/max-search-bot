@@ -18,6 +18,18 @@ final class PreparedReplyStatement extends PDOStatement
         $pdo->observe($this->queryString);
         return parent::execute($params);
     }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT,
+        int $cursorOffset = 0): mixed
+    {
+        $row = parent::fetch($mode,$cursorOrientation,$cursorOffset);
+        $pdo = $this->owner->get();
+        if ($row !== false && $pdo instanceof PreparedReplyPdo && $pdo->shownRowsRead !== null
+            && str_contains($this->queryString,"event_type='manager_ghost_shown'")) {
+            ++$pdo->shownRowsRead;
+        }
+        return $row;
+    }
 }
 
 final class PreparedReplyPdo extends PDO
@@ -30,6 +42,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeSupervisorAudit = null;
     public int $sourceWriteAttempts = 0;
     public int $cacheWrites = 0;
+    public ?int $shownRowsRead = null;
     public array $executed = [];
     public ?Closure $beforeCursorUpdate = null;
     public ?Closure $beforeRetire = null;
@@ -1107,6 +1120,8 @@ function preparedReplyGhostAudit(): void
                 preparedReplyCheck('cron aggregation joins its validated shown receipt',
                     $cron['counts']['shown_ms']===1&&$cron['intervals_ms']['webhook_to_shown']['n']===1
                     &&$cron['intervals_ms']['webhook_to_shown']['p50']===$shown['shown_ms']-($now-3014));
+                $from=intdiv($now-4000,1000);
+                $until=intdiv($now,1000)+5;
                 $pdo->beginTransaction();
                 try {
                     $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
@@ -1115,11 +1130,37 @@ function preparedReplyGhostAudit(): void
                         ['job_id'=>$job,'shown_ms'=>(string)$shown['shown_ms']]);
                     ConversationControlService::event(101,'manager_ghost_shown','manager',1,
                         ['job_id'=>$job,'shown_ms'=>(int)$storedClaim['claimed_ms']-1]);
-                    $withoutShown=ManagerGhostTriggerLatency::stats($pdo,intdiv($now-4000,1000),intdiv($now,1000)+5);
+                    $withoutShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
                     $withoutShown=array_values($withoutShown['groups'])[0]['mine']['cron'];
                     preparedReplyCheck('other conversations, string timestamps and pre-claim events cannot supply shown',
                         $withoutShown['counts']['shown_ms']===0&&$withoutShown['intervals_ms']['webhook_to_shown']['n']===0);
+
+                    $claim=(int)$storedClaim['claimed_ms'];
+                    $late=max($claim+1,$until*1000+1);
+                    $history=$pdo->prepare('INSERT INTO conversation_events(conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+                        VALUES '.implode(',',array_fill(0,250,"(101,'manager_ghost_shown','manager','1',?,CURRENT_TIMESTAMP)")));
+                    foreach ([['job_id'=>str_repeat('f',64),'shown_ms'=>$late],
+                        ['job_id'=>$job,'shown_ms'=>$claim-1], ['job_id'=>$job,'shown_ms'=>$late+1],
+                        ['job_id'=>strtoupper($job),'shown_ms'=>$claim]] as $payload) {
+                        $values=array_fill(0,250,json_encode($payload,JSON_THROW_ON_ERROR));
+                        for ($batch=0;$batch<20;++$batch) $history->execute($values);
+                    }
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>$late]);
+                    $pdo->shownRowsRead=0;
+                    $lateShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    $lateShown=array_values($lateShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
+                    preparedReplyCheck('long impression history returns one row and preserves the earliest post-window show',
+                        $pdo->shownRowsRead===1&&$lateShown['n']===1&&$lateShown['p50']===$late-($now-3014));
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>$claim]);
+                    $pdo->shownRowsRead=0;
+                    $firstShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    $firstShown=array_values($firstShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
+                    preparedReplyCheck('the earliest exact-job show includes the claim boundary',
+                        $pdo->shownRowsRead===1&&$firstShown['n']===1&&$firstShown['p50']===$claim-($now-3014));
                 } finally {
+                    $pdo->shownRowsRead=null;
                     $pdo->rollBack();
                 }
                 preparedReplyCheck('cron aggregation uses the exact durable webhook save timestamp',
