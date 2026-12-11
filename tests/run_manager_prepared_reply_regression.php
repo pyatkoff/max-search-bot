@@ -52,6 +52,7 @@ final class PreparedReplyPdo extends PDO
     public bool $failSnapshotOnce = false;
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
+    public ?Closure $beforeQuietGate = null;
 
     public function __construct()
     {
@@ -97,6 +98,7 @@ final class PreparedReplyPdo extends PDO
         if ($this->beforeInputAnnotation !== null && str_starts_with($sql,'UPDATE manager_prepared_replies SET customer_input_revision=')){$callback=$this->beforeInputAnnotation;$this->beforeInputAnnotation=null;$callback($this);}
         if ($this->beforeOpenBindingRead !== null && str_starts_with($sql,"SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=?")){$callback=$this->beforeOpenBindingRead;$this->beforeOpenBindingRead=null;$callback($this);}
         if ($this->beforeAiInboxConfirmation !== null && str_starts_with($sql,'SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,v.role,')){$callback=$this->beforeAiInboxConfirmation;$this->beforeAiInboxConfirmation=null;$callback($this);}
+        if ($this->beforeQuietGate!==null&&str_starts_with($sql,'SELECT m.id,m.metadata_json,c.status FROM conversations'))($this->beforeQuietGate)($this);
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
         $this->executed[] = $sql;
         if (preg_match('/\A\s*SELECT\b/i', $sql)) return;
@@ -939,17 +941,20 @@ function preparedReplySolAutomatic(): void
         ($metrics['job_id']??null)===$job&&(int)$metrics['fallback_attempted']===1
         &&$metrics['ready_observed_ms']!==null&&(int)$metrics['ready_observed_ms']>=(int)$metrics['request_started_ms']);
 
+
     require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
     $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')
         $pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
     $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
-    $post=static function(int $id,int $at) use($pdo): void {
+    $post=static function(int $id,int $recordedMs) use($pdo): void {
         $pdo->guard=false;
         try {
             $q=$pdo->prepare("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json,sender_id,external_message_id)
                 VALUES (?,101,'inbound','customer','Нужен тур на двоих.',?,'max',?,'synthetic','synthetic')");
-            $q->execute([$id,gmdate('Y-m-d H:i:s',$at),json_encode(ConversationRecordClock::stamp(['type'=>'message'],$at),JSON_THROW_ON_ERROR)]);
+            $clock=ManagerAutomaticDraftDispatch::stampWebhookMessage(
+                ['type'=>'message','_ghost_quiet_ms'=>300],$recordedMs,$recordedMs-10);
+            $q->execute([$id,gmdate('Y-m-d H:i:s',intdiv($recordedMs,1000)),json_encode($clock,JSON_THROW_ON_ERROR)]);
         } finally {$pdo->guard=true;}
     };
     $take=static function()use($pdo):void{
@@ -962,13 +967,14 @@ function preparedReplySolAutomatic(): void
             $pdo->commit();
         }finally{if($pdo->inTransaction())$pdo->rollBack();$pdo->guard=true;}
     };
-    $post(3,time()-5);
-    $post(4,time());
-    preparedReplyCheck('waiting burst coalesces by latest input and the fresh job cannot be claimed early',
+    $nowMs=(int)(microtime(true)*1000);
+    $post(3,$nowMs-100);
+    $post(4,$nowMs);
+    preparedReplyCheck('waiting inputs 100 ms apart share the latest input and its 300 ms deadline',
         ManagerAutomaticDraftService::request(101,3)===null
         &&is_string($waiting=ManagerAutomaticDraftService::request(101,4))
-        &&(ManagerPreparedReplyService::automaticQuietRemaining($waiting)['remaining_ms']??0)>0);
-    $post(5,time()-5);
+        &&(ManagerPreparedReplyService::automaticQuietRemaining($waiting)['series_end_ms']??null)===$nowMs+300);
+    $post(5,$nowMs-5000);
     $waiting=ManagerAutomaticDraftService::request(101,5);
     $draft=static fn(): array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
     preparedReplyCheck('unassigned text can create and finish the same deterministic job',
@@ -1003,7 +1009,7 @@ function preparedReplySolAutomatic(): void
             'accepted_ratio'=>0.5,'edited_among_accepted_ratio'=>1]);
 
     $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
-    $post(6,time()-5);
+    $post(6,(int)(microtime(true)*1000)-5000);
     $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel)
         VALUES (7,101,'outbound','ai','Менеджер подключится.','2026-10-19 10:02:00','max')");
     $inFlight=ManagerAutomaticDraftService::request(101,6);
@@ -1015,6 +1021,42 @@ function preparedReplySolAutomatic(): void
         $result['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,5)===null
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?'
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['last_tourist_message_id']??null)===6);
+
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('only the exact recent input can poll, without enqueuing a draft',
+        ManagerAutomaticDraftService::suggestionStatus(101,1,2)===['draft_suggestion'=>null,'ghost_pending'=>true]
+        &&ManagerAutomaticDraftService::suggestionStatus(101,1,1)===['draft_suggestion'=>null,'ghost_pending'=>false]
+        &&$pdo->cacheWrites===$writes);
+
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $held=ManagerPreparedReplyService::tryGeneration(101);
+    $gateReads=0;
+    $pdo->beforeQuietGate=static function(PreparedReplyPdo $pdo)use(&$gateReads): void {
+        if(++$gateReads!==2)return;
+        $pdo->beforeQuietGate=null;
+        ManagerPreparedReplyService::releaseGeneration(101);
+    };
+    try {
+        preparedReplyCheck('event retries the original input after the conversation lock clears, with one Sol call',
+            $held&&ManagerAutomaticDraftService::run($job,true,
+                static fn():array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'],
+                trigger:['event',ManagerGhostTriggerLatency::now()])===['state'=>'ready','calls'=>1,'fallback'=>0]
+            &&$gateReads===2);
+    } finally { ManagerPreparedReplyService::releaseGeneration(101); }
+
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('live pending job still permits a targeted poll',
+        ManagerAutomaticDraftService::suggestionStatus(101,1,2)===['draft_suggestion'=>null,'ghost_pending'=>true]);
+    $failed=ManagerAutomaticDraftService::run($job,true,static fn()=>['_error'=>'provider_timeout'],static fn()=>null);
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('retired job stops the editor poll even while the incoming message is still fresh',
+        $failed===['state'=>'failed','calls'=>2,'fallback'=>1]
+        &&ManagerAutomaticDraftService::suggestionStatus(101,1,2)===['draft_suggestion'=>null,'ghost_pending'=>false]
+        &&$pdo->cacheWrites===$writes);
 }
 
 function preparedReplyGhostAudit(): void
@@ -1217,6 +1259,10 @@ function preparedReplyGhostAudit(): void
         ($mine['remaining_ms']??0)>500&&$mine['remaining_ms']<=1000
         &&($waiting['remaining_ms']??0)>2000&&$waiting['remaining_ms']<=2500
         &&($waiting['clock']['received_ms']??null)===$now-20);
+    $clocked(300);
+    $fast=ManagerPreparedReplyService::inboundQuietGate(101,2);
+    preparedReplyCheck('new inputs keep the 300 ms window at the worker gate',
+        ($fast['series_end_ms']??null)===$now+300&&($fast['remaining_ms']??301)<=300);
 }
 
 function preparedReplyAutomaticFreshness(): void
