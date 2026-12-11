@@ -909,3 +909,35 @@ for(const [width,height] of [[390,420],[1440,900]]){
     expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
   });
 }
+
+test('Manager3 compact draft restores its middle only while the expanded text stays unchanged',async({page,m3Server})=>{
+  await page.setViewportSize({width:1440,height:900});
+  const {unexpected,errors}=await setup(page,m3Server);
+  const editor=page.locator('#m3-demo-draft');
+  const toggle=page.locator('#m3-editor-size');
+  const reply=Array.from({length:8},(_,i)=>'Строка '+(i+1)).join('\n');
+  const caret=reply.indexOf('5');
+  await thread(page,0).click();
+  await editor.fill(reply);
+  const top=await editor.evaluate((e,caret)=>{
+    e.setSelectionRange(caret,caret);
+    e.scrollTop=(e.scrollHeight-e.clientHeight)/2;
+    return e.scrollTop;
+  },caret);
+  expect(top).toBeGreaterThan(0);
+  await toggle.click();
+  expect(await editor.evaluate(e=>e.scrollHeight-e.clientHeight)).toBe(0);
+  await toggle.click();
+  expect(await editor.evaluate(e=>[e.scrollTop,e.selectionStart,e.selectionEnd])).toEqual([top,caret,caret]);
+  await toggle.click();
+  await editor.press('Control+Home');
+  await toggle.click();
+  expect(await editor.evaluate(e=>[e.scrollTop,e.selectionStart])).toEqual([0,0]);
+  await editor.evaluate((e,top)=>{e.scrollTop=top},top);
+  await toggle.click();
+  await editor.fill(reply.replace('8','9'));
+  await editor.press('Control+Home');
+  await toggle.click();
+  expect(await editor.evaluate(e=>[e.scrollTop,e.selectionStart])).toEqual([0,0]);
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});

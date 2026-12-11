@@ -39,6 +39,7 @@
   let compactChatForEditor=false;
   let replyTo=null;
   let expanded=false;
+  let compactAnchor=null;
   let pendingSelection=null;
   let enteringSelection=null;
 
@@ -174,6 +175,7 @@
       toggle.setAttribute('aria-expanded',String(expanded));
       editor.classList.toggle('m3-expanded',expanded);
     }
+    editor.addEventListener('input',()=>{compactAnchor=null});
     toggle.addEventListener('focus',keepChatVisible);
     toggle.addEventListener('click',()=>{
       rememberSelection();
@@ -184,10 +186,20 @@
           (field===scroller||top>0||editor.selectionEnd===editor.value.length);
         return {field,top,end};
       });
+      // Expanding can clamp a middle offset to zero when all lines now fit.
+      const [start,finish]=pendingSelection;
+      const draft=anchors[1];
+      if(expanded&&compactAnchor&&compactAnchor.start===start&&compactAnchor.finish===finish&&
+          compactAnchor.visibleTop===draft.top){
+        draft.top=compactAnchor.top;
+        draft.end=compactAnchor.end;
+      }
       expanded=!expanded;
       render();
       editor.focus({preventScroll:true});
       for(const {field,top,end} of anchors)field.scrollTop=end?field.scrollHeight:top;
+      const visibleTop=editor.scrollTop;
+      compactAnchor=expanded&&visibleTop<draft.top?{top:draft.top,end:draft.end,visibleTop,start,finish}:null;
     });
     render();
     return render;
@@ -198,11 +210,12 @@
     if(next===activeThread)return;
     if(editor){
       rememberSelection();
-      drafts.set(activeThread,{value:editor.value,selection:pendingSelection,replyTo,expanded});
+      drafts.set(activeThread,{value:editor.value,selection:pendingSelection,replyTo,expanded,compactAnchor});
       const draft=drafts.get(next);
       editor.value=draft?.value??'';
       replyTo=draft?.replyTo??null;
       expanded=draft?.expanded??false;
+      compactAnchor=draft?.compactAnchor??null;
       renderEditorSize?.();
       pendingSelection=draft?.selection??null;
       if(pendingSelection)editor.setSelectionRange(...pendingSelection);
@@ -392,6 +405,7 @@
     replyTo=null;
     renderReply?.();
     expanded=false;
+    compactAnchor=null;
     renderEditorSize?.();
     readingPositions.clear();
     pendingSelection=null;
