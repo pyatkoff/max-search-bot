@@ -359,7 +359,12 @@ for(const [width,outcome] of [[390,'clear'],[1440,'clear'],[390,'confirmed'],[14
   clean(state);
 });
 for(const width of [390,1440])for(const change of ['unchanged','edited','other chat'])test('Native Ghost Text final readiness matches the refreshed transcript '+change+' '+width,async({page},testInfo)=>{
-  await page.setViewportSize({width,height:900});await page.clock.install();
+  await page.setViewportSize({width,height:900});
+  // Keep slow workers from adding wall time to the five probes and triggering
+  // the inbox's independent 15 s refresh. Freeze before any app timers exist.
+  const start=Date.now();
+  await page.clock.install({time:new Date(start)});
+  await page.clock.pauseAt(new Date(start+10000));
   let probes=0,release;
   const suggestion=nativeSuggestion(35,{latest_message_id:35});
   const state=await setup(page,{nativeGhost:true,ghostProbe:async data=>{
@@ -382,6 +387,7 @@ for(const width of [390,1440])for(const change of ['unchanged','edited','other c
   let observedAfterReleaseMs=null;
   try{
     release();await (await last).finished();
+    await page.clock.runFor(64); // Flush rendering while the clock is paused.
     if(change!=='unchanged'){
       await page.clock.runFor(1000);
       await expect(ghost).toBeHidden();
