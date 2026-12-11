@@ -32,6 +32,7 @@
   const chatName=document.getElementById('m3-chat-name');
   // M3.2 synthetic preparation: drafts stay only in this page, isolated by demo thread.
   const editor=document.getElementById('m3-demo-draft');
+  const search=document.getElementById('m3-search');
   const drafts=new Map();
   const readingPositions=new Map();
   let activeThread='0';
@@ -130,12 +131,69 @@
     if(button.getClientRects().length===0)chatName.focus({preventScroll:true});
   }
   for(const button of threads)button.addEventListener('click',()=>openThread(button));
+  if(search){
+    const normalize=text=>text.toLowerCase().replace(/ё/g,'е');
+    const status=document.getElementById('m3-search-status');
+    const records=threads.map(row=>{
+      const id=row.dataset.demoThread;
+      const caption=row.querySelector('.m3-thread-copy span');
+      return {id,row,caption,preview:caption.textContent,text:normalize(examples[id].join(' ')+' '+caption.textContent)};
+    });
+    function filterThreads(){
+      const terms=normalize(search.value).match(/\S+/g)??[];
+      for(const {id,row,caption,preview,text} of records){
+        const missing=terms.filter(term=>!text.includes(term));
+        const draft=missing.length?normalize((id===activeThread?editor.value:drafts.get(id)?.value)??''):'';
+        row.hidden=!missing.every(term=>draft.includes(term));
+        // A match in a draft must never reveal the unfinished text in a list preview.
+        const label=!row.hidden&&missing.length?'Найдено в черновике':preview;
+        if(caption.textContent!==label)caption.textContent=label;
+      }
+      status.textContent=threads.some(row=>!row.hidden)?'':'Диалоги не найдены';
+    }
+    search.value='';
+    search.addEventListener('focus',()=>{
+      rememberReadingPosition();
+      body.dataset.mobile='list';
+    });
+    search.addEventListener('input',filterThreads);
+    editor.addEventListener('input',()=>{if(search.value)filterThreads()});
+    addEventListener('pagehide',()=>{
+      search.value='';
+      filterThreads();
+    });
+    threadList.addEventListener('keydown',event=>{
+      if(event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
+      const {key,target}=event;
+      const matches=threads.filter(row=>!row.hidden);
+      if(key==='Escape'&&search.value){
+        event.preventDefault();
+        search.value='';
+        filterThreads();
+        search.focus();
+      }else if(target===search&&key==='Enter'){
+        event.preventDefault();
+        if(!matches.length||event.repeat)return;
+        matches[0].focus();
+        openThread(matches[0]);
+      }else if(key==='ArrowDown'||key==='ArrowUp'){
+        const order=[search,...matches];
+        const index=order.indexOf(target);
+        if(index<0)return;
+        event.preventDefault();
+        order[index+(key==='ArrowDown'?1:-1)]?.focus();
+      }
+    });
+    document.querySelector('.m3-search').hidden=false;
+  }
   document.querySelector('.m3-back').addEventListener('click',()=>{
     rememberSelection();
     rememberReadingPosition();
     compactChatForEditor=false;
     body.dataset.mobile='list';
-    threads.find(t=>t.getAttribute('aria-pressed')==='true')?.focus({preventScroll:true});
+    const active=threads.find(t=>t.getAttribute('aria-pressed')==='true');
+    if(active?.hidden)search?.focus();
+    else active?.focus({preventScroll:true});
   });
   document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){menu.open=false;menu.querySelector('summary').focus()}});

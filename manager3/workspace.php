@@ -44,6 +44,12 @@ function manager3Render(string $css, string $js): void
     <section class="m3-dialogues" data-panel="dialogues" aria-label="Диалоги">
       <aside class="m3-list">
         <div class="m3-heading"><h1>Диалоги</h1><p>Предпросмотр · демоданные</p></div>
+        <div class="m3-search" hidden>
+          <label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input id="m3-search" type="search" aria-label="Поиск по диалогам" placeholder="Имя, сообщение, черновик" autocomplete="off" spellcheck="false" maxlength="160" enterkeyhint="search">
+          </label>
+          <p role="status" id="m3-search-status"></p>
+        </div>
         <button type="button" class="m3-thread" data-demo-thread="0" aria-pressed="true"><span class="m3-avatar">И</span><span class="m3-thread-copy"><strong>Ирина</strong><span>Хотим в Турцию с ребёнком…</span></span><time>15:42</time></button>
         <button type="button" class="m3-thread" data-demo-thread="1" aria-pressed="false"><span class="m3-avatar">А</span><span class="m3-thread-copy"><strong>Александр</strong><span>Спасибо, посмотрим варианты.</span></span><time>14:18</time></button>
         <button type="button" class="m3-thread" data-demo-thread="2" aria-pressed="false"><span class="m3-avatar">Е</span><span class="m3-thread-copy"><strong>Елена</strong><span>Можно ближе к морю?</span></span><time>12:05</time></button>
