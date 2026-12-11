@@ -388,6 +388,48 @@ function monitor_price_tv50261_recovery_binding(array $binding): ?array {
     return $binding;
 }
 
+/** Translate only the three saved feed bindings superseded by Step 3.2. */
+function monitor_price_pending_transfer_recovery_binding(array $binding): ?array {
+    $id = $binding['tourvisor_hotel_id'] ?? null;
+    if (!is_int($id)) {
+        return null;
+    }
+    $recovery = match ($id) {
+        2490 => [
+            'commercial-monitor-price-h2490-174fa0be38ece44f62884e9fed991eaa352d02be2165b5a50c76e4f0a12459b3',
+            'bb91b009207777b593ed699c986747674c7fa8b25186173538ecedd675e7c5f4',
+            'https://t.me/any_toour/685',
+            'https://t.me/anytour/912',
+        ],
+        2588 => [
+            'commercial-monitor-price-h2588-22c3be001f9b169a74b963d8082000099a57dcc2ce6ab747980ce51f09592466',
+            '2526857ff3660e09ee413c66c96994f70877e105c1543144031d2a4bdcd1b1cb',
+            'https://t.me/any_toour/689',
+            'https://t.me/anytour/346',
+        ],
+        32322 => [
+            'commercial-monitor-price-h32322-7fae2edc297f5b8e1c22587d348d6c50111a93b70b85e0e24d04c98783652d07',
+            '0fde8c88129a51af31b385ae335a9e4ee368d6bac30e14bbc0006bc12c31005d',
+            'https://t.me/any_toour/682',
+            'https://t.me/anytour/1603',
+        ],
+        default => null,
+    };
+    if ($recovery === null) {
+        return null;
+    }
+    [$operation, $manifest, $previous, $current] = $recovery;
+    if (($binding['operation'] ?? null) !== $operation
+        || ($binding['manifest_hash'] ?? null) !== $manifest
+        || ($binding['offer_ids']['telegram'] ?? null) !== 'tg_'.$id
+        || ($binding['posts']['telegram'] ?? null) !== $previous
+        || ($binding['destinations']['telegram'] ?? null) !== $previous) {
+        return null;
+    }
+    $binding['destinations']['telegram'] = $current;
+    return $binding;
+}
+
 /** Feed accepts only a completed two-channel journal from the existing editor. */
 function monitor_price_confirmed_journal(array $journal,array $binding,int $now):array {
     monitor_price_require(($journal['complete']??false)===true&&isset($journal['monitor_snapshot'])&&is_array($journal['monitor_snapshot']),'monitor_posts_not_confirmed');
@@ -408,7 +450,8 @@ function monitor_price_confirmed_journal(array $journal,array $binding,int $now)
     $originalWithIdentity=$originalBinding+['operation'=>$journal['operation'],'manifest_hash'=>$journal['manifest_hash']];
     monitor_price_require($originalBinding===$expectedBinding
         ||monitor_price_tv2458_recovery_binding($originalWithIdentity)===$binding
-        ||monitor_price_tv50261_recovery_binding($originalWithIdentity)===$binding,'monitor_feed_binding_changed');
+        ||monitor_price_tv50261_recovery_binding($originalWithIdentity)===$binding
+        ||monitor_price_pending_transfer_recovery_binding($originalWithIdentity)===$binding,'monitor_feed_binding_changed');
     $receipts=[];
     foreach($journal['posts']??[] as $post){
         $r=$post['receipt']??[];$channel=$r['platform']??'';
