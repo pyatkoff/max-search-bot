@@ -518,7 +518,7 @@ async function refreshVisible(){
     const choicesChanged=JSON.stringify(previous.tour_choices||null)!==JSON.stringify(d.tour_choices||null);
     const actionsChanged=accessLost||failureChanged||previous.supervisor_read!==d.supervisor_read||previous.owner_read!==d.owner_read||JSON.stringify([previous.conversation.manager_id,previous.conversation.status,previous.conversation.manager_name])!==JSON.stringify([c.manager_id,c.status,c.manager_name]);
     const selectedText=captureMessageSelection($('messages'));accessLost=false;S.detail={...d,lead:previous.lead};
-    bindGhostRead?.(S.detail);setRefreshStatus();renderHeader(c);window.WorkspaceV2ConversationSearch?.setState('ready');
+    flight.resume=bindGhostRead?.(S.detail)===true;setRefreshStatus();renderHeader(c);window.WorkspaceV2ConversationSearch?.setState('ready');
     if(changed){const box=$('messages'),top=box.scrollTop,atBottom=window.WorkspaceV2Jump?.isFollowingLatest()??(box.scrollHeight-box.clientHeight-top<=48);renderMessages(d.messages||[],{stickToBottom:atBottom,preserveScroll:!atBottom,selectionSnapshot:selectedText});if(!atBottom&&!window.WorkspaceV2Jump)box.scrollTop=top}
     if(!changed)restoreMessageSelection(selectedText);
     window.WorkspaceV2MessageEdit?.refresh();
@@ -532,7 +532,10 @@ async function refreshVisible(){
   finally{
     if(refreshPending===flight){
       refreshPending=null;
-      if(accepted&&flight.arrivals&&stillCurrent()&&capturePushTarget()&&(flight.overflow||[...flight.arrivals].some(id=>!containsMessage(id))))void refreshVisible();
+      // A missed push and a tab return share one follow-up after the read settles.
+      if(accepted&&(flight.resume||flight.arrivals)&&stillCurrent()&&capturePushTarget()){
+        if(flight.resume||flight.overflow||[...flight.arrivals].some(id=>!containsMessage(id)))void refreshVisible();
+      }
     }
   }
 }
@@ -590,7 +593,7 @@ async function open(id,options={}){
   if(taskDraftBlocks()){restoreRetainedOpen(previous);setLoadStatus();return false}
   if(switching){window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();window.WorkspaceV2Media?.preserveDraft?.(previous)}
   clearLifecycleIssue();accessLost=false;S.current=target;S.detail={...d,lead:null};
-  bindGhostRead?.(S.detail);S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
+  const resume=bindGhostRead?.(S.detail)===true;S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
   window.WorkspaceV2Media?.configure(S.csrf,target);
   if((switching||window.WorkspaceV2Media?.needsRestore?.())&&Number(d.conversation.manager_id)===manager&&d.conversation.status==='manager'){if(window.WorkspaceV2Media?.restoreDraft)window.WorkspaceV2Media.restoreDraft(target);else window.WorkspaceV2Media?.clear()}
   else if(!options.preserveAttachment)window.WorkspaceV2Media?.clear();
@@ -610,6 +613,7 @@ async function open(id,options={}){
     if(taskDraftBlocks())return;
     if(p?.ok){S.detail.lead=p;window.WorkspaceV2LeadCard?.render(p,S.detail.conversation)}else window.WorkspaceV2LeadCard?.renderUnavailable(S.detail.conversation);
   }).catch(()=>{if(validContext()&&Number(S.current)===target&&!taskDraftBlocks())try{window.WorkspaceV2LeadCard?.renderUnavailable(S.detail.conversation)}catch(e){}});
+  if(resume&&validContext()&&capturePushTarget())void refreshVisible();
   return true;
 }
 async function refreshLeadData({refreshInbox=false,conversationId=S.current,protectTaskDraft=false}={}){

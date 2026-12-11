@@ -97,7 +97,12 @@
     const scope={...context(),conversationId:Number(conversationId)};
     const read={scope,viewerRole:S.manager?.role,visibilityGeneration};
     // Older history pages copy the detail while retaining this conversation object.
-    return detail=>detailReads.set(detail.conversation,read);
+    return detail=>{
+      detailReads.set(detail.conversation,read);
+      // A return to this tab may have coalesced with the older detail read.
+      return read.visibilityGeneration!==visibilityGeneration&&!document.hidden
+        &&read.viewerRole===S.manager?.role&&sameContext(scope);
+    };
   }
   const ghostReadScopes=new WeakMap();
   const reportedGhostEvents=new Map();
