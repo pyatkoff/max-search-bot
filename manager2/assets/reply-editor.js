@@ -123,11 +123,14 @@
   }
   function currentSuggestion(){
     const detail=S.detail,draft=detail?.draft_suggestion;
-    if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
+    if(draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
-    // A confirmed send may clear the editor but leave the prior detail on a failed reload.
+    // Bind both detail and status results even while hidden behind manual text.
+    // A confirmed send can clear the field yet leave the old detail on a failed reload.
     const read=ghostReadScopes.get(draft);
-    if(read&&(!sameContext(read.scope)||S.manager?.role!==read.viewerRole))return null;
+    if(!read)ghostReadScopes.set(draft,{scope:context(),viewerRole:S.manager?.role});
+    else if(!sameContext(read.scope)||S.manager?.role!==read.viewerRole)return null;
+    if(ghostEditorBlocked())return null;
     const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
     const id=draft.last_tourist_message_id;
     if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(latestId))return null;
@@ -198,10 +201,7 @@
         if(!result?.ok||!current(result.draft_suggestion?.latest_message_id===latestId)||S.manager?.role!==viewerRole)return;
         // A background read can replace an unchanged snapshot while the final probe is in flight.
         if(latest!==observed&&ghostReadBinding(latest)!==ghostReadBinding(observed))return;
-        if(result.draft_suggestion?.latest_message_id===latestId){
-          ghostReadScopes.set(result.draft_suggestion,{scope,viewerRole});
-          latest.draft_suggestion=result.draft_suggestion;
-        }
+        if(result.draft_suggestion?.latest_message_id===latestId)latest.draft_suggestion=result.draft_suggestion;
         latest.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
       finally{

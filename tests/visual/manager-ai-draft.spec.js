@@ -291,7 +291,7 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness after the
   await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35]]);
   clean(state);
 });
-for(const [width,outcome] of [[390,'clear'],[1440,'clear'],[390,'confirmed'],[1440,'unknown'],[390,'auth changed'],[1440,'auth expired']])test('Native Ghost Text keeps the first ready read behind an in-progress manual draft '+outcome+' '+width,async({page},testInfo)=>{
+for(const [width,outcome] of [[390,'clear'],[1440,'clear'],[390,'confirmed'],[1440,'confirmed from detail'],[1440,'unknown'],[390,'auth changed'],[1440,'auth expired']])test('Native Ghost Text keeps the first ready read behind an in-progress manual draft '+outcome+' '+width,async({page},testInfo)=>{
   await page.setViewportSize({width,height:900});
   let release,probes=0;
   const suggestion=nativeSuggestion(35,{latest_message_id:35});
@@ -318,16 +318,22 @@ for(const [width,outcome] of [[390,'clear'],[1440,'clear'],[390,'confirmed'],[14
       },outcome==='auth expired');
       await reply.fill('');
     }else{
+      if(outcome==='confirmed from detail'){
+        state.suggestions.set(11,suggestion);
+        await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+        expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion?.latest_message_id)).toBe(35);
+      }
+      const confirmed=outcome.startsWith('confirmed');
       let sent=0,broken=0;
       await page.route('**/manager/api.php',async route=>{
         const d=route.request().postDataJSON();
-        if(d.action==='send'){sent++;return route.fulfill({json:{ok:outcome==='confirmed',attempt:{state:outcome}}})}
+        if(d.action==='send'){sent++;return route.fulfill({json:{ok:confirmed,attempt:{state:confirmed?'confirmed':'unknown'}}})}
         if(d.action==='detail'){broken++;return route.fulfill({status:500,json:{ok:false}})}
         await route.fallback();
       });
       await page.evaluate(()=>WorkspaceV2Conversation.sendReply());
       expect(sent).toBe(1);
-      if(outcome==='confirmed'){
+      if(confirmed){
         expect(broken).toBeGreaterThan(0);
         await expect(reply).toHaveValue('');
       }else{
