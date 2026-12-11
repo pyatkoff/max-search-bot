@@ -1074,6 +1074,7 @@ function preparedReplyGhostAudit(): void
         preparedReplyCheck($status.' uses one Sol proposal',$run['state']==='ready'&&$run['calls']===1);
         $pdo->guard=false;
         try{
+            $beforeShown=ManagerGhostAuditService::fence($pdo,101,1);
             preparedReplyCheck($status.' acceptance cannot precede a visible impression',
                 !ManagerGhostTextTelemetry::record(101,1,2,'accepted')&&ManagerGhostTextTelemetry::record(101,1,2,'shown'));
             if($trace){
@@ -1131,9 +1132,10 @@ function preparedReplyGhostAudit(): void
             $q=$pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,channel,text)
                 VALUES(3,101,'outbound','manager','1','telegram',?)");
             $q->execute([$reply]);unset($q);
-            preparedReplyCheck($status.' requires the same sender and the pre-send impression',
-                !ManagerGhostAuditService::record($pdo,3,101,2,2,$fence,$reply)
-                &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence-2,$reply));
+            preparedReplyCheck($status.' requires the same sender',
+                !ManagerGhostAuditService::record($pdo,3,101,2,2,$fence,$reply));
+            preparedReplyCheck($status.' requires an impression before the send fence',
+                !ManagerGhostAuditService::record($pdo,3,101,1,2,$beforeShown,$reply));
             preparedReplyCheck($status.' saves the auditable pair once',
                 ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply)
                 &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply));
