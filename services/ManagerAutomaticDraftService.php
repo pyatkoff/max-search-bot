@@ -64,7 +64,7 @@ final class ManagerAutomaticDraftService
             $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
             if(!$claimed){$stop='claim_not_acquired';return compact('state','calls','fallback');}
             if($trigger!==null)ManagerGhostTriggerLatency::claimed($jobId,$gate,$source,$attempt,ManagerGhostTriggerLatency::now());
-            $packet=ManagerPreparedReplyService::context($jobId,automatic:true);
+            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
                 return compact('state','calls','fallback');

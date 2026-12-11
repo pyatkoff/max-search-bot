@@ -8,6 +8,7 @@ require_once __DIR__.'/InternalOwnerDialogueScope.php';
 require_once __DIR__.'/ManagerDraftPilotCollector.php';
 require_once __DIR__.'/ManagerPreparationEligibility.php';
 require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
+require_once __DIR__.'/ManagerDraftMaterialBudget.php';
 require_once __DIR__.'/ManagerPreparedInputService.php';
 require_once __DIR__.'/ManagerAiReplyAdmission.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
@@ -203,6 +204,15 @@ final class ManagerPreparedReplyService
                 $input=$source['revision'];
                 $handled=$automatic?null:ManagerPreparationEligibility::handled($pdo,$cid,$actor,$project,$input);
                 if($handled!==null){++$out['existing'];$out['job_ids'][]=$handled;continue;}
+                $automaticId = $automatic ? self::automaticJobId($cid, $source['id']) : null;
+                if ($captureCurrent && self::load($pdo, $automaticId) !== null) {
+                    if (ManagerPreparationEligibility::source($pdo, $cid) !== $source
+                        || self::projectFor($pdo, $cid, $actor) !== $project
+                        || ManagerPreparationPolicy::effective($pdo, $actor, $cid, $project) !== $policy) {
+                        ++$out['skipped']; continue;
+                    }
+                    ++$out['existing']; $out['job_ids'][] = $automaticId; continue;
+                }
                 $snapshot = ManagerAiDraftContextService::preparationSnapshot($cid, $actor);
                 if($captureCurrent){
                     if(ManagerPreparationEligibility::source($pdo,$cid)!==$source){++$out['skipped'];continue;}
@@ -213,9 +223,8 @@ final class ManagerPreparedReplyService
                     ++$out['skipped']; continue;
                 }
                 $instruction = self::instructionRevision();
-                $id = hash('sha256', json_encode(['manager_prepared_reply_v1',$cid,$actor,$project,$revision,$instruction], JSON_THROW_ON_ERROR));
+                $id = $automaticId ?? hash('sha256', json_encode(['manager_prepared_reply_v1',$cid,$actor,$project,$revision,$instruction], JSON_THROW_ON_ERROR));
                 if($automatic){
-                    $id=self::automaticJobId($cid,$source['id']);
                     if(self::load($pdo,$id)!==null){++$out['existing'];$out['job_ids'][]=$id;continue;}
                 }elseif($policy['binding']!==null)$id=hash('sha256',json_encode(['manager_prepared_policy_v1',$id,$policy['binding']],JSON_THROW_ON_ERROR));
                 // A renewal is a new immutable work item, never an overwrite of
@@ -426,7 +435,7 @@ final class ManagerPreparedReplyService
     }
 
     /** Canonical authorization is repeated before exposing each private context. */
-    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false): array
+    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false, bool $fast = false): array
     {
         try {
             $pdo = ConversationDb::connection();
@@ -438,10 +447,11 @@ final class ManagerPreparedReplyService
             $knowledge = $snapshot['company_knowledge'];
             // Only this explicit context read may fetch supported public cards.
             // snapshotFor has already committed its short read-only transaction.
+            $budget = $automatic && $fast ? new ManagerDraftMaterialBudget() : null;
             $input = ManagerAiDraftService::prepareInput($snapshot['context'], $knowledge,
-                static fn(): ManagerSelectionSnapshot => ManagerSelectionSnapshot::read($snapshot, $selectionTransport),
+                static fn(): ManagerSelectionSnapshot => ManagerSelectionSnapshot::read($snapshot, $selectionTransport, $budget),
                 $snapshot['reference_context'] ?? null,
-                isset($snapshot['photo_context'])?static fn(array $context):?array=>$snapshot['photo_context']->read($context):null);
+                isset($snapshot['photo_context'])?static fn(array $context):?array=>$snapshot['photo_context']->read($context, budget:$budget):null);
             if (isset($input['error'])) return self::failure('context_unavailable');
             // Network I/O must not expose a now-revoked/edited/expired job.
             $fresh = self::load($pdo, $jobId);

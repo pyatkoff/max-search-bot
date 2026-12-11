@@ -11,7 +11,7 @@ final class ManagerSelectionSnapshot
     public const VERSION = 1;
     private function __construct(private readonly string $binding, private readonly array $data, private readonly array $completeIds) {}
 
-    public static function read(array $authorized, ?callable $transport = null): self
+    public static function read(array $authorized, ?callable $transport = null, ?ManagerDraftMaterialBudget $budget = null): self
     {
         $context = $authorized['context'] ?? [];
         $sourceLimitReached = count($authorized['selection_sources'] ?? []) > 40;
@@ -29,8 +29,10 @@ final class ManagerSelectionSnapshot
         }
         $urls = array_slice(array_keys($groups), -2);
         $received = [];
-        if ($urls) {
-            try { $received = ($transport ?? [self::class,'fetch'])($urls); }
+        $attempted = 0;
+        if ($urls && $budget?->remainingMilliseconds() !== 0) {
+            $attempted = count($urls);
+            try { $received = $transport === null ? self::fetch($urls, $budget) : $transport($urls); }
             catch (Throwable $ignored) { $received = []; }
         }
         $observed = gmdate('Y-m-d\TH:i:s\Z'); $snapshots = []; $completeUrls = [];
@@ -68,8 +70,8 @@ final class ManagerSelectionSnapshot
             $completeIds[$id] = ($completeIds[$id] ?? true) && $source['url'] !== null && !empty($completeUrls[$source['url']]);
         }
         return new self($binding, ['selection_snapshots'=>$snapshots,
-            'selection_coverage'=>['supported_unique_links'=>count($groups),'links_attempted'=>count($urls),
-                'links_omitted'=>max(0,count($groups)-count($urls)), 'unsupported_links'=>count(array_filter($sources,static fn($s)=>$s['url']===null)),
+            'selection_coverage'=>['supported_unique_links'=>count($groups),'links_attempted'=>$attempted,
+                'links_omitted'=>max(0,count($groups)-$attempted), 'unsupported_links'=>count(array_filter($sources,static fn($s)=>$s['url']===null)),
                 'source_limit_reached'=>$sourceLimitReached]],
             $sourceLimitReached ? [] : array_keys(array_filter($completeIds)));
     }
@@ -92,22 +94,28 @@ final class ManagerSelectionSnapshot
     private static function length(string $text): int { return (int)preg_match_all('/./us',$text); }
 
     /** Fixed-service HTTPS only; no credentials, redirects, proxy, cookies or retries. */
-    private static function fetch(array $urls): array
+    private static function fetch(array $urls, ?ManagerDraftMaterialBudget $budget): array
     {
         if (!function_exists('curl_multi_init')) return [];
-        $records = @dns_get_record('qui-quo.ru', DNS_A);
+        $addresses = $budget === null
+            ? array_column(@dns_get_record('qui-quo.ru', DNS_A) ?: [], 'ip')
+            : $budget->resolve('qui-quo.ru', DNS_A);
         $ip = null;
-        foreach (is_array($records)?$records:[] as $record) if (self::publicAddress($record['ip']??'')) { $ip=$record['ip']; break; }
+        foreach ($addresses as $address) if (self::publicAddress($address)) { $ip=$address; break; }
         if ($ip === null) return [];
         $multi = curl_multi_init(); $handles = []; $buffers = []; $types = []; $out = [];
         try {
             foreach ($urls as $index=>$url) {
                 if (ManagerSelectionLinks::canonical($url) !== $url) continue;
+                $timeouts = $budget === null
+                    ? [CURLOPT_CONNECTTIMEOUT_MS=>500, CURLOPT_TIMEOUT_MS=>1400]
+                    : $budget->curlOptions(500, 1400, pinned:true);
+                if ($timeouts === null) break;
                 $h = curl_init($url); if ($h === false) continue;
                 $buffers[$index] = ''; $types[$index] = '';
                 $ok = curl_setopt_array($h, [CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROXY=>'',
                     CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
-                    CURLOPT_RESOLVE=>['qui-quo.ru:443:'.$ip], CURLOPT_CONNECTTIMEOUT_MS=>500, CURLOPT_TIMEOUT_MS=>1400,
+                    CURLOPT_RESOLVE=>['qui-quo.ru:443:'.$ip],
                     CURLOPT_MAXFILESIZE=>ManagerSelectionPageParser::MAX_BYTES, CURLOPT_ENCODING=>'',
                     CURLOPT_USERAGENT=>'AnyTour-Manager-Selection-Reader/1.0', CURLOPT_HTTPHEADER=>['Accept: text/html'],
                     CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk) use (&$buffers,$index): int {
@@ -117,15 +125,16 @@ final class ManagerSelectionSnapshot
                     CURLOPT_HEADERFUNCTION=>static function($handle,string $line) use (&$types,$index): int {
                         if (stripos($line,'Content-Type:')===0) $types[$index]=trim(substr($line,13));
                         return strlen($line);
-                    }]);
+                    }] + $timeouts);
                 if (!$ok || curl_multi_add_handle($multi,$h)!==CURLM_OK) { curl_close($h); continue; }
                 $handles[$index] = $h;
             }
             $deadline = hrtime(true)+1600000000;
             do {
                 $code = curl_multi_exec($multi,$running);
-                if ($code!==CURLM_OK || !$running || hrtime(true)>$deadline) break;
-                if (curl_multi_select($multi,0.05)===-1) usleep(1000);
+                $remaining = $budget?->remainingMilliseconds() ?? max(0, intdiv($deadline - hrtime(true), 1_000_000));
+                if ($code!==CURLM_OK || !$running || $remaining===0) break;
+                if (curl_multi_select($multi,min(50,$remaining)/1000)===-1) usleep(1000);
             } while (true);
             $finished = [];
             while ($info=curl_multi_info_read($multi)) {
