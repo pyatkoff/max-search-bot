@@ -85,6 +85,24 @@ check('focus restores the saved selection after an unfocused native reset and an
   editor.fire('focus');
   assert.equal(editor.selectionStart,4);
 });
+check('releasing Tab restores a range reset after focus and does not override later edits',()=>{
+  const {editor,threads}=fixture();
+  editor.value='Привет, турист!';
+  editor.setSelectionRange(2,7,'backward');
+  threads[1].fire('click');
+  threads[0].fire('click');
+  editor.fire('focus');
+  editor.setSelectionRange(0,0,'none');
+  editor.fire('keyup',{key:'Tab'});
+  assert.deepEqual([editor.selectionStart,editor.selectionEnd,editor.selectionDirection],[2,7,'backward']);
+  threads[1].fire('click');
+  threads[0].fire('click');
+  editor.fire('focus');
+  editor.fire('keydown',{key:'ArrowRight'});
+  editor.setSelectionRange(7,7,'none');
+  editor.fire('keyup',{key:'Tab'});
+  assert.equal(editor.selectionStart,7);
+});
 check('reading position is separate for each thread and survives the mobile list and Ideas',()=>{
   const {threads,buttons,back,scroller}=fixture();
   threads[0].fire('click');

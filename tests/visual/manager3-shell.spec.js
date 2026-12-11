@@ -149,12 +149,18 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     await page.setViewportSize({width,height});
     const {unexpected,errors} = await setup(page,m3Server);
     const editor = page.locator('#m3-demo-draft');
+    const history = page.locator('.m3-messages');
     const open = async (id) => {
       await thread(page,id).click();
       await expect(editor).toBeVisible();
       await expect(editor).not.toBeFocused();
     };
     const leave = async () => {if (mobile) await back(page).click();};
+    const focusEditor = async () => {
+      await history.focus();
+      await page.keyboard.press('Tab');
+      await expect(editor).toBeFocused();
+    };
 
     await open(0);
     await expect(editor).toHaveAccessibleName('Демо-черновик · не отправляется');
@@ -180,7 +186,7 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     await leave();
     await open(0);
     measured.restored = await selection(editor);
-    await editor.focus();
+    await focusEditor();
     measured.restoredOnFocus = await selection(editor);
     expect.soft(measured.restoredOnFocus).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
     await page.getByRole('button',{name:'Идеи',exact:true}).click();
@@ -192,7 +198,7 @@ for (const [width,height] of [[390,420],[1440,900]]) {
     await open(1);
     await expect(editor).toHaveValue('Второй синтетический черновик');
     measured.otherRestored = await selection(editor);
-    await editor.focus();
+    await focusEditor();
     measured.otherRestoredOnFocus = await selection(editor);
     expect.soft(measured.otherRestoredOnFocus).toMatchObject({selectionStart:4,selectionEnd:4});
     await testInfo.attach('draft-selection-measurement',{body:JSON.stringify(measured),contentType:'application/json'});

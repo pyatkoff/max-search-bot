@@ -33,6 +33,7 @@
   const readingPositions=new Map();
   let activeThread='0';
   let pendingSelection=null;
+  let enteringSelection=null;
 
   function rememberSelection(){
     if(editor)pendingSelection??=[editor.selectionStart,editor.selectionEnd,editor.selectionDirection];
@@ -42,9 +43,17 @@
     editor.value='';
     editor.addEventListener('focus',()=>{
       // Chromium can collapse a range after the thread click, before the editor receives focus.
-      if(pendingSelection)editor.setSelectionRange(...pendingSelection);
+      enteringSelection=pendingSelection;
       pendingSelection=null;
+      if(enteringSelection)editor.setSelectionRange(...enteringSelection);
     });
+    editor.addEventListener('keyup',event=>{
+      // WebKit can reset the range after the focus handler during native Tab navigation.
+      if(event.key==='Tab'&&enteringSelection)editor.setSelectionRange(...enteringSelection);
+      enteringSelection=null;
+    });
+    editor.addEventListener('keydown',()=>{enteringSelection=null});
+    editor.addEventListener('blur',()=>{enteringSelection=null});
   }
 
   function switchDraft(next){
@@ -110,6 +119,7 @@
     drafts.clear();
     readingPositions.clear();
     pendingSelection=null;
+    enteringSelection=null;
     if(editor)editor.value='';
   });
   addEventListener('pageshow',event=>{if(event.persisted)location.replace('/manager/manager3-preview.php')});
