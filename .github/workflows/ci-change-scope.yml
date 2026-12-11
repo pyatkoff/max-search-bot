@@ -41,10 +41,15 @@ jobs:
       - name: Verify CI selection rules
         if: github.event_name != 'pull_request' || !contains(fromJSON('["Workspace V2 visual QA","Workspace incoming sound","Channel post context"]'), github.workflow)
         run: |
-          node tests/run_ci_change_scope_regression.js
-          node tests/check_ci_public_manifest_scope.js
-          node tests/check_ci_selection_style_scope.js
-          node tests/run_oauth_browser_report_regression.js
+          # Separate temporary repositories. Wait for both lanes before selecting a scope.
+          node tests/run_ci_change_scope_regression.js &
+          scope_pid=$!
+          status=0
+          node tests/check_ci_public_manifest_scope.js || status=$?
+          node tests/check_ci_selection_style_scope.js || status=$?
+          node tests/run_oauth_browser_report_regression.js || status=$?
+          wait "$scope_pid" || status=$?
+          if (( status != 0 )); then exit "$status"; fi
           python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
           python3 tests/check_ci_workflow_scopes.py
       - name: Select from the complete base and head diff
