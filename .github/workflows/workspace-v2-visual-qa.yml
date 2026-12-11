@@ -93,6 +93,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
       - name: Verify the prepared native runtime
         run: |
           chown "$(id -u):$(id -g)" "$HOME"

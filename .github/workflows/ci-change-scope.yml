@@ -31,7 +31,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Keep all parents and trees for the base/head checks. Git can
+          # fetch individual historical files for content comparisons.
           fetch-depth: 0
+          filter: blob:none
       # Every PR has required regression on this same merge commit. Only its
       # scope call owns the identical policy selftests; these three known
       # companions still run the selector. Manual/unknown callers validate.

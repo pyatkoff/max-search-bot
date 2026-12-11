@@ -28,6 +28,14 @@ def gate_passes(job, env, step_name=None):
 # Required regression owns PR policy validation. Known companions omit only
 # the identical selftest prelude, never their selector or native checks.
 scope_steps = load('ci-change-scope.yml')['jobs']['scope']['steps']
+for stage, steps in [('CI scope', scope_steps), ('visual selection', visual['selection']['steps'])]:
+    checkout_steps = [step for step in steps if step.get('uses') == 'actions/checkout@v4']
+    check(len(checkout_steps) == 1, stage + ' must use one checkout')
+    options = checkout_steps[0].get('with', {})
+    check(str(options.get('fetch-depth')) == '0' and options.get('filter') == 'blob:none',
+          stage + ' needs complete commit and tree history with file contents fetched on demand')
+    check('ref' not in options and 'sparse-checkout' not in options,
+          stage + ' needs the complete event checkout')
 policy_steps = [step for step in scope_steps if step.get('name') == 'Verify CI selection rules']
 check(len(policy_steps) == 1, 'exactly one canonical policy validation step')
 policy = policy_steps[0]
