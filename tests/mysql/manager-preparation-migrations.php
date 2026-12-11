@@ -442,11 +442,12 @@ require __DIR__.'/modeled-conversion-stream.php';
 // Independent archive fixture follows the existing disposable-suite cleanup.
 require __DIR__.'/archive-research-read.php';
 
-// Real budgeted bearer, dispatcher and saved-reader path in a separate disposable database.
-require __DIR__.'/modeled-conversion-status-auth.php';
-
-// Isolated read-only acquisition statistics on a new disposable database.
-require __DIR__.'/modeled-conversion-acquisition.php';
+// The MySQL matrix runs forecast auth in queues and acquisition in regional-access.
+// Keep the full set when developers run this file directly.
+if (getenv('MYSQL_TEST_GROUP') !== 'migrations' || array_slice($argv, 1) !== ['--split-modeled-readers']) {
+    require __DIR__.'/modeled-conversion-status-auth.php';
+    require __DIR__.'/modeled-conversion-acquisition.php';
+}
 
 // The current-dialogue reader owns an isolated fixture lifecycle and class scope.
 $dialogueReadCommand=escapeshellarg(PHP_BINARY).' '.escapeshellarg(dirname(__DIR__).'/run_dialogue_review_read_regression.php').' --mysql';
