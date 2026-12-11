@@ -53,7 +53,11 @@ function manager3Render(string $css, string $js): void
         <div class="m3-messages" tabindex="0" aria-label="Демонстрационная история">
           <div class="m3-messages-inner"><p class="m3-date">Сегодня</p><p class="m3-bubble" id="m3-msg-in">Добрый день! Хотим в Турцию в июне, двое взрослых и ребёнок. Желательно хороший пляж.</p><p class="m3-bubble m3-out" id="m3-msg-out">Ирина, здравствуйте! Подскажите, из какого города планируете вылет?</p><p class="m3-bubble" id="m3-msg-last">Из Москвы, ориентируемся на 200–220 тысяч.</p></div>
         </div>
-        <div class="m3-preview-footer"><p>Переписка пока доступна в рабочем кабинете.</p><a href="/manager2/">Открыть Manager2 <span aria-hidden="true">↗</span></a></div>
+        <div class="m3-demo-editor">
+          <label for="m3-demo-draft">Демо-черновик · не отправляется</label>
+          <textarea id="m3-demo-draft" rows="2" maxlength="4000" autocomplete="off" spellcheck="false" placeholder="Только тестовый текст" aria-describedby="m3-demo-draft-note"></textarea>
+          <div class="m3-demo-editor-note"><p id="m3-demo-draft-note">Не вводите данные клиентов.</p><a href="/manager2/">Открыть Manager2 <span aria-hidden="true">↗</span></a></div>
+        </div>
       </section>
     </section>
     <section class="m3-ideas" data-panel="ideas" aria-label="Идеи" hidden>

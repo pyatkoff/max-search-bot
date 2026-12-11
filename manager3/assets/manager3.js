@@ -35,9 +35,25 @@
   ];
   const threads=[...document.querySelectorAll('[data-demo-thread]')];
   const scroller=document.querySelector('.m3-messages');
+  // M3.2 synthetic preparation: drafts stay only in this page, isolated by demo thread.
+  const editor=document.getElementById('m3-demo-draft');
+  const drafts=new Map();
+  let activeThread='0';
+  if(editor)editor.value='';
+  function switchDraft(next){
+    if(!editor||next===activeThread)return;
+    drafts.set(activeThread,{value:editor.value,start:editor.selectionStart,end:editor.selectionEnd,direction:editor.selectionDirection});
+    const draft=drafts.get(next)||{value:'',start:0,end:0,direction:'none'};
+    activeThread=next;
+    editor.value=draft.value;
+    editor.setSelectionRange(draft.start,draft.end,draft.direction);
+  }
   function openThread(button){
-    const row=examples[Number(button.dataset.demoThread)];
+    const next=button.dataset.demoThread;
+    if(!/^[012]$/.test(next))return;
+    const row=examples[Number(next)];
     if(!row)return;
+    switchDraft(next);
     for(const thread of threads)thread.setAttribute('aria-pressed',String(thread===button));
     for(const [id,value] of [['m3-chat-avatar',row[0][0]],['m3-chat-name',row[0]],['m3-chat-channel',row[1]],['m3-msg-in',row[2]],['m3-msg-out',row[3]],['m3-msg-last',row[4]]])document.getElementById(id).textContent=value;
     body.dataset.mobile='chat';scroller.scrollTop=scroller.scrollHeight;
@@ -48,5 +64,6 @@
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){menu.open=false;menu.querySelector('summary').focus()}});
   // Reload/back must re-enter the server admission route, never mint a second cookie.
   if(location.pathname==='/manager/manager3-preview.php')history.replaceState(null,'','/manager3/');
+  addEventListener('pagehide',()=>{drafts.clear();if(editor)editor.value=''});
   addEventListener('pageshow',event=>{if(event.persisted)location.replace('/manager/manager3-preview.php')});
 })();
