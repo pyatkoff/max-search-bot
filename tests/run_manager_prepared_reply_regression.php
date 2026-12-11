@@ -1020,14 +1020,25 @@ function preparedReplySolAutomatic(): void
     $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel)
         VALUES (7,101,'outbound','ai','Менеджер подключится.','2026-10-19 10:02:00','max')");
     $inFlight=ManagerAutomaticDraftService::request(101,6);
-    $result=ManagerAutomaticDraftService::run($inFlight,true,static function()use($take,$draft):array{
+    $probeIsReadOnly=false;
+    $result=ManagerAutomaticDraftService::run($inFlight,true,static function()use($take,$draft,$pdo,&$probeIsReadOnly):array{
         $take();
+        $writes=$pdo->cacheWrites;
+        $probeIsReadOnly=
+            ManagerAutomaticDraftService::suggestionStatus(101,1,7)===['draft_suggestion'=>null,'ghost_pending'=>true]
+            &&ManagerAutomaticDraftService::suggestionStatus(101,1,6)===['draft_suggestion'=>null,'ghost_pending'=>false]
+            &&$pdo->cacheWrites===$writes;
         return $draft();
     });
+    preparedReplyCheck('taking the chat during generation can poll the exact transcript after the handoff notice',$probeIsReadOnly);
+    $suggestion=ManagerAutomaticDraftService::suggestionStatus(101,1,7);
     preparedReplyCheck('taking the chat during generation keeps the same result and new input invalidates it',
         $result['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,5)===null
-        &&(ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?'
-        &&(ManagerAutomaticDraftService::suggestion(101,1,7)['last_tourist_message_id']??null)===6);
+        &&$suggestion['ghost_pending']===false
+        &&($suggestion['draft_suggestion']['draft']??null)==='Откуда вылет?'
+        &&($suggestion['draft_suggestion']['last_tourist_message_id']??null)===6
+        &&($suggestion['draft_suggestion']['latest_message_id']??null)===7
+        &&ManagerAutomaticDraftService::suggestion(101,2,7)===null);
 
     $pdo=preparedReplyFixture('max');
     preparedReplyShiftInboundClock($pdo);
@@ -1064,6 +1075,10 @@ function preparedReplySolAutomatic(): void
         $failed===['state'=>'failed','calls'=>2,'fallback'=>1]
         &&ManagerAutomaticDraftService::suggestionStatus(101,1,2)===['draft_suggestion'=>null,'ghost_pending'=>false]
         &&$pdo->cacheWrites===$writes);
+    $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel)
+        VALUES (3,101,'outbound','ai','Менеджер подключится.','2026-10-19 10:02:00','max')");
+    preparedReplyCheck('a later service notice cannot restart polling for a retired job',
+        ManagerAutomaticDraftService::suggestionStatus(101,1,3)===['draft_suggestion'=>null,'ghost_pending'=>false]);
 }
 
 function preparedReplyGhostAudit(): void

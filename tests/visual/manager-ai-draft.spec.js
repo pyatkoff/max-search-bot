@@ -13,7 +13,7 @@ const visualPreparedAt=new Date().toISOString();
 const prepared=(changes={})=>proposal({prepared:true,prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),source:'chatgpt',draft_id:null,...changes});
 // Render the actual PHP shell and canonical assets. Every identity, message,
 // proposal and HTTP response in this fixture is synthetic and stays in loopback.
-async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null}={}){
+async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,handoffNotice=false}={}){
   const calls=[],unexpected=[],errors=[],messages=new Map(),suggestions=new Map();
   let preparationHandler=null;const personal=require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();
   let profileHandler=null,profileRevision='1'.repeat(64);const profiles=new Map(),handoffContexts=new Map();
@@ -26,6 +26,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
   const conversation=id=>({id,request_kind:unsupportedProject?'device_repair':'travel',...(unsupportedProject?{project_key:'iphone_repair'}:profilePanel?{project_key:'anytour'}:{}),status:owner&&id===11?ownerState:'manager',manager_id:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?9:7,manager_name:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?'Другой менеджер':'Мария',channel:unsupportedProject||blocked&&id===11?'max':'telegram',display_name:id===11?'Анна Морозова':'Алексей Иванов',...(blocked&&id===11?{delivery_failure_category:deliveryBlocked?'suspended':null}:{})});
   const assistantItem=()=>({conversation_id:11,display_name:'Анна Морозова',channel:'max',project_key:'anytour',project_name:'AnyTour',manager_name:'Другой менеджер',last_message_at:'2026-10-17T12:00:00Z',delivery_suspended:deliveryBlocked,delivery_notice:deliveryBlocked?'Ответ станет доступен после новой активности клиента.':null,operational:{awaiting_manager_reply:true,due_task:manualTask},tasks:manualTask?[{id:901,title:'Проверить вручную сохранённый документ',status:'open',due_state:'overdue',overdue:true,due_at_utc:'2026-10-17 13:00:00',is_pinned:false}]:[],recommendation:deliveryBlocked?{revision:'1'.repeat(64),next_action:'answer_question',reason:'Противоречивая рекомендация из старого снимка',checks:[],prepared_at:prepared().prepared_at,expires_at:new Date(Date.now()+3600000).toISOString(),latest_message_id:35,evidence_message_ids:[35],history_incomplete:false,decision:null}:null});
   for(const id of [11,12])messages.set(id,Array.from({length:35},(_,i)=>({id:i+1,sender_type:i%3?'customer':'manager',manager_id:i%3?null:7,text:'Синтетическое сообщение '+(i+1)+'. Обсуждаем пожелания к поездке.',created_at:'2026-10-17 12:00:00'})));
+  if(handoffNotice)messages.get(11).push({id:36,sender_type:'ai',text:'Менеджер подключится.',created_at:'2026-10-17 12:00:01'});
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url()),method=request.method();
@@ -271,14 +272,14 @@ async function refreshGhost(page,state,id,changes={}){
   state.suggestions.set(11,nativeSuggestion(id,changes));
   await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
 }
-for(const width of [390,1440])test('Native Ghost Text checks readiness without reloading the transcript '+width,async({page})=>{
+for(const width of [390,1440])test('Native Ghost Text checks readiness after the handoff notice without reloading the transcript '+width,async({page})=>{
   await page.setViewportSize({width,height:900});
   let probes=0;
-  const state=await setup(page,{nativeGhost:true,ghostProbe:async data=>{
+  const state=await setup(page,{nativeGhost:true,handoffNotice:true,ghostProbe:async data=>{
     ++probes;
-    expect([data.conversation_id,data.latest_message_id]).toEqual([11,35]);
+    expect([data.conversation_id,data.latest_message_id]).toEqual([11,36]);
     return probes===1?{ok:true,ghost_pending:true,draft_suggestion:null}
-      :{ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{latest_message_id:35})};
+      :{ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{latest_message_id:36})};
   }});
   const ghost=page.locator('.m2ReplyGhost'),reply=page.locator('#replyText');
   const detailCount=()=>state.calls.filter(x=>x.path==='/manager/api.php'&&x.action==='detail').length;
@@ -287,7 +288,7 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness without r
   expect(probes).toBe(2);
   expect(detailCount()).toBe(before);
   await expect(reply).toHaveValue('');
-  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35]]);
   clean(state);
 });
 for(const width of [390,1440])test('Native Ghost Text gates transcript freshness, manual draft and attachments '+width,async({page})=>{
