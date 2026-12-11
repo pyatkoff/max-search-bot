@@ -438,6 +438,43 @@ for(const width of [390,1440])test('Native Ghost Text gates transcript freshness
   await refreshGhost(page,state,40,{next_action:'no_contact'});await expect(ghost).toBeHidden();
   clean(state);
 });
+test('Native Ghost Text measures controls once per input and remeasures text only on wrap',async({page},testInfo)=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const state=await setup(page,{nativeGhost:true}),ghost=page.locator('.m2ReplyGhost');
+  await refreshGhost(page,state,36);
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+  const samples=await page.evaluate(()=>{
+    const form=document.querySelector('#composer'),reply=document.querySelector('#replyText');
+    const buttons=[...form.querySelector('.composerActions').children],measure=form.querySelector('.m2ReplyMeasure');
+    const height=Object.getOwnPropertyDescriptor(Element.prototype,'scrollHeight').get;
+    let bounds=0,heights=0;
+    for(const button of buttons){
+      const read=button.getBoundingClientRect.bind(button);
+      button.getBoundingClientRect=()=>{bounds++;return read()};
+    }
+    Object.defineProperty(measure,'scrollHeight',{configurable:true,get(){heights++;return height.call(this)}});
+    try{
+      return ['Д','Да','Дата','Дата\nвылета','тур '.repeat(80),''].map(value=>{
+        bounds=heights=0;
+        reply.value=value;reply.dispatchEvent(new Event('input',{bubbles:true}));
+        return {buttons:buttons.length,bounds,heights,multiline:form.classList.contains('m2ReplyMultiline'),
+          hidden:form.querySelector('.m2ReplyGhost').hidden,preserved:reply.value===value,emptyMeasure:measure.textContent===''};
+      });
+    }finally{
+      delete measure.scrollHeight;
+      for(const button of buttons)delete button.getBoundingClientRect;
+    }
+  });
+  await testInfo.attach('composer-layout-reads',{body:JSON.stringify(samples),contentType:'application/json'});
+  expect(samples.map(s=>s.multiline)).toEqual([false,false,false,true,true,true]);
+  expect(samples.map(s=>s.hidden)).toEqual([true,true,true,true,true,false]);
+  expect(samples.every(s=>s.preserved&&s.emptyMeasure)).toBe(true);
+  expect(samples.every(s=>s.buttons>0&&s.bounds===s.buttons)).toBe(true);
+  expect(samples.map(s=>s.heights)).toEqual([1,1,1,1,2,1]);
+  await expect(ghost).toBeVisible();
+  clean(state);
+});
 test('Native Ghost Text preserves Tab after IME cancellation until the suggestion is visible',async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   // CSS transitions use a separate timeline from the paused animation frames.
