@@ -32,24 +32,6 @@ final class Manager3PreviewAccess
 
     public static function serve(string $app): void
     {
-        header('Cache-Control: no-store');
-        header('Vary: Cookie');
-        header('X-Robots-Tag: noindex, nofollow');
-        header('X-Content-Type-Options: nosniff');
-        if (($_SERVER['SCRIPT_NAME'] ?? '') !== '/manager/manager3-preview.php') {
-            http_response_code(404); return;
-        }
-        if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','HEAD'], true)) {
-            http_response_code(405); header('Allow: GET, HEAD'); return;
-        }
-        // A missing cookie is only a fast refusal, never an identity assertion.
-        if (!isset($_COOKIE['anytour_manager_panel']) || !is_string($_COOKIE['anytour_manager_panel']) ||
-            $_COOKIE['anytour_manager_panel'] === '') {
-            self::refuse(); return;
-        }
-        require_once $app.'/config.php';
-        require_once $app.'/manager/lib/ManagerHttp.php';
-        ManagerHttp::start();
         // PHP's session cache limiter may replace the pre-session header.
         // Keep the protected preview explicitly no-store without changing Manager2 session policy.
         header('Cache-Control: no-store');
