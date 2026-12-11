@@ -73,9 +73,10 @@ final class DevelopmentWorkMcpAdapter
                         'required'=>['decision_sha256','readback_sha256','reviewer_run_id'],'additionalProperties'=>false]],
                 ['queue_id','task_id','spec_sha256','expected_plan_sha256','expected_pending_event_id','decision'],false],
 
-            ['development_work_handoff_preflight','Read bounded administrative recovery metadata for an exact historical DEV connection and the current authenticated caller, both proven to belong to the same active project administrator. Expected caller is an equality CAS, never a credential selector. Returned event identity is a retirement CAS, never signed pending evidence or dispatch permission. No row, acknowledgement, deadline, grant or worker changes.',
+            ['development_work_handoff_preflight','Read bounded administrative recovery metadata for an exact historical DEV connection and the current authenticated caller, both proven to belong to the same active project administrator. Expected caller is an equality CAS, never a credential selector. Returned event identity is a retirement CAS, never signed pending evidence or dispatch permission. No row, acknowledgement, deadline, grant or worker changes. Optional inspect_existing_handoff reads the already-transferred queue and grant-pair metadata without authorizing another handoff.',
                 ['queue_id'=>$id,'old_connection_id'=>['type'=>'string','pattern'=>'^[a-f0-9]{32}$'],
-                    'expected_caller_connection_id'=>['type'=>'string','pattern'=>'^[a-f0-9]{32}$']],
+                    'expected_caller_connection_id'=>['type'=>'string','pattern'=>'^[a-f0-9]{32}$'],
+                    'inspect_existing_handoff'=>['type'=>'boolean','const'=>true]],
                 ['queue_id','old_connection_id','expected_caller_connection_id'],true],
             ['development_work_handoff_connection','Atomically retire exactly one original READY unclaimed task as blocked administrative metadata and hand queue authority to the actual authenticated same-admin DEV caller. Require exact saved preflight CAS, a completed independent retirement decision/readback and a private check of unresolved work or dispatch intent. The target cannot be selected. Reject claims, runs, work UNKNOWN, receipts, plan appends, prior retirement, other items or caller drift. Preserve history and configuration UNKNOWN. Retirement is never worker acceptance and never satisfies dependencies. No callback, worker, native configuration or replacement plan is created. A matching recorded intent reads back without another mutation.',
                 ['queue_id'=>$id,'task_id'=>$id,'spec_sha256'=>$sha,'expected_plan_sha256'=>$sha,
@@ -155,8 +156,10 @@ final class DevelopmentWorkMcpAdapter
                 if (in_array($operation,['handoff_preflight','handoff_connection'],true)) {
                     require_once __DIR__.'/DevelopmentWorkConnectionAuthority.php';
                     $authority=new DevelopmentWorkConnectionAuthority($this->pdo,$this->clock);
-                    $proof=static fn(string $old,int $actor,bool $recorded):bool=>$recorded
-                        ?$authority->assertCurrent($actor,$connection):$authority->assertPair($actor,$old,$connection);
+                    $proof=($args['inspect_existing_handoff']??false)===true
+                        ?static fn(string $old,int $actor,bool $recorded):array=>$authority->recoveryPair($actor,$old,$connection)
+                        :static fn(string $old,int $actor,bool $recorded):bool=>$recorded
+                            ?$authority->assertCurrent($actor,$connection):$authority->assertPair($actor,$old,$connection);
                     $result=$this->store->$operation(...[...$arguments,$proof]);
                 } else $result=$this->store->$operation(...$arguments);
             }

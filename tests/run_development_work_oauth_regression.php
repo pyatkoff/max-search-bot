@@ -99,6 +99,30 @@ try {
     $refreshed=$oauth->exchange($refresh);
     devOauthCheck('ordinary refresh preserves exact development capability and family',$refreshed['scope']===$devScope
         &&$oauth->connectionForBearer('Bearer '.$refreshed['access_token'])===$connections['dev']);
+    require_once dirname(__DIR__).'/services/DevelopmentWorkConnectionAuthority.php';
+    $retiredToken=$oauth->exchange(devOauthCode($oauth,$client,$devScope));
+    $retiredFamily=$oauth->connectionForBearer('Bearer '.$retiredToken['access_token']);
+    $expiry=$pdo->prepare('UPDATE manager_preparation_oauth_grants SET expires_at=? WHERE grant_id=?');
+    $expiry->execute([$now-1,$retiredFamily]);
+    $reader=new DevelopmentWorkConnectionAuthority($pdo,$clock);
+    $pinnedChanges=(int)$pdo->query('SELECT total_changes()')->fetchColumn();
+    $pair=$reader->recoveryPair(1,$retiredFamily,$connections['dev']);
+    devOauthCheck('historical DEV grant expiration is read from the exact canonical pair',
+        $pair['old_expired']===true&&$pair['old_expires_at']===gmdate('Y-m-d\TH:i:s\Z',$now-1)
+        &&$pair['same_admin_and_project']===true&&$pair['target_active']===true&&$pair['old_revoked_at']===null);
+    try {
+        $reader->recoveryPair(1,$retiredFamily,$connections['hotel']);
+        devOauthCheck('target without DEV scope is denied',false);
+    } catch (DomainException $expected) {
+        devOauthCheck('target without DEV scope is denied',true);
+    }
+    try {
+        $reader->recoveryPair(1,$connections['dev'],$retiredFamily);
+        devOauthCheck('expired target is denied',false);
+    } catch (DomainException $expected) {
+        devOauthCheck('expired target is denied',true);
+    }
+    devOauthCheck('grant pair inspection performs no write',$pinnedChanges===(int)$pdo->query('SELECT total_changes()')->fetchColumn());
     $legacyCalls=0;$hotelCalls=0;$developmentCalls=0;$developmentArguments=[];
     $legacyStore=static function(string $operation,array $args) use (&$legacyCalls):array {++$legacyCalls;return ['jobs'=>[]];};
     $hotelStore=static function(string $operation,array $args) use (&$hotelCalls):array {++$hotelCalls;return ['ok'=>true,'operation'=>$operation];};

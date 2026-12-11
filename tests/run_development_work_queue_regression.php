@@ -864,6 +864,30 @@ $before=$handoffSnapshot($pdo);$writeCount=count($pdo->writes);
 $again=$q->handoff_connection(1,str_repeat('c',32),$handoff,$handoffProof);
 devAssert($again['handoff_status']==='already_recorded'&&$before===$handoffSnapshot($pdo)&&$writeCount===count($pdo->writes),
     'exact_handoff_readback_is_idempotent_without_any_row_mutation');
+$inspectionArgs=['queue_id'=>'DEV','old_connection_id'=>str_repeat('c',32),
+    'expected_caller_connection_id'=>str_repeat('e',32),'inspect_existing_handoff'=>true];
+$pair=['same_admin_and_project'=>true,'target_active'=>true,'old_expired'=>true,'observed_at'=>'2026-12-11T12:00:00Z'];
+$inspectProof=static fn(string $old,int $admin,bool $recorded): array =>
+    $old===str_repeat('c',32)&&$admin===1&&!$recorded?$pair:[];
+$inspection=$q->handoff_preflight(1,str_repeat('e',32),$inspectionArgs,$inspectProof);
+devAssert($inspection['last_handoff_sha256']===$current['last_connection_handoff']['handoff_sha256']
+    &&$inspection['state']==='blocked'&&$inspection['busy_or_unresolved']===false
+    &&$inspection['grant_pair']['old_expired']===true&&$inspection['dispatch_allowed']===false
+    &&$inspection['active_pending_rows_old']===0&&$inspection['active_pending_rows_target']===0
+    &&$inspection['host_delivery_verified']===null,'existing handoff inspection returns metadata without dispatch evidence');
+devAssert($before===$handoffSnapshot($pdo)&&$writeCount===count($pdo->writes),'existing handoff inspection preserves every row');
+$wrongOwner=array_replace($inspectionArgs,['old_connection_id'=>str_repeat('a',32)]);
+devReject(fn()=>$q->handoff_preflight(1,str_repeat('e',32),$wrongOwner,$inspectProof),
+    DomainException::class,'existing handoff inspection refuses stale source binding');
+devReject(fn()=>$q->handoff_preflight(2,str_repeat('e',32),$inspectionArgs,$inspectProof),
+    DomainException::class,'existing handoff inspection refuses another administrator');
+$readCount=0;
+$changedProof=static function()use(&$readCount,$pair):array {
+    return ++$readCount===1?$pair:array_replace($pair,['old_expired'=>false]);
+};
+devReject(fn()=>$q->handoff_preflight(1,str_repeat('e',32),$inspectionArgs,$changedProof),
+    DomainException::class,'existing handoff inspection refuses changed grant metadata');
+devAssert($before===$handoffSnapshot($pdo)&&$writeCount===count($pdo->writes),'existing handoff inspection refusals preserve every row');
 devReject(fn()=>$q->status(1,str_repeat('a',32),'DEV'),DomainException::class,'former_connection_never_gains_current_owned_status');
 devReject(fn()=>$q->claim(1,str_repeat('a',32),['queue_id'=>'DEV','task_id'=>'A','spec_sha256'=>$handoff['spec_sha256'],
     'claim_key'=>str_repeat('b',64),'expected_pending_event_id'=>$handoff['expected_pending_event_id']]),DomainException::class,

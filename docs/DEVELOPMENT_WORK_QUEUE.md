@@ -383,6 +383,21 @@ The normal deployment HTTP smoke also makes one fixed anonymous request to
 existing unauthorized marker. It sends no authentication, reads no protected
 snapshot and establishes neither ordinary cron provenance nor model quality.
 
+## Inspection of an already-transferred queue
+
+The existing `development_work_handoff_preflight` can accept
+`inspect_existing_handoff: true` for the connected target. It compares the
+bearer-derived target with the expected caller and verifies both grants against
+the same active AnyTour administrator and project. The specified old connection
+must still own the queue and have a valid prior handoff and retirement receipt.
+
+This read reports the server observation time, old grant expiration and
+revocation, target activity, plan and prior handoff digests, unresolved-work
+state, any frozen server-control binding, and active pending-subscription row
+counts. Subscription metadata leaves HOST delivery unknown. A terminal
+server-control binding stays historical evidence tied to the original owner.
+This inspection grants no second transfer, task admission, callback or dispatch.
+
 ## Explicit recovery of an initial idle queue connection
 
 The ordinary status, claim and receipt paths continue to require the exact current

@@ -18,6 +18,26 @@ final class DevelopmentWorkConnectionAuthority
     /** Called only inside the queue's lane/queue transaction, again before return. */
     public function assertPair(int $admin,string $old,string $current): bool
     {
+        $this->authorizedPair($admin,$old,$current);
+        return true;
+    }
+
+    /** Metadata only, after validating both grants against the authenticated administrator. */
+    public function recoveryPair(int $admin,string $old,string $current): array
+    {
+        [$source,$now]=$this->authorizedPair($admin,$old,$current);
+        return [
+            'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now),
+            'old_expires_at'=>gmdate('Y-m-d\TH:i:s\Z',(int)$source['expires_at']),
+            'old_revoked_at'=>$source['revoked_at']===null?null:gmdate('Y-m-d\TH:i:s\Z',(int)$source['revoked_at']),
+            'old_expired'=>(int)$source['expires_at']<=$now,
+            'same_admin_and_project'=>true,
+            'target_active'=>true,
+        ];
+    }
+
+    private function authorizedPair(int $admin,string $old,string $current): array
+    {
         if ($admin<1||$old===$current||preg_match('/\A[a-f0-9]{32}\z/D',$old)!==1
             ||preg_match('/\A[a-f0-9]{32}\z/D',$current)!==1||ProjectConfig::projectId()!=='anytour')
             throw new DomainException('development_work_access_denied');
@@ -38,7 +58,7 @@ final class DevelopmentWorkConnectionAuthority
                 throw new DomainException('development_work_access_denied');
             throw new RuntimeException('development_work_authority_unavailable');
         }
-        return true;
+        return [$rows[$old],$now];
     }
 
     /** Existing current owner may read its immutable completed handoff audit. */

@@ -192,8 +192,12 @@ final class DevelopmentWorkQueue
     /** Bounded administrative recovery metadata, never a signed pending event. */
     public function handoff_preflight(int $admin,string $connection,array $args,callable $authority): array
     {
-        self::keys($args,['queue_id','old_connection_id','expected_caller_connection_id']);
+        self::keys($args,['queue_id','old_connection_id','expected_caller_connection_id','inspect_existing_handoff']);
         [$id,$old]=$this->handoffCoordinates($admin,$connection,$args);
+        if (array_key_exists('inspect_existing_handoff',$args)) {
+            if ($args['inspect_existing_handoff']!==true) throw new InvalidArgumentException('invalid_development_work_fields');
+            return $this->inspectExistingHandoff($admin,$connection,$id,$old,$authority);
+        }
         return $this->transaction(function() use($id,$old,$admin,$connection,$authority): array {
             $lane=$this->lane();$q=$this->handoffQueue($id,$admin);
             $record=$this->handoffRecord($q);
@@ -225,6 +229,47 @@ final class DevelopmentWorkQueue
             }
             $this->handoffAuthority($authority,$old,$admin,false);
             return $result;
+        });
+    }
+
+    /** Read the current owner and existing handoff only after checking the exact OAuth pair. */
+    private function inspectExistingHandoff(int $admin,string $connection,string $id,string $old,callable $authority): array
+    {
+        return $this->transaction(function() use($admin,$connection,$id,$old,$authority): array {
+            $lane=$this->lane();
+            $q=$this->handoffQueue($id,$admin);
+            if (!hash_equals($q['oauth_connection_id'],$old)) throw new DomainException('development_work_access_denied');
+            $proof=$authority($old,$admin,false);
+            if (!is_array($proof)||($proof['same_admin_and_project']??null)!==true||($proof['target_active']??null)!==true)
+                throw new DomainException('development_work_access_denied');
+            $record=$this->handoffRecord($q);
+            if ($record===null) throw new DevelopmentWorkQueueConflict('existing_handoff_required');
+            $this->retirementMetadata($q,$record['task_id']);
+
+            $busy=$lane['queue_id']!==null||$q['current_task_id']!==null
+                ||!in_array($q['state'],['blocked','complete'],true)
+                ||$this->one('SELECT queue_id FROM development_work_items WHERE state IN (?,?) OR claim_sha256 IS NOT NULL OR current_run_id IS NOT NULL LIMIT 1',['claimed','unknown'])!==null
+                ||$this->one('SELECT queue_id FROM development_work_queues WHERE state IN (?,?) LIMIT 1',['claimed','unknown'])!==null;
+            $server=$this->serverControl($q);
+            $pendingRows=[];
+            foreach ([$old,$connection] as $family) {
+                $row=$this->one('SELECT COUNT(*) AS n FROM development_work_events WHERE queue_id=? AND project_key=? AND admin_id=? AND oauth_connection_id=? AND event_name=? AND is_active=1 AND expires_at>?',
+                    [$id,self::PROJECT,$admin,$family,'development_work.pending',$this->now()]);
+                if ($row===null) throw new RuntimeException('development_work_storage_unavailable');
+                $pendingRows[]=(int)$row['n'];
+            }
+            $fresh=$authority($old,$admin,false);
+            if (!is_array($fresh)) throw new DomainException('development_work_access_denied');
+            $firstGrant=$proof;$lastGrant=$fresh;
+            unset($firstGrant['observed_at'],$lastGrant['observed_at']);
+            if ($firstGrant!==$lastGrant) throw new DomainException('development_work_access_denied');
+            return ['ok'=>true,'queue_id'=>$id,'old_connection_id'=>$old,'expected_caller_connection_id'=>$connection,
+                'plan_sha256'=>$q['plan_sha256'],'state'=>$q['state'],'busy_or_unresolved'=>$busy,
+                'last_handoff_sha256'=>$record['handoff_sha256'],'server_control_state'=>$server['state']??null,
+                'server_control_binding_sha256'=>$server['binding_sha256']??null,'grant_pair'=>$fresh,
+                'active_pending_rows_old'=>$pendingRows[0],'active_pending_rows_target'=>$pendingRows[1],
+                'host_delivery_verified'=>null,'dispatch_allowed'=>false,
+                'preflight_semantics'=>'existing_handoff_metadata_not_dispatch_evidence'];
         });
     }
 
