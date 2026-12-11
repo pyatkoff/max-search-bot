@@ -982,7 +982,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts"
 
   price_read_transferred_caption_format:
-    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == 'be6ab79583d2353dae008e93554bacf93d1db44b' && github.run_attempt == 1
+    if: github.repository_id == '1342493152' && github.actor_id == '226193297' && github.event.sender.id == 226193297 && github.event.before == '82ce5cdfaf92d7ee0714fa043713a7c80040d7dc' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -1025,7 +1025,7 @@ jobs:
 
 
 
-      - name: Inspect eligible captions using the installed writer without writes
+      - name: Read three original PRICE receipts and their live Telegram captions
         env:
           HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
           USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -1033,20 +1033,76 @@ jobs:
         run: |
           set -euo pipefail
           mkdir result
-          observer=tools/direct_demand/operations/promoted-transferred-readonly.php
-          plan=tools/direct_demand/operations/promoted-transferred-readonly-plan.json
           invoke="$RUNNER_TEMP/inspection.php"
-          cat "$observer" > "$invoke"
-          printf "\ninspect_transferred_captions(base64_decode('%s',true));\n" "$(base64 -w0 "$plan")" >> "$invoke"
+          cat > "$invoke" <<'PHP'
+          <?php
+          declare(strict_types=1);
+          $app='/var/www/anytoour/data/www/app.anytoour.ru';
+          $data='/var/www/anytoour/data';
+          set_exception_handler(static function (Throwable $error): void {
+              $code=$error->getMessage();
+              echo json_encode(['status'=>'read_failed','reason'=>preg_match('/^[a-z0-9_]+$/D',$code)?$code:'unclassified'])."\n";
+              exit(1);
+          });
+          $lock=fopen($data.'/channel-post-operations/monitor-price-after-collection-v1.jsonl','rb');
+          if (!is_resource($lock) || !flock($lock,LOCK_SH|LOCK_NB)) throw new RuntimeException('shared_price_slot_busy');
+          if (hash_file('sha256',$data.'/www/anytoour.ru/data/monitor-price-hook.php')!=='be7ea6fe9ea8f797372df0b75e4fc9924c08cc2ba5447d0ac15c7580d908ea21'
+              || hash_file('sha256',$app.'/services/PromotedHotelPriceWriter.php')!==hash('sha256',shell_exec('git -C '.escapeshellarg($app).' show e7aa6930f8b39191dd74c3948fa54785a5eb1aed:services/PromotedHotelPriceWriter.php')??'')) {
+              throw new RuntimeException('publisher_bytes_changed');
+          }
+          ob_start();
+          try {
+              require_once $app.'/config.php';
+              require_once $app.'/services/ChannelPostRuntime.php';
+              require_once $app.'/services/PromotedHotelPriceWriter.php';
+          } finally { ob_end_clean(); }
+          $pdo=ConversationDb::connection();
+          $registry=new ChannelPostRegistryService($pdo);
+          $writer=new PromotedHotelPriceWriter($pdo,$registry,$data.'/channel-post-operations/promoted-hotel-price-revisions-v1');
+          $journal=new ReflectionMethod(PromotedHotelPriceWriter::class,'readJournal');
+          $reader=new ReflectionMethod(PromotedHotelPriceWriter::class,'publicPost');
+          $pdo->exec('START TRANSACTION READ ONLY');
+          $out=[];
+          try {
+              foreach ([[1074,232,3676],[325,208,3677],[12112,1046,3685]] as [$hotel,$mid,$id]) {
+                  $url='https://t.me/anytour/'.$mid;
+                  $post=$registry->publication($id);
+                  $record=$journal->invoke($writer,$id);
+                  $current=$post['snapshot']['text']??null;
+                  $button=ChannelPostButtonTransport::buttonUrl($post);
+                  $label=ChannelPostButtonTransport::buttonLabel($post);
+                  $row=['tvid'=>$hotel,'mid'=>$mid,'publication'=>$id,'url'=>$url,'state'=>$record['state']??null,
+                      'native_identity'=>($post['state']??null)==='sent'
+                          && (string)($post['channel_id']??'')==='-1001845835645'
+                          && (string)($post['external_message_id']??'')===(string)$mid
+                          && ($post['snapshot']['post_url']??null)===$url,
+                      'original_receipt_matches'=>is_string($current)
+                          && ($record['hotel']??null)===$hotel && ($record['url']??null)===$url
+                          && ($record['new_version']??null)===($post['version_id']??null)
+                          && ($record['next_hash']??null)===hash('sha256',$current)];
+                  try {
+                      $public=$reader->invoke(null,'telegram',$url);
+                      $row['public_caption_matches']=$public['caption']===$current;
+                      $row['public_button_matches']=$button!==''&&$label!==''&&$public['buttons']===[['text'=>$label,'url'=>$button]];
+                      $row['public_button_count']=count($public['buttons']);
+                  } catch (Throwable $error) {
+                      $reason=$error->getMessage();
+                      $row['read_status']=preg_match('/^[a-z0-9_]+$/D',$reason)?$reason:'public_read_failed';
+                  }
+                  $out[]=$row;
+              }
+          } finally { $pdo->exec('ROLLBACK'); }
+          echo json_encode(['status'=>'read','at'=>gmdate(DATE_ATOM),'rows'=>$out,'provider_writes'=>0,'route_writes'=>0,'feeds_written'=>0],JSON_THROW_ON_ERROR)."\n";
+          PHP
           php -l "$invoke"
           opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
-          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'php' < "$invoke" | tee result/caption-structure.json
-          jq -e '.provider_writes == 0 and .route_writes == 0 and .feeds_written == 0' result/caption-structure.json >/dev/null
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'php' < "$invoke" | tee result/three-price-caption-receipts.json
+          jq -e '.status=="read" and (.rows|length)==3 and .provider_writes==0 and .route_writes==0 and .feeds_written==0' result/three-price-caption-receipts.json >/dev/null
       - name: Save native read-only caption observation
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: anytour-price-204-caption-preflight
-          path: result/caption-structure.json
+          name: anytour-three-price-caption-receipts
+          path: result/three-price-caption-receipts.json
       - name: Delete runner-local authentication material
         if: always()
         run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/inspection.php"
