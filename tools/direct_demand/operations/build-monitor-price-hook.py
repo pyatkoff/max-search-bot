@@ -20,7 +20,7 @@ recovery_sources = []
 for file in ('monitor-price-tv1582-manifest.php', 'monitor-price-tv1582-recovery.php'):
     recovery_sources.append(source(file))
     driver = driver.replace(f"require_once __DIR__.'/{file}';", '')
-pins_source = editor.split('$accepted=[', 1)[1].split('foreach($accepted as', 1)[0]
+pins_source = editor.split('$accepted=[', 1)[1].split('monitorEditorVerifyPublishingSurface($accepted);', 1)[0]
 pins = dict(re.findall(r'''["']([^"']+\.php|migrations/[^"']+\.sql)["']\s*=>\s*["']([a-f0-9]{40})["']''', pins_source))
 assert len(pins) == 23
 assert pins['services/ConversationRecordClock.php'] == '8f1d5b9a4888174a0867408594a164fc776ddbe4'

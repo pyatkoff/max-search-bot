@@ -903,7 +903,7 @@ foreach(['monitor'=>$monitorPacing,'ordinary'=>$ordinaryPacing] as $mode=>$pacin
 // PR1612 compatibility is monitor-only. Execute the editor's actual pin selection
 // and the driver's exact runtime gate with mocked Git responses, never runtime I/O.
 $pinStart=strpos($editorSource,'$accepted=[');
-$pinEnd=strpos($editorSource,'foreach($accepted as',$pinStart);
+$pinEnd=strpos($editorSource,'monitorEditorVerifyPublishingSurface($accepted);',$pinStart);
 hook_test_check($pinStart!==false&&$pinEnd!==false,'monitor_pin_selection_missing');
 $pinSelection=substr($editorSource,$pinStart,$pinEnd-$pinStart);
 $monitorMode=false;eval($pinSelection);$legacyPins=$accepted;
