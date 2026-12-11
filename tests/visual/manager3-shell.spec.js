@@ -966,9 +966,10 @@ test('Manager3 compact draft follows the active end of a reversed selection',asy
     await expect(editor).toBeFocused();
     expect(await selection(editor)).toEqual({selectionStart:start,selectionEnd:end,selectionDirection:direction});
     const edge=await editor.evaluate(e=>({
-      top:e.scrollTop,bottom:e.scrollHeight-e.scrollTop-e.clientHeight,line:parseFloat(getComputedStyle(e).lineHeight)
+      top:e.scrollTop,padding:parseFloat(getComputedStyle(e).paddingTop),bottom:e.scrollHeight-e.scrollTop-e.clientHeight,line:parseFloat(getComputedStyle(e).lineHeight)
     }));
-    expect(direction==='backward'?edge.top:edge.bottom).toBeLessThanOrEqual(edge.line+10);
+    if(direction==='backward')expect(edge.top).toBeLessThanOrEqual(edge.padding+1);
+    else expect(edge.bottom).toBeLessThanOrEqual(edge.line+10);
   }
   expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
 });
