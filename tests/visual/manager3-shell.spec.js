@@ -376,7 +376,7 @@ for (const scenario of ['resume','logout','unavailable']) {
   });
 }
 
-async function openCoreChat(page,waitForGhost) {
+async function openCoreChat(page,waitForGhost,{size=50,draft='Какие даты?'}={}) {
   const origin='https://manager.invalid';
   const files=new Map();
   for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
@@ -395,7 +395,7 @@ async function openCoreChat(page,waitForGhost) {
     manager3Render($argv[1],$argv[2],$argv[3],$argv[4]);
   `,...Array.from(files.values(),file=>file.url)],{cwd:root,encoding:'utf8'});
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
-  const messages=Array.from({length:50},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
+  const messages=Array.from({length:size},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Сообщение '+i,created_at:new Date(Date.now()-5000).toISOString().replace(/\.\d{3}Z$/,'Z')}));
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -411,8 +411,8 @@ async function openCoreChat(page,waitForGhost) {
     const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
       :action==='inbox'?{ok:true,viewer_id:2,conversations:[conversation]}
       :{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},messages,
-        current_source_id:ready?50:null,ghost_audit:ready?{state:'ready',draft:'Какие даты?',viewer_id:2,
-          conversation_id:7,latest_message_id:50,last_tourist_message_id:50,
+        current_source_id:ready?size:null,ghost_audit:ready?{state:'ready',draft,viewer_id:2,
+          conversation_id:7,latest_message_id:size,last_tourist_message_id:size,
           expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}:null};
     await route.fulfill({headers:{'Cache-Control':'no-store'},json});
   });
@@ -420,10 +420,134 @@ async function openCoreChat(page,waitForGhost) {
   await page.goto(origin+'/manager3/');
   await page.locator('.m3in-row').click();
   const history=page.locator('.m3in-history');
-  await expect(history.locator('article')).toHaveCount(50);
+  await expect(history.locator('article')).toHaveCount(size);
   await expect(page.locator('.m3in-ghost')).toHaveCount(0);
   return {calls,errors,history};
 }
+
+base('Manager3 dialogue search navigates loaded messages locally with literal IME input at 320px',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    window.snapshot={history:{mode:'latest',has_more:true},messages:Array.from({length:40},(_,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',created_at:'2026-01-01T23:32:00Z',
+      text:i===2?'текст '.repeat(300)+'<b> Перелёт [1]':i===26?'Перелет [1] обратно':'Вопрос '+i}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history'),hit=history.locator('mark');
+  const top=await history.evaluate(node=>node.scrollTop);
+  const open=page.getByRole('button',{name:'Поиск в диалоге'});
+  await open.click({timeout:2000});
+  const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await expect(find).toBeFocused();
+  await expect(page.locator('.m3in-find')).toContainText('Поиск по загруженным сообщениям');
+  await find.fill('Клиент');
+  await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
+  await find.evaluate(node=>{
+    node.value='ПЕРЕЛЕТ [1]';
+    node.dispatchEvent(new InputEvent('input',{isComposing:true}));
+  });
+  await expect(hit).toHaveCount(0);
+  await find.dispatchEvent('compositionend');
+  await expect(hit).toHaveText('Перелет [1]');
+  await expect(page.locator('.m3in-count')).toHaveText('1 из 2');
+  await find.dispatchEvent('keydown',{key:'Enter',isComposing:true});
+  await expect(page.locator('.m3in-count')).toHaveText('1 из 2');
+  await find.press('Enter');
+  await expect(hit).toHaveText('Перелёт [1]');
+  await expect(hit).toBeInViewport();
+  await expect(history.locator('b')).toHaveCount(0);
+  await find.press('Enter');
+  await expect(hit).toHaveText('Перелет [1]');
+  await find.press('Shift+Enter');
+  await expect(hit).toHaveText('Перелёт [1]');
+  await page.getByRole('button',{name:'К более новому сообщению'}).click();
+  await expect(hit).toHaveText('Перелет [1]');
+  await page.getByRole('button',{name:'К более старому сообщению'}).click();
+  await expect(hit).toHaveText('Перелёт [1]');
+  expect(await page.locator('.m3in-find').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await find.press('Escape');
+  await expect(open).toBeFocused();
+  await expect(hit).toHaveCount(0);
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 dialogue search clears on selection and session change without searching Ghost',async({page})=>{
+  await openInbox(page,960);
+  const open=page.getByRole('button',{name:'Поиск в диалоге'});
+  const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await page.locator('.m3in-row').first().click();
+  await open.click({timeout:2000});
+  await find.fill('Подсказка');
+  await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
+  await find.fill('<img');
+  await expect(page.locator('mark')).toHaveText('<img');
+  await expect(page.locator('img')).toHaveCount(0);
+  await page.locator('.m3in-row').nth(1).click();
+  await expect(find).toHaveCount(0);
+  await open.click();
+  await expect(find).toHaveValue('');
+  await find.fill('Вопрос 2');
+  await expect(page.locator('mark')).toHaveText('Вопрос 2');
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('.m3in-find,mark')).toHaveCount(0);
+  expect(await page.evaluate(()=>reads)).toEqual([1,2]);
+});
+
+base('Manager3 dialogue search keeps focus and the result through a late Ghost in CORE',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {calls,errors,history}=await openCoreChat(page,gate);
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click({timeout:2000});
+  const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await find.fill('Сообщение 17');
+  await expect(history.locator('mark')).toBeInViewport();
+  release();
+  await expect(page.locator('.m3in-ghost')).toContainText('Какие даты?');
+  await expect(find).toBeFocused();
+  await expect(history.locator('mark')).toBeInViewport();
+  await expect(history.locator('article')).toHaveCount(50);
+  expect(calls).toEqual([['session',undefined],['inbox',undefined],['conversation',7],['conversation',7]]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 dialogue search retains the first result when a tall Ghost makes the chat scrollable',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {history,errors}=await openCoreChat(page,gate,{size:5,draft:'Какие даты? '.repeat(50)});
+  await page.setViewportSize({width:320,height:635});
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await find.fill('Сообщение 0');
+  await expect(history.locator('mark')).toBeInViewport();
+  expect(await history.evaluate(node=>node.scrollHeight===node.clientHeight)).toBe(true);
+  release();
+  await expect(page.locator('.m3in-ghost')).toBeVisible();
+  expect(await history.evaluate(node=>node.scrollHeight>node.clientHeight)).toBe(true);
+  await expect(history.locator('mark')).toBeInViewport();
+  await expect(find).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 dialogue search respects manual scrolling away from a result in the loaded 200 messages',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {history,calls,errors}=await openCoreChat(page,gate,{size:200});
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await find.fill('Сообщение 199');
+  const mark=history.locator('mark');
+  await expect(mark).toBeInViewport();
+  const top=await history.evaluate(node=>{node.scrollTop=240;return node.scrollTop});
+  await expect(mark).not.toBeInViewport();
+  release();
+  await expect(page.locator('.m3in-ghost')).toBeVisible();
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
+  await find.press('Enter');
+  await expect(mark).toBeInViewport();
+  expect(calls).toHaveLength(4);
+  expect(errors).toEqual([]);
+});
 
 base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle without moving history',async({page})=>{
   const {calls,errors,history}=await openCoreChat(page);
