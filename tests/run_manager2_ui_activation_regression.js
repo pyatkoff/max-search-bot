@@ -152,3 +152,141 @@ test('Manager2 can replace and roll back an overlay after an unrelated CORE rele
   assert.equal(JSON.parse(bundled.stdout).to, 'bundled');
   assert.throws(() => fs.lstatSync(path.join(f.releases, 'current')), {code:'ENOENT'});
 });
+
+function phpAssetHashes(f) {
+  const read = spawnSync('php', ['-r', `
+    require $argv[1].'/services/Manager2WorkspaceAssets.php';
+    require $argv[1].'/services/Manager2WorkspaceStyle.php';
+    $app=$argv[2];
+    $ui=Manager2WorkspaceAssets::active($app);
+    foreach(array_slice($argv,3) as $file){
+      if($ui!==null){
+        $bytes=Manager2WorkspaceAssets::asset($app,$ui,$file);
+      }elseif($file==='manager2.css' && str_starts_with($href=Manager2WorkspaceStyle::href($app),'/manager2/workspace-style.php?')){
+        parse_str(parse_url($href,PHP_URL_QUERY),$query);
+        $bytes=Manager2WorkspaceStyle::bytes($app,$query['v']);
+      }else{
+        $bytes=file_get_contents($app.'/manager2/assets/'.$file);
+      }
+      if(!is_string($bytes))exit(1);
+      $hashes[$file]=hash('sha256',$bytes);
+    }
+    echo json_encode($hashes);
+  `, path.resolve(__dirname,'..'), f.app, ...ASSETS], {encoding:'utf8'});
+  assert.equal(read.status, 0, read.stderr);
+  return JSON.parse(read.stdout);
+}
+
+test('inspect reports the five selected hashes, not just the files at the bundled URLs', t => {
+  const f = fixture(t);
+  const inspect = () => {
+    const result = f.command('inspect', f.app, f.base);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const bundle = Object.fromEntries(ASSETS.map(file => [file, digest('bundled ' + file)]));
+  const selected = Object.fromEntries(ASSETS.map(file => [file, digest('fixture ' + file)]));
+  const initial = {application_sha:f.base, ui:'bundled', style:'bundled', assets:bundle};
+  assert.deepEqual(inspect(), initial);
+  assert.deepEqual(initial.assets, phpAssetHashes(f));
+  assert.equal(fs.existsSync(f.releases), false);
+  assert.equal(f.command(...f.args).status, 0);
+  const operations = path.join(f.releases, 'operations');
+  const before = fs.readdirSync(operations);
+  const active = inspect();
+  assert.deepEqual(active, {...initial, ui:f.version, ui_base:f.base, ui_source:'f'.repeat(40), assets:selected});
+  assert.deepEqual(active.assets, phpAssetHashes(f));
+  assert.deepEqual(fs.readdirSync(operations), before);
+  for (const file of ASSETS) {
+    assert.equal(digest(fs.readFileSync(path.join(f.app,'manager2/assets',file))), bundle[file]);
+  }
+  fs.writeFileSync(path.join(f.releases,f.version,'request-profile-panel.js'), 'tampered');
+  const bad = f.command('inspect', f.app, f.base);
+  assert.equal(bad.status, 1);
+  assert.equal(bad.stdout, '');
+  assert.match(bad.stderr, /manager2_asset_digest_changed/);
+});
+
+test('inspect accounts for a separate style and refuses ambiguous selection', t => {
+  const f = fixture(t);
+  const css = 'body{color:green}';
+  const style = digest(css) + '-' + 'c'.repeat(64);
+  const dir = path.join(f.style,style);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir,'style.css'), css);
+  fs.symlinkSync(dir, path.join(f.style,'current'));
+  const args = ['inspect',f.app,f.base];
+  const result = f.command(...args);
+  assert.equal(result.status, 0, result.stderr);
+  const observed = JSON.parse(result.stdout);
+  assert.equal(observed.style, style);
+  assert.deepEqual(observed.assets, phpAssetHashes(f));
+  for (const file of ASSETS) {
+    assert.equal(observed.assets[file], digest(file==='manager2.css' ? css : 'bundled '+file));
+  }
+  fs.writeFileSync(path.join(dir,'style.css'), 'changed');
+  assert.equal(f.command(...args).status, 1);
+  fs.writeFileSync(path.join(dir,'style.css'), css);
+  fs.mkdirSync(f.releases);
+  fs.symlinkSync(path.join(f.releases,f.version),path.join(f.releases,'current'));
+  assert.match(f.command(...args).stderr,/manager2_conflicting_releases/);
+});
+
+test('inspect never creates a lock or emits a partial result on busy, pending or wrong checkout', t => {
+  const f = fixture(t);
+  const args = ['inspect',f.app,f.base];
+  function refused(r) {
+    assert.equal(r.status,1);
+    assert.equal(r.stdout,'');
+  }
+  const lock = path.join(f.style,'operation.lock');
+  refused(spawnSync('flock',['-x',lock,process.execPath,CLI,...args],{encoding:'utf8',timeout:5000}));
+  refused(f.command('inspect', f.app, 'a'.repeat(40)));
+  fs.mkdirSync(f.releases);
+  for (const dir of [f.style,f.releases]) {
+    const pending=path.join(dir,'pending.json');
+    fs.symlinkSync('absent', pending);
+    refused(f.command(...args));
+    fs.unlinkSync(pending);
+  }
+  fs.unlinkSync(lock);
+  refused(f.command(...args));
+  assert.equal(fs.existsSync(lock),false);
+});
+
+test('inspect refuses a digest-valid manifest rejected by PHP and never logs its contents', t => {
+  const f = fixture(t);
+  const manifest = JSON.parse(fs.readFileSync(path.join(f.input,'manifest.json')));
+  const current = path.join(f.releases,'current');
+  fs.mkdirSync(f.releases);
+  for (const wire of [
+    JSON.stringify({...manifest, extra:[[[[[[[['private_fixture']]]]]]]]})+'\n',
+    'private_fixture is invalid JSON',
+  ]) {
+    const dir = path.join(f.releases,digest(wire)+'-'+digest(f.base));
+    fs.cpSync(f.input,dir,{recursive:true});
+    fs.writeFileSync(path.join(dir,'manifest.json'),wire);
+    fs.symlinkSync(dir,current);
+    assert.equal(phpAssetHashes(f)['manager2.js'], digest('bundled manager2.js'));
+    const result = f.command('inspect',f.app,f.base);
+    assert.equal(result.status,1);
+    assert.equal(result.stdout,'');
+    assert.doesNotMatch(result.stderr,/private_fixture|manager2-ui-/);
+    fs.unlinkSync(current);
+  }
+});
+
+test('inspect can share a reader lock, never substitutes a broken pointer, and releases after failure', t => {
+  const f = fixture(t);
+  const lock = path.join(f.style,'operation.lock');
+  const args = ['inspect',f.app,f.base];
+  const result = spawnSync('flock',['-s',lock,process.execPath,CLI,...args],{encoding:'utf8',timeout:5000});
+  assert.equal(result.status,0,result.stderr);
+  fs.mkdirSync(f.releases);
+  const current = path.join(f.releases,'current');
+  fs.symlinkSync(path.join(f.releases,f.version),current);
+  assert.equal(f.command(...args).status,1);
+  fs.unlinkSync(current);
+  assert.equal(f.command(...f.args).status,0);
+  assert.equal(JSON.parse(f.command(...args).stdout).ui,f.version);
+});

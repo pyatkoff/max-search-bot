@@ -6,7 +6,7 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {VERSION, OPERATION, readFile, privateDirectory, requireThat, currentVersion,
-  checkApplication, syncPath, transact} = require('./catalogue_release_transaction');
+  checkApplication, syncPath, withLock, transact} = require('./catalogue_release_transaction');
 
 const ASSETS = ['admin.css', 'manager2.css', 'manager2.js', 'reply-editor.js', 'request-profile-panel.js'];
 const SHA = /^[a-f0-9]{40}$/;
@@ -90,7 +90,67 @@ function coreCompatible(app, candidate) {
   return {state:'compatible', version};
 }
 
+// Local evidence only. Deploy must still run its compatibility guards under
+// the exclusive lock. Never fall back to bundled files on an invalid pointer.
+function inspect(app, expected) {
+  requireThat(path.isAbsolute(app) && fs.realpathSync(app) === app && SHA.test(expected),
+    'invalid_manager2_inspection');
+  const root = path.join(path.dirname(app), 'max-search-bot-private-logs');
+  const styles = path.join(root, 'manager2-style-releases');
+  const releases = path.join(root, 'manager2-ui-releases');
+  privateDirectory(root);
+  function selection() {
+    checkApplication(app, expected);
+    if (fs.lstatSync(releases, {throwIfNoEntry:false})) privateDirectory(releases);
+    for (const dir of [styles, releases]) {
+      requireThat(!fs.lstatSync(path.join(dir, 'pending.json'), {throwIfNoEntry:false}),
+        'manager2_release_pending');
+    }
+    const ui = currentVersion(releases);
+    const style = currentVersion(styles);
+    requireThat(ui === 'bundled' || style === 'bundled', 'manager2_conflicting_releases');
+    return {ui, style};
+  }
+  return withLock(styles, () => {
+    const {ui, style} = selection();
+    const assets = {};
+    const snapshot = {application_sha:expected, ui, style, assets};
+    if (ui !== 'bundled') {
+      const manifest = verifyVersion(releases, ui);
+      // The PHP reader has a bounded JSON depth. Only report a plain manifest
+      // from the packager, including its exact encoding and trailing newline.
+      requireThat(Object.keys(manifest).sort().join(',') === 'assets,base,schema,source' &&
+        typeof manifest.source === 'string' && typeof manifest.base === 'string' &&
+        digest(JSON.stringify(manifest) + '\n') === ui.slice(0, 64), 'manager2_manifest_unreadable');
+      snapshot.ui_base = manifest.base;
+      snapshot.ui_source = manifest.source;
+      for (const name of ASSETS) assets[name] = manifest.assets[name];
+    } else {
+      const bundled = path.join(app, 'manager2/assets');
+      requireThat(fs.realpathSync(bundled) === bundled, 'invalid_manager2_asset_directory');
+      for (const name of ASSETS) {
+        if (name === 'manager2.css' && style !== 'bundled') {
+          const dir = path.join(styles, style);
+          privateDirectory(dir);
+          const css = readFile(path.join(dir, 'style.css'), 131072);
+          const hash = digest(css);
+          requireThat(css.length && hash === style.slice(0, 64), 'manager2_style_digest_mismatch');
+          assets[name] = hash;
+        } else {
+          const bytes = readFile(path.join(bundled, name), 1024 * 1024);
+          requireThat(bytes.length, 'empty_manager2_asset');
+          assets[name] = digest(bytes);
+        }
+      }
+    }
+    const after = selection();
+    requireThat(after.ui === ui && after.style === style, 'manager2_selection_changed');
+    return snapshot;
+  }, {readOnly:true});
+}
+
 function run(args) {
+  if (args[0] === 'inspect' && args.length === 3) return inspect(args[1], args[2]);
   if (args[0] === 'core-compatible' && args.length === 3) return coreCompatible(args[1], args[2]);
   const [action, app, application, previous, directory, approved, activateOperation] = args;
   const activate = action === 'activate';
@@ -146,7 +206,10 @@ if (require.main === module) {
   try {
     process.stdout.write(JSON.stringify(run(process.argv.slice(2))) + '\n');
   } catch (error) {
-    process.stderr.write((error.code || error.message) + '\n');
+    // Inspection output may be shared. Do not expose raw JSON or local paths.
+    const reason = error.code || error.message;
+    const redact = process.argv[2] === 'inspect' && !/^(?:manager2|catalogue|invalid_manager2)_[a-z_]+$/.test(reason);
+    process.stderr.write((redact ? 'manager2_inspection_failed' : reason) + '\n');
     process.exitCode = 1;
   }
 }
