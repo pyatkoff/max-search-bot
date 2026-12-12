@@ -105,10 +105,13 @@ final class Manager3ConversationSnapshot
         if (!Manager3ReadAccess::admitted($actor)) return null;
         $c = ManagerConversationService::visibleConversation($cid, $actor, true);
         if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)) return null;
-        $q = $pdo->prepare('SELECT 1 FROM conversations c WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
-        $q->execute([$cid]);
+        // A take or reassignment can leave the chat open after the header read.
+        $owner = (int)$c['manager_id'];
+        $assignment = $owner ? ' AND c.manager_id=?' : ' AND c.manager_id IS NULL';
+        $q = $pdo->prepare('SELECT 1 FROM conversations c WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo).$assignment);
+        $q->execute($owner ? [$cid, $owner] : [$cid]);
         if (!$q->fetchColumn()) return null;
-        return ['owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
+        return ['owner'=>$owner, 'source'=>$c['source_id'], 'status'=>$c['status'],
             'customer'=>$c['customer_id'], 'conversation'=>['id'=>$cid, 'project_key'=>'anytour',
                 'channel'=>$c['channel'], 'display_name'=>$c['display_name']]];
     }

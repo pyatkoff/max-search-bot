@@ -53,6 +53,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
     public ?Closure $beforeQuietGate = null;
+    public ?Closure $beforeM3OpenCheck = null;
 
     public function __construct()
     {
@@ -98,6 +99,11 @@ final class PreparedReplyPdo extends PDO
         if ($this->beforeInputAnnotation !== null && str_starts_with($sql,'UPDATE manager_prepared_replies SET customer_input_revision=')){$callback=$this->beforeInputAnnotation;$this->beforeInputAnnotation=null;$callback($this);}
         if ($this->beforeOpenBindingRead !== null && str_starts_with($sql,"SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=?")){$callback=$this->beforeOpenBindingRead;$this->beforeOpenBindingRead=null;$callback($this);}
         if ($this->beforeAiInboxConfirmation !== null && str_starts_with($sql,'SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,v.role,')){$callback=$this->beforeAiInboxConfirmation;$this->beforeAiInboxConfirmation=null;$callback($this);}
+        if ($this->beforeM3OpenCheck !== null && str_starts_with($sql,'SELECT 1 FROM conversations c WHERE c.id=?')) {
+            $change=$this->beforeM3OpenCheck;
+            $this->beforeM3OpenCheck=null;
+            $change($this);
+        }
         if ($this->beforeQuietGate!==null&&str_starts_with($sql,'SELECT m.id,m.metadata_json,c.status FROM conversations'))($this->beforeQuietGate)($this);
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
         $this->executed[] = $sql;
@@ -992,6 +998,21 @@ function preparedReplyManager3Read(): void
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;})===null&&$checks===2);
     preparedReplyCheck('M3 audit has zero business or cache writes',
         $writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0&&$before===preparedReplySourceState($pdo));
+    $changedOwner=static function(PreparedReplyPdo $pdo,int $next):bool{
+        $checks=0;
+        $snapshot=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo,$next):int{
+            if(++$checks===3){
+                $pdo->beforeM3OpenCheck=static fn(PreparedReplyPdo $db)=>
+                    $db->mutate("UPDATE conversations SET manager_id=$next,status='manager' WHERE id=101");
+            }
+            return 2;
+        });
+        return $snapshot===null && $checks===3 && $pdo->beforeM3OpenCheck===null
+            && (int)$pdo->query('SELECT manager_id FROM conversations WHERE id=101')->fetchColumn()===$next;
+    };
+    preparedReplyCheck('M3 discards a reply reassigned after the final header read',$changedOwner($pdo,2));
+    $pdo->mutate('UPDATE conversations SET manager_id=1 WHERE id=101');
+    preparedReplyCheck('M3 stable assignment still returns the same reply',$read()===$result);
     $pdo->mutate("UPDATE messages SET text='Уточнение даты' WHERE id=2");
     $result=$read();
     preparedReplyCheck('M3 keeps history but drops Ghost after an in-place edit',
@@ -1025,6 +1046,8 @@ function preparedReplyManager3Read(): void
     preparedReplyCheck('M3 does not take an unassigned conversation to view its reply',
         ($read()['ghost_audit']['draft']??null)==='Когда хотите вылететь?'
         &&$before===preparedReplySourceState($pdo)&&$writes===$pdo->cacheWrites);
+    preparedReplyCheck('M3 discards a waiting reply taken after the final header read',$changedOwner($pdo,1));
+    $pdo->mutate("UPDATE conversations SET manager_id=NULL,status='waiting_manager' WHERE id=101");
     $checks=0;
     $revoked=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo):int{
         if(++$checks===2)$pdo->mutate('DELETE FROM manager_projects WHERE manager_id=2');
