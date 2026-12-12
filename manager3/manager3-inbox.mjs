@@ -54,18 +54,37 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   let messageClock;
   // A registered Range retains its document nodes. Remove it on every context change.
   const highlightName='m3in-current';
-  let mark=null;
+  let mark=null, matchView=null;
   function clearMark() {
     if (!mark) return;
     if (mark.nodeType===1) mark.replaceWith(mark.textContent);
     else page.CSS.highlights.delete(highlightName);
-    mark=null;
+    mark=matchView=null;
   }
-  function revealMatch(history,center) {
+  function syncMatch(history,center=false) {
+    const scroll=history.scrollTop,width=history.clientWidth,height=history.clientHeight;
+    // A scroll can precede ResizeObserver after reflow. Only update visibility
+    // from cached hit coordinates while the layout is still the same.
+    if (!center && matchView && matchView.width===width && matchView.height===height
+        && matchView.viewport===page.innerWidth) {
+      matchView.visible=matchView.bottom>scroll && matchView.top<scroll+height;
+      return;
+    }
     const hit=mark.getBoundingClientRect(),box=history.getBoundingClientRect();
-    if (center) history.scrollTop+=hit.top-box.top+(hit.height-box.height)/2;
-    else if (hit.top<box.top) history.scrollTop+=hit.top-box.top;
-    else if (hit.bottom>box.bottom) history.scrollTop+=hit.bottom-box.bottom;
+    const visible=hit.bottom>box.top && hit.top<box.bottom;
+    const top=hit.top-box.top+scroll,bottom=hit.bottom-box.top+scroll;
+    // If only the viewport changed height, the old bounds still tell us
+    // whether a simultaneous scroll had already moved away from this hit.
+    const moved=matchView && (top!==matchView.top || bottom!==matchView.bottom);
+    const follow=center || (matchView?.visible &&
+      (moved || (bottom>scroll && top<scroll+matchView.height)));
+    matchView={width,height,viewport:page.innerWidth,top,bottom,visible:follow || visible};
+    // A hit taller than the viewport cannot fit. Avoid flipping between its
+    // edges while the on-screen keyboard changes height.
+    if (!follow || (!center && visible && hit.height>=box.height)) return;
+    if (center) history.scrollTop=scroll+hit.top-box.top+(hit.height-box.height)/2;
+    else if (hit.top<box.top) history.scrollTop=scroll+hit.top-box.top;
+    else if (hit.bottom>box.bottom) history.scrollTop=scroll+hit.bottom-box.bottom;
   }
   function clearChat() {
     jumpState?.observer.disconnect();
@@ -169,9 +188,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function updateGhost(suggestion,history) {
     const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
-    const hit=mark?.getBoundingClientRect();
-    const bounds=mark && history.getBoundingClientRect();
-    const visible=hit && hit.bottom>bounds.top && hit.top<bounds.bottom;
+    // Read the scroll position even if its event has not arrived yet.
+    if (mark) syncMatch(history);
     ghost?.remove();
     ghost=null;
     if (suggestion) {
@@ -181,7 +199,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     // A previously fitting chat can become scrollable. Keep a visible hit in view,
     // but don't pull the reader back after they have scrolled away from it.
-    if (visible) revealMatch(history,false);
+    if (matchView?.visible) syncMatch(history);
     else if (atEnd) history.scrollTop=history.scrollHeight;
   }
   // Keep only message IDs and the viewport offset across an explicit reload.
@@ -272,8 +290,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function update() {
       if (!chat.contains(history)) return;
       // Search scrolls temporarily and restores the reading position on close.
-      if (chat.querySelector('.m3in-find')) {
-        jump.hidden=true;
+      if (state.searchOrigin!==undefined) {
+        if (mark) syncMatch(history);
+        if (!jump.hidden) jump.hidden=true;
         return;
       }
       const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
@@ -353,7 +372,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           mark=el('mark','',text.slice(start,end));
           node.replaceChildren(text.slice(0,start),mark,text.slice(end));
         }
-        revealMatch(history,true);
+        syncMatch(history,true);
       }
       function find() {
         if (!chat.contains(panel)) return;

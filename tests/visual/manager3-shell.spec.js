@@ -681,15 +681,85 @@ base('Manager3 refresh during search keeps the same message after a phone rotate
   await page.getByRole('button',{name:'Поиск в диалоге'}).click();
   await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Запись 55');
   await page.setViewportSize({width:412,height:712});
+  await expect.poll(async()=> (await searchHit(page)).visible,{timeout:1500}).toBe(true);
   await page.getByRole('button',{name:'Обновить диалог'}).click();
   await expect(anchor).toBeInViewport({timeout:1500});
   await page.getByRole('button',{name:'Поиск в диалоге'}).click();
   const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
   await input.fill('Запись 55');
   await page.setViewportSize({width:712,height:412});
+  await expect.poll(async()=> (await searchHit(page)).visible,{timeout:1500}).toBe(true);
+  await expect(input).toBeFocused();
   await input.press('Escape');
   await expect(anchor).toBeInViewport({timeout:1500});
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
+base('Manager3 dialogue search holds the active hit on resize but respects scrolling away',async({page})=>{
+  const {history}=await slidePastWholeChat(page);
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await input.fill('Реплика 25');
+  expect((await searchHit(page)).visible).toBe(true);
+  await history.evaluate(node=>{node.scrollTop=0});
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  await settle();
+  await page.setViewportSize({width:680,height:360});
+  await settle();
+  expect((await searchHit(page)).visible).toBe(false);
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(0);
+  await input.press('Enter');
+  expect((await searchHit(page)).visible).toBe(true);
+  await page.setViewportSize({width:680,height:210});
+  await settle();
+  expect((await searchHit(page)).visible).toBe(true);
+  await expect(input).toBeFocused();
+  await input.fill('Без совпадений');
+  await page.setViewportSize({width:320,height:700});
+  await settle();
+  expect(await searchHit(page)).toBeNull();
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 dialogue search holds a visible multiline hit through keyboard height changes',async({page})=>{
+  await openInbox(page,320);
+  await page.setViewportSize({width:320,height:300});
+  const query='Ш'.repeat(200);
+  await page.evaluate(query=>{
+    window.snapshot={messages:Array.from({length:25},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:i===12?query:'Вопрос '+i,created_at:'2026-01-01T23:32:00Z'}))};
+  },query);
+  await page.locator('.m3in-row').first().click();
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await input.fill(query);
+  const history=page.locator('.m3in-history');
+  const top=await history.evaluate(node=>node.scrollTop);
+  for (const height of [280,260,290]) {
+    await page.setViewportSize({width:320,height});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    expect((await searchHit(page)).visible).toBe(true);
+    expect(Math.abs(await history.evaluate(node=>node.scrollTop)-top)).toBeLessThanOrEqual(1);
+  }
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 dialogue search respects scrolling away in the same frame as a height change',async({page})=>{
+  const {history}=await slidePastWholeChat(page);
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await input.fill('Реплика 25');
+  expect((await searchHit(page)).visible).toBe(true);
+  await history.evaluate(node=>{
+    node.scrollTop=0;
+    node.closest('main').style.height='360px';
+    return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+  });
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(0);
+  expect((await searchHit(page)).visible).toBe(false);
+  await input.press('Enter');
+  expect((await searchHit(page)).visible).toBe(true);
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
 });
 
 base('Manager3 refresh never labels edits as new and ignores old jump buttons after a switch',async({page})=>{
@@ -1150,6 +1220,10 @@ base('Manager3 dialogue search navigates loaded messages locally with literal IM
   await find.press('Enter');
   await expect(hit).toHaveText('Перелёт [1]');
   await expect(hit).toBeInViewport();
+  await page.setViewportSize({width:670,height:360});
+  await expect(hit).toBeInViewport({timeout:1500});
+  await page.setViewportSize({width:320,height:700});
+  await expect(hit).toBeInViewport({timeout:1500});
   await expect(history.locator('b')).toHaveCount(0);
   await find.press('Enter');
   await expect(hit).toHaveText('Перелет [1]');
