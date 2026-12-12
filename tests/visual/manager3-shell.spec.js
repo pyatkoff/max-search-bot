@@ -362,6 +362,73 @@ base('Manager3 refresh never labels edits as new and ignores old jump buttons af
   expect(await page.evaluate(()=>reads)).toEqual([1,1,2]);
 });
 
+base('Manager3 inbox search starts at the first result and keeps unchanged rows during IME input',async({page})=>{
+  await openInbox(page,320);
+  const list=page.locator('.m3in-list'), search=page.locator('.m3in-search');
+  const first=await list.locator('button').first().elementHandle();
+  await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+  await expect(list.locator('button').first()).not.toBeInViewport();
+  await search.evaluate(el=>{
+    el.value='Тур 1';
+    el.dispatchEvent(new InputEvent('input',{isComposing:true}));
+  });
+  await expect(list.locator('button')).toHaveCount(26);
+  await expect(list.locator('button').first()).not.toBeInViewport();
+  await search.dispatchEvent('compositionend');
+  await expect(list.locator('button')).toHaveCount(11);
+  await expect(list.locator('button').first()).toBeInViewport({timeout:1500});
+  expect(await first.evaluate(node=>node===document.querySelector('.m3in-row'))).toBe(true);
+  await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+  await search.dispatchEvent('input');
+  await expect(list.locator('button').last()).toBeInViewport();
+  await search.fill('Тур 19');
+  await first.evaluate(node=>node.click());
+  await expect(list.locator('button')).toHaveText([/Гость 19/]);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
+});
+
+base('Manager3 inbox search applies only committed IME text when toggling attention',async({page})=>{
+  await openInbox(page,960);
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 1');
+  await search.evaluate(el=>{
+    el.value='Тур 19';
+    el.dispatchEvent(new InputEvent('input',{isComposing:true}));
+  });
+  await page.getByRole('button',{name:/Требуют внимания/}).evaluate(el=>el.click());
+  await expect(page.locator('.m3in-row')).toHaveCount(1,{timeout:1200});
+  await expect(search).toHaveValue('Тур 19');
+  await search.dispatchEvent('compositionend');
+  await expect(page.locator('.m3in-row')).toHaveCount(0);
+  await page.getByRole('button',{name:'Все 1',exact:true}).click();
+  await expect(page.locator('.m3in-row')).toHaveText(/Гость 19/);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
+});
+
+base('Manager3 inbox search never reuses a row across snapshots or restores a filtered stale control',async({page})=>{
+  await openInbox(page,1100);
+  const search=page.locator('.m3in-search'),items=page.locator('.m3in-row');
+  const old=await items.first().elementHandle();
+  await search.fill('Тур 19');
+  await items.first().click();
+  await search.fill('');
+  await old.evaluate(node=>node.click());
+  await expect(items.nth(18)).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 19');
+  const previous=await items.nth(18).elementHandle();
+  await page.evaluate(()=>{rows[18].display_name='Ёлка';rows[18].last_preview_text='Отель';});
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-return')).toContainText('Ёлка');
+  await previous.evaluate(node=>node.click());
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  await search.fill('елка');
+  await expect(items).toHaveText([/Ёлка/]);
+  await expect(page.locator('.m3in-return')).toHaveCount(0);
+  await search.fill('Тур 19');
+  await expect(items).toHaveCount(0);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[19]]);
+});
+
 base('Manager3 attention filter combines ranked reasons with search and restores a changed mobile list',async({page})=>{
   await openInbox(page,320);
   await page.evaluate(()=>{

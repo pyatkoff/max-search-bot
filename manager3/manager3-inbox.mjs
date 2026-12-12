@@ -37,7 +37,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return button('','',()=>{
       if (closed || search.disabled || root.hidden || doc.hidden || attentionOnly===only) return;
       attentionOnly=only;
-      list.scrollTop=0;
       renderRows();
     });
   }
@@ -74,7 +73,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     rendered=ghost=null;
     chat.replaceChildren();
   }
+  // All three belong to this admitted snapshot. Never carry a control across a reload.
+  const searchText=new Map();
+  let visible=new Map(), lastQuery='';
   function clearRows() {
+    searchText.clear();
+    visible.clear();
+    lastQuery='';
     rows=[];
     list.replaceChildren();
     filters.replaceChildren();
@@ -90,10 +95,35 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     notice.textContent='';
     shell.classList.remove('m3in-open');
   }
-  function renderRows(restore=false) {
-    if (closed || search.disabled) return;
+  function createRow(row) {
+    const item=button('m3in-row','',()=>{
+      if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
+      selected=row;
+      for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
+      reader.open(row);
+    });
+    if (row.priority==='task_due') item.dataset.due='';
+    item.setAttribute('aria-pressed',String(row===selected));
+    const heading=el('span','m3in-person');
+    heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
+    item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
+    if (row.reason) item.append(el('span','m3in-reason',row.reason));
+    return item;
+  }
+  function matchesQuery(row,q) {
+    if (!searchText.has(row)) searchText.set(row,normalize(row.name+' '+row.preview));
+    return searchText.get(row).includes(q);
+  }
+  function searchRows() {
     const q=normalize(search.value);
-    const found=q ? rows.filter(row=>normalize(row.name+' '+row.preview).includes(q)) : rows;
+    if (q!==lastQuery) renderRows(q);
+  }
+  // A filter change during composition must use the last committed query.
+  function renderRows(q=lastQuery,restore=false) {
+    if (closed || search.disabled) return;
+    lastQuery=q;
+    list.querySelector('.m3in-return')?.classList.remove('m3in-return');
+    const found=q ? rows.filter(row=>matchesQuery(row,q)) : rows;
     const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
     const matches=attentionOnly ? urgent : found;
     all.textContent='Все '+found.length;
@@ -101,31 +131,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     all.setAttribute('aria-pressed',String(!attentionOnly));
     attention.setAttribute('aria-pressed',String(attentionOnly));
     if (!filters.firstChild) filters.append(all,attention);
-    const buttons=matches.map(row=>{
-      const item=button('m3in-row','',()=>{
-        if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
-        selected=row;
-        for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
-        reader.open(row);
-      });
-      item.setAttribute('aria-pressed',String(row===selected));
-      if (row.priority==='task_due') item.dataset.due='';
-      const heading=el('span','m3in-person');
-      heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
-      item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
-      if (row.reason) item.append(el('span','m3in-reason',row.reason));
-      return item;
-    });
-    list.replaceChildren(...buttons);
+    // Both filters keep server order, so only entering and leaving rows need DOM changes.
+    const next=new Map();
+    for (const row of matches) next.set(row,visible.get(row) || createRow(row));
+    for (const [row,item] of visible) if (!next.has(row)) item.remove();
+    let cursor=list.firstChild;
+    for (const item of next.values()) {
+      if (item===cursor) cursor=cursor.nextSibling;
+      else list.insertBefore(item,cursor);
+    }
+    visible=next;
+    if (!restore) list.scrollTop=0;
     notice.textContent=(!matches.length ? (q || attentionOnly?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
       (more?'Загружены первые '+rows.length+' диалогов. ':'')+
       (attentionOnly && matches.length?'Фильтр «'+criterion+'».':'');
     if (restore && anchor!==null) {
-      const index=matches.findIndex(row=>row.id===anchor);
-      if (index>=0) {
-        buttons[index].classList.add('m3in-return');
-        buttons[index].focus({preventScroll:true});
-        buttons[index].scrollIntoView({block:'nearest'});
+      const target=visible.get(matches.find(row=>row.id===anchor));
+      if (target) {
+        target.classList.add('m3in-return');
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'nearest'});
       } else {
         list.scrollTop=0;
         const filtered=rows.some(row=>row.id===anchor);
@@ -408,7 +433,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     } else if (view.state==='inbox') {
       rows=view.rows;
       more=view.hasMore;
-      renderRows(true);
+      renderRows(normalize(search.value),true);
       chat.append(el('p','m3in-empty','Выберите диалог для просмотра'));
     } else {
       wipe();
@@ -455,8 +480,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     selected=null;
     return reader.list('all');
   }
-  search.addEventListener('input',event=>{ if (!event.isComposing) renderRows(); });
-  search.addEventListener('compositionend',()=>renderRows());
+  search.addEventListener('input',event=>{ if (!event.isComposing) searchRows(); });
+  search.addEventListener('compositionend',searchRows);
   // Switching to Ideas hides the panel without changing document.visibilityState.
   // Invalidate the selection even for hide + show within a single event loop turn.
   const panels=new MutationObserver(records=>{
