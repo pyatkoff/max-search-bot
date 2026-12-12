@@ -452,6 +452,58 @@ for (const late of [false,true]) {
   }
 }
 
+for (const [name,before,after,changed] of [
+  ['customer becomes bot',{}, {is_bot:true},true],
+  ['callback becomes customer',{event_type:'callback'}, {},true],
+  ['same source despite new marker',{event_type:'callback'}, {is_bot:true},false],
+  ['same customer',{}, {is_bot:false},false]
+]) {
+  test('late Ghost source: '+name,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    let reads=0;
+    const f=fixture({conversation:()=>{
+      const ready=++reads===2;
+      const data=recent(11,ready);
+      const flags=ready?after:before;
+      data.messages.splice(1,0,{id:45,conversation_id:11,sender_type:'customer',
+        text:'Июль',created_at:'2026-12-12T11:59:56Z',...flags});
+      if (ready && !flags.is_bot) data.current_source_id=data.ghost_audit.last_tourist_message_id=45;
+      return freeze(data);
+    }});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    const original=f.views.at(-1);
+    await advance(t,1500);
+    const next=f.views.at(-1);
+    assert.equal(next.messages,original.messages);
+    assert.equal(next.ghost?.text,changed?undefined:'Даты?');
+    assert.equal(next.changed,changed?true:undefined);
+    await advance(t,9000);
+    assert.equal(reads,2);
+    f.reader.clear();
+  });
+}
+
+test('a changed question stops pending checks even before Ghost is ready',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  let reads=0;
+  const f=fixture({conversation:()=>{
+    const data=recent();
+    if (++reads>1) data.messages[0].is_bot=true;
+    return freeze(data);
+  }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  const original=f.views.at(-1);
+  await advance(t,1500);
+  await advance(t,16000);
+  assert.equal(reads,2);
+  assert.equal(f.views.at(-1).changed,true);
+  assert.equal(f.views.at(-1).messages,original.messages);
+  assert.ok(f.views.every(view=>!view.ghost));
+  f.reader.clear();
+});
+
 test('late Ghost arrives on the open transcript, keeps its identity and expires',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   let ready=false;

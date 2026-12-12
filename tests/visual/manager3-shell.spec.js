@@ -356,6 +356,27 @@ base('Manager3 checks the latest customer input before a trailing button when sh
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
 });
 
+base('Manager3 holds a late Ghost when the question changes behind identical text',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    const created_at=new Date(Date.now()-5000).toISOString().slice(0,19)+'Z';
+    const messages=['В июне','В июле'].map((text,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',text,created_at}));
+    const later={messages:[messages[0],{...messages[1],event_type:'callback'}],current_source_id:1,
+      ghost_audit:{state:'ready',viewer_id:2,conversation_id:1,latest_message_id:2,
+        last_tourist_message_id:1,draft:'В начале июня?',
+        expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+    Object.defineProperty(window,'snapshot',{get:()=>reads.length===1?{messages}:later});
+  });
+  await page.locator('.m3in-row').first().click();
+  const bubbles=page.locator('.m3in-bubble p');
+  await expect(bubbles).toHaveText(['В июне','В июле']);
+  await expect(page.locator('footer [role=status]')).toHaveText('Диалог изменился');
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  await expect(bubbles).toHaveText(['В июне','В июле']);
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
 base('Manager3 distinguishes typed text from a matching button label on late Ghost arrival',async({page})=>{
   await openInbox(page,320);
   const label='Нажата кнопка «Нравится»';

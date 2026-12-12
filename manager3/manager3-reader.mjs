@@ -65,7 +65,7 @@ function latestQuestion(messages) {
 // The server must authorize the audit and bind the projection to this read.
 // A missing or stale suggestion must never prevent reading the conversation.
 // The view must discard the text at expiresAt and on any context change.
-function currentGhost(result, id) {
+function currentGhost(result, id, questionId) {
   const ghost = result.ghost_audit;
   const last = result.messages.at(-1);
   if (ghost?.state !== 'ready' || !last
@@ -76,8 +76,7 @@ function currentGhost(result, id) {
     // Service events may follow the last eligible customer input. Requiring
     // identical IDs would hide a valid reply after a callback or status update.
     const sourceId = positiveId(result.current_source_id);
-    const source = latestQuestion(result.messages);
-    if (!source || positiveId(source.id) !== sourceId
+    if (questionId !== sourceId
         || positiveId(ghost.viewer_id) !== positiveId(result.viewer_id)
         || positiveId(ghost.conversation_id) !== id
         || positiveId(ghost.latest_message_id) !== positiveId(last.id)
@@ -111,9 +110,13 @@ function transcript(result, selected) {
       createdAt: text(message.created_at)};
   });
   const view = {state: 'conversation', header, messages, hasEarlier: result.history.has_more};
-  const ghost = currentGhost(result, header.id);
+  // Event flags can change which question a reply answers without changing
+  // any displayed text. Keep the normalized ID private to the read series.
+  const source = latestQuestion(result.messages);
+  const questionId = source ? positiveId(source.id) : null;
+  const ghost = currentGhost(result, header.id, questionId);
   if (ghost) view.ghost = ghost;
-  return view;
+  return {view, questionId, questionTime: source?.created_at};
 }
 
 // The same label can be typed by a customer or projected from a button click.
@@ -134,12 +137,6 @@ export function parseMessageTime(stamp) {
   if (typeof stamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(stamp)) return null;
   const time = Date.parse(stamp);
   return Number.isFinite(time) && new Date(time).toISOString() === stamp.slice(0,-1) + '.000Z' ? time : null;
-}
-
-// This limits extra reads only. The server remains the sole source of eligibility
-// and authorization. Never infer a timezone for historical SQL timestamps.
-function questionTime(messages) {
-  return parseMessageTime(latestQuestion(messages)?.created_at);
 }
 
 // Bound the whole read, including JSON decoding. A cancelled adapter can
@@ -228,7 +225,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
 
   // One bounded series per selection. No list refresh, overlapping reads or
   // subscription. Switching away invalidates even a response already in flight.
-  function checkLater(row, ticket, session, view, recorded, attempt = 0) {
+  function checkLater(row, ticket, session, initial, recorded, attempt = 0) {
+    const {view} = initial;
     if (recorded === null || attempt >= followUpDelays.length || ticket !== intent
         || recorded > Date.now() || Date.now() + followUpDelays[attempt] > recorded + 120000) return;
     followUp = setTimeout(async () => {
@@ -241,12 +239,12 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (ticket !== intent) return;
         requireValid(opened === row && matches(scope(), session) && result?.ok === true
           && positiveId(result.viewer_id) === session.actor);
-        const next = transcript(result, row);
+        const {view: next, questionId} = transcript(result, row);
         if (ticket !== intent) return;
         requireValid(matches(scope(), session));
         // A message may be edited in place. Never attach a different context
         // to the transcript being read, even if the last ID is unchanged.
-        if (!sameTranscript(view, next)) {
+        if (questionId !== initial.questionId || !sameTranscript(view, next)) {
           present({...view,changed:true});
           return;
         }
@@ -255,7 +253,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
           scheduleExpiry(next, ticket, session);
           present(next);
         } else if (result.ghost_audit == null) {
-          checkLater(row, ticket, session, view, recorded, attempt + 1);
+          checkLater(row, ticket, session, initial, recorded, attempt + 1);
         }
       } catch {
         if (ticket === intent) clear('unavailable');
@@ -287,7 +285,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);
       requireValid(positiveId(result.viewer_id) === session.actor);
-      const view = isInbox ? {state: 'inbox', rows: inbox(result), hasMore: result.has_more === true} : transcript(result, input);
+      const initial = isInbox ? null : transcript(result, input);
+      const view = isInbox ? {state: 'inbox', rows: inbox(result), hasMore: result.has_more === true} : initial.view;
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       if (isInbox) {
@@ -297,7 +296,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         opened = input;
         if (view.ghost) scheduleExpiry(view, ticket, session);
         else if (result.ghost_audit == null) {
-          checkLater(input, ticket, session, view, questionTime(result.messages));
+          // Only schedule against an unambiguous UTC timestamp from the first read.
+          checkLater(input, ticket, session, initial, parseMessageTime(initial.questionTime));
         }
       }
       present(view);
