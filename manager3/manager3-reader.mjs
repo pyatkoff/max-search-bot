@@ -142,6 +142,25 @@ function questionTime(messages) {
   return parseMessageTime(latestQuestion(messages)?.created_at);
 }
 
+// Bound the whole read, including JSON decoding. A cancelled adapter can
+// still settle later, or ignore its signal and never settle at all.
+export async function boundedManagerRead(controller, start) {
+  const {signal} = controller;
+  signal.throwIfAborted();
+  let cancel;
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    return await new Promise((resolve, reject) => {
+      cancel = () => reject(new Error('manager3_read_unavailable'));
+      signal.addEventListener('abort', cancel, {once:true});
+      Promise.resolve(start(signal)).then(resolve, reject);
+    });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 const followUpDelays = [1500, 2000, 4000, 8000];
 
 /**
@@ -203,7 +222,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     present({state});
   }
   function readDetail(row) {
-    return readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, controller.signal);
+    return boundedManagerRead(controller, signal =>
+      readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, signal));
   }
 
   // One bounded series per selection. No list refresh, overlapping reads or
@@ -262,7 +282,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       requireValid(matches(scope(), session));
       controller = new AbortController();
       const result = isInbox
-        ? await readInbox({queue: input, project_key: 'anytour'}, controller.signal)
+        ? await boundedManagerRead(controller, signal => readInbox({queue: input, project_key: 'anytour'}, signal))
         : await readDetail(input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);

@@ -628,3 +628,46 @@ for(const outcome of ['newer','edit','author','time','attachment','name','earlie
     assert.equal(count,['A-B-A','late failure'].includes(outcome)?4:2);
   });
 }
+
+test('a stalled Ghost check clears the private view and cannot resume after a manual retry',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const slow=delayed();
+  let count=0;
+  const f=fixture({conversation:()=>++count===2 ? slow.promise : recent()});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,1500);
+  await advance(t,19999);
+  assert.equal(f.views.at(-1).state,'conversation');
+  await advance(t,1);
+  assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+  assert.equal(count,2);
+  assert.equal(await f.reader.list('all'),true);
+  const fresh=f.views.at(-1);
+  slow.resolve(recent(11,true));
+  await advance(t,0);
+  await advance(t,60000);
+  assert.equal(f.views.at(-1),fresh);
+  assert.equal(count,2);
+});
+
+test('a superseded read cannot time out its successor or expose a late failure',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const a=delayed(),b=delayed();
+  const f=fixture({conversation:({conversation_id:id})=>id===11?a.promise:b.promise});
+  await f.reader.list('all');
+  const previous=f.reader.open(f.rows[0]);
+  await advance(t,15000);
+  const selected=f.reader.open(f.rows[1]);
+  await advance(t,5000);
+  assert.equal(f.views.at(-1).state,'loading-conversation');
+  b.resolve(detail(12));
+  assert.equal(await selected,true);
+  const visible=f.views.at(-1);
+  a.reject(new Error('late'));
+  assert.equal(await previous,false);
+  await advance(t,20000);
+  assert.equal(f.views.at(-1),visible);
+  assert.equal(visible.header.id,12);
+  assert.equal(f.calls.length,3);
+});

@@ -217,3 +217,58 @@ test('closing the panel aborts the pending read and ignores a transport that sti
   assert.equal(view,fresh);
   assert.equal(f.requests[2][1].signal.aborted,false);
 });
+
+for (const action of ['inbox','conversation']) {
+  for (const phase of ['headers','body']) {
+    test('bounded '+action+' waits for '+phase+' and discards late completion',async t=>{
+      t.mock.timers.enable({apis:['setTimeout']});
+      let release,view;
+      const slow=new Promise(resolve=>release=resolve);
+      const target=action==='inbox'?1:2;
+      const f=fixture(n=>{
+        if (n!==target) return response();
+        if (phase==='headers') return slow;
+        const r=response();
+        r.json=()=>slow;
+        return r;
+      });
+      const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:v=>view=v});
+      if (action==='conversation') await reader.list('all');
+      const pending=action==='inbox'?reader.list('all'):reader.open(view.rows[0]);
+      const signal=f.requests.at(-1)[1].signal;
+      await new Promise(resolve=>setImmediate(resolve));
+      t.mock.timers.tick(19999);
+      assert.equal(signal.aborted,false);
+      assert.equal(view.state,'loading-'+action);
+      t.mock.timers.tick(1);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(signal.aborted,true);
+      assert.deepEqual(view,{state:'unavailable'});
+      assert.equal(await pending,false);
+      assert.equal(f.requests.length,target);
+      assert.equal(await reader.list('all'),true);
+      const fresh=view;
+      const data=action==='inbox'?page:detail;
+      release(phase==='headers'?response(data):data);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(view,fresh);
+      assert.equal(f.requests.length,target+1);
+    });
+  }
+}
+
+test('a read completed just before its deadline leaves the selection usable',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let release,view;
+  const f=fixture(n=>n===1?response():new Promise(resolve=>release=resolve));
+  const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:v=>view=v});
+  await reader.list('all');
+  const selected=view.rows[0],pending=reader.open(selected);
+  t.mock.timers.tick(19999);
+  release(response(detail));
+  assert.equal(await pending,true);
+  t.mock.timers.tick(21000);
+  assert.equal(f.requests.at(-1)[1].signal.aborted,false);
+  assert.equal(view.state,'conversation');
+  assert.equal(reader.manager2Intent(selected).conversation_id,101);
+});

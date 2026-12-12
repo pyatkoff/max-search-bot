@@ -1084,7 +1084,7 @@ base('Manager3 inbox mobile back works before a slow conversation arrives',async
   expect(await page.evaluate(()=>reads)).toEqual([1,2]);
 });
 
-for (const scenario of ['resume','logout','unavailable']) {
+for (const scenario of ['resume','logout','unavailable','timeout']) {
   base('Manager3 protected startup waits for focus and handles '+scenario,async({page})=>{
     const calls=[];
     const origin='https://manager.invalid';
@@ -1106,7 +1106,7 @@ for (const scenario of ['resume','logout','unavailable']) {
       if(url.pathname!=='/manager/manager3-read.php')return route.abort();
       const {action}=route.request().postDataJSON();
       calls.push(action);
-      if(action==='session' && scenario==='logout')await gate;
+      if(action==='session' && (scenario==='logout'||scenario==='timeout'))await gate;
       const data=action==='session'
         ? {ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
         : {ok:true,viewer_id:2,has_more:false,conversations:[{id:7,channel:'telegram',
@@ -1117,11 +1117,18 @@ for (const scenario of ['resume','logout','unavailable']) {
     await page.goto(origin+'/manager3/');
     await expect(page.locator('main')).toContainText('Просмотр приостановлен');
     expect(calls).toEqual([]);
+    if (scenario==='timeout') await page.clock.install();
     await page.evaluate(()=>{activate();activate()});
     await expect.poll(()=>calls.length).toBeGreaterThan(0);
     if(scenario==='logout') {
       await page.evaluate(()=>events.dispatchEvent(new Event('change')));
       finish();
+    }
+    if (scenario==='timeout') {
+      await page.clock.fastForward(20000);
+      try {
+        await expect(page.locator('main')).toContainText('Просмотр закрыт',{timeout:1500});
+      } finally { finish(); }
     }
     if(scenario!=='resume') {
       await expect(page.locator('main')).toContainText('Просмотр закрыт');

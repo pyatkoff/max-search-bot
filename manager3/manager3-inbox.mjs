@@ -1,4 +1,4 @@
-import {createManager3Reader,bindManager3Lifetime,parseMessageTime} from './manager3-reader.mjs';
+import {createManager3Reader,bindManager3Lifetime,parseMessageTime,boundedManagerRead} from './manager3-reader.mjs';
 import {watchManagerSession} from './manager3-session.mjs';
 
 const channel = {max:'MAX', website:'Сайт', telegram:'Telegram'};
@@ -544,7 +544,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     connecting=true;
     page.removeEventListener('focus',admitWhenActive);
     notice.textContent='Проверяем доступ…';
-    connect({signal:lifetime.signal}).then(start).catch(revoke);
+    boundedManagerRead(lifetime,signal=>connect({signal})).then(start).catch(revoke);
   }
   function pause() {
     if (!reader) {
