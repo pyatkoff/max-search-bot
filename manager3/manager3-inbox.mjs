@@ -22,7 +22,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
   const bar=el('header','m3in-bar'), title=el('h1','','Диалоги');
-  const reload=button('m3in-refresh','Обновить',()=>loadList());
+  const reload=button('m3in-refresh','Обновить',event=>{
+    if (event.detail>1) return;
+    loadList();
+  });
   bar.append(title,reload);
   const search=el('input','m3in-search');
   search.type='search';
@@ -231,7 +234,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.scrollTop+=box.top-history.getBoundingClientRect().top-offset;
   }
   async function refreshChat(event) {
-    if (closed || root.hidden || doc.hidden || !selected || !chat.contains(event.currentTarget)
+    if (closed || root.hidden || doc.hidden || event.detail>1 || !selected || !chat.contains(event.currentTarget)
         || (connect && !doc.hasFocus())) return;
     const row=selected;
     // A null search origin means the reader was at the end. Only undefined
@@ -553,19 +556,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Navigate the filtered DOM in server order. Only native button activation opens a chat.
   search.setAttribute('aria-keyshortcuts','ArrowDown');
-  side.addEventListener('keydown',event=>{
-    if (closed || search.disabled || root.hidden || doc.hidden || event.defaultPrevented
+  shell.addEventListener('keydown',event=>{
+    if (closed || root.hidden || doc.hidden || event.defaultPrevented
         || event.isComposing || event.keyCode===229 || event.altKey || event.ctrlKey
         || event.metaKey || event.shiftKey || event.target!==doc.activeElement) return;
     const current=event.target;
+    // A held Enter can outlive a fast read or follow focus back to the search opener.
+    // Keep native repeat for moving between matches in the search field.
+    if (event.key==='Enter' && event.repeat &&
+        (current===reload || current.parentElement===list || current.classList.contains('m3in-find-open'))) {
+      event.preventDefault();
+      return;
+    }
+    // Reload remains available after a failed list read, even when search is disabled.
+    if (search.disabled) return;
     let target;
     if (current===search) {
       if (event.key==='ArrowDown') target=list.firstElementChild;
     } else if (current.parentElement===list) {
       switch (event.key) {
-        case 'Enter':
-          if (event.repeat) event.preventDefault();
-          return;
         case 'ArrowDown': target=current.nextElementSibling; break;
         case 'ArrowUp': target=current.previousElementSibling || search; break;
         case 'Home': target=list.firstElementChild; break;

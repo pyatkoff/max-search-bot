@@ -1516,3 +1516,82 @@ base('Manager3 dialogue search preserves a query when Escape dismisses settings 
   await expect(page.locator('.m3in-find-open')).toBeFocused();
   expect(errors).toEqual([]);
 });
+
+base('Manager3 held Enter closes dialogue search once and allows the next deliberate activation',async({page})=>{
+  await openInbox(page,1080);
+  await page.locator('.m3in-row').first().click();
+  const open=page.locator('.m3in-find-open');
+  const input=page.locator('.m3in-find input');
+  await open.focus();
+  await page.keyboard.press('Enter');
+  await input.fill('Вопрос');
+  await page.getByRole('button',{name:'Закрыть поиск'}).focus();
+  await page.keyboard.down('Enter');
+  await expect(open).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await input.count()).toBe(0);
+  await expect(open).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Space');
+  await expect(input).toBeFocused();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
+base('Manager3 repeated Enter avoids extra list refresh reads while a fresh press reloads',async({page})=>{
+  await openInbox(page,1080);
+  const refresh=page.locator('.m3in-refresh');
+  await refresh.focus();
+  await page.keyboard.down('Enter');
+  await expect(refresh).toBeEnabled();
+  await expect(refresh).toBeFocused({timeout:800});
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await page.evaluate(()=>inboxReads)).toBe(2);
+  await expect(refresh).toBeFocused({timeout:800});
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(()=>inboxReads)).toBe(3);
+});
+
+base('Manager3 double click on list refresh admits one read and still accepts a new click',async({page})=>{
+  await openInbox(page,1080);
+  const refresh=page.locator('.m3in-refresh');
+  await refresh.dblclick();
+  await expect(page.locator('.m3in-row')).toHaveCount(26);
+  expect(await page.evaluate(()=>inboxReads)).toBe(2);
+  await refresh.click();
+  expect(await page.evaluate(()=>inboxReads)).toBe(3);
+});
+
+base('Manager3 held Enter does not loop on a rejected list snapshot and a fresh press recovers',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>rows[1].priority_reason='invalid');
+  const refresh=page.locator('.m3in-refresh');
+  await refresh.focus();
+  await page.keyboard.down('Enter');
+  await expect(page.locator('.m3in-search')).toBeDisabled();
+  await expect(refresh).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await page.evaluate(()=>inboxReads)).toBe(2);
+  await page.evaluate(()=>rows[1].priority_reason='recent');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.m3in-row')).toHaveCount(26);
+  expect(await page.evaluate(()=>inboxReads)).toBe(3);
+});
+
+base('Manager3 double click on dialogue refresh admits one read across replaced controls',async({page})=>{
+  await openInbox(page,1080);
+  await page.locator('.m3in-row').first().click();
+  const refresh=page.locator('.m3in-recheck');
+  await refresh.dblclick();
+  await expect(page.locator('.m3in-history')).toContainText('Вопрос 1');
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+  await refresh.click();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
