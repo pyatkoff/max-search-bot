@@ -27,12 +27,21 @@ try{
         if(!copy($root.'/'.$path,$dest))throw new RuntimeException('fixture_copy_failed');
     }
     file_put_contents($app.'/config.php',"<?php\n");
+    // Observe the real session boundary in the isolated copy, before resolving CSS and JS.
+    file_put_contents($app.'/services/Manager3WorkspaceAssets.php', <<<'PHP'
+
+if (($_SERVER['SCRIPT_NAME'] ?? '') === '/manager/manager3-preview.php') {
+    header('X-Fixture-Session: '.(session_status() === PHP_SESSION_NONE ? 'released' : 'held'));
+}
+PHP, FILE_APPEND);
+    $released=static fn(array $r):bool=>in_array('X-Fixture-Session: released',$r['headers'],true);
     // Only the account/project database is synthetic. The HTTP session, cookie,
     // entrypoint, admission, allowlist, assets and HTML are production source.
     file_put_contents($app.'/services/ManagerAuthService.php', <<<'PHP'
 <?php
 final class ManagerAuthService {
     public static function byId(int $id):?array {
+        if(session_status()!==PHP_SESSION_ACTIVE)throw new RuntimeException('fixture_session_closed_before_identity');
         if(!in_array($id,[7,8,9,10],true))return null;
         return ['id'=>$id,'is_active'=>$id!==10,'role'=>$id===8?'admin':'manager',
             'display_name'=>'PRIVATE_FIXTURE_IDENTITY','projects'=>$id===9?[]:[['project_key'=>'anytour']]];
@@ -111,6 +120,10 @@ PHP);
     m3check($r['status']===302&&$r['set']===[]&&$cookie===$originalCookie,'alternate entry does not replace existing login');
     $r=$enter();
     m3check($admitted($r)&&$r['set']===[]&&$cookie===$originalCookie,'admitted active employee sees real preview without replacing cookie');
+    m3check($released($r),'shared session released before reading bundled assets');
+    $head=$request('/manager/manager3-preview.php','HEAD');
+    m3check($head['status']===200&&$head['body']===''&&$released($head)&&$head['set']===[]
+        &&in_array('Cache-Control: no-store',$head['headers'],true),'HEAD releases the same session and keeps no-store');
     m3check(!str_contains($r['body'],'PRIVATE_FIXTURE_IDENTITY'),'admitted HTML excludes private fixture identity');
     m3check(!str_contains($r['body'],$csrf),'admitted HTML excludes canonical session CSRF');
     $cacheHeaders=array_values(array_filter($r['headers'],static fn(string $line):bool=>stripos($line,'Cache-Control:')===0));
@@ -120,7 +133,8 @@ PHP);
     $login(8);m3check($refused($enter()),'unlisted administrator has no automatic exception');
     $login(9);m3check($refused($enter()),'listed account without AnyTour membership refuses');
     $login(10);m3check($refused($enter()),'listed inactive account refuses');
-    $login(7);$writeAllow(['7']);m3check($refused($enter()),'non-integer allowlist refuses');
+    $again=$login(7);$csrf=$again['json']['csrf'];$originalCookie=$cookie;
+    $writeAllow(['7']);m3check($refused($enter()),'non-integer allowlist refuses');
     $writeAllow([7,7]);m3check($refused($enter()),'duplicate allowlist refuses');
     file_put_contents($allow,'broken');m3check($refused($enter()),'malformed allowlist refuses');
     file_put_contents($allow,str_repeat('x',8193));m3check($refused($enter()),'oversized allowlist refuses');
@@ -149,11 +163,18 @@ PHP);
     symlink($releaseRoot.'/'.$v1,$releaseRoot.'/current');
     m3check(Manager3WorkspaceAssets::active($app)===$v1,'independent current verifies manifest and assets');
     $r=$enter();m3check($admitted($r)&&str_contains($r['body'],$v1),'admitted shell pins active release');
+    m3check($released($r),'shared session released before reading an independent release');
     $v1url=Manager3WorkspaceAssets::href($app,'manager3.css',$v1);
     unlink($releaseRoot.'/current');symlink($releaseRoot.'/'.$v2,$releaseRoot.'/current');
     m3check(Manager3WorkspaceAssets::active($app)===$v2&&$request($v1url)['body']==='body{color:black}','old immutable URL survives current switch');
     file_put_contents($releaseRoot.'/'.$v2.'/manager3.js','tampered');
-    m3check($enter()['status']===503,'present corrupt release refuses preview instead of silently switching');
+    $failed=$enter();
+    m3check($failed['status']===503,'present corrupt release refuses preview instead of silently switching');
+    m3check($released($failed)&&in_array('Cache-Control: no-store',$failed['headers'],true),
+        'asset failure keeps no-store without reacquiring the session');
+    $afterFailure=$request('/manager/fixture.php','POST',['csrf'=>$csrf]);
+    m3check($afterFailure['status']===200&&$afterFailure['json']['id']===7&&$afterFailure['json']['csrf']===$csrf
+        &&$cookie===$originalCookie&&$failed['set']===[],'session and CSRF survive a failed preview');
     m3check($request(Manager3WorkspaceAssets::href($app,'manager3.js',$v2))['status']===404,'tampered immutable asset refuses');
     $lock=fopen($releaseRoot.'/operation.lock','rb');
     if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new RuntimeException('fixture_lock_failed');

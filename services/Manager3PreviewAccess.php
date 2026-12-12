@@ -40,13 +40,15 @@ final class Manager3PreviewAccess
             if ($actor <= 0) { self::refuse(); return; }
             ProjectAccessService::initializeReadOnly();
             if (!self::allowed($app, ManagerHttp::manager(), $actor)) { self::refuse(); return; }
+            // The demo template needs only immutable asset URLs. Do not block
+            // another Manager request on filesystem reads or asset checksums.
+            session_write_close();
             require_once $app.'/services/Manager3WorkspaceAssets.php';
             require_once $app.'/manager3/workspace.php';
             $release = Manager3WorkspaceAssets::active($app);
             // Resolve exact asset URLs before emitting any HTML.
             $css = Manager3WorkspaceAssets::href($app, 'manager3.css', $release);
             $js = Manager3WorkspaceAssets::href($app, 'manager3.js', $release);
-            session_write_close();
             if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') manager3Render($css, $js);
         } catch (Throwable $ignored) {
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
