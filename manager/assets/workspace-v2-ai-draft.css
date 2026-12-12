@@ -1,0 +1,120 @@
+.composer .quickReplies #aiDraftOpen{display:inline-block!important;flex:none;min-width:40px;font-weight:700;color:#376a4b;background:#edf5e8;border-color:#cddfc1}
+.manager2 .composer .quickReplies #aiDraftOpen{font-weight:600;white-space:nowrap;color:#625184;background:#f1edf8;border-color:#dfd5ed}
+.manager2 .composer .quickReplies #aiDraftOpen[data-ai-state=prepared]{color:#236443;background:#e8f5ed;border-color:#c7e4d2}
+.manager2 .composer .quickReplies #aiDraftOpen[data-ai-state=generated]{color:#275c98;background:#edf3fc;border-color:#ccdcf0}
+.manager2 .composer .quickReplies #aiDraftOpen[data-ai-state=loading]{color:#805b20;background:#fff4dc;border-color:#ebd9b2}
+.manager2 .composer .quickReplies #aiDraftOpen[data-ai-state=stale]{color:#617169;background:#f1f4f1;border-color:#dce3dd}
+.aiDraftSuggestion[hidden],.aiDraftSuggestion button[hidden]{display:none!important}
+.aiPreparationNotice[hidden],.aiPreparationNotice button[hidden]{display:none!important}
+.aiRecommendationNotice[hidden]{display:none!important}
+.manager2 .aiRecommendationNotice{display:flex;flex:none;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0;margin:0 0 6px;padding:8px 10px;border:1px solid #e0e6db;border-radius:8px;background:#f7f9f4;color:#617158;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.manager2 .aiRecommendationCopy{min-width:0}
+.manager2 .aiRecommendationTitle{display:block;font-weight:600}
+.manager2 .aiRecommendationReason{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:3px 0 0;white-space:pre-wrap;color:#75806d}
+.manager2 .aiRecommendationNotice button{flex:none;min-height:28px;padding:3px 6px;border:0;border-radius:6px;background:transparent;color:#526c47;font:inherit;cursor:pointer}
+.manager2 .aiRecommendationNotice button:hover{background:#edf3e7}
+.manager2 .aiRecommendationNotice button:focus-visible{outline:2px solid #477351;outline-offset:2px}
+.manager2 .aiRecommendationNotice.aiRecommendationReadonly{margin:8px 21px 0}
+@media(max-width:740px){.manager2 .aiRecommendationNotice{padding:7px;font-size:12px}.manager2 .aiRecommendationNotice.aiRecommendationReadonly{margin:6px 10px 0}.manager2 .aiRecommendationNotice button{min-height:32px}}
+.manager2 .aiPreparationNotice{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;min-width:0;margin:0 0 6px;padding:5px 9px;border-radius:7px;background:#f4f6f1;color:#75806d;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.manager2 .aiPreparationNotice>span{min-width:0}
+.manager2 .aiPreparationNotice button{flex:none;max-width:45%;padding:3px 6px;min-height:28px;border:1px solid #dfe5d8;border-radius:6px;background:#fff;color:#62745a;font:inherit;font-size:11px;cursor:pointer}
+.manager2 .aiPreparationNotice button:focus-visible{outline:2px solid #477351;outline-offset:2px}
+.manager2 .aiPreparationNotice.aiPreparationReadonly{margin:8px 21px 0}
+@media(max-width:740px){.manager2 .aiPreparationNotice{padding:5px 7px;font-size:12px}.manager2 .aiPreparationNotice.aiPreparationReadonly{margin:6px 10px 0}.manager2 .aiPreparationNotice button{min-height:32px}}
+.manager2 .aiDraftSuggestion{flex:none;min-width:0;margin:0 0 7px;padding:10px 12px;border:1px solid #dfe6d7;border-radius:10px;background:#fff;color:#52664b;font-size:13px;line-height:1.45}
+.manager2 .aiSuggestionHead{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:#64775b}
+.manager2 .aiSuggestionHead strong{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.manager2 .aiSuggestionText{margin:3px 0 7px;max-height:min(108px,15dvh);overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;color:#92998f;user-select:text}
+.manager2 .aiSuggestionActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.manager2 .aiDraftSuggestion button{min-height:30px;padding:4px 8px;border:1px solid #dbe4d3;border-radius:6px;background:#fff;color:#526a47;font:inherit;font-size:11px;cursor:pointer}
+.manager2 .aiDraftSuggestion button:hover{background:#edf3e7}
+.manager2 .aiDraftSuggestion button:focus-visible{outline:2px solid #477351;outline-offset:2px}
+.manager2 .aiDraftSuggestion .aiSuggestionDismiss{border:0;background:transparent;font-size:19px;line-height:1;padding:0 5px}
+.manager2 #aiSuggestionAccept{font-weight:600}
+.manager2 #aiSuggestionDetails{border-color:transparent;background:transparent}
+.manager2 .aiDraftSuggestion.aiSuggestionReadonly{order:0;margin:8px 21px 0;background:#fff}
+.manager2 #composer .composerMain{position:relative}
+.manager2 #composer .aiSuggestionGhost{position:absolute;top:0;left:0;right:0;z-index:1;box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;pointer-events:none;overflow:hidden}
+.manager2 #composer .aiSuggestionGhost .aiSuggestionHead{display:none}
+.manager2 #composer .aiSuggestionGhost .aiSuggestionText{position:absolute;inset:0 0 34px;box-sizing:border-box;margin:0;max-height:none;padding:8px 10px;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;font-size:14px;line-height:1.45;color:#b8bdb5;user-select:none}
+.manager2.pwLargeFont #composer .aiSuggestionGhost .aiSuggestionText{font-size:16px}
+.manager2 #composer .aiSuggestionGhost .aiSuggestionActions{position:absolute;left:10px;right:10px;bottom:4px;gap:5px;pointer-events:auto}
+.manager2 #composer .aiSuggestionGhost button{min-height:24px;padding:2px 6px;font-size:11px;color:#6e7868;border-color:#e6eae1;background:#fff}
+.manager2 #composer.aiGhostVisible #replyText:placeholder-shown{white-space:pre-wrap;text-overflow:clip}
+.manager2 .m2ReplyEditor #composer .aiSuggestionGhost .aiSuggestionText{padding:12px;font-size:16px;line-height:1.6}
+@media(max-width:740px){.manager2 #composer .aiSuggestionGhost .aiSuggestionText{padding:9px 7px;font-size:16px}.manager2 #composer .aiSuggestionGhost .aiSuggestionActions{left:7px;right:7px}.manager2 #composer .aiSuggestionGhost button{min-height:28px}.manager2 #composer .aiSuggestionGhost .aiSuggestionText{bottom:38px}}
+@media(max-height:540px){.manager2 #composer .aiSuggestionGhost .aiSuggestionText{padding-top:5px;padding-bottom:5px}}
+@media(max-width:740px){.manager2 .aiDraftSuggestion{padding:7px 9px;margin-bottom:4px}.manager2 .aiSuggestionText{max-height:min(96px,14dvh)}.manager2 .aiDraftSuggestion button{min-height:36px}.manager2 .aiDraftSuggestion.aiSuggestionReadonly{margin:6px 10px 0}}
+@media(max-height:540px){.manager2 .aiSuggestionText{max-height:48px}.manager2 .aiDraftSuggestion{padding:5px 8px}.manager2 .aiSuggestionHead{font-size:10px}}
+.aiReadyNotice[hidden]{display:none!important}
+.manager2 .aiReadyNotice{position:absolute;z-index:11;bottom:calc(100% + 8px);right:12px;display:flex;align-items:center;gap:12px;box-sizing:border-box;max-width:calc(100% - 24px);padding:10px 12px;border:1px solid #d4e4d8;border-radius:10px;background:#fff;color:#345543;box-shadow:0 4px 18px #203b3918;font-size:13px;line-height:1.4}
+.manager2 .aiReadyNotice>span{font-weight:600;min-width:0}
+.manager2 .aiReadyNotice button{flex:none;min-height:32px;padding:4px 6px;border:0;border-radius:6px;background:transparent;color:#3e6851;font:inherit;cursor:pointer}
+.manager2 .aiReadyNotice button:hover{background:#edf5ee}
+.manager2 .aiReadyNotice button:last-child{font-size:20px;padding:0 6px}
+.manager2 .m2ReplyEditor .aiReadyNotice{bottom:64px}
+@media(max-width:740px){.manager2 .aiReadyNotice{right:8px;gap:7px;padding:8px;max-width:calc(100% - 16px);font-size:12px}.manager2 .aiReadyNotice button{min-height:40px}}
+.aiDraftPanel[hidden],.aiDraftPanel button[hidden]{display:none!important}
+.manager2 .m2Assistant{flex:0 1 auto;min-width:0;min-height:0;max-height:38dvh;overflow:auto;overscroll-behavior:contain;border-bottom:1px solid #dfe6df;background:#f7f9f8}
+.manager2 .m2Assistant:has(>.aiDraftSuggestion:not([hidden])){min-height:80px}
+/* Size the transcript from available space so a visible request cannot collapse beneath long history. */
+.manager2 .m2Assistant:has(>.m2CurrentTrip:not([hidden])):not(:has(>.aiDraftPanel:not([hidden])))~#messages{flex-basis:0;min-height:64px}
+.manager2 .m2Assistant:has(>.aiDraftPanel:not([hidden]))~#messages{min-height:64px}
+.manager2 .m2Assistant:has(>.aiDraftPanel:not([hidden])){flex:0 0 var(--m2-assistant-open-height,30dvh);height:var(--m2-assistant-open-height,30dvh);min-height:0;max-height:none}
+.manager2 .m2Assistant:has(>.aiDraftPanel:not([hidden]))>.aiDraftSuggestion,.manager2 .m2Assistant:has(>.aiDraftPanel:not([hidden]))>.aiRecommendationNotice{display:none!important}
+.manager2 .m2ReplyEditorBody:has(>.m2Assistant){flex-direction:column}
+.manager2 .m2Assistant:not(:has(>:not([hidden]))){display:none}
+.manager2 .m2Assistant .aiDraftSuggestion,.manager2 .m2Assistant .aiRecommendationNotice{margin:0 12px 8px}
+.manager2 .m2Assistant .aiReadyNotice,.manager2 .m2Assistant .aiPreparationNotice{position:relative;inset:auto;max-width:none;margin:0 12px 8px;box-shadow:none}
+.manager2 .m2Assistant .aiSuggestionText{color:#273a30;max-height:120px}
+.manager2 #m2Assistant .aiDraftPanel{position:relative;inset:auto;display:block;height:auto;max-height:none;overflow:visible;margin:0 12px 8px;box-shadow:none}
+.manager2 #m2Assistant .aiDraftBody{overflow:visible;min-height:auto}
+.manager2 #m2Assistant .aiDraftHead{position:static}
+.aiDraftSectionTitle{margin:12px 0 6px;font-size:13px}
+.aiDraftEmpty{color:#657365;margin:6px 0}
+@media(max-width:740px){.manager2 .m2Assistant{max-height:36dvh}.manager2 .m2Assistant .aiDraftPanel,.manager2 .m2Assistant .aiDraftSuggestion,.manager2 .m2Assistant .aiRecommendationNotice{margin-left:8px;margin-right:8px}.manager2 .m2Assistant .aiDraftPanel{max-height:40dvh}}
+.aiDraftPanel{position:absolute;z-index:12;bottom:calc(100% + 6px);left:8px;right:8px;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(46dvh,360px,var(--ai-draft-room,360px));overflow:hidden;border:1px solid #cbdac2;border-radius:12px;padding:12px;background:#fff;box-shadow:0 8px 30px #203b3926;color:#273a30;font-size:13px;line-height:1.4}
+.aiDraftPanel:focus{outline:2px solid #739663;outline-offset:2px}
+/* Keep a supervised preview inside its conversation; mobile keeps its fixed host. */
+@media(min-width:901px){body:not(.manager2) .conversationZone.aiDraftSupervisorHost{position:relative}}
+@media(min-width:1101px){.manager2 .conversationZone.aiDraftSupervisorHost{position:relative}}
+.aiDraftPanel.aiDraftSupervisor{position:absolute;top:72px;bottom:auto;max-height:calc(100% - 130px);left:10px;right:10px;z-index:30}
+@media(max-height:540px){.aiDraftPanel.aiDraftSupervisor{top:64px;max-height:calc(100% - 80px)}}
+.aiDraftHead,.aiDraftActions{display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:8px}
+.aiDraftBody{min-height:0;overflow:auto;overscroll-behavior:contain}
+.aiDraftHead{position:sticky;top:-12px;background:#fff;padding:3px 0 7px}
+.aiDraftPanel button{font:inherit;min-height:36px;padding:6px 10px;border:1px solid #d7e3d0;border-radius:8px;background:#f4f8ef;color:#35573b;cursor:pointer}
+.aiDraftPanel button:disabled{opacity:.55;cursor:default}
+.aiDraftPanel button:focus-visible{outline:2px solid #477351;outline-offset:2px}
+.aiDraftPanel .aiDraftClose{background:transparent;border-color:transparent;color:#667164}
+.aiDraftStatus,.aiDraftReason,.aiDraftAction,.aiDraftWarning{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.aiDraftStatus{flex:0 0 auto;color:#5c6c59;font-size:12px}
+.aiDraftAction{font-weight:650}
+.aiDraftWarning{color:#865d24}
+.aiDraftChecks{padding-left:20px;margin:8px 0;overflow-wrap:anywhere}
+.aiPromiseCandidate{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-width:0;margin:8px 0;padding:12px;border:1px solid #d7e3d0;border-radius:10px;background:#f8faf5;overflow-wrap:anywhere}
+.aiPromiseKind{font-size:14px;color:#35573b}
+.aiPromiseQuote{align-self:stretch;min-width:0;margin:0;padding:8px 10px;border-left:3px solid #88a477;background:#fff;white-space:pre-wrap;overflow-wrap:anywhere}
+.aiPromiseDeadline,.aiPromiseHint{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.aiPromiseHint{color:#65705f;font-size:12px}
+.aiDraftPanel .aiPromiseOpen{min-height:44px;margin-top:2px}
+@media(max-width:600px){.aiPromiseCandidate{padding:10px}.aiDraftPanel .aiPromiseOpen{width:100%}}
+.aiDraftText{margin:10px 0;padding:10px;border:1px solid #e0e8db;border-radius:8px;background:#f7faf4;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.aiDraftBody>.aiDraftText:first-child{margin-top:0}
+.aiDraftActions{justify-content:flex-start;flex-wrap:wrap;padding-top:8px}
+.manager2 .m2ReplyEditor .aiDraftPanel{bottom:64px;max-height:calc(100% - 82px)}
+@media(max-width:740px){.aiDraftPanel{left:6px;right:6px;padding:10px;max-height:min(48dvh,var(--ai-draft-room,360px))}.aiDraftPanel button{min-height:40px}.aiDraftHead{top:-10px}}
+@media(max-height:540px){.aiDraftPanel{max-height:min(52dvh,var(--ai-draft-room,360px))}.manager2 .m2ReplyEditor .aiDraftPanel{bottom:56px;max-height:calc(100% - 66px)}}
+
+/* Existing assistant/settings, same canonical composer and submit owner. */
+.manager2 .aiPreparationSettings{align-self:flex-start;min-height:36px;padding:6px 10px;border:1px solid #dfe6d7;border-radius:8px;background:#f7f9f4;color:#425d40;font:inherit;font-size:13px;cursor:pointer}
+.manager2 .aiPreparationSettings[hidden]{display:none}
+#pwPreparation{scroll-margin-top:12px}
+#pwPreparation .pwEditor button{min-height:40px}
+
+/* Editable AI preview in the canonical textarea; real manager input removes this origin. */
+.manager2 #composer #replyText.aiDraftPreview{color:#778679}
+
+/* A short viewport scrolls the whole details pane so status and actions cannot starve its body. */
+@media(max-height:540px){.manager2 #composer .aiDraftPanel{display:block;overflow:auto;overscroll-behavior:contain;scroll-padding:52px 0 10px}.manager2 #composer .aiDraftBody{overflow:visible}}

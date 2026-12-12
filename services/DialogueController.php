@@ -5,6 +5,8 @@ require_once __DIR__ . '/DialogueView.php';
 require_once __DIR__ . '/PostTourService.php';
 require_once __DIR__ . '/DiagnosticLogger.php';
 require_once __DIR__ . '/EditFlowService.php';
+require_once __DIR__ . '/NeedProgressionService.php';
+require_once __DIR__ . '/MissingFieldQuestionService.php';
 require_once __DIR__ . '/../services/DepartureCityResolver.php';
 require_once __DIR__ . '/../services/DestinationAreaResolver.php';
 require_once __DIR__ . '/../services/DestinationResolver.php';
@@ -26,6 +28,15 @@ require_once __DIR__ . '/../handlers/StateMessageHandler.php';
  */
 class DialogueController
 {
+    /** Start the shared funnel after the transport has resolved its entry/source policy. */
+    public static function start($chatId, array $entryMeta = [], string $platform = ''): bool
+    {
+        if (!$chatId) return false;
+        SourceHotelIntentService::clearForStart($platform, $chatId);
+        self::resetDialogueSafe($chatId, $platform);
+        return DialogueView::start($chatId, $entryMeta);
+    }
+
     public function handleIncomingMessage(array $incoming): bool
     {
         $message = self::messageEnvelope($incoming);
@@ -41,14 +52,12 @@ class DialogueController
             if (strpos($payload, 'ya') === 0) {
                 MaxSearchApi::addYclid($chatId, trim(str_replace('ya', '', $payload)));
             }
-            $this->resetDialogueSafe($chatId, false, $platform);
-            DialogueView::start($chatId);
+            self::start($chatId, [], $platform);
             return true;
         }
 
         if ($text === '/start' || $text === 'МЕНЮ') {
-            $this->resetDialogueSafe($chatId, true, $platform);
-            DialogueView::start($chatId);
+            self::start($chatId, [], $platform);
             return true;
         }
 
@@ -60,6 +69,31 @@ class DialogueController
         }
 
         $status = MaxSearchApi::getCurentStatus($chatId);
+        // Inserting a need makes its value row the newest runtime status while
+        // an earlier collector is still in flight. That is not a wizard prompt.
+        // A real prompt has an empty value; explicit edits retain their owner.
+        if (SourceHandlingService::qualifyingTurn($chatId) && MaxSearchApi::getEditMode($chatId) === ''
+            && in_array((int)$status, [MaxSearchApi::$statusCityChoose, MaxSearchApi::$statusContryChoose,
+                MaxSearchApi::$statusAdults, MaxSearchApi::$statusChild, MaxSearchApi::$statusAge,
+                MaxSearchApi::$statusStars, MaxSearchApi::$statusMeal, MaxSearchApi::$statusNights,
+                MaxSearchApi::$statusDate], true)) {
+            $value = MaxSearchApi::getLastValue($chatId, $status);
+            if ($value !== false && $value !== null && $value !== '') $status = MaxSearchApi::$statusAi;
+        }
+        // Explicit human help can interrupt a wizard or its completed check.
+        // Keep the existing classifier, feature gate and canonical executor;
+        // ordinary field answers and other V2 actions retain their current route.
+        if ($status && !in_array((int)$status, [(int)MaxSearchApi::$statusAi, (int)MaxSearchApi::$statusStart], true)
+            && V2FeatureGate::enabled('manager_request')
+            && V2EarlyActionHandler::isExplicitManagerRequest($plainText)) {
+            $shadowV2 = AiShadowObserver::observe($chatId, $text);
+            if (V2EarlyActionHandler::interceptAction($shadowV2, $plainText) === RulesEngine::MANAGER) {
+                V2EarlyActionHandler::handle($chatId, $message, $shadowV2);
+                // A failed customer confirmation can still leave a durable queue.
+                // Do not follow a handled request with a wizard-format question.
+                return true;
+            }
+        }
         // Results preserve statusCheck; previously a help message was silent there.
         // Only self-service post-tour turns qualify. Phone collection and upstream
         // manager ownership stay untouched; help neither creates a claim nor changes state.
@@ -79,22 +113,62 @@ class DialogueController
         if ($status == MaxSearchApi::$statusCheck && self::isCheckPriceQuestion($plainText)) {
             return DialogueView::checkPriceGuidance($chatId);
         }
-        // Check is a button-confirmation state, not a free-text field editor.
-        // Acknowledge text without silently dropping it or mutating saved needs.
+        // A named hotel after completed check is an inquiry, not a silent edit.
+        if ($status == MaxSearchApi::$statusCheck && self::isCheckHotelInterest($plainText)) {
+            return DialogueView::checkHotelInterestGuidance($chatId);
+        }
+        if ($status == MaxSearchApi::$statusCheck
+            && preg_match('/\Aгор(?:ящие|ячие)\s+туры[.!?…]*\z/ui', $plainText) === 1) {
+            return DialogueView::checkTourGuidance($chatId);
+        }
+        // An explicitly opened edit menu accepts an exact country name through
+        // the existing wizard owner. Other check text keeps its previous route.
+        if ($status == MaxSearchApi::$statusCheck && StateMessageHandler::handleMenuCountryEdit($message, $chatId)) {
+            return true;
+        }
+        // Acknowledge other text without silently dropping it or changing needs.
         if ($status == MaxSearchApi::$statusCheck && $plainText !== '') {
             return DialogueView::checkTextGuidance($chatId);
         }
         if ($status == MaxSearchApi::$statusAi || !$status || $status == MaxSearchApi::$statusStart) {
             if (AiBudgetHandler::handle($chatId, $text)) return true;
-            DepartureCityResolver::resolveAndStore($chatId, $text);
-            DestinationAreaResolver::resolveAndStore($chatId, $text);
-            DestinationResolver::resolveAndStore($chatId, $text);
+            $missing = MaxSearchApi::getAiMissingFields($chatId);
+            // Do not infer a destination or select a departure from two explicit
+            // alternatives. Clarify only while the departure question is current.
+            if (($missing[0] ?? '') === 'city'
+                && DepartureCityResolver::resolveFieldAlternatives($text) !== []) {
+                MissingFieldQuestionService::send($chatId, 'city', ['departure_alternatives'=>true]);
+                return true;
+            }
+            $departure = DepartureCityResolver::resolveAndStore($chatId, $text, ($missing[0] ?? '') === 'city');
+            if (!empty($departure['field_answer'])) {
+                NeedProgressionService::advance($chatId);
+                return true;
+            }
+            // A confirmed compound field answer contains only departure and
+            // trip facts. None of it selects a holiday destination. Other
+            // collectors still receive the full date, duration and party text.
+            if (!isset($departure['remaining_text'])) {
+                $destinationText = $text;
+                if (!empty($departure['matched'])
+                    && (MaxSearchApi::getAiSearchContext($chatId)['city'] ?? null) === $departure['city']) {
+                    // Exclude only the confirmed departure clause. Keep an
+                    // explicit destination and all other request text intact.
+                    $destinationText = preg_replace(
+                        '/(?:^|\s)(?:с\s+вылетом\s+из|вылет(?:ом)?\s+из|из)\s+'
+                            . preg_quote($departure['matched'], '/') . '(?=$|[\s,.;!?])/ui',
+                        ' ', $text
+                    ) ?? $text;
+                }
+                DestinationAreaResolver::resolveAndStore($chatId, $destinationText);
+                DestinationResolver::resolveAndStore($chatId, $destinationText);
+            }
 
             $shadowV2 = AiShadowObserver::observe($chatId, $text);
             if (V2EarlyActionHandler::handle($chatId, $message, $shadowV2)) return true;
             if (DepartureRouteAdviceHandler::handle($chatId, $text)) return true;
-            if (!AiShortAnswerHandler::handle($message, $chatId)) {
-                AiMessageHandler::handle($message, $chatId);
+            if (isset($departure['remaining_text']) || !AiShortAnswerHandler::handle($message, $chatId)) {
+                AiMessageHandler::handle($message, $chatId, $departure, $missing);
             }
             return true;
         }
@@ -127,7 +201,7 @@ class DialogueController
 
         IntegrationRegistry::messenger()->send(
             $chatId,
-            'Не получилось сохранить номер. Попробуйте отправить контакт ещё раз или введите номер вручную.'
+            'Не получилось сохранить номер. Попробуйте отправить контакт ещё раз.'
         );
         return true;
     }
@@ -169,18 +243,27 @@ class DialogueController
         if (!preg_match('/^(?:дорого|очень дорого|дороговато|слишком дорого)[.!? ]*$/ui', trim($text))) {
             return null;
         }
-        return "Поняла. Давайте попробуем удешевить подбор.\n\nМожно:\n• немного сдвинуть даты;\n• сократить количество ночей;\n• снизить категорию отеля;\n• посмотреть другое направление.\n\nНапишите, что готовы изменить — я пересоберу поиск.";
+        return "Можно посмотреть варианты дешевле: сдвинуть даты, сократить поездку, снизить категорию отеля или выбрать другое направление.\n\nЕсли параметры уже собраны, нажмите «Изменить параметры» в сообщении с итогами.";
     }
 
     public static function isCheckPriceQuestion(string $text): bool
     {
-        return preg_match('/^(?:цена|какая\s+цена)[.!?… ]*$/ui', trim($text)) === 1;
+        // A whole, bounded price inquiry is not permission to amend saved needs.
+        return preg_match('/\A(?:цена|какая\s+цена|стоимость|какая\s+стоимость|сколько\s+стоит(?:\s+(?:этот\s+)?отель)?|(?:хочу\s+узнать|подскажите|уточните)\s+(?:цену|стоимость)(?:\s+(?:тура|отеля))?)[.!?… ]*\z/ui', trim($text)) === 1;
     }
 
-    private function resetDialogueSafe($chatId, bool $clearDate, string $platform): void
+    public static function isCheckHotelInterest(string $text): bool
+    {
+        $text = trim($text);
+        if ($text === '' || strlen($text) > 160 || preg_match('/\d/u', $text)) return false;
+        return preg_match('/\A(?:отель|гостиница)\s+[\p{L}][\p{L}\s\'"().-]{1,90}[.!?… ]*\z/ui', $text) === 1
+            || preg_match('/\A(?:интересует|хочу|можно|покажите|рассмотрите|посмотрите)\s+(?:именно\s+)?(?:этот|данный|конкретный)\s+отель[.!?… ]*\z/ui', $text) === 1;
+    }
+
+    private static function resetDialogueSafe($chatId, string $platform): void
     {
         try {
-            $this->resetDialogue($chatId, $clearDate);
+            self::resetDialogue($chatId);
         } catch (\Throwable $e) {
             DiagnosticLogger::error('dialogue', 'reset_failed', [
                 'platform'=>$platform,
@@ -190,13 +273,13 @@ class DialogueController
         }
     }
 
-    private function resetDialogue($chatId, bool $clearDate): void
+    private static function resetDialogue($chatId): void
     {
         MaxSearchApi::cancelToursFollowup($chatId);
         MaxSearchApi::deleteAllStatus($chatId);
         MaxSearchApi::setEditMode($chatId, '');
         EditFlowService::clearSnapshot($chatId);
-        if ($clearDate) AiDateHandler::clear($chatId);
+        AiDateHandler::clear($chatId);
         AiShadowObserver::clear($chatId);
         DestinationResolver::clear($chatId);
     }

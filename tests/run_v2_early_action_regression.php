@@ -43,6 +43,11 @@ v2aCheck(
     V2EarlyActionHandler::interceptAction($managerShadow, 'Соедините меня с менеджером'),
     RulesEngine::MANAGER
 );
+v2aCheck('explicit request with explanation remains canonical',V2EarlyActionHandler::interceptAction($managerShadow,'Позовите менеджера, я ему расскажу'),RulesEngine::MANAGER);
+foreach(['менеджер, не нужен','менеджер не нужен'] as $phrase){
+    v2aCheck('manager refusal is not promoted without manager intent: '.$phrase,
+        V2EarlyActionHandler::interceptAction(['decision'=>['action'=>RulesEngine::STOP],'extracted'=>['intent'=>'stop']],$phrase),null);
+}
 v2aCheck(
     'manager shadow without explicit human wording falls through',
     V2EarlyActionHandler::interceptAction($managerShadow, 'Хочу хороший семейный отель'),
@@ -78,6 +83,11 @@ v2aCheck(
 
 v2aCheck('explicit operator wording detected', V2EarlyActionHandler::isExplicitManagerRequest('Можно оператора?'), true);
 v2aCheck('ordinary tour request not treated as manager request', V2EarlyActionHandler::isExplicitManagerRequest('Турция на 7 ночей'), false);
+
+$fixtureOutput = []; $fixtureCode = 0;
+exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/dialogue_manager_interrupt.php').' 2>&1', $fixtureOutput, $fixtureCode);
+echo implode(PHP_EOL, $fixtureOutput).PHP_EOL;
+v2aCheck('real controller manager interruption and quiet ownership', $fixtureCode, 0);
 
 $total = $passed + $failed;
 echo "\n--------------------------\n";

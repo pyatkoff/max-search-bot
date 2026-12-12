@@ -27,6 +27,7 @@ Canonical direction for recognized needs:
 New website integrations should use `/max-search/web-consultant/` URLs. Keep shared AI, dialogue, search, handoff and persistence rules outside the UI module.
 
 ### Manager / sales
+- `manager3/` — closed, synthetic M3.1 presentation (not a production workspace); `/manager/manager3-preview.php` is the canonical-session admission route. `services/Manager3PreviewAccess.php` and `Manager3WorkspaceAssets.php` own only preview admission and static reads. See [Manager3](../manager3/README.md).
 - `manager/index.php` — canonical production Manager Workspace V2 shell and the single visible workspace entrypoint;
 - `manager/admin.php`, `manager/routing.php` and Manager endpoints — supporting manager/admin surfaces that are being split and moved onto shared interface boundaries incrementally;
 - `manager/assets/workspace-v2-*` — V2 Inbox, Conversation, Lead Card, Pipeline, Media, Tasks, Notifications, Kanban and mobile modules;
@@ -50,6 +51,60 @@ Workspace V2 at `/manager/` is the forward and current production Manager produc
 - `.github/workflows/deploy.yml` — production deployment;
 - `.github/workflows/publish-conversation-diagnostics.yml` — production diagnostics publishing;
 - `.github/workflows/live-session-diagnostics.yml` — fresh live-session artifact publishing.
+- `.github/workflows/modeled-conversion-monitor.yml` — external host/source and local-heartbeat checker, with retained private owner alerts.
+- `tools/modeled_conversion_monitor_local.py` — primary OS-cron pipeline checker; shared notification logic, private role state and typed receipts.
+- `tools/modeled_conversion_monitor_handoff.py` and `.github/workflows/modeled-pipeline-monitor-activation.yml` — one controlled state/role handoff and owned cron activation; never a business tick.
+
+- `services/ModeledConversionAcquisitionStatsReader.php` and `ModeledConversionAcquisitionStatsView.php` — closed administrator join-to-first-observed-inquiry statistics; saved metadata only, inquiry-cohort coverage and explicitly unavailable Telegram membership pending Bitrix. Entry: `/manager/assigned-value.php?view=acquisition`; no model/provider/collector calls or writes.
+
+### Agent tools, instructions and permissions
+
+Use this map as the GitHub entry point. The adapter's tool descriptors,
+OAuth scopes, workflow triggers and cron install commands define the executable
+contract. The release SHA and existing diagnostics identify the installed
+version. Record live evidence against those sources, with the operation,
+elapsed time, coverage and explicit unavailable states.
+
+| Surface | Authoritative entry and permissions | Evidence and limits |
+| --- | --- | --- |
+| AnyTour | [APP MCP](../manager/ai-mcp.php), [OAuth policies](../services/ManagerPreparationOAuth.php); operation scopes and current project/account authorization | [Archive inventory and staged reads](ARCHIVE_RESEARCH_READ.md), [Qwen replay receipt readers](ANYTOUR_QWEN_ARCHIVE_REPLAY.md). Archived context stays in its authorized private response. Preserve legacy grants for existing consumers. |
+| AnyTour Replies | [Dedicated MCP](../manager/replies-mcp.php), own OAuth resource; `queue:read` and `prepared:write` | [Isolation and cutover](SEPARATED_REPLIES_HOTELS_MCP.md). Pending work, scoped context and private prepared drafts. Customer delivery is outside this resource. |
+| AnyTour Hotels | [Dedicated MCP](../manager/hotels-mcp.php), own OAuth resource; `hotel_work:write`; [adapter tool descriptors](../services/HotelWorkMcpAdapter.php) | [Queue and snapshot contract](HOTEL_WORK_QUEUE.md). Status uses the existing bounded forced-command SSH bridge. Source submission is limited to the approved bootstrap pin; the existing APP cron owns transfer and exact version/digest readback. |
+| Development | [Dedicated MCP](../manager/development-mcp.php), separate OAuth audience and development scopes | [Resource contract](https://github.com/pyatkoff/max-search-bot/pull/1227). Queue ownership and event delivery use their current server handlers. |
+| Advertising | [Separate read-only proposal](https://github.com/pyatkoff/yandex-direct-autopilot/pull/861), subject to its own release gate | Stdio snapshot reader behind a restricted Unix socket. The collector owns provider credentials for AnyTour, AppleService39 and MAX20. Project bindings, socket access and read-only grants require server verification. |
+
+For a read-only Hotels probe, call `hotel_work_collector_status` without
+arguments. Check the reachable snapshot version/digest, delivery receipt, and
+`observations.log_state`. `latest_tick` covers the bounded log tail for that
+version. `scheduled_preparation` requires the existing matching success receipt.
+`source_collection` reports the latest observed source-collection stage and
+its outcome. A null observation means no matching receipt in this read. A
+source-collection stage receipt covers one tick; full initial coverage and
+approval of facts require their own evidence. An absent input receipt leaves the
+next release without intake evidence.
+
+| Runtime | Owner and existing execution path | Operational proof |
+| --- | --- | --- |
+| APP cron and publisher | [Deploy workflow](../.github/workflows/deploy.yml), [cron ownership diagnostic](../.github/workflows/cron-ownership-diagnostic.yml), [operations runbook](OPERATIONS.md) | Installed SHA, original run, mandatory checks and publisher terminal. Cron owner, last tick and interval belong to the relevant runtime evidence. Preserve the service's lock and queue. |
+| Hotel VPS | [Status](../services/HotelCollectorStatus.php) and [delivery](../services/HotelCollectorDelivery.php) over the existing forced command with a pinned host key; scheduled preparation on the VPS | Active snapshot SHA-256, exact delivery confirmation and subsequent stage receipts. Unknown delivery is resolved by readback. Snapshot preparation and catalogue admission have separate owners. |
+| Qwen VPS | [Fixed APP-to-VPS inference bridge](../tools/anytour_qwen_model.py), [existing archive cron](ANYTOUR_QWEN_ARCHIVE_REPLAY.md), [private Manager2 comparison](../tools/manager_qwen_shadow.php) | Evaluate Qwen4, 4B and 9B on their own saved attempts. Route health and successful cron work are separate. The archive comparison toggle uses its existing server-owned private file and preserves the cron, cursor and budget on rollback. |
+| GitHub Actions | [Workflow sources](../.github/workflows), [required checks](CI_SCOPES.md), [release priority and terminal records](RELEASE_PRIORITY.md) | Audit the exact source SHA and native run. One-off evidence retains its workflow and branch provenance. The existing deploy and diagnostics pipelines stay authoritative. |
+
+Instructions and skills follow their owning project. Start with
+[AGENTS.md](../AGENTS.md) and [START_HERE.md](../START_HERE.md), then use the
+component instructions above and the [autonomous workflow](AUTOPILOT.md).
+The code review owns changes to tool contracts and scopes. The existing owners
+retain claims and release state in [issue #1122](https://github.com/pyatkoff/max-search-bot/issues/1122).
+A new operation should enter through the component's existing authenticated
+MCP and a bounded server handler. Return typed status and a redacted receipt.
+Use exact-input verification and readback after an unknown write outcome.
+
+Secrets stay in the current server-side service or approved GitHub Actions
+environment. The agent gets the scoped operation. Keep provider tokens, SSH
+identities, private locators, raw prompts and customer data out of this map,
+MCP diagnostics and public artifacts. For file delivery, prefer an immutable,
+approved object and its short-lived reference, checked size and digest, and the
+existing receiver's atomic commit. Keep authorization enforcement server-side.
 
 ### Tests
 - `tests/run_required_checks.sh` — canonical full required-suite orchestration;

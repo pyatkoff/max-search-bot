@@ -20,16 +20,21 @@ class ViewTestMessenger implements MessengerInterface {
     }
 }
 class MaxSearchApi {
-    public static $statusStart=64,$statusCityChoose=65,$statusContryChoose=66,$statusAdults=67,$statusChild=68,$statusAge=69,$statusStars=70,$statusNights=72,$statusDate=73,$statusCheck=74,$statusPhone=75,$statusAi=76;
+    public static $statusStart=64,$statusCityChoose=65,$statusContryChoose=66,$statusAdults=67,$statusChild=68,$statusAge=69,$statusStars=70,$statusMeal=71,$statusNights=72,$statusDate=73,$statusCheck=74,$statusPhone=75,$statusAi=76;
     public static array $statuses=[];
     public static array $statusValues=[];
     public static int $deletes=0;
     public static array $events=[];
+    public static array $scheduledSearchIntros=[];
     public static int $currentStatus=64;
     public static bool $probeAi=false;
+    public static string $editMode='';
+    public static function getEditMode($chatId){return self::$editMode;}
+    public static function setEditMode($chatId,$field=''){self::$editMode=(string)$field;}
     public static function getCurentStatus($chatId){return self::$currentStatus;}
     public static function getAiSearchContext($chatId){return [];}
-    public static function getAiMissingFields($chatId){return ['city'];}
+    public static array $missing=[];
+    public static function getAiMissingFields($chatId){return self::$missing;}
     public static function deletePrevMessage($chatId,$full=false){self::$deletes++;}
     public static function setStatus($chatId,$status,$mess=false){self::$statuses[]=[(int)$chatId,(int)$status];self::$currentStatus=(int)$status;}
     public static function saveLastValue($chatId,$status,$value){self::$statusValues[(int)$status]=(string)$value;}
@@ -43,6 +48,7 @@ class MaxSearchApi {
         return true;
     }
     public static function saveClaim($chatId,$saved){return 'https://example.test/claim';}
+    public static function scheduleSearchIntroFollowup($chatId,$delay=60){self::$scheduledSearchIntros[]=[(int)$chatId,(int)$delay];return true;}
 }
 require_once __DIR__ . '/../services/DialogueView.php';
 require_once __DIR__ . '/../services/DialogueController.php';
@@ -88,7 +94,7 @@ DialogueView::managerRequest(15,'Pavel',true);
 dvCheck('manager after tours back',$m->sent[5]['back']??null,'tours_checked');
 
 DialogueView::managerRequest(17,'Pavel',false,true);
-dvCheck('outside-hours manager uses truthful copy',strpos($m->sent[6]['text']??'','следующий рабочий период')!==false,true);
+dvCheck('outside-hours manager uses Moscow working-hours copy',strpos($m->sent[6]['text']??'','Он ответит в этом чате в рабочее время: с 11:00 до 21:00 МСК.')!==false,true);
 $deletesBeforeFallback=MaxSearchApi::$deletes;
 DialogueView::managerPhoneFallback(18,true);
 dvCheck('fallback uses delayed response copy',strpos($m->sent[7]['text']??'','не успел ответить')!==false,true);
@@ -126,9 +132,8 @@ foreach (['1234567890123456_region_213_campaign_42','1234567890123456_213_campai
     $eventsBefore=count(MaxSearchApi::$events);
     dvCheck('paid start delivered: '.$payload,DialogueView::start(-900000001,$meta),true);
     $sent=$m->sent[count($m->sent)-1];
-    dvCheck('paid start offers exactly two actions',count($sent['buttons']),2);
+    dvCheck('paid start offers only subscription initially',count($sent['buttons']),1);
     dvCheck('paid start leads with subscription',$sent['buttons'][0][0]['text'],'🔥 Подписаться на канал');
-    dvCheck('paid start offers immediate tour selection',$sent['buttons'][1][0],['text'=>'🔎 Подобрать тур','callback_data'=>'search_options']);
     dvCheck('paid start opens existing MAX2 with all attribution',$sent['buttons'][0][0]['url'],
         'https://max.ru/id9704048781_2_bot?startapp=1234567890123456_region_213_campaign_42');
     dvCheck('paid start uses the MAX2 invitation',$sent['text'],
@@ -138,7 +143,8 @@ foreach (['1234567890123456_region_213_campaign_42','1234567890123456_213_campai
         . "• предложения с удобными вылетами.\n\nНажмите кнопку ниже чтобы подписаться 👇");
     dvCheck('paid start changes status once',count(MaxSearchApi::$statuses),$statusesBefore+1);
     dvCheck('paid start retains start state',MaxSearchApi::$statuses[$statusesBefore],[-900000001,64]);
-    dvCheck('offer is not a subscription conversion',array_slice(MaxSearchApi::$events,$eventsBefore),['channel_offer_start']);
+    dvCheck('offer records experiment analytics only',array_slice(MaxSearchApi::$events,$eventsBefore),['channel_offer_start','subscription_first_offer']);
+    dvCheck('paid start schedules delayed search intro',MaxSearchApi::$scheduledSearchIntros[count(MaxSearchApi::$scheduledSearchIntros)-1]??null,[-900000001,60]);
 }
 foreach (['','0','ordinary_entry','12345_region_213_campaign_42','000000_region_213_campaign_42','123456789_region_0_campaign_42','123456789_region_unknown_campaign_42','123456789_region_213_campaign_unknown'] as $payload) {
     DialogueView::start(-900000001,TrafficAttributionService::parseStartPayload($payload));
@@ -220,6 +226,31 @@ dvCheck('failed chooser can be retried immediately',(new CallbackController())->
 dvCheck('successful retry delivers chooser',count($m->sent),$sentBefore+1);
 foreach ([$chat,$chat-1] as $testChat) @unlink(InteractionGuard::lockPath($testChat,'search_options'));
 
+// Real confirmation renderer: missing or expired needs must ask one useful
+// question without deleting context or emitting ready events/callbacks.
+foreach ([['city','country','adults','children','nights','date'], ['date']] as $missingNeeds) {
+    MaxSearchApi::$missing = $missingNeeds;
+    $sentBefore = count($m->sent);
+    $eventsBefore = MaxSearchApi::$events;
+    $valuesBefore = MaxSearchApi::$statusValues;
+    $deletesBefore = MaxSearchApi::$deletes;
+    dvCheck('incomplete confirmation is rejected', DialogueView::check(-910001), false);
+    dvCheck('incomplete confirmation asks exactly one question', count($m->sent), $sentBefore + 1);
+    dvCheck('incomplete confirmation asks the actual missing field', $m->sent[$sentBefore]['text'],
+        MissingFieldQuestionService::question($missingNeeds[0]));
+    dvCheck('incomplete confirmation creates no callback generation', MaxSearchApi::$statusValues, $valuesBefore);
+    dvCheck('incomplete confirmation emits no ready event', MaxSearchApi::$events, $eventsBefore);
+    dvCheck('incomplete confirmation preserves preceding messages', MaxSearchApi::$deletes, $deletesBefore);
+    dvCheck('clarification uses existing AI state', MaxSearchApi::$currentStatus, 76);
+}
+MaxSearchApi::$missing = [];
+dvCheck('multi-month clarification does not claim one known month',
+    MissingFieldQuestionService::question('date', ['ambiguous_months'=>true]),
+    'Поняла, подходят разные месяцы. Для первого поиска на сайте напишите, с какого месяца начать, или «Позвать менеджера», чтобы сравнить варианты.');
+
 IntegrationRegistry::resetForTests();
 ProjectConfig::resetForTests(null);
+$dialogueViewSource=(string)file_get_contents(__DIR__.'/../services/DialogueView.php');
+dvCheck('AI prompt does not duplicate canonical wizard action',strpos($dialogueViewSource,"ButtonFactory::callback('ПО ШАГАМ','start_search')")===false,true);
+
 $total=$passed+$failed;echo"\n--------------------------\n";echo"TOTAL {$total} | PASS {$passed} | FAIL {$failed}\n";exit($failed>0?1:0);

@@ -6,6 +6,66 @@ if (PHP_SAPI !== 'cli') {
 
 require_once(__DIR__ . '/config.php');
 
+// Optional private entry sync uses this scheduler after the existing uploader
+// finishes, including its empty-queue exits. It cannot change the upload result.
+register_shutdown_function(static function (): void {
+    try {
+        require_once __DIR__.'/services/AdvertisingVisitTransport.php';
+        $entrySync=AdvertisingVisitTransport::tick();
+        if (($entrySync['status']??'off')!=='off') {
+            require_once __DIR__.'/services/DiagnosticLogger.php';
+            DiagnosticLogger::log('advertising_transport','tick',$entrySync);
+        }
+    } catch (Throwable $ignored) {
+        require_once __DIR__.'/services/DiagnosticLogger.php';
+        DiagnosticLogger::warning('advertising_transport','tick_failed');
+    }
+});
+
+// Independent prospective observations; cannot alter uploader result or enqueue a goal.
+register_shutdown_function(static function (): void {
+    try {
+        require_once __DIR__.'/services/ModeledConversionStream.php';
+        $streamResult=ModeledConversionStream::runtimeTick();
+        // Separately authorized experimental value delivery, default OFF.
+        // Reuses this process and the existing durable conversion outbox.
+        try {
+            if(is_file(__DIR__.'/services/ModeledConversionValueExport.php')){
+                require_once __DIR__.'/services/ModeledConversionValueExport.php';
+                $valueDelivery=ModeledConversionValueExport::tick();
+                if(($valueDelivery['status']??'off')!=='off'){
+                    require_once __DIR__.'/services/DiagnosticLogger.php';
+                    DiagnosticLogger::log('modeled_conversion_value','tick',$valueDelivery);
+                }
+            }
+        } catch(Throwable $ignoredValue) { /* Existing uploader/observer result is preserved. */ }
+        if(($streamResult['status']??'off')!=='off'){
+            require_once __DIR__.'/services/DiagnosticLogger.php';
+            DiagnosticLogger::log('modeled_conversion_stream','tick',$streamResult);
+        }
+    } catch(Throwable $ignored){
+        try {
+            require_once __DIR__.'/services/DiagnosticLogger.php';
+            DiagnosticLogger::warning('modeled_conversion_stream','tick_failed');
+        } catch(Throwable $ignoredLog) {}
+    }
+});
+
+// MAX2 V2 independent shutdown observation begins.
+register_shutdown_function(static function (): void {
+    try {
+        if (is_file(__DIR__.'/services/Max2CommonValueRuntimeV2.php')) {
+            require_once __DIR__.'/services/Max2CommonValueRuntimeV2.php';
+            $max2ValueResult=Max2CommonValueRuntimeV2::tick();
+            if (($max2ValueResult['status']??'OFF')!=='OFF' && is_file(__DIR__.'/services/DiagnosticLogger.php')) {
+                require_once __DIR__.'/services/DiagnosticLogger.php';
+                DiagnosticLogger::log('max2_common_value_v2','tick',$max2ValueResult);
+            }
+        }
+    } catch (Throwable $ignoredMax2Value) { /* Preserve both existing shutdown paths. */ }
+});
+// MAX2 V2 independent shutdown observation ends.
+
 header('Content-Type: text/plain; charset=utf-8');
 
 $queueFile = __DIR__ . '/metrika_offline_queue.csv';
@@ -39,6 +99,29 @@ function metrikaFail($message, $restoreProcessing = false)
     http_response_code(500);
     echo 'ERROR: ' . $message . PHP_EOL;
     exit(1);
+}
+
+// Reuse the established scheduler. The new path is OFF until explicitly enabled.
+// Lookup/upload work never runs inside a customer webhook or manager reply.
+try {
+    require_once __DIR__.'/services/MaxChannelConversionWorker.php';
+    $channelSettings=MaxChannelConversionOutbox::settings();
+    $telegramSettings=TelegramDialogueConversions::settings();
+    if(($channelSettings&&$channelSettings['mode']!=='off')||($telegramSettings&&$telegramSettings['telegram_mode']!=='off')||ProjectFunnelConversions::hasActiveProjects()){
+        require_once __DIR__.'/maxsearchclass.php';
+        require_once __DIR__.'/services/MetrikaConversionGoalService.php';
+        $channelResult=MaxChannelConversionWorker::tick(null,null,null,null,[MetrikaConversionGoalService::class,'reconcileChannelConversation']);
+        metrikaLog('MAX_CHANNEL '.json_encode($channelResult,JSON_UNESCAPED_SLASHES));
+    }
+} catch (Throwable $channelError) {
+    $failure=['category'=>'diagnostic_unavailable','sqlstate'=>null,'location'=>null];
+    try {
+        if(is_file(__DIR__.'/services/ChannelWorkerFailureDiagnostic.php')){
+            require_once __DIR__.'/services/ChannelWorkerFailureDiagnostic.php';
+            $failure=ChannelWorkerFailureDiagnostic::classify($channelError);
+        }
+    } catch(Throwable $ignoredDiagnostic) {}
+    metrikaLog('MAX_CHANNEL background_failed '.json_encode($failure,JSON_UNESCAPED_SLASHES));
 }
 
 if (!defined('METRIKA_COUNTER_ID') || trim((string)METRIKA_COUNTER_ID) === '') {
@@ -250,3 +333,4 @@ echo 'OK upload_id=' . $uploadId
     . ' line_quantity=' . $lineQuantity
     . ' status=' . $status
     . PHP_EOL;
+

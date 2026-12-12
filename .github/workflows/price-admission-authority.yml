@@ -1,0 +1,107 @@
+name: Verify and sign PRICE release compatibility
+on:
+  workflow_dispatch:
+    inputs:
+      predecessor:
+        description: Current installed APP commit
+        required: true
+        type: string
+      candidate:
+        description: Merged APP commit to admit
+        required: true
+        type: string
+      pull_request:
+        description: Merged APP pull request number
+        required: true
+        type: string
+      regression:
+        description: Original successful regression run ID
+        required: true
+        type: string
+      guard:
+        description: Original successful guard run ID
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.repository_id == '1342493152' && github.ref == 'refs/heads/price-admission-authority-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      checked: ${{ steps.prove.outputs.checked }}
+      fingerprint: ${{ steps.prove.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Resolve CI, unchanged contracts and exact publisher bytes
+        id: prove
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PREDECESSOR: ${{ inputs.predecessor }}
+          CANDIDATE: ${{ inputs.candidate }}
+          PR: ${{ inputs.pull_request }}
+          REGRESSION: ${{ inputs.regression }}
+          GUARD: ${{ inputs.guard }}
+          FINGERPRINT: ${{ vars.PRICE_ADMISSION_PUBLIC_KEY_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
+          db="$RUNNER_TEMP/app.git"
+          git init --quiet --bare "$db"
+          git -C "$db" remote add origin https://github.com/pyatkoff/max-search-bot.git
+          git -C "$db" config remote.origin.promisor true
+          git -C "$db" config remote.origin.partialclonefilter blob:none
+          # Public history only. No candidate worktree, hooks, PHP or credentials.
+          publisher="$(python3 -I tools/price_admission_release.py publisher)"
+          git -C "$db" fetch --quiet --no-tags --filter=blob:none origin \
+            '+refs/heads/main:refs/remotes/origin/main' \
+            "$publisher"
+          proof="$(python3 -I tools/price_admission_release.py collect \
+            "$db" "$PREDECESSOR" "$CANDIDATE" "$PR" "$REGRESSION" "$GUARD" "$FINGERPRINT")"
+          printf 'checked=%s\nfingerprint=%s\n' "$proof" "$FINGERPRINT" >> "$GITHUB_OUTPUT"
+
+  sign:
+    needs: check
+    if: github.repository_id == '1342493152' && github.ref == 'refs/heads/price-admission-authority-v1'
+    environment: price-admission-signer-v1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Sign the verified payload from this run
+        shell: bash
+        env:
+          CHECKED: ${{ needs.check.outputs.checked }}
+          FINGERPRINT: ${{ needs.check.outputs.fingerprint }}
+          PINNED_FINGERPRINT: ${{ vars.PRICE_ADMISSION_PUBLIC_KEY_SHA256 }}
+          PRICE_KEY: ${{ secrets.PRICE_ADMISSION_ED25519_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ && "$FINGERPRINT" == "$PINNED_FINGERPRINT" && -n "$CHECKED" && -n "$PRICE_KEY" ]]
+          key="$(mktemp "$RUNNER_TEMP/price-key.XXXXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$PRICE_KEY" > "$key"
+          unset PRICE_KEY
+          printf '%s' "$CHECKED" | python3 -I tools/price_admission_release.py sign-checked \
+            "$key" "$FINGERPRINT" > "$RUNNER_TEMP/price-evidence.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: price-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/price-evidence.json
+          if-no-files-found: error

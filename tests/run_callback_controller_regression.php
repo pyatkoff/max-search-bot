@@ -130,9 +130,9 @@ ccCheck('back navigation is not blocked by forward-step guard', WizardCallbackAc
 ccCheck('forward wizard callbacks delegate stale-step guard', strpos($wizardSource, 'InteractionGuard::isStaleWizardForward($chatId, $q)') !== false, true);
 $forwardLockPos=strpos($wizardSource,"InteractionGuard::synchronized(\$chatId, 'wizard.forward'");
 $forwardStalePos=strpos($wizardSource,'self::staleForwardCallback($chatId, $q)', $forwardLockPos===false?0:$forwardLockPos);
-$forwardMutationPos=strpos($wizardSource,'self::handleUnlocked($chatId, $q)', $forwardLockPos===false?0:$forwardLockPos);
+$forwardMutationPos=strpos($wizardSource,'self::handleUnlocked($chatId, $q, $platform)', $forwardLockPos===false?0:$forwardLockPos);
 ccCheck('forward wizard callback check and mutation share one per-chat lock',$forwardLockPos!==false&&$forwardStalePos!==false&&$forwardMutationPos!==false&&$forwardLockPos<$forwardStalePos&&$forwardStalePos<$forwardMutationPos,true);
-ccCheck('non-forward callbacks stay outside forward lock',strpos($wizardSource,'return self::handleUnlocked($chatId, $q);')!==false,true);
+ccCheck('non-forward callbacks stay outside forward lock',strpos($wizardSource,'return self::handleUnlocked($chatId, $q, $platform);')!==false,true);
 
 ccCheck('generic duplicate helper matches same payload', InteractionGuard::isDuplicate('meal_7', 100.0, 'meal_7', 101.0, 2.0), true);
 ccCheck('generic duplicate helper allows different payload', InteractionGuard::isDuplicate('meal_7', 100.0, 'meal_5', 101.0, 2.0), false);
@@ -301,6 +301,14 @@ try {
     @unlink($diagnosticFile);
     DiagnosticLogger::setFile('');
 }
+
+
+$contextFixtureOutput=[];
+$contextFixtureCommand=escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/back_check_context.php').' 2>&1';
+exec($contextFixtureCommand,$contextFixtureOutput,$contextFixtureCode);
+echo implode("\n",$contextFixtureOutput)."\n";
+ccCheck('real back-check callback preserves current needs across summary and failed presentation',
+    $contextFixtureCode,0);
 
 $total = $passed + $failed;
 echo "\n--------------------------\n";

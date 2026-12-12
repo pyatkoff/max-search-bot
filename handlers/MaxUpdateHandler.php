@@ -1,9 +1,12 @@
 <?php
 require_once __DIR__ . '/../integrations/MaxIncomingAdapter.php';
 require_once __DIR__ . '/../services/IncomingUpdateDispatcher.php';
+require_once __DIR__ . '/../services/DialogueController.php';
 require_once __DIR__ . '/../services/IncomingUpdateDeduplicator.php';
 require_once __DIR__ . '/../services/TrafficAttributionService.php';
 require_once __DIR__ . '/../services/MaxInboundMediaArchiveService.php';
+require_once __DIR__ . '/../services/MaxStartSourcePolicy.php';
+if (is_file(__DIR__.'/../services/ChannelPostEntryService.php')) require_once __DIR__.'/../services/ChannelPostEntryService.php';
 
 class MaxUpdateHandler
 {
@@ -38,7 +41,21 @@ class MaxUpdateHandler
         $type = (string)($update['update_type'] ?? '');
         if (function_exists('put_log_in')) put_log_in('LIVE_UPDATE_RECEIVED type=' . $type);
 
-        if (!IncomingUpdateDeduplicator::claim($update)) {
+        if (class_exists('ChannelPostRuntime')&&ChannelPostIncomingAdapter::isChannelUpdate('max',$update)) {
+            $post=ChannelPostRuntime::receive('max',$update);
+            if (ChannelPostRuntime::storageFailed('max')) {http_response_code(503);echo 'retry';return;}
+            http_response_code(200);echo 'ok';
+            if (!empty($post['publication_id'])) {
+                if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+                ChannelPostRuntime::finish('max');
+            }
+            return;
+        }
+
+        // Selection starts recover from failed saves/handoffs using their durable
+        // DB intent; ordinary file deduplication consumes before processing.
+        $selectionStart=$type==='bot_started' && preg_match('/\A(?:ts_|s3_)/',trim((string)($update['payload']??$update['start_payload']??'')));
+        if (!$selectionStart && !IncomingUpdateDeduplicator::claim($update)) {
             if (function_exists('put_log_in')) put_log_in('DUPLICATE_UPDATE_SKIPPED ' . IncomingUpdateDeduplicator::key($update));
             http_response_code(200);
             echo 'ok';
@@ -47,30 +64,10 @@ class MaxUpdateHandler
 
         $user = MaxIncomingAdapter::user($update);
         $userId = (int)($user['user_id'] ?? $user['id'] ?? 0);
-        $internalId = $userId > 0 ? -$userId : $userId;
         $archiveExternalMessageId = '';
 
         if ($type === 'bot_started' && $userId) {
-            $payload = trim((string)($update['payload'] ?? $update['start_payload'] ?? ''));
-            $meta=TrafficAttributionService::parseStartPayload($payload);
-            $yclid=(string)($meta['yclid']??'');
-            $region=(string)($meta['region_id']??'');
-            $campaign=(string)($meta['campaign_id']??'');
-            $entry=(string)($meta['entry_channel']??'');
-
-            // Standalone production has no Bitrix classes. Persist its canonical
-            // attribution before the optional legacy mirror so a paid start can
-            // never abort before the greeting and dialogue reset.
-            TrafficAttributionService::save(dirname(__DIR__),$internalId,$yclid,$region,$campaign,$payload,$entry);
-            if ($yclid !== '' && class_exists('Bitrix\\Main\\Loader')) MaxSearchApi::addYclid($internalId, $yclid);
-            MaxSearchApi::funnelLog($internalId, 'bot_started', ['payload'=>$payload,'entry_channel'=>$entry]);
-
-            MaxSearchApi::cancelToursFollowup($internalId);
-            MaxSearchApi::deleteAllStatus($internalId);
-            MaxSearchApi::setEditMode($internalId, '');
-            if (class_exists('AiShadowObserver')) AiShadowObserver::clear($internalId);
-            if (class_exists('DestinationResolver')) DestinationResolver::clear($internalId);
-            MaxSearchApi::showStart($internalId, $meta);
+            self::handleStarted($update);
         }
         elseif (in_array($type, ['message_created','message_callback'], true) && $userId) {
             $incoming = MaxIncomingAdapter::fromUpdate($update);
@@ -90,14 +87,87 @@ class MaxUpdateHandler
 
         http_response_code(200);
         echo 'ok';
+        if (class_exists(ManagerAutomaticDraftDispatch::class,false)) {
+            ManagerAutomaticDraftDispatch::afterResponse($archiveExternalMessageId !== '');
+        } elseif ($archiveExternalMessageId !== '' && function_exists('fastcgi_finish_request')) {
+            @fastcgi_finish_request();
+        }
 
         // Do not make MAX wait for a potentially slow media download. The customer
         // message is already recorded and the 200 response is flushed first in FPM.
         // If archival fails, the authenticated media endpoint can retry from saved mid.
         if ($archiveExternalMessageId !== '') {
-            if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
             try { MaxInboundMediaArchiveService::archiveRecordedMessage($archiveExternalMessageId); }
             catch (Throwable $ignored) {}
         }
+    }
+
+    /** Called only after the webhook's secret, shadow and update-deduplication checks. */
+    public static function handleStarted(array $update): void
+    {
+        $user = MaxIncomingAdapter::user($update);
+        $userId = (int)($user['user_id'] ?? $user['id'] ?? 0);
+        if (!$userId) return;
+        $internalId = $userId > 0 ? -$userId : $userId;
+        $payload = trim((string)($update['payload'] ?? $update['start_payload'] ?? ''));
+        // This explicit inquiry is not an advertising entry or a trip reset.
+        if (str_starts_with($payload,'ts_')||str_starts_with($payload,'s3_')) {
+            require_once __DIR__.'/../services/TourSelectionBotEntryService.php';
+            TourSelectionBotEntryService::handle(['platform'=>'max','type'=>'bot_started','start_payload'=>$payload,'raw'=>$update,
+                'user'=>['chat_id'=>$internalId,'external_user_id'=>$userId,'first_name'=>(string)($user['first_name']??$user['name']??''),'last_name'=>(string)($user['last_name']??''),'username'=>(string)($user['username']??'')]]);
+            return;
+        }
+        $meta=TrafficAttributionService::parseStartPayload($payload);
+        $postPayload=class_exists('ChannelPostEntryService')&&ChannelPostEntryService::isPayload($payload);
+        $post=$postPayload?ChannelPostEntryService::resolve('max',$payload):null;
+        $trafficEntry=null;
+        if ($postPayload) {
+            $previous=TrafficAttributionService::get(dirname(__DIR__),$internalId);
+            foreach (['yclid','region_id','campaign_id'] as $key) $meta[$key]=(string)($previous[$key]??'');
+            $owned=ChannelPostEntryService::managerOwned('max',$internalId);
+            // Post attribution has its own immutable ledger. Keep the existing
+            // traffic source of an assigned dialogue so its next message cannot
+            // rebind routing through ConversationAttributionService.
+            if ($owned) $trafficEntry=(string)($previous['entry_channel']??'');
+            if (!$post) {
+                $meta['entry_channel']=(string)($previous['entry_channel']??'');
+                ChannelPostEntryService::record('max',$internalId,null,ChannelPostEntryService::eventKey('max',$update));
+                if ($owned) return;
+            } else {
+                $meta['entry_channel']=(string)$post['source_key'];
+            }
+        }
+        $yclid=(string)($meta['yclid']??'');
+        $region=(string)($meta['region_id']??'');
+        $campaign=(string)($meta['campaign_id']??'');
+        $entry=(string)($meta['entry_channel']??'');
+
+        // Keep the existing attribution and paid-entry renderer unchanged.
+        TrafficAttributionService::save(dirname(__DIR__),$internalId,$yclid,$region,$campaign,$payload,$trafficEntry??$entry);
+        if (!$postPayload&&$yclid !== '' && class_exists('Bitrix\\Main\\Loader')) MaxSearchApi::addYclid($internalId, $yclid);
+        MaxSearchApi::funnelLog($internalId, 'bot_started', ['payload'=>$payload,'entry_channel'=>$entry]);
+
+        $incoming = [
+            'platform'=>'max','type'=>'bot_started','source_key'=>$entry,
+            'start_payload'=>$payload,'raw'=>['timestamp'=>$update['timestamp']??null],
+            'user'=>[
+                'chat_id'=>$internalId,'external_user_id'=>$userId,
+                'first_name'=>(string)($user['first_name']??$user['name']??''),
+                'last_name'=>(string)($user['last_name']??''),
+                'username'=>(string)($user['username']??''),
+            ],
+        ];
+        if ($post) {
+            require_once __DIR__.'/../services/SourceQualificationPrompt.php';
+            $incoming['entry_kind']='channel_post';
+            $incoming['source_post_context']=SourceQualificationPrompt::publicationContext($post);
+        }
+        ConversationRecorder::captureEntryRegion($incoming);
+        if (MaxStartSourcePolicy::apply($incoming,$entry)) {
+            if ($post) ChannelPostEntryService::record('max',$internalId,$post,ChannelPostEntryService::eventKey('max',$update),MaxStartSourcePolicy::preservedEntryReceipt());
+            return;
+        }
+
+        DialogueController::start($internalId, $meta, 'max');
     }
 }

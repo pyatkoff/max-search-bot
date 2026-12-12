@@ -204,6 +204,10 @@ foreach ([
     ['На 6', '6'],
     ['7-10', '7-10'],
     ['3,4', '3-4'],
+    ['Десять или одинадцать', '10-11'],
+    ['Одинадцать', '11'],
+    ['На ДВАДЦАТЬ ВОСЕМЬ ночей', '28'],
+    ['тринадцать или двенадцать ночей', '12-13'],
 ] as $index => [$text, $expected]) {
     $chatId = 100 + $index;
     $messenger = freeTextNightsReset($chatId);
@@ -218,7 +222,65 @@ foreach ([
     freeTextNightsCheck("{$text} observer keeps free-text scope", $transitionEvents[0]['data']['scope'] ?? null, 'free_text_nights');
 }
 
-$combinedYear = 10 < (int)date('n') ? ((int)date('Y') + 1) : (int)date('Y');
+// Short word durations use the canonical value resolver; unrelated numbers stay rejected.
+foreach ([
+    'семь или десять', 'десять или двенадцать', 'десять?', 'десять или одиннадцать?',
+    'один или ноль', 'двадцать восемь или двадцать девять', 'на тридцать',
+    'до десяти', 'от десяти', 'ребёнку десять лет', 'бюджет десять тысяч',
+    '11.12', 'не десять, а двенадцать', 'через десять дней',
+] as $unsupported) {
+    $resolved = NeedValueResolver::resolve('nights', $unsupported);
+    freeTextNightsCheck('unsupported word duration remains unrecognized: '.$unsupported,
+        $resolved['recognized'], false);
+}
+$wordResolved = NeedValueResolver::resolve('nights', 'двенадцать или тринадцать');
+freeTextNightsCheck('word alternatives retain canonical resolver provenance',
+    [$wordResolved['recognized'], $wordResolved['value'], $wordResolved['source']],
+    [true, '12-13', 'deterministic:nights_parser']);
+
+// A digit-adjacent zero typo remains a complete nights answer, never another need.
+foreach ([
+    ['1о-12','10-12'], ['9-1O','9-10'], ['На 2О ночей','20'],
+] as [$text,$expected]) {
+    $resolved=NeedValueResolver::resolve('nights',$text);
+    freeTextNightsCheck('zero typo uses canonical nights resolver: '.$text,
+        [$resolved['recognized'],$resolved['value'],$resolved['source']],
+        [true,$expected,'deterministic:nights_parser']);
+}
+foreach ([
+    'о','1оо-12','1o0-12','12-1о','1о-29','1о.12','ребёнку 1о лет',
+    'бюджет 1о тысяч','через 1о дней','1о или 12','девять или 1о?',
+] as $text) {
+    freeTextNightsCheck('zero typo does not widen unsupported input: '.$text,
+        NeedValueResolver::resolve('nights',$text)['recognized'],false);
+}
+$messenger=freeTextNightsReset(180);
+$knownRowId=11;
+foreach ([
+    MaxSearchApi::$statusCityChoose=>'1', MaxSearchApi::$statusContryChoose=>'4',
+    MaxSearchApi::$statusAdults=>'2', MaxSearchApi::$statusChild=>'0',
+    MaxSearchApi::$statusStars=>'5', MaxSearchApi::$statusMeal=>'7',
+] as $status=>$value) {
+    FreeTextNightsFakeData::$rows[]=['ID'=>$knownRowId++,
+        'UF_CHAT_ID'=>180,'UF_STATUS'=>$status,'UF_VALUE'=>$value];
+}
+$knownTripRows=array_values(array_filter(FreeTextNightsFakeData::$rows,
+    static fn(array $row):bool=>$row['UF_STATUS']!==MaxSearchApi::$statusNights));
+StateMessageHandler::handle(['text'=>'1о-12'],180,MaxSearchApi::$statusNights);
+freeTextNightsCheck('zero typo stores the exact requested interval',
+    MaxSearchApi::getSavedData(180)[MaxSearchApi::$statusNights]??null,'10-12');
+freeTextNightsCheck('zero typo retains every other stored trip row',
+    array_values(array_filter(FreeTextNightsFakeData::$rows,
+        static fn(array $row):bool=>$row['UF_STATUS']!==MaxSearchApi::$statusNights)),$knownTripRows);
+freeTextNightsCheck('zero typo advances to the date once',MaxSearchApi::$transitions,[MaxSearchApi::$statusDate]);
+freeTextNightsCheck('zero typo renders the date once',count($messenger->buttons),1);
+freeTextNightsCheck('zero typo avoids the repeated validation question',$messenger->sent,[]);
+freeTextNightsCheck('zero typo avoids the legacy direct writer',MaxSearchApi::$directSaves,[]);
+freeTextNightsCheck('zero typo does not append a storage row',FreeTextNightsFakeData::$adds,0);
+freeTextNightsCheck('zero typo records one canonical transition',count(freeTextNightsTransitionEvents()),1);
+
+// An implicit year rolls forward once this departure day has passed, not only after October.
+$combinedYear = mktime(0, 0, 0, 10, 3, (int)date('Y')) < strtotime('today') ? ((int)date('Y') + 1) : (int)date('Y');
 $combinedDate = sprintf('03.10.%04d', $combinedYear);
 $messenger = freeTextNightsReset(150);
 StateMessageHandler::handle(['text'=>'7 ночей, вылет 3 октября'], 150, MaxSearchApi::$statusNights);
@@ -242,6 +304,8 @@ freeTextNightsCheck('invalid text does not advance', MaxSearchApi::$transitions,
 freeTextNightsCheck('invalid text emits no transition observation', freeTextNightsTransitionEvents(), []);
 
 $messenger = freeTextNightsReset(300);
+// The isolated edit starts from a trip that already has a departure date.
+FreeTextNightsFakeData::$rows[] = ['ID'=>21,'UF_CHAT_ID'=>300,'UF_STATUS'=>MaxSearchApi::$statusDate,'UF_VALUE'=>'20.07.2030'];
 MaxSearchApi::$editMode = 'nights';
 StateMessageHandler::handle(['text'=>'На 6'], 300, MaxSearchApi::$statusNights);
 freeTextNightsCheck('edit flow stores the resolved value', MaxSearchApi::getSavedData(300)[MaxSearchApi::$statusNights] ?? null, '6');

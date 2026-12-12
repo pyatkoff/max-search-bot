@@ -1,10 +1,16 @@
 <?php
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $baseDir=dirname(__DIR__);
+$profileManagerLists=in_array('--profile-manager-lists',$argv??[],true);
+if($profileManagerLists)require_once $baseDir.'/tools/manager-read-profile.php';
 require_once $baseDir.'/config.php';
 require_once $baseDir.'/services/ConversationDb.php';
+require_once $baseDir.'/services/DiagnosticLogger.php';
+require_once $baseDir.'/services/ManagerPreparationMcpDiagnostics.php';
+require_once $baseDir.'/services/ManagerPreparationMcpService.php';
 require_once $baseDir.'/services/PaidDailyReport.php';
 require_once $baseDir.'/services/ChannelDailyReport.php';
+require_once $baseDir.'/services/ManagerAiDraftFeedbackReport.php';
 require_once $baseDir.'/services/LegacyPaidYclidReader.php';
 require_once $baseDir.'/services/RuntimeBootstrap.php';
 require_once $baseDir.'/services/MigrationRunner.php';
@@ -18,6 +24,7 @@ require_once $baseDir.'/services/ManagerPushHealth.php';
 require_once $baseDir.'/services/HandoffIntegrityHealth.php';
 require_once $baseDir.'/services/WebsiteAttributionHealth.php';
 require_once $baseDir.'/services/AdminProjectAccessHealth.php';
+require_once $baseDir.'/services/AiInvocationMetadataSnapshot.php';
 
 function tableExists(PDO $pdo,string $table):bool{
     $q=$pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');$q->execute([$table]);return(int)$q->fetchColumn()>0;
@@ -97,6 +104,9 @@ function recentTelegramManagerCallback(PDO $pdo,string $structuredPath):array{
 
 try{
     $pdo=ConversationDb::connection();
+    // Opt-in probes must not enter the legacy project UPSERT bootstrap.
+    // Verify existing metadata only; fail closed rather than repair configuration.
+    if($profileManagerLists)ProjectAccessService::initializeReadOnly();
     $ping=ConversationDb::ping();
     $root=realpath($baseDir)?:$baseDir;
     $sha=trim((string)@shell_exec('cd '.escapeshellarg($root).' && git rev-parse HEAD 2>/dev/null'));
@@ -105,6 +115,11 @@ try{
         'ok'=>true,
         'generated_at'=>gmdate('c'),
         'production'=>['sha'=>$sha,'branch'=>$branch],
+        // Metadata only. This private collection is never composed/published;
+        // the existing encrypted projector supplies independent capture aliases.
+        'ai_invocation_metadata_private'=>AiInvocationMetadataSnapshot::collect(),
+        'manager_mcp_discovery'=>ManagerPreparationMcpDiagnostics::snapshot(),
+        'manager_preparation'=>(new ManagerPreparationMcpService($pdo))->preparationHealth(),
         'database'=>['name'=>$ping['database']??null,'host'=>$ping['host']??null,'latency_ms'=>$ping['latency_ms']??null],
         'migrations'=>(new MigrationRunner())->status(),
         'stats'=>[],
@@ -157,6 +172,11 @@ try{
         $snapshot['conversation_status']=rows($pdo,'SELECT project_key,channel,status,COUNT(*) AS count FROM conversations GROUP BY project_key,channel,status ORDER BY project_key,channel,status');
         $snapshot['recent_entry_attribution']=rows($pdo,"SELECT id AS conversation_id,project_key,channel,source_id,entry_channel,attribution_region,attribution_campaign,status,manager_id,started_at,last_message_at FROM conversations WHERE entry_channel IS NOT NULL AND entry_channel<>'' ORDER BY id DESC LIMIT 50");
     }
+    $aiFeedback=ManagerAiDraftFeedbackReport::collect($pdo,ProjectConfig::projectId(),new DateTimeImmutable('now',new DateTimeZone('UTC')));
+    $snapshot['manager_ai_feedback']=$aiFeedback['summary'];
+    // Never compose or publish this collection. The existing encrypted evidence
+    // projector is its sole export path; ordinary public output gets aggregates.
+    $snapshot['manager_ai_feedback_private']=$aiFeedback['samples'];
     try {
         $snapshot['channel_daily']=ChannelDailyReport::collect($pdo,ProjectConfig::projectId(),new DateTimeImmutable('now',new DateTimeZone('UTC')));
     } catch (Throwable $e) {
@@ -182,8 +202,8 @@ try{
     }
     if(tableExists($pdo,'admin_audit_log'))$snapshot['recent_admin_audit']=rows($pdo,'SELECT id,actor_manager_id,action,entity_type,entity_id,project_key,created_at FROM admin_audit_log ORDER BY id DESC LIMIT 80');
 
-    $snapshot['recent_manager_priority_events']=recentStructuredEvents($baseDir.'/structured_events.log','manager_priority','push_selected',30);
-    $snapshot['recent_manager_push_events']=recentStructuredComponentEvents($baseDir.'/structured_events.log','manager_push',50);
+    $snapshot['recent_manager_priority_events']=recentStructuredEvents(DiagnosticLogger::filePath(),'manager_priority','push_selected',30);
+    $snapshot['recent_manager_push_events']=recentStructuredComponentEvents(DiagnosticLogger::filePath(),'manager_push',50);
 
     if(tableExists($pdo,'conversations')&&tableExists($pdo,'conversation_sources')&&tableExists($pdo,'projects')){
         $websiteRows=rows($pdo,"SELECT c.id AS conversation_id,c.project_key,c.source_id,c.status,c.manager_id,c.started_at,c.last_message_at,s.source_key,p.project_key AS source_project_key,s.channel AS source_channel FROM conversations c LEFT JOIN conversation_sources s ON s.id=c.source_id LEFT JOIN projects p ON p.id=s.project_id WHERE c.channel='website' ORDER BY c.id DESC LIMIT 50");
@@ -193,12 +213,27 @@ try{
         $snapshot['health']['website_attribution_anomalies']=$websiteHealth['anomalies'];
     }
 
+    if($profileManagerLists)$managerResourceStart=ManagerReadProfileResources::sample($pdo);
     foreach($snapshot['managers'] as $manager){
         if(!(int)($manager['is_active']??0))continue;
         $id=(int)$manager['id'];
-        $all=ManagerConversationService::list($id,'all',200,'*');
-        $mine=ManagerConversationService::list($id,'mine',200,'*');
-        $waiting=ManagerConversationService::list($id,'waiting',200,'*');
+        // Time the existing bounded probes; do not add requests or transcript data.
+        $allProfile=$mineProfile=$waitingProfile=null;
+        $loadStarted=hrtime(true);
+        if($profileManagerLists){$all=ManagerReadProfile::capture($pdo,static fn()=>ManagerConversationService::list($id,'all',200,'*'),$allProfile);}
+        else{$all=ManagerConversationService::list($id,'all',200,'*');}
+        $allMs=round((hrtime(true)-$loadStarted)/1e6,1);
+        if($profileManagerLists)$allMs=$allProfile['load_ms'];
+        $loadStarted=hrtime(true);
+        if($profileManagerLists){$mine=ManagerReadProfile::capture($pdo,static fn()=>ManagerConversationService::list($id,'mine',200,'*'),$mineProfile);}
+        else{$mine=ManagerConversationService::list($id,'mine',200,'*');}
+        $mineMs=round((hrtime(true)-$loadStarted)/1e6,1);
+        if($profileManagerLists)$mineMs=$mineProfile['load_ms'];
+        $loadStarted=hrtime(true);
+        if($profileManagerLists){$waiting=ManagerReadProfile::capture($pdo,static fn()=>ManagerConversationService::list($id,'waiting',200,'*'),$waitingProfile);}
+        else{$waiting=ManagerConversationService::list($id,'waiting',200,'*');}
+        $waitingMs=round((hrtime(true)-$loadStarted)/1e6,1);
+        if($profileManagerLists)$waitingMs=$waitingProfile['load_ms'];
         $otherAssigned=0;
         foreach($all as $conversation){$assigned=(int)($conversation['manager_id']??0);if($assigned>0&&$assigned!==$id)$otherAssigned++;}
         $entry=[
@@ -210,7 +245,9 @@ try{
             'mine'=>count($mine),
             'waiting'=>count($waiting),
             'assigned_to_others'=>$otherAssigned,
+            'load_ms'=>['all'=>$allMs,'mine'=>$mineMs,'waiting'=>$waitingMs],
         ];
+        if($profileManagerLists)$entry['read_profile']=['all'=>$allProfile,'mine'=>$mineProfile,'waiting'=>$waitingProfile];
         $visibilityCheck=ManagerVisibilityHealth::assess($manager,$all,$mine,$waiting);
         $entry['sample_check']=$visibilityCheck;
         $snapshot['manager_visibility'][]=$entry;
@@ -220,6 +257,10 @@ try{
                 'manager_id'=>$id,'login'=>$entry['login'],'reason'=>$visibilityCheck['reason'],'all'=>$entry['all'],'mine'=>$entry['mine'],'waiting'=>$entry['waiting']
             ];
         }
+    }
+
+    if($profileManagerLists){
+        $snapshot['manager_resource_profile']=ManagerReadProfileResources::summarize($managerResourceStart,ManagerReadProfileResources::sample($pdo));
     }
 
     if(tableExists($pdo,'conversations')&&tableExists($pdo,'conversation_events')&&tableExists($pdo,'messages')){
@@ -247,7 +288,7 @@ try{
     }
 
     if(tableExists($pdo,'conversations')&&tableExists($pdo,'messages')&&tableExists($pdo,'conversation_events')){
-        $snapshot['recent_telegram_manager_callback']=recentTelegramManagerCallback($pdo,$baseDir.'/structured_events.log');
+        $snapshot['recent_telegram_manager_callback']=recentTelegramManagerCallback($pdo,DiagnosticLogger::filePath());
     }
 
     if(tableExists($pdo,'messages')){

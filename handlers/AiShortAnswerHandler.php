@@ -18,6 +18,15 @@ class AiShortAnswerHandler
             return false;
         }
 
+        // A compound party answer belongs to the existing whole-turn collector.
+        // Decline before any partial adults write can consume its child facts.
+        if ($field === 'adults' && preg_match(
+            '/(?:\bбез\s+детей\b|\bдет(?:и|ей)\b|\bреб[её]н(?:ок|ка|ку|ком|ки|ков)\b)/ui',
+            $text
+        ) === 1) {
+            return false;
+        }
+
         $lower = function_exists('mb_strtolower')
             ? mb_strtolower($text, 'UTF-8')
             : strtolower($text);
@@ -45,6 +54,10 @@ class AiShortAnswerHandler
                 $appliedField = !empty($applied[$field]);
             } else {
                 $result = NeedApplicationService::resolveAndApply($chat_id, 'children', $lower);
+                if (isset($result['unsupported_count'])) {
+                    MissingFieldQuestionService::sendUnsupportedChildren($chat_id, (int)$result['unsupported_count']);
+                    return true;
+                }
                 if (empty($result['recognized']) || empty($result['applied'])) return false;
                 $params['children'] = $result['value'];
                 $appliedField = true;

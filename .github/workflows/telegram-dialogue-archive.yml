@@ -1,0 +1,93 @@
+name: Telegram dialogue archive MySQL
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/browser-qa/**'
+      - 'tools/browser_qa_environment.json'
+      - 'tools/browser_qa_environment.js'
+      - 'services/Telegram*Archive*.php'
+      - 'services/TelegramDialogue*.php'
+      - 'handlers/TelegramWebhookHandler.php'
+      - 'migrations/041_telegram_dialogue_archive.sql'
+      - 'migrations/042_telegram_archive_accounts.sql'
+      - 'telegram_archive_webhook.php'
+      - 'manager/telegram-archive*.php'
+      - 'manager/assets/telegram-archive.*'
+      - 'tools/telegram_dialogue_archive.php'
+      - 'tools/telegram_archive_bot_status.php'
+      - 'tests/run_telegram_dialogue_archive_regression.php'
+      - 'tests/telegram_archive*.php'
+      - 'tests/fixtures/TelegramArchive*.php'
+      - 'tests/fixtures/telegram_archive*.php'
+      - 'tests/run_telegram_archive_setup_browser_regression.js'
+      - '.github/workflows/telegram-dialogue-archive.yml'
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: archive-test-only
+          MYSQL_DATABASE: telegram_archive_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -parchive-test-only"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql, pdo_sqlite
+          coverage: none
+      - name: Exercise canonical migration and real MySQL archive transactions
+        env:
+          TELEGRAM_ARCHIVE_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=telegram_archive_test;charset=utf8mb4
+        run: php tests/run_telegram_dialogue_archive_regression.php
+
+  setup-browser:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      QA_BROWSER_IMAGE: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the prepared native runtime
+        run: |
+          chown "$(id -u):$(id -g)" "$HOME"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          node /opt/manager2-qa/verify-runtime.js --require-source
+      - name: Exercise real protected setup page at four widths
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: node tests/run_telegram_archive_setup_browser_regression.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telegram-archive-setup-${{ matrix.browser }}-${{ github.sha }}
+          path: telegram-archive-visual-artifacts/*.png
+          if-no-files-found: ignore
+          retention-days: 7

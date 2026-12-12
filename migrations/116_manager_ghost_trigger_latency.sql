@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS manager_ghost_trigger_latency (
+    incoming_message_id BIGINT UNSIGNED NOT NULL,
+    trigger_source VARCHAR(5) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    trigger_attempt_ms BIGINT UNSIGNED NOT NULL,
+    worker_enter_ms BIGINT UNSIGNED NULL,
+    saved_ms BIGINT UNSIGNED NULL,
+    series_end_ms BIGINT UNSIGNED NULL,
+    queue_lane VARCHAR(7) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    job_lookup_started_ms BIGINT UNSIGNED NULL,
+    job_lookup_finished_ms BIGINT UNSIGNED NULL,
+    stop_stage VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    claimed_ms BIGINT UNSIGNED NULL,
+    sol_request_ms BIGINT UNSIGNED NULL,
+    ready_ms BIGINT UNSIGNED NULL,
+    has_draft TINYINT UNSIGNED NULL,
+    job_id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    PRIMARY KEY (incoming_message_id, trigger_source, trigger_attempt_ms),
+    KEY manager_ghost_trigger_window (trigger_attempt_ms),
+    UNIQUE KEY manager_ghost_trigger_job (job_id),
+    CONSTRAINT manager_ghost_trigger_message_fk FOREIGN KEY (incoming_message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

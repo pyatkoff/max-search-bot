@@ -10,17 +10,24 @@ require_once __DIR__ . '/../handlers/StateMessageHandler.php';
 $passed=0;$failed=0;
 function mpfCheck(string $name,$actual,$expected):void{global$passed,$failed;if($actual===$expected){echo"PASS  {$name}\n";$passed++;return;}echo"FAIL  {$name}\n";echo'      expected: '.json_encode($expected,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";echo'      actual:   '.json_encode($actual,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";$failed++;}
 
-$tz = new DateTimeZone(ManagerAvailabilityService::BUSINESS_TIMEZONE);
+mpfCheck('automatic phone followups are disabled by owner policy',ManagerPhoneFallbackService::AUTOMATIC_ENABLED,false);
+mpfCheck('scheduled fallback sends nothing',ManagerPhoneFallbackService::runDue()['sent'],0);
+mpfCheck('scheduler reports disabled policy',ManagerPhoneFallbackService::runDue()['disabled'],true);
+mpfCheck('disabled candidate discovery touches no runtime database',ManagerPhoneFallbackService::dueCandidates(time()),[]);
+mpfCheck('already selected candidates cannot send after policy change',ManagerPhoneFallbackService::processCandidate(['conversation_id'=>1,'external_chat_id'=>'synthetic']), 'skipped');
+
+$tz = new DateTimeZone('UTC');
 $at = static function(string $value) use ($tz): int { return (new DateTimeImmutable($value,$tz))->getTimestamp(); };
-mpfCheck('before 10 is outside working hours',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 09:59:59')),false);
-mpfCheck('10 starts working hours',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 10:00:00')),true);
-mpfCheck('19:59 remains working hours',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 19:59:59')),true);
-mpfCheck('20:00 ends working hours',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 20:00:00')),false);
+mpfCheck('working-hour presentation uses Moscow',ManagerAvailabilityService::BUSINESS_TIMEZONE,'Europe/Moscow');
+mpfCheck('10:59 Moscow stays outside the existing working interval',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 07:59:59')),false);
+mpfCheck('11:00 Moscow starts at the same 08:00 UTC instant',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 08:00:00')),true);
+mpfCheck('20:59 Moscow remains inside the existing working interval',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 17:59:59')),true);
+mpfCheck('21:00 Moscow ends at the same 18:00 UTC instant',ManagerAvailabilityService::withinWorkingHours($at('2026-08-27 18:00:00')),false);
 mpfCheck('fallback delay is exactly five minutes',ManagerPhoneFallbackService::DELAY_SECONDS,300);
 mpfCheck('fallback copy explains manager has not replied',strpos(ManagerRequestService::fallbackMessageText(),'не успел ответить')!==false,true);
 mpfCheck('fallback copy offers phone without claiming it is mandatory',strpos(ManagerRequestService::fallbackMessageText(),'можете оставить номер')!==false,true);
-mpfCheck('outside-hours copy promises next working period',strpos(ManagerRequestService::outsideHoursMessageText(),'следующий рабочий период')!==false,true);
-mpfCheck('outside-hours copy preserves self-service route',strpos(ManagerRequestService::outsideHoursMessageText(),'вернуться к вариантам туров')!==false,true);
+mpfCheck('outside-hours copy states Moscow hours without a relative morning promise',strpos(ManagerRequestService::outsideHoursMessageText(),'Он ответит в этом чате в рабочее время: с 11:00 до 21:00 МСК.')!==false,true);
+mpfCheck('outside-hours copy confirms handoff',strpos(ManagerRequestService::outsideHoursMessageText(),'Запрос передан менеджеру')!==false,true);
 
 // Fresh private evidence showed an ordinary chat sentence after the optional
 // five-minute phone fallback being rejected as a malformed phone number. Keep
@@ -54,9 +61,14 @@ mpfCheck('existing phone suppresses fallback',strpos($serviceSource,"['UF_PHONE'
 mpfCheck('manager handoff online claim is gated by working hours',strpos($dispatchSource,'if ($withinWorkingHours && $conversation)')!==false,true);
 mpfCheck('callback handoff uses same availability dispatch as AI path',strpos($callbackSource,'ManagerHandoffDispatchService::dispatch')!==false,true);
 mpfCheck('working-hours branch keeps initial handoff phone-free',strpos($dispatchSource,'if ($withinWorkingHours)')!==false && strpos($dispatchSource,'working_wait_text')!==false,true);
-mpfCheck('outside hours select truthful handoff copy',strpos($dispatchSource,'DialogueView::managerRequest')!==false && strpos($dispatchSource,"\$fromTours,\n                true")!==false && strpos($viewSource,'outside_hours_text')!==false,true);
+mpfCheck('outside hours select truthful handoff copy',strpos($dispatchSource,"\$model['outside_hours_text']")!==false && strpos($dispatchSource,'DialogueView::managerRequest')===false && strpos($viewSource,'outside_hours_text')!==false,true);
 mpfCheck('cron executes manager phone fallback',strpos($cronSource,'ManagerPhoneFallbackService::runDue($now)')!==false,true);
 mpfCheck('cron reports fallback outcome',strpos($cronSource,'manager_phone_sent=')!==false,true);
 mpfCheck('phone-state chat text keeps phone optional instead of showing format error',strpos($stateSource,"if(\$phoneKind === 'non_phone')")!==false && strpos($stateSource,'номер телефона необязателен')!==false,true);
+
+$fixtureOutput=[];$fixtureCode=0;
+exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/manager_waiting_phone_routing.php').' 2>&1',$fixtureOutput,$fixtureCode);
+echo implode(PHP_EOL,$fixtureOutput).PHP_EOL;
+mpfCheck('waiting questions bypass phone replies and notify manager',$fixtureCode,0);
 
 $total=$passed+$failed;echo"\n--------------------------\n";echo"TOTAL {$total} | PASS {$passed} | FAIL {$failed}\n";exit($failed>0?1:0);

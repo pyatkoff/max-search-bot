@@ -40,7 +40,8 @@ class WizardCallbackAction
                 if (!ExistingWizardStepApplicationService::apply(
                     $chatId,
                     MaxSearchApi::$statusDate,
-                    $date
+                    $date,
+                    true
                 )) return true;
                 if (EditFlowService::finishIfNeeded($chatId, 'date')) return true;
                 NeedProgressionService::advance($chatId);
@@ -93,7 +94,7 @@ class WizardCallbackAction
         );
     }
 
-    public static function handle(int $chatId, string $q): bool
+    public static function handle(int $chatId, string $q, string $platform = ''): bool
     {
         if ($q === 'search_options') {
             return InteractionGuard::runExpectedStatusReplacementCallback(
@@ -106,17 +107,18 @@ class WizardCallbackAction
             );
         }
         if (self::expectedStatusForForwardCallback($q) !== null) {
-            return InteractionGuard::synchronized($chatId, 'wizard.forward', static function() use ($chatId, $q): bool {
+            return InteractionGuard::synchronized($chatId, 'wizard.forward', static function() use ($chatId, $q, $platform): bool {
                 if (self::staleForwardCallback($chatId, $q)) return true;
-                return self::handleUnlocked($chatId, $q);
+                return self::handleUnlocked($chatId, $q, $platform);
             });
         }
-        return self::handleUnlocked($chatId, $q);
+        return self::handleUnlocked($chatId, $q, $platform);
     }
 
-    private static function handleUnlocked(int $chatId, string $q): bool
+    private static function handleUnlocked(int $chatId, string $q, string $platform): bool
     {
         if ($q === 'ai_start') {
+            SourceHotelIntentService::clearForStart($platform, $chatId);
             MaxSearchApi::funnelLog($chatId, 'ai_start');
             MaxSearchApi::deletePrevMessage($chatId);
             MaxSearchApi::setStatus($chatId, MaxSearchApi::$statusStart);
@@ -126,6 +128,7 @@ class WizardCallbackAction
 
         if ($q === 'start_search' || $q === 'back_pick_city') {
             if ($q === 'start_search') {
+                SourceHotelIntentService::clearForStart($platform, $chatId);
                 MaxSearchApi::funnelLog($chatId, 'start_search');
                 MaxSearchApi::deletePrevMessage($chatId);
                 MaxSearchApi::setStatus($chatId, MaxSearchApi::$statusStart);
@@ -148,7 +151,8 @@ class WizardCallbackAction
                 if (!ExistingWizardStepApplicationService::apply(
                     $chatId,
                     MaxSearchApi::$statusCityChoose,
-                    $city
+                    $city,
+                    true
                 )) return true;
                 if (EditFlowService::finishIfNeeded($chatId, 'city')) return true;
             }
@@ -166,7 +170,8 @@ class WizardCallbackAction
                 if (!ExistingWizardStepApplicationService::apply(
                     $chatId,
                     MaxSearchApi::$statusContryChoose,
-                    $country
+                    $country,
+                    true
                 )) return true;
                 MaxSearchApi::funnelLog($chatId, 'country_selected', ['payload'=>$q]);
                 if (EditFlowService::finishIfNeeded($chatId, 'country')) return true;
@@ -183,7 +188,8 @@ class WizardCallbackAction
                 if (!ExistingWizardStepApplicationService::apply(
                     $chatId,
                     MaxSearchApi::$statusAdults,
-                    $adults
+                    $adults,
+                    true
                 )) return true;
             }
             MaxSearchApi::showChildButtons($chatId);
@@ -201,7 +207,8 @@ class WizardCallbackAction
             if (!ExistingWizardStepApplicationService::apply(
                 $chatId,
                 MaxSearchApi::$statusChild,
-                $child
+                $child,
+                true
             )) return true;
             if ((int)$child === 0) {
                 if (!EditFlowService::finishIfNeeded($chatId, 'tourists')) MaxSearchApi::showStarsButtons($chatId);
@@ -216,7 +223,8 @@ class WizardCallbackAction
                 if (!ExistingWizardStepApplicationService::apply(
                     $chatId,
                     MaxSearchApi::$statusStars,
-                    $stars
+                    $stars,
+                    true
                 )) return true;
                 if (EditFlowService::finishIfNeeded($chatId, 'stars')) return true;
             }
@@ -231,7 +239,8 @@ class WizardCallbackAction
                 if (!ExistingWizardStepApplicationService::apply(
                     $chatId,
                     MaxSearchApi::$statusMeal,
-                    $meal
+                    $meal,
+                    true
                 )) return true;
                 if (EditFlowService::finishIfNeeded($chatId, 'meal')) return true;
             }
@@ -248,7 +257,8 @@ class WizardCallbackAction
                 if (!ExistingWizardStepApplicationService::apply(
                     $chatId,
                     MaxSearchApi::$statusNights,
-                    $nights
+                    $nights,
+                    true
                 )) return true;
                 if (EditFlowService::finishIfNeeded($chatId, 'nights')) return true;
                 DialogueTransitionObserver::observe(
@@ -266,7 +276,8 @@ class WizardCallbackAction
         if (strpos($q, 'pick_date_') === 0) return self::handleDateSelection($chatId, $q);
 
         if ($q === 'back_check') {
-            MaxSearchApi::deletePrevMessage($chatId, true);
+            // Returning to the summary must retain value rows written by AI
+            // qualification. The check view owns non-destructive message cleanup.
             DialogueView::check($chatId);
             return true;
         }

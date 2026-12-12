@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/ConversationDb.php';
 require_once __DIR__ . '/ConversationRecorder.php';
+require_once __DIR__ . '/ConversationRecordClock.php';
+require_once __DIR__ . '/ManagerCallbackPresentationService.php';
 
 class ManagerMessageMediaService
 {
@@ -16,15 +18,21 @@ class ManagerMessageMediaService
         $q = $pdo->prepare($sql);
         $q->execute($ids);
         $mediaById = [];
+        $recordedById = [];
         foreach ($q->fetchAll() as $row) {
+            // Bare DB wall times have mixed origins; only the server receipt identifies an instant.
+            $recorded = ConversationRecordClock::read($row['metadata_json'] ?? null);
+            if ($recorded !== null) $recordedById[(int)$row['id']] = $recorded;
             $meta = json_decode((string)($row['metadata_json'] ?? ''), true);
             if (!is_array($meta)) continue;
             $linked=self::publicLinkedMessage((array)($meta['linked_message']??[]));
             $attachments=!empty($meta['attachments'])&&is_array($meta['attachments'])?$meta['attachments']:[];
-            if(!$attachments && !$linked) continue;
+            $callback=($meta['type']??null)==='callback';
+            if(!$attachments && !$linked && !$callback) continue;
             $mediaById[(int)$row['id']] = [
                 'channel'=>(string)($row['channel'] ?? ''),
                 'direction'=>(string)($row['direction'] ?? ''),
+                'callback'=>$callback,
                 'linked_message'=>$linked,
                 'attachments'=>array_values(array_filter($attachments, static function ($attachment) {
                     return is_array($attachment) && in_array((string)($attachment['type'] ?? ''), ['image','video','audio','file'], true);
@@ -32,7 +40,20 @@ class ManagerMessageMediaService
             ];
         }
         foreach ($messages as &$message) {
+            $recorded = $recordedById[(int)($message['id'] ?? 0)] ?? null;
+            if ($recorded !== null) $message['created_at'] = gmdate('Y-m-d\TH:i:s\Z', $recorded);
             $media = $mediaById[(int)($message['id'] ?? 0)] ?? ['channel'=>'','direction'=>'','attachments'=>[],'linked_message'=>[]];
+            // Recorded type is authoritative. A tourist typing a callback code
+            // remains an ordinary message; raw metadata is never exposed.
+            $action=ManagerCallbackPresentationService::fromMessage(
+                ['direction'=>$media['direction'],'sender_type'=>$message['sender_type']??null,'text'=>$message['text']??''],
+                ['type'=>!empty($media['callback'])?'callback':null]
+            );
+            if ($action !== null) {
+                $message['service_action']=$action;
+                // An intentionally empty public payload also redacts the duplicate token in text.
+                if ($action['raw_payload']==='' && (string)($message['text']??'')!=='') $message['text']=$action['label'];
+            }
             if(!empty($media['linked_message'])) $message['linked_message']=$media['linked_message'];
             $attachments = $media['attachments'];
             $message['attachments'] = self::publicAttachments(

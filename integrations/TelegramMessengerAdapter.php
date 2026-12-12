@@ -1,20 +1,30 @@
 <?php
-require_once __DIR__ . '/../contracts/MessengerInterface.php';
+require_once __DIR__ . '/../contracts/OutboundMetadataMessengerInterface.php';
 require_once __DIR__ . '/../services/DiagnosticLogger.php';
 require_once __DIR__ . '/../services/ConversationRecorder.php';
 
-class TelegramMessengerAdapter implements MessengerInterface
+class TelegramMessengerAdapter implements OutboundMetadataMessengerInterface
 {
     private $sendCallable;
     private $senderType;
     private $recordOutbound;
+    private ?string $botToken;
+    private ?string $boundChatId;
     private $lastExternalMessageId = '';
+    private ?array $lastFailure = null;
 
-    public function __construct(?callable $sendCallable = null, string $senderType = 'ai', bool $recordOutbound = true)
+    public function __construct(?callable $sendCallable = null, string $senderType = 'ai', bool $recordOutbound = true, ?string $botToken = null, ?string $boundChatId = null)
     {
         $this->sendCallable = $sendCallable;
         $this->senderType = in_array($senderType, ['ai','manager','system'], true) ? $senderType : 'ai';
-        $this->recordOutbound = $recordOutbound;
+        $this->recordOutbound = $recordOutbound && $botToken === null;
+        $this->botToken = $botToken;
+        $this->boundChatId = $boundChatId;
+    }
+
+    public function __debugInfo(): array
+    {
+        return ['sender_type'=>$this->senderType, 'scoped'=>$this->botToken !== null];
     }
 
     public function send($chatId, string $text): bool
@@ -24,18 +34,24 @@ class TelegramMessengerAdapter implements MessengerInterface
 
     public function sendWithButtons($chatId, string $text, array $buttons): bool
     {
+        return $this->sendWithButtonsAndMetadata($chatId,$text,$buttons,[]);
+    }
+
+    public function sendWithButtonsAndMetadata($chatId, string $text, array $buttons, array $metadata): bool
+    {
         $payload = ['chat_id'=>$chatId,'text'=>$text,'parse_mode'=>'HTML'];
         $replyMarkup = self::convertButtons($buttons);
         if ($replyMarkup !== []) $payload['reply_markup'] = json_encode($replyMarkup, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
-        return $this->request('sendMessage', $payload);
+        return $this->request('sendMessage', $payload, $metadata);
     }
 
     public function sendMedia($chatId, string $type, string $filePath, string $fileName, string $mimeType, string $text = '', string $previewUrl = ''): bool
     {
-        if (!is_file($filePath)) return false;
+        $this->resetResult();
+        if (!is_file($filePath)) return $this->failBeforeDispatch('not_dispatched','file_unavailable');
         $methodMap = ['image'=>'sendPhoto','video'=>'sendVideo','audio'=>'sendAudio','file'=>'sendDocument'];
         $fieldMap = ['image'=>'photo','video'=>'video','audio'=>'audio','file'=>'document'];
-        if (!isset($methodMap[$type], $fieldMap[$type])) return false;
+        if (!isset($methodMap[$type], $fieldMap[$type])) return $this->failBeforeDispatch('unsupported');
         $payload = ['chat_id'=>$chatId,$fieldMap[$type]=>new CURLFile($filePath,$mimeType,$fileName)];
         if (trim($text) !== '') {
             $payload['caption']=$text;
@@ -52,6 +68,12 @@ class TelegramMessengerAdapter implements MessengerInterface
     public function lastExternalMessageId(): string
     {
         return $this->lastExternalMessageId;
+    }
+
+    /** Typed transport evidence only: never expose token, recipient or provider text. */
+    public function lastFailure(): ?array
+    {
+        return $this->lastFailure;
     }
 
     public function editText($chatId, $messageId, string $text): bool
@@ -112,34 +134,50 @@ class TelegramMessengerAdapter implements MessengerInterface
         return $hasContact ? ['keyboard'=>$keyboard,'resize_keyboard'=>true,'one_time_keyboard'=>true] : ['inline_keyboard'=>$keyboard];
     }
 
-    private function request(string $method, array $payload): bool
+    private function allowsRecipient(array $payload): bool
     {
+        return $this->botToken === null || ($this->boundChatId !== null && $this->boundChatId === (string)($payload['chat_id'] ?? ''));
+    }
+
+    private function request(string $method, array $payload, array $metadata = []): bool
+    {
+        $this->resetResult();
+        if (!$this->allowsRecipient($payload)) return $this->failBeforeDispatch('attempt_context_changed');
         if ($this->sendCallable) {
             $result=call_user_func($this->sendCallable,$method,$payload);
             $this->lastExternalMessageId=is_array($result)?trim((string)($result['result']['message_id']??$result['message_id']??'')):'';
             $ok=(bool)$result;
+            if (!$ok) $this->lastFailure=['category'=>'unknown','http_code'=>0];
             if ($ok && $this->recordOutbound && $method === 'sendMessage' && isset($payload['chat_id'])) {
-                ConversationRecorder::outbound('telegram', $payload['chat_id'], (string)($payload['text'] ?? ''), $this->senderType, ['has_buttons'=>isset($payload['reply_markup'])]);
+                ConversationRecorder::outbound('telegram', $payload['chat_id'], (string)($payload['text'] ?? ''), $this->senderType, array_merge($metadata,['has_buttons'=>isset($payload['reply_markup'])]));
             }
             return $ok;
         }
-        return $this->curlRequest($method,$payload,false);
+        return $this->curlRequest($method,$payload,false,$metadata);
     }
 
     private function multipartRequest(string $method,array $payload): bool
     {
-        if ($this->sendCallable) return (bool)call_user_func($this->sendCallable,$method,$payload);
+        $this->resetResult();
+        if (!$this->allowsRecipient($payload)) return $this->failBeforeDispatch('attempt_context_changed');
+        if ($this->sendCallable) {
+            $ok=(bool)call_user_func($this->sendCallable,$method,$payload);
+            if (!$ok) $this->lastFailure=['category'=>'unknown','http_code'=>0];
+            return $ok;
+        }
         return $this->curlRequest($method,$payload,true);
     }
 
-    private function curlRequest(string $method,array $payload,bool $multipart): bool
+    private function curlRequest(string $method,array $payload,bool $multipart,array $metadata = []): bool
     {
         $chatId = $payload['chat_id'] ?? null;
-        if (!defined('TELEGRAM_BOT_TOKEN') || TELEGRAM_BOT_TOKEN === '') {
-            DiagnosticLogger::error('telegram_transport','missing_token',['method'=>$method],$chatId);
-            return false;
+        $scoped = $this->botToken !== null;
+        $token = $this->botToken ?? (defined('TELEGRAM_BOT_TOKEN') ? (string)TELEGRAM_BOT_TOKEN : '');
+        if ($token === '') {
+            DiagnosticLogger::error('telegram_transport','missing_token',['method'=>$method],$scoped ? null : $chatId);
+            return $this->failBeforeDispatch('connection_unavailable');
         }
-        $ch = curl_init('https://api.telegram.org/bot' . TELEGRAM_BOT_TOKEN . '/' . $method);
+        $ch = curl_init('https://api.telegram.org/bot' . $token . '/' . $method);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, $multipart ? $payload : http_build_query($payload));
@@ -150,14 +188,43 @@ class TelegramMessengerAdapter implements MessengerInterface
         $decoded = is_string($response) ? json_decode($response, true) : null;
         $this->lastExternalMessageId=is_array($decoded)?trim((string)($decoded['result']['message_id']??'')):'';
         $ok = $response !== false && !$errno && $http >= 200 && $http < 300 && is_array($decoded) && !empty($decoded['ok']);
+        if (!$ok) $this->lastFailure=self::transportFailure($response,$errno,$http,$decoded);
         $details = ['method'=>$method,'http'=>$http,'ok'=>$ok];
         if ($errno) $details['curl_errno']=$errno;
-        if ($error !== '') $details['curl_error']=$error;
-        if (is_array($decoded) && !empty($decoded['description'])) $details['description']=(string)$decoded['description'];
-        DiagnosticLogger::log('telegram_transport',$ok?'success':'failure',$details,$chatId,$ok?'info':'error');
+        if (!$scoped && $error !== '') $details['curl_error']=$error;
+        if (!$scoped && is_array($decoded) && !empty($decoded['description'])) $details['description']=(string)$decoded['description'];
+        DiagnosticLogger::log('telegram_transport',$ok?'success':'failure',$details,$scoped ? null : $chatId,$ok?'info':'error');
         if ($ok && $this->recordOutbound && !$multipart && $method === 'sendMessage' && $chatId !== null) {
-            ConversationRecorder::outbound('telegram', $chatId, (string)($payload['text'] ?? ''), $this->senderType, ['has_buttons'=>isset($payload['reply_markup'])]);
+            ConversationRecorder::outbound('telegram', $chatId, (string)($payload['text'] ?? ''), $this->senderType, array_merge($metadata,['has_buttons'=>isset($payload['reply_markup'])]));
         }
         return $ok;
+    }
+
+    private function resetResult(): void
+    {
+        $this->lastFailure=null;
+        $this->lastExternalMessageId='';
+    }
+
+    private function failBeforeDispatch(string $category,?string $reason=null): bool
+    {
+        $this->lastFailure=['category'=>$category,'http_code'=>0];
+        if ($reason!==null) $this->lastFailure['reason']=$reason;
+        return false;
+    }
+
+    private static function transportFailure($response,int $errno,int $http,$decoded): array
+    {
+        // Only an intact, explicit provider refusal may release the send fence.
+        // A network/proxy/JSON failure or ambiguous code still has unknown delivery.
+        if ($response===false || $errno!==0 || !is_array($decoded)
+            || ($decoded['ok']??null)!==false || !is_int($decoded['error_code']??null)
+            || $decoded['error_code']!==$http || $http<400 || $http>=500
+            || in_array($http,[408,409,429],true)) return ['category'=>'unknown','http_code'=>0];
+        $category='provider_rejected';
+        if ($http===401) $category='connection_unavailable';
+        elseif ($http===403 && is_string($decoded['description']??null)
+            && stripos($decoded['description'],'bot was blocked by the user')!==false) $category='blocked';
+        return ['category'=>$category,'http_code'=>$http];
     }
 }

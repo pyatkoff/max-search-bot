@@ -1,43 +1,17 @@
 importScripts('assets/workspace-v2-sound-ledger.js');
 
 self.addEventListener('install',event=>{self.skipWaiting();});
-self.addEventListener('activate',event=>{event.waitUntil((async()=>{await self.clients.claim();try{await syncPushSubscription();}catch(e){}})());});
+// Activation must finish without waiting on the subscription lock or push service.
+// The authenticated page owns all versioned subscription persistence.
+self.addEventListener('activate',event=>{event.waitUntil(self.clients.claim());});
 
-function b64ToUint8(base64String){
-  const padding='='.repeat((4-base64String.length%4)%4);
-  const base64=(base64String+padding).replace(/-/g,'+').replace(/_/g,'/');
-  const raw=atob(base64);
-  return Uint8Array.from([...raw].map(c=>c.charCodeAt(0)));
-}
+// Old worker messages remain harmless. Only the authenticated page can capture
+// a browser installation's current intent; a worker must never revive an endpoint.
+function syncPushSubscription(){return Promise.resolve(false);}
 
-function sameBytes(left,right){
-  if(!left||!right)return false;
-  const a=new Uint8Array(left),b=new Uint8Array(right);
-  if(a.length!==b.length)return false;
-  for(let i=0;i<a.length;i++){if(a[i]!==b[i])return false;}
-  return true;
-}
+function windowClients(){return self.clients.matchAll({type:'window',includeUncontrolled:true});}
 
-async function syncPushSubscription(){
-  const keyResp=await fetch('push.php?action=key',{credentials:'same-origin',cache:'no-store'});
-  if(!keyResp.ok)throw new Error('push_key_http_'+keyResp.status);
-  const keyJson=await keyResp.json();
-  if(!keyJson.ok||!keyJson.public_key||!keyJson.csrf)throw new Error('push_key_missing');
-  const key=b64ToUint8(keyJson.public_key);
-  let sub=await self.registration.pushManager.getSubscription();
-  if(sub&&sub.options&&sub.options.applicationServerKey&&!sameBytes(sub.options.applicationServerKey,key)){
-    await sub.unsubscribe();
-    sub=null;
-  }
-  if(!sub)sub=await self.registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
-  const save=await fetch('push.php',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action:'subscribe',csrf:keyJson.csrf,subscription:sub.toJSON()})});
-  if(!save.ok)throw new Error('push_save_http_'+save.status);
-  const saved=await save.json();
-  if(!saved.ok)throw new Error('push_save_failed');
-  return true;
-}
-
-async function show(data){
+async function show(data,getWindows=windowClients){
   const title=data.title||'AnyTour — новое сообщение';
   const options={
     body:data.body||'Клиент написал в диалог',
@@ -54,7 +28,7 @@ async function show(data){
     try{
       // A visible, explicitly enabled page may handle audio first. Its own feed
       // rechecks identity/access; the push payload never opens or reads a chat.
-      const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+      const clients=await getWindows();
       await Promise.all(clients.filter(client=>client.visibilityState==='visible').slice(0,8).map(client=>new Promise(resolve=>{
         const channel=new MessageChannel();
         const timer=setTimeout(()=>{channel.port1.close();resolve();},1000);
@@ -79,28 +53,66 @@ self.addEventListener('message',event=>{
     return;
   }
   if(data.type!=='SHOW_NOTIFICATION')return;
-  event.waitUntil((async()=>{try{await syncPushSubscription();}catch(e){}await show(data);})());
+  event.waitUntil(Promise.allSettled([syncPushSubscription(),show(data)]));
 });
+
+async function signalVisibleConversation(data,getWindows){
+  if(data?.notificationKind!=='customer_message'||
+      ![data.conversationId,data.incomingMessageId,data.notificationManagerId].every(id=>Number.isSafeInteger(id)&&id>0))return;
+  const panel=new URL('../manager2/',self.location.href);
+  const windows=await getWindows();
+  const visible=windows.filter(client=>{
+    const url=new URL(client.url);
+    return client.visibilityState==='visible'&&url.origin===panel.origin&&
+      (url.pathname===panel.pathname||url.pathname===panel.pathname+'index.php');
+  });
+  await Promise.allSettled(visible.map(client=>new Promise(resolve=>{
+    const channel=new MessageChannel(),port=channel.port1;
+    const finish=()=>{clearTimeout(timer);port.close();resolve();};
+    const timer=setTimeout(finish,1000);
+    port.onmessage=reply=>{
+      try{
+        if(reply.data?.actor===data.notificationManagerId&&reply.data?.target===data.conversationId){
+          port.postMessage({incomingMessageId:data.incomingMessageId});
+        }else if(reply.data?.actor&&reply.data?.target){port.postMessage({});}
+      }finally{finish();}
+    };
+    // Every panel receives the same empty hint. Only the tab already showing
+    // the matching conversation can receive its message ID on this private port.
+    try{client.postMessage({type:'CHECK_VISIBLE_ARRIVAL'},[channel.port2]);}
+    catch(error){finish();}
+  })));
+}
 
 self.addEventListener('push',event=>{
   let data={};
   try{data=event.data?event.data.json():{};}catch(e){data={body:event.data?event.data.text():'Новое сообщение'};}
-  event.waitUntil(show(data));
+  let windows;
+  const getWindows=()=>windows||(windows=windowClients());
+  event.waitUntil(Promise.all([show(data,getWindows),signalVisibleConversation(data,getWindows).catch(()=>{})]));
 });
 
 self.addEventListener('notificationclick',event=>{
   event.notification.close();
   const data=event.notification.data||{};
-  const conversationId=Number(data.conversationId||0);
-  const target=(data.url||'./')+(conversationId?('#conversation='+conversationId):'');
+  const parsedId=Number(data.conversationId||0);
+  const conversationId=Number.isSafeInteger(parsedId)&&parsedId>0?parsedId:0;
+  const base=new URL('./',self.location.href),alternate=new URL('../manager2/',base);
+  const paths=[base.pathname,base.pathname+'index.php',alternate.pathname,alternate.pathname+'index.php'];
+  const workspaceUrl=value=>{try{const url=new URL(value,base);return url.origin===base.origin&&paths.includes(url.pathname)?url:null;}catch(error){return null;}};
+  const targetUrl=workspaceUrl(data.url||'./')||new URL(base.href);
+  if(conversationId)targetUrl.hash='conversation='+conversationId;
+  const target=targetUrl.href;
   event.waitUntil((async()=>{
-    const list=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    const list=await self.clients.matchAll({type:'window',includeUncontrolled:true}).catch(()=>[]);
     for(const client of list){
-      if('focus' in client){
-        await client.focus();
-        client.postMessage({type:'OPEN_CONVERSATION',conversationId});
+      if(!workspaceUrl(client.url)||typeof client.focus!=='function')continue;
+      try{
+        const focused=await client.focus();
+        if(focused&&!workspaceUrl(focused.url))continue;
+        if(conversationId)client.postMessage({type:'OPEN_CONVERSATION',conversationId});
         return;
-      }
+      }catch(error){/* A closed or unfocusable window cannot consume this click. */}
     }
     if(self.clients.openWindow)return self.clients.openWindow(target);
   })());

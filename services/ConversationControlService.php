@@ -1,15 +1,23 @@
 <?php
 require_once __DIR__ . '/ConversationDb.php';
+require_once __DIR__ . '/ConversationRecordClock.php';
 require_once __DIR__ . '/ProjectConfig.php';
 require_once __DIR__ . '/ManagerPushService.php';
+require_once __DIR__ . '/MetrikaConversionGoalService.php';
 
 class ConversationControlService
 {
     public static function statusByChat(string $platform, $chatId): ?array
     {
+        return self::statusForProject(ProjectConfig::projectId(), $platform, $chatId);
+    }
+
+    /** Scope comes from a trusted registered connection, never from event data. */
+    public static function statusForProject(string $projectKey, string $platform, $chatId): ?array
+    {
         if (!ConversationDb::isConfigured()) return null;
         $q = ConversationDb::connection()->prepare('SELECT id,status,manager_id,project_key,source_id,channel FROM conversations WHERE project_key=? AND channel=? AND external_chat_id=? AND status<>? ORDER BY id DESC LIMIT 1');
-        $q->execute([ProjectConfig::projectId(), strtolower(trim($platform)), (string)$chatId, 'closed']);
+        $q->execute([$projectKey, strtolower(trim($platform)), (string)$chatId, 'closed']);
         $row = $q->fetch();
         return $row ?: null;
     }
@@ -21,14 +29,58 @@ class ConversationControlService
         return !in_array((string)$row['status'], ['waiting_manager','manager'], true);
     }
 
-    public static function markWaitingByChat(string $platform, $chatId, array $payload = []): bool
+    public static function markWaitingByChat(string $platform, $chatId, array $payload = [], ?bool &$created = null): bool
     {
-        $row = self::statusByChat($platform, $chatId);
+        return self::markWaiting(ProjectConfig::projectId(), $platform, $chatId, $payload, $created, true, true);
+    }
+
+    /** Same queue transition, without attaching another company's legacy goals. */
+    public static function markWaitingForProject(string $projectKey, string $platform, $chatId, array $payload = [], ?bool &$created = null, bool $notify = true): bool
+    {
+        return self::markWaiting($projectKey, $platform, $chatId, $payload, $created, false, $notify);
+    }
+
+    private static function markWaiting(string $projectKey, string $platform, $chatId, array $payload, ?bool &$created, bool $legacyGoals, bool $notify): bool
+    {
+        $created = false;
+        $row = self::statusForProject($projectKey, $platform, $chatId);
         if (!$row) return false;
+        if (in_array((string)$row['status'], ['waiting_manager','manager'], true)) {
+            if ($legacyGoals) MetrikaConversionGoalService::managerRequest((int)$row['id']);
+            return true;
+        }
+        if ((string)$row['status'] !== 'ai' || !empty($row['manager_id'])) return false;
         $pdo = ConversationDb::connection();
-        $pdo->prepare('UPDATE conversations SET status=?, manager_id=NULL WHERE id=?')->execute(['waiting_manager',(int)$row['id']]);
-        self::event((int)$row['id'], 'waiting_manager', 'customer', null, $payload);
-        ManagerPushService::notifyConversation((int)$row['id'], 'Новая заявка ждёт менеджера');
+        $ownTransaction = !$pdo->inTransaction();
+        if ($ownTransaction) $pdo->beginTransaction();
+        try {
+            // Do not steal ownership if a manager took/closed the conversation meanwhile.
+            $q = $pdo->prepare("UPDATE conversations SET status=? WHERE id=? AND status='ai' AND manager_id IS NULL");
+            $q->execute(['waiting_manager',(int)$row['id']]);
+            if ($q->rowCount() !== 1) {
+                if ($ownTransaction) $pdo->rollBack();
+                $current = self::statusForProject($projectKey, $platform, $chatId);
+                return $current && in_array((string)$current['status'], ['waiting_manager','manager'], true);
+            }
+            self::event((int)$row['id'], 'waiting_manager', 'customer', null, $payload);
+            if ($ownTransaction) $pdo->commit();
+            elseif ($legacyGoals) MetrikaConversionGoalService::managerRequest((int)$row['id']);
+        } catch (Throwable $e) {
+            if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        // Only the successful transition owns its initial acknowledgement.
+        // Reentries and a lost concurrent UPDATE retain queue success, not send ownership.
+        $created = true;
+        // No API call here: owned transactions capture after commit. An outer
+        // transaction captured locally above, so a late commit cannot fall
+        // behind the event cursor; its outbox and marker roll back together.
+        if($ownTransaction && $legacyGoals)MetrikaConversionGoalService::managerRequest((int)$row['id']);
+        try {
+            if ($notify) ManagerPushService::notifyConversation((int)$row['id'], 'Новая заявка ждёт менеджера');
+        } catch (Throwable $ignored) {
+            // Notification transport cannot roll back the durable queue and event.
+        }
         return true;
     }
 
@@ -43,8 +95,9 @@ class ConversationControlService
 
     public static function event(int $conversationId, string $type, string $actorType, $actorId = null, array $payload = []): void
     {
-        $json = $payload ? json_encode($payload, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES) : null;
+        $json = json_encode(ConversationRecordClock::stamp($payload), JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
         ConversationDb::connection()->prepare('INSERT INTO conversation_events (conversation_id,event_type,actor_type,actor_id,payload_json) VALUES (?,?,?,?,?)')
             ->execute([$conversationId,$type,$actorType,$actorId !== null ? (string)$actorId : null,$json]);
     }
 }
+

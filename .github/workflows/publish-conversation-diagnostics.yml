@@ -1,16 +1,29 @@
 name: Publish production diagnostics
+run-name: "${{ github.event_name == 'workflow_run' && format('deploy-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || 'Publish production diagnostics' }}"
 
 on:
   workflow_run:
     workflows: [Deploy production]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      profile_manager_lists:
+        description: 'Opt-in bounded PDO list attribution (requires scope authorization)'
+        type: boolean
+        required: false
+        default: false
+      qwen_ssh_smoke:
+        description: 'Check the pinned Qwen SSH route with a synthetic request'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
-  group: production-diagnostics
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'production-qwen-ssh-smoke' || 'production-diagnostics' }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      QWEN_SSH_SMOKE: ${{ github.event_name == 'workflow_dispatch' && inputs.qwen_ssh_smoke == true && 'true' || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,14 +41,24 @@ jobs:
           fetch-depth: 0
 
       - name: Verify current main before private capture
+        id: qwen_mode
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'pyatkoff/max-search-bot'
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse refs/remotes/origin/main)" = "$TARGET_SHA"
+          printf 'manual=%s\n' "$QWEN_SSH_SMOKE" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve accepted repository and application
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
 
       - name: Prepare evidence encryption
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -43,6 +67,7 @@ jobs:
           "$RUNNER_TEMP/evidence-python/bin/pip" install --disable-pip-version-check --only-binary=:all: --require-hashes -q -r tools/requirements-encrypted-evidence.txt
 
       - name: Prepare SSH private key
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
         env:
           DEPLOY_SSH_KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
         shell: bash
@@ -60,9 +85,12 @@ jobs:
           ssh-keygen -y -f "$key_file" >/dev/null
 
       - name: Verify deployed SHA and capture production
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
         env:
+          TARGET_SHA: ${{ steps.release.outputs.application_sha }}
           DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          PROFILE_MANAGER_LISTS: ${{ github.event_name == 'workflow_dispatch' && inputs.profile_manager_lists == true && 'true' || 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -78,12 +106,22 @@ jobs:
           done
           test "$deployed" = "$TARGET_SHA"
 
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/production_snapshot.php" > production_snapshot.json
+          if [ "$QWEN_SSH_SMOKE" = 'true' ]; then
+            test "$GITHUB_REF" = 'refs/heads/main'
+            test "$PROFILE_MANAGER_LISTS" = 'false'
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && /usr/bin/php tools/manager_qwen_shadow.php smoke-ssh && /usr/bin/php tools/manager_qwen_shadow.php pilot-status"
+            exit
+          fi
+
+          profile_arg=''
+          if [ "$PROFILE_MANAGER_LISTS" = 'true' ]; then profile_arg=' --profile-manager-lists'; fi
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/production_snapshot.php$profile_arg" > production_snapshot.json
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/live_session_snapshot.php 1" > live_session_report.json
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/live_session_snapshot.php today" > daily_session_report.json
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/live_session_snapshot.php yesterday" > yesterday_session_report.json
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/export_handoff_snapshot.php" > handoff.json
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/website_production_smoke.php" > website_smoke.json
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/source_attribution_production_smoke.php" > source_attribution_smoke.json
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && php tools/architecture_inventory.php --compact" > architecture_inventory.json
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$root' && {
             printf '%s\\n' 'CRON_METRIKA_ENTRIES';
@@ -100,6 +138,7 @@ jobs:
             printf '%s ' 'PHP_PATH'; command -v php 2>/dev/null || printf 'missing'; printf '\\n';
             printf '%s ' 'PHP_SAPI'; php -r 'echo PHP_SAPI;' 2>/dev/null || printf 'unavailable'; printf '\\n';
             printf '%s ' 'CONFIG_FLAGS'; php -r 'require __DIR__ . "/config.php"; echo "counter=".(defined("METRIKA_COUNTER_ID") && trim((string)METRIKA_COUNTER_ID) !== "" ? "set" : "missing")." token=".(defined("METRIKA_OAUTH_TOKEN") && trim((string)METRIKA_OAUTH_TOKEN) !== "" ? "set" : "missing");' 2>/dev/null || printf 'unavailable'; printf '\\n';
+            printf '%s ' 'APPLESERVICE39_GOAL_ADMISSION'; php tools/max_channel_attribution.php project-probe appleservice39 2>/dev/null || true; printf '\\n';
             printf '%s ' 'CRONTAB_FILE_LINES'; crontab -l 2>/dev/null | wc -l;
           }" > metrika_delivery_diagnostic.txt
 
@@ -128,10 +167,14 @@ jobs:
             --recipient docs/diagnostics-recipient.txt --sha "$TARGET_SHA" \
             --live live_session_report.json --today daily_session_report.json \
             --yesterday yesterday_session_report.json \
+            --production production_snapshot.json \
             --output "$RUNNER_TEMP/dialogue-evidence.age"
           rm -f "$RUNNER_TEMP/deploy_key"
 
       - name: Publish production snapshot
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
+        env:
+          TARGET_SHA: ${{ steps.release.outputs.application_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -160,18 +203,20 @@ jobs:
           exit 1
 
       - name: Upload encrypted dialogue evidence
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
         uses: actions/upload-artifact@v4
         with:
-          name: encrypted-dialogue-evidence-${{ env.TARGET_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: encrypted-dialogue-evidence-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dialogue-evidence.age
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
 
       - name: Upload Metrika delivery diagnostic
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true' && (steps.qwen_mode.outputs.manual != 'true')
         uses: actions/upload-artifact@v4
         with:
-          name: metrika-delivery-diagnostic-${{ env.TARGET_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: metrika-delivery-diagnostic-${{ steps.release.outputs.application_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/production-diagnostics-out/metrika_delivery_diagnostic.txt
           if-no-files-found: error
           retention-days: 1

@@ -4,6 +4,8 @@ require_once(__DIR__ . '/maxsearchbaseclass.php');
 require_once(__DIR__ . '/services/ProjectConfig.php');
 require_once(__DIR__ . '/services/TrafficAttributionService.php');
 require_once(__DIR__ . '/services/AnalyticsService.php');
+require_once(__DIR__ . '/services/MaxChannelConversionOutbox.php');
+require_once(__DIR__ . '/services/TelegramDialogueConversions.php');
 require_once(__DIR__ . '/services/MaxTransport.php');
 require_once(__DIR__ . '/services/FollowupQueueService.php');
 require_once(__DIR__ . '/services/AiSearchContextService.php');
@@ -17,6 +19,8 @@ require_once(__DIR__ . '/services/TravelDirectoryRepository.php');
 require_once(__DIR__ . '/services/DialogueView.php');
 require_once(__DIR__ . '/services/TourResultsService.php');
 require_once(__DIR__ . '/services/NativeDateService.php');
+require_once(__DIR__ . '/services/PendingMonthStore.php');
+require_once(__DIR__ . '/services/SourceHandlingService.php');
 
 class MaxSearchApi extends MaxSearchBase
 {
@@ -67,6 +71,11 @@ class MaxSearchApi extends MaxSearchBase
     public static function showAgeButtons($chatID,$child=1){ return DialogueView::childAges($chatID,(int)$child); }
     public static function showStarsButtons($chatID){ return DialogueView::stars($chatID); }
     public static function showToursChoice($chatID,$name=''){
+        $missing = static::getAiMissingFields($chatID,true);
+        if ($missing !== []) {
+            MissingFieldQuestionService::sendForMissing($chatID, $missing);
+            return '';
+        }
         static::funnelLog($chatID,'show_tours');
         $model = TourResultsService::build($chatID,(string)$name);
         $sent = DialogueView::tourResults($chatID,$model);
@@ -100,9 +109,12 @@ class MaxSearchApi extends MaxSearchBase
     public static function upsertStatusValue($chatID,$status,$value){ return ConversationStateRepository::upsertValue(static::$HL,$chatID,$status,$value); }
 
     public static function getAiSearchContext($chatID){
-        return AiSearchContextService::contextFromSaved((array)static::getSavedData($chatID),static::statusMap(),function($id){return static::getCityByID($id);},function($id){return static::getCountryByID($id);});
+        return AiSearchContextService::contextFromSaved((array)static::getSavedData($chatID),static::statusMap(),function($id){return static::getCityByID($id);},function($id){return static::getCountryByID($id);},PendingMonthStore::requiresClarification($chatID));
     }
-    public static function getAiMissingFields($chatID){ return AiSearchContextService::missingFromSaved((array)static::getSavedData($chatID),static::statusMap()); }
+    public static function getAiMissingFields($chatID,bool $forSearch=false){
+        $missing=AiSearchContextService::missingForCurrentSearch((array)static::getSavedData($chatID),static::statusMap(),null,PendingMonthStore::requiresClarification($chatID));
+        return $forSearch?$missing:SourceHandlingService::qualificationMissingFields($chatID,$missing);
+    }
     public static function applyAiParameters($chatID,array $params){
         $normalized=AiSearchContextService::normalizeParameters($params,function($name){$r=static::getCityByName($name);return $r?($r['ID']??null):null;},function($name){$r=static::getCountryByName($name);return $r?($r['ID']??null):null;},function($date){return NativeDateService::isTodayOrFuture((string)$date);});
         $storageMap=AiSearchContextService::storageMap(static::statusMap()); $applied=[];
@@ -156,9 +168,14 @@ class MaxSearchApi extends MaxSearchBase
         $countryNorm=function_exists('mb_strtolower')?mb_strtolower(trim($country),'UTF-8'):strtolower(trim($country));$countryNorm=str_replace('ё','е',$countryNorm);
         return in_array($countryNorm,['россия','абхазия'],true)?['country_id'=>$countryId,'country'=>$country]:false;
     }
-    public static function queueMetrikaGoal($chatID,$target){
+    public static function metrikaGoalAllowed($chatID): bool { return static::metrikaExcludedDestination($chatID)===false; }
+    public static function queueMetrikaGoal($chatID,$target,?array $eventContext=null){
         $target=trim((string)$target);if($target==='')return false;$excluded=static::metrikaExcludedDestination($chatID);
         if($excluded){static::funnelLog($chatID,'metrika_skipped_destination',['target'=>$target,'country_id'=>$excluded['country_id'],'country'=>$excluded['country']]);return false;}
+        $telegramQueued=TelegramDialogueConversions::queueIfEligible($chatID,$target,$eventContext);
+        if($telegramQueued!==null)return $telegramQueued;
+        $channelQueued=MaxChannelConversionOutbox::queueIfEligible($chatID,$target,$eventContext);
+        if($channelQueued!==null)return $channelQueued;
         $meta=static::getTrafficMeta($chatID);$yclid=static::getLatestYclid($chatID);if($yclid==='')$yclid=trim((string)($meta['yclid']??''));if($yclid==='')return false;
         $dir=__DIR__.'/metrika_dedupe';if(!is_dir($dir))@mkdir($dir,0755,true);$key=hash('sha256',$yclid.'|'.$target);$file=$dir.'/'.$key.'.lock';$fp=@fopen($file,'c+');if(!$fp)return AnalyticsService::queueMetrika(__DIR__,$chatID,$yclid,$target,$meta);
         $result=false;if(flock($fp,LOCK_EX)){rewind($fp);$done=trim((string)stream_get_contents($fp));if($done!=='')$result=true;else{$result=AnalyticsService::queueMetrika(__DIR__,$chatID,$yclid,$target,$meta);if($result){ftruncate($fp,0);rewind($fp);fwrite($fp,date('c'));fflush($fp);}}flock($fp,LOCK_UN);}fclose($fp);return $result;
@@ -173,6 +190,8 @@ class MaxSearchApi extends MaxSearchBase
     public static function answerCallback($callbackId){return !empty($callbackId);}
     public static function maxLog($data){MaxTransport::log(static::maxTransportLogFile(),$data);}
     public static function followupDir(){return FollowupQueueService::dir(__DIR__);}
-    public static function scheduleToursFollowup($chatID,$delaySeconds=180){return FollowupQueueService::schedule(__DIR__,$chatID,(int)$delaySeconds);}
+    public static function scheduleToursFollowup($chatID,$delaySeconds=180){return FollowupQueueService::schedule(__DIR__,$chatID,(int)$delaySeconds,null,'tours');}
+    public static function scheduleSearchIntroFollowup($chatID,$delaySeconds=60){return FollowupQueueService::schedule(__DIR__,$chatID,(int)$delaySeconds,null,'search_intro');}
     public static function cancelToursFollowup($chatID){return FollowupQueueService::cancel(__DIR__,$chatID);}
 }
+

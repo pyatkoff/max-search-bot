@@ -57,14 +57,6 @@
       "rationale": "Return route-advice dialogue to AI state."
     },
     {
-      "path": "handlers/MaxUpdateHandler.php",
-      "receiver": "MaxSearchApi",
-      "method": "deleteAllStatus",
-      "occurrences": 1,
-      "classification": "reset",
-      "rationale": "Reset state for an explicit start command."
-    },
-    {
       "path": "handlers/StateMessageHandler.php",
       "receiver": "MaxSearchApi",
       "method": "deleteAllStatus",
@@ -76,9 +68,9 @@
       "path": "handlers/StateMessageHandler.php",
       "receiver": "MaxSearchApi",
       "method": "setStatus",
-      "occurrences": 1,
+      "occurrences": 2,
       "classification": "transition",
-      "rationale": "Enter AI fallback state."
+      "rationale": "Enter AI fallback, or open the existing country step for an exact country name in an explicitly opened edit menu."
     },
     {
       "path": "maxsearchbaseclass.php",
@@ -150,7 +142,7 @@
       "method": "deleteAllStatus",
       "occurrences": 2,
       "classification": "reset",
-      "rationale": "Explicit restart paths clear dialogue state."
+      "rationale": "Shared MAX/Telegram start and successful contact capture clear dialogue state."
     },
     {
       "path": "services/DialogueView.php",
@@ -164,9 +156,9 @@
       "path": "services/DialogueView.php",
       "receiver": "MaxSearchApi",
       "method": "setStatus",
-      "occurrences": 2,
+      "occurrences": 4,
       "classification": "transition",
-      "rationale": "Successful standard or manager-contact view delivery advances to the presented state."
+      "rationale": "Successful standard or manager-contact view delivery advances to the presented state. Source qualification enters AI mode before sending its question so a later reply cannot remain behind an older check surface; saved trip values are retained. An empty specialized source entry also receives its canonical start boundary before AI mode, without resetting existing state."
     },
     {
       "path": "services/ExistingWizardStepApplicationService.php",
@@ -231,6 +223,14 @@
       "occurrences": 1,
       "classification": "trip_value",
       "rationale": "Canonical application boundary applies normalized trip values."
+    },
+    {
+      "path": "services/SourceHandlingService.php",
+      "receiver": "MaxSearchApi",
+      "method": "setStatus",
+      "occurrences": 1,
+      "classification": "transition",
+      "rationale": "Enter the existing AI collector for the first real message from a configured publication source when no separate qualification start was received; retain saved trip values and leave any older check surface."
     },
     {
       "path": "services/WizardStepView.php",

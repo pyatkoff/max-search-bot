@@ -7,6 +7,15 @@
 /* Photo opening stays in the authenticated page, above transformed mobile panes. */
 .attachments .photoOpen{display:inline-flex;align-items:center;min-height:44px;touch-action:manipulation;cursor:zoom-in}
 .attachments .photoPreview{display:block;max-width:100%;min-height:44px}
+.composer .emojiToggle{flex:0 0 40px;width:40px;height:40px;padding:0;border:1px solid var(--ws-border,#e1e6eb);border-radius:12px;background:#fff;font-size:21px;line-height:1;cursor:pointer;touch-action:manipulation}
+.composer .emojiToggle:hover,.composer .emojiToggle[aria-expanded="true"]{background:var(--ws-accent-soft,#eaf3fb)}
+.composer .emojiToggle:disabled{opacity:.5;cursor:default}
+.composer .emojiToggle,.emojiPicker button{font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.emojiPicker{order:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(40px,1fr));gap:2px;justify-self:end;width:min(100%,360px);max-height:min(254px,30dvh);overflow-y:auto;overscroll-behavior:contain;padding:8px;border:1px solid var(--ws-border,#e1e6eb);border-radius:14px;background:#fff;box-shadow:0 3px 14px rgba(23,33,43,.08)}
+.emojiPicker button{min-width:0;min-height:42px;padding:0;border:0;border-radius:9px;background:transparent;font-size:24px;line-height:1;cursor:pointer;touch-action:manipulation}
+.emojiPicker button:hover{background:var(--ws-accent-soft,#eaf3fb)}
+.emojiPicker button:focus-visible,.composer .emojiToggle:focus-visible{outline:2px solid var(--ws-accent,#1769aa);outline-offset:-2px}
+@media(max-width:520px){.composer .emojiToggle{flex-basis:38px;width:38px;height:42px;align-self:flex-end;border-radius:10px}.emojiPicker{justify-self:stretch;width:100%}}
 .photoOpen:focus-visible{outline:3px solid #1769aa;outline-offset:3px;border-radius:8px}
 .photoViewer{box-sizing:border-box;position:fixed;inset:0;margin:auto;padding:0;border:0;border-radius:16px;width:min(1100px,96vw);height:94vh;height:94dvh;max-width:100vw;max-height:100vh;max-height:100dvh;background:#172532;color:#fff;overflow:hidden}
 .photoViewer[open]{display:flex;flex-direction:column}
@@ -29,3 +38,29 @@
 .linkedMessage{margin:0 0 7px;padding:7px 9px;border-left:3px solid currentColor;border-radius:5px;background:rgba(127,127,127,.10);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
 .linkedMessageLabel{font-size:10px;text-transform:uppercase;letter-spacing:.03em;opacity:.7}
 .linkedMessageSender{font-weight:600;margin-top:2px}.linkedMessageText{margin-top:2px;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+
+.msg.serviceAction{align-self:center;max-width:min(92%,640px);margin:8px 0;padding:8px 12px;border:1px solid #dce4eb;border-radius:10px;background:#eef2f5;color:#536270;box-shadow:none;font-size:12px}
+.serviceAction .messageSender{text-transform:none;opacity:1;font-size:10px}.serviceAction .msgMeta{font-size:10px}
+/* Manager2 names identify an author once per adjacent group. Legacy role
+   captions keep their existing presentation outside this panel. */
+.manager2 .messageSender{font-weight:500;letter-spacing:normal;text-transform:none;overflow-wrap:anywhere}
+.manager2 .messageSender[hidden]{display:none}
+.serviceActionDetails{margin-top:4px;font-size:11px}.serviceActionDetails summary{cursor:pointer}.serviceActionDetails code{display:block;margin-top:4px;white-space:pre-wrap;overflow-wrap:anywhere}
+.lifecycleNotice{display:flex;align-items:center;justify-content:center;gap:6px 12px;flex-wrap:wrap;text-align:left;font-size:12px;line-height:1.4}.lifecycleNotice span{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}.lifecycleNotice .actionBtn{min-height:44px;flex:0 0 auto;white-space:nowrap}.lifecycleNotice.warning{background:#fff5dc;color:#705400;border:1px solid #e9d49e}
+
+/* Panel-only handoff context stays outside the message transcript. */
+.handoffContext{flex:0 0 auto;min-width:0;margin:6px 12px;border:1px solid #d8e2de;border-radius:10px;background:#f4f8f6;color:#30483d;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.handoffContext[hidden]{display:none}
+.handoffContext summary{box-sizing:border-box;min-height:44px;padding:12px;cursor:pointer;font-weight:600;touch-action:manipulation}
+.handoffContext summary:focus-visible{outline:2px solid #28765d;outline-offset:-3px;border-radius:9px}
+.handoffContextContent{max-height:30vh;max-height:min(280px,30dvh);overflow:auto;overscroll-behavior:contain;padding:0 12px 12px}
+.handoffContextSummary,.handoffContextGuidance{white-space:pre-wrap}
+.handoffContextGuidance{margin-top:12px;padding-top:10px;border-top:1px solid #d8e2de;color:#52665d}
+.handoffContext .attachments{max-width:100%}
+.handoffContext .attachments img,.handoffContext .attachments video{max-width:100%}
+/* A phone keyboard can shrink visualViewport without changing dvh. Reuse the
+   reply editor's measured height so context cannot cover the chat/composer. */
+.manager2 .m2ReplyViewport .handoffContextContent{max-height:min(160px,calc(var(--m2-reply-visible-height)*.2))}
+.manager2 .m2ReplyViewport .handoffContext{flex-shrink:1;min-height:44px;overflow:auto}
+.manager2 .m2ReplyViewport:has(.handoffContext:not([hidden])) .messages{min-height:60px}
+@media(max-width:430px){.handoffContext{margin:4px 8px}.handoffContext summary{padding:12px 10px}.handoffContextContent{padding:0 10px 10px}}

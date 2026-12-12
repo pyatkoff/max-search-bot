@@ -40,12 +40,12 @@ mrCheck('existing claim is reused',MaxSearchApi::$saveCalls,0);
 mrCheck('default back callback',$model['back_callback'],'back_check');
 mrCheck('manual callback',$model['manual_callback'],'phone_manual');
 mrCheck('legacy phone text remains available for explicit phone flows',strpos($model['text'],'номером телефона')!==false,true);
-mrCheck('online text says manager is online',strpos($model['online_text'],'сейчас онлайн')!==false,true);
-mrCheck('online text does not require phone',strpos($model['online_text'],'оставлять не нужно')!==false,true);
-mrCheck('working wait text confirms queue handoff',strpos($model['working_wait_text'],'рабочую очередь')!==false,true);
-mrCheck('working wait text does not require phone',strpos($model['working_wait_text'],'номер телефона сейчас не нужен')!==false,true);
+mrCheck('handoff text does not invent online presence',strpos($model['online_text'],'онлайн')===false,true);
+mrCheck('handoff text does not raise phone capture',strpos($model['online_text'],'телефон')===false,true);
+mrCheck('working wait text confirms handoff',strpos($model['working_wait_text'],'Запрос передан менеджеру')!==false,true);
+mrCheck('working wait text does not raise phone capture',strpos($model['working_wait_text'],'телефон')===false,true);
 mrCheck('fallback text available after no reply',strpos($model['fallback_text'],'не успел ответить')!==false,true);
-mrCheck('outside-hours text available',strpos($model['outside_hours_text'],'следующий рабочий период')!==false,true);
+mrCheck('outside-hours text states Moscow working hours in this chat',strpos($model['outside_hours_text'],'Он ответит в этом чате в рабочее время: с 11:00 до 21:00 МСК.')!==false,true);
 
 MaxSearchApi::$claim = null;
 MaxSearchApi::$saveCalls = 0;
@@ -148,6 +148,13 @@ $bounded=$projectMedia($many);
 mrCheck('summary media is bounded to twenty recent attachments',count($bounded),20);
 mrCheck('bounded media retains newest originals without synthetic IDs',array_column($bounded,'url'),array_map(static function($id){return'media-file.php?message_id='.$id.'&attachment=0';},range(106,125)));
 
+mrCheck('channel entry uses owner greeting and invites the question',ManagerRequestService::sourceEntryMessageText(true),"Здравствуйте! 👋\nМенеджер скоро присоединится к вам и с удовольствием ответит.\nПока можете написать ваш вопрос ниже");
+mrCheck('night channel entry avoids soon promise',strpos(ManagerRequestService::sourceEntryMessageText(false),'скоро')===false,true);
+mrCheck('night channel entry states Moscow working hours',ManagerRequestService::sourceEntryMessageText(false),"Здравствуйте! 👋\nМенеджер ответит в рабочее время: с 11:00 до 21:00 МСК.\nПока можете написать ваш вопрос ниже");
+mrCheck('night channel entry invites the question now',strpos(ManagerRequestService::sourceEntryMessageText(false),'Пока можете написать ваш вопрос ниже')!==false,true);
+mrCheck('regular handoff invites additions rather than repeating the request',strpos($model['online_text'],'Если хотите что-то добавить, напишите здесь.')!==false,true);
+mrCheck('night handoff does not raise phone capture',strpos($model['outside_hours_text'],'телефон')===false,true);
+
 $managerActionSource = (string)file_get_contents(__DIR__ . '/../actions/ManagerAction.php');
 $callbackActionSource = (string)file_get_contents(__DIR__ . '/../actions/callbacks/ManagerCallbackAction.php');
 $dispatchSource = (string)file_get_contents(__DIR__ . '/../services/ManagerHandoffDispatchService.php');
@@ -158,15 +165,15 @@ mrCheck('shared dispatch checks live manager availability',strpos($dispatchSourc
 mrCheck('shared dispatch gates availability lookup by working hours',strpos($dispatchSource,'if ($withinWorkingHours && $conversation)')!==false,true);
 mrCheck('working-hours handoff always stays in chat',strpos($dispatchSource,'if ($withinWorkingHours)')!==false && strpos($dispatchSource,"\$model['working_wait_text']")!==false,true);
 mrCheck('working-hours uncertain availability does not open contact request',strpos($dispatchSource,"\$managerAvailable ? \$model['online_text'] : \$model['working_wait_text']")!==false,true);
-mrCheck('outside-hours path keeps truthful optional contact request',strpos($dispatchSource,'DialogueView::managerRequest')!==false && strpos($dispatchSource,"\$fromTours,\n                true")!==false,true);
+mrCheck('outside-hours path confirms queue without initial phone capture',strpos($dispatchSource,"\$model['outside_hours_text']")!==false && strpos($dispatchSource,'DialogueView::managerRequest')===false,true);
 mrCheck('five-minute fallback remains separate from initial handoff',strpos($dispatchSource,'ManagerPhoneFallbackService')===false,true);
 mrCheck('callback waiting event carries actual availability decision',strpos($callbackActionSource,"'manager_available'=>\$handoff['manager_available']")!==false,true);
 
 $managerApiSource=(string)file_get_contents(__DIR__ . '/../manager/api.php');
 mrCheck('manager detail builds panel-only handoff context',strpos($managerApiSource,'ManagerHandoffContextService::build')!==false,true);
-mrCheck('manager detail labels saved tourist request',strpos($managerApiSource,'📋 Запрос туриста для менеджера')!==false,true);
+mrCheck('manager detail returns request as separate panel context',strpos($managerApiSource,"\$d['handoff_context']=['summary'=>\$summary")!==false,true);
 mrCheck('manager detail appends explicit first reply guidance',strpos($managerApiSource,'ManagerHandoffContextService::firstReplyGuidance()')!==false,true);
-mrCheck('manager context is not injected after human reply',strpos($managerApiSource,'!ManagerHandoffContextService::hasManagerReply')!==false,true);
+mrCheck('manager context is not injected after human reply',strpos($managerApiSource,'$beforeId===0 && !$d[\'has_manager_reply\']')!==false,true);
 mrCheck('manager summary delegates already-hydrated attachments to canonical context owner',strpos($managerApiSource,'ManagerHandoffContextService::customerAttachments')!==false,true);
 
 $total=$passed+$failed;echo"\n--------------------------\n";echo"TOTAL {$total} | PASS {$passed} | FAIL {$failed}\n";exit($failed>0?1:0);

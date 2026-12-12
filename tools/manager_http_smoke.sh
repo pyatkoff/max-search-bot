@@ -2,6 +2,7 @@
 set -euo pipefail
 
 BASE_URL="${MANAGER_BASE_URL:-https://app.anytoour.ru/manager}"
+MANAGER2_BASE_URL="${MANAGER2_BASE_URL:-https://app.anytoour.ru/manager2}"
 CONSULTANT_BASE_URL="${CONSULTANT_BASE_URL:-https://app.anytoour.ru/web-consultant}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -52,16 +53,46 @@ request manager_root "$BASE_URL/"
 request manager_index "$BASE_URL/index.php"
 request manager_api_me "$BASE_URL/api.php" POST
 request manager_pipeline_api "$BASE_URL/pipeline-api.php" POST
+request manager_operational_snapshot "$BASE_URL/purchase-study-api.php?view=operational"
 
 assert_status manager_root 200
 assert_status manager_index 200
 assert_status manager_api_me 401
 assert_status manager_pipeline_api 401
+assert_status manager_operational_snapshot 401
 
 assert_body_contains manager_root 'id="workspaceRoot"'
 assert_body_contains manager_index 'id="workspaceRoot"'
 assert_body_contains manager_api_me '"error":"unauthorized"'
 assert_body_contains manager_pipeline_api '"error":"unauthorized"'
+assert_body_contains manager_operational_snapshot '"error":"unauthorized"'
+
+request manager2_root "$MANAGER2_BASE_URL/"
+request manager2_index "$MANAGER2_BASE_URL/index.php"
+request manager2_style "$MANAGER2_BASE_URL/assets/manager2.css"
+request manager2_script "$MANAGER2_BASE_URL/assets/manager2.js"
+assert_status manager2_root 200
+assert_status manager2_index 200
+assert_status manager2_style 200
+assert_status manager2_script 200
+assert_body_contains manager2_root 'class="manager2"'
+assert_body_contains manager2_index '<base href="/manager/">'
+assert_body_contains manager2_style 'body.manager2'
+assert_body_contains manager2_script 'window.Manager2Presentation'
+
+request manager2_admin "$MANAGER2_BASE_URL/admin.php"
+request manager2_admin_style "$MANAGER2_BASE_URL/assets/admin.css"
+assert_status manager2_admin 200
+assert_status manager2_admin_style 200
+assert_body_contains manager2_admin '<base href="/manager/">'
+assert_body_contains manager2_admin 'class="manager2Admin"'
+assert_body_contains manager2_admin 'id="adminSection-managers"'
+assert_body_contains manager2_admin 'assets/admin-edit-safety.js?v='
+assert_body_contains manager2_admin_style '.manager2Admin'
+if grep -iq '^Set-Cookie:' "$TMP_DIR/manager2_admin.headers"; then
+  echo 'FAIL manager2_admin: identity-free HTML must not issue a session cookie'
+  exit 1
+fi
 
 request consultant_root "$CONSULTANT_BASE_URL/"
 request consultant_index "$CONSULTANT_BASE_URL/index.php"
@@ -83,4 +114,4 @@ assert_body_contains consultant_a11y 'prefers-reduced-motion:reduce'
 assert_body_contains consultant_context "action:'context'"
 assert_body_contains consultant_context 'page_context'
 
-echo 'MANAGER + WEB CONSULTANT HTTP SMOKE: OK'
+echo 'MANAGER + MANAGER2 + WEB CONSULTANT HTTP SMOKE: OK'

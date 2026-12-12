@@ -2,6 +2,7 @@
 require_once __DIR__ . '/DialogueView.php';
 require_once __DIR__ . '/MissingFieldQuestionService.php';
 require_once __DIR__ . '/OptionalBudgetPromptService.php';
+require_once __DIR__ . '/SourceHandlingService.php';
 
 /**
  * Canonical progression boundary after trip-need state has been mutated.
@@ -18,7 +19,16 @@ class NeedProgressionService
             ? MaxSearchApi::getAiMissingFields($chatId)
             : [];
 
+        if (SourceHandlingService::askHotelIntentIfPending($chatId,$questionOptions)) {
+            return ['complete'=>false,'missing'=>$missing,'next_field'=>'hotel_intent'];
+        }
+
         if (empty($missing)) {
+            $qualification=SourceHandlingService::completeQualification($chatId,$questionOptions);
+            if($qualification!==null){
+                if(!$qualification)DialogueView::sourceQualificationStart($chatId,[],false);
+                return ['complete'=>true,'missing'=>[],'next_field'=>null];
+            }
             // The optional budget clarification belongs to the first completed
             // check of the current start-session only. Reusing the existing
             // statusCheck row avoids a second prompt after later corrections
@@ -33,6 +43,19 @@ class NeedProgressionService
                 'complete' => true,
                 'missing' => [],
                 'next_field' => null,
+            ];
+        }
+
+        // Native input is recorded before its own collector runs. If another
+        // recorded customer message already answers this exact child question,
+        // leave the prompt to that newer turn rather than sending stale text.
+        if (($missing[0] ?? '') === 'children'
+            && SourceHandlingService::newerQueuedChildAnswer($chatId)) {
+            return [
+                'complete' => false,
+                'missing' => $missing,
+                'next_field' => 'children',
+                'deferred_to_newer_input' => true,
             ];
         }
 

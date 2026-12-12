@@ -1,5 +1,7 @@
 <?php
 require_once __DIR__ . '/IntegrationRegistry.php';
+require_once __DIR__ . '/ConversationStateRepository.php';
+require_once __DIR__ . '/MissingFieldQuestionService.php';
 require_once __DIR__ . '/ButtonFactory.php';
 require_once __DIR__ . '/CallbackGeneration.php';
 require_once __DIR__ . '/CalendarViewModel.php';
@@ -7,6 +9,8 @@ require_once __DIR__ . '/ManagerRequestService.php';
 require_once __DIR__ . '/PostTourService.php';
 require_once __DIR__ . '/SearchDateSummary.php';
 require_once __DIR__ . '/ChannelOfferService.php';
+require_once __DIR__ . '/TripSummaryProjection.php';
+require_once __DIR__ . '/../contracts/OutboundMetadataMessengerInterface.php';
 
 class DialogueView
 {
@@ -24,8 +28,7 @@ class DialogueView
                 . "• предложения с удобными вылетами.\n\n"
                 . "Нажмите кнопку ниже чтобы подписаться 👇";
             $buttons = ButtonFactory::rows(
-                ButtonFactory::row(ButtonFactory::url('🔥 Подписаться на канал', $channelUrl)),
-                ButtonFactory::row(ButtonFactory::callback('🔎 Подобрать тур', 'search_options'))
+                ButtonFactory::row(ButtonFactory::url('🔥 Подписаться на канал', $channelUrl))
             );
         }
         $ok = self::sendAndStatus($chatId,
@@ -35,7 +38,22 @@ class DialogueView
             false
         );
         if ($ok && $channelUrl !== '') {
-            try { MaxSearchApi::funnelLog($chatId, 'channel_offer_start', []); } catch (Throwable $e) {}
+            try { MaxSearchApi::funnelLog($chatId, 'channel_offer_start', ['variant'=>'subscription_first']); } catch (Throwable $e) {}
+            try { MaxSearchApi::funnelLog($chatId, 'subscription_first_offer', []); } catch (Throwable $e) {}
+            try { MaxSearchApi::scheduleSearchIntroFollowup($chatId, 60); } catch (Throwable $e) {}
+        }
+        return $ok;
+    }
+
+    public static function delayedSearchIntro($chatId): bool
+    {
+        $ok = (bool)IntegrationRegistry::messenger()->sendWithButtons(
+            $chatId,
+            "🔎 <b>Хотите подобрать тур?</b>\n\nПросто напишите пожелания обычным сообщением — например: «Турция в октябре, 2 взрослых, 7–9 ночей».\n\nИли нажмите кнопку ниже.",
+            ButtonFactory::rows(ButtonFactory::row(ButtonFactory::callback('🔎 Подобрать тур', 'search_options')))
+        );
+        if ($ok) {
+            try { MaxSearchApi::funnelLog($chatId, 'search_followup_shown', ['variant'=>'subscription_first']); } catch (Throwable $e) {}
         }
         return $ok;
     }
@@ -61,7 +79,9 @@ class DialogueView
     public static function aiStart($chatId): bool
     {
         MaxSearchApi::deletePrevMessage($chatId);
-        $buttons = ButtonFactory::rows(ButtonFactory::row(ButtonFactory::callback('ПО ШАГАМ','start_search')));
+        // Keep AI mode focused. The canonical start/chooser already owns the wizard action;
+        // duplicating it here leaves two active buttons for the same start_search action after restart.
+        $buttons = [];
         return self::sendAndStatus($chatId,
             "Опишите поездку одним сообщением или несколькими.\n\nНапример: «Хотим из Москвы в Турцию в конце сентября, 2 взрослых и ребёнок 6 лет, 9–11 ночей, отель от 4★, всё включено».\n\nЯ уточню только то, чего не хватает.",
             $buttons,
@@ -70,9 +90,57 @@ class DialogueView
         );
     }
 
+    /** Specialized source entries bypass the ordinary start; retain the existing trip. */
+    public static function prepareSourceTrip($chatId): void
+    {
+        $status = MaxSearchApi::getCurentStatus($chatId);
+        if ($status === false) {
+            MaxSearchApi::setStatus($chatId, MaxSearchApi::$statusStart);
+        } elseif ($status > 0) {
+            ConversationStateRepository::restoreSourceStartBoundary(
+                $chatId, (int)MaxSearchApi::$statusStart, (int)MaxSearchApi::$statusAi, (int)MaxSearchApi::$statusCheck,
+                [(int)MaxSearchApi::$statusCityChoose,(int)MaxSearchApi::$statusContryChoose,
+                    (int)MaxSearchApi::$statusAdults,(int)MaxSearchApi::$statusChild,(int)MaxSearchApi::$statusAge,
+                    (int)MaxSearchApi::$statusStars,(int)MaxSearchApi::$statusMeal,(int)MaxSearchApi::$statusNights,
+                    (int)MaxSearchApi::$statusDate,(int)MaxSearchApi::$statusPhone]
+            );
+        }
+    }
+
+    /** Start only the source-specific qualification; retain all saved needs. */
+    public static function sourceQualificationStart($chatId,array $missing,bool $greet=true,string $hotelName='',array $hotelChoice=[]): bool
+    {
+        require_once __DIR__.'/SourceQualificationPrompt.php';
+        self::prepareSourceTrip($chatId);
+        // Delivery failure must not leave the next real reply on an old check
+        // surface. This changes mode, never resets or replaces the collected trip.
+        MaxSearchApi::setStatus($chatId,MaxSearchApi::$statusAi);
+        if (($hotelChoice['choice'] ?? '') === 'pending') {
+            require_once __DIR__.'/SourceHotelIntentService.php';
+            return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,
+                SourceQualificationPrompt::choiceText($hotelName, $greet),
+                SourceHotelIntentService::buttons($hotelChoice));
+        }
+        $text = ($hotelChoice['choice'] ?? '') === 'other' && in_array('country', $missing, true)
+            ? 'Куда хотите поехать?' : SourceQualificationPrompt::text($missing,$hotelName,$greet);
+        return(bool)IntegrationRegistry::messenger()->sendWithButtons($chatId, $text,
+            [[['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']]]
+        );
+    }
+
     public static function city($chatId): bool
     {
         MaxSearchApi::deletePrevMessage($chatId);
+        require_once __DIR__ . '/DepartureSuggestionService.php';
+        $suggestion = DepartureSuggestionService::forChat($chatId);
+        if ($suggestion !== []) {
+            $buttons = self::departureSuggestionButtons($suggestion, 'pick_city_');
+            $buttons[] = ButtonFactory::row(ButtonFactory::callback('🔎 Другой город','pick_city_other'));
+            $buttons[] = ButtonFactory::row(ButtonFactory::callback('🚗 Без перелёта','pick_city_99'));
+            return self::sendAndStatus($chatId,
+                "✈️ <b>Откуда вылетаете?</b>\n\nМожно выбрать один из этих городов или указать другой.",
+                $buttons, MaxSearchApi::$statusCityChoose, false);
+        }
         $buttons = ButtonFactory::rows(
             ButtonFactory::row(ButtonFactory::callback('Москва','pick_city_1'), ButtonFactory::callback('Санкт-Петербург','pick_city_5')),
             ButtonFactory::row(ButtonFactory::callback('Казань','pick_city_10'), ButtonFactory::callback('Красноярск','pick_city_12')),
@@ -80,6 +148,25 @@ class DialogueView
             ButtonFactory::row(ButtonFactory::callback('🚗 Без перелёта','pick_city_99'))
         );
         return self::sendAndStatus($chatId,"✈️ <b>Откуда вылетаете?</b>\n\nШаг 1 из 7 · Выберите город или введите его вручную.",$buttons,MaxSearchApi::$statusCityChoose,false);
+    }
+
+    /** The buttons confirm an actual departure; displaying them never fills the city. */
+    public static function departureSuggestion($chatId, array $suggestion): bool
+    {
+        $buttons = self::departureSuggestionButtons($suggestion, 'departure_suggest_');
+        $buttons[] = ButtonFactory::row(ButtonFactory::callback('🔎 Другой город','departure_suggest_other'));
+        return IntegrationRegistry::messenger()->sendWithButtons($chatId,
+            "Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.",
+            $buttons);
+    }
+
+    private static function departureSuggestionButtons(array $suggestion, string $prefix): array
+    {
+        $buttons = [];
+        foreach ((array)($suggestion['candidates'] ?? []) as $candidate) {
+            $buttons[] = ButtonFactory::row(ButtonFactory::callback((string)$candidate['name'], $prefix . $candidate['id']));
+        }
+        return $buttons;
     }
 
     public static function cityOther($chatId): bool
@@ -163,6 +250,11 @@ class DialogueView
 
     public static function check($chatId): bool
     {
+        $missing = MaxSearchApi::getAiMissingFields($chatId,true);
+        if ($missing !== []) {
+            MissingFieldQuestionService::sendForMissing($chatId, $missing);
+            return false;
+        }
         MaxSearchApi::funnelLog($chatId,'search_ready');
         MaxSearchApi::deletePrevMessage($chatId);
         $savedData = MaxSearchApi::getSavedData($chatId);
@@ -178,8 +270,11 @@ class DialogueView
             ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры',CallbackGeneration::wrap('edit_params',$generation)))
         );
         $text = "✅ <b>Готово! Проверьте параметры</b>\n\n" . implode("\n", $summary) . "\n\nЧто удобнее дальше?";
-        $ok = self::sendAndStatus($chatId,$text,$buttons,MaxSearchApi::$statusCheck,false);
-        if ($ok) MaxSearchApi::saveLastValue($chatId, MaxSearchApi::$statusCheck, $generation);
+        $ok = self::sendAndStatus($chatId,$text,$buttons,MaxSearchApi::$statusCheck,false,TripSummaryProjection::metadata($summary));
+        if ($ok) {
+            MaxSearchApi::saveLastValue($chatId, MaxSearchApi::$statusCheck, $generation);
+            if ((string)MaxSearchApi::getEditMode($chatId) === 'menu') MaxSearchApi::setEditMode($chatId, '');
+        }
         return $ok;
     }
 
@@ -187,7 +282,7 @@ class DialogueView
     {
         return (bool)IntegrationRegistry::messenger()->sendWithButtons(
             $chatId,
-            "Параметры пока не изменены.\n\nЧтобы изменить страну, город вылета, даты или другие условия, нажмите «Изменить параметры» и выберите нужный пункт.",
+            "Параметры пока не изменены.\n\nДля просмотра туров и цен по собранным условиям нажмите «Показать туры» в сообщении с итогами. Если интересует конкретный отель или нужна помощь с выбором — «Подобрать с менеджером». Чтобы изменить условия, используйте «Изменить параметры».",
             ButtonFactory::rows(ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры', 'edit_params')))
         );
     }
@@ -196,7 +291,25 @@ class DialogueView
     {
         return (bool)IntegrationRegistry::messenger()->send(
             $chatId,
-            "Чтобы посмотреть актуальные цены по этим параметрам, нажмите «Показать туры» в сообщении с итогами. Параметры поиска останутся без изменений."
+            "Чтобы посмотреть актуальные цены по собранным условиям, нажмите «Показать туры» в сообщении с итогами. Если нужна стоимость именно конкретного отеля, выберите «Подобрать с менеджером». Параметры поиска останутся без изменений."
+        );
+    }
+
+    public static function checkHotelInterestGuidance($chatId): bool
+    {
+        // The name in free text is not a verified catalogue identity/offer.
+        // The existing check screen owns its original three actions.
+        return (bool)IntegrationRegistry::messenger()->send(
+            $chatId,
+            'Поняла, вас интересует конкретный отель. Чтобы проверить именно его по вашим условиям, выберите «Подобрать с менеджером» в сообщении с итогами. Кнопка «Показать туры» откроет общий поиск по сохранённым условиям — наличие этого отеля пока не подтверждено.'
+        );
+    }
+
+    public static function checkTourGuidance($chatId): bool
+    {
+        return (bool)IntegrationRegistry::messenger()->send(
+            $chatId,
+            'Посмотреть варианты по вашим условиям можно кнопкой «Показать туры» в сообщении с итогами. Если нужна помощь с выбором, нажмите «Подобрать с менеджером» там же.'
         );
     }
 
@@ -291,10 +404,13 @@ class DialogueView
         return self::sendAndStatus($chatId,"📱 <b>Введите номер телефона</b>\n\nНапример: +71234567890",$buttons,MaxSearchApi::$statusPhone,false);
     }
 
-    private static function sendAndStatus($chatId, string $text, array $buttons, $status, bool $deletePrevious = false): bool
+    private static function sendAndStatus($chatId, string $text, array $buttons, $status, bool $deletePrevious = false, array $metadata = []): bool
     {
         if ($deletePrevious) MaxSearchApi::deletePrevMessage($chatId);
-        $ok = IntegrationRegistry::messenger()->sendWithButtons($chatId,$text,$buttons);
+        $messenger = IntegrationRegistry::messenger();
+        $ok = $metadata && $messenger instanceof OutboundMetadataMessengerInterface
+            ? $messenger->sendWithButtonsAndMetadata($chatId,$text,$buttons,$metadata)
+            : $messenger->sendWithButtons($chatId,$text,$buttons);
         if ($ok) MaxSearchApi::setStatus($chatId,$status);
         return (bool)$ok;
     }

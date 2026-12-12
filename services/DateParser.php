@@ -57,11 +57,32 @@ class DateParser
 
     public static function resolveDate(string $text): array
     {
+        // A whole-message correction names the replacement after "а". Never
+        // let the rejected first date win, including when the new date is invalid.
+        if (preg_match('/^\s*не\s+.+?\s*,?\s+а\s+(.+?)\s*$/ui', $text, $correction)) {
+            return self::resolveDate($correction[1]);
+        }
+
+        // Remove only ordinal endings attached to a day immediately before a
+        // named month. Ages, nights, years and unrelated numbers stay untouched.
+        $monthStems = implode('|', array_map(static function($stem) {
+            return preg_quote($stem, '/');
+        }, array_keys(self::MONTHS)));
+        $text = preg_replace('/(?<![\p{L}\d])(\d{1,2})-?(?:ого|ое|го|е|й)(?=\s+(?:'.$monthStems.')[а-яё]*(?![а-яё]))/ui', '$1', $text);
+
+        // Accept an attached day only in a complete short date answer. Leave
+        // ranges, prose, questions and the calendar/year policy to their owners.
+        $text = preg_replace('/\A(\s*\d{1,2})(?=(?:'.$monthStems.')[а-яё]*(?:\s+20\d{2})?\s*[.!]?\s*\z)/ui', '$1 ', $text);
+
         // A standalone explicit date may contain spaces around its separators.
         // Normalize only that spelling; retain the existing calendar/year policy
         // and leave prose, ranges and incomplete dates to their current parsers.
         if (preg_match('/^\s*(\d{1,2})\s*([.\/])\s*(\d{1,2})\s*\2\s*(\d{2}|\d{4})\s*$/u', $text, $numeric)) {
             $text = $numeric[1] . $numeric[2] . $numeric[3] . $numeric[2] . $numeric[4];
+        } elseif (preg_match('/\A\s*(\d{1,2})[ \t\x{00A0}\x{202F}]+(\d{1,2})[ \t\x{00A0}\x{202F}]+([1-9]\d{3})\s*\z/u', $text, $numeric)) {
+            // A complete standalone day/month/year needs no inferred month or
+            // year. Reuse the same calendar and later future-date validation.
+            $text = $numeric[1] . '.' . $numeric[2] . '.' . $numeric[3];
         }
 
         if (preg_match('/\bзавтра\b/ui', $text)) return ['date'=>date('d.m.Y', strtotime('+1 day'))];
@@ -102,6 +123,16 @@ class DateParser
             }
         }
 
+        // A two-month phrase is a window/alternative, not a single departure.
+        // Never combine one month's name with another month's phase.
+        $months = [];
+        foreach (self::MONTHS as $stem => $number) {
+            if (preg_match('/(?<![а-яё])' . preg_quote($stem, '/') . '[а-яё]*/ui', $text)) {
+                $months[$number] = true;
+            }
+        }
+        if (count($months) > 1) return ['ambiguous_months'=>true];
+
         $monthInfo = self::detectMonth($text);
         if (empty($monthInfo)) return [];
 
@@ -114,6 +145,15 @@ class DateParser
             if ($candidateYear >= 2000 && $candidateYear <= 2100) {
                 $explicitYear = $candidateYear;
                 $year = $candidateYear;
+            }
+        }
+        // A named-month interval is not one agreed departure. In particular,
+        // the last endpoint must not be mistaken for the day before the month.
+        if (preg_match('/(?<![\p{L}\d.\/])(?:с\s*)?(\d{1,2})(?:-?(?:ого|ое|го|е|й))?\s*(?:[-–—]|по|до)\s*(\d{1,2})\s+'.preg_quote($stem,'/').'[а-яё]*(?![а-яё])/ui', $text, $range)) {
+            $from = (int)$range[1];
+            $to = (int)$range[2];
+            if ($from !== $to || !checkdate($month, $from, $year)) {
+                return ['ambiguous_range'=>true, 'month'=>$month, 'year'=>$year];
             }
         }
         $day = 0;

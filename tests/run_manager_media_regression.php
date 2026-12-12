@@ -125,9 +125,9 @@ mediaCheck('MAX adapter passes normalized media to IncomingMessage', strpos($ada
 mediaCheck('recorder stores attachments in metadata', strpos($recorderSource, '$metadata[\'attachments\'] = $attachments') !== false, true);
 mediaCheck('manager detail hydrates media metadata', strpos($apiSource, 'ManagerMessageMediaService::hydrate') !== false, true);
 mediaCheck('Workspace V2 renders image media', strpos($conversationUiSource, "a.type==='image'") !== false && strpos($conversationUiSource, "document.createElement('img')") !== false && strpos($conversationUiSource, 'n.loading=\'lazy\'') !== false, true);
-mediaCheck('Workspace V2 renders video media', strpos($conversationUiSource, "a.type==='video'") !== false && strpos($conversationUiSource, "document.createElement('video')") !== false && strpos($conversationUiSource, 'n.controls=true') !== false, true);
+mediaCheck('Workspace V2 renders video media', strpos($conversationUiSource, "a.type==='video'") !== false && strpos($conversationUiSource, "document.createElement('video')") !== false && strpos($conversationUiSource, 'pendingControls.push(n)') !== false && strpos($conversationUiSource, 'for(const media of pendingControls)media.controls=true;') !== false, true);
 mediaCheck('Workspace V2 renders linked reply context', strpos($conversationUiSource, 'renderLinkedMessage') !== false && strpos($conversationUiSource, 'Ответ на сообщение') !== false && strpos($conversationUiSource, 'Пересланное сообщение') !== false, true);
-mediaCheck('Workspace V2 renders audio media', strpos($conversationUiSource, "a.type==='audio'") !== false && strpos($conversationUiSource, "document.createElement('audio')") !== false && strpos($conversationUiSource, 'n.controls=true') !== false, true);
+mediaCheck('Workspace V2 renders audio media', strpos($conversationUiSource, "a.type==='audio'") !== false && strpos($conversationUiSource, "document.createElement('audio')") !== false && strpos($conversationUiSource, 'pendingControls.push(n)') !== false && strpos($conversationUiSource, 'for(const media of pendingControls)media.controls=true;') !== false, true);
 mediaCheck('Workspace V2 renders files as safe links', strpos($conversationUiSource, "document.createElement('a')") !== false && strpos($conversationUiSource, "n.target='_blank'") !== false && strpos($conversationUiSource, "n.rel='noopener'") !== false, true);
 mediaCheck('MAX media flow starts with uploads endpoint', strpos($transportSource, "'/uploads'") !== false && strpos($transportSource, '[\'type\'=>$type]') !== false, true);
 mediaCheck('MAX media upload is multipart data', strpos($transportSource, 'new CURLFile(') !== false && strpos($transportSource, '[\'data\'=>new CURLFile') !== false, true);
@@ -137,18 +137,62 @@ mediaCheck('outbound media is restricted to owned MAX conversation', strpos($out
 mediaCheck('upload endpoint uses shared Manager HTTP auth and csrf boundary', strpos($uploadSource, "require_once __DIR__.'/lib/ManagerHttp.php'") !== false && strpos($uploadSource, 'ManagerHttp::requireManager()') !== false && strpos($uploadSource, 'ManagerHttp::requireCsrf($_POST)') !== false && strpos($uploadSource, 'ManagerRequestContext::') === false && strpos($httpSource, 'ManagerRequestContext::validCsrf') !== false, true);
 mediaCheck('media endpoints no longer duplicate session cookie policy', strpos($uploadSource, 'session_set_cookie_params') === false && strpos($fileEndpointSource, 'session_set_cookie_params') === false && strpos($contextSource, "session_name('anytour_manager_panel')") !== false, true);
 mediaCheck('Workspace V2 media owner uses multipart FormData', strpos($mediaUiSource, 'new FormData()') !== false && strpos($mediaUiSource, "fetch('media-upload.php'") !== false && strpos($mediaUiSource, "data.append('conversation_id'") !== false && strpos($mediaUiSource, "data.append('file'") !== false, true);
-mediaCheck('successful manager upload creates private preview cache', strpos($uploadSource, 'ManagerMediaCache::store') !== false, true);
-mediaCheck('failed MAX send removes unused cached preview', strpos($uploadSource, 'ManagerMediaCache::remove') !== false, true);
+mediaCheck('upload delegates preview creation to the durable winning outbound callback', strpos($uploadSource, 'ManagerOutboundService::sendMediaAttempt') !== false && strpos($outboundSource, 'ManagerMediaCache::store') !== false, true);
+mediaCheck('only a definite rejected media result removes its unused cached preview', strpos($outboundSource, 'ManagerSendAttemptService::isDefiniteMediaFailure($failure)') !== false && strpos($outboundSource, 'ManagerMediaCache::remove') !== false, true);
 mediaCheck('outbound history stores preview URL', strpos($maxAdapterSource, '$metadataAttachment[\'url\']=trim($previewUrl)') !== false, true);
 mediaCheck('preview cache uses bounded retention', strpos($cacheSource, 'TTL_SECONDS = 604800') !== false && strpos($cacheSource, 'self::prune()') !== false, true);
 mediaCheck('preview endpoint uses shared authenticated manager context', strpos($fileEndpointSource, "require_once __DIR__.'/lib/ManagerHttp.php'") !== false && strpos($fileEndpointSource, 'ManagerHttp::start();') !== false && strpos($fileEndpointSource, 'ManagerHttp::requireManager();') !== false && strpos($fileEndpointSource, 'ManagerHttp::managerId();') !== false && strpos($fileEndpointSource, 'ManagerRequestContext::') === false, true);
-mediaCheck('preview endpoint checks conversation visibility', strpos($fileEndpointSource, 'ManagerConversationService::detail') !== false, true);
+mediaCheck('preview endpoint checks conversation visibility without reading the transcript', strpos($fileEndpointSource, 'ManagerConversationService::visibleConversation') !== false && strpos($fileEndpointSource, 'ManagerConversationService::detail') === false, true);
 mediaCheck('MAX media endpoint uses authorized provider service',strpos($fileEndpointSource,'ManagerMaxMediaService::attachment')!==false&&strpos($fileEndpointSource,'ManagerMaxMediaService::open')!==false,true);
 mediaCheck('MAX inbound archive delegates provider transport',strpos($maxArchiveSource,'MaxInboundMediaDownloadAdapter::fetchMessage')!==false&&strpos($maxArchiveSource,'MaxInboundMediaDownloadAdapter::fetchMedia')!==false,true);
 mediaCheck('MAX inbound download adapter keeps strict TLS',strpos($maxDownloadAdapterSource,'MaxTlsConfig::strictCurlOptions()')!==false,true);
 mediaCheck('MAX video token resolver is provider-owned',strpos($maxDownloadAdapterSource,'function fetchVideo')!==false&&strpos($maxDownloadAdapterSource,"'/videos/'")!==false,true);
 mediaCheck('MAX inbound media archive runs after response flush when FPM supports it',strpos($maxHandlerSource,'fastcgi_finish_request')!==false&&strpos($maxHandlerSource,'archiveRecordedMessage')!==false,true);
 mediaCheck('synthetic manager media label is removed during hydration', strpos($mediaHydratorSource, 'isSyntheticAttachmentPreview') !== false, true);
+
+// Exercise the actual pre-dispatch guards against an in-memory store, without credentials.
+require_once __DIR__.'/fixtures/manager_send_attempt_fixture.php';
+$mediaDbProperty=new ReflectionProperty(ConversationDb::class,'pdo');
+$previousMediaDb=$mediaDbProperty->getValue();$mediaSchemaState=[];$mediaGuardFile=null;
+foreach([ProjectAccessService::class,ManagerAuthService::class,RoutingAccessService::class] as $class){$property=new ReflectionProperty($class,'schemaReady');$mediaSchemaState[]=[$property,$property->getValue()];}
+try{
+    // Even a broken guard must not reach a real provider in this test process.
+    if(class_exists('MaxSearchApi',false))throw new RuntimeException('Media guard fixture requires an isolated process without provider API bootstrap');
+    $mediaGuardDb=new PDO('sqlite::memory:');$mediaGuardDb->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);$mediaGuardDb->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);
+    sendAttemptSchema($mediaGuardDb);sendAttemptBind($mediaGuardDb);
+    $mediaGuardFile=tmpfile();if($mediaGuardFile===false)throw new RuntimeException('Cannot create synthetic media fixture');
+    fwrite($mediaGuardFile,'Synthetic media guard fixture');$mediaGuardPath=stream_get_meta_data($mediaGuardFile)['uri'];
+    $mediaGuardCases=[
+        ['missing file',101,7,$mediaGuardPath.'.absent','manager','file_unavailable'],
+        ['missing conversation',999,7,$mediaGuardPath,'manager','context_changed'],
+        ['foreign project',104,7,$mediaGuardPath,'manager','context_changed'],
+        ['restricted source',105,7,$mediaGuardPath,'manager','context_changed'],
+        ['inactive manager',101,10,$mediaGuardPath,'manager','context_changed'],
+        ['other owner',103,7,$mediaGuardPath,'manager','context_changed'],
+        ['waiting dialogue',101,7,$mediaGuardPath,'waiting_manager','context_changed'],
+        ['AI dialogue',101,7,$mediaGuardPath,'ai','context_changed'],
+        ['closed dialogue',101,7,$mediaGuardPath,'closed','context_changed'],
+    ];
+    foreach($mediaGuardCases as [$label,$conversationId,$managerId,$path,$status,$reason]){
+        $mediaGuardDb->prepare('UPDATE conversations SET status=? WHERE id=101')->execute([$status]);$beforeMediaGuard=sendAttemptProtected($mediaGuardDb);
+        mediaCheck('media guard rejects '.$label,ManagerOutboundService::sendMedia($conversationId,$managerId,$path,'private-fixture.png','image/png','Private caption','/private-fixture'),false);
+        $failure=ManagerOutboundService::lastFailure();
+        mediaCheck('media guard sanitizes '.$label,$failure,['category'=>'not_dispatched','reason'=>$reason,'http_code'=>0]);
+        mediaCheck('media guard preserves store for '.$label,sendAttemptProtected($mediaGuardDb),$beforeMediaGuard);
+        mediaCheck('media guard notice for '.$label,strpos(ManagerOutboundService::failureNotice($failure),'Отправка файла не началась:')===0,true);
+    }
+    // A later, different failure must replace the earlier classification.
+    $mediaGuardDb->exec("UPDATE conversations SET status='manager',channel='website' WHERE id=101");$beforeMediaGuard=sendAttemptProtected($mediaGuardDb);
+    mediaCheck('later unsupported media rejects independently',ManagerOutboundService::sendMedia(101,7,$mediaGuardPath,'private-fixture.png','image/png'),false);
+    mediaCheck('not-dispatched failure is not reused on a later branch',ManagerOutboundService::lastFailure()['category'],'unsupported');
+    mediaCheck('unsupported media preserves store',sendAttemptProtected($mediaGuardDb),$beforeMediaGuard);
+    mediaCheck('media guards create no provider calls',(int)$mediaGuardDb->query('SELECT COUNT(*) FROM provider_calls')->fetchColumn(),0);
+    mediaCheck('media guards create no send attempts',(int)$mediaGuardDb->query('SELECT COUNT(*) FROM manager_send_attempts')->fetchColumn(),0);
+}catch(Throwable $e){mediaCheck('media pre-dispatch behavior fixture',get_class($e).': '.$e->getMessage(),'completed without exception');}
+finally{
+    if(is_resource($mediaGuardFile))fclose($mediaGuardFile);
+    $mediaDbProperty->setValue(null,$previousMediaDb);foreach($mediaSchemaState as [$property,$value])$property->setValue(null,$value);
+}
 
 echo $failed === 0 ? "MANAGER MEDIA: OK\n" : "MANAGER MEDIA: FAIL ({$failed})\n";
 exit($failed > 0 ? 1 : 0);

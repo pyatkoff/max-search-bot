@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+require_once dirname(__DIR__).'/services/ManagerPushSetupDiagnostics.php';
+require_once dirname(__DIR__).'/services/ManagerAiDraftFeedbackReport.php';
 
 function readAutopilotJson(string $path,string $label):array
 {
@@ -73,11 +75,14 @@ try{
         'schema_version'=>1,
         'generated_at'=>gmdate('c'),
         'production'=>$production['production']??[],
+        'manager_mcp_discovery'=>$production['manager_mcp_discovery']??[],
+        'manager_preparation'=>$production['manager_preparation']??[],
         'migrations'=>migrationSummary((array)($production['migrations']??[])),
         'health'=>$production['health']??[],
         'manager'=>[
             'response'=>$production['manager_response_health']??[],
             'push'=>$production['manager_push_health']??[],
+            'push_setup'=>ManagerPushSetupDiagnostics::summary((array)($production['recent_manager_push_events']??[])),
             'visibility'=>$production['manager_visibility']??[],
         ],
         'handoff'=>[
@@ -101,8 +106,14 @@ try{
             'architecture'=>'architecture_inventory.json',
         ],
     ];
+    if(is_array($production['manager_resource_profile']??null)) {
+        require_once __DIR__.'/manager-read-profile.php';
+        $resource = ManagerReadProfileResources::publicSummary($production['manager_resource_profile']);
+        if ($resource !== null) $snapshot['manager']['resource_profile']=$resource;
+    }
     if(isset($production['paid_daily'])) $snapshot['paid_daily']=$production['paid_daily'];
     if(isset($production['channel_daily'])) $snapshot['channel_daily']=$production['channel_daily'];
+    if(is_array($production['manager_ai_feedback']??null)) $snapshot['manager_ai_feedback']=ManagerAiDraftFeedbackReport::publicSummary($production['manager_ai_feedback']);
     if(is_array($daily)){
         $snapshot['daily']=[
             'window_hours'=>$daily['window_hours']??null,

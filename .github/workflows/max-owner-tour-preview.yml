@@ -1,0 +1,341 @@
+name: MAX owner tour preview
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'assets/owner-tour-cards/compact-v1/**'
+      - 'tools/max_owner_tour_preview.php'
+      - 'tools/max_owner_preview_images.php'
+      - 'tools/telegram_owner_tour_preview.php'
+      - 'tools/owner_tour_selection_preview.php'
+      - 'tools/owner_tour_card_emphasis_preview.php'
+      - 'tools/owner_tour_choice_trial.php'
+      - 'tools/owner_tour_photo_choice_trial.php'
+      - 'tools/owner_tour_compact_choice_trial.php'
+      - 'tools/owner_tour_live_quote_trial.php'
+      - 'services/TourChoiceService.php'
+      - 'services/TourOfferCardRenderer.php'
+      - 'tests/run_max_owner_tour_preview_regression.php'
+      - 'tests/run_telegram_owner_tour_preview_regression.php'
+      - 'tests/run_owner_tour_selection_preview_regression.php'
+      - 'tests/run_owner_tour_card_emphasis_preview_regression.php'
+      - 'tests/run_owner_tour_choice_trial_regression.php'
+      - 'tests/run_owner_tour_photo_choice_trial_regression.php'
+      - 'tests/fixtures/owner_live_quote_trial.php'
+      - 'tests/fixtures/owner_compact_choice_trial.php'
+      - 'tests/run_tour_offer_card_renderer_regression.php'
+      - 'tests/run_max_owner_tour_workflow_regression.py'
+      - '.github/workflows/max-owner-tour-preview.yml'
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full installed main SHA
+        type: string
+        required: true
+      confirm_owner_send:
+        description: Send one fixed demo card to the verified owner private dialogue once
+        type: boolean
+        required: true
+        default: false
+      confirm_owner_recovery:
+        description: Authorize the single guarded owner recovery attempt
+        type: boolean
+        required: true
+        default: false
+      confirm_owner_comparison:
+        description: Send the separately requested compact comparison card once
+        type: boolean
+        required: true
+        default: false
+      confirm_owner_variants:
+        description: Send the two separately requested native caption variants once each
+        type: boolean
+        required: true
+        default: false
+      confirm_owner_telegram:
+        description: Send the two requested native Telegram card formats to the verified owner once each
+        type: boolean
+        required: true
+        default: false
+      confirm_owner_trio:
+        description: Send the three fixed hotel examples to both verified owner private chats once each
+        type: boolean
+        required: true
+        default: false
+
+      confirm_owner_emphasis:
+        description: Send the fixed Imperial emoji comparison to both verified owner private chats once each
+        type: boolean
+        required: true
+        default: false
+
+      confirm_owner_choice:
+        description: Send two fixed demo text cards with saved likes to the independently verified owner chats once
+        type: boolean
+        required: true
+        default: false
+
+      confirm_owner_photo_choice:
+        description: Send two fixed native photo cards with saved likes to the independently verified owner chats once
+        type: boolean
+        required: true
+        default: false
+
+      confirm_owner_live_quote:
+        description: Send the fixed current-quote native cards to the independently verified owner chats once
+        type: boolean
+        required: true
+        default: false
+
+      card_revision:
+        description: Optional fixed photo-choice revision (empty or compact-v1)
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: max-owner-tour-preview
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    if: github.event_name != 'issue_comment' || (github.repository == 'pyatkoff/max-search-bot' && github.event.issue.number == 55 && !github.event.issue.pull_request && github.event.comment.user.login == 'pyatkoff' && github.event.comment.user.id == 226193297 && (startsWith(github.event.comment.body, '/owner-tour-preview ') || startsWith(github.event.comment.body, '/owner-tour-preview-recover ') || startsWith(github.event.comment.body, '/owner-tour-preview-compare ') || startsWith(github.event.comment.body, '/owner-tour-preview-variants ') || startsWith(github.event.comment.body, '/owner-tour-preview-telegram ') || startsWith(github.event.comment.body, '/owner-tour-preview-trio ') || startsWith(github.event.comment.body, '/owner-tour-preview-emphasis ') || startsWith(github.event.comment.body, '/owner-tour-choice-trial ') || startsWith(github.event.comment.body, '/owner-tour-photo-choice-trial ') || startsWith(github.event.comment.body, '/owner-tour-live-quote-trial ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: curl, mbstring, pdo_sqlite
+          coverage: none
+      - name: Verify fixed recipient, private once receipt and bounded send
+        run: php tests/run_max_owner_tour_preview_regression.php
+      - name: Verify fixed Telegram owner recognition and native format receipts
+        run: php tests/run_telegram_owner_tour_preview_regression.php
+      - name: Verify three-hotel owner-only batch and separate channel receipts
+        run: php tests/run_owner_tour_selection_preview_regression.php
+      - name: Verify fixed owner emphasis comparison and separate once receipts
+        run: php tests/run_owner_tour_card_emphasis_preview_regression.php
+      - name: Verify fixed owner choice snapshots and permanent send receipts
+        run: php tests/run_owner_tour_choice_trial_regression.php
+      - name: Verify immutable offer rendering and native photo card conditions
+        run: php tests/run_tour_offer_card_renderer_regression.php
+      - name: Verify fixed native photo choices and exact delivery receipts
+        run: php tests/run_owner_tour_photo_choice_trial_regression.php
+      - name: Verify fixed current-quote cards and separate permanent receipts
+        run: php tests/fixtures/owner_live_quote_trial.php
+      - name: Verify compact historical example and separate permanent receipts
+        run: php tests/fixtures/owner_compact_choice_trial.php
+      - name: Verify fixed manual workflow command and stop gates
+        run: python3 tests/run_max_owner_tour_workflow_regression.py
+
+  owner-send:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && (inputs.confirm_owner_send == true || inputs.confirm_owner_recovery == true || inputs.confirm_owner_comparison == true || inputs.confirm_owner_variants == true || inputs.confirm_owner_telegram == true || inputs.confirm_owner_trio == true || inputs.confirm_owner_emphasis == true || inputs.confirm_owner_choice == true || inputs.confirm_owner_photo_choice == true || inputs.confirm_owner_live_quote == true)) || (github.event_name == 'issue_comment' && github.event.issue.number == 55 && !github.event.issue.pull_request && github.event.comment.user.login == 'pyatkoff' && github.event.comment.user.id == 226193297 && (startsWith(github.event.comment.body, '/owner-tour-preview ') || startsWith(github.event.comment.body, '/owner-tour-preview-recover ') || startsWith(github.event.comment.body, '/owner-tour-preview-compare ') || startsWith(github.event.comment.body, '/owner-tour-preview-variants ') || startsWith(github.event.comment.body, '/owner-tour-preview-telegram ') || startsWith(github.event.comment.body, '/owner-tour-preview-trio ') || startsWith(github.event.comment.body, '/owner-tour-preview-emphasis ') || startsWith(github.event.comment.body, '/owner-tour-choice-trial ') || startsWith(github.event.comment.body, '/owner-tour-photo-choice-trial ') || startsWith(github.event.comment.body, '/owner-tour-live-quote-trial '))))
+    needs: regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact repository source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify exact repository source is current main
+        id: provenance
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'pyatkoff/max-search-bot'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          bash tools/verify_deploy_main_provenance.sh
+
+      - name: Resolve accepted repository and application
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
+
+      - name: Validate exact installed main SHA before loading credentials
+        id: authorize
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CONFIRM_OWNER_SEND: ${{ inputs.confirm_owner_send }}
+          CONFIRM_OWNER_RECOVERY: ${{ inputs.confirm_owner_recovery }}
+          CONFIRM_OWNER_COMPARISON: ${{ inputs.confirm_owner_comparison }}
+          CONFIRM_OWNER_VARIANTS: ${{ inputs.confirm_owner_variants }}
+          CONFIRM_OWNER_TELEGRAM: ${{ inputs.confirm_owner_telegram }}
+          CONFIRM_OWNER_TRIO: ${{ inputs.confirm_owner_trio }}
+          CONFIRM_OWNER_EMPHASIS: ${{ inputs.confirm_owner_emphasis }}
+          CONFIRM_OWNER_CHOICE: ${{ inputs.confirm_owner_choice }}
+          CONFIRM_OWNER_PHOTO_CHOICE: ${{ inputs.confirm_owner_photo_choice }}
+          CONFIRM_OWNER_LIVE_QUOTE: ${{ inputs.confirm_owner_live_quote }}
+          CARD_REVISION: ${{ inputs.card_revision }}
+          REPOSITORY_READ_TOKEN: ${{ github.token }}
+          REPOSITORY_SHA: ${{ steps.release.outputs.repository_sha }}
+          APPLICATION_SHA: ${{ steps.release.outputs.application_sha }}
+          RELEASE_READY: ${{ steps.release.outputs.ready }}
+          PERFORM_ACTIONS: ${{ steps.release.outputs.perform_actions }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          repository = 'pyatkoff/max-search-bot'
+          owner = {'login': 'pyatkoff', 'id': 226193297}
+          with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as source:
+              event = json.load(source)
+          if (os.environ.get('GITHUB_REPOSITORY') != repository
+                  or event.get('repository', {}).get('full_name') != repository
+                  or event.get('repository', {}).get('default_branch') != 'main'
+                  or os.environ.get('GITHUB_REF') != 'refs/heads/main'
+                  or os.environ.get('GITHUB_WORKFLOW_REF') != repository + '/.github/workflows/max-owner-tour-preview.yml@refs/heads/main'):
+              raise SystemExit(2)
+          if os.environ.get('GITHUB_EVENT_NAME') == 'issue_comment':
+              issue, comment = event.get('issue', {}), event.get('comment', {})
+              if (event.get('action') != 'created' or issue.get('number') != 55 or 'pull_request' in issue
+                      or any(comment.get('user', {}).get(key) != value for key, value in owner.items())
+                      or any(event.get('sender', {}).get(key) != value for key, value in owner.items())
+                      or os.environ.get('GITHUB_ACTOR') != owner['login']
+                      or os.environ.get('GITHUB_ACTOR_ID') != str(owner['id'])):
+                  raise SystemExit(2)
+              command = re.fullmatch(r'/(owner-tour-preview(?:-recover|-compare|-variants|-telegram|-trio|-emphasis)?|owner-tour-choice-trial|owner-tour-photo-choice-trial|owner-tour-live-quote-trial) ([0-9a-f]{40})(?: (compact-v1))?', comment.get('body', ''))
+              if command is None:
+                  raise SystemExit(2)
+              expected = command.group(2)
+              revision = command.group(3) or ''
+              mode = {'owner-tour-preview-recover': 'recover', 'owner-tour-preview-compare': 'compare', 'owner-tour-preview-variants': 'variants', 'owner-tour-preview-telegram': 'telegram', 'owner-tour-preview-trio': 'trio', 'owner-tour-preview': 'send', 'owner-tour-preview-emphasis': 'emphasis', 'owner-tour-choice-trial': 'choice', 'owner-tour-photo-choice-trial': 'photo-choice', 'owner-tour-live-quote-trial': 'live-quote'}[command.group(1)]
+          elif os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+              send = os.environ.get('CONFIRM_OWNER_SEND') == 'true'
+              recover = os.environ.get('CONFIRM_OWNER_RECOVERY') == 'true'
+              compare = os.environ.get('CONFIRM_OWNER_COMPARISON') == 'true'
+              variants = os.environ.get('CONFIRM_OWNER_VARIANTS') == 'true'
+              telegram = os.environ.get('CONFIRM_OWNER_TELEGRAM') == 'true'
+              trio = os.environ.get('CONFIRM_OWNER_TRIO') == 'true'
+              emphasis = os.environ.get('CONFIRM_OWNER_EMPHASIS') == 'true'
+              choice = os.environ.get('CONFIRM_OWNER_CHOICE') == 'true'
+              photo_choice = os.environ.get('CONFIRM_OWNER_PHOTO_CHOICE') == 'true'
+              live_quote = os.environ.get('CONFIRM_OWNER_LIVE_QUOTE') == 'true'
+              if sum([send, recover, compare, variants, telegram, trio, emphasis, choice, photo_choice, live_quote]) != 1:
+                  raise SystemExit(2)
+              expected = os.environ.get('EXPECTED_SHA', '')
+              revision = os.environ.get('CARD_REVISION', '')
+              mode = 'live-quote' if live_quote else ('photo-choice' if photo_choice else ('choice' if choice else ('emphasis' if emphasis else ('trio' if trio else ('telegram' if telegram else ('variants' if variants else ('compare' if compare else ('recover' if recover else 'send'))))))))
+          else:
+              raise SystemExit(2)
+          if revision not in ['', 'compact-v1'] or (revision and mode != 'photo-choice'):
+              raise SystemExit(2)
+          if mode in ['recover', 'compare', 'variants', 'telegram', 'trio', 'emphasis', 'choice', 'photo-choice', 'live-quote'] and (os.environ.get('GITHUB_ACTOR') != owner['login'] or os.environ.get('GITHUB_ACTOR_ID') != str(owner['id'])):
+              raise SystemExit(2)
+          repository_sha = os.environ.get('REPOSITORY_SHA', '')
+          application_sha = os.environ.get('APPLICATION_SHA', '')
+          if (os.environ.get('RELEASE_READY') != 'true' or os.environ.get('PERFORM_ACTIONS') != 'true'
+                  or not re.fullmatch(r'[0-9a-f]{40}', repository_sha)
+                  or not re.fullmatch(r'[0-9a-f]{40}', application_sha)
+                  or os.environ.get('GITHUB_SHA') != repository_sha
+                  or not re.fullmatch(r'[0-9a-f]{40}', expected) or expected != application_sha):
+              raise SystemExit(2)
+          # Independently refresh current main before deployment credentials exist.
+          try:
+              token = os.environ.get('REPOSITORY_READ_TOKEN', '')
+              if not token:
+                  raise SystemExit(2)
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, *args, **kwargs):
+                      return None
+              request = urllib.request.Request('https://api.github.com/repos/pyatkoff/max-search-bot/git/ref/heads/main',
+                  headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
+                           'X-GitHub-Api-Version': '2022-11-28'})
+              with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
+                  raw = response.read(65537)
+                  if response.status != 200 or len(raw) > 65536:
+                      raise SystemExit(2)
+                  head = json.loads(raw)
+          except Exception:
+              raise SystemExit(2)
+          if head.get('ref') != 'refs/heads/main' or head.get('object', {}).get('type') != 'commit' or head.get('object', {}).get('sha') != repository_sha:
+              raise SystemExit(2)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('expected_sha=' + expected + '\nowner_mode=' + mode + '\nowner_revision=' + revision + '\n')
+          PY
+
+      - name: Prepare existing deployment SSH key
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        env:
+          DEPLOY_SSH_KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/deploy_key"
+          raw="$DEPLOY_SSH_KEY_VALUE"
+          if [[ "$raw" == *"PRIVATE KEY"* ]]; then
+            if [[ "$raw" == *'\n'* ]]; then printf '%b\n' "$raw" | tr -d '\r' > "$key_file"; else printf '%s\n' "$raw" | tr -d '\r' > "$key_file"; fi
+          else
+            decoded="$(printf '%s' "$raw" | base64 --decode 2>/dev/null || true)"
+            [[ "$decoded" == *"PRIVATE KEY"* ]] || { echo 'Invalid deployment SSH key'; exit 2; }
+            printf '%s\n' "$decoded" | tr -d '\r' > "$key_file"
+          fi
+          chmod 600 "$key_file"
+          ssh-keygen -y -f "$key_file" >/dev/null
+
+      - name: Run one fixed owner demo send with redacted output
+        if: steps.release.outputs.ready == 'true' && steps.release.outputs.perform_actions == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          EXPECTED_SHA: ${{ steps.authorize.outputs.expected_sha }}
+          OWNER_MODE: ${{ steps.authorize.outputs.owner_mode }}
+          OWNER_REVISION: ${{ steps.authorize.outputs.owner_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 2
+          [[ "$OWNER_MODE" == send || "$OWNER_MODE" == recover || "$OWNER_MODE" == compare || "$OWNER_MODE" == variants || "$OWNER_MODE" == telegram || "$OWNER_MODE" == trio || "$OWNER_MODE" == emphasis || "$OWNER_MODE" == choice || "$OWNER_MODE" == photo-choice || "$OWNER_MODE" == live-quote ]] || exit 2
+          [[ -z "$OWNER_REVISION" || ( "$OWNER_MODE" == photo-choice && "$OWNER_REVISION" == compact-v1 ) ]] || exit 2
+          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no -i "$RUNNER_TEMP/deploy_key" "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- "$EXPECTED_SHA" "$OWNER_MODE" "$OWNER_REVISION" <<'REMOTE'
+          set -euo pipefail
+          expected_sha="$1"
+          owner_mode="$2"
+          owner_revision="${3-}"
+          [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || exit 2
+          [[ -z "$owner_revision" || ( "$owner_mode" == photo-choice && "$owner_revision" == compact-v1 ) ]] || exit 2
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          test "$(git rev-parse HEAD)" = "$expected_sha"
+          git diff --quiet
+          git diff --cached --quiet
+          case "$owner_mode" in
+            send) php tools/max_owner_tour_preview.php --expected-sha="$expected_sha" --confirm-owner-send ;;
+            recover) php tools/max_owner_tour_preview.php --expected-sha="$expected_sha" --confirm-owner-recovery ;;
+            compare) php tools/max_owner_tour_preview.php --expected-sha="$expected_sha" --confirm-owner-comparison ;;
+            variants) php tools/max_owner_tour_preview.php --expected-sha="$expected_sha" --confirm-owner-variants ;;
+            telegram) php tools/telegram_owner_tour_preview.php --expected-sha="$expected_sha" --confirm-owner-telegram ;;
+            trio) php tools/owner_tour_selection_preview.php --expected-sha="$expected_sha" --confirm-owner-trio ;;
+            emphasis) php tools/owner_tour_card_emphasis_preview.php --expected-sha="$expected_sha" --confirm-owner-emphasis ;;
+            choice) php tools/owner_tour_choice_trial.php --expected-sha="$expected_sha" --confirm-owner-choice ;;
+            photo-choice)
+              if [[ "$owner_revision" == compact-v1 ]]; then
+                php tools/owner_tour_compact_choice_trial.php --expected-sha="$expected_sha" --confirm-owner-photo-choice --revision=compact-v1
+              else
+                php tools/owner_tour_photo_choice_trial.php --expected-sha="$expected_sha" --confirm-owner-photo-choice
+              fi ;;
+            live-quote) php tools/owner_tour_live_quote_trial.php --expected-sha="$expected_sha" --confirm-owner-live-quote ;;
+            *) exit 2 ;;
+          esac
+          REMOTE
+
+      - name: Remove ephemeral SSH key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/deploy_key"

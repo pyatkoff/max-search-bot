@@ -24,7 +24,7 @@ if (isset($_GET['message_id'])) {
             $attachment = ManagerMaxMediaService::attachment($messageId, $index, $managerId);
             if ($attachment) $provider = 'MAX';
             else {
-                $attachment = ManagerTelegramMediaService::attachment($messageId, $index, $managerId);
+                $attachment = ManagerTelegramMediaService::attachment($messageId, $index, $managerId, true);
                 if ($attachment) $provider = 'Telegram';
             }
         }
@@ -51,8 +51,10 @@ if (isset($_GET['message_id'])) {
 $id=(string)($_GET['id']??'');$media=ManagerMediaCache::get($id);
 if(!$media){http_response_code(404);exit;}
 $conversationId=(int)($media['conversation_id']??0);
-if($conversationId<=0||!ManagerConversationService::detail($conversationId,$managerId)){http_response_code(403);exit;}
+if($conversationId<=0||!ManagerConversationService::visibleConversation($conversationId,$managerId,true)){http_response_code(403);exit;}
 $path=(string)($media['path']??'');if($path===''||!is_file($path)){http_response_code(404);exit;}
+// Access checks are complete; a slow preview/download must not block the account.
+if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
 $mime=(string)($media['mime']??'application/octet-stream');
 $name=(string)($media['name']??'attachment');
 header('Content-Type: '.$mime);

@@ -16,6 +16,7 @@ require_once $baseDir . '/services/ProjectAccessService.php';
 require_once $baseDir . '/services/RoutingAdminService.php';
 require_once $baseDir . '/services/AdminDirectoryService.php';
 require_once $baseDir . '/services/ManagerPriorityService.php';
+require_once $baseDir . '/services/ManagerReplyQueueService.php';
 ManagerHttp::startJson();
 
 function out(array $data, int $status=200): void { ManagerHttp::respond($data,$status); }
@@ -33,12 +34,19 @@ if($action==='login'){
     $m=ManagerAuthService::authenticate((string)($data['login']??''),(string)($data['password']??''));
     if(!$m) out(['ok'=>false,'error'=>'invalid_credentials'],401);
     session_regenerate_id(true); $_SESSION['manager_id']=(int)$m['id'];
-    out(['ok'=>true,'manager'=>$m,'projects'=>$m['projects']??[],'csrf'=>ManagerHttp::csrf(true)]);
+    out(['ok'=>true,'manager'=>$m+['supervision_available'=>ManagerSupervisorAccessService::scopes((int)$m['id'])!==[]],'projects'=>$m['projects']??[],'csrf'=>ManagerHttp::csrf(true)]);
 }
 
+// Healthy startup and queue polling need only the existing project metadata.
+// Preserve the legacy startup recovery if the read-only check refuses.
+$startupRead=in_array($action,['me','list','counts'],true);
+if(($startupRead||in_array($action,['detail','ghost_text_status','ghost_text_event','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
+    try{ProjectAccessService::initializeReadOnly();}
+    catch(Throwable $ignored){if(!$startupRead)out(['ok'=>false,'error'=>'project_unavailable'],503);}
+}
 $m=ManagerHttp::requireManager();
 $isAdmin=ManagerHttp::isAdmin($m);
-if($action==='me') out(['ok'=>true,'manager'=>$m,'projects'=>$m['projects']??[],'csrf'=>ManagerHttp::csrf(true)]);
+if($action==='me') out(['ok'=>true,'manager'=>$m+['supervision_available'=>ManagerSupervisorAccessService::scopes((int)$m['id'])!==[]],'projects'=>$m['projects']??[],'csrf'=>ManagerHttp::csrf(true)]);
 ManagerHttp::requireCsrf($data);
 
 if($action==='logout'){ $_SESSION=[]; session_destroy(); out(['ok'=>true]); }
@@ -66,7 +74,7 @@ if($action==='save_manager'){ ManagerHttp::requireAdmin($m); $r=AdminDirectorySe
 if($action==='save_priority_rule'){ ManagerHttp::requireAdmin($m); $r=ManagerPriorityService::saveRule($data,(int)$m['id']); out($r,$r['ok']?200:409); }
 if($action==='routing_snapshot') out(['ok'=>true,'routing'=>RoutingAdminService::snapshot((int)$m['id'],(string)($data['project_key']??''))]);
 if($action==='save_group'){
-    $r=RoutingAdminService::saveGroupResult((int)$m['id'],(string)($data['project_key']??''),(int)($data['group_id']??0),(string)($data['group_key']??''),(string)($data['display_name']??''),(array)($data['member_ids']??[]));
+    $r=RoutingAdminService::saveGroupResult((int)$m['id'],(string)($data['project_key']??''),(int)($data['group_id']??0),(string)($data['group_key']??''),(string)($data['display_name']??''),(array)($data['member_ids']??[]),array_key_exists('territory_region_ids',$data)?$data['territory_region_ids']:null);
     if(!empty($r['ok']))out($r);
     $error=(string)($r['error']??'save_failed');
     $status=in_array($error,['admin_required','project_access_denied'],true)?403:(in_array($error,['project_not_found','group_not_found'],true)?404:($error==='duplicate_group_key'?409:($error==='save_failed'?500:422)));
@@ -80,52 +88,262 @@ if($action==='save_source'){
     out($r,$status);
 }
 if($action==='list'){
+    require_once $baseDir.'/services/ManagerAiInboxStatusService.php';
     $queue=(string)($data['queue']??'waiting');
-    if(!$isAdmin&&$queue==='all'&&!ManagerAvailabilityService::isWorking((int)$m['id'])) out(['ok'=>true,'conversations'=>ManagerConversationService::list((int)$m['id'],'mine',100,(string)($data['project_key']??'*'))]);
-    $rows=ManagerConversationService::list((int)$m['id'],$queue,100,(string)($data['project_key']??'*'),$isAdmin?(string)($data['manager_filter']??''):'');
+    $actor=(int)$m['id'];
+    session_write_close();
+    $rows=ManagerConversationService::list($actor,$queue,100,(string)($data['project_key']??'*'),$isAdmin?(string)($data['manager_filter']??''):'');
     $rows=ManagerQueueProjectionService::actionableRows($queue,$rows);
+    $rows=ManagerConversationService::displayRows(ManagerAiInboxStatusService::decorate($rows,$actor));
+    ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
     out(['ok'=>true,'conversations'=>$rows]);
 }
 if($action==='counts'){
     $projectKey=(string)($data['project_key']??'*');
-    out(['ok'=>true,'counts'=>ManagerQueueProjectionService::counts((int)$m['id'],$projectKey)]);
+    // Auth and CSRF are captured; these read-only projections must not hold
+    // the account's session lock while bounded queue lists are loaded.
+    session_write_close();
+    out(['ok'=>true,'counts'=>ManagerQueueProjectionService::counts((int)$m['id'],$projectKey,($data['scope']??null)==='inbox_tabs',is_string($data['only_tab']??null)?$data['only_tab']:null)]);
 }
 if($action==='detail'){
     $conversationId=(int)($data['conversation_id']??0);
-    $d=ManagerConversationService::detail($conversationId,(int)$m['id']);
+    $cursor=$data['before_id']??0;
+    if((!is_int($cursor)&&!(is_string($cursor)&&preg_match('/^(?:0|[1-9][0-9]*)$/D',$cursor)))
+        ||filter_var($cursor,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]])===false)out(['ok'=>false,'error'=>'invalid_history_cursor'],422);
+    $beforeId=(int)$cursor;
+    $openUnread=array_key_exists('open_unread',$data)?$data['open_unread']:false;
+    if(!is_bool($openUnread)||($openUnread&&$beforeId>0))out(['ok'=>false,'error'=>'invalid_unread_open'],422);
+    // Identity, CSRF and request arguments are captured. The read-only loaders
+    // enforce conversation access; slow history must not lock this session's
+    // card, newer transcript or reply requests behind SQL/media hydration.
+    session_write_close();
+    try{
+        $d=ManagerConversationService::detail($conversationId,(int)$m['id'],$beforeId,200,false,$openUnread,$beforeId===0);
+        if($d){
+            $d['messages']=ManagerMessageMediaService::hydrate((array)($d['messages']??[]));
+        }
+    }catch(Throwable $e){out(['ok'=>false,'error'=>'conversation_load_failed'],500);}
     if(!$d) out(['ok'=>false,'error'=>'not_found'],404);
-    $d['messages']=ManagerMessageMediaService::hydrate((array)($d['messages']??[]));
 
-    if (!ManagerHandoffContextService::hasManagerReply($d['messages'])) {
+    // Project the existing business resolver only from the authorized detail.
+    $d['conversation']['request_kind']=ManagerConversationService::requestKind($d['conversation']);
+
+    // This is panel context, not a stored or delivered bot message. Older
+    // history pages must not replace the context from the latest detail.
+    if ($beforeId===0) $d['handoff_context']=null;
+    if ($beforeId===0 && !$d['has_manager_reply']) {
         $chatId=$d['conversation']['external_chat_id']??null;
-        if($chatId!==null&&$chatId!==''&&class_exists('MaxSearchApi')){
+        // AnyTour's legacy dialogue store also serves Telegram and website IDs.
+        if($chatId!==null&&$chatId!==''&&ProjectMaxConnection::isLegacyProject((string)($d['conversation']['project_key']??''))&&class_exists('MaxSearchApi')){
             try{
                 $handoffContext=ManagerHandoffEventContextService::latestManagerRequest($conversationId);
                 $summary=ManagerHandoffContextService::build((array)MaxSearchApi::getAiSearchContext($chatId),$d['messages'],$handoffContext);
                 if($summary!==''){
-                    $d['messages'][]=['id'=>0,'direction'=>'outbound','sender_type'=>'ai','text'=>"📋 Запрос туриста для менеджера\n".$summary."\n\n".ManagerHandoffContextService::firstReplyGuidance(),'created_at'=>(string)($d['conversation']['last_message_at']??''),'attachments'=>ManagerHandoffContextService::customerAttachments($d['messages'])];
+                    $d['handoff_context']=['summary'=>$summary,'guidance'=>ManagerHandoffContextService::firstReplyGuidance(),'attachments'=>ManagerHandoffContextService::customerAttachments($d['messages'])];
                 }
             }catch(Throwable $ignored){}
+        }elseif(is_array($d['conversation']['repair_context']??null)){
+            $repair=$d['conversation']['repair_context'];$summary=[];
+            if(!empty($repair['model']))$summary[]='Модель: '.$repair['model'];
+            if(!empty($repair['service']))$summary[]='Услуга: '.$repair['service'];
+            if($summary)$d['handoff_context']=[
+                'summary'=>implode("\n",$summary),
+                'guidance'=>'Учитывайте уже указанные модель и услугу. Уточняйте только недостающие детали ремонта.',
+                'attachments'=>ManagerHandoffContextService::customerAttachments($d['messages']),
+            ];
         }
     }
 
     $d['delivery_failure']=ManagerDeliveryStateService::activeFailure($conversationId);
+    $capturedSupervisor=!empty($d['supervisor_read']);
+    if($capturedSupervisor){
+        $fresh=ManagerConversationService::visibleConversation($conversationId,(int)$m['id'],true);
+        if(!$fresh)out(['ok'=>false,'error'=>'not_found'],404);
+        foreach(['manager_id','project_key','source_id','status','channel'] as $key)if($fresh[$key]!==$d['conversation'][$key])out(['ok'=>false,'error'=>'context_stale'],409);
+    }
+    $supervisor=(int)($d['conversation']['manager_id']??0)!==(int)$m['id']&&ManagerSupervisorAccessService::canRead((int)$m['id'],$d['conversation']);
+    $d['supervisor_read']=$supervisor;
+    $d['read_state']=ManagerReadService::snapshot((int)$m['id'],$d['conversation']);
+    if($beforeId===0){
+        $d['edit_candidates']=[];
+        if(!$supervisor&&empty($d['owner_read'])&&!empty($d['messages'])&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
+            try{
+                $d['edit_candidates']=ManagerMessageEditService::editableForConversation($conversationId,(int)$m['id']);
+            }catch(Throwable $ignored){/* Edit hints must never block the transcript. */}
+        }
+    }
+    if($beforeId===0&&($d['conversation']['project_key']??null)==='anytour'){
+        $d['draft_suggestion']=null;
+        if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
+            try {
+                require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+                $latest=end($d['messages']);
+                if($latest){
+                    $ghost=ManagerAutomaticDraftService::suggestionStatus($conversationId,(int)$m['id'],(int)$latest['id']);
+                    if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
+                    $d=array_replace($d,$ghost);
+                }
+            }catch(Throwable $ignored){/* Draft lookup must not block chat. */}
+        }
+    }
     out(['ok'=>true]+$d);
 }
+if($action==='ghost_text_status'){
+    $cid=$data['conversation_id']??0;$latest=$data['latest_message_id']??0;$actor=(int)$m['id'];
+    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<1)out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
+    session_write_close();
+    $c=ManagerConversationService::visibleConversation($cid,$actor);
+    if(($c['project_key']??null)!=='anytour'||($c['status']??null)!=='manager'||(int)($c['manager_id']??0)!==$actor)
+        out(['ok'=>false,'error'=>'not_found'],404);
+    try {
+        require_once $baseDir.'/services/ManagerAutomaticDraftService.php';
+        $ghost=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest);
+        if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
+        out(['ok'=>true]+$ghost);
+    } catch (Throwable $ignored) { out(['ok'=>false,'error'=>'ghost_unavailable'],503); }
+}
+if($action==='ghost_text_event'){
+    $cid=$data['conversation_id']??null;$mid=$data['message_id']??null;$event=$data['event']??null;
+    if(!is_int($cid)||!is_int($mid)||!is_string($event))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    session_write_close();
+    try{
+        require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+        ProjectAccessService::initializeReadOnly();
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event);
+    }catch(Throwable $ignored){$recorded=false;}
+    out(['ok'=>true,'recorded'=>$recorded]);
+}
+if($action==='message_target'){
+    foreach(['conversation_id','source_message_id'] as $field){
+        $id=$data[$field]??null;
+        if((!is_int($id)&&!(is_string($id)&&preg_match('/^[1-9][0-9]*$/D',$id)))
+            ||filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])===false)out(['ok'=>false,'error'=>'invalid_message_target'],422);
+    }
+    // Session identity/CSRF are captured; the service owns fresh visibility.
+    session_write_close();
+    try{
+        $target=ManagerConversationService::linkedMessageTarget((int)$data['conversation_id'],(int)$m['id'],(int)$data['source_message_id']);
+        if($target&&!empty($target['available']))$target['messages']=ManagerMessageMediaService::hydrate($target['messages']);
+        if($target&&!ManagerConversationService::visibleConversation((int)$data['conversation_id'],(int)$m['id'],true))$target=null;
+    }catch(Throwable $e){out(['ok'=>false,'error'=>'message_target_failed'],500);}
+    if(!$target)out(['ok'=>false,'error'=>'not_found'],404);
+    out(['ok'=>true]+$target);
+}
+if($action==='message_search'||$action==='message_context'){
+    $fields=$action==='message_search'?['conversation_id'=>1,'before_id'=>0,'snapshot_id'=>0]:['conversation_id'=>1,'target_message_id'=>1];
+    foreach($fields as $field=>$minimum){
+        $id=$data[$field]??($minimum===0?0:null);
+        if((!is_int($id)&&!(is_string($id)&&preg_match('/^(?:0|[1-9][0-9]*)$/D',$id)))
+            ||filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>$minimum]])===false)out(['ok'=>false,'error'=>'invalid_message_search'],422);
+    }
+    $query=$data['query']??null;
+    if($action==='message_search'&&(!is_string($query)||!mb_check_encoding($query,'UTF-8')||trim($query)===''||mb_strlen($query,'UTF-8')>200
+        ||((int)($data['before_id']??0)>0&&((int)($data['snapshot_id']??0)===0||(int)$data['before_id']>(int)$data['snapshot_id']))))out(['ok'=>false,'error'=>'invalid_message_search'],422);
+    session_write_close();
+    try{
+        $result=$action==='message_search'
+            ?ManagerConversationService::searchMessages((int)$data['conversation_id'],(int)$m['id'],$query,(int)($data['before_id']??0),(int)($data['snapshot_id']??0))
+            :ManagerConversationService::messageContext((int)$data['conversation_id'],(int)$m['id'],(int)$data['target_message_id']);
+        if($result&&$action==='message_context'&&!empty($result['available']))$result['messages']=ManagerMessageMediaService::hydrate($result['messages']);
+        if($result&&(!ManagerAuthService::byId((int)$m['id'])||!ManagerConversationService::visibleConversation((int)$data['conversation_id'],(int)$m['id'],true)))$result=null;
+    }catch(Throwable $e){out(['ok'=>false,'error'=>'message_search_failed'],500);}
+    if(!$result)out(['ok'=>false,'error'=>'not_found'],404);
+    out(['ok'=>true]+$result);
+}
+if($action==='message_materials'){
+    foreach(['conversation_id'=>1,'before_id'=>0,'snapshot_id'=>0] as $field=>$minimum){
+        $id=$data[$field]??($minimum===0?0:null);
+        if((!is_int($id)&&!(is_string($id)&&preg_match('/^(?:0|[1-9][0-9]*)$/D',$id)))
+            ||filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>$minimum]])===false)out(['ok'=>false,'error'=>'invalid_message_materials'],422);
+    }
+    $kind=$data['kind']??'all';
+    if(!is_string($kind)||!in_array($kind,ManagerMessageMaterials::KINDS,true)
+        ||((int)($data['before_id']??0)>0&&((int)($data['snapshot_id']??0)===0||(int)$data['before_id']>(int)$data['snapshot_id'])))out(['ok'=>false,'error'=>'invalid_message_materials'],422);
+    session_write_close();
+    try{
+        $result=ManagerConversationService::messageMaterials((int)$data['conversation_id'],(int)$m['id'],$kind,(int)($data['before_id']??0),(int)($data['snapshot_id']??0));
+        if($result&&(!ManagerAuthService::byId((int)$m['id'])||!ManagerConversationService::visibleConversation((int)$data['conversation_id'],(int)$m['id'],true)))$result=null;
+    }catch(Throwable $e){out(['ok'=>false,'error'=>'message_materials_failed'],500);}
+    if(!$result)out(['ok'=>false,'error'=>'not_found'],404);
+    out(['ok'=>true]+$result);
+}
+if($action==='ack_read'){
+    $ids=$data['message_ids']??null;$context=$data['read_context']??null;
+    if(!is_array($ids)||!is_string($context))out(['ok'=>false,'error'=>'invalid_read_ack'],422);
+    try{$result=ManagerReadService::acknowledge((int)$m['id'],(int)($data['conversation_id']??0),$ids,$context);}
+    catch(Throwable $e){out(['ok'=>false,'error'=>'read_ack_failed'],500);}
+    out($result,!empty($result['ok'])?200:($result['error']==='invalid_read_ack'?422:409));
+}
+if(in_array($action,['reply_queue_resolve','reply_queue_undo','reply_queue_receipt'],true)){
+    $conversationId=$data['conversation_id']??null;
+    if(!is_int($conversationId)||$conversationId<=0)out(['ok'=>false,'error'=>'invalid_request'],422);
+    if($action==='reply_queue_receipt'&&!is_string($data['operation_id']??null))out(['ok'=>false,'error'=>'invalid_request'],422);
+    // The service owns fresh access, the conversation lock and the immutable
+    // operation receipt. This decision never sends, reads or closes a chat.
+    session_write_close();
+    try{
+        $result=$action==='reply_queue_receipt'
+            ?ManagerReplyQueueService::operation((int)$m['id'],$conversationId,$data['operation_id'])
+            :ManagerReplyQueueService::mutate((int)$m['id'],$conversationId,$action==='reply_queue_resolve'?'resolve':'undo',$data);
+    }catch(Throwable $e){out(['ok'=>false,'error'=>'reply_queue_unconfirmed'],500);}
+    $error=(string)($result['error']??'');
+    out($result,!empty($result['ok'])?200:($error==='forbidden'?403:(in_array($error,['invalid_request','operation_mismatch'],true)?422:409)));
+}
 if($action==='take'){
-    if(!$isAdmin&&!ManagerAvailabilityService::isWorking((int)$m['id'])) out(['ok'=>false,'error'=>'not_working'],409);
-    out(['ok'=>ManagerConversationService::take((int)($data['conversation_id']??0),(int)$m['id'])]);
+    out(ManagerConversationService::takeResult((int)($data['conversation_id']??0),(int)$m['id']));
 }
 if($action==='reassign_manager'){
     ManagerHttp::requireAdmin($m);
     $ok=ManagerConversationService::reassign((int)($data['conversation_id']??0),(int)$m['id'],(int)($data['manager_id']??0));
     out(['ok'=>$ok],$ok?200:409);
 }
-if($action==='release') out(['ok'=>ManagerConversationService::release((int)($data['conversation_id']??0),(int)$m['id'])]);
-if($action==='close') out(['ok'=>ManagerConversationService::close((int)($data['conversation_id']??0),(int)$m['id'])]);
-if($action==='reopen') out(['ok'=>ManagerConversationService::reopen((int)($data['conversation_id']??0),(int)$m['id'])]);
+if($action==='release') out(ManagerConversationService::releaseResult((int)($data['conversation_id']??0),(int)$m['id']));
+if($action==='close') out(ManagerConversationService::closeResult((int)($data['conversation_id']??0),(int)$m['id']));
+if($action==='reopen') out(ManagerConversationService::reopenResult((int)($data['conversation_id']??0),(int)$m['id']));
+if($action==='lifecycle_state'){
+    $id=$data['conversation_id']??0;
+    $valid=(is_int($id)||(is_string($id)&&preg_match('/^[1-9][0-9]*$/D',$id)))
+        &&filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])!==false;
+    $state=$valid?ManagerConversationService::lifecycleState((int)$id,(int)$m['id']):null;
+    if(!$state)out(['ok'=>false,'error'=>'unavailable','error_message'=>'Диалог недоступен. Возможно, изменились права доступа. Обновите список диалогов.'],404);
+    out(['ok'=>true,'conversation_state'=>$state]);
+}
+if($action==='media_receipt'||$action==='media_cancel'){
+    require_once $baseDir . '/services/ManagerSendAttemptService.php';
+    if(!is_int($data['expected_manager_id']??null)||$data['expected_manager_id']<=0||$data['expected_manager_id']!==(int)$m['id'])out(['ok'=>false,'error'=>'actor_changed'],409);
+    $id=$data['operation_id']??null;$conversationId=$data['conversation_id']??null;
+    if(!is_string($id)||!is_int($conversationId))out(['ok'=>false,'error'=>'invalid_send_attempt'],400);
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    $result=$action==='media_receipt'?ManagerSendAttemptService::mediaReceipt((int)$m['id'],$conversationId,$id):ManagerSendAttemptService::mediaCancel((int)$m['id'],$conversationId,$id);
+    out($result,isset($result['attempt'])?200:409);
+}
+if($action==='send_receipt'||$action==='cancel_send_attempt'){
+    require_once $baseDir . '/services/ManagerSendAttemptService.php';
+    if(array_key_exists('expected_manager_id',$data)&&(!is_int($data['expected_manager_id'])||$data['expected_manager_id']!==(int)$m['id']))out(['ok'=>false,'error'=>'actor_changed'],409);
+    $id=$data['operation_id']??null;$conversationId=$data['conversation_id']??null;
+    if(!is_string($id)||!is_int($conversationId))out(['ok'=>false,'error'=>'invalid_send_attempt'],400);
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    $result=$action==='send_receipt'?ManagerSendAttemptService::receipt((int)$m['id'],$conversationId,$id):ManagerSendAttemptService::cancel((int)$m['id'],$conversationId,$id);
+    out($result,isset($result['attempt'])?200:409);
+}
 if($action==='send'){
-    $ok=ManagerOutboundService::send((int)($data['conversation_id']??0),(int)$m['id'],(string)($data['text']??''));
+    $draftId=is_string($data['ai_draft_id']??null)?$data['ai_draft_id']:null;
+    $calculation=null;
+    if(array_key_exists('calculation_intent_id',$data)||array_key_exists('calculation_part_index',$data)){
+        if(!is_int($data['expected_manager_id']??null)||$data['expected_manager_id']!==(int)$m['id'])out(['ok'=>false,'error'=>'actor_changed'],409);
+        if(!is_string($data['calculation_intent_id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$data['calculation_intent_id'])
+            ||!is_int($data['calculation_part_index']??null)||$data['calculation_part_index']<0||$data['calculation_part_index']>9
+            ||!array_key_exists('operation_id',$data))out(['ok'=>false,'error'=>'invalid_calculation_reference'],400);
+        $calculation=['intent_id'=>$data['calculation_intent_id'],'part_index'=>$data['calculation_part_index']];
+    }
+    if(array_key_exists('operation_id',$data)){
+        if(!is_string($data['operation_id'])||!is_int($data['conversation_id']??null)||!is_string($data['text']??null))out(['ok'=>false,'error'=>'invalid_send_attempt'],400);
+        // The operation journal serializes replay. A slow provider must not lock the manager's other requests.
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        $result=ManagerOutboundService::sendAttempt($data['conversation_id'],(int)$m['id'],$data['operation_id'],$data['text'],$draftId,$calculation);
+        out($result,isset($result['attempt'])?200:409);
+    }
+    $ok=ManagerOutboundService::send((int)($data['conversation_id']??0),(int)$m['id'],(string)($data['text']??''),$draftId);
     if($ok) out(['ok'=>true]);
     $failure=ManagerOutboundService::lastFailure();
     out(['ok'=>false,'error'=>'delivery_failed','failure'=>$failure,'error_message'=>$failure?ManagerOutboundService::failureNotice($failure):'Сообщение не доставлено'],409);

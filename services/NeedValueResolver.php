@@ -33,13 +33,16 @@ class NeedValueResolver
         }
 
         if ($field === 'adults') {
-            $value = AdultsParser::parse($text);
+            $value = AdultsParser::parse($text, true);
             return self::result($value !== null, $value, 'deterministic:adults_parser');
         }
 
         if ($field === 'children') {
             $value = ChildrenParser::parse($text);
-            return self::result($value !== null, $value, 'deterministic:children_parser');
+            $result = self::result($value !== null, $value, 'deterministic:children_parser');
+            $unsupported = $value === null ? ChildrenParser::unsupportedCount($text) : null;
+            if ($unsupported !== null) $result['unsupported_count'] = $unsupported;
+            return $result;
         }
 
         if ($field === 'child_ages') {

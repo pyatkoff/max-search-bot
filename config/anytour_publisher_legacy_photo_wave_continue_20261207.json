@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "operation": "hotel_publisher_legacy_photo_wave",
+  "rows": [
+    {
+      "hotel_id": 2458,
+      "source_publication_id": 1520,
+      "target_published_unixtime": 1763812738,
+      "target_caption_sha256": "096e004fa80c4368454655385a38c433254388d03a11dad41dc4c33b13a5d646",
+      "target_photo_marker_sha256": "ac94ce0480f2336729ba845be785effc529c42a2d8746678c96bb7666d33d05a",
+      "source_message_id": "686",
+      "target_message_id": "1272",
+      "next_caption": "✈️ Туры в Komandoo Island Resort & Spa\n📍 Атолл Лавиани, Мальдивы.\n\nРомантический островной курорт для взрослых 18+.\n🐠 Домашний риф и снорклинг у острова.\n✨ Песчаный пляж, уединение и спа.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "08a15627873c254da2698fb2de2e03f8c74e46a24657303e0ce2d99fa854d394",
+      "photo_from_current_source": true
+    },
+    {
+      "hotel_id": 12117,
+      "source_publication_id": 177,
+      "target_published_unixtime": 1764327066,
+      "target_caption_sha256": "347bd006cfc7098ef77e19e24ad1b0012d581f56a9df5546ef4883d7c6bd891e",
+      "target_photo_marker_sha256": "26d94e6a3504de8f79c2a1367c69a2b3fb2220c117187f92e62d3299b16c6865",
+      "source_message_id": "51",
+      "target_message_id": "1280",
+      "next_caption": "✈️ Туры в JAZ Bluemarine\n📍 Хургада, Египет.\n\nСемейный отель с просторными номерами.\n\n🏊 Три бассейна.\n💦 Есть аквапарк и детский бассейн.\n🧸 Детский клуб Jazy.\n🍽 Основной ресторан Zela’a работает с самообслуживанием.\n\nНа пляже мелководье. Рестораны Amaya, Corallo и Sofra оплачиваются отдельно.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "b9f24ffa5fca08bc36d9b05d3f0b64e47d186149a65cde8852e7fc06e2469ba2",
+      "photo_from_current_source": true
+    },
+    {
+      "hotel_id": 264,
+      "source_publication_id": 287,
+      "target_published_unixtime": 1764932688,
+      "target_caption_sha256": "f38f94b95759c80ccd5b8061aa8eac6d55d6c57869551514f410bc0a8d6dda66",
+      "target_photo_marker_sha256": "f66f26c6fae676135221d478155d9d382c0730f576da32fb9db5f2fd3dee07e9",
+      "source_message_id": "103",
+      "target_message_id": "1288",
+      "next_caption": "✈️ Туры в JAZ Dahabeya\n📍 Египет · Дахаб\n\nОсновной и детский бассейны.\n\n• Мини клуб для детей от 4 до 12 лет и игровая площадка.\n• Два ресторана и три бара, в том числе пляжный Sea Breeze.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "fadddc0cad9c2c7a40047efea06a0887072aea650578d362eac7730c8a104bb9",
+      "photo_from_current_source": true
+    },
+    {
+      "hotel_id": 267,
+      "source_publication_id": 293,
+      "target_published_unixtime": 1768045936,
+      "target_caption_sha256": "b6aa0f82708fdc5746ce0e392c589b7e807eb0f1f2efad518251e36868b19b44",
+      "target_photo_marker_sha256": "1d14d6dcdb03ca52d10b2802c9915ed98991ed1c1451a5fc4fe1beb794c5eedc",
+      "source_message_id": "109",
+      "target_message_id": "1317",
+      "next_caption": "✈️ Туры в Iberotel Makadi Beach by JAZ\n📍 Хургада, Египет.\n\nОтель в Мадинат Макади с садом и собственным песчаным пляжем 🐠\n\n🤿 У берега есть домашний риф для снорклинга.\n🧒 Мини-клуб для детей от 4 до 11 лет, игровая площадка и детский бассейн.\n🍽️ Четыре ресторана, среди них восточный Arabesque и пляжный ресторан.\n🎾 Теннис, тренажёрный зал и пляжный волейбол.\n\nℹ️ Для входа в море рекомендуют обувь для купания.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "034026a2e09d88c33c03861cbedb382d33a577171b8bc09a230e7dcc39648629",
+      "photo_from_current_source": true
+    },
+    {
+      "hotel_id": 1659,
+      "source_publication_id": 419,
+      "target_published_unixtime": 1769341352,
+      "target_caption_sha256": "9fbe8852f4492373003a8e3b5d1f3c9de58d2f8aac5335504acdcca1a1ece92e",
+      "target_photo_marker_sha256": "b4ac7baadddd39064f42c4f38a924d68e89b90b533d9b4a12305af6cbc954f1a",
+      "source_message_id": "165",
+      "target_message_id": "1350",
+      "next_caption": "✈️ Туры в TUI BLUE Sarigerme Park\n📍 Турция · Даламан\n\nПесчаный пляж с участком отеля.\n\n• Три бассейна.\n• Отель сезонный. Официальный сезон 2026 завершился 2 ноября.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "ffffd50582299c343f2839d42a50698142190b680383347a4a6e777ebbc4f3ea",
+      "photo_from_current_source": true
+    }
+  ]
+}

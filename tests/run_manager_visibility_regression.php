@@ -24,16 +24,17 @@ $passed=0;$failed=0;
 function mvCheck(string $name,bool $ok):void{global $passed,$failed;if($ok){echo "PASS  {$name}\n";$passed++;return;}echo "FAIL  {$name}\n";$failed++;}
 
 mvCheck('ordinary all queue includes unassigned plus own',strpos($service,"(c.manager_id IS NULL OR c.manager_id=?)")!==false);
-mvCheck('own-only restriction is only for non-admin',strpos($service,"if(!\$isAdmin){\$where[]='(c.manager_id IS NULL OR c.manager_id=?)'")!==false);
+mvCheck('own-only restriction is only for non-admin',strpos($service,"if(!\$isAdmin){\$sql.=' AND (c.manager_id IS NULL OR c.manager_id=?)'")!==false&&str_contains($service,'self::queuePredicate($queue,$managerId,$isAdmin,$args,$rawWaiting)'));
 mvCheck('admin manager filter is optional',strpos($service,"if(\$isAdmin && \$queue!=='mine')")!==false);
 mvCheck('admin unassigned filter exists',strpos($service,"\$managerFilter==='unassigned'")!==false);
 mvCheck('admin mine filter exists',strpos($service,"\$managerFilter==='mine'")!==false);
 mvCheck('api forwards manager filter only for admin',strpos($api,"\$isAdmin?(string)(\$data['manager_filter']??''):''")!==false);
-mvCheck('off-shift all queue falls back to mine only',strpos($api,"!\$isAdmin&&\$queue==='all'&&!ManagerAvailabilityService::isWorking")!==false);
+mvCheck('off-shift All keeps the same project-scoped conversation list',strpos($api,"!\$isAdmin&&\$queue==='all'&&!ManagerAvailabilityService::isWorking")===false);
+mvCheck('off-shift manual take is not gated by notification shift',strpos($api,"!\$isAdmin&&!ManagerAvailabilityService::isWorking")===false);
 mvCheck('off-shift waiting queue is not forcibly emptied',strpos($api,"\$counts['waiting']=['count'=>0,'unread'=>0]")===false);
-mvCheck('waiting queue includes taken conversations awaiting first reply',strpos($service,"\$queue==='attention' || \$queue==='waiting'")!==false && strpos($service,"awaitingFirstReplySql('c')")!==false);
+mvCheck('waiting queue includes taken conversations awaiting first reply',strpos($service,"\$queue==='attention'||\$queue==='waiting'")!==false && strpos($service,"awaitingFirstReplySql('c')")!==false);
 mvCheck('awaiting first reply requires manager outbound after latest request',strpos($service,"mr.sender_type='manager'")!==false && strpos($service,"mr.created_at>=")!==false);
-mvCheck('urgent queue keeps ordinary manager scoped to own assignment',strpos($service,"if(!\$isAdmin){\$where[]='(c.manager_id IS NULL OR c.manager_id=?)';\$args[]=\$managerId;}")!==false);
+mvCheck('urgent queue keeps ordinary manager scoped to own assignment',strpos($service,"if(!\$isAdmin){\$sql.=' AND (c.manager_id IS NULL OR c.manager_id=?)';\$args[]=\$managerId;}")!==false);
 mvCheck('urgent queue exposes latest request and awaiting marker',strpos($service,' AS manager_request_at,CASE WHEN ')!==false && strpos($service,' AS awaiting_first_reply')!==false);
 mvCheck('urgent queue sorts oldest manager request first',strpos($service,"COALESCE(manager_request_at,c.last_message_at,c.started_at) ASC")!==false);
 
@@ -43,17 +44,19 @@ mvCheck('working status writes audit',strpos($availability,'AuditLogService::rec
 mvCheck('manager and project admin writes audit',substr_count($admin,'AuditLogService::record')>=2);
 mvCheck('routing writes audit',substr_count($routing,'AuditLogService::record')>=2);
 mvCheck('admin snapshot keeps directory when priority surface fails',strpos($api,"try{\n        \$admin['priority']=ManagerPriorityService::snapshot()")!==false && strpos($api,"\$admin['priority_available']=false")!==false && strpos($api,"\$admin['priority']=['rules'=>[],'rule_types'=>[]]")!==false);
-mvCheck('admin UI disables only priority controls when priority snapshot is unavailable',strpos($adminJs,'priorityAvailable:false')!==false && strpos($adminJs,'S.priorityAvailable=S.data.priority_available===true')!==false && strpos($adminJs,"['ruleManager','ruleType','ruleValue','ruleBonus','ruleComment','ruleActive','saveRule']")!==false && strpos($adminJs,'el.disabled=!priorityAvailable')!==false);
-mvCheck('admin UI explains priority outage while keeping manager directory rendering independent',strpos($adminJs,'Правила приоритета временно недоступны. Менеджеры и проекты продолжают работать.')!==false && strpos($adminJs,"$('managers').innerHTML=(d.managers||[])")!==false && strpos($adminJs,"if(!S.priorityAvailable||$('saveRule').disabled)return")!==false);
+mvCheck('admin UI isolates priority availability from fresh project and manager catalogs',strpos($adminJs,'priorityAvailable:false')!==false && strpos($adminJs,"data.priority_available===true")!==false && strpos($adminJs,"['ruleManager','ruleType','ruleValue','ruleBonus','ruleComment','ruleActive']")!==false && strpos($adminJs,"el.disabled=!S.priorityAvailable")!==false && strpos($adminJs,"projectsReady&&managersReady&&S.projectSelectionValid")!==false);
+mvCheck('admin UI renders priority failures independently without claiming unverified manager health',strpos($adminJs,"sectionView('priority'")!==false && strpos($adminJs,"$('managers').innerHTML=sectionView('managers'")!==false && strpos($adminJs,"Менеджеры и проекты продолжают работать")===false && strpos($adminJs,"if(!S.priorityAvailable||$('saveRule').disabled)return")!==false);
 mvCheck('canonical manager entrypoint owns workspace markup',strpos($workspace,'id="workspaceRoot"')!==false && !is_file($base.'/manager/workspace-v2.php'));
 mvCheck('explicit index URL canonicalizes to root without network redirect',strpos($workspaceJs,'history.replaceState')!==false && strpos($workspaceJs,'/\\/index\\.php$/')!==false && strpos($workspaceJs,'workspace-v2')===false && strpos($workspaceJs,'location.replace(')===false);
-mvCheck('Workspace contains admin settings link',strpos($workspace,'id="adminLink"')!==false && strpos($workspace,'href="admin.php"')!==false && strpos($workspace,'Настройки и менеджеры')!==false);
+mvCheck('Workspace contains presentation-specific admin settings link',strpos($workspace,'id="adminLink"')!==false && strpos($workspace,"\$manager2?'/manager2/admin.php':'admin.php'")!==false && strpos($workspace,'Настройки и менеджеры')!==false);
 mvCheck('Workspace admin settings link starts hidden',strpos($workspace,'id="adminLink" class="actionBtn hidden"')!==false);
 mvCheck('Workspace admin settings link is role gated',strpos($workspaceJs,"adminLink.classList.toggle('hidden',S.manager.role!=='admin')")!==false);
 mvCheck('Workspace registers manager service worker',strpos($workspaceNotifications,"serviceWorker.register('sw.js'")!==false);
-mvCheck('Workspace notification click opens exact conversation',strpos($workspaceNotifications,"data.type==='OPEN_CONVERSATION'")!==false && strpos($workspaceNotifications,'WorkspaceV2Conversation?.open(Number(data.conversationId))')!==false);
-mvCheck('server push includes project source and channel context',strpos($managerPush,"\$c['project_name']??\$c['project_key']")!==false && strpos($managerPush,"\$c['source_name']")!==false && strpos($managerPush,"\$c['channel']")!==false);
-mvCheck('server push includes customer/body context',strpos($managerPush,"'body'=>(\$ctx?implode(' · ',\$ctx).' — ':'').\$body")!==false);
+mvCheck('Workspace notification click uses canonical startup and conversation owners',strpos($workspaceNotifications,"data.type==='OPEN_CONVERSATION'")!==false && strpos($workspaceNotifications,'openNotificationConversation?.(Number(data.conversationId))')!==false && strpos($workspaceJs,'WorkspaceV2Conversation?.open(id,{preserveHistory:true')!==false);
+require_once $base.'/services/ManagerPushPresentation.php';
+$pushView=ManagerPushPresentation::conversation(['id'=>42,'display_name'=>'Клиент','project_name'=>'ANEX','project_key'=>'anex','source_name'=>'max_anytour_spb','source_key'=>'max_anytour_spb','channel'=>'max'],'Новое сообщение в заявке',['text'=>'Подскажите про отель','metadata_json'=>'{"type":"message"}']);
+mvCheck('server push includes human project channel and customer context without a technical source key',$pushView['title']==='Клиент · MAX · ANEX'&&!str_contains(json_encode($pushView),'max_anytour_spb'));
+mvCheck('server push delegates actual customer preview and retains its conversation target',str_contains($managerPush,'ManagerPushPresentation::conversation($c,$body,$incoming,$context)')&&$pushView['body']==='Подскажите про отель'&&$pushView['conversationId']===42&&$pushView['url']==='./');
 mvCheck('service worker targets exact conversation',strpos($serviceWorker,"conversationId:Number(data.conversationId||0)")!==false && strpos($serviceWorker,"postMessage({type:'OPEN_CONVERSATION',conversationId})")!==false);
 mvCheck('audit table is versioned migration',strpos($auditMigration,'CREATE TABLE IF NOT EXISTS admin_audit_log')!==false);
 mvCheck('production snapshot exposes entry-channel attribution',strpos($productionSnapshot,"'recent_entry_attribution'=>[]")!==false && strpos($productionSnapshot,"entry_channel IS NOT NULL AND entry_channel<>''")!==false);
@@ -62,7 +65,7 @@ mvCheck('priority diagnostics only tail bounded structured log',strpos($producti
 mvCheck('production gate checks deployed sha',strpos($diagnostics,'production_sha_mismatch')!==false);
 mvCheck('production gate checks migration health',strpos($diagnostics,'migration_health_failed')!==false);
 mvCheck('production gate checks manager visibility',strpos($diagnostics,'manager_visibility_health_failed')!==false);
-mvCheck('live diagnostics waits for current deployed sha',strpos($liveDiagnostics,'Wait for production SHA')!==false && strpos($liveDiagnostics,'EXPECTED_SHA: ${{ github.sha }}')!==false);
+mvCheck('live diagnostics waits for pinned deployed sha',strpos($liveDiagnostics,'Wait for production SHA')!==false && strpos($liveDiagnostics,'EXPECTED_SHA: ${{ steps.source.outputs.sha }}')!==false);
 mvCheck('live diagnostics fails stale production sha',strpos($liveDiagnostics,'production_sha_mismatch')!==false);
 
 // Synthetic reproduction of the Sept21 capped-count false alarm. No live IDs.
@@ -99,7 +102,7 @@ $badTimes=$mine;$badTimes[0]['last_message_at']='';
 mvCheck('malformed page timestamps cannot excuse missing rows',ManagerVisibilityHealth::assess($working,$badTimes,$mine,[$row(401,null,'2026-09-20 10:00:00')])['ok']===false);
 mvCheck('malformed sample IDs fail closed',ManagerVisibilityHealth::assess($working,[['id'=>0]],[],[])['ok']===false);
 mvCheck('duplicate sample IDs fail closed',ManagerVisibilityHealth::assess($working,[$row(1,7),$row(1,7)],[],[])['ok']===false);
-mvCheck('off-shift expectation remains unchanged',ManagerVisibilityHealth::assess(['is_working'=>false],[],[],[$row(1,null)])['ok']===true);
+mvCheck('off-shift missing waiting conversation remains a visibility defect',ManagerVisibilityHealth::assess(['is_working'=>false],[],[],[$row(1,null)])['ok']===false);
 $before=[$all,$mine,$waiting];ManagerVisibilityHealth::assess($working,$all,$mine,$waiting);
 mvCheck('assessment never mutates source lists',$before===[$all,$mine,$waiting]);
 mvCheck('assessment returns only aggregate evidence',!str_contains(json_encode($check),'manager_id')&&!str_contains(json_encode($check),'last_message_at'));

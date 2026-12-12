@@ -27,6 +27,7 @@ class MaxSearchApi {
     public static function formatSavedData(array $saved): array { return []; }
     public static function saveLastValue($chatId,$status,$value){ self::$lastValues[$status]=$value; return true; }
     public static function getAiSearchContext($chatId): array { return []; }
+    public static function getEditMode($chatId): string { return ''; }
 }
 require_once __DIR__ . '/../services/MissingFieldQuestionService.php';
 
@@ -37,6 +38,12 @@ $m = new MissingQuestionTestMessenger();
 IntegrationRegistry::resetForTests($m,null,null);
 
 mfqCheck('city question', MissingFieldQuestionService::question('city'), 'Из какого города планируете вылет?');
+$cityRecovery = MissingFieldQuestionService::question('city', ['unresolved_city'=>true]);
+mfqCheck('unresolved departure explains the failed selection', str_contains($cityRecovery, 'Не получилось принять этот город'), true);
+mfqCheck('unresolved departure offers existing manager request', str_contains($cityRecovery, '«Позвать менеджера»'), true);
+mfqCheck('unresolved departure does not claim flights are unavailable', str_contains($cityRecovery, 'нет вылетов'), false);
+mfqCheck('departure recovery never replaces another missing question',
+    MissingFieldQuestionService::question('country', ['unresolved_city'=>true]), 'Куда хотите поехать?');
 mfqCheck('country default question', MissingFieldQuestionService::question('country'), 'Куда хотите поехать?');
 mfqCheck('country explicit question', MissingFieldQuestionService::question('country',['country_explicit'=>true]), 'В какую страну хотите поехать?');
 mfqCheck('month-only date question', MissingFieldQuestionService::question('date',['month_only'=>true]), 'Подскажите ориентировочную дату вылета в этом месяце — например, в начале, середине или конце.');
@@ -75,6 +82,16 @@ mfqCheck('second completed check in same session does not repeat optional budget
 MaxSearchApi::$lastValues = [];
 NeedProgressionService::advance(321);
 mfqCheck('fresh start boundary can offer optional budget again', count($m->sent), $optionalBefore + 2);
+
+
+mfqCheck('named-month interval requests an agreed departure, not an endpoint',
+    MissingFieldQuestionService::question('date',['ambiguous_range'=>true]),
+    'Поняла, подходят даты в указанном диапазоне. Не буду выбирать день за вас. Для первого просмотра на сайте напишите удобное число из диапазона; для сравнения дат — «Позвать менеджера».');
+mfqCheck('flexible month offers approximate start without claiming exact departure',
+    MissingFieldQuestionService::question('date',['flexible_month'=>true]),
+    'Поняла, подойдёт любой день указанного месяца. Для первого просмотра на сайте нужна ориентировочная дата, а не окончательное ограничение поездки. Напишите «начало», «середина» или «конец» месяца. Для сравнения цен за весь месяц — «Позвать менеджера».');
+mfqCheck('range copy does not invent the user-selected day',
+    str_contains(MissingFieldQuestionService::question('date',['ambiguous_range'=>true]),'Вы выбрали'), false);
 
 IntegrationRegistry::resetForTests();
 ProjectConfig::resetForTests(null);

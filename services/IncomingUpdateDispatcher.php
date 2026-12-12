@@ -30,7 +30,13 @@ class IncomingUpdateDispatcher
 
         ConversationRecorder::inbound($incoming);
         ConversationAttributionService::syncByChat($platform,$chatId);
+        MetrikaConversionGoalService::observeIncoming($incoming);
         MetrikaConversionGoalService::customerActivity($platform,$chatId,$type);
+        // Preferences are independent of AI/manager ownership. The application
+        // acknowledges the native callback and the action preserves routing/state.
+        if ($type === 'callback' && str_starts_with((string)($incoming['callback_data'] ?? ''), 'tour_like_')) {
+            return $this->application->dispatch($incoming);
+        }
         if (SourceHandlingService::handle($incoming)) {
             DiagnosticLogger::log('incoming_dispatch','source_handling',['platform'=>$platform,'type'=>$type],$chatId);
             return true;
@@ -54,12 +60,13 @@ class IncomingUpdateDispatcher
                         ConversationControlService::resumeAiByChat($platform, $chatId, 'handoff_cancelled');
                         $allow = true;
                     }
-                } elseif ($type === 'message' && class_exists('MaxSearchApi')) {
-                    try { $allow = MaxSearchApi::getCurentStatus($chatId) == MaxSearchApi::$statusPhone; } catch (Throwable $ignored) {}
                 }
             }
 
             if (!$allow) {
+                if (class_exists(ManagerAutomaticDraftDispatch::class, false)) {
+                    ManagerAutomaticDraftDispatch::beforeManagerPush((int)$ownership['id']);
+                }
                 ManagerPushService::notifyConversation((int)$ownership['id'], $status === 'manager' ? 'Клиент ответил в вашем диалоге' : 'Новое сообщение в заявке', in_array($type, ['message','contact'], true) ? (string)($incoming['message_id'] ?? '') : '');
                 DiagnosticLogger::log('incoming_dispatch','manager_owned',['platform'=>$platform,'type'=>$type,'status'=>$status],$chatId);
                 return true;

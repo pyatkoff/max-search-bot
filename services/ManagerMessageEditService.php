@@ -3,15 +3,15 @@ require_once __DIR__.'/ManagerMessageEditPolicy.php';
 require_once __DIR__.'/ManagerConversationService.php';
 require_once __DIR__.'/ConversationDb.php';
 require_once __DIR__.'/ConversationControlService.php';
-require_once __DIR__.'/../integrations/MaxMessengerAdapter.php';
-require_once __DIR__.'/../integrations/TelegramMessengerAdapter.php';
+require_once __DIR__.'/ProjectMaxMessengerFactory.php';
+require_once __DIR__.'/ProjectTelegramMessengerFactory.php';
 
 class ManagerMessageEditService
 {
     public static function editableForConversation(int $conversationId,int $managerId): array
     {
         if($conversationId<=0||$managerId<=0) return [];
-        if(!ManagerConversationService::detail($conversationId,$managerId)) return [];
+        if(!ManagerConversationService::visibleConversation($conversationId,$managerId)) return [];
         try{
             $pdo=ConversationDb::connection();
             $q=$pdo->prepare("SELECT id,metadata_json FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager' AND created_at>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE ORDER BY id DESC LIMIT 30");
@@ -47,16 +47,17 @@ class ManagerMessageEditService
             $channel=(string)$policy['channel'];
             if($attachments && $channel==='max') return ['ok'=>false,'error'=>'media_edit_not_supported'];
 
-            $detail=ManagerConversationService::detail((int)$policy['conversation_id'],$managerId);
-            if(!$detail) return ['ok'=>false,'error'=>'conversation_not_found'];
-            $conversation=(array)$detail['conversation'];
+            $conversation=ManagerConversationService::visibleConversation((int)$policy['conversation_id'],$managerId);
+            if(!$conversation) return ['ok'=>false,'error'=>'conversation_not_found'];
             $safe=htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 
             if($channel==='max'){
-                $adapter=new MaxMessengerAdapter(null,null,'manager',null,false);
+                $adapter=ProjectMaxMessengerFactory::forConversation($conversation,'manager');
+                if(!$adapter) return ['ok'=>false,'error'=>'connection_unavailable'];
                 if(!$adapter->editText((string)$policy['external_message_id'],$safe)) return ['ok'=>false,'error'=>'provider_edit_failed'];
             } elseif($channel==='telegram'){
-                $adapter=new TelegramMessengerAdapter(null,'manager',false);
+                $adapter=ProjectTelegramMessengerFactory::forConversation($conversation,'manager');
+                if(!$adapter) return ['ok'=>false,'error'=>'connection_unavailable'];
                 $edited=$attachments
                     ? $adapter->editCaption($conversation['external_chat_id'],(int)$policy['external_message_id'],$safe)
                     : $adapter->editText($conversation['external_chat_id'],(int)$policy['external_message_id'],$safe);

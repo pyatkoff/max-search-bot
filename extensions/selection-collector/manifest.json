@@ -1,0 +1,76 @@
+{
+  "manifest_version": 3,
+  "name": "AnyTour — в подборку",
+  "version": "0.6.11",
+  "description": "Импорт отображённых предложений FUN&SUN, ограниченного ANEX и снимков Tourvisor в одну подборку Manager2.",
+  "permissions": [
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://b2b.fstravel.com/search_tour*",
+    "https://agent.anextour.ru/search/tour*",
+    "https://pro.tourvisor.ru/search*",
+    "https://app.anytoour.ru/manager/tour-selection-collector.php*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Подборка AnyTour"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://b2b.fstravel.com/search_tour*"
+      ],
+      "js": [
+        "collector-client.js",
+        "funsun.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://agent.anextour.ru/search/tour*"
+      ],
+      "js": [
+        "collector-client.js",
+        "anex.js",
+        "anex-content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://pro.tourvisor.ru/search*"
+      ],
+      "js": [
+        "collector-client.js",
+        "tourvisor.js",
+        "tourvisor-content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://app.anytoour.ru/manager/tour-selection-collector.php*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

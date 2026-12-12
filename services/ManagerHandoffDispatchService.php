@@ -13,7 +13,8 @@ class ManagerHandoffDispatchService
 {
     public static function shouldQueueWaiting(bool $sent, bool $withinWorkingHours): bool
     {
-        return $sent && $withinWorkingHours;
+        // Explicit manager intent is independent of clock and confirmation delivery.
+        return true;
     }
 
     /**
@@ -25,14 +26,22 @@ class ManagerHandoffDispatchService
         string $platform,
         $chatId,
         array $payload = [],
-        ?callable $markWaiting = null
+        ?callable $markWaiting = null,
+        ?bool &$created = null
     ): bool {
+        $created = false;
+        if (array_key_exists('queue_applied', $handoff)) return (bool)$handoff['queue_applied'];
         if (empty($handoff['queue_waiting'])) return false;
         if ($markWaiting !== null) return (bool)$markWaiting($platform, $chatId, $payload);
-        return ConversationControlService::markWaitingByChat($platform, $chatId, $payload);
+        return ConversationControlService::markWaitingByChat($platform, $chatId, $payload, $created);
     }
 
-    public static function dispatch($chatId, string $platform, string $name = '', bool $fromTours = false, ?int $now = null): array
+    public static function sourceEntryText(?int $now = null): string
+    {
+        return ManagerRequestService::sourceEntryMessageText(ManagerAvailabilityService::withinWorkingHours($now));
+    }
+
+    public static function dispatch($chatId, string $platform, string $name = '', bool $fromTours = false, ?int $now = null, bool $sourceEntry = false): array
     {
         $platform = strtolower(trim($platform));
         $conversation = ConversationControlService::statusByChat($platform, $chatId);
@@ -47,35 +56,39 @@ class ManagerHandoffDispatchService
             }
         }
 
-        if ($withinWorkingHours) {
-            // During the workday the manager request itself is the primary conversion.
-            // Availability is an operational hint, not a reason to block the handoff on phone.
-            // If nobody replies, the existing delayed fallback offers phone after 5 minutes.
-            $model = ManagerRequestService::prepare($chatId, $name, $fromTours);
-            MaxSearchApi::deletePrevMessage($chatId);
-            $buttons = [[['text'=>'↩️ Вернуться','callback_data'=>(string)$model['back_callback']]]];
-            $sent = IntegrationRegistry::messenger()->sendWithButtons(
-                $chatId,
-                (string)($managerAvailable ? $model['online_text'] : $model['working_wait_text']),
-                $buttons
-            );
-        } else {
-            // Outside working hours phone remains optional and the copy is explicit about
-            // the next working period; self-service/tours remain available via Back.
-            // This is a deferred contact offer, not an active manager queue request.
-            $sent = DialogueView::managerRequest(
-                $chatId,
-                $name,
-                $fromTours,
-                true
-            );
-        }
-
-        return [
-            'sent'=>(bool)$sent,
+        // Persist intent before claim preparation or any external customer send.
+        $created = false;
+        $queued = self::applyQueueDecision(['queue_waiting'=>true], $platform, $chatId, [
+            'source'=>'manager_dispatch',
             'manager_available'=>$managerAvailable,
             'within_working_hours'=>$withinWorkingHours,
-            'queue_waiting'=>self::shouldQueueWaiting((bool)$sent, $withinWorkingHours),
-        ];
+        ], null, $created);
+        $result = ['sent'=>false, 'manager_available'=>$managerAvailable,
+            'within_working_hours'=>$withinWorkingHours, 'queue_waiting'=>true,
+            'queue_applied'=>$queued];
+        if (!$queued) return $result;
+        if (!$created) {
+            $result['sent'] = true; // Already handed off: no duplicate confirmation or push.
+            return $result;
+        }
+
+        try {
+            $model = ManagerRequestService::prepare($chatId, $name, $fromTours);
+            MaxSearchApi::deletePrevMessage($chatId);
+            $buttons = [[['text'=>'Вернуться к боту · отменить ожидание','callback_data'=>(string)$model['back_callback']]]];
+            if ($withinWorkingHours) {
+                $text = (string)($managerAvailable ? $model['online_text'] : $model['working_wait_text']);
+            } else {
+                $text = (string)$model['outside_hours_text'];
+            }
+            if ($sourceEntry) {
+                $text = ManagerRequestService::sourceEntryMessageText($withinWorkingHours);
+            }
+            $result['sent'] = (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId, $text, $buttons);
+        } catch (Throwable $ignored) {
+            // A failed acknowledgement must never undo or hide the saved request.
+            $result['sent'] = false;
+        }
+        return $result;
     }
 }

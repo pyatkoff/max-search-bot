@@ -7,6 +7,8 @@ require_once __DIR__ . '/../services/IntegrationRegistry.php';
 require_once __DIR__ . '/../services/DiagnosticLogger.php';
 require_once __DIR__ . '/../services/ProjectConfig.php';
 require_once __DIR__ . '/../services/TelegramStartSourceResolver.php';
+require_once __DIR__ . '/../services/TelegramBusinessArchiveRuntime.php';
+if (is_file(__DIR__.'/../services/ChannelPostEntryService.php')) require_once __DIR__.'/../services/ChannelPostEntryService.php';
 
 class TelegramWebhookHandler
 {
@@ -21,6 +23,14 @@ class TelegramWebhookHandler
         ?IncomingUpdateDispatcher $dispatcher = null,
         ?TelegramMessengerAdapter $messenger = null
     ): bool {
+        if (TelegramDialogueNormalizer::isBusinessUpdate($update)) {
+            TelegramBusinessArchiveRuntime::receive($update);
+            return true;
+        }
+        if (class_exists('ChannelPostRuntime')&&ChannelPostIncomingAdapter::isChannelUpdate('telegram',$update)) {
+            $result=ChannelPostRuntime::receive('telegram',$update);
+            return !empty($result['recognized']);
+        }
         $incoming = TelegramIncomingAdapter::fromUpdate($update);
         if (!$incoming) {
             DiagnosticLogger::log('telegram_webhook', 'ignored_update', [
@@ -29,7 +39,28 @@ class TelegramWebhookHandler
             return false;
         }
 
+        // Dedicated selection entries must precede ordinary source/start effects.
+        if (($incoming['type']??'')==='message' && preg_match('~\A/start(?:@[A-Za-z0-9_]+)?\s+(?:ts_|s3_)\S*\s*\z~u',trim((string)($incoming['text']??'')))) {
+            require_once __DIR__.'/../services/TourSelectionBotEntryService.php';
+            IntegrationRegistry::useMessenger($messenger ?: new TelegramMessengerAdapter());
+            return TourSelectionBotEntryService::handle($incoming);
+        }
+
         $incoming['source_key'] = TelegramStartSourceResolver::resolve($incoming);
+        $postPayload=class_exists('ChannelPostEntryService')?ChannelPostEntryService::telegramPayload($incoming):'';
+        $post=$postPayload!==''?ChannelPostEntryService::resolve('telegram',$postPayload):null;
+        if ($postPayload!=='') {
+            if (ChannelPostEntryService::prepareTelegramEntry($incoming,$post)) {
+                ChannelPostEntryService::record('telegram',$incoming['user']['chat_id']??0,$post,ChannelPostEntryService::eventKey('telegram',$update));
+                return true;
+            }
+            if ($post) {
+                $incoming['source_key']=$post['source_key'];
+                $incoming['entry_kind']='channel_post';
+                require_once __DIR__.'/../services/SourceQualificationPrompt.php';
+                $incoming['source_post_context']=SourceQualificationPrompt::publicationContext($post);
+            }
+        }
 
         $messenger = $messenger ?: new TelegramMessengerAdapter();
         IntegrationRegistry::useMessenger($messenger);
@@ -47,6 +78,7 @@ class TelegramWebhookHandler
         }
 
         $handled = $dispatcher->dispatch($incoming);
+        if ($postPayload!=='') ChannelPostEntryService::record('telegram',$incoming['user']['chat_id']??0,$post,ChannelPostEntryService::eventKey('telegram',$update));
         DiagnosticLogger::log('telegram_webhook', $handled ? 'handled' : 'ignored', [
             'update_id'=>$update['update_id'] ?? null,
             'type'=>$incoming['type'] ?? '',
