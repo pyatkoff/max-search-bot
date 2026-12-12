@@ -1631,3 +1631,29 @@ base('Manager3 slow list reload keeps keyboard focus without admitting repeats o
   await expect(page.locator('.m3in-row')).toHaveCount(26);
   await expect(page.locator('#outside')).toBeFocused();
 });
+
+for(const removed of [false,true]){
+  base('Manager3 reload respects focus moved outside while the selected row '+(removed?'disappears':'returns'),async({page})=>{
+    await openInbox(page,1080);
+    await page.locator('.m3in-row').first().click();
+    await expect(page.locator('.m3in-history')).toContainText('Вопрос 1');
+    await page.evaluate(removed=>{
+      if(removed) rows.shift();
+      window.waitForList=true;
+    },removed);
+    const refresh=page.locator('.m3in-refresh');
+    await refresh.press('Enter');
+    await expect(refresh).toBeDisabled();
+    await page.evaluate(()=>{
+      const other=document.createElement('button');
+      other.id='outside';
+      document.body.append(other);
+      other.focus();
+      finishList();
+    });
+    if(removed) await expect(page.locator('.m3in-notice')).toContainText('Диалога больше нет');
+    else await expect(page.locator('.m3in-return')).toContainText('Гость 1');
+    expect(await page.evaluate(()=>document.activeElement.id)).toBe('outside');
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[1]]);
+  });
+}

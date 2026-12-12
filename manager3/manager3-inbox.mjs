@@ -175,16 +175,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       (more?'Загружены первые '+rows.length+' диалогов. ':'')+
       (attentionOnly && matches.length?'Фильтр «'+criterion+'».':'');
     if (restore && anchor!==null) {
+      // A delayed response must not pull focus out of settings or another control.
+      const restoreFocus=doc.activeElement===doc.body || doc.activeElement===reload;
       const target=visible.get(matches.find(row=>row.id===anchor));
       if (target) {
         target.classList.add('m3in-return');
-        target.focus({preventScroll:true});
+        if (restoreFocus) target.focus({preventScroll:true});
         target.scrollIntoView({block:'nearest'});
       } else {
         list.scrollTop=0;
         const filtered=rows.some(row=>row.id===anchor);
         notice.textContent=(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ')+notice.textContent;
-        search.focus({preventScroll:true});
+        if (restoreFocus) search.focus({preventScroll:true});
       }
       anchor=null;
     }
