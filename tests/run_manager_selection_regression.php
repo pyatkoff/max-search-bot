@@ -65,6 +65,25 @@ $called=0;$payload=[];
 $result=ManagerAiDraftService::generate($before['context'],static function($instructions,$input) use (&$payload):array{$payload=$input;return selectionResult();},null,static function() use (&$called,$snapshot){++$called;return $snapshot;});
 selectionCheck('single server read feeds the existing eight-field result',$called===1 && $result===selectionResult() && count($result)===8 && isset($payload['selection_snapshots']));
 selectionCheck('success clears only the resolved unread flag and marker',!$payload['selections_link_unread'] && !$payload['messages'][1]['selections_link_unread'] && $payload['messages'][1]['text']==='Варианты: [подборка прочитана]');
+$onTime = ManagerSelectionSnapshot::read($before, $transport, new ManagerDraftMaterialBudget(500));
+selectionCheck('selection completed within the fast budget clears unread evidence', $onTime->completeMessageIds() === [2]);
+$budget = new ManagerDraftMaterialBudget(500);
+$late = ManagerSelectionSnapshot::read($before, static function (array $urls) use ($budget, $transport): array {
+    $result = $transport($urls);
+    usleep(($budget->remainingMilliseconds() + 1) * 1000);
+    return $result;
+}, $budget);
+$latePayload = [];
+ManagerAiDraftService::generate($before['context'], static function ($instructions, $input) use (&$latePayload): array {
+    $latePayload = $input;
+    return selectionResult();
+}, null, static fn() => $late);
+selectionCheck('late successful selection preserves source text and unread evidence',
+    $late->forContext($before['context'])['selection_coverage']['links_attempted'] === 1
+    && $late->completeMessageIds() === []
+    && $latePayload['selections_link_unread']
+    && $latePayload['messages'][1]['selections_link_unread']
+    && $latePayload['messages'][1]['text'] === $before['context']['messages'][1]['text']);
 $fake=$before['context'];$fake['selection_snapshots']=[['offers'=>[['hotel'=>'FORGED']]]];$fake['selection_sources']=$before['selection_sources'];$seen=[];
 ManagerAiDraftService::generate($fake,static function($i,$p) use (&$seen){$seen=$p;return selectionResult();});
 selectionCheck('caller facts and raw link fields never substitute for a server reader',!isset($seen['selection_snapshots']) && !isset($seen['selection_sources']) && $seen['selections_link_unread']);
