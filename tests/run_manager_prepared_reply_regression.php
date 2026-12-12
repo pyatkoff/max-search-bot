@@ -53,6 +53,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
     public ?Closure $beforeQuietGate = null;
+    public ?Closure $beforeM3OpenCheck = null;
 
     public function __construct()
     {
@@ -98,6 +99,11 @@ final class PreparedReplyPdo extends PDO
         if ($this->beforeInputAnnotation !== null && str_starts_with($sql,'UPDATE manager_prepared_replies SET customer_input_revision=')){$callback=$this->beforeInputAnnotation;$this->beforeInputAnnotation=null;$callback($this);}
         if ($this->beforeOpenBindingRead !== null && str_starts_with($sql,"SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=?")){$callback=$this->beforeOpenBindingRead;$this->beforeOpenBindingRead=null;$callback($this);}
         if ($this->beforeAiInboxConfirmation !== null && str_starts_with($sql,'SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,v.role,')){$callback=$this->beforeAiInboxConfirmation;$this->beforeAiInboxConfirmation=null;$callback($this);}
+        if ($this->beforeM3OpenCheck !== null && str_starts_with($sql,'SELECT 1 FROM conversations c WHERE c.id=?')) {
+            $change=$this->beforeM3OpenCheck;
+            $this->beforeM3OpenCheck=null;
+            $change($this);
+        }
         if ($this->beforeQuietGate!==null&&str_starts_with($sql,'SELECT m.id,m.metadata_json,c.status FROM conversations'))($this->beforeQuietGate)($this);
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
         $this->executed[] = $sql;
@@ -978,7 +984,11 @@ function preparedReplyManager3Read(): void
     $probeQueries=array_slice($pdo->executed,$start);
     preparedReplyCheck('M3 pending probe checks cache metadata without reading any message content',
         !array_filter($probeQueries,static fn(string $sql):bool=>(bool)preg_match('/\b(?:FROM|JOIN)\s+messages\b/i',$sql))
-        && count(array_filter($probeQueries,static fn(string $sql):bool=>str_contains($sql,'FROM manager_prepared_replies')))===1);
+        && count(array_filter($probeQueries,static fn(string $sql):bool=>str_contains($sql,'manager_prepared_replies')))===1);
+    preparedReplyCheck('M3 samples job flags with the open check and independently rechecks the chat',
+        count(array_filter($probeQueries,static fn(string $sql):bool=>str_contains($sql,'FROM conversations c')
+            && str_contains($sql,'JOIN manager_prepared_replies') && str_contains($sql,'c.closed_at IS NULL')))===1
+        && count(array_filter($probeQueries,static fn(string $sql):bool=>str_contains($sql,'c.closed_at IS NULL')))===2);
     $checks=0;
     preparedReplyCheck('M3 empty probe still refuses a session change after the negative lookup',
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;},true)===null&&$checks===2);
@@ -1017,6 +1027,11 @@ function preparedReplyManager3Read(): void
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;})===null&&$checks===2);
     preparedReplyCheck('M3 audit has zero business or cache writes',
         $writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0&&$before===preparedReplySourceState($pdo));
+    $pdo->beforeM3OpenCheck=static fn(PreparedReplyPdo $db)=>$db->mutate('UPDATE conversations SET manager_id=2 WHERE id=101');
+    preparedReplyCheck('M3 refuses a ready reply reassigned after the final header read',
+        $probe()===null && $pdo->beforeM3OpenCheck===null && (int)$pdo->query('SELECT manager_id FROM conversations WHERE id=101')->fetchColumn()===2);
+    $pdo->mutate('UPDATE conversations SET manager_id=1 WHERE id=101');
+    preparedReplyCheck('M3 ready reply remains readable on a stable assignment',$probe()===$result);
     $pdo->mutate("UPDATE manager_prepared_replies SET expires_at='2001-01-01 00:00:00'");
     $start=count($pdo->executed);
     preparedReplyCheck('M3 expired reply skips message reads and keeps the empty probe indistinguishable',
@@ -1089,12 +1104,27 @@ function preparedReplyManager3Read(): void
     $result=$read();
     preparedReplyCheck('M3 prefers a valid recording receipt to a local wall clock',
         $result['messages'][1]['created_at']===gmdate('Y-m-d\TH:i:s\Z',$recorded));
-    if(!PreparedReplyPdo::$mysqlFixture){
-        $pdo->mutate('DROP TABLE manager_prepared_replies');
-        $result=$read();
-        preparedReplyCheck('M3 history survives an unavailable suggestion store',
-            count($result['messages']??[])===2&&$result['ghost_audit']===null);
-    }
+    preparedReplyCheck('M3 empty job table keeps an open chat visible on a probe',$probe()===$empty);
+    $checks=0;
+    $closed=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo):int{
+        if(++$checks===2)$pdo->mutate("UPDATE conversations SET closed_at='2026-10-19 11:00:00' WHERE id=101");
+        return 2;
+    },true);
+    preparedReplyCheck('M3 empty probe refuses a chat closed while waiting for the session',$closed===null && $checks===2);
+    $pdo->mutate('UPDATE conversations SET closed_at=NULL WHERE id=101');
+    $pdo->mutate('DROP TABLE manager_prepared_reply_input_links; DROP TABLE manager_prepared_reply_inputs; DROP TABLE manager_prepared_replies');
+    $result=$read();
+    preparedReplyCheck('M3 history survives an unavailable suggestion store',
+        count($result['messages']??[])===2&&$result['ghost_audit']===null && $probe()===$empty);
+    $checks=0;
+    $lost=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo):int{
+        if(++$checks===2)$pdo->mutate('DELETE FROM manager_projects WHERE manager_id=2');
+        return 2;
+    });
+    preparedReplyCheck('M3 rechecks access after a session wait with no suggestion store',$lost===null && $checks===2);
+    $pdo->mutate('INSERT INTO manager_projects VALUES(2,1); UPDATE conversations SET is_test=1 WHERE id=101');
+    preparedReplyCheck('M3 unavailable suggestion store cannot open a hidden chat',
+        $read()===null && $probe()===null);
     foreach(['test'=>'UPDATE conversations SET is_test=1','closed'=>"UPDATE conversations SET status='closed'",
         'project revoked'=>'DELETE FROM manager_projects WHERE manager_id=2',
         'inactive'=>'UPDATE managers SET is_active=0 WHERE id=2'] as $case=>$sql){

@@ -30,13 +30,14 @@ final class Manager3ConversationSnapshot
             if (!is_int($actor) || $actor < 1) return null;
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction()) return null;
-            $header = self::visible($pdo, $cid, $actor);
-            if (!$header) return null;
+            $initial = self::visible($pdo, $cid, $actor, true);
+            if (!$initial) return null;
+            $header = $initial['header'];
 
             // Do not hold the session lock while reading the transcript and cache.
             $owner = $header['owner'];
             try {
-                $source = self::mayHaveReply($pdo, $cid, $owner)
+                $source = $initial['possible']
                     ? ManagerPreparationEligibility::source($pdo, $cid) : null;
                 $before = $source && self::ready($pdo, $cid, $source['id'], $owner)
                     ? self::context($cid, $actor, $owner) : null;
@@ -87,7 +88,9 @@ final class Manager3ConversationSnapshot
                     $ghost = null;
                 }
             }
-            if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || !Manager3ReadAccess::admitted($actor)) return null;
+            if ($pdo->inTransaction()
+                || (self::visible($pdo, $cid, $actor, false)['header'] ?? null) !== $header
+                || !Manager3ReadAccess::admitted($actor)) return null;
             if ($ghost && $ghost['expires_at'] <= gmdate('Y-m-d H:i:s')) $ghost = null;
             if ($checkGhost && !$ghost) {
                 // Never disclose whether a job exists, is expired or failed validation.
@@ -100,21 +103,6 @@ final class Manager3ConversationSnapshot
         }
     }
 
-    // A miss avoids reading customer text, parsing metadata and hashing the input.
-    // Include waiting jobs after a take. A hit never substitutes for the exact job check.
-    private static function mayHaveReply(PDO $pdo, int $cid, int $owner): bool
-    {
-        // Limit inspected jobs, not matching jobs. A full sample is inconclusive:
-        // an older conversation can have a valid reply anywhere outside it.
-        $limit = 8;
-        $q = $pdo->prepare("SELECT CASE WHEN manager_id IN (0,?) AND project_key='anytour'
-                AND purpose='background' AND status='ready' AND expires_at>? THEN 1 ELSE 0 END
-            FROM manager_prepared_replies WHERE conversation_id=? LIMIT $limit");
-        $q->execute([$owner, gmdate('Y-m-d H:i:s'), $cid]);
-        $flags = $q->fetchAll(PDO::FETCH_COLUMN);
-        return count($flags) === $limit || array_sum($flags) > 0;
-    }
-
     // Cheap negative filter only. A hit still requires the full authorization,
     // input revision, policy, expiry and assignment checks of the canonical reader.
     private static function ready(PDO $pdo, int $cid, int $source, int $owner): bool
@@ -125,17 +113,43 @@ final class Manager3ConversationSnapshot
         return (bool)$q->fetchColumn();
     }
 
-    private static function visible(PDO $pdo, int $cid, int $actor): ?array
+    private static function visible(PDO $pdo, int $cid, int $actor, bool $sample): ?array
     {
         if (!Manager3ReadAccess::admitted($actor)) return null;
         $c = ManagerConversationService::visibleConversation($cid, $actor, true);
         if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)) return null;
-        $q = $pdo->prepare('SELECT 1 FROM conversations c WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
-        $q->execute([$cid]);
-        if (!$q->fetchColumn()) return null;
-        return ['owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
+        $owner = (int)$c['manager_id'];
+        $open = 'c.id=? AND '.Manager3ReadAccess::openPredicate($pdo);
+        // The conversation may have been reassigned since visibleConversation().
+        // Bind both reads, including the no-cache fallback, to that same assignment.
+        $open .= $owner ? ' AND c.manager_id=?' : ' AND c.manager_id IS NULL';
+        $binding = $owner ? [$cid, $owner] : [$cid];
+        $header = ['owner'=>$owner, 'source'=>$c['source_id'], 'status'=>$c['status'],
             'customer'=>$c['customer_id'], 'conversation'=>['id'=>$cid, 'project_key'=>'anytour',
                 'channel'=>$c['channel'], 'display_name'=>$c['display_name']]];
+
+        if ($sample) {
+            try {
+                // LEFT JOIN yields one zero for an open chat without jobs and no rows
+                // for a hidden chat. Limit all jobs, including expired ones.
+                $limit = 8;
+                $q = $pdo->prepare("SELECT CASE WHEN j.manager_id IN (0,?) AND j.project_key='anytour'
+                        AND j.purpose='background' AND j.status='ready' AND j.expires_at>? THEN 1 ELSE 0 END
+                    FROM conversations c LEFT JOIN manager_prepared_replies j ON j.conversation_id=c.id
+                    WHERE $open LIMIT $limit");
+                $q->execute([$owner, gmdate('Y-m-d H:i:s'), ...$binding]);
+                $flags = $q->fetchAll(PDO::FETCH_COLUMN);
+                if (!$flags) return null;
+                // A full sample can miss a ready job. Always check the exact key then.
+                return ['header'=>$header, 'possible'=>count($flags) === $limit || array_sum($flags) > 0];
+            } catch (PDOException $ignored) {
+                // The optional store cannot grant access or suppress the transcript.
+            }
+        }
+        // Final check and fallback both require an independent open conversation.
+        $q = $pdo->prepare("SELECT 1 FROM conversations c WHERE $open");
+        $q->execute($binding);
+        return $q->fetchColumn() ? ['header'=>$header, 'possible'=>false] : null;
     }
 
     private static function context(int $cid, int $actor, int $owner): ?array
