@@ -236,6 +236,36 @@ base('Manager3 inbox slow refresh leaves an active search focused',async({page})
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
 });
 
+base('Manager3 distinguishes typed text from a matching button label on late Ghost arrival',async({page})=>{
+  await openInbox(page,320);
+  const label='Нажата кнопка «Нравится»';
+  await page.evaluate(label=>{
+    const created_at=new Date(Date.now()-5000).toISOString().slice(0,19)+'Z';
+    window.snapshot={messages:['Какие даты?',label].map((text,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',text,created_at}))};
+  },label);
+  await page.locator('.m3in-row').first().click();
+  const last=page.locator('.m3in-bubble').last(),ghost=page.locator('.m3in-ghost');
+  await expect(last.locator('p')).toHaveText(label);
+  await expect(last.locator('small')).not.toContainText('Кнопка');
+  await page.evaluate(label=>{
+    Object.assign(snapshot.messages[1],{text:'',service_action:{type:'callback',label}});
+    snapshot.current_source_id=1;
+    snapshot.ghost_audit={state:'ready',viewer_id:2,conversation_id:1,latest_message_id:2,
+      last_tourist_message_id:1,draft:'Назовите месяц',
+      expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')};
+  },label);
+  await expect(page.locator('footer [role=status]')).toHaveText('Диалог изменился');
+  await expect(ghost).toHaveCount(0);
+  await expect(last.locator('small')).not.toContainText('Кнопка');
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(last.locator('small')).toContainText('Клиент · Кнопка');
+  await expect(last.locator('p')).toHaveText(label);
+  await expect(ghost).toContainText('Назовите месяц');
+  expect(await last.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
 base('Manager3 inbox flags changed history and restores the visible message on explicit refresh',async({page})=>{
   await openInbox(page,390);
   await page.evaluate(()=>{

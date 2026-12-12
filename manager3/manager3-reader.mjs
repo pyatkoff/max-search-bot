@@ -94,7 +94,7 @@ function transcript(result, selected) {
       ? message.sender_type : 'other';
     const action = message.service_action;
     if (action != null) requireValid(action.type === 'callback' && typeof action.label === 'string');
-    return {id, author, text: text(action ? action.label : message.text),
+    return {id, author, callback: action != null, text: text(action ? action.label : message.text),
       attachment: Array.isArray(message.attachments) && message.attachments.length > 0,
       createdAt: text(message.created_at)};
   });
@@ -102,6 +102,18 @@ function transcript(result, selected) {
   const ghost = currentGhost(result, header.id);
   if (ghost) view.ghost = ghost;
   return view;
+}
+
+// The same label can be typed by a customer or projected from a button click.
+// Compare only the projected fields, without serializing either transcript.
+function sameTranscript(a, b) {
+  if (a.header.name !== b.header.name || a.hasEarlier !== b.hasEarlier
+      || a.messages.length !== b.messages.length) return false;
+  return a.messages.every((m, i) => {
+    const n = b.messages[i];
+    return m.id === n.id && m.author === n.author && m.callback === n.callback
+      && m.text === n.text && m.attachment === n.attachment && m.createdAt === n.createdAt;
+  });
 }
 
 // This limits extra reads only. The server remains the sole source of eligibility
@@ -204,8 +216,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         requireValid(matches(scope(), session));
         // A message may be edited in place. Never attach a different context
         // to the transcript being read, even if the last ID is unchanged.
-        if (JSON.stringify(view.messages) !== JSON.stringify(next.messages)
-            || view.header.name !== next.header.name || view.hasEarlier !== next.hasEarlier) {
+        if (!sameTranscript(view, next)) {
           present({...view,changed:true});
           return;
         }

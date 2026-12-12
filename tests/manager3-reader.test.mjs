@@ -67,9 +67,9 @@ test('inert until requested, fixed AnyTour reads only, no acknowledgement, joins
   assert.deepEqual(f.views.at(-1), {
     state:'conversation',header:{id:11, channel:'telegram', name:'Демо 11'},hasEarlier:true,
     messages:[
-      {id:44,author:'customer',text:'<b>Тест 11</b>',attachment:false,createdAt:'2026-12-12 12:00:00'},
-      {id:45,author:'manager',text:'',attachment:true,createdAt:'2026-12-12T10:00:00Z'},
-      {id:46,author:'customer',text:'Выбрана дата',attachment:false,createdAt:''}
+      {id:44,author:'customer',callback:false,text:'<b>Тест 11</b>',attachment:false,createdAt:'2026-12-12 12:00:00'},
+      {id:45,author:'manager',callback:false,text:'',attachment:true,createdAt:'2026-12-12T10:00:00Z'},
+      {id:46,author:'customer',callback:true,text:'Выбрана дата',attachment:false,createdAt:''}
     ]
   });
   assert.doesNotMatch(JSON.stringify(f.views), /RAW|PRIVATE/);
@@ -435,6 +435,36 @@ test('late Ghost arrives on the open transcript, keeps its identity and expires'
   assert.equal(f.calls.length,3);
 });
 
+for (const [before, after] of [[false,true],[true,false],[true,true],[false,false]]) {
+  test('late Ghost distinguishes a button from matching customer text: '+before+' to '+after,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    let ready=false;
+    const f=fixture({conversation:()=>{
+      const data=recent(11,ready);
+      const callback=ready?after:before;
+      const last=data.messages.at(-1);
+      last.created_at='2026-12-12T11:59:59Z';
+      last.service_action.label='Нажата кнопка «Нравится»';
+      last.text=callback?'':last.service_action.label;
+      if (!callback) delete last.service_action;
+      if (ready && !callback) data.current_source_id=data.ghost_audit.last_tourist_message_id=last.id;
+      return freeze(data);
+    }});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    const messages=f.messages;
+    ready=true;
+    await advance(t,1500);
+    const view=f.views.at(-1);
+    assert.equal(view.messages,messages);
+    assert.equal(view.ghost?.text,before===after?'Даты?':undefined);
+    assert.equal(view.changed,before===after?undefined:true);
+    assert.doesNotMatch(JSON.stringify(view),/RAW|PRIVATE/);
+    await advance(t,10000);
+    assert.equal(f.calls.length,3);
+  });
+}
+
 test('already ready Ghost needs no follow-up',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   const f=fixture({conversation:()=>recent(11,true)});
@@ -508,7 +538,7 @@ test('no follow-up after an answer, stale or ambiguous clocks or a suspended tim
   assert.equal(f.calls.length,7);
 });
 
-for(const outcome of ['newer','edit','logout','denied','wrong viewer','A-B-A','cleared','late failure']){
+for(const outcome of ['newer','edit','author','time','attachment','name','earlier','logout','denied','wrong viewer','A-B-A','cleared','late failure']){
   test('late Ghost cannot cross context: '+outcome,async t=>{
     t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
     const wait=delayed();
@@ -520,6 +550,11 @@ for(const outcome of ['newer','edit','logout','denied','wrong viewer','A-B-A','c
     const data=recent(11,true);
     if(outcome==='newer') data.messages.push({id:47,conversation_id:11,sender_type:'customer',text:'Другая дата'});
     if(outcome==='edit') data.messages[0].text='Другая дата';
+    if(outcome==='author') data.messages.at(-1).sender_type='system';
+    if(outcome==='time') data.messages[0].created_at='2026-12-12T11:59:56Z';
+    if(outcome==='attachment') data.messages[0].attachments=[true];
+    if(outcome==='name') data.conversation.display_name='Другое имя';
+    if(outcome==='earlier') data.history.has_more=false;
     if(outcome==='logout') f.session.binding='replaced';
     if(outcome==='wrong viewer') data.viewer_id=2;
     if(outcome==='cleared') f.reader.clear();
@@ -532,7 +567,7 @@ for(const outcome of ['newer','edit','logout','denied','wrong viewer','A-B-A','c
     else wait.resolve(data);
     await advance(t,0);
     if(['denied','wrong viewer','logout'].includes(outcome)) assert.deepEqual(f.views.at(-1),{state:'unavailable'});
-    else if(outcome==='newer'||outcome==='edit') {
+    else if(['newer','edit','author','time','attachment','name','earlier'].includes(outcome)) {
       assert.deepEqual(f.views.at(-1),{...active,changed:true});
       assert.equal(f.messages,active.messages);
     } else assert.equal(f.views.at(-1),active);

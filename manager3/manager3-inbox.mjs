@@ -390,6 +390,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     for (const message of view.messages) {
       const bubble=el('article','m3in-bubble '+(message.author==='manager'?'m3in-out':''));
       const label=el('small','',sender[message.author]);
+      if (message.callback) label.textContent+=' · Кнопка';
       if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(message.createdAt)) {
         const date=new Date(message.createdAt);
         if (Number.isFinite(date.getTime())) label.textContent+=' · '+date.toLocaleString('ru-RU',
