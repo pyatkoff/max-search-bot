@@ -96,10 +96,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     shell.classList.remove('m3in-open');
   }
   function createRow(row) {
-    const item=button('m3in-row','',()=>{
+    const item=button('m3in-row','',event=>{
       if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
-      selected=row;
-      for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
+      // A filter can recreate the button during a read. Track the admitted row,
+      // and ignore the second click even if the first response was immediate.
+      if (selected===row && (rendered===null || event.detail>1)) return;
+      if (selected!==row) {
+        visible.get(selected)?.setAttribute('aria-pressed','false');
+        selected=row;
+        item.setAttribute('aria-pressed','true');
+      }
       reader.open(row);
     });
     if (row.priority==='task_due') item.dataset.due='';
@@ -493,6 +499,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (event.key==='ArrowDown') target=list.firstElementChild;
     } else if (current.parentElement===list) {
       switch (event.key) {
+        case 'Enter':
+          if (event.repeat) event.preventDefault();
+          return;
         case 'ArrowDown': target=current.nextElementSibling; break;
         case 'ArrowUp': target=current.previousElementSibling || search; break;
         case 'Home': target=list.firstElementChild; break;

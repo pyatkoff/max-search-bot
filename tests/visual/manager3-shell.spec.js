@@ -201,6 +201,74 @@ base('Manager3 inbox renders plain text, Moscow time and only the selected Ghost
   await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.');
 });
 
+base('Manager3 inbox avoids duplicate reads on double click and held Enter but allows a new activation',async({page})=>{
+  await openInbox(page,1160);
+  const item=page.locator('.m3in-row').first();
+  const history=page.locator('.m3in-history');
+  await item.dblclick();
+  await expect(history).toContainText('Вопрос 1');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+  await item.focus();
+  await page.keyboard.down('Enter');
+  await expect(history).toContainText('Вопрос 1');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+  await page.keyboard.press('Enter');
+  await expect(history).toContainText('Вопрос 1');
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(history).toContainText('Вопрос 1');
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1,1]);
+});
+
+base('Manager3 inbox still switches during slow reads and ignores a repeat on the same pending row',async({page})=>{
+  await openInbox(page,960);
+  const items=page.locator('.m3in-row'),first=items.first();
+  await page.evaluate(()=>window.waitForRead=true);
+  await first.click();
+  await expect(page.locator('.m3in-chat')).toContainText('Загружаем');
+  await page.evaluate(()=>window.finishFirst=window.releaseRead);
+  await first.press('Enter');
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 2');
+  await search.fill('');
+  await first.click();
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+  await items.nth(1).click();
+  await page.evaluate(()=>{window.finishSecond=window.releaseRead;window.waitForRead=false;});
+  await first.click();
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 1');
+  await page.evaluate(()=>{window.snapshot={messages:[]};finishSecond();finishFirst();});
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 1');
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1,2,1]]);
+});
+
+base('Manager3 inbox changes only affected pressed states on selection and refresh',async({page})=>{
+  await openInbox(page,960);
+  const rows=page.locator('.m3in-row'), selected=page.locator('.m3in-row[aria-pressed=true]');
+  await page.locator('.m3in-list').evaluate(list=>{
+    window.pressWrites=0;
+    new MutationObserver(records=>{window.pressWrites+=records.length;})
+      .observe(list,{subtree:true,attributeFilter:['aria-pressed']});
+  });
+  await rows.first().click();
+  await rows.nth(1).click();
+  await rows.nth(1).press('Space');
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toContainText('Гость 2');
+  expect(await page.evaluate(()=>pressWrites)).toBe(3);
+  await page.evaluate(()=>window.waitForRead=true);
+  await page.locator('.m3in-recheck').click();
+  await expect(page.locator('.m3in-chat')).toContainText('Загружаем');
+  await selected.click();
+  await page.evaluate(()=>releaseRead());
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 2');
+  expect(await page.evaluate(()=>[pressWrites,reads])).toEqual([3,[1,2,2,2]]);
+});
+
 base('Manager3 inbox refreshes just the selected mobile chat and discards stale controls',async({page})=>{
   await openInbox(page,320);
   await page.getByRole('searchbox').fill('Тур 19');
