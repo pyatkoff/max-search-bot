@@ -1322,6 +1322,53 @@ base('Manager3 dialogue search still revokes the chat if a fallback mark was ext
   await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.',{timeout:1000});
 });
 
+base('Manager3 inbox price search handles copied spaces without merging digits or lines',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.rows=['125\u202f000\u00a0₽','125 000 ₽','125\n000 ₽','125000 ₽','125\u2009 000\t₽','125 001 ₽']
+      .map((last_preview_text,i)=>({...rows[i],last_preview_text}));
+  });
+  await page.locator('.m3in-refresh').click();
+  const results=page.locator('.m3in-row strong'), search=page.locator('.m3in-search');
+  await expect(results).toHaveCount(6);
+  await search.fill('125000 ₽');
+  await expect(results).toHaveText(['Гость 4']);
+  for (const query of ['125 000 ₽','125\u00a0\u202f000   ₽']) {
+    await search.fill(query);
+    await expect(results).toHaveText(['Гость 1','Гость 2','Гость 5'],{timeout:1000});
+  }
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+for (const fallback of [false,true]) {
+  base('Manager3 dialogue price search preserves original spacing in '+(fallback?'mark':'highlight'),async({page})=>{
+    await openInbox(page,390);
+    const old='[125\u202f000\u00a0₽]+',latest='[125\u2009 000\t₽]+';
+    await page.evaluate(({old,latest,fallback})=>{
+      if (fallback) Object.defineProperty(window,'Highlight',{value:undefined});
+      const texts=['🌅 '+old,'[125000 ₽]+','[125\n000 ₽]+','[125 000 ₽]','🌊 '+latest];
+      window.snapshot={messages:texts.map((text,i)=>({id:i+1,conversation_id:1,sender_type:'customer',text}))};
+    },{old,latest,fallback});
+    await page.locator('.m3in-row').first().click();
+    const history=page.locator('.m3in-history');
+    const original=await history.textContent();
+    await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+    const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+    await find.fill('[125000 ₽]+');
+    await expect(page.locator('.m3in-count')).toHaveText('1 из 1');
+    await find.fill('[125 000 ₽]+');
+    await expect(page.locator('.m3in-count')).toHaveText('1 из 2',{timeout:1000});
+    const hitText=async()=>fallback ? history.locator('mark').textContent() : (await searchHit(page))?.text;
+    expect(await hitText()).toBe(latest);
+    await find.press('Enter');
+    expect(await hitText()).toBe(old);
+    await find.fill('[125\u00a0 000\u202f₽]+');
+    await expect(page.locator('.m3in-count')).toHaveText('2 из 2');
+    expect(await history.textContent()).toEqual(original);
+    expect(await page.evaluate(()=>reads)).toEqual([1]);
+  });
+}
+
 base('Manager3 dialogue search walks repeated literal hits inside long replies and across messages',async({page})=>{
   await openInbox(page,320);
   await page.evaluate(()=>{

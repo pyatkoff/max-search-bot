@@ -3,7 +3,11 @@ import {watchManagerSession} from './manager3-session.mjs';
 
 const channel = {max:'MAX', website:'Сайт', telegram:'Telegram'};
 const sender = {manager:'Менеджер',customer:'Клиент',bot:'Бот',ai:'Ассистент',system:'Событие',other:'Сообщение'};
-const normalize = s => s.toLocaleLowerCase('ru').replaceAll('ё','е').trim();
+// A copied price can use narrow or non-breaking spaces. Keep line breaks
+// and require a separator so separate numbers cannot turn into one amount.
+const horizontalGap = /[ \t\u00a0\u2009\u202f]+/g;
+const searchPhrase = s => s.trim().replace(horizontalGap,' ');
+const normalize = s => searchPhrase(s).toLocaleLowerCase('ru').replaceAll('ё','е');
 
 // Subscribe before the first request. Tests and offline demos can provide a synchronous source.
 export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,sessionEvents,connect}) {
@@ -381,7 +385,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       function find() {
         if (!chat.contains(panel)) return;
-        const query=input.value.trim();
+        const query=searchPhrase(input.value);
         if (query===lastQuery) return;
         lastQuery=query;
         clearMark();
@@ -390,7 +394,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         count.textContent=query?'Не найдено':'';
         if (query) {
           // Store a running count per matching message, never a DOM node per hit.
-          pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]'),'giu');
+          // Match against the original text to keep UTF-16 offsets for Range and mark.
+          const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]');
+          pattern=new RegExp(literal.replaceAll(' ',horizontalGap.source),'giu');
           texts??=Array.from(history.querySelectorAll('article p')).reverse();
           for (const node of texts) {
             const text=node.textContent,previous=total,offsets=[0];
