@@ -75,9 +75,14 @@ function aiDraftRespondManual(array $result,int $cid,int $actor,string $csrf,arr
 
 function aiDraftCanAuditGhost(?array $manager,array $snapshot): bool
 {
-    return ($manager['login']??null)==='Manager'&&(int)($manager['is_active']??0)===1
+    // Both reads use the current account and server-side project grants.
+    // The prepared-reply reader verifies the open assignment or waiting queue.
+    $viewer=(int)($manager['id']??0);
+    return $viewer>0&&($snapshot['viewer_id']??null)===$viewer&&($snapshot['owner_id']??-1)>=0
+        &&$snapshot['owner_id']!==$viewer&&(int)($manager['is_active']??0)===1
         &&ManagerAuthService::isAdmin($manager)&&!empty($snapshot['owner_read'])&&!empty($snapshot['supervisor_read'])
-        &&($snapshot['project_key']??null)==='anytour';
+        &&($snapshot['project_key']??null)==='anytour'&&is_array($manager['projects']??null)
+        &&in_array('anytour',array_column($manager['projects'],'project_key'),true);
 }
 
 /** The ordinary AI panel may still show non-Ghost recommendations and manual work. */

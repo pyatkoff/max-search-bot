@@ -56,6 +56,7 @@ final class ManagerAuthService
         }
         $state = managerAiHttpFixtureState();
         return $id === 7 && $state['active'] ? ['id'=>7,'is_active'=>1,'role'=>$state['role']??'manager',
+            'projects'=>$state['projects']??[['project_key'=>'anytour']],
             'login'=>$state['login']??'employee','display_name'=>$state['display_name']??'Мария'] : null;
     }
 
@@ -79,7 +80,7 @@ final class ManagerAiDraftContextService
     {
         $s=self::snapshot($conversationId,$viewer);if(empty($s['ok']))return $s;
         $state=managerAiHttpFixtureState();
-        return $s+['owner_id'=>!empty($state['supervisor_read'])?($state['owner_id']??8):$viewer,'supervisor_read'=>!empty($state['supervisor_read'])]+(!empty($state['supervisor_read'])?['owner_read'=>!empty($state['owner_read']),'viewer_access_revision'=>$state['viewer_access_revision']??str_repeat('e',64)]:[]);
+        return $s+['owner_id'=>!empty($state['supervisor_read'])?($state['owner_id']??8):$viewer,'supervisor_read'=>!empty($state['supervisor_read'])]+(!empty($state['supervisor_read'])?['viewer_id'=>$viewer,'owner_read'=>!empty($state['owner_read']),'viewer_access_revision'=>$state['viewer_access_revision']??str_repeat('e',64)]:[]);
     }
 
     public static function snapshot(int $conversationId, int $managerId): array

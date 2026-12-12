@@ -1327,6 +1327,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       141778904478,142256419699,146038871459,146039427820,RANKED_PREWRITE_REFUSAL.job].includes(job)
       || [require('./telegram_health_1894_forward').HEALTH_JOB,require('./telegram_health_1894_forward').CLOSER_JOB].includes(job)
       || require('./partial_install_1702_forward').allowedLog(job)
+      || require('./partial_install_1991_forward').allowedLog(job)
       || require('./partial_install_1918_forward').allowedLog(job)
       || ([147602751874,147602752842,147602750054,147602752420,147602753262].includes(job)
         &&require('./release_slot_1921_recovery').allowedLog(job))
@@ -1921,6 +1922,18 @@ async function admitForwardInstallation(api,c,event) {
     const proof = await style1938.proveForward({api, pr: pulls[0].number, head: commit.parents[1].sha,
       phase: 'installation', source: c.sha, runId: c.id, event});
     return {expectedCheckout: proof.expected_checkout_sha};
+  }
+  const partial1991 = require('./partial_install_1991_forward');
+  if (event.before === partial1991.BASE || commit.parents.some(parent => parent.sha === partial1991.BASE)) {
+    requireValue(c.event === 'push' && c.attempt === 1 && event.forced === false &&
+      event.before === partial1991.BASE && event.after === c.sha &&
+      commit.parents.length === 2 && commit.parents[0].sha === partial1991.BASE, 'invalid_partial_1991_source');
+    const pulls = await get('/commits/' + c.sha + '/pulls?per_page=100');
+    requireValue(Array.isArray(pulls) && pulls.length === 1 &&
+      pulls[0].merge_commit_sha === c.sha && pulls[0].head?.ref === partial1991.BRANCH, 'untrusted_1991_successor');
+    const proof = await partial1991.proveForward({api,pr:pulls[0].number,head:commit.parents[1].sha,
+      phase:'installation',source:c.sha,runId:c.id,event});
+    return {expectedCheckout:proof.expected_checkout_sha};
   }
   const partial1918 = require('./partial_install_1918_forward');
   const partial1918Base = [partial1918.BASE, partial1918.RESUME_BASE].find(base =>

@@ -4,30 +4,14 @@ declare(strict_types=1);
 /** Closed M3.1 presentation only. No account grant, business data or writer. */
 final class Manager3PreviewAccess
 {
-    private static function privateDirectory(string $app): string
+    private static function allowed(?array $manager, int $actor): bool
     {
-        return dirname($app).'/max-search-bot-private-logs';
-    }
-
-    public static function allowed(string $app, ?array $manager, int $actor): bool
-    {
-        if ($actor < 1 || !$manager || (int)($manager['id'] ?? 0) !== $actor ||
-            (int)($manager['is_active'] ?? 0) !== 1 ||
-            !is_array($manager['projects'] ?? null) ||
-            !in_array('anytour', array_column($manager['projects'], 'project_key'), true)) return false;
-        $directory = self::privateDirectory($app);
-        $path = $directory.'/manager3-preview-allowlist.json';
-        if (realpath($directory) !== $directory || is_link($path) || !is_file($path)) return false;
-        $raw = @file_get_contents($path, false, null, 0, 8193);
-        if (!is_string($raw) || strlen($raw) > 8192) return false;
-        $config = json_decode($raw, true, 8);
-        if (!is_array($config) || array_keys($config) !== ['schema','manager_ids'] ||
-            $config['schema'] !== 'anytour.manager3-preview.v1' ||
-            !is_array($config['manager_ids']) || !array_is_list($config['manager_ids']) ||
-            count($config['manager_ids']) > 64) return false;
-        $ids = $config['manager_ids'];
-        foreach ($ids as $id) if (!is_int($id) || $id < 1) return false;
-        return count(array_unique($ids)) === count($ids) && in_array($actor, $ids, true);
+        return $actor > 0 && $manager !== null
+            && (string)($manager['id'] ?? '') === (string)$actor
+            && (int)($manager['is_active'] ?? 0) === 1
+            && ManagerHttp::isAdmin($manager)
+            && is_array($manager['projects'] ?? null)
+            && in_array('anytour', array_column($manager['projects'], 'project_key'), true);
     }
 
     public static function serve(string $app): void
@@ -39,7 +23,7 @@ final class Manager3PreviewAccess
             $actor = ManagerHttp::managerId();
             if ($actor <= 0) { self::refuse(); return; }
             ProjectAccessService::initializeReadOnly();
-            if (!self::allowed($app, ManagerHttp::manager(), $actor)) { self::refuse(); return; }
+            if (!self::allowed(ManagerHttp::manager(), $actor)) { self::refuse(); return; }
             // The demo template needs only immutable asset URLs. Do not block
             // another Manager request on filesystem reads or asset checksums.
             session_write_close();
