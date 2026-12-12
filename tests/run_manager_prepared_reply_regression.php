@@ -626,6 +626,7 @@ function preparedReplyRun(): void
     preparationControlsCases();
     if(getenv('PREPARATION_CONTROLS_ONLY')==='1'){echo 'PREPARATION CONTROLS PASS '.($preparedReplyPassed-$startedWith)."\n";return;}
     preparedReplyAutomaticFreshness();
+    preparedReplyManager3Read();
     preparedReplySolAutomatic();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
@@ -851,6 +852,99 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
             ->execute([gmdate('Y-m-d H:i:s',$recorded+3*3600),$metadata]);
     } finally {
         $pdo->guard=true;
+    }
+}
+
+function preparedReplyManager3Read(): void
+{
+    require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
+    $fixture=static function(): PreparedReplyPdo {
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
+        return $pdo;
+    };
+    $viewer=static fn():int=>2;
+    $read=static fn()=>Manager3ConversationSnapshot::read(101,$viewer);
+    $pdo=$fixture();
+    $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','tour_like_PRIVATE','2026-10-19 10:02:00','telegram','{\"type\":\"callback\"}',NULL,NULL)");
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $start=count($pdo->executed);
+    $pending=$read();
+    preparedReplyCheck('M3 pending lookup skips expensive AI context snapshots',
+        !array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
+            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')));
+    preparedReplyCheck('M3 reads a pending conversation without disclosing the pending job',
+        !empty($pending['ok'])&&$pending['ghost_audit']===null&&count($pending['messages'])===3);
+    $draft=static fn():array=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?'];
+    preparedReplyCheck('M3 fixture prepares one reply after a service event',
+        is_string($job)&&ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
+    $before=preparedReplySourceState($pdo);
+    $writes=$pdo->cacheWrites;
+    $result=$read();
+    $ghost=$result['ghost_audit']??null;
+    preparedReplyCheck('M3 binds visible Ghost to viewer, chat, distinct source and latest event',
+        ($result['viewer_id']??0)===2&&$result['current_source_id']===2
+        &&$ghost['viewer_id']===2&&$ghost['conversation_id']===101&&$ghost['latest_message_id']===3
+        &&$ghost['last_tourist_message_id']===2&&$ghost['draft']==='Когда хотите вылететь?'
+        &&array_column($result['messages'],'conversation_id')===[101,101,101]);
+    $payload=json_encode($result,JSON_THROW_ON_ERROR);
+    preparedReplyCheck('M3 strips callback payload, contacts, delivery state, credentials and job metadata',
+        $result['messages'][2]['service_action']['type']==='callback'&&$result['messages'][2]['text']===''
+        &&!preg_match('/tour_like_|raw_payload|external|email|phone|sender_id|job_id|metadata_json|csrf|reply_queue|proposal/',$payload));
+    preparedReplyCheck('M3 rejects non-admin, outside project and expired session',
+        Manager3ConversationSnapshot::read(101,static fn():int=>1)===null
+        &&Manager3ConversationSnapshot::read(101,static fn():int=>3)===null
+        &&Manager3ConversationSnapshot::read(101,static fn():int=>0)===null);
+    $checks=0;
+    preparedReplyCheck('M3 discards the whole view if the authenticated session changes on return',
+        Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;})===null&&$checks===2);
+    preparedReplyCheck('M3 audit has zero business or cache writes',
+        $writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0&&$before===preparedReplySourceState($pdo));
+    $pdo->mutate("UPDATE messages SET text='Уточнение даты' WHERE id=2");
+    $result=$read();
+    preparedReplyCheck('M3 keeps history but drops Ghost after an in-place edit',
+        ($result['messages'][1]['text']??'')==='Уточнение даты'&&$result['ghost_audit']===null);
+    $pdo=$fixture();
+    $pdo->mutate('UPDATE conversations SET manager_id=2');
+    $job=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('M3 previews an assigned administrator reply passively',
+        is_string($job)&&ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready'
+        &&($read()['ghost_audit']['draft']??null)==='Когда хотите вылететь?');
+    $pdo=$fixture();
+    $pdo->mutate("UPDATE conversations SET manager_id=NULL,status='waiting_manager'");
+    $job=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('M3 waiting fixture gets an automatic reply',
+        is_string($job)&&ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
+    $before=preparedReplySourceState($pdo);
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('M3 does not take an unassigned conversation to view its reply',
+        ($read()['ghost_audit']['draft']??null)==='Когда хотите вылететь?'
+        &&$before===preparedReplySourceState($pdo)&&$writes===$pdo->cacheWrites);
+    $checks=0;
+    $revoked=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo):int{
+        if(++$checks===2)$pdo->mutate('DELETE FROM manager_projects WHERE manager_id=2');
+        return 2;
+    });
+    preparedReplyCheck('M3 rechecks project access after a session lock wait',$revoked===null&&$checks===2);
+    $pdo=$fixture();
+    preparedReplyShiftInboundClock($pdo);
+    $recorded=ConversationRecordClock::read($pdo->query('SELECT metadata_json FROM messages WHERE id=2')->fetchColumn());
+    $result=$read();
+    preparedReplyCheck('M3 prefers a valid recording receipt to a local wall clock',
+        $result['messages'][1]['created_at']===gmdate('Y-m-d\TH:i:s\Z',$recorded));
+    if(!PreparedReplyPdo::$mysqlFixture){
+        $pdo->mutate('DROP TABLE manager_prepared_replies');
+        $result=$read();
+        preparedReplyCheck('M3 history survives an unavailable suggestion store',
+            count($result['messages']??[])===2&&$result['ghost_audit']===null);
+    }
+    foreach(['test'=>'UPDATE conversations SET is_test=1','closed'=>"UPDATE conversations SET status='closed'",
+        'project revoked'=>'DELETE FROM manager_projects WHERE manager_id=2',
+        'inactive'=>'UPDATE managers SET is_active=0 WHERE id=2'] as $case=>$sql){
+        $pdo=$fixture();
+        $pdo->mutate($sql);
+        preparedReplyCheck('M3 refuses '.$case,$read()===null);
     }
 }
 

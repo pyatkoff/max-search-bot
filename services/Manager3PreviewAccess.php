@@ -4,7 +4,7 @@ declare(strict_types=1);
 /** Closed M3.1 presentation only. No account grant, business data or writer. */
 final class Manager3PreviewAccess
 {
-    private static function allowed(?array $manager, int $actor): bool
+    public static function allowed(?array $manager, int $actor): bool
     {
         return $actor > 0 && $manager !== null
             && (string)($manager['id'] ?? '') === (string)$actor
