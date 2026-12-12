@@ -78,7 +78,7 @@ final class AnyTourArchiveQwenReplayReader
         ];
     }
 
-    public function readCase(string $reference, int $now, string $authorizationKey, callable $sourceStillAllowed): array
+    public function readCase(string $reference, int $now, string $authorizationKey, callable $sourceStillAllowed, bool $includeModelInput = false): array
     {
         $unavailable = ['ok'=>false, 'project_key'=>'anytour', 'status'=>'case_unavailable'];
         $key = substr($reference, 0, 64);
@@ -118,7 +118,7 @@ final class AnyTourArchiveQwenReplayReader
             || ($draft !== null && !is_string($draft)) || !$sourceStillAllowed($key, $claim)) return $unavailable;
         return ['ok'=>true, 'project_key'=>'anytour', 'status'=>'ready', 'model'=>$model,
             'finished_at'=>gmdate(DATE_ATOM, $receipt['finished_at']), 'elapsed_ms'=>$receipt['elapsed_ms'] ?? null,
-            'context'=>$context, 'proposal'=>$proposal];
+            'context'=>$context, 'proposal'=>$proposal] + ($includeModelInput ? ['model_input'=>$input] : []);
     }
 
     private function requireDirectory(): void
