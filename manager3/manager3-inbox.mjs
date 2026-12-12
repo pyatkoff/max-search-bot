@@ -491,7 +491,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function present(view) {
     if (closed) return;
     busy=view.state==='loading-inbox';
-    reload.disabled=busy;
+    // Native disabled drops keyboard focus on the next frame. loadList
+    // already refuses every activation while busy, including synthetic clicks.
+    if (busy && doc.activeElement===reload) {
+      reload.setAttribute('aria-disabled','true');
+    } else {
+      reload.removeAttribute('aria-disabled');
+      reload.disabled=busy;
+    }
     search.disabled=busy;
     if (view.state==='conversation') return showChat(view);
     clearChat();

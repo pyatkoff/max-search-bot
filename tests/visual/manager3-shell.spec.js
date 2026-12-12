@@ -160,7 +160,12 @@ async function openInbox(page,width) {
     window.reads=[];
     mountManager3Inbox(document.querySelector('main'),{
       currentSession:()=>({actorId:2,generation:1,admitted:true}),sessionEvents,
-      readInbox:()=>{window.inboxReads++;return {ok:true,viewer_id:2,conversations:rows,has_more:true}},
+      readInbox:()=>{
+        window.inboxReads++;
+        const result={ok:true,viewer_id:2,conversations:rows,has_more:true};
+        if(window.waitForList)return new Promise(done=>window.finishList=()=>done(result));
+        return result;
+      },
       async readConversation({conversation_id:id}) {
         reads.push(id);
         if(window.waitForRead)await new Promise(done=>window.releaseRead=done);
@@ -1594,4 +1599,35 @@ base('Manager3 double click on dialogue refresh admits one read across replaced 
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
   await refresh.click();
   expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
+base('Manager3 slow list reload keeps keyboard focus without admitting repeats or stealing it back',async({page})=>{
+  await openInbox(page,1080);
+  const refresh=page.locator('.m3in-refresh');
+  await page.evaluate(()=>window.waitForList=true);
+  await refresh.focus();
+  await page.keyboard.down('Enter');
+  await expect(refresh).toBeDisabled();
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  await expect(refresh).toBeFocused({timeout:800});
+  await refresh.evaluate(button=>button.click());
+  await page.keyboard.down('Enter');
+  expect(await page.evaluate(()=>inboxReads)).toBe(2);
+  await page.evaluate(()=>finishList());
+  await expect(refresh).toBeEnabled();
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await page.evaluate(()=>inboxReads)).toBe(2);
+  await page.keyboard.press('Enter');
+  await expect(refresh).toBeDisabled();
+  expect(await page.evaluate(()=>inboxReads)).toBe(3);
+  await page.evaluate(()=>{
+    const other=document.createElement('button');
+    other.id='outside';
+    document.body.append(other);
+    other.focus();
+    finishList();
+  });
+  await expect(page.locator('.m3in-row')).toHaveCount(26);
+  await expect(page.locator('#outside')).toBeFocused();
 });
