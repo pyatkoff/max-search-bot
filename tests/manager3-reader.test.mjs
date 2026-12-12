@@ -398,3 +398,117 @@ test('same actor and generation cannot reuse a row after the login binding chang
   assert.deepEqual(f.views.at(-1), {state:'unavailable'});
   assert.equal(f.calls.length, 1);
 });
+
+const startTime = Date.UTC(2026,11,12,12,0,0);
+function recent(id=11, ready=false) {
+  const data=detail(id);
+  data.messages.splice(1,1);
+  data.messages[0].created_at='2026-12-12T11:59:55Z';
+  if (ready) {
+    data.current_source_id=44;
+    data.ghost_audit={viewer_id:7,conversation_id:id,latest_message_id:46,state:'ready',
+      draft:'Даты?',last_tourist_message_id:44,expires_at:'2026-12-12 12:00:30'};
+  }
+  return data;
+}
+async function advance(t,ms) {
+  t.mock.timers.tick(ms);
+  await new Promise(resolve=>setImmediate(resolve));
+}
+test('late Ghost arrives on the open transcript, keeps its identity and expires',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  let ready=false;
+  const f=fixture({conversation:()=>recent(11,ready)});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  const messages=f.messages;
+  ready=true;
+  await advance(t,1499);
+  assert.equal(f.calls.length,2);
+  await advance(t,1);
+  assert.equal(f.views.at(-1).ghost?.text,'Даты?');
+  assert.equal(f.messages,messages);
+  assert.deepEqual(f.calls[2],f.calls[1]);
+  await advance(t,28500);
+  assert.equal(f.views.at(-1).ghost,undefined);
+  assert.equal(f.calls.length,3);
+});
+
+test('already ready Ghost needs no follow-up',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const f=fixture({conversation:()=>recent(11,true)});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,1500);
+  assert.equal(f.views.at(-1).ghost.text,'Даты?');
+  assert.equal(f.calls.length,2);
+});
+
+test('bounded passive reads stop after four checks and never overlap',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const slow=delayed();
+  let count=0;
+  const f=fixture({conversation:()=>++count===2 ? slow.promise : recent()});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,1500);
+  await advance(t,9000);
+  assert.equal(count,2);
+  slow.resolve(recent());
+  await advance(t,0);
+  for(const ms of [2000,4000,8000,60000]) await advance(t,ms);
+  assert.equal(count,5);
+  assert.equal(f.views.length,4);
+});
+
+test('no follow-up after an answer, stale or ambiguous clocks or a suspended timer',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const data=recent();
+  const f=fixture({conversation:()=>data});
+  await f.reader.list('all');
+  for(const stamp of ['2026-12-12 12:00:00','2026-12-12T11:57:00Z','2026-12-12T12:01:00Z',null]){
+    data.messages[0].created_at=stamp;
+    await f.reader.open(f.rows[0]);
+    await advance(t,2000);
+  }
+  data.messages[0].created_at='2026-12-12T12:00:00Z';
+  data.messages.push({id:47,conversation_id:11,sender_type:'manager'});
+  await f.reader.open(f.rows[0]);
+  await advance(t,2000);
+  data.messages.pop();
+  await f.reader.open(f.rows[0]);
+  await advance(t,130000);
+  assert.equal(f.calls.length,7);
+});
+
+for(const outcome of ['newer','edit','logout','denied','wrong viewer','A-B-A','cleared','late failure']){
+  test('late Ghost cannot cross context: '+outcome,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const wait=delayed();
+    let count=0;
+    const f=fixture({conversation:({conversation_id:id})=>++count===2 ? wait.promise : recent(id)});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    await advance(t,1500);
+    const data=recent(11,true);
+    if(outcome==='newer') data.messages.push({id:47,conversation_id:11,sender_type:'customer',text:'Другая дата'});
+    if(outcome==='edit') data.messages[0].text='Другая дата';
+    if(outcome==='logout') f.session.binding='replaced';
+    if(outcome==='wrong viewer') data.viewer_id=2;
+    if(outcome==='cleared') f.reader.clear();
+    if(outcome==='A-B-A'||outcome==='late failure'){
+      await f.reader.open(f.rows[1]);
+      await f.reader.open(f.rows[0]);
+    }
+    const active=f.views.at(-1);
+    if(outcome==='denied'||outcome==='late failure') wait.reject(Error('private'));
+    else wait.resolve(data);
+    await advance(t,0);
+    if(['denied','wrong viewer','logout'].includes(outcome)) assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+    else assert.equal(f.views.at(-1),active);
+    assert.equal(f.views.at(-1).ghost,undefined);
+    f.reader.clear();
+    await advance(t,10000);
+    assert.equal(count,['A-B-A','late failure'].includes(outcome)?4:2);
+  });
+}

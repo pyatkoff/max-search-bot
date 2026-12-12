@@ -103,6 +103,24 @@ function transcript(result, selected) {
   return view;
 }
 
+// This limits extra reads only. The server remains the sole source of eligibility
+// and authorization. Never infer a timezone for historical SQL timestamps.
+function questionTime(messages) {
+  for (let i = messages.length - 1; i >= 0; --i) {
+    const m = messages[i];
+    if (m.sender_type === 'manager') return null;
+    if (m.sender_type !== 'customer' || m.service_action || m.is_bot
+        || ['callback','start','bot_started','spam'].includes(m.event_type)) continue;
+    const stamp = m.created_at;
+    if (typeof stamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(stamp)) return null;
+    const time = Date.parse(stamp);
+    return Number.isFinite(time) && new Date(time).toISOString() === stamp.slice(0,-1) + '.000Z' ? time : null;
+  }
+  return null;
+}
+
+const followUpDelays = [1500, 2000, 4000, 8000];
+
 /**
  * currentSession() is a synchronous local observation of the existing admission.
  * A fresh generation is required on every session/access change, even for one actor.
@@ -113,8 +131,11 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   let intent = 0;
   let opened = null;
   let expiry = null;
+  let followUp = null;
   function resetSelection() {
     opened = null;
+    clearTimeout(followUp);
+    followUp = null;
     clearTimeout(expiry);
     expiry = null;
   }
@@ -155,6 +176,46 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     inboxScope = null;
     present({state});
   }
+  function readDetail(row) {
+    return readConversation({conversation_id: row.id, before_id: 0, open_unread: false});
+  }
+
+  // One bounded series per selection. No list refresh, overlapping reads or
+  // subscription. Switching away invalidates even a response already in flight.
+  function checkLater(row, ticket, session, view, recorded, attempt = 0) {
+    if (recorded === null || attempt >= followUpDelays.length || ticket !== intent
+        || recorded > Date.now() || Date.now() + followUpDelays[attempt] > recorded + 120000) return;
+    followUp = setTimeout(async () => {
+      if (ticket !== intent) return;
+      followUp = null;
+      try {
+        requireValid(opened === row && matches(scope(), session));
+        if (Date.now() < recorded || Date.now() > recorded + 120000) return;
+        const result = await readDetail(row);
+        if (ticket !== intent) return;
+        requireValid(opened === row && matches(scope(), session) && result?.ok === true
+          && positiveId(result.viewer_id) === session.actor);
+        const next = transcript(result, row);
+        if (ticket !== intent) return;
+        requireValid(matches(scope(), session));
+        // A message may be edited in place. Never attach a different context
+        // to the transcript being read, even if the last ID is unchanged.
+        if (JSON.stringify(view.messages) !== JSON.stringify(next.messages)
+            || view.header.name !== next.header.name || view.hasEarlier !== next.hasEarlier) return;
+        if (next.ghost) {
+          next.messages = view.messages;
+          scheduleExpiry(next, ticket, session);
+          present(next);
+        } else if (result.ghost_audit == null) {
+          checkLater(row, ticket, session, view, recorded, attempt + 1);
+        }
+      } catch {
+        if (ticket === intent) clear('unavailable');
+      }
+    }, followUpDelays[attempt]);
+    followUp.unref?.();
+  }
+
   async function load(isInbox, input) {
     const ticket = ++intent;
     resetSelection();
@@ -173,7 +234,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       requireValid(matches(scope(), session));
       const result = isInbox
         ? await readInbox({queue: input, project_key: 'anytour'})
-        : await readConversation({conversation_id: input.id, before_id: 0, open_unread: false});
+        : await readDetail(input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);
       requireValid(positiveId(result.viewer_id) === session.actor);
@@ -186,6 +247,9 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       } else {
         opened = input;
         if (view.ghost) scheduleExpiry(view, ticket, session);
+        else if (result.ghost_audit == null) {
+          checkLater(input, ticket, session, view, questionTime(result.messages));
+        }
       }
       present(view);
       return true;

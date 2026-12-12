@@ -86,11 +86,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       anchor=null;
     }
   }
+  function updateGhost(suggestion,history) {
+    const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+    ghost?.remove();
+    ghost=null;
+    if (suggestion) {
+      ghost=el('aside','m3in-ghost');
+      ghost.append(el('strong','','Ghost · Подсказка'),el('p','',suggestion.text));
+      history.after(ghost);
+    }
+    if (atEnd) history.scrollTop=history.scrollHeight;
+  }
   function showChat(view) {
-    // An expiry event removes only the suggestion, preserving scroll and focus.
+    // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
-      if (!view.ghost) ghost?.remove();
-      ghost=null;
+      updateGhost(view.ghost,chat.querySelector('.m3in-history'));
       return;
     }
     clearChat();
@@ -118,11 +128,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       history.append(bubble);
     }
     chat.append(head,history);
-    if (view.ghost) {
-      ghost=el('aside','m3in-ghost');
-      ghost.append(el('strong','','Ghost · Подсказка'),el('p','',view.ghost.text));
-      chat.append(ghost);
-    }
+    if (view.ghost) updateGhost(view.ghost,history);
     chat.append(el('footer','m3in-info','Только просмотр'));
     history.scrollTop=history.scrollHeight;
     if (page.matchMedia('(max-width: 700px)').matches) name.focus({preventScroll:true});

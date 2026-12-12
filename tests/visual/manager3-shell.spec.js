@@ -305,3 +305,56 @@ for (const scenario of ['resume','logout','unavailable']) {
     expect(calls).toEqual(['session','inbox','inbox']);
   });
 }
+
+base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle without moving history',async({page})=>{
+  const origin='https://manager.invalid';
+  const files=new Map();
+  for(const file of ['reader.js','reader.css']){
+    const [href,body]=JSON.parse(execFileSync('php',['-r',`
+      require 'services/Manager3WorkspaceAssets.php';
+      $url=Manager3WorkspaceAssets::href(getcwd(),$argv[1],null);
+      parse_str(parse_url($url,PHP_URL_QUERY),$q);
+      echo json_encode([$url,Manager3WorkspaceAssets::asset(getcwd(),$q['release'],$q['asset'],$q['sha'])],JSON_THROW_ON_ERROR);
+    `,file],{cwd:root,encoding:'utf8'}));
+    const url=new URL(href,origin);
+    expect(crypto.createHash('sha256').update(body).digest('hex')).toBe(url.searchParams.get('sha'));
+    files.set(file,{url:url.href,body,contentType:file.endsWith('.js')?'application/javascript':'text/css'});
+  }
+  const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
+  const messages=Array.from({length:50},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
+    text:'Сообщение '+i,created_at:new Date(Date.now()-5000).toISOString().replace(/\.\d{3}Z$/,'Z')}));
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/*',async route=>{
+    const req=route.request();
+    if(req.url()===origin+'/manager3/')return route.fulfill({contentType:'text/html',body:`<!doctype html>
+      <meta charset="utf-8"><link rel="stylesheet" href="${files.get('reader.css').url}">
+      <style>body{margin:0}main{height:100dvh}</style><main id="m3-inbox"></main>
+      <script type="module" src="${files.get('reader.js').url}"></script>`});
+    for(const {url,body,contentType} of files.values())if(req.url()===url)return route.fulfill({body,contentType});
+    if(req.url()!==origin+'/manager/manager3-read.php')return route.abort();
+    const {action,conversation_id}=req.postDataJSON();
+    calls.push([action,conversation_id]);
+    const ready=calls.length===4;
+    const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
+      :action==='inbox'?{ok:true,viewer_id:2,conversations:[conversation]}
+      :{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},messages,
+        current_source_id:ready?50:null,ghost_audit:ready?{state:'ready',draft:'Какие даты?',viewer_id:2,
+          conversation_id:7,latest_message_id:50,last_tourist_message_id:50,
+          expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}:null};
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json});
+  });
+  await page.setViewportSize({width:1080,height:680});
+  await page.goto(origin+'/manager3/');
+  await page.locator('.m3in-row').click();
+  const history=page.locator('.m3in-history');
+  await expect(history.locator('article')).toHaveCount(50);
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  const top=await history.evaluate(node=>{node.focus();node.scrollTop=120;return node.scrollTop});
+  expect(top).toBeGreaterThan(0);
+  await expect(page.locator('.m3in-ghost')).toContainText('Какие даты?');
+  await expect(history).toBeFocused();
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
+  expect(calls).toEqual([['session',undefined],['inbox',undefined],['conversation',7],['conversation',7]]);
+  expect(errors).toEqual([]);
+});
