@@ -281,6 +281,32 @@ function auditReadOnly(state){
   expect(state.calls.filter(call=>['ghost_text_event','ghost_text_status','ack_read'].includes(call.action))).toEqual([]);
   clean(state);
 }
+test('Manager2 Ghost audit falls back to slow reads after the initial window',async({page})=>{
+  await page.clock.install();
+  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:()=>null});
+  await expect.poll(()=>state.statusCalls().length).toBe(1);
+  await settled(page);
+  await page.clock.fastForward(16000);
+  await expect.poll(()=>state.statusCalls().length).toBe(2);
+  await settled(page);
+  await page.clock.fastForward(3000);
+  await settled(page);
+  expect(state.statusCalls()).toHaveLength(2);
+  await page.clock.fastForward(13000);
+  await expect.poll(()=>state.statusCalls().length).toBe(3);
+  auditReadOnly(state);
+});
+test('Manager2 Ghost audit picks up a new result promptly and stops rapid reads once visible',async({page})=>{
+  await page.clock.install();
+  let reads=0;
+  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:()=>++reads===1?null:auditSuggestion()});
+  const audit=page.locator('#m2Assistant .m2GhostAudit');
+  await expect(audit).toContainText(proposal().draft,{timeout:2000});
+  expect(state.statusCalls()).toHaveLength(2);
+  await page.clock.fastForward(3000);
+  expect(state.statusCalls()).toHaveLength(2);
+  auditReadOnly(state);
+});
 for(const width of [390,430,768,1440])test('Manager2 Ghost audit shows only the current read-only text '+width,async({page},testInfo)=>{
   await page.setViewportSize({width,height:900});
   const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:auditSuggestion});

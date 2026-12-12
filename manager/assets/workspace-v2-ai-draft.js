@@ -292,7 +292,10 @@
     if(!saved)return;
     if(watch!==saved||saved.blocked||!preparationPermission().allowed||saved.policyToken!==preparationPermission().token||!visible()||!currentSnapshot(saved.snapshot)||Date.now()>=saved.until)return;
     const recentRequest=saved.automatic?.phase==='pending'&&Date.now()<saved.automatic.quickUntil;
-    window.clearTimeout?.(watchTimer);watchTimer=window.setTimeout?.(()=>{watchTimer=null;void readStatus(saved)},Math.max(1,Math.min(recentRequest?1000:15000,saved.until-Date.now())));
+    // Audit gets no pending flag. Recheck only an explicit empty response for
+    // this visible snapshot, without starting or extending a generation job.
+    const quickAudit=saved.audit&&Date.now()<saved.auditQuickUntil;
+    window.clearTimeout?.(watchTimer);watchTimer=window.setTimeout?.(()=>{watchTimer=null;void readStatus(saved)},Math.max(1,Math.min((recentRequest||quickAudit)?1000:15000,saved.until-Date.now())));
   }
   async function readStatus(saved){
     if(saved.audit&&!canReadAudit()){if(watch===saved)stopWatching();return}
@@ -302,6 +305,8 @@
     if(flight){scheduleStatus(saved);return}
     const current={controller:typeof AbortController==='function'?new AbortController():null};statusFlight=current;
     const isCurrent=()=>watch===saved&&statusFlight===current&&preparationPermission().allowed&&saved.policyToken===preparationPermission().token&&visible()&&currentSnapshot(saved.snapshot)&&(!saved.audit||(Date.now()<saved.until&&canReadAudit()));
+    const quickUntil=saved.auditQuickUntil;
+    saved.auditQuickUntil=0;
     try{
       const result=await W.request('ai-draft.php','prepared_status',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest,...(saved.audit?{ghost_audit:true}:{})},{signal:current.controller?.signal,isCurrent});
       if(!isCurrent())return;
@@ -309,6 +314,7 @@
       // even if an older server ignores the opt-in and returns ordinary status.
       if(saved.audit){
         if([403,404].includes(result?.http_status))saved.blocked=true;
+        if(result?.ok===true&&result.ghost_audit===null&&!saved.blocked)saved.auditQuickUntil=quickUntil;
         showGhostAudit(result?.ok===true?result.ghost_audit:null,saved.snapshot);return;
       }
       if(unsupportedResult(result)){markProjectUnsupported(saved.snapshot);return}
@@ -346,7 +352,7 @@
     if(projectUnsupported())return;
     if(!permission.allowed){stopWatching({keepManual:true});return}
     if(watch&&watch.audit===audit&&watch.policyToken===permission.token&&currentSnapshot(watch.snapshot))return;
-    stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch);
+    stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,auditQuickUntil:audit?Date.now()+15000:0,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch);
   }
   function selection(){const reply=$('replyText');return {start:reply.selectionStart,end:reply.selectionEnd,direction:reply.selectionDirection,top:reply.scrollTop,left:reply.scrollLeft}}
   function restoreSelection(saved){
