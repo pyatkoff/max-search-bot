@@ -37,7 +37,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
   let rendered=null, ghost=null;
+  // A registered Range retains its document nodes. Remove it on every context change.
+  const highlightName='m3in-current';
+  let mark=null;
+  function clearMark() {
+    if (!mark) return;
+    if (mark.nodeType===1) mark.replaceWith(mark.textContent);
+    else page.CSS.highlights.delete(highlightName);
+    mark=null;
+  }
+  function revealMatch(history,center) {
+    const hit=mark.getBoundingClientRect(),box=history.getBoundingClientRect();
+    if (center) history.scrollTop+=hit.top-box.top+(hit.height-box.height)/2;
+    else if (hit.top<box.top) history.scrollTop+=hit.top-box.top;
+    else if (hit.bottom>box.bottom) history.scrollTop+=hit.bottom-box.bottom;
+  }
   function clearChat() {
+    clearMark();
     rendered=ghost=null;
     chat.replaceChildren();
   }
@@ -88,7 +104,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function updateGhost(suggestion,history) {
     const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
-    const mark=history.querySelector('mark');
     const hit=mark?.getBoundingClientRect();
     const bounds=mark && history.getBoundingClientRect();
     const visible=hit && hit.bottom>bounds.top && hit.top<bounds.bottom;
@@ -101,7 +116,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     // A previously fitting chat can become scrollable. Keep a visible hit in view,
     // but don't pull the reader back after they have scrolled away from it.
-    if (visible) mark.scrollIntoView({block:'nearest'});
+    if (visible) revealMatch(history,false);
     else if (atEnd) history.scrollTop=history.scrollHeight;
   }
   // Keep only a message ID and its viewport offset across an explicit reload.
@@ -151,50 +166,69 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const older=button('','↑',()=>move(1));
       const newer=button('','↓',()=>move(-1));
       const close=button('','×',finish);
-      older.setAttribute('aria-label','К более старому сообщению');
-      newer.setAttribute('aria-label','К более новому сообщению');
+      older.setAttribute('aria-label','К совпадению выше');
+      newer.setAttribute('aria-label','К совпадению ниже');
       close.setAttribute('aria-label','Закрыть поиск');
       older.disabled=newer.disabled=true;
       panel.append(input,count,older,newer,close);
       const texts=Array.from(history.querySelectorAll('article p')).reverse();
       if (hasEarlier) panel.append(el('small','','Поиск по загруженным сообщениям'));
-      let matches=[],index=0,active=null,lastQuery='';
-      function clearMark() {
-        if (active) active.node.textContent=active.text;
-        active=null;
-      }
+      const stride=64;
+      let matches=[],total=0,index=0,lastQuery='',pattern;
       function move(step) {
-        if (!matches.length) return;
+        if (!total || !chat.contains(panel)) return;
         clearMark();
-        index=(index+step+matches.length)%matches.length;
-        count.textContent=(index+1)+' из '+matches.length;
-        const {node,start,end}=matches[index];
-        const text=node.textContent;
-        const mark=el('mark','',text.slice(start,end));
-        node.replaceChildren(text.slice(0,start),mark,text.slice(end));
-        active={node,text};
-        mark.scrollIntoView({block:'center'});
+        index=(index+step+total)%total;
+        count.textContent=(index+1)+' из '+total;
+        // Walk upwards from the latest hit, counting non-overlapping matches
+        // from the start of each message. Replay at most one block per move.
+        const {node,through,offsets}=matches.find(item=>item.through>index);
+        const text=node.textContent,ordinal=through-index-1;
+        pattern.lastIndex=offsets[Math.floor(ordinal/stride)];
+        for (let skip=ordinal%stride;skip>0;skip--) {
+          if (!pattern.test(text)) return;
+        }
+        const match=pattern.exec(text);
+        if (!match) return;
+        const start=match.index,end=pattern.lastIndex;
+        if (page.CSS?.highlights && page.Highlight && node.childNodes.length===1 && node.firstChild.nodeType===3) {
+          mark=doc.createRange();
+          mark.setStart(node.firstChild,start);
+          mark.setEnd(node.firstChild,end);
+          page.CSS.highlights.set(highlightName,new page.Highlight(mark));
+        } else {
+          mark=el('mark','',text.slice(start,end));
+          node.replaceChildren(text.slice(0,start),mark,text.slice(end));
+        }
+        revealMatch(history,true);
       }
       function find() {
+        if (!chat.contains(panel)) return;
         const query=input.value.trim();
         if (query===lastQuery) return;
         lastQuery=query;
         clearMark();
         matches=[];
-        index=0;
+        total=index=0;
         count.textContent=query?'Не найдено':'';
         if (query) {
-          // One result per displayed message. Match literal text and retain original offsets.
-          const pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]'),'iu');
+          // Store a running count per matching message, never a DOM node per hit.
+          pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]'),'giu');
           for (const node of texts) {
-            const match=pattern.exec(node.textContent);
-            if (match) matches.push({node,start:match.index,end:match.index+match[0].length});
+            const text=node.textContent,previous=total,offsets=[0];
+            pattern.lastIndex=0;
+            while (pattern.test(text)) {
+              total++;
+              if ((total-previous)%stride===0) offsets.push(pattern.lastIndex);
+            }
+            if (total>previous) matches.push({node,through:total,offsets});
           }
         }
-        older.disabled=newer.disabled=matches.length<2;
+        older.disabled=newer.disabled=total<2;
         move(0);
       }
       function finish() {
+        if (!chat.contains(panel)) return;
         clearMark();
         panel.remove();
         head.hidden=false;
