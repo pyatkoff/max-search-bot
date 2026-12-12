@@ -967,12 +967,33 @@ function preparedReplyManager3Read(): void
             str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')));
     preparedReplyCheck('M3 reads a pending conversation without disclosing the pending job',
         !empty($pending['ok'])&&$pending['ghost_audit']===null&&count($pending['messages'])===3);
+    $probe=static fn()=>Manager3ConversationSnapshot::read(101,$viewer,true);
+    $empty=['ok'=>true,'viewer_id'=>2,'conversation_id'=>101,'ghost_audit'=>null];
+    $start=count($pdo->executed);
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('M3 empty probe reads neither transcript nor AI history and never schedules work',
+        $probe()===$empty && $writes===$pdo->cacheWrites && !$pdo->sourceWriteAttempts
+        && !array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
+            str_contains($sql,'LIMIT 201') || str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')));
+    $checks=0;
+    preparedReplyCheck('M3 empty probe still refuses a session change after the negative lookup',
+        Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;},true)===null&&$checks===2);
+    $checks=0;
+    $denied=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo):int{
+        if(++$checks===2)$pdo->mutate('DELETE FROM manager_projects WHERE manager_id=2');
+        return 2;
+    },true);
+    preparedReplyCheck('M3 empty probe refuses project revocation during final session wait',
+        $denied===null && $checks===2);
+    $pdo->mutate('INSERT INTO manager_projects VALUES(2,1)');
     $draft=static fn():array=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?'];
     preparedReplyCheck('M3 fixture prepares one reply after a service event',
         is_string($job)&&ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
     $before=preparedReplySourceState($pdo);
     $writes=$pdo->cacheWrites;
     $result=$read();
+    preparedReplyCheck('M3 positive probe returns the same authorized transcript and ready reply',
+        $probe()===$result && $writes===$pdo->cacheWrites);
     $ghost=$result['ghost_audit']??null;
     preparedReplyCheck('M3 binds visible Ghost to viewer, chat, distinct source and latest event',
         ($result['viewer_id']??0)===2&&$result['current_source_id']===2

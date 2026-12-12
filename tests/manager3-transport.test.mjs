@@ -62,6 +62,8 @@ test('reject unsupported reader arguments before I/O, including caller-supplied 
     await denied(transport.readInbox(input));
   }
   for (const input of [null, {conversation_id:101}, {...selection, before_id:1}, {...selection, open_unread:true},
+    ...[0,1,false,null,'true',undefined].map(check_ghost=>({...selection,check_ghost})),
+    {...selection,check_ghost:true,viewer_id:7}, {...selection,check_ghost:true,open_unread:true},
     {...selection, acknowledge:true}, {...selection, viewer_id:7}, {...selection, project_key:'anytour'},
     ...[0, -1, 1.5, '101', Number.MAX_SAFE_INTEGER+1, NaN].map(conversation_id => ({...selection, conversation_id}))]) {
     await denied(transport.readConversation(input));
@@ -216,4 +218,11 @@ test('closing the panel aborts the pending read and ignores a transport that sti
   assert.equal(await pending,false);
   assert.equal(view,fresh);
   assert.equal(f.requests[2][1].signal.aborted,false);
+});
+
+test('a compact probe adds only the explicit boolean to the authorized detail read',async()=>{
+  const f=fixture();
+  await f.transport.readConversation({...selection,check_ghost:true});
+  assert.deepEqual(JSON.parse(f.requests[0][1].body),
+    {action:'conversation',conversation_id:101,csrf:f.current.csrf,check_ghost:true});
 });

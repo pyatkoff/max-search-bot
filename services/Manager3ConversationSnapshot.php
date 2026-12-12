@@ -9,10 +9,10 @@ require_once __DIR__.'/ManagerCallbackPresentationService.php';
 final class Manager3ConversationSnapshot
 {
     /** Caller starts the existing authenticated Manager session and sets no-store. */
-    public static function fromSession(int $cid, string $csrf): ?array
+    public static function fromSession(int $cid, string $csrf, bool $checkGhost = false): ?array
     {
         $sessionActor = Manager3ReadAccess::sessionActor($csrf);
-        return $sessionActor ? self::read($cid, $sessionActor) : null;
+        return $sessionActor ? self::read($cid, $sessionActor, $checkGhost) : null;
     }
 
     /**
@@ -21,7 +21,7 @@ final class Manager3ConversationSnapshot
      * Neither identity nor permissions are taken from the conversation request.
      * @param Closure():int $sessionActor
      */
-    public static function read(int $cid, Closure $sessionActor): ?array
+    public static function read(int $cid, Closure $sessionActor, bool $checkGhost = false): ?array
     {
         try {
             if ($cid < 1) return null;
@@ -42,8 +42,10 @@ final class Manager3ConversationSnapshot
             } catch (Throwable $ignored) {
                 $before = null;
             }
-            $history = self::history($pdo, $cid);
-            $latest = $history['messages'] ? $history['messages'][array_key_last($history['messages'])]['id'] : 0;
+            // Extra checks between normal reads need no transcript on a miss.
+            // Keep the same final session, visibility and assignment checks below.
+            $history = $checkGhost && !$before ? null : self::history($pdo, $cid);
+            $latest = !empty($history['messages']) ? $history['messages'][array_key_last($history['messages'])]['id'] : 0;
             $candidate = null;
             if ($before && $before['latest_message_id'] === $latest) {
                 try {
@@ -72,7 +74,10 @@ final class Manager3ConversationSnapshot
                         && ($before['viewer_access_revision'] ?? null) === ($after['viewer_access_revision'] ?? null)
                         && $candidate['state'] === 'ready' && $candidate['latest_message_id'] === $latest
                         && $candidate['last_tourist_message_id'] === $source['id']
-                        && $source === ManagerPreparationEligibility::source($pdo, $cid)) {
+                        && $source === ManagerPreparationEligibility::source($pdo, $cid)
+                        // A callback can move the tail without changing the source.
+                        // A prior message can also be edited without a new ID.
+                        && self::history($pdo, $cid) === $history) {
                         $ghost = ['viewer_id'=>$actor, 'conversation_id'=>$cid] +
                             array_intersect_key($candidate, array_flip(['state','draft','expires_at',
                                 'latest_message_id','last_tourist_message_id']));
@@ -83,6 +88,10 @@ final class Manager3ConversationSnapshot
             }
             if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || !Manager3ReadAccess::admitted($actor)) return null;
             if ($ghost && $ghost['expires_at'] <= gmdate('Y-m-d H:i:s')) $ghost = null;
+            if ($checkGhost && !$ghost) {
+                // Never disclose whether a job exists, is expired or failed validation.
+                return ['ok'=>true,'viewer_id'=>$actor,'conversation_id'=>$cid,'ghost_audit'=>null];
+            }
             return ['ok'=>true, 'viewer_id'=>$actor, 'conversation'=>$header['conversation'],
                 'current_source_id'=>$ghost['last_tourist_message_id'] ?? null, 'ghost_audit'=>$ghost] + $history;
         } catch (Throwable $ignored) {

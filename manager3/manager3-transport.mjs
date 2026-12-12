@@ -14,10 +14,14 @@ function request(action, input) {
     if (input.queue !== 'all' || input.project_key !== 'anytour') unavailable();
     return {action};
   }
-  requireFields(input, ['conversation_id','before_id','open_unread']);
+  const keys = ['conversation_id','before_id','open_unread'];
+  const probe = Object.hasOwn(input, 'check_ghost');
+  if (probe && input.check_ghost !== true) unavailable();
+  if (probe) keys.push('check_ghost');
+  requireFields(input, keys);
   const {conversation_id, before_id, open_unread} = input;
   if (!Number.isSafeInteger(conversation_id) || conversation_id < 1 || before_id !== 0 || open_unread !== false) unavailable();
-  return {action, conversation_id};
+  return probe ? {action, conversation_id, check_ghost:true} : {action, conversation_id};
 }
 
 function admission({actorId, generation, admitted, csrf, binding}) {

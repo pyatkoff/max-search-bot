@@ -47,6 +47,8 @@ final class Manager3ReadHttp
             $body = json_decode($raw, true, 4);
             $action = $body['action'] ?? null;
             $cid = $body['conversation_id'] ?? null;
+            $checkGhost = is_array($body) && array_key_exists('check_ghost', $body);
+            if ($checkGhost && ($action !== 'conversation' || $body['check_ghost'] !== true)) self::deny(400);
             if ($action === 'session') {
                 // A shell has no CSRF yet. Never return any business data on this path.
                 if (count($body) !== 1) self::deny(400);
@@ -55,7 +57,7 @@ final class Manager3ReadHttp
             } elseif ($action === 'inbox') {
                 if (count($body) !== 2) self::deny(400);
             } elseif ($action === 'conversation') {
-                if (count($body) !== 3 || !is_int($cid) || $cid < 1 || $cid > 9007199254740991) self::deny(400);
+                if (count($body) !== ($checkGhost ? 4 : 3) || !is_int($cid) || $cid < 1 || $cid > 9007199254740991) self::deny(400);
             } else {
                 self::deny(400);
             }
@@ -73,7 +75,7 @@ final class Manager3ReadHttp
             if (!ManagerHttp::validCsrf($csrf) || !hash_equals(self::binding() ?? '', $binding)) self::deny(403);
             $data = $action === 'inbox'
                 ? Manager3InboxSnapshot::fromSession($csrf)
-                : Manager3ConversationSnapshot::fromSession($cid, $csrf);
+                : Manager3ConversationSnapshot::fromSession($cid, $csrf, $checkGhost);
             if (!$data || $data['viewer_id'] !== $actor) self::deny(403);
             // Each snapshot validates access *after* its last session wait.
             // Starting another session here could make that authorization stale.

@@ -444,22 +444,71 @@ test('already ready Ghost needs no follow-up',async t=>{
   assert.equal(f.calls.length,2);
 });
 
-test('bounded passive reads stop after four checks and never overlap',async t=>{
+const miss = {ok:true,viewer_id:7,conversation_id:11,ghost_audit:null};
+
+test('bounded passive reads interleave four small probes without overlapping or adding history reads',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
-  const slow=delayed();
-  let count=0;
-  const f=fixture({conversation:()=>++count===2 ? slow.promise : recent()});
+  const slow=delayed(), reads=[];
+  const f=fixture({conversation:input=>{
+    reads.push(input.check_ghost===true?'probe':'full');
+    return reads.length===2 ? slow.promise : input.check_ghost ? miss : recent();
+  }});
   await f.reader.list('all');
   await f.reader.open(f.rows[0]);
   await advance(t,1500);
   await advance(t,9000);
-  assert.equal(count,2);
+  assert.equal(reads.length,2);
   slow.resolve(recent());
   await advance(t,0);
-  for(const ms of [2000,4000,8000,60000]) await advance(t,ms);
-  assert.equal(count,5);
+  for(let n=0;n<7;n++)await advance(t,2000);
+  await advance(t,60000);
+  assert.deepEqual(reads,['full','full','full','probe','full','probe','probe','probe','full']);
   assert.equal(f.views.length,4);
 });
+
+test('a slow compact check does not push the regular check beyond the question lifetime',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const slow=delayed(), data=recent();
+  data.messages[0].created_at='2026-12-12T11:58:08Z';
+  const f=fixture({conversation:input=>input.check_ghost ? slow.promise : data});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  for(const ms of [1500,2000,2000,1000])await advance(t,ms);
+  slow.resolve(miss);
+  await advance(t,0);
+  assert.equal(f.calls.length,5);
+  await advance(t,1000);
+  assert.equal(f.calls.length,6);
+  assert.equal(f.calls.at(-1)[1].check_ghost,undefined);
+});
+
+for(const variant of ['ready','edit','wrong chat','wrong viewer','extra field','revoked']){
+  test('compact Ghost check: '+variant,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const wait=delayed();
+    const f=fixture({conversation:input=>input.check_ghost ? wait.promise : recent()});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    const messages=f.messages;
+    for(const ms of [1500,2000,2000])await advance(t,ms);
+    const changed=recent(11,true);
+    changed.messages[0].text='Изменённый вопрос';
+    if(variant==='revoked')f.session.binding='new';
+    wait.resolve({'ready':recent(11,true),'edit':changed,'wrong chat':{...miss,conversation_id:12},
+      'wrong viewer':{...miss,viewer_id:9},'extra field':{...miss,draft:'private'},'revoked':miss}[variant]);
+    await advance(t,0);
+    const view=f.views.at(-1);
+    if(variant==='ready'){
+      assert.equal(view.ghost?.text,'Даты?');
+      assert.equal(view.messages,messages);
+    }else if(variant==='edit'){
+      assert.equal(view.changed,true);
+      assert.equal(view.ghost,undefined);
+    }else assert.deepEqual(view,{state:'unavailable'});
+    await advance(t,10000);
+    assert.equal(f.calls.length,5);
+  });
+}
 
 test('no follow-up after an answer, stale or ambiguous clocks or a suspended timer',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});

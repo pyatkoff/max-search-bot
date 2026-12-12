@@ -44,6 +44,8 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
                 if ($_SERVER['HTTP_X_TEST_RACE']==='logout') return '';
                 $pdo->mutate(match ($_SERVER['HTTP_X_TEST_RACE']) {
                     'moved'=>"UPDATE conversations SET project_key='other' WHERE id=101",
+                    'service_event'=>"INSERT INTO messages VALUES(3,101,'inbound','customer','Клик','2026-10-19 10:02:00','telegram','{\"type\":\"callback\"}','synthetic','event')",
+                    'prior_edit'=>"UPDATE messages SET text='Изменено' WHERE id=1",
                     'edit'=>"UPDATE messages SET text='Обновление' WHERE id=2",
                     default=>'DELETE FROM manager_projects WHERE manager_id=2'
                 });
@@ -133,6 +135,26 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   await expectDenied(400,{action:'conversation',conversation_id:101,open_unread:true});
   await expectDenied(400,{csrf:'x'.repeat(2100)});
   const detail={action:'conversation',conversation_id:101};
+  const probe={...detail,check_ghost:true};
+  for(const value of [false,1,'true',null])await expectDenied(400,{...detail,check_ghost:value});
+  await expectDenied(400,{...probe,open_unread:true});
+  await expectDenied(400,{action:'inbox',check_ghost:true});
+  await expectDenied(403,{...probe,conversation_id:102});
+  const check=async race=>{
+    const r=await send(path,{method:'POST',headers:{'Content-Type':'application/json',
+      'X-Manager3-Read':'1','X-Manager3-Binding':session.binding,...(race?{'X-Test-Race':race}:{})},
+      body:JSON.stringify({...probe,csrf:session.csrf})});
+    assert.equal(r.status,200);
+    return r.json();
+  };
+  assert.equal((await check()).ghost_audit.draft,'Когда хотите вылететь?');
+  assert.deepEqual(await check('edit'),{ok:true,viewer_id:2,conversation_id:101,ghost_audit:null});
+  for(const race of ['service_event','prior_edit']){
+    assert.deepEqual(await check(race),{ok:true,viewer_id:2,conversation_id:101,ghost_audit:null});
+  }
+  await expectDenied(403,probe,{'X-Test-Race':'revoke'});
+  await expectDenied(403,probe,{'X-Test-Race':'moved','X-Test-During-Session':'1'});
+  await expectDenied(401,probe,{'X-Test-Race':'logout'});
   await expectDenied(403,{...detail,conversation_id:102});
   await expectDenied(401,detail,{'X-Test-Race':'logout'});
   await expectDenied(403,detail,{'X-Test-Race':'revoke'});

@@ -119,7 +119,12 @@ function questionTime(messages) {
   return null;
 }
 
-const followUpDelays = [1500, 2000, 4000, 8000];
+// Keep transcript comparisons at 1.5, 3.5, 7.5 and 15.5 seconds of timer time.
+// Only the gaps use a compact check. A positive result still needs the full snapshot.
+const followUps = [
+  {delay:1500}, {delay:2000}, {delay:2000,probe:true}, {delay:2000},
+  {delay:2000,probe:true}, {delay:2000,probe:true}, {delay:2000,probe:true}, {delay:2000}
+];
 
 /**
  * currentSession() is a synchronous local observation of the existing admission.
@@ -179,25 +184,42 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     inboxScope = null;
     present({state});
   }
-  function readDetail(row) {
-    return readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, controller.signal);
+  function readDetail(row, probe = false) {
+    const input = {conversation_id: row.id, before_id: 0, open_unread: false};
+    if (probe) input.check_ghost = true;
+    return readConversation(input, controller.signal);
   }
 
   // One bounded series per selection. No list refresh, overlapping reads or
   // subscription. Switching away invalidates even a response already in flight.
-  function checkLater(row, ticket, session, view, recorded, attempt = 0) {
-    if (recorded === null || attempt >= followUpDelays.length || ticket !== intent
-        || recorded > Date.now() || Date.now() + followUpDelays[attempt] > recorded + 120000) return;
+  function checkLater(row, ticket, session, view, recorded, attempt = 0, anchor = Date.now()) {
+    if (recorded === null || ticket !== intent || recorded > Date.now()) return;
+    // Probe latency consumes the existing gap. Skip missed probes instead of
+    // replaying a backlog or postponing a full comparison beyond the time limit.
+    let step = followUps[attempt];
+    while (step?.probe && anchor + step.delay <= Date.now()) {
+      anchor += step.delay;
+      step = followUps[++attempt];
+    }
+    if (!step) return;
+    const due = anchor + step.delay;
+    if (due > recorded + 120000) return;
     followUp = setTimeout(async () => {
       if (ticket !== intent) return;
       followUp = null;
       try {
         requireValid(opened === row && matches(scope(), session));
         if (Date.now() < recorded || Date.now() > recorded + 120000) return;
-        const result = await readDetail(row);
+        const result = await readDetail(row, step.probe);
         if (ticket !== intent) return;
         requireValid(opened === row && matches(scope(), session) && result?.ok === true
           && positiveId(result.viewer_id) === session.actor);
+        if (step.probe && Object.hasOwn(result, 'conversation_id')) {
+          requireValid(Reflect.ownKeys(result).length === 4 && result.ghost_audit === null
+            && result.conversation_id === row.id && matches(scope(), session));
+          checkLater(row, ticket, session, view, recorded, attempt + 1, step.probe ? due : Date.now());
+          return;
+        }
         const next = transcript(result, row);
         if (ticket !== intent) return;
         requireValid(matches(scope(), session));
@@ -213,12 +235,12 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
           scheduleExpiry(next, ticket, session);
           present(next);
         } else if (result.ghost_audit == null) {
-          checkLater(row, ticket, session, view, recorded, attempt + 1);
+          checkLater(row, ticket, session, view, recorded, attempt + 1, step.probe ? due : Date.now());
         }
       } catch {
         if (ticket === intent) clear('unavailable');
       }
-    }, followUpDelays[attempt]);
+    }, Math.max(0, due - Date.now()));
     followUp.unref?.();
   }
 
