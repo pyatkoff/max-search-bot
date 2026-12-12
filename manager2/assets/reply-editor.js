@@ -57,6 +57,70 @@
     reply.scrollTop=saved.top;reply.scrollLeft=saved.left;
     if(focus)revealCaret();
   }
+  // Browsers can replay edits from a previous client even after .value changes.
+  // Keep the single composer and its bindings. Only admit history results seen
+  // in this opening of this chat, before autosave and Ghost receive the input.
+  let edits=null,pendingHistory=null,imeScope=null;
+  function resetEdits(){
+    pendingHistory=null;
+    edits={scope:context(),values:[reply.value],at:0};
+  }
+  function syncEdits(){
+    if(imeScope&&!sameContext(imeScope))composing=false;
+    if(unavailable()){
+      edits=pendingHistory=null;
+      return;
+    }
+    if(reply.disabled||!edits||!sameContext(edits.scope)||(!composing&&edits.values[edits.at]!==reply.value))resetEdits();
+  }
+  function rememberEdit(){
+    if(!edits||!sameContext(edits.scope)){resetEdits();return}
+    const {values,at}=edits;
+    if(values[at]===reply.value)return;
+    values.length=at+1;
+    // Retain the starting value for grouped typing. Limit both count and
+    // combined size, including very large pastes in this unbounded textarea.
+    if(values.length>=64)values.splice(1,1);
+    if(values.reduce((size,v)=>size+v.length,reply.value.length)>65536){resetEdits();return}
+    edits.at=values.push(reply.value)-1;
+  }
+  function direction(event){
+    return event.inputType==='historyUndo'?-1:event.inputType==='historyRedo'?1:0;
+  }
+  form.addEventListener('beforeinput',event=>{
+    if(event.target!==reply)return;
+    syncEdits();
+    pendingHistory=null;
+    const step=direction(event);
+    if(!step)return;
+    const next=edits&&edits.at+step;
+    const valid=edits&&!reply.disabled&&!composing&&next>=0&&next<edits.values.length;
+    if(!valid&&event.cancelable){event.preventDefault();return}
+    pendingHistory={step:valid?step:0,selection:selection()};
+  },true);
+  form.addEventListener('input',event=>{
+    if(event.target!==reply)return;
+    const step=direction(event),pending=pendingHistory;
+    pendingHistory=null;
+    const expiredIme=(event.isComposing||event.inputType==='insertCompositionText'||event.inputType==='insertFromComposition')&&imeScope&&!sameContext(imeScope);
+    if(!step&&!pending&&!expiredIme){
+      if(event.isComposing&&composing)return;
+      if(!event.isTrusted)resetEdits();
+      else if(!composing)rememberEdit();
+      return;
+    }
+    if(edits&&sameContext(edits.scope)&&!unavailable()){
+      const {values,at}=edits;
+      if(!reply.disabled&&step&&pending?.step===step&&reply.value!==values[at]){
+        const index=step<0?values.lastIndexOf(reply.value,at-1):values.indexOf(reply.value,at+1);
+        if(index>=0){edits.at=index;return}
+      }
+      reply.value=values[at];
+      if(pending)restoreSelection(pending.selection,false);
+    }else reply.value='';
+    event.stopImmediatePropagation();
+  },true);
+
   function sizeDialog(){
     const viewport=window.visualViewport,height=viewport?.height||innerHeight,gap=height<=540?8:24;
     dialog.style.setProperty('--m2-editor-height',Math.max(0,height-gap*2)+'px');
@@ -209,8 +273,13 @@
   ghostAccept.addEventListener('click',()=>acceptGhost());
   ghostTap.addEventListener('mousedown',event=>event.preventDefault());
   ghostTap.addEventListener('click',()=>acceptGhost({focus:false}));
-  reply.addEventListener('compositionstart',()=>{composing=true;syncGhost()});
-  reply.addEventListener('compositionend',()=>{composing=false;syncGhost()});
+  reply.addEventListener('compositionstart',()=>{syncEdits();imeScope=context();composing=true;syncGhost()});
+  reply.addEventListener('compositionend',()=>{
+    // A final insertCompositionText can arrive after compositionend. Keep
+    // an obsolete scope until a new composition actually starts.
+    if(imeScope&&sameContext(imeScope)){rememberEdit();imeScope=null}
+    composing=false;syncGhost();
+  });
   reply.addEventListener('beforeinput',event=>{
     if(narrow.matches&&event.cancelable&&!event.isComposing&&event.inputType==='insertText'&&event.data===' '&&acceptGhost())event.preventDefault();
   });
@@ -240,6 +309,7 @@
     }
   }
   function resize(){
+    syncEdits();
     const transcript=window.WorkspaceV2Jump,position=transcript?.capture();
     fitViewport();renderGhost();
     if(view){sizeDialog();reply.style.height='';positionGhost();preserveVisibleCaret();transcript?.restore(position,{preserveScroll:true});return true}
@@ -329,6 +399,7 @@
     resize();restoreSelection(saved,restoreFocus&&current);
   }
   function sync(){
+    syncEdits();
     if(view&&(!sameContext(view.context)||unavailable()))close(false);
     expand.disabled=!!reply.disabled||!!unavailable();syncGhost();
     if(view)$('m2ReplyEditorRecipient').textContent=[S.detail.conversation.display_name||'Клиент',String(S.detail.conversation.channel||'').toUpperCase()].filter(Boolean).join(' · ');
@@ -356,7 +427,8 @@
   window.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('scroll',schedule);
-  window.addEventListener('pagehide',()=>close(false));
+  window.addEventListener('pagehide',()=>{close(false);edits=pendingHistory=imeScope=null;composing=false});
+  window.addEventListener('pageshow',syncEdits);
   if(typeof ResizeObserver==='function'){
     const observer=new ResizeObserver(schedule);observer.observe(zone);observer.observe(form);
     // Opening a panel can change only the transcript, leaving zone/form sizes
