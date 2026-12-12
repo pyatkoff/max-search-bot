@@ -975,6 +975,10 @@ function preparedReplyManager3Read(): void
         $probe()===$empty && $writes===$pdo->cacheWrites && !$pdo->sourceWriteAttempts
         && !array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
             str_contains($sql,'LIMIT 201') || str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')));
+    $probeQueries=array_slice($pdo->executed,$start);
+    preparedReplyCheck('M3 pending probe checks cache metadata without reading any message content',
+        !array_filter($probeQueries,static fn(string $sql):bool=>(bool)preg_match('/\b(?:FROM|JOIN)\s+messages\b/i',$sql))
+        && count(array_filter($probeQueries,static fn(string $sql):bool=>str_contains($sql,'FROM manager_prepared_replies')))===1);
     $checks=0;
     preparedReplyCheck('M3 empty probe still refuses a session change after the negative lookup',
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;},true)===null&&$checks===2);
@@ -1013,6 +1017,33 @@ function preparedReplyManager3Read(): void
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;})===null&&$checks===2);
     preparedReplyCheck('M3 audit has zero business or cache writes',
         $writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0&&$before===preparedReplySourceState($pdo));
+    $pdo->mutate("UPDATE manager_prepared_replies SET expires_at='2001-01-01 00:00:00'");
+    $start=count($pdo->executed);
+    preparedReplyCheck('M3 expired reply skips message reads and keeps the empty probe indistinguishable',
+        $probe()===$empty && !array_filter(array_slice($pdo->executed,$start),
+            static fn(string $sql):bool=>(bool)preg_match('/\b(?:FROM|JOIN)\s+messages\b/i',$sql)));
+    $pdo->mutate("UPDATE manager_prepared_replies SET expires_at='".$ghost['expires_at']."'");
+    preparedReplyCheck('M3 expiry miss is never cached across reads',$probe()===$result);
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel)
+        VALUES(4,101,'inbound','customer','Другие даты','".gmdate('Y-m-d H:i:s')."','telegram')");
+    $start=count($pdo->executed);
+    preparedReplyCheck('M3 broad hit cannot expose a ready reply to a previous input',
+        $probe()===$empty && !array_filter(array_slice($pdo->executed,$start),
+            static fn(string $sql):bool=>str_contains($sql,'LIMIT 201')));
+    $pdo->mutate('DELETE FROM messages WHERE id=4');
+    for($n=0;$n<10;++$n){
+        $key=str_pad((string)$n,64,'0',STR_PAD_LEFT);
+        $pdo->mutate("INSERT INTO manager_prepared_replies(job_id,conversation_id,manager_id,project_key,context_revision,
+            instruction_revision,latest_message_id,status,created_at,expires_at)
+            VALUES('$key',101,1,'anytour','$key','$key',2,'pending','2001-01-01','2001-01-02')");
+    }
+    $pdo->mutate("UPDATE manager_prepared_replies SET expires_at='2001-01-01 00:00:00' WHERE job_id='$job'");
+    $start=count($pdo->executed);
+    preparedReplyCheck('M3 inconclusive sample falls back to exact lookup even when all sampled jobs expired',
+        $probe()===$empty && count(array_filter(array_slice($pdo->executed,$start),
+            static fn(string $sql):bool=>str_contains($sql,'FROM manager_prepared_replies WHERE job_id=?')))===1);
+    $pdo->mutate("UPDATE manager_prepared_replies SET expires_at='".$ghost['expires_at']."' WHERE job_id='$job'");
+    preparedReplyCheck('M3 never treats a partial sample of jobs as proof of absence',$probe()===$result);
     $pdo->mutate("UPDATE messages SET text='Уточнение даты' WHERE id=2");
     $result=$read();
     preparedReplyCheck('M3 keeps history but drops Ghost after an in-place edit',

@@ -36,7 +36,8 @@ final class Manager3ConversationSnapshot
             // Do not hold the session lock while reading the transcript and cache.
             $owner = $header['owner'];
             try {
-                $source = ManagerPreparationEligibility::source($pdo, $cid);
+                $source = self::mayHaveReply($pdo, $cid, $owner)
+                    ? ManagerPreparationEligibility::source($pdo, $cid) : null;
                 $before = $source && self::ready($pdo, $cid, $source['id'], $owner)
                     ? self::context($cid, $actor, $owner) : null;
             } catch (Throwable $ignored) {
@@ -97,6 +98,21 @@ final class Manager3ConversationSnapshot
         } catch (Throwable $ignored) {
             return null;
         }
+    }
+
+    // A miss avoids reading customer text, parsing metadata and hashing the input.
+    // Include waiting jobs after a take. A hit never substitutes for the exact job check.
+    private static function mayHaveReply(PDO $pdo, int $cid, int $owner): bool
+    {
+        // Limit inspected jobs, not matching jobs. A full sample is inconclusive:
+        // an older conversation can have a valid reply anywhere outside it.
+        $limit = 8;
+        $q = $pdo->prepare("SELECT CASE WHEN manager_id IN (0,?) AND project_key='anytour'
+                AND purpose='background' AND status='ready' AND expires_at>? THEN 1 ELSE 0 END
+            FROM manager_prepared_replies WHERE conversation_id=? LIMIT $limit");
+        $q->execute([$owner, gmdate('Y-m-d H:i:s'), $cid]);
+        $flags = $q->fetchAll(PDO::FETCH_COLUMN);
+        return count($flags) === $limit || array_sum($flags) > 0;
     }
 
     // Cheap negative filter only. A hit still requires the full authorization,
