@@ -23,6 +23,13 @@ function anytourApplyPromotedPricesUnderPriceLock($lock, Closure $check, ?string
     $check();
     return $receipt;
 }
+function anytourApplyTransferredHotelPricesUnderPriceLock($lock, Closure $check, string $targetBlob): array {
+    global $expectedLock, $transferCalls, $receipt;
+    hook_need($lock === $expectedLock && $targetBlob === 'b38b9323d1ee4d7784cb2d86b8ec8c42076c3031', 'wrong_transfer_scope');
+    $transferCalls++;
+    $check();
+    return $receipt;
+}
 $driver = file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $timing = strpos($driver, 'function hook_measure(');
 $readFile = strpos($driver, 'function hook_read(', $timing);
@@ -109,6 +116,25 @@ try {
                 && $out['promoted_posts']['source_held_hotels'] === count($receipt['source_held']), 'mixed_post_and_hotel_counts');
         }
     }
+    $transferPath='config/promoted_hotel_price_transfers_204.json';
+    $transfer='b38b9323d1ee4d7784cb2d86b8ec8c42076c3031';
+    file_put_contents($root.'/'.$transferPath, '[]');
+    $transferPins=array_replace($expandedPins, [
+        $transferPath=>$transfer,
+        'services/PromotedHotelPriceMaintenance.php'=>'95fb94ed756cafde7404f94e0e4e827465344abe',
+        'services/PromotedHotelPriceWriter.php'=>'a2459c55163e51d28e1a01ab2c83ce3f4a15c69f',
+        'tools/prepare_promoted_hotel_prices.py'=>'b48ef1fa5414b3a3c62bc83f04d1d5aa676327d0',
+    ]);
+    foreach ([true,false] as $transferGranted) {
+        $pins=$transferPins; $transferCalls=$writerCalls=0; $drift=false;
+        $output=[]; $receipt=['source_held'=>[],'rows'=>[['result'=>'updated']],'window_stop'=>null];
+        $grant = static function (?array &$permit = null) use ($transferGranted,$transfer): void {
+            $permit=$transferGranted?['promoted_targets_blob'=>$transfer]:[];
+        };
+        hook_native_promoted($expectedLock,$root,hook_runtime(),$grant,$output);
+        hook_need($transferCalls===(int)$transferGranted&&$writerCalls===(int)!$transferGranted,'transfer_scope_not_isolated');
+    }
+    unlink($root.'/'.$transferPath);
     $target = $expandedPins['config/promoted_hotel_price_targets.json'];
     // Outcomes are observed at the actual APP call boundary. A legacy APP takes two arguments.
     $scopes = [
@@ -164,7 +190,7 @@ try {
     $nativeTail = strpos($driver, "if (\$out['primary_cycle_completed'] || \$reservedTime)");
     $call = strpos($driver, 'hook_native_promoted($lock, $root, $installed, $checkWindow, $promotedOut)');
     hook_need($terminal !== false && $terminal < $nativeTail && $nativeTail < $call, 'promoted_before_terminal_primary');
-    echo 'PROMOTED_NATIVE_TAIL_OK cases='.(count($scenarios)+count($scopes)+2)." primary_receipt_preserved\n";
+    echo 'PROMOTED_NATIVE_TAIL_OK cases='.(count($scenarios)+count($scopes)+4)." primary_receipt_preserved\n";
 } finally {
     foreach (array_keys($pins) as $file) if (is_file($root.'/'.$file)) unlink($root.'/'.$file);
     foreach (['config','services','tools'] as $dir) if (is_dir($root.'/'.$dir)) rmdir($root.'/'.$dir);
