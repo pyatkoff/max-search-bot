@@ -188,7 +188,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function readingPosition(history) {
     if (history.scrollHeight-history.clientHeight-history.scrollTop<=2) return null;
     const top=history.getBoundingClientRect().top;
-    const bubbles=history.querySelectorAll('article');
+    const bubbles=history.getElementsByTagName('article');
     // Bubbles are stacked in document order. Find the first one whose
     // bottom is below the top edge without measuring every earlier reply.
     if (!bubbles.length) return null;
@@ -206,11 +206,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const lastId=rendered.at(-1).id;
     return {id:rendered[start].id,lastId,boundary:jumpState.boundary??lastId,offset:rect.top-top};
   }
+  function alignMessage(history,bubble,offset) {
+    const box=bubble.getBoundingClientRect();
+    // A paragraph can become shorter after a rotation or an edit.
+    if (offset<=-box.height) offset=0;
+    history.scrollTop+=box.top-history.getBoundingClientRect().top-offset;
+  }
   async function refreshChat(event) {
     if (closed || root.hidden || doc.hidden || !selected || !chat.contains(event.currentTarget)
         || (connect && !doc.hasFocus())) return;
     const row=selected;
-    const position=readingPosition(chat.querySelector('.m3in-history'));
+    // A null search origin means the reader was at the end. Only undefined
+    // means the search is closed and the current position is authoritative.
+    const position=jumpState.searchOrigin===undefined
+      ?readingPosition(chat.querySelector('.m3in-history')):jumpState.searchOrigin;
     if (!await reader.open(row) || closed || row!==selected || !rendered) return;
     const history=chat.querySelector('.m3in-history');
     if (position && rendered[0]?.id>position.lastId) {
@@ -231,7 +240,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const bubble=bubbles[index];
       if (bubble) {
         const offset=rendered[index].id===position.id?position.offset:0;
-        history.scrollTop+=bubble.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
+        alignMessage(history,bubble,offset);
         jumpState.restore(position.boundary,bubbles);
       }
     }
@@ -239,7 +248,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function addHistoryJump(history,footer) {
     let firstAdded=null;
-    const state={boundary:null,update,restore};
+    const state={boundary:null,searchOrigin:undefined,update,restore};
     function restore(boundary,bubbles) {
       // IDs strictly increase, but the boundary message may have disappeared.
       const index=rendered.findIndex(message=>message.id>boundary);
@@ -287,12 +296,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return state;
   }
   function addMessageSearch(head,history,hasEarlier) {
+    // Message elements stay fixed until this transcript is replaced. Reuse
+    // only the nodes, never the query, matches or offsets from a prior search.
+    let texts;
     const open=button('m3in-find-open','Поиск',startSearch);
     open.setAttribute('aria-label','Поиск в диалоге');
     head.append(open);
     function startSearch() {
       if (!chat.contains(head) || head.hidden) return;
-      const fromEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+      jumpState.searchOrigin=readingPosition(history);
+      const fromEnd=jumpState.searchOrigin===null;
       const origin=history.scrollTop;
       const panel=el('div','m3in-find');
       const input=el('input','');
@@ -312,7 +325,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       close.setAttribute('aria-label','Закрыть поиск');
       older.disabled=newer.disabled=true;
       panel.append(input,count,older,newer,close);
-      const texts=Array.from(history.querySelectorAll('article p')).reverse();
       if (hasEarlier) panel.append(el('small','','Поиск по загруженным сообщениям'));
       const stride=64;
       let matches=[],total=0,index=0,lastQuery='',pattern;
@@ -355,6 +367,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (query) {
           // Store a running count per matching message, never a DOM node per hit.
           pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]'),'giu');
+          texts??=Array.from(history.querySelectorAll('article p')).reverse();
           for (const node of texts) {
             const text=node.textContent,previous=total,offsets=[0];
             pattern.lastIndex=0;
@@ -370,10 +383,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       function finish() {
         if (!chat.contains(panel)) return;
+        const position=jumpState.searchOrigin;
+        jumpState.searchOrigin=undefined;
         clearMark();
         panel.remove();
         head.hidden=false;
-        history.scrollTop=fromEnd?history.scrollHeight:origin;
+        if (position) {
+          const index=rendered.findIndex(message=>message.id===position.id);
+          alignMessage(history,history.getElementsByTagName('article')[index],position.offset);
+        } else history.scrollTop=history.scrollHeight;
         jumpState.update();
         open.focus({preventScroll:true});
       }

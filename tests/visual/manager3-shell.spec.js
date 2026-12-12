@@ -574,6 +574,124 @@ base('Manager3 refresh keeps the bottom when the entire window changes for a rea
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
 });
 
+base('Manager3 refresh during search restores the prior reading position and first unseen reply',async({page})=>{
+  const {history,refresh,reply}=await slidePastWholeChat(page);
+  const top=await reply(15).evaluate(node=>{
+    node.scrollIntoView({block:'center'});
+    snapshot.messages=snapshot.messages.slice(0,60).map((m,i)=>({...m,id:i+1,text:'Реплика '+(i+1)}));
+    return node.getBoundingClientRect().top;
+  });
+  await refresh.click();
+  const jump=page.getByRole('button',{name:'Новые сообщения, к первому добавленному'});
+  await expect(jump).toBeVisible();
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Реплика 60');
+  await expect(reply(60)).toBeInViewport();
+  await page.evaluate(()=>{
+    snapshot.messages.splice(0,4);
+    snapshot.messages.at(-1).text='Уточнение';
+  });
+  await refresh.click();
+  await expect(history).toContainText('Уточнение');
+  await expect(history).toBeFocused();
+  await expect(page.locator('.m3in-find')).toHaveCount(0);
+  expect(await searchHit(page)).toBeNull();
+  expect(Math.abs(await reply(15).evaluate(node=>node.getBoundingClientRect().top)-top)).toBeLessThanOrEqual(1);
+  await jump.click({timeout:1500});
+  await expect(reply(41)).toBeInViewport();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
+base('Manager3 refresh during search follows the latest reply if search began at the end',async({page})=>{
+  const {history,refresh,reply}=await slidePastWholeChat(page);
+  await expect(reply(40)).toBeInViewport();
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Реплика 10');
+  await expect(reply(10)).toBeInViewport();
+  await refresh.click();
+  await expect(reply(280)).toBeInViewport({timeout:1500});
+  await expect(history).not.toContainText('Прежнее место');
+  await expect(page.locator('.m3in-jump')).toBeHidden();
+  expect(await searchHit(page)).toBeNull();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
+base('Manager3 refresh after closing search uses the new reading position and new transcript',async({page})=>{
+  const {history,refresh,reply}=await slidePastWholeChat(page);
+  const open=page.getByRole('button',{name:'Поиск в диалоге'});
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await open.click();
+  await input.fill('Реплика 10');
+  await expect(reply(10)).toBeInViewport();
+  await input.press('Escape');
+  await reply(15).evaluate(node=>{
+    node.scrollIntoView({block:'center'});
+    snapshot.messages=snapshot.messages.slice(0,40).map((m,i)=>({...m,id:i+1,text:'Реплика '+(i+1)}));
+    snapshot.messages[9].text='Другой текст';
+  });
+  await refresh.click();
+  await expect(reply(15)).toBeInViewport();
+  await open.click();
+  await expect(input).toHaveValue('');
+  await input.fill('Реплика 10');
+  await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
+  await input.fill('Другой текст');
+  await expect(history.getByText('Другой текст')).toBeInViewport();
+  await input.press('Escape');
+  await expect(reply(15)).toBeInViewport();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
+base('Manager3 refresh during search distinguishes a zero offset and discards a revoked read',async({page})=>{
+  const {history,refresh,reply}=await slidePastWholeChat(page);
+  const open=page.getByRole('button',{name:'Поиск в диалоге'});
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await history.evaluate(node=>{node.scrollTop=0});
+  await open.click();
+  await input.fill('Реплика 40');
+  await expect(reply(40)).toBeInViewport();
+  await refresh.click();
+  await expect(reply(81)).toBeInViewport();
+  await expect(history).toContainText('Прежнее место чтения недоступно');
+  await open.click();
+  await expect(input).toHaveValue('');
+  await input.fill('Реплика 280');
+  await page.evaluate(()=>{window.waitForRead=true});
+  await refresh.click();
+  await expect(history).toHaveCount(0);
+  expect(await searchHit(page)).toBeNull();
+  await page.evaluate(()=>{
+    sessionEvents.dispatchEvent(new Event('change'));
+    releaseRead();
+  });
+  await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.');
+  await expect(page.locator('.m3in-find,.m3in-history,.m3in-jump')).toHaveCount(0);
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
+base('Manager3 refresh during search keeps the same message after a phone rotates',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    window.snapshot={messages:Array.from({length:60},(_,i)=>({id:i+1,conversation_id:1,sender_type:'customer',
+      text:'Запись '+(i+1)+' '+('Подробности поездки '.repeat(12)),created_at:'2026-01-01T23:32:00Z'}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const anchor=page.locator('.m3in-history article').nth(35);
+  await anchor.evaluate(node=>node.scrollIntoView({block:'start'}));
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Запись 55');
+  await page.setViewportSize({width:412,height:712});
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(anchor).toBeInViewport({timeout:1500});
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await input.fill('Запись 55');
+  await page.setViewportSize({width:712,height:412});
+  await input.press('Escape');
+  await expect(anchor).toBeInViewport({timeout:1500});
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
 base('Manager3 refresh never labels edits as new and ignores old jump buttons after a switch',async({page})=>{
   await openInbox(page,960);
   await page.evaluate(()=>{
