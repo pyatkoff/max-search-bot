@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createManager3Transport} from '../manager3/manager3-transport.mjs';
 import assert from 'node:assert/strict';
 import {createManager3Reader, bindManager3Lifetime} from '../manager3/manager3-reader.mjs';
 
@@ -442,6 +443,32 @@ test('already ready Ghost needs no follow-up',async t=>{
   await advance(t,1500);
   assert.equal(f.views.at(-1).ghost.text,'Даты?');
   assert.equal(f.calls.length,2);
+});
+
+test('list filtering and delayed Ghost use only the released conversation request',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const session={admitted:true,actorId:7,generation:1,binding:'b'.repeat(64),csrf:'demo'};
+  const currentSession=()=>session;
+  const calls=[],views=[];
+  const transport=createManager3Transport({currentSession,async fetchImpl(url,init){
+    const body=JSON.parse(init.body);
+    calls.push([url,init.method,init.cache,body]);
+    const data=body.action==='inbox'
+      ? {...list(),conversations:[{...row(11),priority_reason:'task_due'}]}
+      : recent(11,calls.length===6);
+    return Response.json(data,{headers:{'Cache-Control':'no-store'}});
+  }});
+  const reader=createManager3Reader({...transport,currentSession,present:view=>views.push(view)});
+  assert.equal(await reader.list('all'),true);
+  const [selected]=views.at(-1).rows;
+  assert.equal(selected.priority,'task_due');
+  assert.equal(await reader.open(selected),true);
+  for(const delay of [1500,2000,4000,8000]) await advance(t,delay);
+  const request=body=>['/manager/manager3-read.php','POST','no-store',{...body,csrf:'demo'}];
+  assert.deepEqual(calls,[request({action:'inbox'}),
+    ...Array.from({length:5},()=>request({action:'conversation',conversation_id:11}))]);
+  assert.equal(views.at(-1).ghost?.text,'Даты?');
+  reader.clear();
 });
 
 test('bounded passive reads stop after four checks and never overlap',async t=>{

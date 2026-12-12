@@ -29,58 +29,132 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   search.autocomplete='off';
   search.placeholder='Поиск по имени и сообщению';
   search.setAttribute('aria-label','Поиск по загруженным диалогам');
+  const filters=el('div','m3in-filters');
+  filters.setAttribute('role','group');
+  filters.setAttribute('aria-label','Загруженные диалоги');
+  let attentionOnly=false;
+  function filterButton(only) {
+    return button('','',()=>{
+      if (closed || search.disabled || root.hidden || doc.hidden || attentionOnly===only) return;
+      attentionOnly=only;
+      renderRows();
+    });
+  }
+  const all=filterButton(false), attention=filterButton(true);
+  const criterion='Наступил срок задачи или нет ответственного';
+  attention.title=criterion;
   const notice=el('p','m3in-notice'), list=el('div','m3in-list');
   notice.setAttribute('role','status');
-  side.append(bar,search,notice,list);
+  side.append(bar,search,filters,notice,list);
   chat.setAttribute('aria-label','Переписка');
   shell.append(side,chat);
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
-  let rendered=null, ghost=null;
+  let rendered=null, ghost=null, jumpState=null;
+  // A registered Range retains its document nodes. Remove it on every context change.
+  const highlightName='m3in-current';
+  let mark=null;
+  function clearMark() {
+    if (!mark) return;
+    if (mark.nodeType===1) mark.replaceWith(mark.textContent);
+    else page.CSS.highlights.delete(highlightName);
+    mark=null;
+  }
+  function revealMatch(history,center) {
+    const hit=mark.getBoundingClientRect(),box=history.getBoundingClientRect();
+    if (center) history.scrollTop+=hit.top-box.top+(hit.height-box.height)/2;
+    else if (hit.top<box.top) history.scrollTop+=hit.top-box.top;
+    else if (hit.bottom>box.bottom) history.scrollTop+=hit.bottom-box.bottom;
+  }
   function clearChat() {
+    jumpState?.observer.disconnect();
+    jumpState=null;
+    clearMark();
     rendered=ghost=null;
     chat.replaceChildren();
   }
+  // All three belong to this admitted snapshot. Never carry a control across a reload.
+  const searchText=new Map();
+  let visible=new Map(), lastQuery='';
+  function clearRows() {
+    searchText.clear();
+    visible.clear();
+    lastQuery='';
+    rows=[];
+    list.replaceChildren();
+    filters.replaceChildren();
+    all.textContent=attention.textContent='';
+  }
   function wipe() {
     clearChat();
-    list.replaceChildren();
-    rows=[];
+    clearRows();
+    attentionOnly=false;
     selected=anchor=null;
     more=false;
     search.value='';
     notice.textContent='';
     shell.classList.remove('m3in-open');
   }
-  function renderRows(restore=false) {
-    const q=normalize(search.value);
-    const matches=rows.filter(row=>!q || normalize(row.name+' '+row.preview).includes(q));
-    const buttons=matches.map(row=>{
-      const item=button('m3in-row','',()=>{
-        if (closed || root.hidden || doc.hidden || !rows.includes(row)) return;
-        selected=row;
-        for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
-        reader.open(row);
-      });
-      item.setAttribute('aria-pressed',String(row===selected));
-      if (row.reason==='Наступил срок задачи') item.dataset.due='';
-      const heading=el('span','m3in-person');
-      heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
-      item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
-      if (row.reason) item.append(el('span','m3in-reason',row.reason));
-      return item;
+  function createRow(row) {
+    const item=button('m3in-row','',()=>{
+      if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
+      selected=row;
+      for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
+      reader.open(row);
     });
-    list.replaceChildren(...buttons);
-    notice.textContent=(!matches.length ? (q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
-      (more?'Поиск по первым '+rows.length+' диалогам':'');
+    if (row.priority==='task_due') item.dataset.due='';
+    item.setAttribute('aria-pressed',String(row===selected));
+    const heading=el('span','m3in-person');
+    heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
+    item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
+    if (row.reason) item.append(el('span','m3in-reason',row.reason));
+    return item;
+  }
+  function matchesQuery(row,q) {
+    if (!searchText.has(row)) searchText.set(row,normalize(row.name+' '+row.preview));
+    return searchText.get(row).includes(q);
+  }
+  function searchRows() {
+    const q=normalize(search.value);
+    if (q!==lastQuery) renderRows(q);
+  }
+  // A filter change during composition must use the last committed query.
+  function renderRows(q=lastQuery,restore=false) {
+    if (closed || search.disabled) return;
+    lastQuery=q;
+    list.querySelector('.m3in-return')?.classList.remove('m3in-return');
+    const found=q ? rows.filter(row=>matchesQuery(row,q)) : rows;
+    const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
+    const matches=attentionOnly ? urgent : found;
+    all.textContent='Все '+found.length;
+    attention.textContent='Требуют внимания '+urgent.length;
+    all.setAttribute('aria-pressed',String(!attentionOnly));
+    attention.setAttribute('aria-pressed',String(attentionOnly));
+    if (!filters.firstChild) filters.append(all,attention);
+    // Both filters keep server order, so only entering and leaving rows need DOM changes.
+    const next=new Map();
+    for (const row of matches) next.set(row,visible.get(row) || createRow(row));
+    for (const [row,item] of visible) if (!next.has(row)) item.remove();
+    let cursor=list.firstChild;
+    for (const item of next.values()) {
+      if (item===cursor) cursor=cursor.nextSibling;
+      else list.insertBefore(item,cursor);
+    }
+    visible=next;
+    if (!restore) list.scrollTop=0;
+    notice.textContent=(!matches.length ? (q || attentionOnly?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
+      (more?'Загружены первые '+rows.length+' диалогов. ':'')+
+      (attentionOnly && matches.length?'Фильтр «'+criterion+'».':'');
     if (restore && anchor!==null) {
-      const index=matches.findIndex(row=>row.id===anchor);
-      if (index>=0) {
-        buttons[index].classList.add('m3in-return');
-        buttons[index].focus({preventScroll:true});
-        buttons[index].scrollIntoView({block:'nearest'});
+      const target=visible.get(matches.find(row=>row.id===anchor));
+      if (target) {
+        target.classList.add('m3in-return');
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'nearest'});
       } else {
         list.scrollTop=0;
-        notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
+        const filtered=rows.some(row=>row.id===anchor);
+        notice.textContent=(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ')+notice.textContent;
         search.focus({preventScroll:true});
       }
       anchor=null;
@@ -88,6 +162,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function updateGhost(suggestion,history) {
     const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+    const hit=mark?.getBoundingClientRect();
+    const bounds=mark && history.getBoundingClientRect();
+    const visible=hit && hit.bottom>bounds.top && hit.top<bounds.bottom;
     ghost?.remove();
     ghost=null;
     if (suggestion) {
@@ -95,16 +172,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       ghost.append(el('strong','','Ghost · Подсказка'),el('p','',suggestion.text));
       history.after(ghost);
     }
-    if (atEnd) history.scrollTop=history.scrollHeight;
+    // A previously fitting chat can become scrollable. Keep a visible hit in view,
+    // but don't pull the reader back after they have scrolled away from it.
+    if (visible) revealMatch(history,false);
+    else if (atEnd) history.scrollTop=history.scrollHeight;
   }
-  // Keep only a message ID and its viewport offset across an explicit reload.
+  // Keep only message IDs and the viewport offset across an explicit reload.
   function readingPosition(history) {
     if (history.scrollHeight-history.clientHeight-history.scrollTop<=2) return null;
     const top=history.getBoundingClientRect().top;
     const bubbles=history.querySelectorAll('article');
     for (let i=0;i<bubbles.length;i++) {
       const rect=bubbles[i].getBoundingClientRect();
-      if (rect.bottom>top) return {id:rendered[i].id,offset:rect.top-top};
+      if (rect.bottom>top) return {id:rendered[i].id,lastId:jumpState.boundary??rendered.at(-1).id,offset:rect.top-top};
     }
     return null;
   }
@@ -116,12 +196,175 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!await reader.open(row) || closed || row!==selected || !rendered) return;
     const history=chat.querySelector('.m3in-history');
     if (position) {
-      const index=rendered.findIndex(message=>message.id===position.id);
+      // A bounded transcript can lose the anchor. Continue at the following
+      // surviving message if there is still overlap with the old window.
+      const index=rendered.findIndex(message=>message.id>=position.id && message.id<=position.lastId);
       const bubble=history.querySelectorAll('article')[index];
-      if (bubble) history.scrollTop+=bubble.getBoundingClientRect().top
-        -history.getBoundingClientRect().top-position.offset;
+      if (bubble) {
+        const offset=rendered[index].id===position.id?position.offset:0;
+        history.scrollTop+=bubble.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
+        jumpState.restore(position.lastId);
+      }
     }
     if (doc.activeElement===doc.body || chat.contains(doc.activeElement)) history.focus({preventScroll:true});
+  }
+  function addHistoryJump(history,footer) {
+    let firstAdded=null;
+    const state={boundary:null,update,restore};
+    function restore(lastId) {
+      const index=rendered.findIndex(message=>message.id===lastId);
+      if (index>=0 && index+1<rendered.length) {
+        state.boundary=lastId;
+        firstAdded=history.querySelectorAll('article')[index+1];
+      }
+      update();
+    }
+    const jump=button('m3in-jump','',()=>{
+      if (closed || root.hidden || doc.hidden || !chat.contains(history) || jump.hidden) return;
+      if (firstAdded) {
+        history.scrollTop+=firstAdded.getBoundingClientRect().top-history.getBoundingClientRect().top;
+        firstAdded=state.boundary=null;
+      } else history.scrollTop=history.scrollHeight;
+      update();
+      history.focus({preventScroll:true});
+    });
+    jump.hidden=true;
+    footer.append(jump);
+    function update() {
+      if (!chat.contains(history)) return;
+      // Search scrolls temporarily and restores the reading position on close.
+      if (chat.querySelector('.m3in-find')) {
+        jump.hidden=true;
+        return;
+      }
+      const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+      if (firstAdded) {
+        const rect=firstAdded.getBoundingClientRect();
+        const visible=history.getBoundingClientRect().bottom-rect.top;
+        if (atEnd || visible>=Math.min(64,rect.height)) firstAdded=state.boundary=null;
+      }
+      if (atEnd && doc.activeElement===jump) history.focus({preventScroll:true});
+      jump.hidden=atEnd;
+      const label=firstAdded?'Новые сообщения, к первому добавленному':'Вниз, к последнему сообщению';
+      if (jump.getAttribute('aria-label')!==label) {
+        jump.setAttribute('aria-label',label);
+        jump.textContent=firstAdded?'Новые ↓':'Вниз ↓';
+      }
+    }
+    history.addEventListener('scroll',update);
+    state.observer=new page.ResizeObserver(update);
+    state.observer.observe(history);
+    return state;
+  }
+  function addMessageSearch(head,history,hasEarlier) {
+    const open=button('m3in-find-open','Поиск',startSearch);
+    open.setAttribute('aria-label','Поиск в диалоге');
+    head.append(open);
+    function startSearch() {
+      if (!chat.contains(head) || head.hidden) return;
+      const fromEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+      const origin=history.scrollTop;
+      const panel=el('div','m3in-find');
+      const input=el('input','');
+      input.type='search';
+      input.autocomplete='off';
+      input.spellcheck=false;
+      input.maxLength=200;
+      input.placeholder='Поиск в диалоге';
+      input.setAttribute('aria-label',input.placeholder);
+      const count=el('span','m3in-count');
+      count.setAttribute('aria-live','polite');
+      const older=button('','↑',()=>move(1));
+      const newer=button('','↓',()=>move(-1));
+      const close=button('','×',finish);
+      older.setAttribute('aria-label','К совпадению выше');
+      newer.setAttribute('aria-label','К совпадению ниже');
+      close.setAttribute('aria-label','Закрыть поиск');
+      older.disabled=newer.disabled=true;
+      panel.append(input,count,older,newer,close);
+      const texts=Array.from(history.querySelectorAll('article p')).reverse();
+      if (hasEarlier) panel.append(el('small','','Поиск по загруженным сообщениям'));
+      const stride=64;
+      let matches=[],total=0,index=0,lastQuery='',pattern;
+      function move(step) {
+        if (!total || !chat.contains(panel)) return;
+        clearMark();
+        index=(index+step+total)%total;
+        count.textContent=(index+1)+' из '+total;
+        // Walk upwards from the latest hit, counting non-overlapping matches
+        // from the start of each message. Replay at most one block per move.
+        const {node,through,offsets}=matches.find(item=>item.through>index);
+        const text=node.textContent,ordinal=through-index-1;
+        pattern.lastIndex=offsets[Math.floor(ordinal/stride)];
+        for (let skip=ordinal%stride;skip>0;skip--) {
+          if (!pattern.test(text)) return;
+        }
+        const match=pattern.exec(text);
+        if (!match) return;
+        const start=match.index,end=pattern.lastIndex;
+        if (page.CSS?.highlights && page.Highlight && node.childNodes.length===1 && node.firstChild.nodeType===3) {
+          mark=doc.createRange();
+          mark.setStart(node.firstChild,start);
+          mark.setEnd(node.firstChild,end);
+          page.CSS.highlights.set(highlightName,new page.Highlight(mark));
+        } else {
+          mark=el('mark','',text.slice(start,end));
+          node.replaceChildren(text.slice(0,start),mark,text.slice(end));
+        }
+        revealMatch(history,true);
+      }
+      function find() {
+        if (!chat.contains(panel)) return;
+        const query=input.value.trim();
+        if (query===lastQuery) return;
+        lastQuery=query;
+        clearMark();
+        matches=[];
+        total=index=0;
+        count.textContent=query?'Не найдено':'';
+        if (query) {
+          // Store a running count per matching message, never a DOM node per hit.
+          pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]'),'giu');
+          for (const node of texts) {
+            const text=node.textContent,previous=total,offsets=[0];
+            pattern.lastIndex=0;
+            while (pattern.test(text)) {
+              total++;
+              if ((total-previous)%stride===0) offsets.push(pattern.lastIndex);
+            }
+            if (total>previous) matches.push({node,through:total,offsets});
+          }
+        }
+        older.disabled=newer.disabled=total<2;
+        move(0);
+      }
+      function finish() {
+        if (!chat.contains(panel)) return;
+        clearMark();
+        panel.remove();
+        head.hidden=false;
+        history.scrollTop=fromEnd?history.scrollHeight:origin;
+        jumpState.update();
+        open.focus({preventScroll:true});
+      }
+      input.addEventListener('input',event=>{if (!event.isComposing) find();});
+      input.addEventListener('compositionend',find);
+      panel.addEventListener('keydown',event=>{
+        if (event.isComposing || event.keyCode===229) return;
+        if (event.key==='Escape') {
+          event.preventDefault();
+          finish();
+        } else if (event.target===input && event.key==='Enter') {
+          event.preventDefault();
+          move(event.shiftKey?-1:1);
+        }
+      });
+      head.hidden=true;
+      head.after(panel);
+      jumpState.update();
+      history.scrollTop=fromEnd?history.scrollHeight:origin;
+      input.focus({preventScroll:true});
+    }
   }
   function showChat(view) {
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
@@ -157,13 +400,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (message.attachment) bubble.append(el('small','','Вложение'));
       history.append(bubble);
     }
+    if (view.messages.length) addMessageSearch(head,history,view.hasEarlier);
     chat.append(head,history);
     if (view.ghost) updateGhost(view.ghost,history);
     const footer=el('footer','m3in-info m3in-footer');
     const status=el('span','','Только просмотр');
     status.setAttribute('role','status');
     const refresh=button('m3in-recheck','Обновить диалог',refreshChat);
-    footer.append(status,refresh);
+    footer.append(status);
+    jumpState=addHistoryJump(history,footer);
+    footer.append(refresh);
     chat.append(footer);
     history.scrollTop=history.scrollHeight;
     if (page.matchMedia('(max-width: 700px)').matches) name.focus({preventScroll:true});
@@ -182,13 +428,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     shell.classList.remove('m3in-open');
     if (view.state==='loading-inbox') {
-      rows=[];
-      list.replaceChildren();
+      clearRows();
       notice.textContent='Загружаем диалоги…';
     } else if (view.state==='inbox') {
       rows=view.rows;
       more=view.hasMore;
-      renderRows(true);
+      renderRows(normalize(search.value),true);
       chat.append(el('p','m3in-empty','Выберите диалог для просмотра'));
     } else {
       wipe();
@@ -235,8 +480,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     selected=null;
     return reader.list('all');
   }
-  search.addEventListener('input',event=>{ if (!event.isComposing) renderRows(); });
-  search.addEventListener('compositionend',()=>renderRows());
+  search.addEventListener('input',event=>{ if (!event.isComposing) searchRows(); });
+  search.addEventListener('compositionend',searchRows);
   // Switching to Ideas hides the panel without changing document.visibilityState.
   // Invalidate the selection even for hide + show within a single event loop turn.
   const panels=new MutationObserver(records=>{
