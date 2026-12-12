@@ -504,6 +504,76 @@ base('Manager3 refresh retains overlap beyond an unseen new message boundary',as
   expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
 });
 
+async function slidePastWholeChat(page) {
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    window.snapshot={messages:Array.from({length:40},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Реплика '+(i+1),created_at:'2026-01-01T23:32:00Z'}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  await expect(history.locator('article')).toHaveCount(40);
+  await page.evaluate(()=>{
+    snapshot.history={mode:'latest',has_more:true};
+    snapshot.messages=Array.from({length:200},(_,i)=>({...snapshot.messages[0],id:i+81,text:'Реплика '+(i+81)}));
+  });
+  return {history,refresh:page.getByRole('button',{name:'Обновить диалог'}),
+    reply:id=>history.getByText('Реплика '+id,{exact:true})};
+}
+
+base('Manager3 refresh opens the earliest available reply when the entire reading window has moved',async({page})=>{
+  const {history,refresh,reply}=await slidePastWholeChat(page);
+  await reply(15).evaluate(node=>node.scrollIntoView({block:'center'}));
+  await refresh.click();
+  await expect(reply(81)).toBeInViewport({timeout:1500});
+  await expect(reply(280)).not.toBeInViewport();
+  await expect(history).toBeFocused();
+  await expect(history.locator('.m3in-info')).toHaveText('Прежнее место чтения недоступно. Показаны последние сообщения.');
+  await expect(history.locator('.m3in-info')).toBeInViewport();
+  await expect(page.getByRole('region',{name:/Прежнее место чтения/})).toBeFocused();
+  await expect(page.getByRole('button',{name:'Вниз, к последнему сообщению'})).toBeVisible();
+  const y=await reply(120).evaluate(node=>{
+    node.scrollIntoView({block:'center'});
+    return node.getBoundingClientRect().top;
+  });
+  await refresh.click();
+  expect(Math.abs(await reply(120).evaluate(node=>node.getBoundingClientRect().top)-y)).toBeLessThanOrEqual(1);
+  await expect(history).not.toContainText('Прежнее место');
+  await expect(page.locator('footer [role=status]')).toHaveText('Только просмотр');
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
+base('Manager3 refresh clears the reading notice when the new snapshot is older or empty',async({page})=>{
+  const {history,refresh,reply}=await slidePastWholeChat(page);
+  await history.evaluate(node=>{
+    node.scrollTop=0;
+    snapshot.history.has_more=false;
+  });
+  await refresh.click();
+  await expect(reply(81)).toBeInViewport();
+  await expect(history.locator('.m3in-info')).toHaveCount(1);
+  await page.evaluate(()=>{snapshot.messages=snapshot.messages.slice(0,40).map((m,i)=>({...m,id:i+1,text:'Раньше '+i}))});
+  await refresh.click();
+  await expect(history.getByText('Раньше 39')).toBeInViewport();
+  await expect(history).not.toContainText('Прежнее место');
+  await expect(page.locator('.m3in-jump')).toBeHidden();
+  await history.evaluate(node=>{node.scrollTop=0;snapshot.messages=[]});
+  await refresh.click();
+  await expect(history).toHaveText('Пока нет сообщений');
+  await expect(page.locator('.m3in-jump')).toBeHidden();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1,1]);
+});
+
+base('Manager3 refresh keeps the bottom when the entire window changes for a reader at the end',async({page})=>{
+  const {history,refresh,reply}=await slidePastWholeChat(page);
+  await expect(reply(40)).toBeInViewport();
+  await refresh.click();
+  await expect(reply(280)).toBeInViewport();
+  await expect(history).not.toContainText('Прежнее место');
+  await expect(page.locator('.m3in-jump')).toBeHidden();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
 base('Manager3 refresh never labels edits as new and ignores old jump buttons after a switch',async({page})=>{
   await openInbox(page,960);
   await page.evaluate(()=>{

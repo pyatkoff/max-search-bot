@@ -213,15 +213,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const position=readingPosition(chat.querySelector('.m3in-history'));
     if (!await reader.open(row) || closed || row!==selected || !rendered) return;
     const history=chat.querySelector('.m3in-history');
-    if (position) {
+    if (position && rendered[0]?.id>position.lastId) {
+      // The whole window has moved. We know which reply is available first,
+      // but gaps in IDs do not tell us how many replies fell out of view.
+      const info=history.querySelector('.m3in-info')??el('p','m3in-info');
+      info.textContent='Прежнее место чтения недоступно. Показаны последние сообщения.';
+      if (!info.parentNode) history.prepend(info);
+      history.setAttribute('role','region');
+      history.setAttribute('aria-label',info.textContent);
+      history.scrollTop=0;
+      jumpState.update();
+    } else if (position) {
       // A bounded transcript can lose the anchor. Continue at the following
       // surviving message if there is still overlap with the old window.
       const index=rendered.findIndex(message=>message.id>=position.id && message.id<=position.lastId);
-      const bubble=history.querySelectorAll('article')[index];
+      const bubbles=history.querySelectorAll('article');
+      const bubble=bubbles[index];
       if (bubble) {
         const offset=rendered[index].id===position.id?position.offset:0;
         history.scrollTop+=bubble.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
-        jumpState.restore(position.boundary);
+        jumpState.restore(position.boundary,bubbles);
       }
     }
     if (doc.activeElement===doc.body || chat.contains(doc.activeElement)) history.focus({preventScroll:true});
@@ -229,12 +240,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function addHistoryJump(history,footer) {
     let firstAdded=null;
     const state={boundary:null,update,restore};
-    function restore(boundary) {
+    function restore(boundary,bubbles) {
       // IDs strictly increase, but the boundary message may have disappeared.
       const index=rendered.findIndex(message=>message.id>boundary);
       if (index>=0) {
         state.boundary=boundary;
-        firstAdded=history.querySelectorAll('article')[index];
+        firstAdded=bubbles[index];
       }
       update();
     }
