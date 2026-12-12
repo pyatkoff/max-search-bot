@@ -23,7 +23,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
   let ai=async data=>data.action==='prepared'?{body:prepared()}:data.action==='generate'?{body:proposal()}:{body:{ok:true,revision:'1'.repeat(64),latest_message_id:35,draft_id:data.draft_id||null}};
   let preview=previewHandler|| (async data=>({body:prepared({...(nativeGhost?{preparation_source:'manager2_automatic',latest_message_id:data.latest_message_id}:{}),should_draft:readiness!=='recommendations',draft:readiness==='recommendations'?null:proposal().draft,next_action:readiness==='recommendations'?'no_contact':'clarify',reason:readiness==='recommendations'?'Менеджер уже ответил, нового вопроса нет.':proposal().reason,expires_at:new Date(Date.now()+3600000).toISOString()})}));
   const manager={id:7,role:owner?'admin':'manager',display_name:'Мария',is_working:true,supervision_available:supervisor||owner};
-  if(ghostAudit)Object.assign(manager,{login:'Manager',is_active:1});
+  if(ghostAudit)Object.assign(manager,{login:owner?'another-admin':'Manager',is_active:1,projects:[{project_key:'anytour'}]});
   const conversation=id=>({id,request_kind:unsupportedProject?'device_repair':'travel',...(unsupportedProject?{project_key:'iphone_repair'}:profilePanel?{project_key:'anytour'}:{}),status:owner&&id===11?ownerState:'manager',manager_id:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?9:7,manager_name:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?'Другой менеджер':'Мария',channel:unsupportedProject||blocked&&id===11?'max':'telegram',display_name:id===11?'Анна Морозова':'Алексей Иванов',...(blocked&&id===11?{delivery_failure_category:deliveryBlocked?'suspended':null}:{})});
   const assistantItem=()=>({conversation_id:11,display_name:'Анна Морозова',channel:'max',project_key:'anytour',project_name:'AnyTour',manager_name:'Другой менеджер',last_message_at:'2026-10-17T12:00:00Z',delivery_suspended:deliveryBlocked,delivery_notice:deliveryBlocked?'Ответ станет доступен после новой активности клиента.':null,operational:{awaiting_manager_reply:true,due_task:manualTask},tasks:manualTask?[{id:901,title:'Проверить вручную сохранённый документ',status:'open',due_state:'overdue',overdue:true,due_at_utc:'2026-10-17 13:00:00',is_pinned:false}]:[],recommendation:deliveryBlocked?{revision:'1'.repeat(64),next_action:'answer_question',reason:'Противоречивая рекомендация из старого снимка',checks:[],prepared_at:prepared().prepared_at,expires_at:new Date(Date.now()+3600000).toISOString(),latest_message_id:35,evidence_message_ids:[35],history_incomplete:false,decision:null}:null});
   for(const id of [11,12])messages.set(id,Array.from({length:35},(_,i)=>({id:i+1,sender_type:i%3?'customer':'manager',manager_id:i%3?null:7,text:'Синтетическое сообщение '+(i+1)+'. Обсуждаем пожелания к поездке.',created_at:'2026-10-17 12:00:00'})));
@@ -329,7 +329,23 @@ for(const width of [390,430,768,1440])test('Manager2 Ghost audit shows only the 
   await expect(page.locator('#replyText')).toHaveValue('');
   auditReadOnly(state);
 });
-for(const change of ['expiry','access denial'])test('Manager2 Ghost audit clears private text on '+change,async({page})=>{
+test('Manager2 Ghost audit is read-only for another AnyTour admin in the waiting queue',async({page})=>{
+  const state=await setup(page,{owner:true,ownerState:'waiting_manager',profilePanel:true,ghostAudit:auditSuggestion});
+  await expect(page.locator('#m2Assistant .m2GhostAudit')).toContainText(proposal().draft);
+  await expect(page.locator('#composer')).toBeHidden();
+  await expect(page.locator('#replyText')).toHaveValue('');
+  auditReadOnly(state);
+});
+for(const mode of ['ordinary supervisor','closed','ai'])test('Manager2 Ghost audit stays hidden for '+mode,async({page})=>{
+  const supervisor=mode==='ordinary supervisor';
+  const state=await setup(page,{owner:!supervisor,supervisor,ownerState:mode,profilePanel:true,ghostAudit:auditSuggestion});
+  await settled(page);
+  await expect(page.locator('#m2Assistant .m2GhostAudit')).toHaveCount(0);
+  expect(state.statusCalls().some(call=>call.ghost_audit===true)).toBe(false);
+  expect(state.aiCalls()).toEqual([]);
+  clean(state);
+});
+for(const change of ['expiry','access denial','project revocation','demotion','deactivation'])test('Manager2 Ghost audit clears private text on '+change,async({page})=>{
   await page.clock.install({time:new Date('2026-12-12T12:00:00Z')});
   const draft='Уточните <b>даты поездки</b>.';
   const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:()=>auditSuggestion({draft,expires_at:'2026-12-12 12:00:30'})});
@@ -337,6 +353,13 @@ for(const change of ['expiry','access denial'])test('Manager2 Ghost audit clears
   await expect(audit).toContainText(draft);
   await expect(audit.locator('b')).toHaveCount(0);
   if(change==='expiry')await page.clock.fastForward(31000);
+  else if(change!=='access denial')await page.evaluate(reason=>{
+    const account=WorkspaceV2.S.manager;
+    if(reason==='project revocation')account.projects=[];
+    if(reason==='demotion')account.role='manager';
+    if(reason==='deactivation')account.is_active=0;
+    WorkspaceV2AiDraft.sync();
+  },change);
   else{
     await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
       ?route.fulfill({status:403,json:{ok:false,error:'forbidden'}}):route.fallback());

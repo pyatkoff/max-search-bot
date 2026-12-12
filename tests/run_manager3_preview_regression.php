@@ -5,7 +5,7 @@ $root=dirname(__DIR__);
 require_once $root.'/services/Manager3WorkspaceAssets.php';
 $tmp=sys_get_temp_dir().'/manager3-preview-'.bin2hex(random_bytes(6));
 $app=$tmp.'/app';$private=$tmp.'/max-search-bot-private-logs';
-$allow=$private.'/manager3-preview-allowlist.json';
+$legacyList=$private.'/manager3-preview-allowlist.json';
 $server=null;$pipes=[];$passed=0;
 function m3check(bool $ok,string $label):void {
     global $passed;
@@ -35,16 +35,27 @@ if (($_SERVER['SCRIPT_NAME'] ?? '') === '/manager/manager3-preview.php') {
 }
 PHP, FILE_APPEND);
     $released=static fn(array $r):bool=>in_array('X-Fixture-Session: released',$r['headers'],true);
-    // Only the account/project database is synthetic. The HTTP session, cookie,
-    // entrypoint, admission, allowlist, assets and HTML are production source.
+    // Account rows can change between requests while the same session stays open.
+    $admin=['id'=>7,'login'=>'admin-one','is_active'=>1,'role'=>'admin','is_working'=>false,
+        'display_name'=>'PRIVATE_FIXTURE_IDENTITY','projects'=>[['project_key'=>'other'],['project_key'=>'anytour']]];
+    $accounts=static function(?array $current)use($tmp,$admin):void{
+        file_put_contents($tmp.'/accounts.json',json_encode([
+            7=>$current,
+            8=>array_replace($admin,['id'=>'8','login'=>'second-admin']),
+            9=>array_replace($admin,['id'=>9,'login'=>'Manager','role'=>'manager']),
+        ],JSON_THROW_ON_ERROR));
+    };
+    $accounts($admin);
     file_put_contents($app.'/services/ManagerAuthService.php', <<<'PHP'
 <?php
 final class ManagerAuthService {
     public static function byId(int $id):?array {
         if(session_status()!==PHP_SESSION_ACTIVE)throw new RuntimeException('fixture_session_closed_before_identity');
-        if(!in_array($id,[7,8,9,10],true))return null;
-        return ['id'=>$id,'is_active'=>$id!==10,'role'=>$id===8?'admin':'manager',
-            'display_name'=>'PRIVATE_FIXTURE_IDENTITY','projects'=>$id===9?[]:[['project_key'=>'anytour']]];
+        $rows=json_decode(file_get_contents(dirname(__DIR__,2).'/accounts.json'),true,8,JSON_THROW_ON_ERROR);
+        return $rows[$id]??null;
+    }
+    public static function isAdmin(?array $manager):bool {
+        return ($manager['role']??null)==='admin';
     }
 }
 final class ProjectAccessService { public static function initializeReadOnly():void {} }
@@ -101,8 +112,10 @@ PHP);
     $login=static fn(int $id):array=>$request('/manager/fixture.php','POST',['action'=>'login','id'=>$id]);
     $enter=static fn():array=>$request('/manager/manager3-preview.php');
     $admitted=static fn(array $r):bool=>$r['status']===200&&str_contains($r['body'],'class="manager3"')&&str_contains($r['body'],'Предпросмотр · демоданные');
-    $refused=static fn(array $r):bool=>$r['status']===302&&$r['location']==='/manager/'&&!str_contains($r['body'],'class="manager3"');
-    $writeAllow=static fn(array $ids)=>file_put_contents($allow,json_encode(['schema'=>'anytour.manager3-preview.v1','manager_ids'=>$ids],JSON_THROW_ON_ERROR));
+    $noStore=static fn(array $r):bool=>array_values(array_filter($r['headers'],
+        static fn(string $line):bool=>stripos($line,'Cache-Control:')===0))===['Cache-Control: no-store'];
+    $refused=static fn(array $r):bool=>$r['status']===302&&$r['location']==='/manager/'&&$noStore($r)
+        &&$r['set']===[]&&!str_contains($r['body'],'class="manager3"');
     $r=$request('/manager3/');
     m3check($r['status']===302&&$r['location']==='/manager/manager3-preview.php'&&$r['set']===[],'identity-free entry redirects without session mint');
     m3check($refused($enter())&&$cookie==='','anonymous protected entry refuses without cookie');
@@ -112,59 +125,47 @@ PHP);
     $r=$login(7);$csrf=$r['json']['csrf']??'';$originalCookie=$cookie;
     $cookieHeaders=implode("\n",$r['set']);
     m3check($r['status']===200&&strlen($csrf)===48&&stripos($cookieHeaders,'path=/manager/')!==false&&stripos($cookieHeaders,'secure')!==false&&stripos($cookieHeaders,'httponly')!==false&&stripos($cookieHeaders,'samesite=Lax')!==false,'canonical session cookie and CSRF');
-    m3check($refused($enter()),'missing allowlist fails closed');
-    // Synthetic identity only. Exercise the exact install file with the real HTTP session.
-    require_once $root.'/tools/install_manager3_owner_preview.php';
-    $owner=['id'=>'8','login'=>'Manager','is_active'=>1,'role'=>'admin','projects'=>[['project_key'=>'anytour']]];
-    $source=static fn():bool=>true;
-    foreach([['id'=>'0'],['id'=>'18446744073709551615'],['role'=>'manager'],['is_active'=>0],
-        ['projects'=>[]],['login'=>'manager'],['login'=>'other','display_name'=>'Manager']] as $bad){
-        m3check(!Manager3OwnerGrant::publish($app,array_replace($owner,$bad),$source)&&!file_exists($allow),'non-owner or invalid identity refused');
-    }
-    m3check(!Manager3OwnerGrant::publish($app,$owner,static fn():bool=>false)&&!file_exists($allow),'source drift refuses');
-    $writeAllow([7]);
-    m3check(!Manager3OwnerGrant::publish($app,$owner,$source)&&$admitted($enter()),'existing configuration preserved');
-    unlink($allow);
-    symlink($private.'/missing',$allow);
-    m3check(!Manager3OwnerGrant::publish($app,$owner,$source)&&is_link($allow),'broken link preserved');
-    unlink($allow);
-    m3check(Manager3OwnerGrant::publish($app,$owner,$source),'fresh single owner grant verified');
-    m3check($refused($enter()),'other employee still refused');
-    $login(8);
-    m3check($admitted($enter()),'owner enters from existing session');
-    unlink($allow);
-    m3check(!Manager3OwnerGrant::publish($app,$owner,$source)&&$refused($enter()),'revocation cannot be replayed');
-    $again=$login(7);$csrf=$again['json']['csrf'];$originalCookie=$cookie;
-    $writeAllow([]);
-    m3check($refused($enter()),'empty allowlist fails closed');
-    $writeAllow([7,9,10]);
     $r=$request('/manager3/index.php');
     m3check($r['status']===302&&$r['set']===[]&&$cookie===$originalCookie,'alternate entry does not replace existing login');
     $r=$enter();
-    m3check($admitted($r)&&$r['set']===[]&&$cookie===$originalCookie,'admitted active employee sees real preview without replacing cookie');
+    m3check($admitted($r)&&$r['set']===[]&&$cookie===$originalCookie,'active AnyTour admin enters without a list or a replacement cookie');
     m3check($released($r),'shared session released before reading bundled assets');
     $head=$request('/manager/manager3-preview.php','HEAD');
     m3check($head['status']===200&&$head['body']===''&&$released($head)&&$head['set']===[]
         &&in_array('Cache-Control: no-store',$head['headers'],true),'HEAD releases the same session and keeps no-store');
     m3check(!str_contains($r['body'],'PRIVATE_FIXTURE_IDENTITY'),'admitted HTML excludes private fixture identity');
     m3check(!str_contains($r['body'],$csrf),'admitted HTML excludes canonical session CSRF');
-    $cacheHeaders=array_values(array_filter($r['headers'],static fn(string $line):bool=>stripos($line,'Cache-Control:')===0));
-    m3check($cacheHeaders===['Cache-Control: no-store'],'admitted HTML has exactly one no-store cache policy after session start');
+    m3check($noStore($r),'admitted HTML has exactly one no-store cache policy after session start');
     m3check($request('/manager/fixture.php','POST',['csrf'=>$csrf])['json']['id']===7,'canonical protected session survives preview');
     m3check($request('/manager/fixture.php','POST',['csrf'=>'wrong'])['status']===403,'canonical CSRF still rejects');
-    $login(8);m3check($refused($enter()),'unlisted administrator has no automatic exception');
-    $login(9);m3check($refused($enter()),'listed account without AnyTour membership refuses');
-    $login(10);m3check($refused($enter()),'listed inactive account refuses');
+    foreach([
+        'role revoked'=>['role'=>'manager'],
+        'missing role'=>['role'=>null],
+        'AnyTour membership revoked'=>['projects'=>[['project_key'=>'other']]],
+        'no project membership'=>['projects'=>[]],
+        'inactive administrator'=>['is_active'=>0],
+        'mismatched session identity'=>['id'=>8],
+        'missing account'=>null,
+    ] as $label=>$change){
+        $accounts($change===null?null:array_replace($admin,$change));
+        m3check($refused($enter())&&$cookie===$originalCookie,$label.' denies immediately with no-store');
+    }
+    $accounts($admin);
+    m3check($admitted($enter())&&$cookie===$originalCookie&&!file_exists($legacyList),
+        'restored access is rechecked on the same session without creating a list');
+    m3check($request('/manager/fixture.php','POST',['csrf'=>$csrf])['json']['id']===7,
+        'preview denials preserve the original manager session and CSRF');
+    $legacy=json_encode(['schema'=>'anytour.manager3-preview.v1','manager_ids'=>[9]],JSON_THROW_ON_ERROR);
+    file_put_contents($legacyList,$legacy);
+    $login(9);
+    m3check($refused($enter()),'Manager login and a legacy grant cannot admit a non-admin');
+    m3check($refused($request('/manager/manager3-preview.php','HEAD')),'HEAD also denies a non-admin with no-store');
+    $login(8);
+    m3check($admitted($enter())&&file_get_contents($legacyList)===$legacy,
+        'a different admin enters regardless of login or legacy list without modifying it');
+    file_put_contents($legacyList,'broken');
+    m3check($admitted($enter()),'malformed legacy list has no effect');
     $again=$login(7);$csrf=$again['json']['csrf'];$originalCookie=$cookie;
-    $writeAllow(['7']);m3check($refused($enter()),'non-integer allowlist refuses');
-    $writeAllow([7,7]);m3check($refused($enter()),'duplicate allowlist refuses');
-    file_put_contents($allow,'broken');m3check($refused($enter()),'malformed allowlist refuses');
-    file_put_contents($allow,str_repeat('x',8193));m3check($refused($enter()),'oversized allowlist refuses');
-    unlink($allow);file_put_contents($private.'/fixture.json','{"schema":"anytour.manager3-preview.v1","manager_ids":[7]}');symlink($private.'/fixture.json',$allow);
-    m3check($refused($enter()),'symlink allowlist refuses');unlink($allow);
-    $writeAllow([7]);m3check($admitted($enter()),'valid grant rechecked');
-    $writeAllow([]);m3check($refused($enter()),'revocation rechecked on next navigation');
-    $writeAllow([7]);
     $css=Manager3WorkspaceAssets::href($app,'manager3.css',null);
     $r=$request($css);
     m3check($r['status']===200&&$r['body']===file_get_contents($app.'/manager3/assets/manager3.css'),'bundled static asset pinned to exact bytes');
