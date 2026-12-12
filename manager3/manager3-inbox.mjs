@@ -36,7 +36,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   shell.append(side,chat);
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
-  let rendered=null, ghost=null;
+  let rendered=null, ghost=null, jumpState=null;
   // A registered Range retains its document nodes. Remove it on every context change.
   const highlightName='m3in-current';
   let mark=null;
@@ -53,6 +53,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     else if (hit.bottom>box.bottom) history.scrollTop+=hit.bottom-box.bottom;
   }
   function clearChat() {
+    jumpState?.observer.disconnect();
+    jumpState=null;
     clearMark();
     rendered=ghost=null;
     chat.replaceChildren();
@@ -119,14 +121,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (visible) revealMatch(history,false);
     else if (atEnd) history.scrollTop=history.scrollHeight;
   }
-  // Keep only a message ID and its viewport offset across an explicit reload.
+  // Keep only message IDs and the viewport offset across an explicit reload.
   function readingPosition(history) {
     if (history.scrollHeight-history.clientHeight-history.scrollTop<=2) return null;
     const top=history.getBoundingClientRect().top;
     const bubbles=history.querySelectorAll('article');
     for (let i=0;i<bubbles.length;i++) {
       const rect=bubbles[i].getBoundingClientRect();
-      if (rect.bottom>top) return {id:rendered[i].id,offset:rect.top-top};
+      if (rect.bottom>top) return {id:rendered[i].id,lastId:jumpState.boundary??rendered.at(-1).id,offset:rect.top-top};
     }
     return null;
   }
@@ -138,12 +140,65 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!await reader.open(row) || closed || row!==selected || !rendered) return;
     const history=chat.querySelector('.m3in-history');
     if (position) {
-      const index=rendered.findIndex(message=>message.id===position.id);
+      // A bounded transcript can lose the anchor. Continue at the following
+      // surviving message if there is still overlap with the old window.
+      const index=rendered.findIndex(message=>message.id>=position.id && message.id<=position.lastId);
       const bubble=history.querySelectorAll('article')[index];
-      if (bubble) history.scrollTop+=bubble.getBoundingClientRect().top
-        -history.getBoundingClientRect().top-position.offset;
+      if (bubble) {
+        const offset=rendered[index].id===position.id?position.offset:0;
+        history.scrollTop+=bubble.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
+        jumpState.restore(position.lastId);
+      }
     }
     if (doc.activeElement===doc.body || chat.contains(doc.activeElement)) history.focus({preventScroll:true});
+  }
+  function addHistoryJump(history,footer) {
+    let firstAdded=null;
+    const state={boundary:null,update,restore};
+    function restore(lastId) {
+      const index=rendered.findIndex(message=>message.id===lastId);
+      if (index>=0 && index+1<rendered.length) {
+        state.boundary=lastId;
+        firstAdded=history.querySelectorAll('article')[index+1];
+      }
+      update();
+    }
+    const jump=button('m3in-jump','',()=>{
+      if (closed || root.hidden || doc.hidden || !chat.contains(history) || jump.hidden) return;
+      if (firstAdded) {
+        history.scrollTop+=firstAdded.getBoundingClientRect().top-history.getBoundingClientRect().top;
+        firstAdded=state.boundary=null;
+      } else history.scrollTop=history.scrollHeight;
+      update();
+      history.focus({preventScroll:true});
+    });
+    jump.hidden=true;
+    footer.append(jump);
+    function update() {
+      if (!chat.contains(history)) return;
+      // Search scrolls temporarily and restores the reading position on close.
+      if (chat.querySelector('.m3in-find')) {
+        jump.hidden=true;
+        return;
+      }
+      const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+      if (firstAdded) {
+        const rect=firstAdded.getBoundingClientRect();
+        const visible=history.getBoundingClientRect().bottom-rect.top;
+        if (atEnd || visible>=Math.min(64,rect.height)) firstAdded=state.boundary=null;
+      }
+      if (atEnd && doc.activeElement===jump) history.focus({preventScroll:true});
+      jump.hidden=atEnd;
+      const label=firstAdded?'Новые сообщения, к первому добавленному':'Вниз, к последнему сообщению';
+      if (jump.getAttribute('aria-label')!==label) {
+        jump.setAttribute('aria-label',label);
+        jump.textContent=firstAdded?'Новые ↓':'Вниз ↓';
+      }
+    }
+    history.addEventListener('scroll',update);
+    state.observer=new page.ResizeObserver(update);
+    state.observer.observe(history);
+    return state;
   }
   function addMessageSearch(head,history,hasEarlier) {
     const open=button('m3in-find-open','Поиск',startSearch);
@@ -233,6 +288,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         panel.remove();
         head.hidden=false;
         history.scrollTop=fromEnd?history.scrollHeight:origin;
+        jumpState.update();
         open.focus({preventScroll:true});
       }
       input.addEventListener('input',event=>{if (!event.isComposing) find();});
@@ -249,6 +305,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       });
       head.hidden=true;
       head.after(panel);
+      jumpState.update();
       history.scrollTop=fromEnd?history.scrollHeight:origin;
       input.focus({preventScroll:true});
     }
@@ -294,7 +351,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const status=el('span','','Только просмотр');
     status.setAttribute('role','status');
     const refresh=button('m3in-recheck','Обновить диалог',refreshChat);
-    footer.append(status,refresh);
+    footer.append(status);
+    jumpState=addHistoryJump(history,footer);
+    footer.append(refresh);
     chat.append(footer);
     history.scrollTop=history.scrollHeight;
     if (page.matchMedia('(max-width: 700px)').matches) name.focus({preventScroll:true});

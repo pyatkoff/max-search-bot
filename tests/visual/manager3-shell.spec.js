@@ -270,6 +270,98 @@ base('Manager3 inbox flags changed history and restores the visible message on e
   expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
 });
 
+base('Manager3 refresh keeps the reading position and jumps to the first added reply without extra reads',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    window.snapshot={messages:Array.from({length:40},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Реплика '+(i+1),created_at:'2026-01-01T23:32:00Z'}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  const old=history.getByText('Реплика 15',{exact:true});
+  const before=await old.evaluate(node=>{
+    node.scrollIntoView({block:'center'});
+    snapshot.messages.splice(0,5);
+    for(let id=41;id<=60;id++) snapshot.messages.push({...snapshot.messages[0],id,text:'Реплика '+id});
+    return node.getBoundingClientRect().top;
+  });
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  const first=history.getByText('Реплика 41',{exact:true});
+  const last=history.getByText('Реплика 60',{exact:true});
+  await expect(last).toHaveCount(1);
+  await expect(first).not.toBeInViewport();
+  expect(Math.abs(await old.evaluate(node=>node.getBoundingClientRect().top)-before)).toBeLessThanOrEqual(1);
+  const jump=page.getByRole('button',{name:'Новые сообщения, к первому добавленному'});
+  await expect(jump).toBeInViewport({timeout:1500});
+  expect(await page.locator('footer').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Реплика 60');
+  await expect(last).toBeInViewport();
+  await page.getByRole('button',{name:'Закрыть поиск'}).click();
+  await expect(jump).toBeInViewport({timeout:1500});
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(jump).toBeInViewport({timeout:1500});
+  await jump.click();
+  await expect(first).toBeInViewport();
+  await expect(last).not.toBeInViewport();
+  await expect(history).toBeFocused();
+  await page.getByRole('button',{name:'Вниз, к последнему сообщению'}).click();
+  await expect(last).toBeInViewport();
+  await expect(page.locator('.m3in-jump')).toBeHidden();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
+base('Manager3 refresh keeps the next surviving reply when the loaded window drops the anchor',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.snapshot={history:{mode:'latest',has_more:true},messages:Array.from({length:200},(_,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',text:'Ответ '+(i+1),created_at:'2026-01-01T23:32:00Z'}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  await history.evaluate(node=>{
+    node.scrollTop=0;
+    snapshot.messages.splice(0,20);
+    for(let id=201;id<=220;id++) snapshot.messages.push({...snapshot.messages[0],id,text:'Ответ '+id});
+  });
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(history.getByText('Ответ 220')).toHaveCount(1);
+  await expect(history.getByText('Ответ 21',{exact:true})).toBeInViewport({timeout:1500});
+  await page.getByRole('button',{name:'Новые сообщения, к первому добавленному'}).click({timeout:1500});
+  await expect(history.getByText('Ответ 201')).toBeInViewport();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
+base('Manager3 refresh never labels edits as new and ignores old jump buttons after a switch',async({page})=>{
+  await openInbox(page,960);
+  await page.evaluate(()=>{
+    window.snapshot={messages:Array.from({length:30},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Текст '+(i+1),created_at:'2026-01-01T23:32:00Z'}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  await history.evaluate(node=>{node.scrollTop=0;snapshot.messages.at(-1).text='Правка';});
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(history).toContainText('Правка');
+  const jump=page.getByRole('button',{name:'Вниз, к последнему сообщению'});
+  await expect(jump).toBeInViewport({timeout:1500});
+  await expect(page.getByRole('button',{name:'Новые сообщения, к первому добавленному'})).toHaveCount(0);
+  await jump.focus();
+  await history.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  await expect(jump).toBeHidden();
+  await expect(history).toBeFocused();
+  await history.evaluate(node=>{node.scrollTop=0;});
+  await expect(jump).toBeVisible();
+  const stale=await jump.elementHandle();
+  await page.evaluate(()=>{window.snapshot=null;});
+  await page.locator('.m3in-row').nth(1).click();
+  await expect(history).toContainText('Вопрос 2');
+  await stale.evaluate(node=>node.click());
+  await expect(page.locator('.m3in-jump')).toBeHidden();
+  await expect(history).not.toBeFocused();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,2]);
+});
+
 base('Manager3 inbox mobile back follows the same row after reorder and explains removal',async({page})=>{
   await openInbox(page,390);
   const search=page.getByRole('searchbox');
