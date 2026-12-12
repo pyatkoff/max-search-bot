@@ -13,6 +13,7 @@ final class PromotedHotelPriceWriter
     private const MAX_CHANNEL = '-68765999669267';
     private const TG_CHANNEL = '-1001845835645';
     private const TARGET_FILE = __DIR__.'/../config/promoted_hotel_price_targets.json';
+    private const TRANSFER_TARGET_FILE = __DIR__.'/../config/promoted_hotel_price_transfers_204.json';
     private const PRICE_FOOTER = ' Стоимость и наличие могут измениться.';
     private const PRICE_PREFIX = '💰 От ';
     private array $channelsVerified = [];
@@ -236,10 +237,15 @@ final class PromotedHotelPriceWriter
     }
 
     public function run(array $plan, string $feedHash, bool $apply, ?int $maxPublicationId = null,
-        ?array $allowedPublicationIds = null): array
+        ?array $allowedPublicationIds = null, ?string $transferredTargetBlob = null): array
     {
-        $targetBytes = file_get_contents(self::TARGET_FILE);
+        $targetBytes = file_get_contents($transferredTargetBlob === null ? self::TARGET_FILE : self::TRANSFER_TARGET_FILE);
         self::need(is_string($targetBytes), 'promoted_targets_unavailable');
+        if ($transferredTargetBlob !== null) {
+            self::need(!$apply || $this->requireWindow !== null, 'promoted_target_window_required');
+            $actualBlob = sha1('blob '.strlen($targetBytes)."\0".$targetBytes);
+            self::need(hash_equals($actualBlob, $transferredTargetBlob), 'promoted_target_scope_changed');
+        }
         $jobs = self::jobsForPlan($plan, $feedHash, $targetBytes, $maxPublicationId);
         if ($allowedPublicationIds !== null) {
             self::need(array_is_list($allowedPublicationIds), 'invalid_publication_scope');
@@ -262,7 +268,7 @@ final class PromotedHotelPriceWriter
             try {
                 if ($apply) $this->checkWindow();
                 $item += $this->update($item['publication'], $item['platform'], $item['url'], $item['hotel'],
-                    $block, $apply, $attempted, $unresolved, $buttonHash);
+                    $block, $apply, $attempted, $unresolved, $buttonHash, $transferredTargetBlob !== null);
             } catch (PromotedHotelPriceWindowClosed $error) {
                 if ($unresolved !== null) $item['pending_result'] = $unresolved;
                 $out[] = $item + ['result'=>'window_closed_before_write', 'reason'=>$error->getMessage()];
@@ -291,7 +297,7 @@ final class PromotedHotelPriceWriter
     }
 
     private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply,
-        bool &$attempted, ?string &$unresolved = null, ?string $buttonHash = null): array
+        bool &$attempted, ?string &$unresolved = null, ?string $buttonHash = null, bool $requireKnownHotel = false): array
     {
         $prior = $this->readJournal($id);
         if (($prior['state'] ?? null) === 'started') {
@@ -306,7 +312,7 @@ final class PromotedHotelPriceWriter
         $mid = $post['external_message_id'];
         $snapshot = $post['snapshot'];
         $canonicalId = $snapshot['metadata']['hotel_catalog_id'] ?? null;
-        self::need($canonicalId === null || (int)$canonicalId === $hotel, 'original_hotel_mismatch');
+        self::need((!$requireKnownHotel && $canonicalId === null) || (int)$canonicalId === $hotel, 'original_hotel_mismatch');
         if ($buttonHash !== null) {
             $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
             self::need($buttonUrl !== '' && hash('sha256', $buttonUrl) === $buttonHash, 'original_hotel_button_mismatch');
