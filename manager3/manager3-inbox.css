@@ -19,7 +19,7 @@
 .m3in-bar,.m3in-head,.m3in-person{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .m3in-bar{padding:16px 20px 12px}
 .m3in h1{font-size:24px;letter-spacing:-.7px}
-.m3in .m3in-refresh,.m3in .m3in-back{font-size:14px;color:var(--green);font-weight:600;padding:0 6px;min-height:44px}
+.m3in .m3in-refresh,.m3in .m3in-recheck,.m3in .m3in-back{font-size:14px;color:var(--green);font-weight:600;padding:0 6px;min-height:44px}
 .m3in .m3in-search{background:var(--pane);margin:0 16px 12px;padding:10px 13px;border-radius:12px;border:1px solid var(--rule);font-size:16px}
 .m3in .m3in-search::placeholder{color:var(--gray);font-size:14px}
 .m3in-notice:not(:empty){padding:4px 20px 13px;color:var(--gray);font-size:14px}
@@ -49,6 +49,7 @@
   border:1px solid var(--rule);border-left:4px solid var(--green);border-radius:12px}
 .m3in-ghost strong{color:var(--green);font-size:13px}
 .m3in-info{text-align:center;padding:10px}
+.m3in-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;flex-shrink:0}
 @media(max-width:700px) {
   .m3in{display:flex;font-size:16px}
   .m3in-side,.m3in-chat{width:100%;border:0}

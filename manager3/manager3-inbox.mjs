@@ -97,9 +97,39 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     if (atEnd) history.scrollTop=history.scrollHeight;
   }
+  // Keep only a message ID and its viewport offset across an explicit reload.
+  function readingPosition(history) {
+    if (history.scrollHeight-history.clientHeight-history.scrollTop<=2) return null;
+    const top=history.getBoundingClientRect().top;
+    const bubbles=history.querySelectorAll('article');
+    for (let i=0;i<bubbles.length;i++) {
+      const rect=bubbles[i].getBoundingClientRect();
+      if (rect.bottom>top) return {id:rendered[i].id,offset:rect.top-top};
+    }
+    return null;
+  }
+  async function refreshChat(event) {
+    if (closed || doc.hidden || !selected || !chat.contains(event.currentTarget)
+        || (connect && !doc.hasFocus())) return;
+    const row=selected;
+    const position=readingPosition(chat.querySelector('.m3in-history'));
+    if (!await reader.open(row) || closed || row!==selected || !rendered) return;
+    const history=chat.querySelector('.m3in-history');
+    if (position) {
+      const index=rendered.findIndex(message=>message.id===position.id);
+      const bubble=history.querySelectorAll('article')[index];
+      if (bubble) history.scrollTop+=bubble.getBoundingClientRect().top
+        -history.getBoundingClientRect().top-position.offset;
+    }
+    if (doc.activeElement===doc.body || chat.contains(doc.activeElement)) history.focus({preventScroll:true});
+  }
   function showChat(view) {
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
+      if (view.changed) {
+        chat.querySelector('[role="status"]').textContent='Диалог изменился';
+        return;
+      }
       updateGhost(view.ghost,chat.querySelector('.m3in-history'));
       return;
     }
@@ -129,7 +159,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     chat.append(head,history);
     if (view.ghost) updateGhost(view.ghost,history);
-    chat.append(el('footer','m3in-info','Только просмотр'));
+    const footer=el('footer','m3in-info m3in-footer');
+    const status=el('span','','Только просмотр');
+    status.setAttribute('role','status');
+    const refresh=button('m3in-recheck','Обновить диалог',refreshChat);
+    footer.append(status,refresh);
+    chat.append(footer);
     history.scrollTop=history.scrollHeight;
     if (page.matchMedia('(max-width: 700px)').matches) name.focus({preventScroll:true});
   }

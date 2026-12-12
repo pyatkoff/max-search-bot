@@ -201,7 +201,10 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         // A message may be edited in place. Never attach a different context
         // to the transcript being read, even if the last ID is unchanged.
         if (JSON.stringify(view.messages) !== JSON.stringify(next.messages)
-            || view.header.name !== next.header.name || view.hasEarlier !== next.hasEarlier) return;
+            || view.header.name !== next.header.name || view.hasEarlier !== next.hasEarlier) {
+          present({...view,changed:true});
+          return;
+        }
         if (next.ghost) {
           next.messages = view.messages;
           scheduleExpiry(next, ticket, session);

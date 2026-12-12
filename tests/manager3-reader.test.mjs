@@ -505,7 +505,10 @@ for(const outcome of ['newer','edit','logout','denied','wrong viewer','A-B-A','c
     else wait.resolve(data);
     await advance(t,0);
     if(['denied','wrong viewer','logout'].includes(outcome)) assert.deepEqual(f.views.at(-1),{state:'unavailable'});
-    else assert.equal(f.views.at(-1),active);
+    else if(outcome==='newer'||outcome==='edit') {
+      assert.deepEqual(f.views.at(-1),{...active,changed:true});
+      assert.equal(f.messages,active.messages);
+    } else assert.equal(f.views.at(-1),active);
     assert.equal(f.views.at(-1).ghost,undefined);
     f.reader.clear();
     await advance(t,10000);

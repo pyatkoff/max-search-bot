@@ -165,6 +165,7 @@ async function openInbox(page,width) {
         reads.push(id);
         if(window.waitForRead)await new Promise(done=>window.releaseRead=done);
         const conversation=entries.find(r=>r.id===id);
+        if(window.snapshot)return {ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},...window.snapshot};
         return {ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},current_source_id:5,
           messages:[{id:5,conversation_id:id,sender_type:'customer',text:'<img src=x> Вопрос '+id,created_at:'2026-01-01T23:32:00Z'}],
           ghost_audit:{state:'ready',draft:'Подсказка для '+id,viewer_id:2,conversation_id:id,latest_message_id:5,
@@ -198,6 +199,75 @@ base('Manager3 inbox renders plain text, Moscow time and only the selected Ghost
   await expect(page.locator('.m3in-chat')).not.toContainText('Подсказка для 1');
   await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
   await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.');
+});
+
+base('Manager3 inbox refreshes just the selected mobile chat and discards stale controls',async({page})=>{
+  await openInbox(page,320);
+  await page.getByRole('searchbox').fill('Тур 19');
+  await page.locator('.m3in-row').click();
+  const refresh=page.getByRole('button',{name:'Обновить диалог'});
+  await expect(refresh).toBeInViewport({timeout:2000});
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 19');
+  await page.evaluate(()=>{window.waitForRead=true;window.rows=[]});
+  await refresh.evaluate(node=>{node.click();node.click()});
+  await expect(page.locator('.m3in-ghost,.m3in-bubble')).toHaveCount(0);
+  await page.evaluate(()=>releaseRead());
+  await expect(page.locator('h2')).toHaveText('Гость 19');
+  await expect(page.locator('.m3in-search')).toHaveValue('Тур 19');
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  expect(await page.evaluate(()=>reads)).toEqual([19,19]);
+  await refresh.click();
+  await page.evaluate(()=>{sessionEvents.dispatchEvent(new Event('change'));releaseRead()});
+  await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.');
+  expect(await page.evaluate(()=>reads)).toEqual([19,19,19]);
+});
+
+base('Manager3 inbox slow refresh leaves an active search focused',async({page})=>{
+  await openInbox(page,1160);
+  await page.locator('.m3in-row').first().click();
+  await page.evaluate(()=>window.waitForRead=true);
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  const search=page.getByRole('searchbox');
+  await search.fill('Гость 2');
+  await page.evaluate(()=>releaseRead());
+  await expect(page.locator('h2')).toHaveText('Гость 1');
+  await expect(search).toBeFocused({timeout:1000});
+  await expect(search).toHaveValue('Гость 2');
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
+base('Manager3 inbox flags changed history and restores the visible message on explicit refresh',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    const created_at=new Date(Date.now()-5000).toISOString().slice(0,19)+'Z';
+    window.snapshot={messages:Array.from({length:50},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Вопрос '+(i+1),created_at}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  const anchor=history.getByText('Вопрос 20',{exact:true});
+  await expect(anchor).toHaveCount(1);
+  const offset=await anchor.evaluate(node=>{
+    node.scrollIntoView({block:'center'});
+    node.closest('.m3in-history').focus({preventScroll:true});
+    snapshot.messages.shift();
+    snapshot.messages.at(-1).text='Новая дата';
+    snapshot.current_source_id=50;
+    snapshot.ghost_audit={state:'ready',viewer_id:2,conversation_id:1,latest_message_id:50,
+      last_tourist_message_id:50,draft:'Ответ на новую дату',
+      expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')};
+    return node.getBoundingClientRect().top;
+  });
+  await expect(page.locator('footer [role=status]')).toHaveText('Диалог изменился');
+  await expect(history).toBeFocused();
+  await expect(history).not.toContainText('Новая дата');
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(history).toContainText('Новая дата');
+  await expect(page.locator('.m3in-ghost')).toContainText('Ответ на новую дату');
+  await expect(history).toBeFocused();
+  expect(Math.abs(await anchor.evaluate(node=>node.getBoundingClientRect().top)-offset)).toBeLessThanOrEqual(1);
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
 });
 
 base('Manager3 inbox mobile back follows the same row after reorder and explains removal',async({page})=>{
