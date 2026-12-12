@@ -416,6 +416,42 @@ async function advance(t,ms) {
   t.mock.timers.tick(ms);
   await new Promise(resolve=>setImmediate(resolve));
 }
+for (const late of [false,true]) {
+  for (const [kind, tail, valid] of [
+    ['typed text',{text:'Выбрана дата'},false],
+    ['attachment',{text:'',attachments:[true]},false],
+    ['button',{service_action:{type:'callback',label:'Выбрана дата'}},true],
+    ['bot',{is_bot:true},true],
+    ['ambiguous bot marker',{is_bot:'false'},false],
+    ['bot started',{event_type:'bot_started'},true],
+    ['callback marker',{event_type:'callback'},true],
+    ['start',{event_type:'start'},true],
+    ['spam',{event_type:'spam'},true]
+  ]) {
+    test('Ghost after a second customer event: '+kind+(late?' late':' on open'),async t=>{
+      t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+      let reads=0;
+      const f=fixture({conversation:()=>{
+        const data=recent(11,++reads===1+Number(late));
+        data.messages.splice(1,0,{id:45,conversation_id:11,sender_type:'customer',
+          created_at:'2026-12-12T11:59:59Z',...tail});
+        // Make the malformed flag arrive with the draft so a follow-up
+        // actually starts on an initially unambiguous transcript.
+        if (late && reads===1 && typeof tail.is_bot==='string') delete data.messages[1].is_bot;
+        return freeze(data);
+      }});
+      await f.reader.list('all');
+      assert.equal(await f.reader.open(f.rows[0]),true);
+      if (late) await advance(t,1500);
+      assert.equal(f.views.at(-1).state,'conversation');
+      assert.equal(f.messages.length,3);
+      assert.equal(f.views.at(-1).ghost?.text,valid?'Даты?':undefined);
+      await advance(t,16000);
+      assert.equal(reads,late?2:1);
+    });
+  }
+}
+
 test('late Ghost arrives on the open transcript, keeps its identity and expires',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   let ready=false;

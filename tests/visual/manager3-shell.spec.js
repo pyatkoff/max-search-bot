@@ -328,6 +328,34 @@ base('Manager3 inbox slow refresh leaves an active search focused',async({page})
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
 });
 
+base('Manager3 checks the latest customer input before a trailing button when showing Ghost',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.snapshot={
+      messages:[
+        {id:1,conversation_id:1,sender_type:'customer',text:'В июне'},
+        {id:2,conversation_id:1,sender_type:'customer',text:'Лучше в июле'},
+        {id:3,conversation_id:1,sender_type:'customer',service_action:{type:'callback',label:'Даты'}}
+      ],
+      current_source_id:1,
+      ghost_audit:{state:'ready',viewer_id:2,conversation_id:1,latest_message_id:3,
+        last_tourist_message_id:1,draft:'В начале июня?',
+        expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}
+    };
+  });
+  await page.locator('.m3in-row').first().click();
+  const ghost=page.locator('.m3in-ghost');
+  await expect(page.locator('.m3in-bubble p')).toHaveText(['В июне','Лучше в июле','Даты']);
+  await expect(ghost).toHaveCount(0,{timeout:500});
+  await page.evaluate(()=>{
+    snapshot.current_source_id=snapshot.ghost_audit.last_tourist_message_id=2;
+    snapshot.ghost_audit.draft='В начале июля?';
+  });
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(ghost).toContainText('В начале июля?');
+  expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+});
+
 base('Manager3 distinguishes typed text from a matching button label on late Ghost arrival',async({page})=>{
   await openInbox(page,320);
   const label='Нажата кнопка «Нравится»';

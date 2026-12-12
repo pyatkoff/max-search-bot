@@ -48,6 +48,20 @@ function inbox(result) {
   });
 }
 
+// A trailing button or system event does not replace the question. Treat
+// unmarked customer input, including an attachment without text, as a new turn.
+function latestQuestion(messages) {
+  for (let i = messages.length - 1; i >= 0; --i) {
+    const m = messages[i];
+    if (m.sender_type === 'manager') break;
+    if (m.sender_type !== 'customer' || m.service_action) continue;
+    if (m.is_bot != null && typeof m.is_bot !== 'boolean') return null;
+    if (m.is_bot || ['callback','start','bot_started','spam'].includes(m.event_type)) continue;
+    return m;
+  }
+  return null;
+}
+
 // The server must authorize the audit and bind the projection to this read.
 // A missing or stale suggestion must never prevent reading the conversation.
 // The view must discard the text at expiresAt and on any context change.
@@ -62,10 +76,8 @@ function currentGhost(result, id) {
     // Service events may follow the last eligible customer input. Requiring
     // identical IDs would hide a valid reply after a callback or status update.
     const sourceId = positiveId(result.current_source_id);
-    const source = result.messages.find(message => positiveId(message.id) === sourceId);
-    if (source?.sender_type !== 'customer' || source.service_action || source.is_bot
-        || ['callback','start','bot_started','spam'].includes(source.event_type)
-        || result.messages.some(message => message.sender_type === 'manager' && positiveId(message.id) > sourceId)
+    const source = latestQuestion(result.messages);
+    if (!source || positiveId(source.id) !== sourceId
         || positiveId(ghost.viewer_id) !== positiveId(result.viewer_id)
         || positiveId(ghost.conversation_id) !== id
         || positiveId(ghost.latest_message_id) !== positiveId(last.id)
@@ -127,14 +139,7 @@ export function parseMessageTime(stamp) {
 // This limits extra reads only. The server remains the sole source of eligibility
 // and authorization. Never infer a timezone for historical SQL timestamps.
 function questionTime(messages) {
-  for (let i = messages.length - 1; i >= 0; --i) {
-    const m = messages[i];
-    if (m.sender_type === 'manager') return null;
-    if (m.sender_type !== 'customer' || m.service_action || m.is_bot
-        || ['callback','start','bot_started','spam'].includes(m.event_type)) continue;
-    return parseMessageTime(m.created_at);
-  }
-  return null;
+  return parseMessageTime(latestQuestion(messages)?.created_at);
 }
 
 const followUpDelays = [1500, 2000, 4000, 8000];
