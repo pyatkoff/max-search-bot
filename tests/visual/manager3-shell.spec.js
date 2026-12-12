@@ -387,6 +387,61 @@ base('Manager3 inbox search starts at the first result and keeps unchanged rows 
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
 });
 
+base('Manager3 inbox keyboard moves through visible results without reading chats until Enter',async({page})=>{
+  await openInbox(page,1160);
+  const search=page.locator('.m3in-search'), items=page.locator('.m3in-row');
+  await search.fill('Тур 1');
+  await expect(items).toHaveCount(11);
+  await search.press('ArrowDown');
+  await expect(items.first()).toBeFocused({timeout:800});
+  await page.keyboard.press('End');
+  await expect(items.last()).toBeFocused();
+  await expect(items.last()).toBeInViewport();
+  await page.keyboard.press('ArrowDown');
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(items.nth(9)).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(search).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('Тур 1');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await expect(page.locator('.m3in-row[aria-pressed=true]')).toHaveCount(0);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 19');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[19]]);
+});
+
+base('Manager3 inbox keyboard respects composition, modifiers and empty attention results',async({page})=>{
+  await openInbox(page,320);
+  await page.getByRole('button',{name:/Требуют внимания/}).click();
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 1');
+  const down=overrides=>search.evaluate((el,opts)=>el.dispatchEvent(new KeyboardEvent('keydown',
+    {key:'ArrowDown',bubbles:true,cancelable:true,...opts})),overrides);
+  for(const opts of [{isComposing:true},{keyCode:229},{shiftKey:true},{altKey:true},{ctrlKey:true},{metaKey:true}]) {
+    expect(await down(opts)).toBe(true);
+    await expect(search).toBeFocused();
+  }
+  await search.fill('Тур 19');
+  expect(await down({})).toBe(true);
+  await expect(search).toBeFocused();
+  await search.fill('Тур 1');
+  await search.press('ArrowDown');
+  await expect(page.locator('.m3in-row')).toBeFocused({timeout:800});
+  await page.keyboard.press('Space');
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 1');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
 base('Manager3 inbox search applies only committed IME text when toggling attention',async({page})=>{
   await openInbox(page,960);
   const search=page.locator('.m3in-search');
@@ -620,7 +675,7 @@ for (const scenario of ['resume','logout','unavailable']) {
   });
 }
 
-async function openCoreChat(page,waitForGhost,{size=50,draft='Какие даты?'}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?'}={}) {
   const origin='https://manager.invalid';
   const files=new Map();
   for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
@@ -662,6 +717,27 @@ async function openCoreChat(page,waitForGhost,{size=50,draft='Какие дат�
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  return {calls,errors,size};
+}
+
+base('Manager3 inbox keyboard hands Escape to open settings without focusing search',async({page})=>{
+  const {calls,errors}=await openCoreInbox(page);
+  const menu=page.locator('.m3-menu'), summary=menu.locator('summary');
+  await summary.click();
+  await expect(menu).toHaveAttribute('open','');
+  await page.locator('.m3in-row').focus();
+  await page.locator('.m3in-search').evaluate(el=>el.addEventListener('focus',()=>el.dataset.visited='yes'));
+  await page.keyboard.press('Escape');
+  await expect(summary).toBeFocused();
+  await expect(menu).not.toHaveAttribute('open','');
+  expect(await page.locator('.m3in-search').getAttribute('data-visited')).toBeNull();
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox']);
+  expect(errors).toEqual([]);
+});
+
+async function openCoreChat(page,waitForGhost,options) {
+  const {calls,errors,size}=await openCoreInbox(page,waitForGhost,options);
   await page.locator('.m3in-row').click();
   const history=page.locator('.m3in-history');
   await expect(history.locator('article')).toHaveCount(size);

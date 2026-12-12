@@ -480,6 +480,34 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     selected=null;
     return reader.list('all');
   }
+  // Navigate the filtered DOM in server order. Only native button activation opens a chat.
+  search.setAttribute('aria-keyshortcuts','ArrowDown');
+  side.addEventListener('keydown',event=>{
+    if (closed || search.disabled || root.hidden || doc.hidden || event.defaultPrevented
+        || event.isComposing || event.keyCode===229 || event.altKey || event.ctrlKey
+        || event.metaKey || event.shiftKey || event.target!==doc.activeElement) return;
+    const current=event.target;
+    let target;
+    if (current===search) {
+      if (event.key==='ArrowDown') target=list.firstElementChild;
+    } else if (current.parentElement===list) {
+      switch (event.key) {
+        case 'ArrowDown': target=current.nextElementSibling; break;
+        case 'ArrowUp': target=current.previousElementSibling || search; break;
+        case 'Home': target=list.firstElementChild; break;
+        case 'End': target=list.lastElementChild; break;
+        case 'Escape':
+          if (doc.querySelector('.m3-menu[open]')) return;
+          target=search;
+          break;
+      }
+    }
+    if (!target || target===current) return;
+    target.focus({preventScroll:true});
+    if (doc.activeElement!==target) return;
+    event.preventDefault();
+    if (target!==search) target.scrollIntoView({block:'nearest'});
+  });
   search.addEventListener('input',event=>{ if (!event.isComposing) searchRows(); });
   search.addEventListener('compositionend',searchRows);
   // Switching to Ideas hides the panel without changing document.visibilityState.
