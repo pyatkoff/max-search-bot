@@ -860,6 +860,13 @@ function preparedReplySolAutomatic(): void
     preparedReplyShiftInboundClock($pdo);
     $before=preparedReplySourceState($pdo);
     $job=ManagerAutomaticDraftService::request(101,2);
+    $queries=count($pdo->executed);
+    $repeated=ManagerAutomaticDraftService::request(101,2);
+    $reads=array_slice($pdo->executed,$queries);
+    preparedReplyCheck('a repeated automatic request reuses the canonical job before reading transcript history',
+        is_string($job)&&$repeated===$job&&!array_filter($reads,static fn(string $sql):bool=>
+            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')
+            ||str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
     $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
     preparedReplyCheck('Telegram recording clock admits inbound and cron with one private job',
         is_string($job)&&$job===ManagerAutomaticDraftService::request(101,2)

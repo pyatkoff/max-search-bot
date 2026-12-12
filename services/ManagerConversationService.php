@@ -189,7 +189,12 @@ class ManagerConversationService
         $mid=(int)$managerId;
         $requestSql=self::latestManagerRequestSql('c');
         $awaitingSql=self::awaitingFirstReplySql('c');
-        $replySql=self::awaitingManagerReplySql('c',$mysql);
+        // Scope the measured request-frontier optimization to Mine on MySQL
+        // versions that support correlated derived tables. Other queues and
+        // older engines retain their original canonical SQL.
+        $materializeBoundary=ManagerReplyQueueService::supportsCorrelatedBoundary(ConversationDb::connection());
+        $aggregateLegacyRequest=$queue==='mine'&&$mysql&&$materializeBoundary;
+        $replySql=ManagerReplyQueueService::neededSql('c',$mysql,$aggregateLegacyRequest);
         $replyProjection='CASE WHEN '.$replySql.' THEN 1 ELSE 0 END';
         $currentWaitOrder=in_array($queue,['waiting','attention'],true)&&!$rawWaiting;
         if(!$isAdmin)$where[]=RegionalRoutingScopeService::candidatePredicate($managerId,'c',$args,(array)($manager['projects']??[]));
@@ -222,13 +227,12 @@ class ManagerConversationService
             $fromSql='FROM (SELECT c.id FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE '.$whereSql.' ORDER BY '.$orderSql.' LIMIT 200) inbox_page JOIN conversations c ON c.id=inbox_page.id JOIN customers cu ON cu.id=c.customer_id';
             $predicateSql='';
         }
-        $materializeBoundary=ManagerReplyQueueService::supportsCorrelatedBoundary(ConversationDb::connection());
         if($currentWaitOrder){
             // The queue predicate already excludes resolved and suspended conversations.
             $replyProjection='1';
             $currentWaitSql=ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary);
         }elseif($queue==='mine'){
-            $currentWaitSql='(CASE WHEN inbox_page.awaiting_manager_reply=1 THEN '.ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary).' ELSE NULL END)';
+            $currentWaitSql='(CASE WHEN inbox_page.awaiting_manager_reply=1 THEN '.ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary,$aggregateLegacyRequest).' ELSE NULL END)';
         }else{
             $currentWaitSql=ManagerReplyQueueService::waitStartedSql('c',$mysql,$materializeBoundary);
         }
