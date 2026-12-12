@@ -83,6 +83,8 @@ jobs:
     needs: test
     outputs:
       version: ${{ steps.artifact.outputs.version }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -154,11 +156,24 @@ jobs:
           [[ "$version" =~ ^[a-f0-9]{64}$ ]]
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
           name: manager2-ui-${{ steps.artifact.outputs.version }}
           path: ${{ runner.temp }}/manager2-ui/
           if-no-files-found: error
           retention-days: 7
+      - name: Record the retained Manager2 package
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          VERSION: ${{ steps.artifact.outputs.version }}
+          CORE_SHA: ${{ inputs.core_sha || github.sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          printf 'Manager2 package ID %s, archive SHA-256 %s, manifest SHA-256 %s, CORE %s, source %s\n' \
+            "$ARTIFACT_ID" "$ARTIFACT_DIGEST" "$VERSION" "$CORE_SHA" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
   publish:
     if: >-
       always() && github.event_name == 'workflow_dispatch' &&
@@ -195,10 +210,18 @@ jobs:
             process.exitCode = 1;
           });
           NODE
+      - name: Require the exact uploaded Manager2 artifact
+        if: inputs.action == 'activate'
+        env:
+          ARTIFACT_ID: ${{ needs.package.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.package.outputs.artifact_digest }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
       - uses: actions/download-artifact@v4
         if: inputs.action == 'activate'
         with:
-          name: manager2-ui-${{ needs.package.outputs.version }}
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/manager2-ui
       - name: Switch or roll back using the installed Manager2 activation command
         env:
