@@ -449,6 +449,61 @@ base('Manager3 refresh keeps the next surviving reply when the loaded window dro
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
 });
 
+base('Manager3 refresh finds the first added reply even if the previous last message disappears',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.snapshot={messages:Array.from({length:40},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Реплика '+(i+1),created_at:'2026-01-01T23:32:00Z'}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  const refresh=page.getByRole('button',{name:'Обновить диалог'});
+  const jump=page.getByRole('button',{name:'Новые сообщения, к первому добавленному'});
+  const reply=id=>history.getByText('Реплика '+id,{exact:true});
+  await history.evaluate(node=>{
+    node.scrollTop=0;
+    snapshot.messages.pop();
+    for(let id=43;id<=64;id++) snapshot.messages.push({...snapshot.messages[0],id,text:'Реплика '+id});
+  });
+  await refresh.click();
+  await expect(reply(1)).toBeInViewport();
+  await expect(jump).toBeInViewport({timeout:1500});
+  await page.evaluate(()=>{snapshot.messages=snapshot.messages.filter(m=>m.id!==43)});
+  await refresh.click();
+  await expect(reply(43)).toHaveCount(0);
+  await expect(jump).toBeInViewport({timeout:1500});
+  await jump.click();
+  await expect(reply(44)).toBeInViewport();
+  await expect(reply(64)).not.toBeInViewport();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
+base('Manager3 refresh retains overlap beyond an unseen new message boundary',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.snapshot={messages:Array.from({length:40},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Реплика '+(i+1),created_at:'2026-01-01T23:32:00Z'}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  const refresh=page.getByRole('button',{name:'Обновить диалог'});
+  await history.evaluate(node=>{
+    node.scrollTop=0;
+    for(let id=41;id<=80;id++) snapshot.messages.push({...snapshot.messages[0],id,text:'Реплика '+id});
+  });
+  await refresh.click();
+  await expect(page.getByRole('button',{name:'Новые сообщения, к первому добавленному'})).toBeVisible();
+  await page.evaluate(()=>{
+    snapshot.history={mode:'latest',has_more:true};
+    snapshot.messages.splice(0,45);
+    for(let id=81;id<=245;id++) snapshot.messages.push({...snapshot.messages[0],id,text:'Реплика '+id});
+  });
+  await refresh.click();
+  await expect(history.getByText('Реплика 46',{exact:true})).toBeInViewport({timeout:1500});
+  await expect(page.getByRole('button',{name:'Вниз, к последнему сообщению'})).toBeVisible();
+  expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+});
+
 base('Manager3 refresh never labels edits as new and ignores old jump buttons after a switch',async({page})=>{
   await openInbox(page,960);
   await page.evaluate(()=>{

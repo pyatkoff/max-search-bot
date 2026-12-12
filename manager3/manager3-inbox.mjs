@@ -189,11 +189,22 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (history.scrollHeight-history.clientHeight-history.scrollTop<=2) return null;
     const top=history.getBoundingClientRect().top;
     const bubbles=history.querySelectorAll('article');
-    for (let i=0;i<bubbles.length;i++) {
-      const rect=bubbles[i].getBoundingClientRect();
-      if (rect.bottom>top) return {id:rendered[i].id,lastId:jumpState.boundary??rendered.at(-1).id,offset:rect.top-top};
+    // Bubbles are stacked in document order. Find the first one whose
+    // bottom is below the top edge without measuring every earlier reply.
+    if (!bubbles.length) return null;
+    let rect=bubbles[0].getBoundingClientRect();
+    let start=0,end=rect.bottom>top?0:bubbles.length;
+    while (start<end) {
+      const mid=Math.floor((start+end)/2);
+      const box=bubbles[mid].getBoundingClientRect();
+      if (box.bottom<=top) start=mid+1;
+      else {end=mid;rect=box;}
     }
-    return null;
+    if (start===bubbles.length) return null;
+    // Unseen replies are already part of the current window. Keep its tail
+    // separate from the earlier boundary used by the jump button.
+    const lastId=rendered.at(-1).id;
+    return {id:rendered[start].id,lastId,boundary:jumpState.boundary??lastId,offset:rect.top-top};
   }
   async function refreshChat(event) {
     if (closed || root.hidden || doc.hidden || !selected || !chat.contains(event.currentTarget)
@@ -210,7 +221,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (bubble) {
         const offset=rendered[index].id===position.id?position.offset:0;
         history.scrollTop+=bubble.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
-        jumpState.restore(position.lastId);
+        jumpState.restore(position.boundary);
       }
     }
     if (doc.activeElement===doc.body || chat.contains(doc.activeElement)) history.focus({preventScroll:true});
@@ -218,11 +229,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function addHistoryJump(history,footer) {
     let firstAdded=null;
     const state={boundary:null,update,restore};
-    function restore(lastId) {
-      const index=rendered.findIndex(message=>message.id===lastId);
-      if (index>=0 && index+1<rendered.length) {
-        state.boundary=lastId;
-        firstAdded=history.querySelectorAll('article')[index+1];
+    function restore(boundary) {
+      // IDs strictly increase, but the boundary message may have disappeared.
+      const index=rendered.findIndex(message=>message.id>boundary);
+      if (index>=0) {
+        state.boundary=boundary;
+        firstAdded=history.querySelectorAll('article')[index];
       }
       update();
     }
