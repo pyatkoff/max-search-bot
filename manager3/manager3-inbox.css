@@ -22,7 +22,15 @@
 .m3in .m3in-refresh,.m3in .m3in-recheck,.m3in .m3in-back{font-size:14px;color:var(--green);font-weight:600;padding:0 6px;min-height:44px}
 .m3in .m3in-search{background:var(--pane);margin:0 16px 12px;padding:10px 13px;border-radius:12px;border:1px solid var(--rule);font-size:16px}
 .m3in .m3in-search::placeholder{color:var(--gray);font-size:14px}
+.m3in-filters:not(:empty){display:flex;flex:none;gap:4px;margin:0 12px 8px;padding:3px;background:var(--pane);border-radius:14px}
+.m3in-filters button{flex:auto;min-height:44px;border-radius:11px;text-align:center;font-size:14px;font-weight:600;padding:4px 6px;font-variant-numeric:tabular-nums}
+.m3in-filters button[aria-pressed=true]{color:var(--green);background:var(--mint)}
 .m3in-notice:not(:empty){padding:4px 20px 13px;color:var(--gray);font-size:14px}
+@media(max-height:420px) {
+  .m3in-bar{padding-block:0}
+  .m3in .m3in-search,.m3in-filters:not(:empty){margin-bottom:4px}
+  .m3in-notice:not(:empty){padding:0 14px 4px;font-size:13px}
+}
 .m3in-list{overflow:auto;overscroll-behavior:contain;padding:0 8px 12px}
 .m3in .m3in-row{display:flex;flex-direction:column;gap:4px;padding:13px;width:100%;border-radius:14px}
 .m3in-row+.m3in-row{margin-top:3px}

@@ -155,12 +155,12 @@ async function openInbox(page,width) {
     import {mountManager3Inbox} from '/manager3/manager3-inbox.mjs';
     const entries=Array.from({length:26},(_,i)=>({id:i+1,project_key:'anytour',channel:'max',
       display_name:'Гость '+(i+1),last_preview_text:'Тур '+(i+1),priority_reason:i?'recent':'task_due'}));
-    window.rows=entries;
+    window.rows=entries;window.inboxReads=0;
     window.sessionEvents=new EventTarget();
     window.reads=[];
     mountManager3Inbox(document.querySelector('main'),{
       currentSession:()=>({actorId:2,generation:1,admitted:true}),sessionEvents,
-      readInbox:()=>({ok:true,viewer_id:2,conversations:rows,has_more:true}),
+      readInbox:()=>{window.inboxReads++;return {ok:true,viewer_id:2,conversations:rows,has_more:true}},
       async readConversation({conversation_id:id}) {
         reads.push(id);
         if(window.waitForRead)await new Promise(done=>window.releaseRead=done);
@@ -360,6 +360,91 @@ base('Manager3 refresh never labels edits as new and ignores old jump buttons af
   await expect(page.locator('.m3in-jump')).toBeHidden();
   await expect(history).not.toBeFocused();
   expect(await page.evaluate(()=>reads)).toEqual([1,1,2]);
+});
+
+base('Manager3 attention filter combines ranked reasons with search and restores a changed mobile list',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    rows[18].priority_reason='unassigned';
+    rows[2].priority_reason='unassigned';
+    delete rows[9].priority_reason;
+  });
+  await page.locator('.m3in-refresh').click();
+  const attention=page.getByRole('button',{name:/Требуют внимания/});
+  const all=page.getByRole('button',{name:/^Все /});
+  await expect(attention).toHaveText('Требуют внимания 3',{timeout:1500});
+  await expect(all).toHaveText('Все 26');
+  await expect(page.locator('.m3in-notice')).toContainText('первые 26');
+  const stale=await page.locator('.m3in-row').nth(1).elementHandle();
+  await attention.click();
+  await stale.evaluate(node=>node.click());
+  const names=page.locator('.m3in-person strong');
+  await expect(names).toHaveText(['Гость 1','Гость 3','Гость 19']);
+  const search=page.locator('.m3in-search');
+  await search.fill('ТУР 1');
+  await expect(names).toHaveText(['Гость 1','Гость 19']);
+  await expect(all).toHaveText('Все 11');
+  await expect(attention).toHaveText('Требуют внимания 2');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+  await page.locator('.m3in-row').last().click();
+  await page.evaluate(()=>rows.reverse());
+  await page.locator('.m3in-back').click();
+  await expect(page.locator('.m3in-return')).toContainText('Гость 19');
+  await page.locator('.m3in-return').click();
+  await page.evaluate(()=>rows.find(r=>r.id===19).priority_reason='recent');
+  await page.locator('.m3in-back').click();
+  await expect(search).toHaveValue('ТУР 1');
+  await expect(attention).toHaveAttribute('aria-pressed','true');
+  await expect(names).toHaveText(['Гость 1']);
+  await expect(page.locator('.m3in-notice')).toContainText('не подходит под фильтр');
+  await expect(page.locator('.m3in-ghost,.m3in-return')).toHaveCount(0);
+  await search.fill('Тур 19');
+  await expect(attention).toHaveText('Требуют внимания 0');
+  await expect(names).toHaveCount(0);
+  await expect(page.locator('.m3in-notice')).toContainText('Ничего не найдено');
+  await all.click();
+  await expect(names).toHaveText(['Гость 19']);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([4,[19,19]]);
+});
+
+base('Manager3 attention filter scopes counts to loaded rows and clears on panel hide',async({page})=>{
+  await openInbox(page,710);
+  await page.evaluate(()=>{
+    window.rows=Array.from({length:100},(_,i)=>({...rows[0],id:i+1}));
+  });
+  await page.locator('.m3in-refresh').click();
+  const group=page.getByRole('group',{name:'Загруженные диалоги'});
+  await expect(group).toHaveText('Все 100Требуют внимания 100',{timeout:1500});
+  for (const width of [710,320]) {
+    await page.setViewportSize({width,height:568});
+    expect(await group.evaluate(g=>g.scrollWidth<=g.clientWidth &&
+      [...g.children].every(b=>b.scrollWidth<=b.clientWidth && b.clientHeight>=44))).toBe(true);
+  }
+  await group.getByRole('button',{name:/Требуют внимания/}).click();
+  await page.setViewportSize({width:320,height:320});
+  const list=page.locator('.m3in-list');
+  expect(await list.evaluate(node=>node.clientHeight)).toBeGreaterThanOrEqual(72);
+  await page.evaluate(()=>document.querySelector('main').hidden=true);
+  await expect(page.locator('.m3in-row')).toHaveCount(0);
+  await expect(page.locator('.m3in-filters')).toHaveText('');
+  await page.evaluate(()=>document.querySelector('main').hidden=false);
+  await expect(group.getByRole('button',{name:'Все 100'})).toHaveAttribute('aria-pressed','true');
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('.m3in-filters')).toHaveCount(0);
+});
+
+base('Manager3 attention filter ignores a detached click after an invalid snapshot',async({page})=>{
+  await openInbox(page,960);
+  const old=await page.getByRole('button',{name:/Требуют внимания/}).elementHandle();
+  await page.evaluate(()=>rows[1].priority_reason='invalid');
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-search')).toBeDisabled();
+  await expect(page.locator('.m3in-filters')).toHaveText('');
+  await old.evaluate(node=>node.click());
+  await page.evaluate(()=>rows[1].priority_reason='recent');
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-row')).toHaveCount(26,{timeout:1500});
+  expect(await page.evaluate(()=>reads)).toEqual([]);
 });
 
 base('Manager3 inbox mobile back follows the same row after reorder and explains removal',async({page})=>{

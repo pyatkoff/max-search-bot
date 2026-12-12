@@ -29,9 +29,24 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   search.autocomplete='off';
   search.placeholder='Поиск по имени и сообщению';
   search.setAttribute('aria-label','Поиск по загруженным диалогам');
+  const filters=el('div','m3in-filters');
+  filters.setAttribute('role','group');
+  filters.setAttribute('aria-label','Загруженные диалоги');
+  let attentionOnly=false;
+  function filterButton(only) {
+    return button('','',()=>{
+      if (closed || search.disabled || root.hidden || doc.hidden || attentionOnly===only) return;
+      attentionOnly=only;
+      list.scrollTop=0;
+      renderRows();
+    });
+  }
+  const all=filterButton(false), attention=filterButton(true);
+  const criterion='Наступил срок задачи или нет ответственного';
+  attention.title=criterion;
   const notice=el('p','m3in-notice'), list=el('div','m3in-list');
   notice.setAttribute('role','status');
-  side.append(bar,search,notice,list);
+  side.append(bar,search,filters,notice,list);
   chat.setAttribute('aria-label','Переписка');
   shell.append(side,chat);
   root.replaceChildren(shell);
@@ -59,10 +74,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     rendered=ghost=null;
     chat.replaceChildren();
   }
+  function clearRows() {
+    rows=[];
+    list.replaceChildren();
+    filters.replaceChildren();
+    all.textContent=attention.textContent='';
+  }
   function wipe() {
     clearChat();
-    list.replaceChildren();
-    rows=[];
+    clearRows();
+    attentionOnly=false;
     selected=anchor=null;
     more=false;
     search.value='';
@@ -70,17 +91,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     shell.classList.remove('m3in-open');
   }
   function renderRows(restore=false) {
+    if (closed || search.disabled) return;
     const q=normalize(search.value);
-    const matches=rows.filter(row=>!q || normalize(row.name+' '+row.preview).includes(q));
+    const found=q ? rows.filter(row=>normalize(row.name+' '+row.preview).includes(q)) : rows;
+    const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
+    const matches=attentionOnly ? urgent : found;
+    all.textContent='Все '+found.length;
+    attention.textContent='Требуют внимания '+urgent.length;
+    all.setAttribute('aria-pressed',String(!attentionOnly));
+    attention.setAttribute('aria-pressed',String(attentionOnly));
+    if (!filters.firstChild) filters.append(all,attention);
     const buttons=matches.map(row=>{
       const item=button('m3in-row','',()=>{
-        if (closed || root.hidden || doc.hidden || !rows.includes(row)) return;
+        if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
         selected=row;
         for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
         reader.open(row);
       });
       item.setAttribute('aria-pressed',String(row===selected));
-      if (row.reason==='Наступил срок задачи') item.dataset.due='';
+      if (row.priority==='task_due') item.dataset.due='';
       const heading=el('span','m3in-person');
       heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
       item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
@@ -88,8 +117,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       return item;
     });
     list.replaceChildren(...buttons);
-    notice.textContent=(!matches.length ? (q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
-      (more?'Поиск по первым '+rows.length+' диалогам':'');
+    notice.textContent=(!matches.length ? (q || attentionOnly?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
+      (more?'Загружены первые '+rows.length+' диалогов. ':'')+
+      (attentionOnly && matches.length?'Фильтр «'+criterion+'».':'');
     if (restore && anchor!==null) {
       const index=matches.findIndex(row=>row.id===anchor);
       if (index>=0) {
@@ -98,7 +128,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         buttons[index].scrollIntoView({block:'nearest'});
       } else {
         list.scrollTop=0;
-        notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
+        const filtered=rows.some(row=>row.id===anchor);
+        notice.textContent=(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ')+notice.textContent;
         search.focus({preventScroll:true});
       }
       anchor=null;
@@ -372,8 +403,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     shell.classList.remove('m3in-open');
     if (view.state==='loading-inbox') {
-      rows=[];
-      list.replaceChildren();
+      clearRows();
       notice.textContent='Загружаем диалоги…';
     } else if (view.state==='inbox') {
       rows=view.rows;

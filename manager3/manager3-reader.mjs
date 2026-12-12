@@ -40,7 +40,8 @@ function inbox(result) {
     seen.add(item.id);
     if (row.priority_reason !== undefined) {
       requireValid(reasons.has(row.priority_reason));
-      item.reason = reasons.get(row.priority_reason);
+      item.priority = row.priority_reason;
+      item.reason = reasons.get(item.priority);
     }
     // Use the server's display projection, never the raw callback payload.
     return Object.freeze({...item, preview: text(row.last_preview_text)});
