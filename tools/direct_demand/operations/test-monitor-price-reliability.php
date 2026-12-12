@@ -345,6 +345,7 @@ function hook_child(string $source,array $env,?array &$failure=null):array {
     $raw=base64_decode($env['PUBLIC_STATIC_FEED_INPUT_B64'],true);
     reliability_check(hash('sha256',$raw)===$env['PUBLIC_STATIC_FEED_INPUT_SHA256'],'batch_payload_hash');
     $input=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+    $fixture['last_feed_operations']=array_column($input['price_updates'],'operation');
     $updates=[];
     foreach($input['price_updates'] as $binding){
         $updates[]=monitor_price_confirmed_journal(hook_journal($binding['operation']),$binding,time());
@@ -498,6 +499,136 @@ function reliability_driver_block(string $start,string $end):string {
     hook_need($from!==false&&$to!==false,'route_driver_block_changed');
     return substr($batchDriver,$from,$to-$from);
 }
+// Resume only the unstarted XML batch after an interrupted native cycle.
+// The registry, permit, post editor, XML writer and HTTP transport are all local doubles.
+function reliability_native_receipt(int $start):array {
+    $raw=reliability_line(['started_at'=>gmdate('c',$start),'finished_at'=>gmdate('c',$start+60),
+        'state'=>'collected','result'=>['processed'=>100,'logical_processed'=>164,'failed'=>0,
+            'partial'=>2,'observations_written'=>62900],'price_gaps'=>null,'exit'=>0]);
+    return monitor_hook_native_receipt($raw,hash('sha256',$raw),time());
+}
+
+function reliability_resume_batch(array &$state,array &$out,array $nativeReceipt,array $publications):void {
+    $native=true;
+    $history=reliability_read(reliability_line($state));
+    $state=$history['state'];
+    $attemptedRuns=$history['attempted_runs'];
+    $collectorRunId=$nativeReceipt['collector_run_id'];
+    $collectionStartedAt=$nativeReceipt['collection_started_at'];
+    // Exercise both admission checks without loading the live registry or the CLI.
+    eval(reliability_driver_block('$newNativeReceipt=$native','if($newNativeReceipt&&')
+        .reliability_driver_block('hook_need($newNativeReceipt&&','ob_start();'));
+    hook_flush_feed_batch($state,null,'fixture',$out,'reliability_fixture_permit',$nativeReceipt['deadline'],
+        true,static fn(int $id):array=>$publications[$id]);
+}
+
+function reliability_interrupted_batch():void {
+    $now=time();
+    $old=reliability_native_receipt($now-600);
+    $new=reliability_native_receipt($now-360);
+    $next=reliability_native_receipt($now-240);
+    $last=reliability_native_receipt($now-120);
+    [$state,$out,$rows]=reliability_fixture_start(34,$now-480);
+    $state['nightly_cycle']=monitor_hook_nightly_gate([],$now-480,$old['collection_started_at'],$old['collector_run_id'],[],$old)['cycle'];
+    $cycle=monitor_hook_preflight_cycle_identity($state['nightly_cycle']);
+    $fixture=&$GLOBALS['batchFixture'];
+    foreach($rows as $row){
+        $row['collector_cycle']=$cycle;
+        reliability_fixture_edit($state,$out,$row);
+        if(count($state['feed_batch']['pairs'])===HOOK_FEED_BATCH_SIZE)
+            hook_flush_feed_batch($state,null,'fixture',$out,'reliability_fixture_permit',null);
+    }
+    $fixture['revoked']=true;
+    reliability_reject(static function()use(&$state,&$out):void{
+        hook_flush_feed_batch($state,null,'fixture',$out,'reliability_fixture_permit',null);
+    },'fixture_revoked');
+    $tail=$fixture['persisted'];
+    $remaining=$tail['feed_batch']['pairs'];
+    reliability_check($tail===$state&&count($tail['completed'])===30&&$out['updated_pairs']===30
+        &&$tail['pending']===null&&$tail['feed_batch']['started']===null&&array_keys($remaining)===[31,32,33,34]
+        &&$fixture['post_calls']===34&&$fixture['feed_calls']===3&&$fixture['https_reads']===9,'interrupted_batch_not_persisted');
+    $publications=[];
+    foreach($remaining as $pair){
+        foreach($fixture['receipts'][$pair['binding']['operation']]['posts'] as $post){
+            $r=$post['receipt'];
+            $publications[$r['publication_id']]=['state'=>'sent','version_id'=>$r['version_id'],
+                'external_message_id'=>$r['message_id'],'snapshot'=>['text'=>$r['text'],'post_url'=>$r['post_url']]];
+        }
+    }
+    $initial=['updated_pairs'=>0,'updates'=>[],'deferred'=>[]];
+    $result=$initial;
+    $retry=static function(array $proof)use(&$state,&$result,$publications):void {
+        reliability_resume_batch($state,$result,$proof,$publications);
+    };
+    $fixture['revoked']=false;
+    reliability_reject(static fn()=>$retry($old),'hook_feed_batch_pending_stop');
+    $fixture['revoked']=true;
+    reliability_reject(static fn()=>$retry($new),'fixture_revoked');
+    reliability_check($state===$tail&&$fixture['persisted']===$tail&&$fixture['feed_calls']===3
+        &&$fixture['post_calls']===34,'blocked_recovery_changed_state');
+    $fixture['revoked']=false;
+    $baseline=$fixture;
+    foreach(['unchanged','telegram-state','telegram-version','max-state','max-version'] as $scenario){
+        $fixture=$baseline;
+        $state=$tail;
+        $result=$initial;
+        $live=$publications;
+        $expected=$remaining;
+        if($scenario!=='unchanged'){
+            [$platform,$field]=explode('-',$scenario);
+            $id=2*32+(int)($platform==='max');
+            if($field==='state')$live[$id]['state']='draft';
+            else $live[$id]['version_id']++;
+            unset($expected[32]);
+        }
+        reliability_resume_batch($state,$result,$new,$live);
+        $updates=$result['reconciled_prior_feed_updates'];
+        reliability_check($fixture['last_feed_operations']===array_column(array_column($expected,'binding'),'operation')
+            &&array_intersect_key($state['completed'],$tail['completed'])===$tail['completed'],
+            'wrong_feed_payload_or_changed_previous_operations:'.$scenario);
+        reliability_check($fixture['post_calls']===34&&$fixture['feed_calls']===4&&$fixture['https_reads']===12
+            &&$result['verified_feed_batches']===1&&$result['updated_pairs']===0&&$result['updates']===[]
+            &&$result['reconciled_prior_feed_pairs']===count($expected)&&!isset($state['feed_batch'])
+            &&$state===$fixture['persisted']&&$state['nightly_cycle']['state']==='budget_exhausted'
+            &&array_column($updates,'tourvisor_hotel_id')===array_keys($expected),'recovery_replayed_or_lost_pair:'.$scenario);
+        foreach($updates as $update){
+            $tv=$update['tourvisor_hotel_id'];
+            reliability_check($update['operation']===$expected[$tv]['binding']['operation']
+                &&$update['feed_operation']===$state['completed'][$tv]['feed_operation']
+                &&$update['operation']===$state['completed'][$tv]['operation'],'recovery_binding_changed');
+        }
+        $deferred=$scenario==='unchanged'?[]:[['tourvisor_hotel_id'=>32,'reason'=>'confirmed_post_version_changed_before_feed']];
+        reliability_check($result['deferred']===$deferred&&isset($state['completed'][32])===($deferred===[]),
+            'recovery_accepted_changed_post:'.$scenario);
+    }
+
+    // A lost reply after the write must resume by checking all three hashes.
+    // Even one mismatching file must leave the durable evidence untouched.
+    $fixture=$baseline;
+    $fixture['offline']=true;
+    $state=$tail;
+    $result=$initial;
+    reliability_reject(static fn()=>$retry($new),'hook_public_feed_readback_pending');
+    $started=$fixture['persisted'];
+    reliability_check($state===$started&&$started['feed_batch']['started']['ids']===[31,32,33,34]
+        &&$fixture['feed_calls']===4&&$fixture['post_calls']===34,'lost_pending_feed_write');
+    $fixture['offline']=false;
+    $name='hotel-posts-all.xml';
+    $written=$fixture['files'][$name];
+    $fixture['files'][$name]=$baseline['files'][$name];
+    reliability_reject(static fn()=>$retry($next),'hook_feed_batch_outcome_unresolved_stop');
+    reliability_check($state===$started&&$fixture['persisted']===$started&&$fixture['feed_calls']===4
+        &&$fixture['post_calls']===34&&!isset($result['reconciled_prior_feed_updates']),'ambiguous_feed_replayed');
+    $fixture['files'][$name]=$written;
+    $reads=$fixture['https_reads'];
+    $result=$initial;
+    $retry($last);
+    reliability_check($fixture['https_reads']===$reads+3&&$fixture['feed_calls']===4&&$fixture['post_calls']===34
+        &&array_column($result['reconciled_prior_feed_updates'],'operation')===array_column(array_column($remaining,'binding'),'operation')
+        &&!isset($state['feed_batch']),'verified_feed_replayed_or_lost_operations');
+}
+reliability_interrupted_batch();
+
 eval(reliability_driver_block('function hook_context(','function hook_prepare_feed('));
 eval(reliability_driver_block('function hook_attempt_offer_hashes(','function hook_attempt_compare('));
 eval(reliability_driver_block('function hook_route_index(','function hook_route_provider_url(')
