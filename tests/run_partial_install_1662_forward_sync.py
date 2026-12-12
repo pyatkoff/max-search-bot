@@ -18,6 +18,7 @@ PR1692_MAIN = "cdde6f427f61bace3a5afbd943d2303f463d6531"
 PR1692_INSTALLED = "e3e1a9bdf29dd0d7530fe6b3b393f1286834d092"
 PR1721_MAIN = "3073195685c8d57808256af6836182262f25fead"
 PR1818_MAIN = "33ea8a0e2cb5df0313c5580753106250df57637b"
+PR1991_MAIN = "6aaeb068045b6135ffc21f53e92fa115b6939172"
 PR1918_MAIN = "507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1"
 PR1919_MAIN = "59e30626a95fb2ec03a2bffa1c426d3211237b98"
 PR1839_MAIN = "fda156b46a78994f54a1063dae81210a01ad85e1"
@@ -317,6 +318,24 @@ class ProductionSync(unittest.TestCase):
 
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1721_MAIN, planned=PR1721_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1991_checks_plan_public_response_and_locked_checkout(self):
+        self.pin_checkout(PR1991_MAIN)
+        for before, planned in ((PR1991_MAIN, ""), (PR1991_MAIN, PR1721_MAIN),
+                                (PR1721_MAIN, PR1991_MAIN)):
+            with self.subTest(before=before, planned=planned):
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+        self.assertEqual(self.check_run(False, before=PR1991_MAIN, planned=PR1991_MAIN,
+                                        responses=["200"]), ["http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1991_MAIN)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1991_MAIN, planned=PR1991_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1991_MAIN, planned=PR1991_MAIN),
                          ["http", "scp", "ssh", "locked git rev-parse HEAD"])
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 

@@ -456,18 +456,19 @@ try {
     $audit=$statusRequest+['ghost_audit'=>true,'owner_id'=>99,'role'=>'admin','login'=>'Manager'];
     $ghost=['state'=>'ready','draft'=>$proposal['draft'],'latest_message_id'=>10,'last_tourist_message_id'=>9,
         'expires_at'=>gmdate('Y-m-d H:i:s',time()+600)];
-    $auditor=['login'=>'Manager','role'=>'admin','project_key'=>'anytour','supervisor_read'=>true,'owner_read'=>true,
+    $auditor=['login'=>'another-admin','role'=>'admin','project_key'=>'anytour','supervisor_read'=>true,'owner_read'=>true,
         'ghost'=>$ghost+['job_id'=>'private','next_action'=>'clarify']];
     $cookie=$login();
-    foreach([8,0] as $ownerId){
-        $writeState(['owner_id'=>$ownerId]+$auditor);$clearEvents();$result=$request($audit,$cookie);
-        managerAiEndpointCheck('exact Manager ghost audit is a passive current projection for owner '.$ownerId,
+    foreach(['another-admin','Manager'] as $loginName)foreach([8,0] as $ownerId){
+        $writeState(['owner_id'=>$ownerId,'login'=>$loginName]+$auditor);$clearEvents();$result=$request($audit,$cookie);
+        managerAiEndpointCheck('admin '.$loginName.' gets only a passive current ghost for owner '.$ownerId,
             $result['status']===200&&$result['json']===['ok'=>true,'prepared'=>false,'automatic_preparation'=>false,'ghost_audit'=>$ghost]
             &&array_column($events(),'event')===['initialize_read_only','auth','snapshot','ghost_audit','snapshot','auth']
             &&$events()[3]['owner_id']===$ownerId&&$events()[3]['session_closed']);
     }
-    foreach(['case'=>['login'=>'manager'],'whitespace'=>['login'=>'Manager '],'display_name'=>['login'=>'other','display_name'=>'Manager'],
-        'role'=>['role'=>'manager'],'supervisor'=>['owner_read'=>false],'project'=>['project_key'=>'other'],
+    foreach(['role'=>['role'=>'manager','login'=>'Manager','display_name'=>'Manager'],
+        'supervisor'=>['owner_read'=>false],'project'=>['project_key'=>'other'],
+        'missing membership'=>['projects'=>[['project_key'=>'other']]],'own assignment'=>['owner_id'=>7],
         'own chat'=>['supervisor_read'=>false],'access'=>['access'=>false]] as $reason=>$denial){
         $writeState($denial+$auditor);$clearEvents();
         $expectError('ghost audit rejects '.$reason,$request($audit,$cookie),403,'forbidden');
@@ -475,7 +476,7 @@ try {
             !array_intersect(['ghost_audit','prepared_read','provider','native_preparation_requested'],array_column($events(),'event')));
     }
     $writeState(['active'=>false]+$auditor);
-    $expectError('inactive Manager cannot audit',$request($audit,$cookie),401,'unauthorized');
+    $expectError('inactive admin cannot audit',$request($audit,$cookie),401,'unauthorized');
     $writeState($auditor);$clearEvents();
     foreach(['prepared','prepared_preview','generate','validate','ensure_prepared'] as $action)
         $expectError('audit flag is status-only '.$action,$request(['action'=>$action]+$audit,$cookie),400,'invalid_request');
@@ -501,10 +502,12 @@ try {
     }
     $writeState(['prepared_result'=>$automatic]);$clearEvents();
     managerAiEndpointCheck('assigned manager retains automatic text',$request($prepared,$cookie)['json']['draft']===$proposal['draft']);
-    foreach(['renamed'=>['login'=>'manager'],'demoted'=>['role'=>'manager'],'permission'=>['owner_read'=>false]] as $name=>$change)
+    foreach(['membership revoked'=>['projects'=>[]],'demoted'=>['role'=>'manager'],'permission'=>['owner_read'=>false],
+        'project changed'=>['project_key'=>'other'],'visibility revoked'=>['access'=>false]] as $name=>$change)
         $race('audit '.$name,$change,null,403,'forbidden',2,$auditor,'ghost_audit');
     foreach(['reassigned'=>['owner_id'=>12],'new message'=>['latest_message_id'=>11],'scope'=>['viewer_access_revision'=>str_repeat('a',64)]] as $name=>$change)
         $race('audit '.$name,$change,null,409,'context_stale',2,$auditor,'ghost_audit');
+    $race('audit disabled account',['active'=>false],null,401,'unauthorized',2,$auditor,'ghost_audit');
     $race('audit session changed',[],'change_account',401,'unauthorized',1,$auditor,'ghost_audit');
     $writeState(['supervisor_read'=>true]);$clearEvents();$super=$request($body,$cookie);
     managerAiEndpointCheck('explicit supervisor generation uses existing provider without foreign feedback',$super['status']===200&&$super['json']['draft_id']===null&&$super['json']['owner_id']===8&&count(array_filter($events(),static fn($e)=>$e['event']==='provider'))===1&&!in_array('feedback_record',array_column($events(),'event'),true));

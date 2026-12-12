@@ -278,6 +278,11 @@ jobs:
             # PR1704 failed before sync. The earlier PR1702 checkout still needs verification.
             test "$EXPECTED_CHECKOUT_SHA" = 32155b9eb2c8606b61554951bfdc988d70bbcb39
             bash tools/check_public_runtime_log_fence.sh structured_events.log
+          elif [[ "$PREVIOUS_MAIN_SHA" == 6aaeb068045b6135ffc21f53e92fa115b6939172 || "$EXPECTED_CHECKOUT_SHA" == 6aaeb068045b6135ffc21f53e92fa115b6939172 ]]; then
+            # PR1991 stopped after checkout. Only the checked successor can continue.
+            test "$PREVIOUS_MAIN_SHA" = 6aaeb068045b6135ffc21f53e92fa115b6939172
+            test "$EXPECTED_CHECKOUT_SHA" = 6aaeb068045b6135ffc21f53e92fa115b6939172
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
           elif [[ "$PREVIOUS_MAIN_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 || "$PREVIOUS_MAIN_SHA" == 59e30626a95fb2ec03a2bffa1c426d3211237b98 || "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
             case "$PREVIOUS_MAIN_SHA" in
               507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1|59e30626a95fb2ec03a2bffa1c426d3211237b98) ;;
@@ -354,6 +359,14 @@ jobs:
             exit 1
           fi
           PR1702_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 6aaeb068045b6135ffc21f53e92fa115b6939172 ]]; then
+              cat <<'PR1991_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 6aaeb068045b6135ffc21f53e92fa115b6939172 ]]; then
+            echo 'PR1991 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1991_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
               cat <<'PR1918_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -605,12 +618,6 @@ jobs:
           (cd "$snapshot"; tar -cf snapshot.tar -- *.json; sha256sum snapshot.tar > snapshot.sha256)
           chmod 400 "$snapshot/snapshot.tar" "$snapshot/snapshot.sha256"
           if [[ "$release_event" == push && "$release_attempt" == 1 ]]; then
-            # One owner-approved preview grant. Only this release can initialize the private ACL.
-            m3_installer=tools/install_manager3_owner_preview.php
-            if [[ "$(git rev-parse "$EXPECTED_SHA^1")" == 6efa6b8e9a3a93f766fa37c5c26410a330aa961c &&
-                  "$(git diff --no-renames --name-status "$EXPECTED_SHA^1" "$EXPECTED_SHA" -- "$m3_installer")" == $'A\t'"$m3_installer" ]]; then
-              /usr/bin/php "$m3_installer" "$EXPECTED_SHA"
-            fi
             qwen_installer=tools/install_manager_qwen_shadow_pilot.php
             qwen_change="$(git diff --no-renames --name-status "$EXPECTED_SHA^1" "$EXPECTED_SHA" -- "$qwen_installer")"
             if [[ "$qwen_change" == $'A\t'"$qwen_installer" ]]; then

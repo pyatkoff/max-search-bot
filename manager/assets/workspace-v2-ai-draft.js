@@ -43,10 +43,11 @@
   function supervisorRead(){const c=S.detail?.conversation;return !S.authExpired&&!!S.manager?.id&&Number(c?.id)===Number(S.current)&&S.detail?.delivery_failure?.category!=='suspended'&&((S.detail?.owner_read===true&&S.manager.role==='admin')||(S.detail?.supervisor_read===true&&c?.status==='manager'&&Number(c.manager_id)>0&&Number(c.manager_id)!==Number(S.manager.id)))}
   const canAnalyze=()=>canCompose()||supervisorRead();
   const ownerRead=()=>supervisorRead()&&S.detail?.owner_read===true&&S.manager?.role==='admin';
-  const auditMode=()=>ownerRead()&&S.manager.login==='Manager'&&S.detail.conversation.project_key==='anytour';
+  const auditMode=()=>ownerRead()&&S.detail.conversation.project_key==='anytour';
   function canReadAudit(){
     const c=S.detail?.conversation,mobile=window.WorkspaceV2Mobile;
     return auditMode()&&Number(S.manager.is_active)===1&&S.detail.supervisor_read===true&&!S.logoutPending
+      &&Array.isArray(S.manager.projects)&&S.manager.projects.some(project=>project?.project_key==='anytour')
       &&(c.status==='manager'&&Number(c.manager_id)>0&&Number(c.manager_id)!==Number(S.manager.id)
         ||c.status==='waiting_manager'&&c.manager_id===null)
       &&conversation()?.hasReadAccess()&&conversation().canNavigateMessages()&&visible()
