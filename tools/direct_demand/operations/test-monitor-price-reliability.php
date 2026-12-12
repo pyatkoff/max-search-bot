@@ -4,6 +4,10 @@ if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 // Pure contracts and temporary local streams; no driver, runtime or provider is loaded.
 require_once __DIR__.'/monitor-price-hook-contract.php';
 require_once __DIR__.'/../../../integrations/ChannelPostIncomingAdapter.php';
+$driverSource=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$incidentStart=strpos($driverSource,'/** Preserve the accepted caption');
+$incidentEnd=strpos($driverSource,'function hook_reconcile_telegram_button_hold(',$incidentStart);
+eval(substr($driverSource,$incidentStart,$incidentEnd-$incidentStart));
 $checks=0;
 function reliability_check(bool $ok,string $name):void {
     global $checks;if(!$ok)throw new RuntimeException($name);$checks++;
