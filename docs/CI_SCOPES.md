@@ -435,3 +435,20 @@ application job and the same scoped architecture command used by PR CI. Inventor
 the common architecture checks, syntax, dialogue, website, diagnostics and the
 ordinary installation, provenance and terminal gates still run. The release
 mechanism uses the shared production checkout and lock.
+
+
+## Exact documentation-only visual profile (initial narrow slice)
+
+`manager/ARCHITECTURE.md` is prose and currently starts visual QA through
+`manager/**`. Only a single regular 100644 modification of that exact path on
+the authenticated current main base can select `visual=documentation-only`.
+The existing selector binds the complete raw diff SHA-256, base/head and tested
+tree. The workflow independently evaluates the same event with the selector
+read from the current base and requires identical proof; a policy change
+itself retains full commissioning. A missing/mixed/stale/unknown diff,
+rename/deletion, UI/backend/test changes or manual validation keep the usual
+coverage. The existing `screenshots` check still runs and succeeds only on
+the declared skips and exact successful scope; existing backend, guard,
+component, deployment and branch protection contracts are unchanged. No general
+PHP or tools-directory exemption is authorized. The speedup is measured on a
+subsequent ordinary qualifying change, not on this policy-commissioning PR.
