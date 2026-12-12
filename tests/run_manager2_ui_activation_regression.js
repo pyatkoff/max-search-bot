@@ -290,3 +290,98 @@ test('inspect can share a reader lock, never substitutes a broken pointer, and r
   assert.equal(f.command(...f.args).status,0);
   assert.equal(JSON.parse(f.command(...args).stdout).ui,f.version);
 });
+
+function snapshots(t, activate = false) {
+  const f = fixture(t);
+  if (activate) assert.equal(f.command(...f.args).status, 0);
+  const before = path.join(path.dirname(f.app), 'before.json');
+  const after = path.join(path.dirname(f.app), 'after.json');
+  fs.writeFileSync(before, f.command('inspect', f.app, f.base).stdout);
+  f.git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','--allow-empty','-qm','next']);
+  const next = f.git(['rev-parse','HEAD']);
+  const wire = f.command('inspect', f.app, next).stdout;
+  fs.writeFileSync(after, wire);
+  const compare = (from = f.base, to = next) => f.command('compare', from, to, before, after);
+  return {...f, before, after, next, wire, compare};
+}
+
+function refusedComparison(result, reason) {
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, reason + '\n');
+}
+
+test('compare pins separate checkouts and detects each of the five bundled asset changes', t => {
+  const f = snapshots(t);
+  assert.deepEqual(JSON.parse(f.compare().stdout),
+    {state:'selection_unchanged', before:f.base, after:f.next, assets:5});
+  refusedComparison(f.compare(f.next, f.base), 'manager2_snapshot_checkout_mismatch');
+  refusedComparison(f.compare(f.base, f.base), 'manager2_invalid_comparison');
+  refusedComparison(f.compare('0'.repeat(40)), 'manager2_invalid_comparison');
+  for (const name of ASSETS) {
+    const data = JSON.parse(f.wire);
+    data.assets[name] = digest('changed');
+    fs.writeFileSync(f.after, JSON.stringify(data) + '\n');
+    refusedComparison(f.compare(), 'manager2_selected_assets_changed');
+  }
+});
+
+test('compare rejects incomplete, duplicate or malformed evidence without echoing contents', t => {
+  const f = snapshots(t);
+  const data = JSON.parse(f.wire);
+  const hash = data.assets['admin.css'];
+  for (const invalid of [
+    'private-data', f.wire.replace('{','{"ui":"private-data",'), 'private-data'.repeat(500),
+    {...data, ui:['bundled']}, {...data, ui_source:f.next}, {...data, assets:[]},
+    {...data, assets:{...data.assets, other:hash}},
+    {...data, assets:{...data.assets, 'admin.css':undefined}},
+    {...data, assets:{...data.assets, 'admin.css':[hash]}},
+    {...data, assets:{...data.assets, 'admin.css':hash.toUpperCase()}},
+  ]) {
+    fs.writeFileSync(f.after, typeof invalid === 'string' ? invalid : JSON.stringify(invalid) + '\n');
+    refusedComparison(f.compare(), 'manager2_invalid_snapshot');
+  }
+});
+
+test('compare verifies UI manifest identity and detects a switch to identical bundled bytes', t => {
+  const f = snapshots(t, true);
+  assert.equal(f.compare().status, 0);
+  const data = JSON.parse(f.wire);
+  for (const delta of [{ui_base:f.next}, {ui_source:f.next}, {style:f.version},
+    {assets:{...data.assets, 'admin.css':digest('changed')}}]) {
+    fs.writeFileSync(f.after, JSON.stringify({...data,...delta}) + '\n');
+    refusedComparison(f.compare(), 'manager2_invalid_snapshot');
+  }
+  delete data.ui_base;
+  delete data.ui_source;
+  data.ui = 'bundled';
+  fs.writeFileSync(f.after, JSON.stringify(data) + '\n');
+  refusedComparison(f.compare(), 'manager2_selection_changed');
+});
+
+test('compare binds style content and detects a changed contract with unchanged CSS', t => {
+  const f = snapshots(t);
+  const data = JSON.parse(f.wire);
+  const style = data.assets['manager2.css'] + '-' + digest('contract');
+  const write = (file, application_sha, style) =>
+    fs.writeFileSync(file, JSON.stringify({...data, application_sha, style}) + '\n');
+  write(f.before, f.base, style);
+  write(f.after, f.next, style);
+  assert.equal(f.compare().status, 0);
+  write(f.after, f.next, style.slice(0,65) + digest('new contract'));
+  refusedComparison(f.compare(), 'manager2_selection_changed');
+  write(f.after, f.next, digest('different css') + style.slice(64));
+  refusedComparison(f.compare(), 'manager2_invalid_snapshot');
+});
+
+test('compare accepts the sorted packager manifest and catches a repack of the same assets', t => {
+  const f = snapshots(t, true);
+  const data = JSON.parse(f.wire);
+  const manifest = {assets:data.assets, base:data.ui_base, schema:'anytour.manager2-ui.v1', source:data.ui_source};
+  data.ui = digest(JSON.stringify(manifest) + '\n') + '-' + digest(manifest.base);
+  fs.writeFileSync(f.after, JSON.stringify(data) + '\n');
+  refusedComparison(f.compare(), 'manager2_selection_changed');
+  data.application_sha = f.base;
+  fs.writeFileSync(f.before, JSON.stringify(data) + '\n');
+  assert.equal(f.compare().status, 0);
+});

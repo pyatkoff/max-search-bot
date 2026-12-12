@@ -149,7 +149,59 @@ function inspect(app, expected) {
   }, {readOnly:true});
 }
 
+// Compare exact inspect stdout from two operator-supplied files offline.
+// This neither authenticates their origin nor replaces the live CORE guards.
+function readSnapshot(file, expected) {
+  const invalid = 'manager2_invalid_snapshot';
+  let wire, data;
+  try {
+    wire = readFile(file, 4096);
+    data = JSON.parse(wire);
+  } catch {
+    throw new Error(invalid);
+  }
+  const {application_sha, ui, style, assets, ui_base:base, ui_source:source} = data ?? {};
+  const validPointer = value => typeof value === 'string' && (value === 'bundled' || VERSION.test(value));
+  requireThat(validPointer(ui) && validPointer(style) && (ui === 'bundled' || style === 'bundled'), invalid);
+  const snapshot = {application_sha, ui, style, assets:{}};
+  for (const name of ASSETS) {
+    const hash = assets?.[name];
+    requireThat(typeof hash === 'string' && DIGEST.test(hash), invalid);
+    snapshot.assets[name] = hash;
+  }
+  if (ui !== 'bundled') {
+    requireThat(typeof base === 'string' && SHA.test(base) && typeof source === 'string' &&
+      SHA.test(source) && base !== source && ui.endsWith('-' + digest(base)), invalid);
+    const schema = 'anytour.manager2-ui.v1';
+    // The Python packager sorts keys. Also accept the schema-first fixture.
+    const manifests = [{assets, base, schema, source}, {schema, base, source, assets}];
+    requireThat(manifests.some(m => digest(JSON.stringify(m) + '\n') === ui.slice(0, 64)), invalid);
+    snapshot.ui_base = base;
+    snapshot.ui_source = source;
+  } else if (style !== 'bundled') {
+    requireThat(style.slice(0, 64) === assets['manager2.css'], invalid);
+  }
+  // Rebuild rather than stringify the input to reject duplicate, missing and extra fields.
+  requireThat(application_sha === expected, 'manager2_snapshot_checkout_mismatch');
+  requireThat(wire.equals(Buffer.from(JSON.stringify(snapshot) + '\n')), invalid);
+  return snapshot;
+}
+
+function compare(args) {
+  const [, before, after, first, last] = args;
+  const revision = value => SHA.test(value) && value !== '0'.repeat(40);
+  requireThat(args.length === 5 && revision(before) && revision(after) && before !== after,
+    'manager2_invalid_comparison');
+  const a = readSnapshot(first, before);
+  const b = readSnapshot(last, after);
+  requireThat(a.ui === b.ui && a.style === b.style && a.ui_base === b.ui_base && a.ui_source === b.ui_source,
+    'manager2_selection_changed');
+  requireThat(ASSETS.every(name => a.assets[name] === b.assets[name]), 'manager2_selected_assets_changed');
+  return {state:'selection_unchanged', before, after, assets:ASSETS.length};
+}
+
 function run(args) {
+  if (args[0] === 'compare') return compare(args);
   if (args[0] === 'inspect' && args.length === 3) return inspect(args[1], args[2]);
   if (args[0] === 'core-compatible' && args.length === 3) return coreCompatible(args[1], args[2]);
   const [action, app, application, previous, directory, approved, activateOperation] = args;
@@ -208,7 +260,7 @@ if (require.main === module) {
   } catch (error) {
     // Inspection output may be shared. Do not expose raw JSON or local paths.
     const reason = error.code || error.message;
-    const redact = process.argv[2] === 'inspect' && !/^(?:manager2|catalogue|invalid_manager2)_[a-z_]+$/.test(reason);
+    const redact = ['inspect', 'compare'].includes(process.argv[2]) && !/^(?:manager2|catalogue|invalid_manager2)_[a-z_]+$/.test(reason);
     process.stderr.write((redact ? 'manager2_inspection_failed' : reason) + '\n');
     process.exitCode = 1;
   }
