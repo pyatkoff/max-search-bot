@@ -1,0 +1,121 @@
+name: Verify the single Manager3 preview outcome for PR1991
+on:
+  push:
+    branches: [ops/manager3-readback-1991-20261212]
+permissions:
+  contents: read
+  issues: read
+  actions: read
+  pull-requests: read
+jobs:
+  readback:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.event.created == true && github.run_attempt == 1 &&
+      github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Confirm exact failed installation and unchanged owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          sha=6aaeb068045b6135ffc21f53e92fa115b6939172
+          gh api "$repo/commits/$GITHUB_SHA" | jq -e --arg sha "$sha" '
+            [.parents[].sha]==[$sha] and [.files[].filename]==[".github/workflows/manager3-readback-1991.yml"]' >/dev/null
+          gh api "$repo/actions/runs/48980634334" | jq -e --arg sha "$sha" '
+            .run_attempt==1 and .head_sha==$sha and .event=="push" and .conclusion=="failure"' >/dev/null
+          gh api "$repo/issues/comments/6930365076" | jq -e '
+            .user.id==226193297 and .body=="PR1991: выпуск занят" and .updated_at=="2026-12-12T13:32:37Z"' >/dev/null
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$sha"
+      - name: Read current booleans only
+        env:
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$DEPLOY_USER" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          work="$(mktemp -d "$RUNNER_TEMP/preview-check.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          if [[ "$KEY_VALUE" == *'PRIVATE KEY'* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE"; else printf '%s\n' "$KEY_VALUE"; fi | tr -d '\r' > "$work/key"
+          else
+            printf '%s' "$KEY_VALUE" | base64 --decode > "$work/key"
+          fi
+          unset KEY_VALUE
+          chmod 600 "$work/key"
+          ssh-keygen -y -f "$work/key" >/dev/null
+          ssh-keyscan -T 8 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [[ "$fingerprint" == 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]]; then printf '%s\n' "$line"; fi
+            done > "$work/known_hosts"
+          test -s "$work/known_hosts"
+          options=(-i "$work/key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$work/known_hosts")
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          timeout 25 ssh -T "${options[@]}" "$target" 'cd /var/www/anytoour/data/www/app.anytoour.ru && test "$(git rev-parse HEAD)" = 6aaeb068045b6135ffc21f53e92fa115b6939172 && /usr/bin/php -d display_errors=0 -d log_errors=0' <<'READ_ONLY'
+          <?php
+          declare(strict_types=1);
+          // No identifiers or private configuration in output. Only booleans and the last stage reached.
+          ob_start();
+          $state = [];
+          $root = '/var/www/anytoour/data/www/app.anytoour.ru';
+          $sha = '6aaeb068045b6135ffc21f53e92fa115b6939172';
+          $base = '6efa6b8e9a3a93f766fa37c5c26410a330aa961c';
+          $stage = 'root';
+          try {
+              if (PHP_SAPI !== 'cli' || getcwd() !== $root) throw new RuntimeException();
+              $stage = 'source';
+              $state['functions'] = function_exists('fsync') && function_exists('link') && function_exists('array_is_list');
+              $state['source'] = function_exists('shell_exec')
+                  && trim((string)shell_exec('git rev-list --parents -n1 HEAD')) === "$sha $base"
+                  && trim((string)shell_exec('git hash-object tools/install_manager3_owner_preview.php')) === '49cb34a504ff8473e42ad646d2f8f5ed4612c0aa';
+              $stage = 'private_dir';
+              $dir = dirname($root).'/max-search-bot-private-logs';
+              $file = $dir.'/manager3-preview-allowlist.json';
+              $marker = $dir.'/.manager3-owner-20261212.used';
+              $state['canonical_dir'] = realpath($dir) === $dir && is_dir($dir);
+              $state['directory_writable'] = is_writable($dir);
+              $state['acl_present'] = is_link($file) || file_exists($file);
+              $state['marker_present'] = is_link($marker) || file_exists($marker);
+              $stage = 'config';
+              require_once $root.'/config.php';
+              require_once $root.'/services/ManagerAuthService.php';
+              require_once $root.'/services/Manager3PreviewAccess.php';
+              $stage = 'database';
+              $pdo = ConversationDb::connection();
+              $pdo->exec('SET TRANSACTION READ ONLY');
+              if (!$pdo->beginTransaction()) throw new RuntimeException();
+              try {
+                  $stage = 'project';
+                  ProjectAccessService::initializeReadOnly();
+                  $stage = 'identity';
+                  $query = $pdo->prepare('SELECT id,login FROM managers WHERE login=? LIMIT 2');
+                  $query->execute(['Manager']);
+                  $rows = $query->fetchAll(PDO::FETCH_ASSOC);
+                  $state['unique'] = count($rows) === 1;
+                  if ($state['unique']) {
+                      $state['case_match'] = $rows[0]['login'] === 'Manager';
+                      $state['case_only_difference'] = !$state['case_match'] && strcasecmp((string)$rows[0]['login'], 'Manager') === 0;
+                      $stage = 'membership';
+                      $id = (int)$rows[0]['id'];
+                      $account = ManagerAuthService::byId($id);
+                      $state['active_admin'] = $account && ManagerAuthService::isAdmin($account);
+                      $state['project_member'] = in_array('anytour', array_column($account['projects'] ?? [], 'project_key'), true);
+                      $stage = 'preview';
+                      $state['allowed'] = Manager3PreviewAccess::allowed($root, $account, $id);
+                  }
+              } finally { $pdo->rollBack(); }
+              $stage = 'done';
+          } catch (Throwable $e) {}
+          ob_end_clean();
+          echo 'M3_READBACK ',json_encode(['stage'=>$stage,'checks'=>$state], JSON_THROW_ON_ERROR),PHP_EOL;
+          exit($stage === 'done' ? 0 : 1);
+          READ_ONLY
