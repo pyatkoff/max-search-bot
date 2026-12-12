@@ -41,7 +41,7 @@ function requirePrivateJson(response) {
 export function createManager3Transport({currentSession, fetchImpl = globalThis.fetch}) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
-  async function read(action, input) {
+  async function read(action, input, signal) {
     try {
       const fields = request(action, input);
       const {actorId, generation, csrf, binding} = admission(currentSession());
@@ -53,7 +53,7 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
       const response = await fetchImpl('/manager/manager3-read.php', {
         method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
         headers:{'Content-Type':'application/json', 'X-Manager3-Read':'1', 'X-Manager3-Binding':binding},
-        body:JSON.stringify({...fields, csrf})
+        body:JSON.stringify({...fields, csrf}), signal
       });
       requirePrivateJson(response);
       revalidate();
@@ -68,8 +68,8 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
   }
 
   return Object.freeze({
-    readInbox: input => read('inbox', input),
-    readConversation: input => read('conversation', input)
+    readInbox: (input, signal) => read('inbox', input, signal),
+    readConversation: (input, signal) => read('conversation', input, signal)
   });
 }
 

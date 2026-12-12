@@ -132,12 +132,15 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   let opened = null;
   let expiry = null;
   let followUp = null;
+  let controller = null;
   function resetSelection() {
     opened = null;
     clearTimeout(followUp);
     followUp = null;
     clearTimeout(expiry);
     expiry = null;
+    controller?.abort();
+    controller = null;
   }
   function scheduleExpiry(view, ticket, session) {
     const {ghost, ...withoutGhost} = view;
@@ -177,7 +180,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     present({state});
   }
   function readDetail(row) {
-    return readConversation({conversation_id: row.id, before_id: 0, open_unread: false});
+    return readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, controller.signal);
   }
 
   // One bounded series per selection. No list refresh, overlapping reads or
@@ -235,8 +238,9 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       present({state: isInbox ? 'loading-inbox' : 'loading-conversation'});
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
+      controller = new AbortController();
       const result = isInbox
-        ? await readInbox({queue: input, project_key: 'anytour'})
+        ? await readInbox({queue: input, project_key: 'anytour'}, controller.signal)
         : await readDetail(input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);

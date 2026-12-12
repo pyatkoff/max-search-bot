@@ -376,10 +376,10 @@ for (const scenario of ['resume','logout','unavailable']) {
   });
 }
 
-base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle without moving history',async({page})=>{
+async function openCoreChat(page,waitForGhost) {
   const origin='https://manager.invalid';
   const files=new Map();
-  for(const file of ['reader.js','reader.css']){
+  for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
     const [href,body]=JSON.parse(execFileSync('php',['-r',`
       require 'services/Manager3WorkspaceAssets.php';
       $url=Manager3WorkspaceAssets::href(getcwd(),$argv[1],null);
@@ -390,6 +390,10 @@ base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle with
     expect(crypto.createHash('sha256').update(body).digest('hex')).toBe(url.searchParams.get('sha'));
     files.set(file,{url:url.href,body,contentType:file.endsWith('.js')?'application/javascript':'text/css'});
   }
+  const html=execFileSync('php',['-r',`
+    require 'manager3/workspace.php';
+    manager3Render($argv[1],$argv[2],$argv[3],$argv[4]);
+  `,...Array.from(files.values(),file=>file.url)],{cwd:root,encoding:'utf8'});
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
   const messages=Array.from({length:50},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Сообщение '+i,created_at:new Date(Date.now()-5000).toISOString().replace(/\.\d{3}Z$/,'Z')}));
@@ -397,15 +401,13 @@ base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle with
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
     const req=route.request();
-    if(req.url()===origin+'/manager3/')return route.fulfill({contentType:'text/html',body:`<!doctype html>
-      <meta charset="utf-8"><link rel="stylesheet" href="${files.get('reader.css').url}">
-      <style>body{margin:0}main{height:100dvh}</style><main id="m3-inbox"></main>
-      <script type="module" src="${files.get('reader.js').url}"></script>`});
+    if(req.url()===origin+'/manager3/')return route.fulfill({contentType:'text/html',body:html});
     for(const {url,body,contentType} of files.values())if(req.url()===url)return route.fulfill({body,contentType});
     if(req.url()!==origin+'/manager/manager3-read.php')return route.abort();
     const {action,conversation_id}=req.postDataJSON();
     calls.push([action,conversation_id]);
-    const ready=calls.length===4;
+    const ready=action==='conversation' && calls.length===4;
+    if(ready && waitForGhost)await waitForGhost;
     const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
       :action==='inbox'?{ok:true,viewer_id:2,conversations:[conversation]}
       :{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},messages,
@@ -420,11 +422,72 @@ base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle with
   const history=page.locator('.m3in-history');
   await expect(history.locator('article')).toHaveCount(50);
   await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  return {calls,errors,history};
+}
+
+base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle without moving history',async({page})=>{
+  const {calls,errors,history}=await openCoreChat(page);
   const top=await history.evaluate(node=>{node.focus();node.scrollTop=120;return node.scrollTop});
   expect(top).toBeGreaterThan(0);
   await expect(page.locator('.m3in-ghost')).toContainText('Какие даты?');
   await expect(history).toBeFocused();
   expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
   expect(calls).toEqual([['session',undefined],['inbox',undefined],['conversation',7],['conversation',7]]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas suspends pending Ghost checks until a new selection',async({page})=>{
+  await page.clock.install();
+  const {calls,errors}=await openCoreChat(page);
+  const dialogues=page.getByRole('button',{name:'Диалоги',exact:true});
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.clock.fastForward(20000);
+  await expect(page.getByRole('heading',{name:'Пока нет идей'})).toBeVisible();
+  await expect(page.locator('.m3in-bubble,.m3in-row,.m3in-ghost')).toHaveCount(0,{timeout:1000});
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
+  await dialogues.click();
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  await dialogues.click();
+  await expect(page.locator('.m3in-bubble,.m3in-ghost')).toHaveCount(0);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','inbox']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas discards an in-flight Ghost after returning to the inbox',async({page})=>{
+  let finish;
+  const gate=new Promise(resolve=>finish=resolve);
+  await page.addInitScript(()=>{
+    const send=window.fetch;
+    window.fetch=async(...args)=>{
+      try{return await send(...args)}
+      catch(error){if(error.name==='AbortError')window.aborted=true;throw error}
+    };
+  });
+  const {calls,errors}=await openCoreChat(page,gate);
+  await expect.poll(()=>calls.length).toBe(4);
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect.poll(()=>calls.length).toBe(5);
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  await expect.poll(()=>page.evaluate(()=>window.aborted)).toBe(true);
+  finish();
+  await expect(page.locator('.m3in-bubble,.m3in-ghost')).toHaveCount(0);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','conversation','inbox']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas never resumes a revoked session',async({page})=>{
+  const {calls,errors}=await openCoreChat(page);
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.evaluate(()=>{
+    const channel=new BroadcastChannel('anytour.manager.session.v1');
+    channel.postMessage(null);
+    channel.close();
+  });
+  await expect(page.locator('#m3-inbox')).toContainText('Просмотр закрыт');
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(page.getByRole('link',{name:'Открыть кабинет заново'})).toBeVisible();
+  await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
   expect(errors).toEqual([]);
 });

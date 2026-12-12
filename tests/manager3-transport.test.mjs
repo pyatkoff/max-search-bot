@@ -39,9 +39,14 @@ test('passive until explicit reader actions, two exact same-origin requests with
   assert.equal(view.state, 'conversation');
   assert.equal(view.hasEarlier, true);
   const {csrf, binding} = f.current;
+  const signals=f.requests.map(([,options])=>options.signal);
+  assert.ok(signals.every(signal=>signal instanceof AbortSignal));
+  assert.equal(signals[0].aborted,true);
+  assert.equal(signals[1].aborted,false);
   assert.deepEqual(f.requests, [
     {action:'inbox', csrf}, {action:'conversation', conversation_id:101, csrf}
-  ].map(body => ['/manager/manager3-read.php', {
+  ].map((body,i) => ['/manager/manager3-read.php', {
+    signal:signals[i],
     method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
     headers:{'Content-Type':'application/json', 'X-Manager3-Read':'1', 'X-Manager3-Binding':binding},
     body:JSON.stringify(body)
@@ -194,4 +199,21 @@ test('reject malformed, non-private or superseded admission before using any dat
     assert.equal(sent,when!=='before');
     assert.equal(decoded,when==='body');
   }
+});
+
+test('closing the panel aborts the pending read and ignores a transport that still completes',async()=>{
+  let finish,view;
+  const f=fixture(n=>n===2 ? new Promise(resolve=>finish=resolve) : response());
+  const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:value=>view=value});
+  await reader.list('all');
+  const pending=reader.open(view.rows[0]);
+  const signal=f.requests[1][1].signal;
+  reader.clear();
+  assert.equal(signal.aborted,true);
+  await reader.list('all');
+  const fresh=view;
+  finish(response(detail));
+  assert.equal(await pending,false);
+  assert.equal(view,fresh);
+  assert.equal(f.requests[2][1].signal.aborted,false);
 });

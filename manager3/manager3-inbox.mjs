@@ -56,7 +56,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const matches=rows.filter(row=>!q || normalize(row.name+' '+row.preview).includes(q));
     const buttons=matches.map(row=>{
       const item=button('m3in-row','',()=>{
-        if (closed || doc.hidden || !rows.includes(row)) return;
+        if (closed || root.hidden || doc.hidden || !rows.includes(row)) return;
         selected=row;
         for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
         reader.open(row);
@@ -109,7 +109,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return null;
   }
   async function refreshChat(event) {
-    if (closed || doc.hidden || !selected || !chat.contains(event.currentTarget)
+    if (closed || root.hidden || doc.hidden || !selected || !chat.contains(event.currentTarget)
         || (connect && !doc.hasFocus())) return;
     const row=selected;
     const position=readingPosition(chat.querySelector('.m3in-history'));
@@ -212,7 +212,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     loadList();
   }
   function admitWhenActive() {
-    if (closed || connecting || reader || doc.hidden || !doc.hasFocus()) return;
+    if (closed || connecting || reader || root.hidden || doc.hidden || !doc.hasFocus()) return;
     connecting=true;
     page.removeEventListener('focus',admitWhenActive);
     notice.textContent='Проверяем доступ…';
@@ -230,18 +230,28 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     else if (!doc.hidden) admitWhenActive();
   }
   function loadList() {
-    if (closed || busy || !reader || doc.hidden || (connect && !doc.hasFocus())) return;
+    if (closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
     anchor=selected?.id??null;
     selected=null;
     return reader.list('all');
   }
   search.addEventListener('input',event=>{ if (!event.isComposing) renderRows(); });
   search.addEventListener('compositionend',()=>renderRows());
+  // Switching to Ideas hides the panel without changing document.visibilityState.
+  // Invalidate the selection even for hide + show within a single event loop turn.
+  const panels=new MutationObserver(records=>{
+    if (closed) return;
+    if (root.hidden || records.some(change=>change.oldValue===null)) reader?.clear();
+    if (root.hidden) return;
+    if (reader) loadList();
+    else if (connect) admitWhenActive();
+  });
   let stopWatch, unbind;
   function revoke() {
     if (closed) return;
     closed=true;
     wipe();
+    panels.disconnect();
     lifetime.abort();
     reader?.clear();
     unbind?.();
@@ -261,6 +271,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
   }
   try {
+    panels.observe(root,{attributeFilter:['hidden'],attributeOldValue:true});
     stopWatch=watchManagerSession(page,revoke);
     sessionEvents.addEventListener('change',revoke);
     page.addEventListener('pagehide',revoke);
