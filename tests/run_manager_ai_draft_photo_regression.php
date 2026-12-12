@@ -22,6 +22,28 @@ photoCheck('decoded image bytes determine MIME rather than a claimed content typ
 photoCheck('fully attached photo no longer blocks the answer as unread',!$read['context']['media_unread']&&!$read['context']['messages'][0]['media_unread']);
 photoCheck('source context is immutable and all streams close',$context===$original&&!is_resource($files[0]));
 photoCheck('no provider URL or secret is copied into model context',!str_contains(json_encode($read),'PRIVATE_PROVIDER_URL'));
+$withSelection=$context;
+$withSelection['selections_link_unread']=true;
+$withSelection['messages'][1]['selections_link_unread']=true;
+$selectionSource=['context'=>$withSelection,'selection_sources'=>[
+    ['message_id'=>502,'sender_type'=>'customer','url'=>'https://qui-quo.ru/AAAA-0001'],
+]];
+require_once dirname(__DIR__).'/services/ManagerDraftMaterialBudget.php';
+$budget=new ManagerDraftMaterialBudget(100);
+$photoCalls=0;$selectionCalls=0;
+$textOnly=ManagerAiDraftService::prepareInput($withSelection,null,
+    static function()use($selectionSource,&$selectionCalls,$budget):ManagerSelectionSnapshot{
+        return ManagerSelectionSnapshot::read($selectionSource,
+            static function()use(&$selectionCalls){++$selectionCalls;return [];},$budget);
+    },null,
+    static function(array $normalized)use($photos,&$photoCalls,$png,$budget):?array{
+        return $photos->read($normalized,
+            static function()use(&$photoCalls,$png){++$photoCalls;usleep(110000);return photoFile($png);},$budget);
+    });
+photoCheck('an expired shared deadline discards a late photo and leaves the selection unread without a network call',
+    $photoCalls===1&&$selectionCalls===0&&$textOnly['images']===[]
+    &&$textOnly['context']['media_unread']&&$textOnly['context']['selections_link_unread']
+    &&$textOnly['context']['selection_coverage']['links_attempted']===0);
 $input=ManagerAiDraftService::prepareInput($context,null,null,null,static fn(array $normalized):?array=>$photos->read($normalized,static fn()=>photoFile($png)));
 $body=ManagerDraftClient::requestBody(ManagerAiDraftService::instructions(),$input['context'],$input['images']);
 photoCheck('the Responses request includes real multimodal content after the canonical JSON',$body['input'][1]['content'][1]===$read['images'][0]

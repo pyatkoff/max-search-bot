@@ -1308,9 +1308,14 @@ test('Manager2 reply editor grows and preserves its native draft '+viewport.widt
     const available=el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
     return 'i'.repeat(Math.ceil(available/ctx.measureText('i').width)+1);
   });
-  await reply.fill(wrappingText);const wrapped=await editorGeometry(page);
-  if(narrow){stablePhoneWidth(wrapped);expect(wrapped.height).toBeGreaterThan(short.height+10);await controlsInsideVisualViewport(page,['replyText','m2ReplyExpand','sendReply'])}
-  else expect(wrapped.width).toBeGreaterThan(empty.width+80);
+  await reply.fill(wrappingText);
+  if(narrow){
+    const wrapped=await editorGeometry(page);
+    stablePhoneWidth(wrapped);expect(wrapped.height).toBeGreaterThan(short.height+10);await controlsInsideVisualViewport(page,['replyText','m2ReplyExpand','sendReply']);
+  }else{
+    // WebKit can report no running transition while the last width is still pending.
+    await expect.poll(async()=>(await editorGeometry(page)).width,{timeout:1500}).toBeGreaterThan(empty.width+80);
+  }
   await reply.fill('');expect((await editorGeometry(page)).lines).toBeLessThanOrEqual(1.1);await capture(page,browserName,viewport.width,'reply-compact-empty-'+viewport.height);
   expect(await reply.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
   if(narrow)stablePhoneWidth(await editorGeometry(page));
@@ -1876,4 +1881,165 @@ test('outcome trip a late draft cannot overwrite a different stored command even
  await page.evaluate(command=>outcomeTripProbe.success(command),first.command);await page.locator('#outcomeTripCheck').click();
  await expect.poll(async()=>(await first.s.calls()).filter(call=>call.action==='outcome_operation').length).toBe(1);await expect(page.locator('#outcomeSaveStatus')).toContainText('Не удалось проверить незавершённую запись');await expect(page.locator('#saveOutcome')).toBeDisabled();
  expect(await page.evaluate(key=>sessionStorage.getItem(key),outcomeTripStorageKey)).toBe(changed);expect(await first.s.writes()).toEqual([first.command]);await first.s.clean();
+});
+for(const width of [390,1440])test('Manager2 reply editor confines native undo and redo to the current chat '+width,async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page,11);await editorReady(page);
+  await reply.focus();await page.keyboard.insertText('Текст Анны');
+  await reply.press('Control+z');await expect(reply).toHaveValue('');
+  await openLead(page,12);await editorReady(page);
+  await reply.press('Control+Shift+z');
+  expect(await reply.inputValue()).toBe('');
+  await page.keyboard.insertText('Текст Алексея');
+  await reply.press('Control+z');expect(await reply.inputValue()).toBe('');
+  await reply.press('Control+Shift+z');expect(await reply.inputValue()).toBe('Текст Алексея');
+  await openLead(page,11);await editorReady(page);
+  for(const key of ['Control+z','Control+Shift+z','Control+Shift+z']){
+    await reply.press(key);expect(await reply.inputValue()).toBe('');
+  }
+  await openLead(page,12);await editorReady(page);await expect(reply).toHaveValue('Текст Алексея');
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
+});
+
+test('Manager2 reply editor drops redo after reassignment even when the draft was empty',async({page})=>{
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page);await editorReady(page);
+  await reply.focus();await page.keyboard.insertText('До переназначения');
+  await reply.press('Control+z');await expect(reply).toHaveValue('');
+  for(const manager_id of [8,7]){
+    s.setConversation(11,{manager_id});
+    expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  }
+  await expect(reply).toBeEnabled();await reply.press('Control+Shift+z');
+  expect(await reply.inputValue()).toBe('');
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
+});
+
+test('Manager2 reply editor rejects unconfirmed history before autosave',async({page})=>{
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page);await editorReady(page);
+  await reply.focus();await page.keyboard.insertText('Оставить');
+  const result=await reply.evaluate(el=>{
+    let accepted=0;
+    el.addEventListener('input',()=>accepted++);
+    el.setSelectionRange(2,5);
+    el.dispatchEvent(new InputEvent('beforeinput',{inputType:'historyUndo',bubbles:true}));
+    el.value='Посторонний текст';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+    return [el.value,el.selectionStart,el.selectionEnd,accepted];
+  });
+  expect(result).toEqual(['Оставить',2,5,0]);
+  await openLead(page,12);await editorReady(page);await openLead(page,11);await editorReady(page);
+  await expect(reply).toHaveValue('Оставить');
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
+});
+
+for(const ended of [false,true])test('Manager2 reply editor ignores a stale IME update after compositionend '+ended,async({page})=>{
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page);await editorReady(page);
+  await reply.dispatchEvent('compositionstart');
+  await openLead(page,12);await editorReady(page);
+  if(ended)await reply.dispatchEvent('compositionend');
+  await reply.evaluate(el=>{
+    el.value='Поздний ввод';
+    el.dispatchEvent(new InputEvent('input',{inputType:'insertCompositionText',isComposing:true,bubbles:true}));
+  });
+  expect(await reply.inputValue()).toBe('');
+  await reply.focus();await page.keyboard.insertText('Новый текст');
+  await reply.press('Control+z');expect(await reply.inputValue()).toBe('');
+  await reply.press('Control+Shift+z');expect(await reply.inputValue()).toBe('Новый текст');
+  if(!ended)await reply.dispatchEvent('compositionend');
+  await openLead(page,11);await editorReady(page);
+  await openLead(page,12);await editorReady(page);await expect(reply).toHaveValue('Новый текст');
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
+});
+
+test('Manager2 reply editor keeps the original draft during an interrupted IME switch',async({page})=>{
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page);await editorReady(page);
+  await reply.fill('Оставить в первом чате');
+  await reply.dispatchEvent('compositionstart');
+  const pending=holdConversationRead(s,'detail',12);
+  await page.evaluate(()=>{window.waitForSwitch=WorkspaceV2Conversation.open(12)});
+  await expect.poll(pending.entered).toBe(true);
+  await expect(reply).toBeDisabled();
+  await reply.evaluate(el=>{
+    el.value='Неактуальный ввод';
+    el.dispatchEvent(new InputEvent('input',{inputType:'insertCompositionText',isComposing:true,bubbles:true}));
+  });
+  pending.release(503);
+  expect(await page.evaluate(()=>window.waitForSwitch)).toBe(false);
+  await expect(reply).toBeEnabled();
+  expect(await reply.inputValue()).toBe('Оставить в первом чате');
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
+});
+
+test('Manager2 reply editor protects the new draft when composition ended before switching chats',async({page})=>{
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page);await editorReady(page);
+  await reply.dispatchEvent('compositionstart');
+  await reply.dispatchEvent('compositionend');
+  await openLead(page,12);await editorReady(page);
+  await reply.fill('Черновик второго чата');
+  const commit=async text=>reply.evaluate((el,value)=>{
+    // Chromium normalizes unsupported insertFromComposition to an empty type.
+    // Exercise an actual IME type in each engine.
+    const final=new InputEvent('input',{inputType:'insertFromComposition',bubbles:true});
+    const input=final.inputType?final:new InputEvent('input',{inputType:'insertCompositionText',bubbles:true});
+    el.value=value;
+    el.dispatchEvent(input);
+  },text);
+  await commit('Позднее завершение первого ввода');
+  expect(await reply.inputValue()).toBe('Черновик второго чата');
+  await reply.dispatchEvent('compositionstart');
+  await reply.dispatchEvent('compositionend');
+  await commit('Новый ввод');
+  await openLead(page,11);await editorReady(page);await openLead(page,12);await editorReady(page);
+  await expect(reply).toHaveValue('Новый ввод');
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
+});
+
+test('Manager2 reply editor preserves text after a handoff refusal and an uncancellable undo',async({page})=>{
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page);await editorReady(page);
+  await reply.fill('Черновик до отказа');
+  s.setLifecycleHandler(async()=>({body:{ok:false,error:'not_owned',error_message:'Серверная причина'}}));
+  await lifecycleAction(page,'Передать боту');
+  await expect(lifecycleNotice(page)).toContainText('не назначен вам');
+  await expect(reply).toBeEnabled();
+  await expect(page.locator('#sendReply')).toBeDisabled();
+  await reply.evaluate(el=>{
+    el.dispatchEvent(new InputEvent('beforeinput',{inputType:'historyUndo',bubbles:true}));
+    el.value='Неизвестное состояние';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  expect(await reply.inputValue()).toBe('Черновик до отказа');
+  await expect(page.locator('#sendReply')).toBeDisabled();
+  await openLead(page,12);await editorReady(page);await openLead(page,11);await editorReady(page);
+  await expect(reply).toHaveValue('Черновик до отказа');
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
+});
+
+test('Manager2 reply editor keeps a suspended draft on a late IME commit',async({page})=>{
+  const s=await setup(page),reply=page.locator('#replyText');
+  await openLead(page,12);await editorReady(page);
+  await reply.fill('Текст второго чата');
+  await openLead(page,11);await editorReady(page);
+  await reply.dispatchEvent('compositionstart');
+  await reply.dispatchEvent('compositionend');
+  await openLead(page,12);await editorReady(page);
+  await page.evaluate(()=>{
+    WorkspaceV2.S.detail.delivery_failure={category:'suspended'};
+    WorkspaceV2Conversation.syncComposer();
+  });
+  await expect(reply).toBeDisabled();
+  await expect(reply).toHaveValue('Текст второго чата');
+  await reply.evaluate(el=>{
+    el.value='Ввод первого чата';
+    el.dispatchEvent(new InputEvent('input',{inputType:'insertCompositionText',bubbles:true}));
+  });
+  expect(await reply.inputValue()).toBe('Текст второго чата');
+  await expect(page.locator('#sendReply')).toBeDisabled();
+  expect(s.sends).toEqual([]);expect(s.unexpected).toEqual([]);expect(s.errors).toEqual([]);
 });
