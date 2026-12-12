@@ -515,7 +515,7 @@ function monitor_hook_apply_attempt_readback(array $state, array $child, array $
     return $state;
 }
 
-/** This incident can only retain a hold. Public captions do not prove the Telegram button write. */
+/** Preserve the accepted caption and original pre-write button read failure in an addressed hold. */
 function monitor_hook_telegram_button_pending(array $state): bool {
     $pending=$state['pending']??[];
     $cycle=$state['nightly_cycle']??[];
@@ -524,6 +524,7 @@ function monitor_hook_telegram_button_pending(array $state): bool {
         && ($cycle['state']??null)==='started'
         && ($pending['collector_cycle']??null)===monitor_hook_preflight_cycle_identity($cycle)
         && ($pending['tourvisor_hotel_id']??null)===2591 && ($pending['phase']??null)==='post_started'
+        && ($pending['operation']??null)==='commercial-monitor-price-h2591-a791a7471d91f67b290d8698c363d96c8d574d29831fb4775009bed6d2eeba56'
         && ($pending['defer_feed']??null)===true && !isset($pending['feed_operation'])
         && ($pending['child_failure']['exit_code']??null)===2
         && ($pending['child_failure']['error']??null)==='telegram_button_outcome_not_confirmed';
@@ -533,12 +534,13 @@ function monitor_hook_hold_telegram_button_attempt(array $state, array $child, i
     $reason='hook_telegram_button_evidence_changed_stop';
     $pending=$state['pending']??[];
     $artifact=$pending['attempt_readback']??[];
+    $siblings=array_keys($state['feed_batch']['pairs']??[]);sort($siblings);
     $urls=['max'=>'https://max.ru/channel_anytour/AaHp6rt9fyg','telegram'=>'https://t.me/any_toour/775'];
     monitor_price_require(monitor_hook_telegram_button_pending($state)
         && ($child['complete']??false)===false && ($child['feed_binding']['posts']??null)===$urls
         && ($state['feed_batch']['cycle']??null)===$pending['collector_cycle']
         && array_key_exists('started',$state['feed_batch']) && $state['feed_batch']['started']===null
-        && !array_key_exists(2591,$state['feed_batch']['pairs']??[]),$reason);
+        && $siblings===[2810,43236,50869,51238,77625],$reason);
 
     $logical='commercial-hotel-2591-v1';
     foreach($urls as $platform=>$url){
@@ -584,8 +586,9 @@ function monitor_hook_hold_telegram_button_attempt(array $state, array $child, i
         && ($plannedEntities[0]['url']??null)===$telegram['plan']['price_link']['url'] && $entities==$plannedEntities
         && ($button['publication_id']??null)===$telegram['plan']['publication_id']
         && is_int($button['version_id']??null) && $button['version_id']>$telegram['plan']['old_version_id']
-        && ($button['state']??null)==='unknown' && ($button['reconcile_only']??null)===false
-        && ($button['receipt']['write_attempts']??null)===1,$reason);
+        && ($button['state']??null)==='requires_attention' && ($button['reconcile_only']??null)===false
+        && ($button['reason']??null)==='provider_read_failed'
+        && ($button['receipt']['write_attempts']??null)===0,$reason);
 
     // Account for the original attempt without accepting its result or adding it to a feed batch.
     $next=monitor_hook_apply_attempt_readback($state,$child,['max'=>'unavailable','telegram'=>'unavailable'],[

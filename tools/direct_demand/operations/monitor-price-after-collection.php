@@ -931,6 +931,8 @@ function hook_reconcile_telegram_button_hold(array &$state,$lock,string $install
         $raw=stream_get_contents($receipt,10000001);
         hook_need(is_string($raw) && strlen($raw)<=10000000 && strlen($raw)===($opened['size']??null),
             'hook_telegram_button_receipt_unavailable_stop');
+        hook_need(hash('sha256',$raw)==='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6',
+            'hook_telegram_button_evidence_changed_stop');
         $child=monitor_hook_parse_journal($raw,$operation);
         $adapter='integrations/ChannelPostIncomingAdapter.php';
         hook_need(hook_git(['hash-object','--',$adapter],'hook_runtime_changed')==='1b8f343c521af8a359e5c5a4f4c4e5f5938f8d6b',
