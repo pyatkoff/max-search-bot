@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createManager3Transport} from '../manager3/manager3-transport.mjs';
+import {createManager3Transport,connectManager3} from '../manager3/manager3-transport.mjs';
 import {createManager3Reader} from '../manager3/manager3-reader.mjs';
 
 const inbox = {queue:'all', project_key:'anytour'};
@@ -150,4 +150,48 @@ test('a delayed body from a previous login cannot replace or clear the new conve
   assert.doesNotMatch(JSON.stringify(views), /PRIVATE/);
   assert.equal(f.requests.length, 4);
   assert.equal(f.requests[3][1].headers['X-Manager3-Binding'], f.current.binding);
+});
+
+test('admission keeps the binding in memory only and never silently renews it',async()=>{
+  const {actorId,csrf,binding}=session();
+  const controller=new AbortController();
+  const calls=[];
+  const source=await connectManager3({signal:controller.signal,fetchImpl:async(url,options)=>{
+    calls.push([url,options]);
+    return response({ok:true,actorId,csrf,binding});
+  }});
+  const [[url,options]]=calls;
+  assert.equal(url,'/manager/manager3-read.php');
+  assert.deepEqual(JSON.parse(options.body),{action:'session'});
+  assert.deepEqual(options.headers,{'Content-Type':'application/json','X-Manager3-Read':'1'});
+  assert.deepEqual([options.method,options.mode,options.credentials,options.redirect,options.cache],
+    ['POST','same-origin','same-origin','error','no-store']);
+  assert.equal(source.currentSession().actorId,actorId);
+  controller.abort();
+  assert.equal(source.currentSession(),null);
+  await denied(source.readInbox(inbox));
+  assert.equal(calls.length,1);
+});
+
+test('reject malformed, non-private or superseded admission before using any data',async()=>{
+  const {actorId,csrf,binding}=session();
+  const data={ok:true,actorId,csrf,binding};
+  for(const invalid of [{actorId:0},{csrf:''},{ok:false},{binding:'bad'},{conversations:[]},{generation:0}]) {
+    await denied(connectManager3({signal:new AbortController().signal,fetchImpl:()=>response({...data,...invalid})}));
+  }
+  await denied(connectManager3({signal:new AbortController().signal,fetchImpl:()=>new Response(JSON.stringify(data))}));
+  for(const when of ['before','headers','body']){
+    const c=new AbortController();
+    let sent=false,decoded=false;
+    if(when==='before')c.abort();
+    await denied(connectManager3({signal:c.signal,fetchImpl:()=>{
+      sent=true;
+      const r=response(data);
+      if(when==='headers')c.abort();
+      r.json=async()=>{decoded=true;c.abort();return data};
+      return r;
+    }}));
+    assert.equal(sent,when!=='before');
+    assert.equal(decoded,when==='body');
+  }
 });

@@ -72,3 +72,29 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
     readConversation: input => read('conversation', input)
   });
 }
+
+// Called once for an admitted page, after installing the revocation listener.
+// No session ID, cookie access, URL parameters or cached credentials.
+export async function connectManager3({signal,fetchImpl=globalThis.fetch}) {
+  try {
+    signal.throwIfAborted();
+    const response=await fetchImpl('/manager/manager3-read.php',{
+      method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
+      headers:{'Content-Type':'application/json','X-Manager3-Read':'1'},
+      body:JSON.stringify({action:'session'}), signal
+    });
+    signal.throwIfAborted();
+    requirePrivateJson(response);
+    const data=await response.json();
+    signal.throwIfAborted();
+    requireFields(data,['ok','actorId','csrf','binding']);
+    if (data.ok!==true) unavailable();
+    const {actorId,csrf,binding}=data;
+    let session=Object.freeze({admitted:true,...admission({actorId,csrf,binding,admitted:true,generation:1})});
+    signal.addEventListener('abort',()=>{session=null},{once:true});
+    const currentSession=()=>session;
+    return {currentSession,...createManager3Transport({currentSession,fetchImpl})};
+  } catch {
+    unavailable();
+  }
+}

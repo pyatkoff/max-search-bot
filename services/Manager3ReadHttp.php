@@ -47,7 +47,12 @@ final class Manager3ReadHttp
             $body = json_decode($raw, true, 4);
             $action = $body['action'] ?? null;
             $cid = $body['conversation_id'] ?? null;
-            if ($action === 'inbox') {
+            if ($action === 'session') {
+                // A shell has no CSRF yet. Never return any business data on this path.
+                if (count($body) !== 1) self::deny(400);
+                if (($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') !== 'same-origin'
+                    || isset($_SERVER['HTTP_X_MANAGER3_BINDING'])) self::deny(403);
+            } elseif ($action === 'inbox') {
                 if (count($body) !== 2) self::deny(400);
             } elseif ($action === 'conversation') {
                 if (count($body) !== 3 || !is_int($cid) || $cid < 1 || $cid > 9007199254740991) self::deny(400);
@@ -56,13 +61,15 @@ final class Manager3ReadHttp
             }
             $csrf = $body['csrf'] ?? null;
             $binding = $_SERVER['HTTP_X_MANAGER3_BINDING'] ?? '';
-            if (!is_string($csrf) || $csrf === '' || !preg_match('/^[0-9a-f]{64}$/D', $binding)) self::deny(403);
+            if ($action !== 'session' && (!is_string($csrf) || $csrf === ''
+                || !preg_match('/^[0-9a-f]{64}$/D', $binding))) self::deny(403);
             $cookie = $_COOKIE['anytour_manager_panel'] ?? null;
             if (!is_string($cookie) || $cookie === '') self::deny(401);
             if (session_status() !== PHP_SESSION_NONE) self::deny(503);
             ManagerHttp::startJson();
             $actor = ManagerHttp::managerId();
             if ($actor < 1 || !hash_equals($cookie, session_id())) self::deny(401);
+            if ($action === 'session') self::session($actor);
             if (!ManagerHttp::validCsrf($csrf) || !hash_equals(self::binding() ?? '', $binding)) self::deny(403);
             $data = $action === 'inbox'
                 ? Manager3InboxSnapshot::fromSession($csrf)
@@ -74,6 +81,22 @@ final class Manager3ReadHttp
         } catch (Throwable $ignored) {
             self::deny(503);
         }
+    }
+
+    private static function session(int $actor): never
+    {
+        $csrf = ManagerHttp::csrf();
+        $binding = self::binding();
+        if ($binding === null || $actor > 9007199254740991) self::deny(403);
+        $current = Manager3ReadAccess::sessionActor($csrf);
+        if (!$current || $current() !== $actor) self::deny(403);
+        ProjectAccessService::initializeReadOnly();
+        $pdo = ConversationDb::connection();
+        if ($pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)
+            || $current() !== $actor || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) {
+            self::deny(403);
+        }
+        ManagerHttp::respond(['ok'=>true, 'actorId'=>$actor, 'csrf'=>$csrf, 'binding'=>$binding]);
     }
 
     private static function deny(int $status): never

@@ -40,7 +40,7 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
         public function read(string $id): string|false {
             global $pdo;
             $raw=parent::read($id);
-            if (++$this->reads===3) {
+            if (++$this->reads===($_SERVER['HTTP_X_TEST_DURING_SESSION']??'' ? 2 : 3)) {
                 if ($_SERVER['HTTP_X_TEST_RACE']==='logout') return '';
                 $pdo->mutate(match ($_SERVER['HTTP_X_TEST_RACE']) {
                     'moved'=>"UPDATE conversations SET project_key='other' WHERE id=101",
@@ -155,4 +155,44 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   session=await login(1);
   await expectDenied(403);
   await expectDenied(403,detail);
+});
+
+test('session admission discloses only the existing credentials to an active same-origin admin', async t=>{
+  const base=await fixture(t);
+  let cookie='';
+  const login=async id=>{
+    const r=await fetch(base+'/manager/test-login',{method:'POST',headers:{Cookie:cookie},body:JSON.stringify({id})});
+    cookie=r.headers.get('set-cookie').split(';')[0];
+    return r.json();
+  };
+  async function check(status,headers={},body={action:'session'},suffix='') {
+    const r=await fetch(base+'/manager/manager3-read.php'+suffix,{method:'POST',headers:{Cookie:cookie,
+      'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin','X-Test-During-Session':'1',...headers},
+      body:JSON.stringify(body)});
+    assert.equal(r.status,status);
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    assert.equal(r.headers.get('set-cookie'),null);
+    assert.equal(r.headers.get('vary'),'Cookie');
+    const data=await r.json();
+    if(status!==200)assert.deepEqual(Object.keys(data).sort(),['error','ok']);
+    return data;
+  }
+  const session=await login(2);
+  assert.deepEqual(await check(200),{ok:true,...session});
+  await check(403,{'Sec-Fetch-Site':'same-site'});
+  await check(403,{'Sec-Fetch-Site':''});
+  await check(403,{'X-Manager3-Read':''});
+  await check(404,{},undefined,'?x=1');
+  await check(400,{},{action:'session',viewer_id:2});
+  await check(400,{},{action:'session',conversation_id:101});
+  await check(403,{'X-Test-Race':'revoke'});
+  await check(401,{'X-Test-Race':'logout'});
+  await check(401,{Cookie:''});
+  await check(401,{Cookie:'anytour_manager_panel=unknownsession'});
+  const again=await login(2);
+  assert.notEqual(again.binding,session.binding);
+  await check(403,{'X-Manager3-Binding':session.binding});
+  assert.deepEqual(await check(200),{ok:true,...again});
+  await login(1);
+  await check(403);
 });

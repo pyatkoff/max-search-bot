@@ -5,8 +5,8 @@ const channel = {max:'MAX', website:'Сайт', telegram:'Telegram'};
 const sender = {manager:'Менеджер',customer:'Клиент',bot:'Бот',ai:'Ассистент',system:'Событие',other:'Сообщение'};
 const normalize = s => s.toLocaleLowerCase('ru').replaceAll('ё','е').trim();
 
-// The admitted host supplies the two passive reads. No credentials enter the DOM.
-export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,sessionEvents}) {
+// Subscribe before the first request. Tests and offline demos can provide a synchronous source.
+export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,sessionEvents,connect}) {
   const doc=root.ownerDocument, page=doc.defaultView;
   function el(tag,cls,value) {
     const node=doc.createElement(tag);
@@ -153,11 +153,43 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       wipe();
       search.disabled=true;
       notice.textContent=view.state==='unavailable'?'Не удалось открыть диалоги.':'Просмотр приостановлен.';
+      if (connect && view.state==='unavailable') notice.append(' ',reopen());
     }
   }
-  const reader=createManager3Reader({currentSession,readInbox,readConversation,present});
+  function reopen() {
+    const link=el('a','','Открыть кабинет заново');
+    link.href='/manager3/';
+    return link;
+  }
+  let reader, connecting=false;
+  const lifetime=new AbortController();
+  function start(source) {
+    if (closed) return;
+    if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
+    reader=createManager3Reader({...source,present});
+    unbind=bindManager3Lifetime(reader,sessionEvents,page);
+    loadList();
+  }
+  function admitWhenActive() {
+    if (closed || connecting || reader || doc.hidden || !doc.hasFocus()) return;
+    connecting=true;
+    page.removeEventListener('focus',admitWhenActive);
+    notice.textContent='Проверяем доступ…';
+    connect({signal:lifetime.signal}).then(start).catch(revoke);
+  }
+  function pause() {
+    if (!reader) {
+      if (connecting) revoke();
+      return;
+    }
+    reader.clear();
+  }
+  function onVisibility() {
+    if (!reader && doc.hidden) pause();
+    else if (!doc.hidden) admitWhenActive();
+  }
   function loadList() {
-    if (closed || busy || doc.hidden) return;
+    if (closed || busy || !reader || doc.hidden || (connect && !doc.hasFocus())) return;
     anchor=selected?.id??null;
     selected=null;
     return reader.list('all');
@@ -169,19 +201,38 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (closed) return;
     closed=true;
     wipe();
-    reader.clear();
+    lifetime.abort();
+    reader?.clear();
     unbind?.();
+    page.removeEventListener('blur',pause);
+    page.removeEventListener('focus',admitWhenActive);
+    doc.removeEventListener('visibilitychange',onVisibility);
     stopWatch?.();
     sessionEvents.removeEventListener('change',revoke);
     page.removeEventListener('pagehide',revoke);
-    if (shell.parentNode===root) root.replaceChildren(el('p','m3in-empty','Просмотр закрыт. Откройте кабинет заново.'));
+    if (shell.parentNode===root) {
+      const message=el('p','m3in-empty','Просмотр закрыт. Откройте кабинет заново.');
+      if (connect) {
+        message.textContent='Просмотр закрыт. ';
+        message.append(reopen());
+      }
+      root.replaceChildren(message);
+    }
   }
   try {
     stopWatch=watchManagerSession(page,revoke);
     sessionEvents.addEventListener('change',revoke);
     page.addEventListener('pagehide',revoke);
-    unbind=bindManager3Lifetime(reader,sessionEvents,page);
-    loadList();
+    if (connect) {
+      page.addEventListener('focus',admitWhenActive);
+      page.addEventListener('blur',pause);
+      doc.addEventListener('visibilitychange',onVisibility);
+      reload.disabled=search.disabled=true;
+      notice.textContent='Просмотр приостановлен.';
+      admitWhenActive();
+    } else {
+      start({currentSession,readInbox,readConversation});
+    }
   } catch {
     revoke();
   }
