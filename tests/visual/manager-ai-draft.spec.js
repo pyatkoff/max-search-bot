@@ -322,7 +322,7 @@ for(const width of [390,430,768,1440])test('Manager2 Ghost audit shows only the 
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   const screenshot=testInfo.outputPath('ghost-audit-'+width+'.png');
   await page.screenshot({animations:'disabled',path:screenshot});
-  await testInfo.attach('ghost-audit-'+width,{path:screenshot,contentType:'image/png'});
+  await testInfo.attach('ghost-audit-'+width,{body:fs.readFileSync(screenshot),contentType:'image/png'});
   await openClient(page,12,'Алексей Иванов');
   await expect(audit).toBeHidden();
   await expect(page.locator('#m2Assistant')).not.toContainText(proposal().draft);
