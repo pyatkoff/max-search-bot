@@ -13,7 +13,7 @@ const visualPreparedAt=new Date().toISOString();
 const prepared=(changes={})=>proposal({prepared:true,prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),source:'chatgpt',draft_id:null,...changes});
 // Render the actual PHP shell and canonical assets. Every identity, message,
 // proposal and HTTP response in this fixture is synthetic and stays in loopback.
-async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null}={}){
+async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostAudit=null}={}){
   const calls=[],unexpected=[],errors=[],messages=new Map(),suggestions=new Map();
   let preparationHandler=null;const personal=require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();
   let profileHandler=null,profileRevision='1'.repeat(64);const profiles=new Map(),handoffContexts=new Map();
@@ -23,6 +23,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
   let ai=async data=>data.action==='prepared'?{body:prepared()}:data.action==='generate'?{body:proposal()}:{body:{ok:true,revision:'1'.repeat(64),latest_message_id:35,draft_id:data.draft_id||null}};
   let preview=previewHandler|| (async data=>({body:prepared({...(nativeGhost?{preparation_source:'manager2_automatic',latest_message_id:data.latest_message_id}:{}),should_draft:readiness!=='recommendations',draft:readiness==='recommendations'?null:proposal().draft,next_action:readiness==='recommendations'?'no_contact':'clarify',reason:readiness==='recommendations'?'Менеджер уже ответил, нового вопроса нет.':proposal().reason,expires_at:new Date(Date.now()+3600000).toISOString()})}));
   const manager={id:7,role:owner?'admin':'manager',display_name:'Мария',is_working:true,supervision_available:supervisor||owner};
+  if(ghostAudit)Object.assign(manager,{login:'Manager',is_active:1});
   const conversation=id=>({id,request_kind:unsupportedProject?'device_repair':'travel',...(unsupportedProject?{project_key:'iphone_repair'}:profilePanel?{project_key:'anytour'}:{}),status:owner&&id===11?ownerState:'manager',manager_id:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?9:7,manager_name:owner&&id===11&&ownerState!=='manager'?null:(supervisor||owner)&&id===11?'Другой менеджер':'Мария',channel:unsupportedProject||blocked&&id===11?'max':'telegram',display_name:id===11?'Анна Морозова':'Алексей Иванов',...(blocked&&id===11?{delivery_failure_category:deliveryBlocked?'suspended':null}:{})});
   const assistantItem=()=>({conversation_id:11,display_name:'Анна Морозова',channel:'max',project_key:'anytour',project_name:'AnyTour',manager_name:'Другой менеджер',last_message_at:'2026-10-17T12:00:00Z',delivery_suspended:deliveryBlocked,delivery_notice:deliveryBlocked?'Ответ станет доступен после новой активности клиента.':null,operational:{awaiting_manager_reply:true,due_task:manualTask},tasks:manualTask?[{id:901,title:'Проверить вручную сохранённый документ',status:'open',due_state:'overdue',overdue:true,due_at_utc:'2026-10-17 13:00:00',is_pinned:false}]:[],recommendation:deliveryBlocked?{revision:'1'.repeat(64),next_action:'answer_question',reason:'Противоречивая рекомендация из старого снимка',checks:[],prepared_at:prepared().prepared_at,expires_at:new Date(Date.now()+3600000).toISOString(),latest_message_id:35,evidence_message_ids:[35],history_incomplete:false,decision:null}:null});
   for(const id of [11,12])messages.set(id,Array.from({length:35},(_,i)=>({id:i+1,sender_type:i%3?'customer':'manager',manager_id:i%3?null:7,text:'Синтетическое сообщение '+(i+1)+'. Обсуждаем пожелания к поездке.',created_at:'2026-10-17 12:00:00'})));
@@ -79,6 +80,10 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     }
     if(url.pathname==='/manager/ai-draft.php'){
       expect(data.csrf).toBe('fixture-csrf');expect([11,12]).toContain(data.conversation_id);
+      if(ghostAudit&&data.action==='prepared_status'&&data.ghost_audit===true){
+        expect([data.conversation_id,data.latest_message_id]).toEqual([11,35]);
+        return reply({ok:true,prepared:false,automatic_preparation:false,ghost_audit:await ghostAudit()});
+      }
       expect(['prepared','prepared_preview','generate','validate','prepared_status','ensure_prepared']).toContain(data.action);if(unsupportedProject)return reply({ok:false,error:'project_not_supported'},503);if(data.action==='prepared_preview'){const result=await preview(data);return reply(result.body,result.status||200)}if(data.action==='prepared_status')return reply(readiness||automaticComplete?{ok:true,prepared:true,should_draft:readiness!=='recommendations',revision:'1'.repeat(64),latest_message_id:data.latest_message_id,prepared_at:prepared().prepared_at,expires_at:new Date(Date.now()+3600000).toISOString(),preparation_source:nativeGhost?'manager2_automatic':'chatgpt_assistant',automatic_preparation:automatic}:{ok:true,prepared:false,automatic_preparation:automatic});if(data.action==='ensure_prepared'){const result=ensureHandler?await ensureHandler(data):{body:{ok:true,requested:true,queued:true,preparation_state:'pending'}};return reply(result.body,result.status||200)}const result=await ai(data);return reply(result.body,result.status||200);
     }
     unexpected.push(method+' '+url.pathname+' '+data.action);return reply({ok:false,error:'unexpected_fixture_action'},400);
@@ -266,6 +271,80 @@ function nativeSuggestion(id,changes={}){
   return {state:'ready',last_tourist_message_id:id,draft:proposal().draft,next_action:'clarify',
     prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),...changes};
 }
+function auditSuggestion(changes={}){
+  return nativeSuggestion(35,{latest_message_id:35,expires_at:new Date(Date.now()+600000).toISOString().slice(0,19).replace('T',' '),...changes});
+}
+function auditReadOnly(state){
+  expect(state.statusCalls().some(call=>call.ghost_audit===true)).toBe(true);
+  expect(state.aiCalls()).toEqual([]);
+  expect(state.previewCalls()).toEqual([]);
+  expect(state.calls.filter(call=>['ghost_text_event','ghost_text_status','ack_read'].includes(call.action))).toEqual([]);
+  clean(state);
+}
+for(const width of [390,430,768,1440])test('Manager2 Ghost audit shows only the current read-only text '+width,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:auditSuggestion});
+  const audit=page.locator('#m2Assistant .m2GhostAudit');
+  await expect(audit).toContainText(proposal().draft);
+  await settled(page);
+  await expect(audit).toBeInViewport({ratio:0.98});
+  await expect(audit.locator('button,input,textarea,a,[contenteditable]')).toHaveCount(0);
+  await expect(page.locator('#composer')).toBeHidden();
+  await expect(page.locator('#replyText')).toHaveValue('');
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+  await expect(page.locator('#aiDraftPanel')).toBeHidden();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  const screenshot=testInfo.outputPath('ghost-audit-'+width+'.png');
+  await page.screenshot({animations:'disabled',path:screenshot});
+  await testInfo.attach('ghost-audit-'+width,{path:screenshot,contentType:'image/png'});
+  await openClient(page,12,'Алексей Иванов');
+  await expect(audit).toBeHidden();
+  await expect(page.locator('#m2Assistant')).not.toContainText(proposal().draft);
+  await expect(page.locator('#replyText')).toHaveValue('');
+  auditReadOnly(state);
+});
+for(const change of ['expiry','access denial'])test('Manager2 Ghost audit clears private text on '+change,async({page})=>{
+  await page.clock.install({time:new Date('2026-12-12T12:00:00Z')});
+  const draft='Уточните <b>даты поездки</b>.';
+  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:()=>auditSuggestion({draft,expires_at:'2026-12-12 12:00:30'})});
+  const audit=page.locator('#m2Assistant .m2GhostAudit');
+  await expect(audit).toContainText(draft);
+  await expect(audit.locator('b')).toHaveCount(0);
+  if(change==='expiry')await page.clock.fastForward(31000);
+  else{
+    await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
+      ?route.fulfill({status:403,json:{ok:false,error:'forbidden'}}):route.fallback());
+    expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(false);
+  }
+  await expect(audit).toBeHidden();
+  await expect(page.locator('#m2Assistant')).not.toContainText(draft);
+  auditReadOnly(state);
+});
+test('Manager2 Ghost audit expires with the watch even when the proposal is still fresh',async({page})=>{
+  await page.clock.install({time:new Date('2026-12-12T12:00:00Z')});
+  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:()=>auditSuggestion({expires_at:'2026-12-12 13:00:00'})});
+  const audit=page.locator('#m2Assistant .m2GhostAudit');
+  await expect(audit).toContainText(proposal().draft);
+  await page.clock.fastForward(601000);
+  await expect(audit).toBeHidden({timeout:2000});
+  auditReadOnly(state);
+});
+test('Manager2 Ghost audit ignores a late response after switching conversations',async({page})=>{
+  let release;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:()=>held});
+  await expect.poll(()=>state.statusCalls().some(call=>call.ghost_audit===true)).toBe(true);
+  await page.evaluate(()=>{AbortController.prototype.abort=function(){}});
+  await openClient(page,12,'Алексей Иванов');
+  await page.locator('#replyText').fill('Пишу свой ответ');
+  const late=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON()?.ghost_audit===true);
+  release(auditSuggestion());await (await late).finished();
+  await settled(page);
+  await expect(page.locator('#m2Assistant .m2GhostAudit')).toBeHidden();
+  await expect(page.locator('#m2Assistant')).not.toContainText(proposal().draft);
+  await expect(page.locator('#replyText')).toHaveValue('Пишу свой ответ');
+  auditReadOnly(state);
+});
 async function refreshGhost(page,state,id,changes={}){
   if(id>Number(state.messages.get(11).at(-1).id))state.messages.get(11).push({id,sender_type:'customer',text:'Новый вопрос туриста'});
   state.suggestions.set(11,nativeSuggestion(id,changes));

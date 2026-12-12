@@ -113,6 +113,28 @@ PHP);
     $cookieHeaders=implode("\n",$r['set']);
     m3check($r['status']===200&&strlen($csrf)===48&&stripos($cookieHeaders,'path=/manager/')!==false&&stripos($cookieHeaders,'secure')!==false&&stripos($cookieHeaders,'httponly')!==false&&stripos($cookieHeaders,'samesite=Lax')!==false,'canonical session cookie and CSRF');
     m3check($refused($enter()),'missing allowlist fails closed');
+    // Synthetic identity only. Exercise the exact install file with the real HTTP session.
+    require_once $root.'/tools/install_manager3_owner_preview.php';
+    $owner=['id'=>'8','login'=>'Manager','is_active'=>1,'role'=>'admin','projects'=>[['project_key'=>'anytour']]];
+    $source=static fn():bool=>true;
+    foreach([['id'=>'0'],['id'=>'18446744073709551615'],['role'=>'manager'],['is_active'=>0],
+        ['projects'=>[]],['login'=>'manager'],['login'=>'other','display_name'=>'Manager']] as $bad){
+        m3check(!Manager3OwnerGrant::publish($app,array_replace($owner,$bad),$source)&&!file_exists($allow),'non-owner or invalid identity refused');
+    }
+    m3check(!Manager3OwnerGrant::publish($app,$owner,static fn():bool=>false)&&!file_exists($allow),'source drift refuses');
+    $writeAllow([7]);
+    m3check(!Manager3OwnerGrant::publish($app,$owner,$source)&&$admitted($enter()),'existing configuration preserved');
+    unlink($allow);
+    symlink($private.'/missing',$allow);
+    m3check(!Manager3OwnerGrant::publish($app,$owner,$source)&&is_link($allow),'broken link preserved');
+    unlink($allow);
+    m3check(Manager3OwnerGrant::publish($app,$owner,$source),'fresh single owner grant verified');
+    m3check($refused($enter()),'other employee still refused');
+    $login(8);
+    m3check($admitted($enter()),'owner enters from existing session');
+    unlink($allow);
+    m3check(!Manager3OwnerGrant::publish($app,$owner,$source)&&$refused($enter()),'revocation cannot be replayed');
+    $again=$login(7);$csrf=$again['json']['csrf'];$originalCookie=$cookie;
     $writeAllow([]);
     m3check($refused($enter()),'empty allowlist fails closed');
     $writeAllow([7,9,10]);

@@ -8,6 +8,7 @@
   let suggestion,suggestionText,suggestionLabel,suggestionAccept;
   let preparationNotice,preparationLabel,preparationRetry;
   let recommendationNotice,recommendationTitle,recommendationReason;
+  let ghostAudit,ghostAuditExpiry;
   function assistantHost(){
     if(!manager2())return null;
     const head=document.querySelector('#conversationZone .conversationHead');
@@ -42,6 +43,37 @@
   function supervisorRead(){const c=S.detail?.conversation;return !S.authExpired&&!!S.manager?.id&&Number(c?.id)===Number(S.current)&&S.detail?.delivery_failure?.category!=='suspended'&&((S.detail?.owner_read===true&&S.manager.role==='admin')||(S.detail?.supervisor_read===true&&c?.status==='manager'&&Number(c.manager_id)>0&&Number(c.manager_id)!==Number(S.manager.id)))}
   const canAnalyze=()=>canCompose()||supervisorRead();
   const ownerRead=()=>supervisorRead()&&S.detail?.owner_read===true&&S.manager?.role==='admin';
+  const auditMode=()=>ownerRead()&&S.manager.login==='Manager'&&S.detail.conversation.project_key==='anytour';
+  function canReadAudit(){
+    const c=S.detail?.conversation,mobile=window.WorkspaceV2Mobile;
+    return auditMode()&&Number(S.manager.is_active)===1&&S.detail.supervisor_read===true&&!S.logoutPending
+      &&(c.status==='manager'&&Number(c.manager_id)>0&&Number(c.manager_id)!==Number(S.manager.id)
+        ||c.status==='waiting_manager'&&c.manager_id===null)
+      &&conversation()?.hasReadAccess()&&conversation().canNavigateMessages()&&visible()
+      &&(!mobile?.isMobile()||mobile.getScreen()==='conversation')
+      &&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+  }
+  function clearGhostAudit(){
+    window.clearTimeout?.(ghostAuditExpiry);ghostAuditExpiry=null;
+    if(ghostAudit){ghostAudit.remove();ghostAudit=null}
+  }
+  function showGhostAudit(item,saved){
+    const expires=Math.min(timeValue(item?.expires_at),watch?.until||0);
+    if(!canReadAudit()||item?.state!=='ready'||item.latest_message_id!==saved.latest
+      ||typeof item.draft!=='string'||!item.draft.trim()||expires<=Date.now()){clearGhostAudit();return}
+    const host=assistantHost();
+    if(!host){clearGhostAudit();return}
+    if(!ghostAudit){
+      ghostAudit=document.createElement('section');ghostAudit.className='m2GhostAudit aiDraftSuggestion';
+      const label=document.createElement('strong');label.className='aiSuggestionHead';label.textContent='Подсказка менеджеру · Только просмотр';
+      const text=document.createElement('div');text.className='aiSuggestionText';
+      ghostAudit.appendChild(label);ghostAudit.appendChild(text);host.appendChild(ghostAudit);
+    }
+    const text=ghostAudit.lastElementChild;
+    if(text.textContent!==item.draft)text.textContent=item.draft;
+    window.clearTimeout?.(ghostAuditExpiry);
+    ghostAuditExpiry=window.setTimeout(clearGhostAudit,Math.min(expires-Date.now(),2147483647));
+  }
   function sameContext(saved){
     const current=context();
     return !!saved&&!!current&&Object.keys(current).every(key=>current[key]===saved[key]);
@@ -247,7 +279,7 @@
     renderButton();
   }
   function abortStatusRead(){const previous=statusFlight;statusFlight=null;previous?.controller?.abort();window.clearTimeout?.(watchTimer);watchTimer=null}
-  function stopWatching({keepManual=false}={}){syncAutomaticIdentity();abortStatusRead();window.clearTimeout?.(watch?.deadlineTimer);watch=null;if(!keepManual||ready?.kind!=='generated')clearReady();syncPreparation()}
+  function stopWatching({keepManual=false}={}){syncAutomaticIdentity();abortStatusRead();clearGhostAudit();window.clearTimeout?.(watch?.deadlineTimer);watch=null;if(!keepManual||ready?.kind!=='generated')clearReady();syncPreparation()}
   function scheduleStatus(saved=watch){
     const waiting=view;
     if(waiting?.waitingUntil>Date.now()&&visible()&&!panel.hidden&&!flight&&currentSnapshot(waiting.snapshot)){
@@ -263,15 +295,22 @@
     window.clearTimeout?.(watchTimer);watchTimer=window.setTimeout?.(()=>{watchTimer=null;void readStatus(saved)},Math.max(1,Math.min(recentRequest?1000:15000,saved.until-Date.now())));
   }
   async function readStatus(saved){
+    if(saved.audit&&!canReadAudit()){if(watch===saved)stopWatching();return}
     if(!preparationPermission().allowed||saved.policyToken!==preparationPermission().token){if(watch===saved)stopWatching({keepManual:true});return}
     if(watch===saved&&Date.now()>=saved.until){syncPreparation();return}
     if(watch!==saved||saved.blocked||!visible()||!currentSnapshot(saved.snapshot)||Date.now()>=saved.until||statusFlight)return;
     if(flight){scheduleStatus(saved);return}
     const current={controller:typeof AbortController==='function'?new AbortController():null};statusFlight=current;
-    const isCurrent=()=>watch===saved&&statusFlight===current&&preparationPermission().allowed&&saved.policyToken===preparationPermission().token&&visible()&&currentSnapshot(saved.snapshot);
+    const isCurrent=()=>watch===saved&&statusFlight===current&&preparationPermission().allowed&&saved.policyToken===preparationPermission().token&&visible()&&currentSnapshot(saved.snapshot)&&(!saved.audit||(Date.now()<saved.until&&canReadAudit()));
     try{
-      const result=await W.request('ai-draft.php','prepared_status',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest},{signal:current.controller?.signal,isCurrent});
+      const result=await W.request('ai-draft.php','prepared_status',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest,...(saved.audit?{ghost_audit:true}:{})},{signal:current.controller?.signal,isCurrent});
       if(!isCurrent())return;
+      // Never bind a foreign Ghost to the composer's ready/feedback state,
+      // even if an older server ignores the opt-in and returns ordinary status.
+      if(saved.audit){
+        if([403,404].includes(result?.http_status))saved.blocked=true;
+        showGhostAudit(result?.ok===true?result.ghost_audit:null,saved.snapshot);return;
+      }
       if(unsupportedResult(result)){markProjectUnsupported(saved.snapshot);return}
       if(result?.http_status===403||result?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
       if(result?.ok===true&&result.prepared===true&&typeof result.should_draft==='boolean'&&typeof result.revision==='string'&&result.revision&&result.latest_message_id===saved.snapshot.latest){
@@ -295,18 +334,19 @@
         if(result?.ok===true&&result.prepared===false&&result.automatic_preparation===true)await ensureAutomatic(saved,current,isCurrent);
       }
       renderButton();
-    }catch(error){if(isCurrent()&&ready?.kind!=='generated'){clearReady();renderButton()}}
+    }catch(error){if(isCurrent()&&saved.audit)clearGhostAudit();else if(isCurrent()&&ready?.kind!=='generated'){clearReady();renderButton()}}
     finally{if(statusFlight===current){statusFlight=null;syncPreparation();if(saved.refreshStatus){saved.refreshStatus=false;void readStatus(saved)}else scheduleStatus(saved)}}
   }
   function syncWatch(){
     syncAutomaticIdentity();
     // A server predating the new preference does not advertise readiness support.
     if(!manager2()||!(canCompose()||ownerRead())||!visible()||window.WorkspaceV2PersonalWorkspace?.supportsAiReadiness?.()===false){stopWatching();return}
-    const permission=preparationPermission();
+    const permission=preparationPermission(),audit=auditMode();
+    if(audit&&!canReadAudit()){stopWatching();return}
     if(projectUnsupported())return;
     if(!permission.allowed){stopWatching({keepManual:true});return}
-    if(watch&&watch.policyToken===permission.token&&currentSnapshot(watch.snapshot))return;
-    stopWatching({keepManual:true});watch={snapshot:snapshot(),policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch);
+    if(watch&&watch.audit===audit&&watch.policyToken===permission.token&&currentSnapshot(watch.snapshot))return;
+    stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch);
   }
   function selection(){const reply=$('replyText');return {start:reply.selectionStart,end:reply.selectionEnd,direction:reply.selectionDirection,top:reply.scrollTop,left:reply.scrollLeft}}
   function restoreSelection(saved){
@@ -687,6 +727,7 @@
       observer.observe(form,{attributes:true,attributeFilter:['class','disabled','hidden'],subtree:true});
       const messages=$('messages');if(messages)observer.observe(messages,{childList:true,characterData:true,subtree:true});
       observer.observe(document.body,{attributes:true,attributeFilter:['class']});
+      const workspace=$('workspaceRoot');if(workspace)observer.observe(workspace,{attributes:true,attributeFilter:['data-mobile-screen']});
       const manager=$('managerName');if(manager)observer.observe(manager,{childList:true,characterData:true,subtree:true});
     }
     sync();
