@@ -19,9 +19,11 @@ final class AnyTourPublisherBotConnection
     private $publisherRequest;
     private $publisherKeyboardPilotRequest;
     private $publisherMediaPilotRequest;
+    private $publisherHotelButtonRequest;
 
     public function __construct(?string $root = null, ?callable $request = null, ?callable $publisherRequest = null,
-        ?callable $publisherKeyboardPilotRequest = null, ?callable $publisherMediaPilotRequest = null)
+        ?callable $publisherKeyboardPilotRequest = null, ?callable $publisherMediaPilotRequest = null,
+        ?callable $publisherHotelButtonRequest = null)
     {
         $checkout = realpath(dirname(__DIR__));
         if ($checkout === false) throw new RuntimeException('storage_unavailable');
@@ -35,6 +37,8 @@ final class AnyTourPublisherBotConnection
             ?? [ChannelPostApiTransport::class, 'publisherKeyboardPilotRequest'];
         $this->publisherMediaPilotRequest = $publisherMediaPilotRequest
             ?? [ChannelPostApiTransport::class, 'publisherMediaPilotRequest'];
+        $this->publisherHotelButtonRequest = $publisherHotelButtonRequest
+            ?? [ChannelPostApiTransport::class, 'publisherHotelButtonRequest'];
     }
 
     public function mayConfigure(int $actor, bool $locked = false): bool
@@ -282,6 +286,28 @@ final class AnyTourPublisherBotConnection
             $this->publisherKeyboardPilotRequest);
     }
 
+    /** One exact reply-markup edit from the installed hotel button wave. */
+    public function withPublisherHotelButton(int $actor, int $version, string $approvedWave, array $exactBody,
+        callable $operation): array
+    {
+        if (ChannelPostApiTransport::publisherHotelButtonPayload($exactBody, $approvedWave) === null)
+            throw new RuntimeException('publisher_operation_forbidden');
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageReplyMarkup') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody)
+                    throw new RuntimeException('publisher_operation_forbidden');
+                return true;
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $base = $this->publisherHotelButtonRequest;
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query,
+            ?array $body): array => $base($token, $method, $path, $query, $body, $approvedWave);
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
     /**
      * One exact 1058 photo edit through the saved publisher. The existing editor
      * owns approval, original refusal lineage, reservation and durable journal.
@@ -301,6 +327,112 @@ final class AnyTourPublisherBotConnection
         $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path, array $query, ?array $body): array
             => ChannelPostApiTransport::publisherMediaPilotRequest($token, $method, $path, $query, $body, $approvedWave);
         return $this->withExactPublisherPhoto($actor, $version, $exactBody, $operation, true, $approvedWave, $transport);
+    }
+
+    public function withPublisherV36Caption(int $actor, int $version, string $digest, array $exactBody,
+        callable $operation): array
+    {
+        if (ChannelPostApiTransport::publisherV36CaptionPayload($exactBody, $digest) === null) {
+            throw new RuntimeException('publisher_operation_forbidden');
+        }
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageCaption' && $platform === 'telegram' && $method === 'POST'
+                && $query === [] && $body === $exactBody) return true;
+            if (!in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
+                throw new RuntimeException('publisher_operation_forbidden');
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path,
+            array $query, ?array $body): array
+            => ChannelPostApiTransport::publisherV36CaptionRequest($token, $method, $path, $query, $body, $digest);
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
+    /** Separate media stage for the existing publisher; it sends the audited keyboard unchanged. */
+    public function withPublisherV36Photo(int $actor, int $version, string $digest, array $exactBody,
+        callable $operation): array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
+        $id = $exactBody['message_id'] ?? null;
+        $row = is_string($id) ? AnyTourPublisherV36WavePlan::row($digest, $id) : null;
+        if ($row === null || AnyTourPublisherV36WavePlan::method($row) !== AnyTourPublisherV36WavePlan::PHOTO
+            || ($exactBody['reply_markup'] ?? null) !== ['inline_keyboard'=>$row['prior_keyboard']]) {
+            throw new RuntimeException('publisher_operation_forbidden');
+        }
+        // Reuse the installed media validation for JPEG, caption, method scope and channel.
+        // This temporary value is only for that pure validator and is never sent.
+        $validation = $exactBody;
+        $validation['reply_markup'] = ['inline_keyboard'=>[[[
+            'text'=>AnyTourPublisherV36WavePlan::BUTTON, 'url'=>'https://t.me/anyru_bot?start=p_'.str_repeat('x', 24),
+        ]]]];
+        if (ChannelPostApiTransport::publisherMediaPilotPayload($validation, $digest) === null) {
+            throw new RuntimeException('publisher_operation_forbidden');
+        }
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query,
+            ?array $body, string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageMedia') {
+                if ($platform !== 'telegram' || $method !== 'POST' || $query !== [] || $body !== $exactBody) {
+                    throw new RuntimeException('publisher_operation_forbidden');
+                }
+                return true;
+            }
+            if (!in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
+                throw new RuntimeException('publisher_operation_forbidden');
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $transport = static function (#[\SensitiveParameter] string $token, string $method, string $path,
+            array $query, ?array $body): array {
+            if ($path !== 'editMessageMedia') {
+                return ChannelPostApiTransport::publisherButtonRequest($token, $method, $path, $query, $body);
+            }
+            return self::sendV36Photo($token, $body);
+        };
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
+    private static function sendV36Photo(#[\SensitiveParameter] string $token, array $body): array
+    {
+        $denied = ['http'=>0, 'data'=>null, 'transport_error'=>true];
+        if (!extension_loaded('curl') || !class_exists('CURLStringFile')
+            || !preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)) {
+            return $denied;
+        }
+        $photo = base64_decode($body['photo']['base64'], true);
+        if (!is_string($photo)) {
+            return $denied;
+        }
+        $url = 'https://api.telegram.org/bot'.$token.'/editMessageMedia';
+        $handle = curl_init($url);
+        $raw = '';
+        try {
+            curl_setopt_array($handle, [
+                CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2, CURLOPT_RETURNTRANSFER=>false,
+                CURLOPT_FOLLOWLOCATION=>false, CURLOPT_CONNECTTIMEOUT=>2, CURLOPT_TIMEOUT=>15,
+                CURLOPT_CUSTOMREQUEST=>'POST', CURLOPT_HTTPHEADER=>['Accept: application/json'],
+                CURLOPT_POSTFIELDS=>[
+                    'chat_id'=>$body['chat_id'], 'message_id'=>$body['message_id'],
+                    'media'=>json_encode($body['media'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                    'reply_markup'=>json_encode($body['reply_markup'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                    'hotel_photo'=>new CURLStringFile($photo, 'hotel.jpg', 'image/jpeg'),
+                ],
+                CURLOPT_WRITEFUNCTION=>static function ($unused, string $chunk) use (&$raw): int {
+                    if (strlen($raw) + strlen($chunk) > 2097152) return 0;
+                    $raw .= $chunk;
+                    return strlen($chunk);
+                },
+            ]);
+            $ok = curl_exec($handle) !== false && curl_errno($handle) === 0;
+            $http = (int)curl_getinfo($handle, CURLINFO_HTTP_CODE);
+            $decoded = $ok ? json_decode($raw, true, 64) : null;
+            return ['http'=>$http, 'data'=>is_array($decoded) ? $decoded : null, 'transport_error'=>!$ok];
+        } finally {
+            curl_close($handle);
+        }
     }
 
     private function withExactPublisherPhoto(int $actor, int $version, array $exactBody, callable $operation,

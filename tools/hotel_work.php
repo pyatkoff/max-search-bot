@@ -28,6 +28,14 @@ if ($argv[1]==='verify-cron') {
     fwrite(STDERR,json_encode(['ok'=>false,'state'=>'cron_verification_failed','reason'=>$reason,'provider_calls'=>0],JSON_THROW_ON_ERROR)."\n");exit(1);
 }
 $stage='bootstrap';$finished=false;$trigger=getenv('HOTEL_WORK_TRIGGER')==='cron'?'cron':'manual';
+if ($trigger==='cron') {
+    require_once dirname(__DIR__).'/services/HotelCollectorDelivery.php';
+    register_shutdown_function(static function() use (&$finished): void {
+        if (!$finished) return;
+        try { HotelCollectorDelivery::onCron(dirname(__DIR__)); }
+        catch (Throwable $ignored) { fwrite(STDERR,"collector_snapshot_delivery_unconfirmed\n"); }
+    });
+}
 HotelWorkHealth::record('running',$stage,[],$trigger);
 register_shutdown_function(static function() use (&$finished,&$stage,$trigger): void {
     if (!$finished) HotelWorkHealth::record('failed',$stage,[],$trigger);

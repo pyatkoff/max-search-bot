@@ -6,6 +6,22 @@ Roadmap/checkpoint thread: GitHub issue [#55](https://github.com/pyatkoff/max-se
 
 Primary language with the user: Russian.
 
+## PR1893 installed release metadata continuation — 2026-12-07
+
+PR1893 installed application `28d26cb69bf0994903c4848483b5d895e58f23d2`
+through Deploy47854891619. The original verify completed every production check
+and downloaded the exact diagnostic snapshot, then failed while publishing the
+status with `diagnostics_write_unknown`. Attempt2 was admitted without a release
+slot binding and stopped at `recovery_not_bound`; it performed no installation,
+SSH or Telegram work. Preserve both failed attempts.
+
+This documentation-only successor uses the ordinary checked
+`application_unchanged` release path and the existing #1122 publisher record.
+It must bind that record before merge, authenticate the installed application and
+publish one fresh repository-to-application mapping. It does not repeat the
+installation, production mutation or Telegram operation. Only after its ordinary
+terminal release may the exact button-only retry branch run once.
+
 ## Bounded PR1600 forward repair after an unstarted installer — 2026-11-17
 
 PR1596/1597 metadata recovery completed through native run44099272903 and the

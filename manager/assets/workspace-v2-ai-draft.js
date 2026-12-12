@@ -69,7 +69,7 @@
   function syncAutomaticDraft(){
     if(!editablePreview())return;
     const key=noticeKey(),preview=conversation()?.aiDraftPreview?.();
-    const eligible=visible()&&canCompose()&&preparationPermission().allowed&&!!ready&&(ready.kind==='prepared'||ready.kind==='generated')&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft&&!dismissedNotices.has(key)&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+    const eligible=visible()&&canCompose()&&preparationPermission().allowed&&!!ready&&ready.preparation_source!=='manager2_automatic'&&(ready.kind==='prepared'||ready.kind==='generated')&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft&&!dismissedNotices.has(key)&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
     if(preview&&(!eligible||preview.key!==key)){const reading=readerPosition();conversation().discardAiPreview();restoreReader(reading)}
     if(eligible&&!flight&&!composing&&$('replyText').value===''){const reading=readerPosition();conversation().previewAiDraft?.(ready.draft,ready.snapshot.context,key,ready.draft_id);restoreReader(reading)}
     if(view?.result){
@@ -109,6 +109,7 @@
     if(layoutChanged)window.WorkspaceV2ReplyEditor?.resize?.();
   }
   function syncPreferences(){
+    window.WorkspaceV2ReplyEditor?.syncGhost?.();
     syncSuggestion();
     syncPreparation();
     syncRecommendation();
@@ -184,7 +185,7 @@
       if(!saved.deadlineTimer)saved.deadlineTimer=window.setTimeout?.(()=>{if(watch===saved)syncPreparation()},Math.max(1,saved.until-Date.now()));
       syncPreparation();return;
     }
-    const attempt={phase:'ensuring',until:Date.now()+600000};
+    const attempt={phase:'ensuring',until:Date.now()+600000,quickUntil:Date.now()+15000};
     automaticAttempts.set(key,attempt);saved.automatic=attempt;
     while(automaticAttempts.size>32)automaticAttempts.delete(automaticAttempts.keys().next().value);
     if(!saved.deadlineTimer)saved.deadlineTimer=window.setTimeout?.(()=>{if(watch===saved)syncPreparation()},Math.max(1,saved.until-Date.now()));
@@ -258,7 +259,8 @@
     }
     if(!saved)return;
     if(watch!==saved||saved.blocked||!preparationPermission().allowed||saved.policyToken!==preparationPermission().token||!visible()||!currentSnapshot(saved.snapshot)||Date.now()>=saved.until)return;
-    window.clearTimeout?.(watchTimer);watchTimer=window.setTimeout?.(()=>{watchTimer=null;void readStatus(saved)},Math.max(1,Math.min(15000,saved.until-Date.now())));
+    const recentRequest=saved.automatic?.phase==='pending'&&Date.now()<saved.automatic.quickUntil;
+    window.clearTimeout?.(watchTimer);watchTimer=window.setTimeout?.(()=>{watchTimer=null;void readStatus(saved)},Math.max(1,Math.min(recentRequest?1000:15000,saved.until-Date.now())));
   }
   async function readStatus(saved){
     if(!preparationPermission().allowed||saved.policyToken!==preparationPermission().token){if(watch===saved)stopWatching({keepManual:true});return}
@@ -282,8 +284,10 @@
             if(!isCurrent())return;
             if(unsupportedResult(proposal)){markProjectUnsupported(saved.snapshot);return}
             if(proposal?.http_status===403||proposal?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
-            if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&proposal.should_draft===result.should_draft&&proposal.revision===result.revision&&proposal.prepared_at===result.prepared_at)rememberReady(proposal,saved.snapshot,'prepared');
-            else clearReady();
+            if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&proposal.should_draft===result.should_draft&&proposal.revision===result.revision&&proposal.prepared_at===result.prepared_at){
+              if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest)S.detail.draft_suggestion=proposal.draft_suggestion;
+              rememberReady(proposal,saved.snapshot,'prepared');
+            }else clearReady();
           }
         }
       }else if(ready?.kind!=='generated'){

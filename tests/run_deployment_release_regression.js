@@ -5,6 +5,21 @@
 // This suite is registered once in the architecture lane, independently of the
 // existing release_lifecycle_regression entry point.
 const assert=require('node:assert/strict');
+
+function style1938Cases() {
+  const {checkStyleHistory} = require('../tools/manager2_style_1938_forward');
+  const log = (...lines) => lines.map(line => '2026-12-09T12:02:28.000Z ' + line).join('\n');
+  const failed = log('monitor_journal_lock=acquired', 'manager2_style_guard=incompatible_release',
+    'manager2_style_guard=refused', 'locked_deployment_error: locked checkout/migration did not complete',
+    '##[error]Process completed with exit code 1.');
+  const rollback = log('MANAGER2_STYLE_ROLLBACK application=61bdbf664ab9bb21ff43f163eed9d753defc525e' +
+    ' stylesheet_sha256=698966e6a632cae03a64c3464889f7f986bd69449facdd38bdf5f2c9f561b7c9' +
+    ' receipt_sha256=8f7c76b92f57eaccae13306f5127cfd6c79a2a0422eeb482619e2151518fb4f7' +
+    ' operation=manager2-style-1938-to-bundled-b1dba2b4 current=bundled');
+  assert.doesNotThrow(() => checkStyleHistory(failed, rollback));
+  assert.throws(() => checkStyleHistory(failed + '\n' + log('production_sha=unexpected'), rollback), /original refusal changed/);
+  assert.throws(() => checkStyleHistory(failed, rollback.replace('current=bundled', 'current=unknown')), /bundled style receipt changed/);
+}
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
 const R=require('../tools/deployment_release'),C=require('../tools/release_slot_close');
@@ -287,6 +302,12 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, a, a);
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-next');
     await hotelPublisherLegacyWaveConsumer(f, a, a, '-continue');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume', '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, a, a, '-priority-two-resume2', '-priority-two');
+    await hotelPublisherButtonWaveConsumer(f, a, a);
+    await hotelPublisherButtonWaveConsumer(f, a, a, 'retry');
+    await hotelPublisherButtonWaveConsumer(f, a, a, 'registered');
     await hotelMaxTransferConsumer(f, a, a);
     await remainingTransferOriginalProof();
     const nextRun={...context,event:'push'};
@@ -358,6 +379,12 @@ async function gitBridge(){
     await hotelPublisherLegacyWaveConsumer(f, r, a);
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-next');
     await hotelPublisherLegacyWaveConsumer(f, r, a, '-continue');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume', '-priority-two');
+    await hotelPublisherLegacyWaveConsumer(f, r, a, '-priority-two-resume2', '-priority-two');
+    await hotelPublisherButtonWaveConsumer(f, r, a);
+    await hotelPublisherButtonWaveConsumer(f, r, a, 'retry');
+    await hotelPublisherButtonWaveConsumer(f, r, a, 'registered');
     await hotelMaxTransferConsumer(f, r, a);
     equal(f.calls.filter(c=>c.method==='PATCH'&&c.path.endsWith('/issues/comments/900')).length,2,
       'two independent waves each make exactly one terminal mutation');
@@ -1152,7 +1179,54 @@ async function hotelPublisherMediaConsumer(f,repositorySha,applicationSha){
     closer.status=oldStatus;closer.conclusion=oldConclusion;
   }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);f.main=repositorySha;}
 }
-async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,suffix=''){
+async function hotelPublisherButtonWaveConsumer(f,repositorySha,applicationSha,variant='original'){
+  const branch={
+    original:'ops/anytour-publisher-hotel-button-wave-20261207',
+    retry:'ops/anytour-publisher-hotel-button-wave-retry-20261207',
+    registered:'ops/anytour-publisher-registered-buttons-20261208'
+  }[variant],ref='refs/heads/'+branch;
+  const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
+  const run={...copy(f.wave.parent),id:47850000001,path:workflow,event:'push',head_branch:branch,
+    repository:{id:1342493152,full_name:R.REPOSITORY},head_repository:{id:1342493152,full_name:R.REPOSITORY},
+    status:'in_progress',conclusion:null,actor:copy(owner),triggering_actor:copy(owner)};
+  const own={...job('transfer',run,[],null),status:'in_progress'};
+  f.runs.set(run.id,run);f.jobs.set(run.id,[own]);
+  const env={...consumerEnv(run,workflow,'push','transfer'),GITHUB_REF:ref,
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
+  const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
+    after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
+  const planPath=variant==='registered'
+    ? 'config/anytour_publisher_hotel_registered_buttons_20261208.json'
+    : 'config/anytour_publisher_hotel_button_wave_20261207.json';
+  const bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
+  const plan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
+  let inventory=[run],review=plan;
+  f.hook=({path:route})=>{
+    if(route===R.API_ROOT+'/actions/workflows/'+path.basename(workflow)+'/runs?branch='+encodeURIComponent(branch)+'&per_page=100')
+      return {total_count:inventory.length,workflow_runs:inventory};
+    if(route===R.API_ROOT+'/contents/'+planPath+'?ref='+repositorySha)return review;
+    if(route===R.API_ROOT+'/git/ref/heads/'+branch)return {object:{sha:repositorySha}};
+  };
+  const resolve=()=>R.resolveConsumer({env,event,api:f.api});
+  try{
+    if(repositorySha!==applicationSha){await refuses(resolve,'publisher_media_editor_not_installed');return;}
+    const result=await resolve();
+    equal([result.application_sha,result.perform_actions,result.write_operation,result.publisher_button_wave_digest],
+      [repositorySha,true,'hotel_publisher_button_wave',D(bytes)],
+      'the hotel button wave admits only the installed reply-markup plan');
+    if(variant==='registered') {
+      equal(JSON.parse(bytes).rows.map(row=>[row.target_message_id,row.hotel_id]),
+        [['1725',50261],['1706',54914],['1056',1313],['1077',28509]],'registered plan stays within the approved four posts');
+      await refuses(()=>R.resolveConsumer({env:{...env,GITHUB_RUN_ATTEMPT:'2'},event,api:f.api}),
+        'untrusted_hotel_four_transfer','the registered button wave cannot be rerun');
+    }
+    review={...plan,sha:H('different reviewed button wave')};
+    await refuses(resolve,'hotel_transfer_plan_changed');review=plan;
+    inventory=[run,{...copy(run),id:run.id-1,status:'completed',conclusion:'failure'}];
+    await refuses(resolve,'hotel_transfer_replay_forbidden');
+  }finally{f.hook=null;f.runs.delete(run.id);f.jobs.delete(run.id);}
+}
+async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,suffix='',planSuffix=suffix){
   const branch='ops/anytour-publisher-legacy-photo-wave'+suffix+'-20261207',ref='refs/heads/'+branch;
   const workflow=R.PREFIX+'edit-1566-ranked-46-historical-telegram.yml',owner={id:226193297,login:'pyatkoff'};
   const run={...copy(f.wave.parent),id:47785000001,path:workflow,event:'push',head_branch:branch,
@@ -1164,7 +1238,7 @@ async function hotelPublisherLegacyWaveConsumer(f,repositorySha,applicationSha,s
     GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+workflow+'@'+ref,GITHUB_ACTOR:owner.login,GITHUB_TRIGGERING_ACTOR:owner.login};
   const event={repository:{full_name:R.REPOSITORY,id:1342493152},sender:copy(owner),ref,
     after:repositorySha,before:'0'.repeat(40),created:true,deleted:false,forced:false};
-  const planPath='config/anytour_publisher_legacy_photo_wave'+suffix.replace('-','_')+'_20261207.json';
+  const planPath='config/anytour_publisher_legacy_photo_wave'+planSuffix.replaceAll('-','_')+'_20261207.json';
   const bytes=fs.readFileSync(path.join(__dirname,'..',planPath));
   const plan={type:'file',path:planPath,sha:R.gitBlob(bytes),size:bytes.length,encoding:'base64',content:bytes.toString('base64')};
   let inventory=[run],review=plan;
@@ -1793,10 +1867,41 @@ async function scheduledActivationCases(){
   equal(clock,18*60*1000,'missing original proof does not extend the wait or dispatch another run');
   equal(f.calls.some(c=>c.method!=='GET'),false,'late original activation retains the untouched publisher');
 
+  function previousScheduledActivation() {
+    const f=fixture(a),e=scheduledActivation(f),previous='b'.repeat(40);
+    e.parent.head_sha=previous;
+    e.parent.head_commit.id=previous;
+    e.parent.created_at='2026-11-06T05:59:59Z';
+    e.parent.conclusion='failure';
+    f.runs.delete(e.parent.id); // Old source is visible by exact run ID, not in the current head's list.
+    const commit={sha:a,parents:[{sha:previous}]};
+    f.hook=({path:p})=>p.endsWith('/actions/runs/5000')?e.parent:
+      p.endsWith('/git/commits/'+a)?commit:undefined;
+    return {f,e,commit};
+  }
+  const previous=previousScheduledActivation();
+  const previousPrepared=await C.closeRelease({...previous.f.options(),prepare:true});
+  previous.f.bindTerminal(previousPrepared.record_digest);
+  equal(await C.closeRelease(previous.f.options()),'released','previous-main zero-step child preserves the canonical tail');
+  equal(previous.f.record.repository_release.closure.gates.some(r=>['5000','5001'].includes(r.run_id)),false,
+    'only the canonical deployment activation is recorded');
+
+  for(const [label,change,reason] of [
+    ['non-first parent',x=>x.commit.parents.unshift({sha:'c'.repeat(40)}),'untrusted_previous_scheduled_monitor'],
+    ['late previous-source parent',x=>x.e.parent.created_at=x.f.wave.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['child attributed before main moved',x=>x.e.child.created_at=x.e.parent.created_at,'untrusted_previous_scheduled_monitor'],
+    ['previous-source child with executed step',x=>x.e.job.steps.push(step('Protected operation')),'independent_activation_executed']
+  ]){
+    const x=previousScheduledActivation();
+    change(x);
+    await refuses(()=>C.closeRelease({...x.f.options(),prepare:true}),reason,label);
+    equal(x.f.calls.some(c=>c.method!=='GET'),false,label+' retains diagnostics and publisher');
+  }
+
   const invalid=[
     ['parent fork',x=>x.parent.head_repository.full_name='other/repository','untrusted_run'],
     ['child fork',x=>x.child.head_repository.full_name='other/repository','untrusted_run'],
-    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'untrusted_run'],
+    ['parent source',x=>x.parent.head_sha='b'.repeat(40),'independent_monitor_unconfirmed'],
     ['child rerun',x=>x.child.run_attempt=2,'untrusted_run'],
     ['parent rerun',x=>x.parent.run_attempt=2,'untrusted_run'],
     ['parent commit',x=>x.parent.head_commit.id='b'.repeat(40),'independent_monitor_unconfirmed'],
@@ -3025,6 +3130,10 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
     pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-28T18:49:11Z","repository_release":{"application_sha":"882655ae31774ab408d48269be4d92984d321a30","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"882655ae31774ab408d48269be4d92984d321a30","classification":"unconfirmed","installed_sha":"a1f9db7f95ca73f17dffa0176eea3b53e0bcf66d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":3,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"46177191335"},"repository_sha":"882655ae31774ab408d48269be4d92984d321a30","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"46177191335","schema":2,"sha":"882655ae31774ab408d48269be4d92984d321a30","smoke":"success","smoke_attempt":1,"sync":"success"};
     body='PR1785: выпуск занят';
   }
+  if(p===R.OBSERVER_TERMINAL_RECOVERY){
+    pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-12-10T19:06:30Z","repository_release":{"application_sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","classification":"unconfirmed","installed_sha":"093b0d0fa011811d851b083c2e08af4e9a35403f","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":1,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"48622341126"},"repository_sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"48622341126","schema":2,"sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","smoke":"success","smoke_attempt":1,"sync":"success"};
+    body='PR1973: выпуск занят';
+  }
   equal(R.gitBlob(Buffer.from(R.wire(pending))),p.blob,'actual original pending bytes stay exact');
   if(p===R.PUBLISHER_BODY_RECOVERY)
     equal([Buffer.byteLength(body,'utf8'),D(body)],[p.body_bytes,p.body_sha256],'actual original long publisher is pinned');
@@ -3036,6 +3145,17 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   for(const r of wave.wave)f.runs.set(r.id,r);
   const activation=wave.wave.find(r=>r.path.endsWith(C.ACTIVATION.file));
   f.jobs.set(activation.id,[job('activate',activation,[],'skipped')]);
+  const observerPath=R.PREFIX+'release-ci-observer.yml';
+  const observerFilePins={[observerPath]:'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39',
+    'tools/release_ci_event.js':'292c552413b8ddecf99730fd9cbbb9be1dc2e217'};
+  if(p===R.OBSERVER_TERMINAL_RECOVERY){
+    const repository={id:1342493152,full_name:R.REPOSITORY};
+    const observer={...copy(wave.own),id:Number(p.observer_run_id),workflow_id:448821500,
+      path:observerPath,name:'Release CI completion observer',display_title:'Release CI completion observer',
+      status:'completed',conclusion:'skipped',repository,head_repository:repository};
+    f.runs.set(observer.id,observer);
+    f.jobs.set(observer.id,[{...job('observe',observer,[],'skipped'),id:p.observer_job_id,run_attempt:1}]);
+  }
   f.jobs.set(Number(p.deploy),fullJobs(wave.parent,pending));
   const failed=wave.own;failed.status='completed';failed.conclusion='failure';f.runs.set(failed.id,failed);
   const failure=job('release-slot',failed,[step('Prepare the exact release proof before terminal publication','failure'),
@@ -3057,7 +3177,11 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
     sourceFiles[name]={type:'file',path:name,sha:R.gitBlob(raw),size:raw.length};}
   const relation={status:'ahead',merge_base_commit:{sha:p.sha},files:p.changed_files.map(filename=>({filename,status:'modified'}))};
   const branchRuns=[native];
-  f.api.jobLog=async id=>{equal(id,p.job_id,'only the fixed stopped original log is read');return Buffer.from(T+' release_slot=held reason=record_changed\n');};
+  f.api.jobLog=async id=>{
+    equal(id,p.job_id,'only the fixed stopped original log is read');
+    const reason=p===R.OBSERVER_TERMINAL_RECOVERY?'unclassified_gate':'record_changed';
+    return Buffer.from(T+' release_slot=held reason='+reason+'\n');
+  };
   const originalHook=async call=>{
     const q=call.path;
     if(q===R.API_ROOT+'/compare/'+p.sha+'...'+source+'?per_page=1')return relation;
@@ -3065,6 +3189,8 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
     if(q===R.API_ROOT+'/actions/workflows/modeled-conversion-value-export.yml/runs?branch='+p.branch+'&event=push&per_page=100')
       return {total_count:branchRuns.length,workflow_runs:copy(branchRuns)};
     if(q===R.API_ROOT+'/contents/tools/release_slot_close.js?ref='+p.sha)return {sha:p.original_code};
+    for(const [name,sha]of Object.entries(observerFilePins))
+      if(q===R.API_ROOT+'/contents/'+name+'?ref='+p.sha)return {type:'file',path:name,sha};
     for(const [name,meta]of Object.entries(sourceFiles))if(q===R.API_ROOT+'/contents/'+name+'?ref='+source)return meta;
     if(q===R.API_ROOT+'/issues/comments/'+p.comment_id){if(call.method==='PATCH')f.comment={...f.comment,body:call.body.body};return copy(f.comment);}
   };
@@ -3108,6 +3234,33 @@ async function withHistoricalPriority(profile, fixture, run) {
     assertions += completed;
     return completed;
   } finally { fs.rmSync(replica,{recursive:true,force:true}); }
+}
+
+async function observerTerminalRecoveryCases(){
+  const p=R.OBSERVER_TERMINAL_RECOVERY;
+  for(const changed of ['missing observer','executed observer','publisher moved']){
+    const x=publisherBodyFixture(p);
+    if(changed==='missing observer')x.f.runs.delete(Number(p.observer_run_id));
+    if(changed==='executed observer')x.f.jobs.get(Number(p.observer_run_id))[0].steps.push(step('observe'));
+    if(changed==='publisher moved')x.f.comment.body='PR1974: выпуск занят';
+    await refuses(()=>C.resumeTerminal({...x.options(),prepare:true}),
+      changed==='publisher moved'?'record_changed':'unclassified_gate');
+    equal(x.writes().length,0,'the recovery refuses before publication');
+  }
+  const x=publisherBodyFixture(p);
+  const proof=await C.resumeTerminal({...x.options(),prepare:true});
+  equal(x.terminalWrites().length,0,'no release before publication proof');
+  const lineage=x.f.record.repository_release.closure.recovery;
+  equal([lineage.kind,lineage.observer_run_id,lineage.observer_job_id],
+    ['observer_skipped_v1',p.observer_run_id,p.observer_job_id]);
+  equal(x.f.record.repository_release.closure.gates.some(g=>g.run_id===p.observer_run_id),false);
+  x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+  x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+  equal(await C.resumeTerminal(x.options()),'released');
+  equal(x.terminalWrites().map(c=>[c.path,c.body.body]),
+    [[R.API_ROOT+'/issues/comments/'+p.comment_id,'PR1973: установлено, выпуск свободен']]);
+  x.complete();
+  equal((await R.resolveCurrent(x.f.api,{sha:p.sha},await R.readRecord(x.f.api))).application_sha,p.sha);
 }
 
 async function publisherBodyRecoveryCases() {
@@ -3597,16 +3750,66 @@ async function heartbeat1751JobVisibilityCases() {
   await refuses(()=>recovery.native(api,'100',source,'closing'),'heartbeat_job_invalid');
 }
 
-async function main(){await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await unstartedForwardCases();
+async function pr1921ContinuationCases(){
+  const X=require('../tools/release_slot_1921_recovery');
+  const app='597ba988608322f5cb73ea878af5f1cc96f87019', source='a'.repeat(40);
+  const rec=installed(app,'48100029586'),r=rec.repository_release;
+  const slot={pr:1921,head_sha:'c9c18b2c3f0bcb9f2f2f0c2c1010f86a4de7635d',
+    comment_id:6930365076,owner_id:226193297,updated_at:'2026-12-08T15:56:04Z'};
+  const gatePaths=['max-tls-preflight.yml','max-production-health.yml',
+    'telegram-production-health.yml','modeled-conversion-monitor.yml'].map(name=>R.PREFIX+name);
+  const proofs=gatePaths.map((path,i)=>({path,run_id:String(2000+i),run_attempt:1,head_sha:source,conclusion:'success'}));
+  const originals=C.REQUIRED.map(([name],i)=>({path:R.PREFIX+name,run_id:String(1000+i),
+    run_attempt:1,head_sha:app,conclusion:name===C.ACTIVATION.file?'skipped':'success'}));
+  const recovery={kind:X.kind,source_sha:source,original_commit:'f2678cb82337bc04f0c8fa77caed4126f11922bc',
+    original_blob:'977cdceb4cc38935e1543b58bf1df1057818ee1f',
+    original_record_digest:'767c1e8a63f1d885bce51f860a29848c98d2ced0adc7b83517f2ba13b5805de0',
+    original_run_id:'48101784001',original_job_id:147602753262};
+  r.phase='pending_terminal';
+  r.closure={run_id:'3000',run_attempt:1,job:'release-slot-recovery',terminal_step:R.TERMINAL_STEP,
+    binding:slot,expected_terminal:R.terminalBody('installed',1921),gates:X.joinGates(originals,proofs),recovery};
+  equal(R.validateRelease(rec).release.closure.recovery,recovery,'typed continuation preserves exact original lineage');
+  equal(R.recoveryBranch(r),X.branch,'continuation must be a push of the one owner branch');
+  equal(r.closure.gates.filter(g=>g.head_sha===source),proofs,'the continuation replaces only the four unstarted proofs');
+  equal(r.closure.gates.find(g=>g.path.endsWith(C.ACTIVATION.file)).head_sha,app,'activation still belongs to original Deploy');
+  await refuses(()=>X.joinGates(originals,proofs.slice(1)),'pr1921_gate_proof_unavailable');
+  for(const [mutate,reason] of [
+    [x=>x.closure.binding.owner_id++,'invalid_pr1921_recovery'],
+    [x=>x.closure.recovery.original_run_id='1000','invalid_pr1921_recovery'],
+    [x=>x.closure.gates[0].head_sha=source,'invalid_gate_reference'],
+    [x=>x.closure.gates.find(g=>g.path===proofs[0].path).run_attempt=2,'invalid_gate_reference'],
+  ]){
+    const changed=copy(rec);
+    mutate(changed.repository_release);
+    await refuses(()=>R.validateRelease(changed),reason);
+  }
+  equal([147602751874,147602752842,147602750054,147602752420,147602753262,1].map(X.allowedLog),
+    [true,true,true,true,true,false],'first-attempt incident job logs are the only newly admitted read paths');
+  const refusal='deployment_release=refused reason=deployment_metadata_deadline';
+  assert.doesNotThrow(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'),refusal)); assertions++;
+  await refuses(()=>X.exactRefusal(Buffer.from(T+' '+refusal+'\n'+T+' '+refusal+'\n'),refusal),'pr1921_refusal_changed');
+  await refuses(()=>X.resolveGate({env:{},event:{},api:()=>{throw Error('unexpected read');}}),'pr1921_recovery_context_refused');
+  const loc={record:rec,commit:'b'.repeat(40),blob:'c'.repeat(40),record_digest:R.digest(rec)};
+  const uploader={id:1,run_attempt:1,steps:[{name:R.TERMINAL_BINDING_STEP+'${{ steps.prepared.outputs.record_digest }}',
+    number:4,status:'completed',conclusion:'success'}]};
+  const bad={...uploader,steps:[{...uploader.steps[0],name:R.TERMINAL_BINDING_STEP}]};
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,bad,1),
+    'pr1921_publication_step_unconfirmed');
+  await refuses(()=>X.authenticateUpload(()=>{throw Error('unexpected read');},{id:3000},loc,uploader,2),
+    'pr1921_publication_step_unconfirmed');
+}
+
+async function main(){style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await observerTerminalRecoveryCases();await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1818_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1662_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_exhausted_verify_1664_forward_regression.js')],{stdio:'inherit'});
+  execFileSync(process.execPath,['--test',path.join(__dirname,'run_telegram_health_1894_forward_regression.js')],{stdio:'inherit'});
   execFileSync('python3',[path.join(__dirname,'run_partial_install_1662_forward_sync.py')],{stdio:'inherit'});
   process.stdout.write('Deployment release regression: '+assertions+' assertions passed\n');}
-module.exports={publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
+module.exports={observerTerminalRecoveryCases,publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
 if(require.main===module)main().catch(e=>{process.stderr.write(String(e.stack||e)+'\n');process.exitCode=1;});
 
 

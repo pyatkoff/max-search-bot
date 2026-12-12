@@ -1,5 +1,6 @@
 """Exercise the checked-in sync shell with local Git repositories and a real file lock."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import select
@@ -17,6 +18,8 @@ PR1692_MAIN = "cdde6f427f61bace3a5afbd943d2303f463d6531"
 PR1692_INSTALLED = "e3e1a9bdf29dd0d7530fe6b3b393f1286834d092"
 PR1721_MAIN = "3073195685c8d57808256af6836182262f25fead"
 PR1818_MAIN = "33ea8a0e2cb5df0313c5580753106250df57637b"
+PR1918_MAIN = "507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1"
+PR1919_MAIN = "59e30626a95fb2ec03a2bffa1c426d3211237b98"
 PR1839_MAIN = "fda156b46a78994f54a1063dae81210a01ad85e1"
 PR1839_INSTALLED = "5c227717c6906f874e11eb9d50f4a7c374798f7c"
 PRODUCTION = "/var/www/anytoour/data/www/app.anytoour.ru"
@@ -60,6 +63,9 @@ class ProductionSync(unittest.TestCase):
         (self.tools / guard).write_bytes((ROOT / "tools" / guard).read_bytes())
         fence = (ROOT / "tools/check_public_runtime_log_fence.sh").read_bytes()
         (self.tools / "check_public_runtime_log_fence.sh").write_bytes(fence)
+        for name in ("run_deploy_sync.py", "deploy_locked_migrations.sh"):
+            source = (ROOT / "tools" / name).read_text()
+            (self.tools / name).write_text(source.replace("/usr/bin/php ", "php "))
         self.make_git_checkout()
         self.install_doubles()
 
@@ -67,7 +73,13 @@ class ProductionSync(unittest.TestCase):
         checked_git(self.checkout, "init", "-q")
         user = ["-c", "user.name=Incident test", "-c", "user.email=incident@example.invalid"]
         (self.checkout / "version").write_text("original\n")
-        checked_git(self.checkout, "add", "version")
+        for folder in ("config", "integrations", "migrations", "services", "tools"):
+            dependency = self.checkout / folder / "dependency"
+            dependency.parent.mkdir()
+            dependency.write_text(folder)
+        issuer = "tools/deploy_app_writer_state.py"
+        (self.checkout / issuer).write_bytes((ROOT / issuer).read_bytes())
+        checked_git(self.checkout, "add", ".")
         checked_git(self.checkout, *user, "commit", "-qm", "original fixture")
         self.original = checked_git(self.checkout, "rev-parse", "HEAD")
         (self.checkout / "version").write_text("successor\n")
@@ -109,10 +121,10 @@ class ProductionSync(unittest.TestCase):
                 cp "${@: -2:1}" "${dst#*:}"
             """,
             "ssh": """
-                [[ "${@: -1}" == "bash -s" ]]
+                [[ "${@: -1}" == bash\\ -c* ]]
                 echo ssh >> "$CALLS"
                 export LOCAL_REMOTE=1
-                exec bash -s
+                exec bash -c "${@: -1}"
             """,
             "git": """
                 if [[ "${LOCAL_REMOTE:-}" == 1 ]]; then
@@ -124,8 +136,20 @@ class ProductionSync(unittest.TestCase):
                 exec "$REAL_GIT" "$@"
             """,
             "php": """
-                [[ "$*" == tools/structured_runtime_log_smoke.php ]]
-                echo smoke >> "$CALLS"
+                if flock --nonblock "$LOCAL_JOURNAL" true; then exit 78; fi
+                if flock --nonblock "$CATALOGUE_LOCK" true; then exit 79; fi
+                if [[ "$*" == "tools/conversation_db.php migration-status --require-clean" ]]; then
+                    echo migration-status >> "$CALLS"
+                    printf 'PENDING: 0\\nCHECKSUM_MISMATCH: 0\\n'
+                    exit 0
+                fi
+                case "$*" in
+                    tools/structured_runtime_log_smoke.php) echo smoke ;;
+                    "tools/hotel_retirement_ops.php migrate083") echo migrate083 ;;
+                    "tools/conversation_db.php migrate") echo migrate ;;
+                    "tools/hotel_retirement_ops.php retire-old") echo retire-old ;;
+                    *) exit 80 ;;
+                esac >> "$CALLS"
             """,
         }
         for name, body in wrappers.items():
@@ -143,14 +167,23 @@ class ProductionSync(unittest.TestCase):
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def check_run(self, succeeds, **kwargs):
+        # Each simulated workflow gets a fresh runner receipt.
+        (self.root / "locked-migrations.receipt").unlink(missing_ok=True)
         p = subprocess.run(**self.options(**kwargs), timeout=8)
         self.assertEqual(p.returncode == 0, succeeds, p.stdout + p.stderr)
-        return self.calls.read_text().splitlines()
+        calls = self.calls.read_text().splitlines()
+        if succeeds:
+            self.assertEqual(calls[-9:-3], ["http", "migrate083", "migrate", "retire-old",
+                                             "migration-status", "locked git rev-parse HEAD"])
+            self.assertIn(" ls-tree -rz --full-tree ", calls[-2])
+            state = json.loads((self.private / "app-writer-state.json").read_text())
+            self.assertEqual(state["app_sha"], self.successor)
+            self.assertEqual(state["pending"], 0)
+        return calls
 
     def test_both_allowed_statuses_and_complete_git_sync(self):
         calls = self.check_run(True, first="404", last="403")
         self.assertEqual(calls[:3], ["http", "scp", "ssh"])
-        self.assertEqual(calls[-1], "http")
         self.assertIn("smoke", calls)
         self.assertLess(calls.index("locked git rev-parse HEAD"),
                         next(i for i, c in enumerate(calls) if c.startswith("locked git fetch ")))
@@ -192,7 +225,6 @@ class ProductionSync(unittest.TestCase):
         calls = self.check_run(True, before=self.original, planned="", first="404")
         self.assertEqual(calls[:2], ["scp", "ssh"])
         self.assertEqual(calls.count("http"), 1)
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
     def test_both_transient_http_timeouts_recover_without_repeating_sync(self):
@@ -200,7 +232,8 @@ class ProductionSync(unittest.TestCase):
         calls = self.check_run(True, before=PR1702_MAIN, planned=PR1702_MAIN,
                                responses=["timeout", "403", "timeout", "404"])
         self.assertEqual(calls[:4], ["http", "http", "scp", "ssh"])
-        self.assertEqual(calls[-2:], ["http", "http"])
+        migrations = calls.index("migrate083")
+        self.assertEqual(calls[migrations - 2:migrations], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
@@ -208,7 +241,8 @@ class ProductionSync(unittest.TestCase):
 
     def test_connection_failure_after_checkout_retries_only_the_public_probe(self):
         calls = self.check_run(True, before=self.original, planned="", responses=["connect", "403"])
-        self.assertEqual(calls[-2:], ["http", "http"])
+        migrations = calls.index("migrate083")
+        self.assertEqual(calls[migrations - 2:migrations], ["http", "http"])
         self.assertEqual(calls.count("scp"), 1)
         self.assertEqual(calls.count("ssh"), 1)
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
@@ -241,7 +275,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1702_MAIN, planned=PR1702_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1702_MAIN, planned=PR1702_MAIN),
@@ -279,7 +312,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1721_MAIN, planned=PR1721_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(sum(c.startswith("locked git reset --hard ") for c in calls), 1)
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
 
@@ -287,6 +319,40 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(self.check_run(False, before=PR1721_MAIN, planned=PR1721_MAIN),
                          ["http", "scp", "ssh", "locked git rev-parse HEAD"])
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1918_checks_plan_public_response_and_locked_checkout(self):
+        self.pin_checkout(PR1918_MAIN)
+        for before, planned in ((PR1918_MAIN, ""), (PR1918_MAIN, PR1721_MAIN),
+                                (PR1721_MAIN, PR1918_MAIN)):
+            with self.subTest(before=before, planned=planned):
+                self.assertEqual(self.check_run(False, before=before, planned=planned), [])
+        self.assertEqual(self.check_run(False, before=PR1918_MAIN, planned=PR1918_MAIN,
+                                        responses=["200"]), ["http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1918_MAIN)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1918_MAIN, planned=PR1918_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1918_MAIN, planned=PR1918_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+
+    def test_pr1919_unstarted_successor_checks_the_installed_pr1918(self):
+        self.pin_checkout(PR1918_MAIN)
+        for planned in ("", PR1919_MAIN):
+            with self.subTest(planned=planned):
+                self.assertEqual(self.check_run(False, before=PR1919_MAIN, planned=planned), [])
+        self.assertEqual(self.check_run(False, before=PR1919_MAIN, planned=PR1918_MAIN,
+                                        responses=["200"]), ["http"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), PR1918_MAIN)
+        self.calls.write_text("")
+        calls = self.check_run(True, before=PR1919_MAIN, planned=PR1918_MAIN)
+        self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
+        self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
+        self.calls.write_text("")
+        self.assertEqual(self.check_run(False, before=PR1919_MAIN, planned=PR1918_MAIN),
+                         ["http", "scp", "ssh", "locked git rev-parse HEAD"])
 
     def test_pr1818_checks_plan_public_response_and_locked_checkout(self):
         self.pin_checkout(PR1818_MAIN)
@@ -300,7 +366,6 @@ class ProductionSync(unittest.TestCase):
         self.calls.write_text("")
         calls = self.check_run(True, before=PR1818_MAIN, planned=PR1818_MAIN)
         self.assertEqual(calls[:4], ["http", "scp", "ssh", "locked git rev-parse HEAD"])
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.calls.write_text("")
         self.assertEqual(self.check_run(False, before=PR1818_MAIN, planned=PR1818_MAIN),
@@ -313,7 +378,6 @@ class ProductionSync(unittest.TestCase):
         self.assertEqual(calls[:3], ["scp", "ssh", "locked git rev-parse HEAD"])
         self.assertTrue(any(c.startswith("locked git fetch ") for c in calls))
         self.assertTrue(any(c.startswith("locked git reset --hard ") for c in calls))
-        self.assertEqual(calls[-1], "http")
         self.assertEqual(checked_git(self.checkout, "rev-parse", "HEAD"), self.successor)
         self.assertEqual((self.checkout / "version").read_text(), "successor\n")
 

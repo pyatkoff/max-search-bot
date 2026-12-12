@@ -10,7 +10,8 @@ final class HotelWorkMcpAdapter
         'hotel_work_handoff_preflight','hotel_work_handoff_connection','hotel_work_resolve_existing_run',
         'hotel_work_delivery_repair_preflight','hotel_work_repair_delivery',
         'hotel_work_execution_attempt_preflight','hotel_work_prepare_execution_attempt',
-        'hotel_work_enter_execution_attempt','hotel_work_bind_execution_attempt'];
+        'hotel_work_enter_execution_attempt','hotel_work_bind_execution_attempt','hotel_work_collector_status',
+        'hotel_work_collector_submit_source'];
 
     public function __construct(private PDO $pdo, private $store = null, private $clock = null,
         private ?HotelWorkEventService $events = null, private string $oauthProfile = ManagerPreparationOAuth::PROFILE_LEGACY)
@@ -121,12 +122,19 @@ final class HotelWorkMcpAdapter
                 $attemptEntry,array_keys($attemptEntry),false],
             ['hotel_work_bind_execution_attempt','Append one authenticated-owner association between the winning token/instance, its actual native producer run and exact saved packet after independently checking the native result. Preserve canonical current_run_id and UNKNOWN request origin. This association is not HOST authentication or a dispatch. Complete must use the actual producer ID, exact packet and returned association digest; never label new output as the earlier HOLD run.',
                 $attemptBinding,array_keys($attemptBinding),false],
+            ['hotel_work_collector_status','Read the AnyTour hotel VPS snapshot version and recent dossier preparation health through the dedicated server connection. Read-only and bounded. Does not advance a queue, update a snapshot, prepare facts or approve a publication.',[],[],true],
+            ['hotel_work_collector_submit_source','Stage the exact approved preparation snapshot for the collector bootstrap. Requires the reviewed version, byte length and SHA-256 plus a private short-lived first-party storage URL. The existing APP cron performs the download. The URL is never returned. This action does not admit hotel facts to the AI catalogue.',
+                ['version'=>['type'=>'integer','minimum'=>1,'maximum'=>999999999],
+                    'sha256'=>['type'=>'string','pattern'=>'^[a-f0-9]{64}$'],
+                    'bytes'=>['type'=>'integer','minimum'=>1,'maximum'=>536870912],
+                    'source_url'=>['type'=>'string','maxLength'=>8192]],
+                ['version','sha256','bytes','source_url'],false],
         ];
         $out=[];
         foreach ($definitions as [$name,$description,$properties,$required,$readOnly]) {
             $security=[['type'=>'oauth2','scopes'=>['hotel_work:write']]];
             $out[]=['name'=>$name,'description'=>$description,
-                'inputSchema'=>['type'=>'object','properties'=>$properties,'required'=>$required,'additionalProperties'=>false],
+                'inputSchema'=>['type'=>'object','properties'=>$properties===[]?(object)[]:$properties,'required'=>$required,'additionalProperties'=>false],
                 'annotations'=>['readOnlyHint'=>$readOnly,'destructiveHint'=>$name==='hotel_work_skip_research','idempotentHint'=>true,'openWorldHint'=>false],
                 'securitySchemes'=>$security,'_meta'=>['securitySchemes'=>$security]];
         }
@@ -138,6 +146,20 @@ final class HotelWorkMcpAdapter
         if (!in_array($name,self::NAMES,true)||$admin<=0||!preg_match('/\A[a-f0-9]{32}\z/D',$connection)) throw new InvalidArgumentException();
         if (strlen(json_encode($args,JSON_THROW_ON_ERROR))>16384) throw new InvalidArgumentException();
         $operation=substr($name,strlen('hotel_work_'));
+        if ($operation==='collector_status') {
+            if ($args!==[]) throw new InvalidArgumentException();
+            require_once __DIR__.'/HotelCollectorDelivery.php';
+            $root = dirname(__DIR__);
+            $collector = HotelCollectorStatus::read($root);
+            $collector['delivery'] = HotelCollectorDelivery::latest($root);
+            $collector['input'] = HotelCollectorDelivery::inputStatus($root);
+            return ['ok'=>true,'collector'=>$collector];
+        }
+        if ($operation==='collector_submit_source') {
+            if ($this->oauthProfile!==ManagerPreparationOAuth::PROFILE_HOTELS) throw new InvalidArgumentException();
+            require_once __DIR__.'/HotelCollectorDelivery.php';
+            return HotelCollectorDelivery::submitSource(dirname(__DIR__),$args);
+        }
         $attemptFields=['queue_id','stage_id','baseline_sha256','expected_caller_connection_id','expected_current_run_id'];
         $attemptAllowed=match ($operation) {
             'execution_attempt_preflight'=>$attemptFields,

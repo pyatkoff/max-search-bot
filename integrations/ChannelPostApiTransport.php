@@ -5,6 +5,23 @@ require_once __DIR__ . '/../services/MaxTlsConfig.php';
 /** Provider credentials and HTTP details stay inside the integration boundary. */
 final class ChannelPostApiTransport
 {
+    public const NEW_POST_BLOCKED = true;
+
+    public static function channelWriteBlockReason(string $platform, string $method, string $path): ?string
+    {
+        if (!self::NEW_POST_BLOCKED || $method !== 'POST') {
+            return null;
+        }
+        if ($platform === 'telegram' && (str_starts_with($path, 'send')
+            || str_starts_with($path, 'copy') || str_starts_with($path, 'forward'))) {
+            return 'new_post_blocked';
+        }
+        if ($platform === 'max' && in_array($path, ['/messages', '/messages/'], true)) {
+            return 'new_post_blocked';
+        }
+        return null;
+    }
+
     /** Fixed API hosts, deployment credentials, strict TLS, bounded time and bodies. */
     public static function buttonRequest(string $platform, string $method, string $path, array $query, ?array $body): array
     {
@@ -80,6 +97,70 @@ final class ChannelPostApiTransport
             || $method !== 'POST' || $query !== [] || !is_array($body)
             || self::publisherKeyboardPilotPayload($body) === null) return $denied;
         return self::postRequest('telegram', $method, $path, $query, $body, false, $token);
+    }
+
+    /** Exact reply-markup-only continuation for an installed hotel button wave. */
+    public static function publisherHotelButtonPayload(array $body, string $approvedWave): ?array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherHotelButtonWave.php';
+        if (!AnyTourPublisherHotelButtonWave::supports($approvedWave)
+            || array_keys($body) !== ['chat_id', 'message_id', 'reply_markup']
+            || $body['chat_id'] !== '-1001845835645' || !is_string($body['message_id'])
+            || AnyTourPublisherHotelButtonWave::row($approvedWave, $body['message_id']) === null) return null;
+        $markup = $body['reply_markup'];
+        $rows = is_array($markup) ? ($markup['inline_keyboard'] ?? null) : null;
+        $button = is_array($rows) ? ($rows[0][0] ?? null) : null;
+        if (!is_array($markup) || array_keys($markup) !== ['inline_keyboard']
+            || !is_array($rows) || array_keys($rows) !== [0]
+            || !is_array($rows[0]) || array_keys($rows[0]) !== [0]
+            || !is_array($button) || array_keys($button) !== ['text', 'url']
+            || $button['text'] !== AnyTourPublisherHotelButtonWave::BUTTON
+            || !is_string($button['url'])
+            || preg_match('~\Ahttps://t\.me/anyru_bot\?start=p_[A-Za-z0-9_-]{24}\z~D', $button['url']) !== 1) return null;
+        return $body;
+    }
+
+    /** Rights reads plus one exact button-only Telegram edit; media is never admitted. */
+    public static function publisherHotelButtonRequest(#[\SensitiveParameter] string $token, string $method,
+        string $path, array $query, ?array $body, string $approvedWave): array
+    {
+        $denied = ['http' => 0, 'data' => null, 'transport_error' => true];
+        if ($path !== 'editMessageReplyMarkup') {
+            return in_array($path, ['getMe', 'getChat', 'getChatMember'], true)
+                ? self::publisherButtonRequest($token, $method, $path, $query, $body) : $denied;
+        }
+        if (!preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)
+            || $method !== 'POST' || $query !== [] || !is_array($body)
+            || self::publisherHotelButtonPayload($body, $approvedWave) === null) return $denied;
+        return self::postRequest('telegram', $method, $path, $query, $body, false, $token);
+    }
+
+    public static function publisherV36CaptionPayload(array $body, string $digest): ?array
+    {
+        require_once __DIR__.'/../config/AnyTourPublisherV36WavePlan.php';
+        if (array_keys($body) !== ['chat_id', 'message_id', 'reply_markup', 'caption', 'caption_entities']
+            || !is_string($body['message_id']) || $body['caption_entities'] !== []) return null;
+        $row = AnyTourPublisherV36WavePlan::row($digest, $body['message_id']);
+        if ($row === null || AnyTourPublisherV36WavePlan::method($row) !== AnyTourPublisherV36WavePlan::VIDEO
+            || $body['caption'] !== $row['next_caption']
+            || self::publisherHotelButtonPayload(array_intersect_key($body,
+                array_flip(['chat_id', 'message_id', 'reply_markup'])), $digest) === null) return null;
+        return $body;
+    }
+
+    /** Rights reads plus the caption and reply markup for one exact v36 video. */
+    public static function publisherV36CaptionRequest(#[\SensitiveParameter] string $token, string $method,
+        string $path, array $query, ?array $body, string $digest): array
+    {
+        if (in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
+            return self::publisherButtonRequest($token, $method, $path, $query, $body);
+        }
+        if ($path !== 'editMessageCaption' || $method !== 'POST' || $query !== [] || !is_array($body)
+            || !preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)
+            || self::publisherV36CaptionPayload($body, $digest) === null) {
+            return ['http'=>0, 'data'=>null, 'transport_error'=>true];
+        }
+        return self::postRequest('telegram', $method, $path, $query, $body, true, $token);
     }
 
     /** Exact saved-publisher media capability. File IDs and remote upload URLs are excluded. */
@@ -186,6 +267,36 @@ final class ChannelPostApiTransport
         return self::postRequest('max', 'PUT', '/messages', ['message_id'=>$messageId], $body, true);
     }
 
+    /** Existing MAX2 message only. The caller owns the reviewed registry claim. */
+    public static function maxSecondChannelWavePayload(string $mid, ?string $text, string $type,
+        #[\SensitiveParameter] string $token, string $buttonUrl): ?array
+    {
+        if (preg_match('/\Amid\.ffffbe59992f6fed[0-9a-f]{16}\z/D', $mid) !== 1
+            || ($text !== null && (trim($text) === '' || !mb_check_encoding($text, 'UTF-8')
+                || mb_strlen($text, 'UTF-8') > 4000))
+            || !in_array($type, ['image', 'video'], true)
+            || preg_match('/\A[\x21-\x7e]{1,2048}\z/D', $token) !== 1
+            || ($type === 'video' && preg_match('/\A[A-Za-z0-9_-]+\z/D', $token) !== 1)
+            || preg_match('~\Ahttps://max\.ru/id9704048781_1_bot\?start=p_[A-Za-z0-9_-]{24}\z~Di', $buttonUrl) !== 1) {
+            return null;
+        }
+        $attachments = [
+            ['type'=>$type, 'payload'=>['token'=>$token]],
+            ['type'=>'inline_keyboard', 'payload'=>['buttons'=>[[[
+                'type'=>'link', 'text'=>'Рассчитать на мои даты', 'url'=>$buttonUrl,
+            ]]]]],
+        ];
+        return ($text === null ? [] : ['text'=>$text]) + ['attachments'=>$attachments];
+    }
+
+    public static function maxSecondChannelWaveRequest(string $mid, ?string $text, string $type,
+        #[\SensitiveParameter] string $token, string $buttonUrl): array
+    {
+        $body = self::maxSecondChannelWavePayload($mid, $text, $type, $token, $buttonUrl);
+        if ($body === null) return ['http'=>0, 'data'=>null, 'transport_error'=>true];
+        return self::postRequest('max', 'PUT', '/messages', ['message_id'=>$mid], $body, true);
+    }
+
     /** Pure preflight before the editor consumes its once-only write marker. */
     public static function hotelMediaPayload(string $channelId, string $messageId, array $body, bool|string $next = false): ?array
     {
@@ -239,6 +350,10 @@ final class ChannelPostApiTransport
 
     private static function postRequest(string $platform, string $method, string $path, array $query, ?array $body, bool $caption, #[\SensitiveParameter] ?string $publisherToken = null, bool $hotelMedia = false, ?string $uploadBytes = null): array
     {
+        $blocked = self::channelWriteBlockReason($platform, $method, $path);
+        if ($blocked !== null) {
+            return ['http' => 0, 'data' => null, 'transport_error' => true, 'reason' => $blocked];
+        }
         $publisherUpload = $hotelMedia && $platform === 'telegram' && !$caption
             && $publisherToken !== null && $uploadBytes !== null && $path === 'editMessageMedia';
         if (($uploadBytes !== null && !$publisherUpload)

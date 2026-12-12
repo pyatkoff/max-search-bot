@@ -46,15 +46,34 @@ jobs:
           set -euo pipefail
           inspect() {
             local key="$1" target="$2" label="$3"
-            raw="$(ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$target" 'crontab -l 2>/dev/null || true')"
-            matches="$(printf '%s\n' "$raw" | grep -E '(^|[[:space:]])([^#[:space:]]*/)?(cron_followup\.php|metrika_queue\.php)([[:space:]]|$)' || true)"
+            local raw matches count
+            if ! raw="$(ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$target" '
+              status=0
+              listing="$(LC_ALL=C crontab -l 2>&1)" || status=$?
+              if [ "$status" -eq 0 ]; then
+                printf "%s\n" "$listing"
+              elif [ "$status" -eq 1 ] && [ "$listing" = "no crontab for $(id -un)" ]; then
+                exit 0
+              else
+                exit 1
+              fi
+            ')"; then
+              printf '%s_BOT_CRON_READ=UNKNOWN\n' "$label" >&2
+              read_failed=1
+              return 0
+            fi
+            matches="$(printf '%s\n' "$raw" | sed '/^[[:space:]]*#/d' | grep -E '(^|[[:space:]])([^#[:space:]]*/)?(cron_followup\.php|metrika_queue\.php)([[:space:]]|$)' || true)"
             count="$(printf '%s\n' "$matches" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
             echo "${label}_BOT_CRON_COUNT=${count}"
             printf '%s\n' "$matches" | sed -E 's#(cron_followup\.php|metrika_queue\.php).*#\1#' | sed "s/^/${label}_BOT_CRON=/"
             printf '%s\n' "$count" > "$RUNNER_TEMP/${label,,}_bot_cron_count"
           }
+          read_failed=0
           inspect "$RUNNER_TEMP/prod_key" "$DEPLOY_USER@$DEPLOY_HOST" LEGACY
           inspect "$RUNNER_TEMP/standby_key" "$STANDBY_DEPLOY_USER@$STANDBY_DEPLOY_HOST" NEW
+          if (( read_failed != 0 )); then
+            exit 1
+          fi
 
           legacy="$(cat "$RUNNER_TEMP/legacy_bot_cron_count")"
           new="$(cat "$RUNNER_TEMP/new_bot_cron_count")"

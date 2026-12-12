@@ -2,8 +2,67 @@
 declare(strict_types=1);
 
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
-if (($argv[1]??'')!=='tick'||count($argv)!==2) {
-    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick\n");exit(2);
+$workerEnteredMs=(int)(microtime(true)*1000);
+$command=$argv[1]??'';
+if ($command==='open'&&in_array(count($argv),[4,5],true)&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
+    $trace=false;$openExit=0;
+    try {
+        require_once dirname(__DIR__).'/config.php';
+        require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+        ProjectAccessService::initializeReadOnly();
+        $cid=(int)$argv[2];$expected=(int)$argv[3];
+        $stamp=$argv[4]??'';
+        $attempt=ctype_digit($stamp)&&(int)$stamp>0&&(int)$stamp<=$workerEnteredMs?(int)$stamp:null;
+        if($attempt!==null){
+            ManagerGhostTriggerLatency::deferWrites();
+            $trace=true;
+            ManagerGhostTriggerLatency::attempt($expected,'event',$attempt,$workerEnteredMs);
+        }
+        $gate=ManagerPreparedReplyService::inboundQuietGate($cid,$expected);
+        if($gate!==null&&$attempt!==null)ManagerGhostTriggerLatency::input($gate,'event',$attempt);
+        if($gate===null||$gate['remaining_ms']>3500){
+            if($attempt!==null){
+                ManagerGhostTriggerLatency::decision($expected,'event',$attempt,$gate===null?'input_unavailable':'quiet_window_limit');
+            }
+            return;
+        }
+        if($gate['remaining_ms']>0)usleep(($gate['remaining_ms']+1)*1000);
+        // Any newer input owns its own webhook attempt; an opening also stays
+        // bound to the exact input it observed before the quiet period.
+        $lookupStarted=$attempt===null?null:ManagerGhostTriggerLatency::now();
+        $lookupFinished=null;
+        $stop='job_lookup_failed';
+        try {
+            $job=ManagerAutomaticDraftService::request($cid,$gate['message']);
+            $lookupFinished=$attempt===null?null:ManagerGhostTriggerLatency::now();
+            $stop=$job===null?'job_unavailable':null;
+            if($job!==null)ManagerAutomaticDraftService::run($job,true,trigger:$attempt===null?null:['event',$attempt]);
+        } finally {
+            if($attempt!==null){
+                ManagerGhostTriggerLatency::decision($expected,'event',$attempt,$stop,
+                    $lookupStarted,$lookupFinished??ManagerGhostTriggerLatency::now());
+            }
+        }
+        return;
+    } catch (Throwable $ignored) {
+        $openExit=1;
+    } finally {
+        if($trace)ManagerGhostTriggerLatency::flushWrites();
+    }
+    exit($openExit);
+}
+if (in_array($command,['ghost-stats','ghost-latency'],true)&&count($argv)===4&&ctype_digit($argv[2])&&ctype_digit($argv[3])) {
+    try {
+        require_once dirname(__DIR__).'/config.php';
+        require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+        ProjectAccessService::initializeReadOnly();
+        $stats=$command==='ghost-latency'?ManagerGhostTriggerLatency::stats(...):ManagerGhostTextTelemetry::stats(...);
+        echo json_encode($stats(ConversationDb::connection(),(int)$argv[2],(int)$argv[3]),JSON_THROW_ON_ERROR)."\n";
+        exit;
+    } catch (Throwable $ignored) { exit(1); }
+}
+if ($command!=='tick'||count($argv)!==2) {
+    fwrite(STDERR,"Usage: php tools/manager_prepared_replies.php tick|open <conversation> <message>|ghost-stats|ghost-latency <from-unix> <until-unix>\n");exit(2);
 }
 require_once dirname(__DIR__).'/services/ManagerPreparationHealth.php';
 $stage='bootstrap';$finished=false;
@@ -15,26 +74,25 @@ register_shutdown_function(static function() use (&$finished,&$stage): void {
 try {
     require_once dirname(__DIR__).'/config.php';
     require_once dirname(__DIR__).'/services/ManagerDraftPilotCollector.php';
-    require_once dirname(__DIR__).'/services/ManagerPreparedReplyService.php';
+    require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
     require_once dirname(__DIR__).'/services/ManagerPreparationMcpService.php';
     $pdo=ConversationDb::connection();
     ProjectAccessService::initializeReadOnly();
-    // Avoid scanning conversations until a real authorized event subscription
-    // exists. A deployed cron by itself is not a connected ChatGPT worker.
-    $service=new ManagerPreparationMcpService($pdo,connectionActive:
+    $project=ProjectConfig::projectId();
+    $automatic=$project==='anytour';
+    $service=$automatic?null:new ManagerPreparationMcpService($pdo,connectionActive:
         static fn(string $connection,int $admin):bool=>(new ManagerPreparationOAuth($pdo))->eventConnectionAuthorizedAcrossProfiles('replies',$connection,$admin));
     $stage='subscription';
-    if (!$service->hasActiveSubscriptions()) {
+    if ($service!==null&&!$service->hasActiveSubscriptions()) {
         ManagerPreparationHealth::record('awaiting_connection',$stage);$finished=true;
         echo "{\"ok\":true,\"state\":\"awaiting_connection\",\"provider_calls\":0}\n";exit;
     }
-    $project=ProjectConfig::projectId();
     $q=$pdo->prepare('SELECT DISTINCT m.id FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id JOIN projects p ON p.id=mp.project_id WHERE m.is_active=1 AND p.is_active=1 AND p.project_key=? ORDER BY m.id');
     $q->execute([$project]);
     $cohort=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
     if (!$cohort) throw new RuntimeException('empty_cohort');
     $stage='collection';
-    $batch=ManagerPreparedReplyService::collectAndEnqueue($cohort);
+    $batch=ManagerPreparedReplyService::collectAndEnqueue($cohort,automatic:$automatic);
     if (empty($batch['ok'])) {
         if (($batch['stage']??null)==='enqueue') $stage='enqueue';
         throw new RuntimeException('preparation_incomplete');
@@ -42,16 +100,35 @@ try {
     $stage='enqueue';
     $queued=$batch['queue'];
     $stage='delivery';
-    $delivered=$service->deliverPending();
+    $providerCalls=0;
+    $delivered=$service===null?[]:$service->deliverPending();
+    if($automatic){
+        $inventory=ManagerPreparedReplyService::pending(automatic:true);
+        if(empty($inventory['ok']))throw new RuntimeException('worker_inventory_unavailable');
+        $deadline=hrtime(true)+18_000_000_000;
+        $delivered=['ready'=>0,'stale'=>0,'failed'=>0,'skipped'=>0,'fallback'=>0];
+        ManagerGhostTriggerLatency::deferWrites();
+        try {
+            foreach($inventory['jobs'] as $job){
+                if(hrtime(true)>=$deadline)break;
+                $result=ManagerAutomaticDraftService::run($job['job_id'],true,trigger:['cron',ManagerGhostTriggerLatency::now()]);
+                ++$delivered[$result['state']];
+                $delivered['fallback']+=$result['fallback'];
+                $providerCalls+=$result['calls'];
+            }
+        } finally {
+            ManagerGhostTriggerLatency::flushWrites();
+        }
+    }
     // Aggregate counters only; snapshots and proposals never go to cron logs.
     $queueCounts=[];$deliveryCounts=[];
     foreach(['inserted','existing','skipped'] as $key) if(is_int($queued[$key]??null)) $queueCounts[$key]=$queued[$key];
     foreach($delivered as $key=>$value) if(is_int($value)&&preg_match('/\A[a-z_]{1,40}\z/D',(string)$key)) $deliveryCounts[$key]=$value;
     if(empty($queued['ok'])) {$stage='enqueue';throw new RuntimeException('preparation_incomplete');}
-    ManagerPreparationHealth::record('ok','complete',['candidates'=>$batch['candidate_count'],'captured'=>$batch['exported_count']]+$queueCounts+$deliveryCounts);
+    ManagerPreparationHealth::record('ok','complete',['candidates'=>$batch['candidate_count'],'captured'=>$batch['exported_count']]+['provider_calls'=>$providerCalls]+$queueCounts+$deliveryCounts);
     $finished=true;
     echo json_encode(['ok'=>true,'candidates'=>$batch['candidate_count'],'captured'=>$batch['exported_count'],
-        'queue'=>$queueCounts,'delivery'=>$deliveryCounts,'provider_calls'=>0],JSON_THROW_ON_ERROR)."\n";
+        'queue'=>$queueCounts,'delivery'=>$deliveryCounts,'provider_calls'=>$providerCalls],JSON_THROW_ON_ERROR)."\n";
 } catch(Throwable $ignored) {
     ManagerPreparationHealth::record('failed',$stage);$finished=true;
     fwrite(STDERR,"manager_preparation_tick_failed\n");exit(1);

@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   verify-syntax:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -126,7 +127,7 @@ jobs:
           fi
 
   deploy:
-    if: always()
+    if: always() && github.ref == 'refs/heads/main'
     needs: [verify-inventory, verify-syntax, verify-groups]
     runs-on: ubuntu-latest
     outputs:
@@ -233,7 +234,6 @@ jobs:
         id: sync
         if: steps.bundle.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 45
         env:
           DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
@@ -243,6 +243,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          checkout_deadline=$(( $(date +%s) + 45 * 60 ))
           key_file="$RUNNER_TEMP/deploy_key"
           bundle_file="$RUNNER_TEMP/production-deploy.bundle"
           remote_bundle="/tmp/max-search-production-$EXPECTED_SHA.bundle"
@@ -258,6 +259,10 @@ jobs:
             test "$PREVIOUS_MAIN_SHA" = b150663ee336402e21221403e41c4b7489f4ce4b
             test "$EXPECTED_CHECKOUT_SHA" = "$PREVIOUS_MAIN_SHA"
             ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; test "$(git rev-parse HEAD)" = b150663ee336402e21221403e41c4b7489f4ce4b; php tools/search_destination_smoke.php --http'
+          elif [[ "$PREVIOUS_MAIN_SHA" == e2cf6dc189d531cc47e1687d883c925e473b7b32 || "$EXPECTED_CHECKOUT_SHA" == e2cf6dc189d531cc47e1687d883c925e473b7b32 ]]; then
+            test "$PREVIOUS_MAIN_SHA" = e2cf6dc189d531cc47e1687d883c925e473b7b32
+            test "$EXPECTED_CHECKOUT_SHA" = "$PREVIOUS_MAIN_SHA"
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
           elif [[ "$PREVIOUS_MAIN_SHA" == cdde6f427f61bace3a5afbd943d2303f463d6531 || "$EXPECTED_CHECKOUT_SHA" == e3e1a9bdf29dd0d7530fe6b3b393f1286834d092 ]]; then
             # PR1692 advanced main before installation began; production still runs PR1685.
             test "$PREVIOUS_MAIN_SHA" = cdde6f427f61bace3a5afbd943d2303f463d6531
@@ -266,9 +271,19 @@ jobs:
             # PR1839 stopped before SSH; the accepted PR1838 checkout is still required.
             test "$PREVIOUS_MAIN_SHA" = fda156b46a78994f54a1063dae81210a01ad85e1
             test "$EXPECTED_CHECKOUT_SHA" = 5c227717c6906f874e11eb9d50f4a7c374798f7c
+          elif [[ "$PREVIOUS_MAIN_SHA" == b1dba2b40091e2539d14a51893f18dd36d255a81 ]]; then
+            # The style guard refused PR1938 before changing the installed checkout.
+            test "$EXPECTED_CHECKOUT_SHA" = 61bdbf664ab9bb21ff43f163eed9d753defc525e
           elif [[ "$PREVIOUS_MAIN_SHA" == c3307bb811aefaa964c78f855b4d5e405fd606fb ]]; then
             # PR1704 failed before sync. The earlier PR1702 checkout still needs verification.
             test "$EXPECTED_CHECKOUT_SHA" = 32155b9eb2c8606b61554951bfdc988d70bbcb39
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
+          elif [[ "$PREVIOUS_MAIN_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 || "$PREVIOUS_MAIN_SHA" == 59e30626a95fb2ec03a2bffa1c426d3211237b98 || "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
+            case "$PREVIOUS_MAIN_SHA" in
+              507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1|59e30626a95fb2ec03a2bffa1c426d3211237b98) ;;
+              *) exit 1 ;;
+            esac
+            test "$EXPECTED_CHECKOUT_SHA" = 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1
             bash tools/check_public_runtime_log_fence.sh structured_events.log
           elif [[ "$PREVIOUS_MAIN_SHA" == 302ba66b5739e369a4df94471c8cfe9c054dd070 || "$PREVIOUS_MAIN_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 || "$PREVIOUS_MAIN_SHA" == 3073195685c8d57808256af6836182262f25fead || "$PREVIOUS_MAIN_SHA" == 33ea8a0e2cb5df0313c5580753106250df57637b || -n "$EXPECTED_CHECKOUT_SHA" ]]; then
             case "$PREVIOUS_MAIN_SHA" in
@@ -297,6 +312,14 @@ jobs:
             exit 1
           fi
           PR1861_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == e2cf6dc189d531cc47e1687d883c925e473b7b32 ]]; then
+              cat <<'PR1894_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != e2cf6dc189d531cc47e1687d883c925e473b7b32 ]]; then
+            echo 'PR1894 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1894_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == e3e1a9bdf29dd0d7530fe6b3b393f1286834d092 ]]; then
               cat <<'PR1692_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -313,6 +336,16 @@ jobs:
             exit 1
           fi
           PR1839_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 61bdbf664ab9bb21ff43f163eed9d753defc525e ]]; then
+              cat <<'PR1938_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          test "$(git rev-parse HEAD)" = 61bdbf664ab9bb21ff43f163eed9d753defc525e || exit 1
+          style_root="../max-search-bot-private-logs/manager2-style-releases"
+          for entry in current pending.json; do
+            test ! -e "$style_root/$entry" && test ! -L "$style_root/$entry" || exit 1
+          done
+          test "$(sha256sum manager2/assets/manager2.css | cut -d' ' -f1)" = 698966e6a632cae03a64c3464889f7f986bd69449facdd38bdf5f2c9f561b7c9 || exit 1
+          PR1938_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 32155b9eb2c8606b61554951bfdc988d70bbcb39 ]]; then
               cat <<'PR1702_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -321,6 +354,14 @@ jobs:
             exit 1
           fi
           PR1702_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
+              cat <<'PR1918_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
+            echo 'PR1918 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1918_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 33ea8a0e2cb5df0313c5580753106250df57637b ]]; then
               cat <<'PR1818_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
@@ -346,38 +387,26 @@ jobs:
           fi
           PR1662_CHECKOUT
             fi
-            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; exec 8<&-; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
+            cat tools/deploy_locked_migrations.sh
+            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; ui_releases='../max-search-bot-private-logs/manager2-ui-releases'; if [ -e \"\$ui_releases/current\" ] || [ -L \"\$ui_releases/current\" ] || [ -e \"\$ui_releases/pending.json\" ] || [ -L \"\$ui_releases/pending.json\" ]; then node tools/manager2_ui_activation.js core-compatible \"\$(pwd -P)\" '$EXPECTED_SHA'; fi; deploy_invalidate_writer_state; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
+            printf 'deploy_locked_migrations %s\n' "$EXPECTED_SHA"
           } > "$sync_script"
-          scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' < "$sync_script"
-          bash tools/check_public_runtime_log_fence.sh structured_events.log
+          transfer_seconds=$(( checkout_deadline - $(date +%s) ))
+          (( transfer_seconds > 0 ))
+          timeout "$transfer_seconds" scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
+          python3 tools/run_deploy_sync.py "$sync_script" "$RUNNER_TEMP/locked-migrations.receipt" "$EXPECTED_SHA" "$checkout_deadline" \
+            "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST"
 
       - name: Apply database migrations and fence the old hotel contour
         id: migration
         if: steps.sync.outcome == 'success'
         continue-on-error: true
         env:
-          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          EXPECTED_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$RUNNER_TEMP/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$DEPLOY_USER@$DEPLOY_HOST" '
-            set -e
-            cd /var/www/anytoour/data/www/app.anytoour.ru
-            run_hotel_op() {
-              rc=0
-              /usr/bin/php tools/hotel_retirement_ops.php "$1" || rc=$?
-              if [ "$rc" -eq 3 ] && [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-                sudo -n -- /usr/bin/php tools/hotel_retirement_ops.php "$1"
-              else
-                return "$rc"
-              fi
-            }
-            run_hotel_op migrate083
-            php tools/conversation_db.php migrate
-            run_hotel_op retire-old
-          '
+          test "$(cat "$RUNNER_TEMP/locked-migrations.receipt")" = "app_migration_pending_zero=$EXPECTED_SHA"
 
       - name: Reconcile canonical MAX webhook ownership
         id: max_webhook_reconcile
@@ -439,25 +468,35 @@ jobs:
             trap - ERR
             rm -f "$before" "$after"
             echo "CHANNEL_POST_CRON_COUNT=1"
+            archive_state="$(dirname "$(dirname "$root")")/private/anytour-archive-qwen-replay"
+            if [[ ! -e "$archive_state" && ! -L "$archive_state" ]]; then
+              mkdir -m 700 "$archive_state"
+            fi
+            [[ -d "$archive_state" && ! -L "$archive_state" && -O "$archive_state" && "$(stat -c %a "$archive_state")" == "700" ]]
             before="$(mktemp)"
             after="$(mktemp)"
             crontab -l >"$before"
             cp "$before" "$after"
-            sed -i "/^# max-search-bot manager preparation$/d" "$after"
-            grep -F -v "$root/tools/manager_prepared_replies.php tick" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
+            sed -i "/^# max-search-bot manager preparation$/d; /^# max-search-bot anytour archive qwen replay$/d" "$after"
+            grep -F -v -e "$root/tools/manager_prepared_replies.php tick" -e "$root/tools/anytour_archive_qwen_replay.php" "$after" >"$after.filtered" || [[ "$?" == "1" ]]
             mv "$after.filtered" "$after"
             {
               echo "# max-search-bot manager preparation"
               shadow_config="$(dirname "$(dirname "$root")")/private/manager-qwen-shadow/config.json"
               echo "* * * * * flock -n /tmp/max-search-manager-preparation.lock /usr/bin/php $root/tools/manager_prepared_replies.php tick >/dev/null 2>&1 && { [ ! -r $shadow_config ] || ANYTOUR_QWEN_SHADOW_CONFIG=$shadow_config /usr/bin/php $root/tools/manager_qwen_shadow.php tick >/dev/null 2>&1; }"
+              echo "# max-search-bot anytour archive qwen replay"
+              echo "*/2 * * * * umask 077; /usr/bin/timeout 105 /usr/bin/php -d display_errors=0 -d log_errors=0 $root/tools/anytour_archive_qwen_replay.php >>$archive_state/cron.log 2>/dev/null"
             } >>"$after"
             trap rollback ERR
             crontab "$after"
             count="$(crontab -l | grep -F "$root/tools/manager_prepared_replies.php tick" | wc -l | tr -d " ")"
             [[ "$count" == "1" ]]
+            count="$(crontab -l | grep -F "$root/tools/anytour_archive_qwen_replay.php" | wc -l | tr -d " ")"
+            [[ "$count" == "1" ]]
             trap - ERR
             rm -f "$before" "$after"
             echo "MANAGER_PREPARATION_CRON_COUNT=1"
+            echo "ANYTOUR_ARCHIVE_QWEN_CRON_COUNT=1"
             qwen_probe="$(/usr/bin/php "$root/tools/manager_qwen_shadow.php" probe 2>/dev/null)" || qwen_probe=unavailable
             case "$qwen_probe" in ready|model_mismatch) ;; *) qwen_probe=unavailable ;; esac
             echo "MANAGER_QWEN_LOOPBACK=$qwen_probe"

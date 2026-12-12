@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 require_once __DIR__.'/ManagerPreparationPolicy.php';
+require_once __DIR__.'/ConversationRecordClock.php';
 
 /** Automatic preparation policy only. Manual AI retains its canonical scope. */
 final class ManagerPreparationEligibility
@@ -12,8 +13,10 @@ final class ManagerPreparationEligibility
     {
         $json="CASE WHEN JSON_VALID({$alias}.metadata_json) THEN {$alias}.metadata_json ELSE '{}' END";
         $type=$driver==='mysql'?"JSON_UNQUOTE(JSON_EXTRACT({$json},'$.type'))":"JSON_EXTRACT({$json},'$.type')";
+        $bot=$driver==='mysql'?"JSON_UNQUOTE(JSON_EXTRACT({$json},'$.is_bot')) = 'true'":"JSON_TYPE({$json},'$.is_bot') = 'true'";
         // No text-presence test: voice, photos and files remain real input.
-        return "{$alias}.direction='inbound' AND {$alias}.sender_type='customer' AND COALESCE({$type},'message') NOT IN ('callback','start','bot_started')";
+        return "{$alias}.direction='inbound' AND {$alias}.sender_type='customer' AND NOT COALESCE(($bot),0)
+            AND COALESCE({$type},'message') NOT IN ('callback','start','bot_started','spam')";
     }
 
     public static function latestSql(string $conversation, string $driver): string
@@ -25,13 +28,20 @@ final class ManagerPreparationEligibility
     public static function sql(string $conversation, string $driver): string
     {
         return 'EXISTS (SELECT 1 FROM messages fresh_input WHERE fresh_input.id='.self::latestSql($conversation,$driver)
-            .' AND '.self::currentSql('fresh_input',$conversation).')';
+            .' AND '.self::currentSql('fresh_input',$conversation,$driver).')';
     }
 
     /** Reuse an already-joined latest input instead of resolving it twice. */
-    public static function currentSql(string $message,string $conversation): string
+    public static function currentSql(string $message,string $conversation,string $driver): string
     {
-        return "{$message}.created_at>=? AND {$message}.created_at<=? AND {$message}.id>COALESCE((SELECT MAX(human_reply.id) FROM messages human_reply WHERE human_reply.conversation_id={$conversation} AND human_reply.direction='outbound' AND human_reply.sender_type='manager'),0)";
+        $mysql=$driver==='mysql';
+        // Qualify the column for the joined reads while keeping the shared clock validator intact.
+        $clock=str_replace('metadata_json',$message.'.metadata_json',ConversationRecordClock::sql('metadata_json',$mysql));
+        $utc=$mysql
+            ? "DATE_ADD(CAST('1970-01-01 00:00:00' AS DATETIME), INTERVAL ($clock) SECOND)"
+            : "datetime($clock,'unixepoch')";
+        // New rows carry an explicit clock. Keep the existing predicate for legacy rows.
+        return "COALESCE($utc,{$message}.created_at) BETWEEN ? AND ? AND {$message}.id>COALESCE((SELECT MAX(human_reply.id) FROM messages human_reply WHERE human_reply.conversation_id={$conversation} AND human_reply.direction='outbound' AND human_reply.sender_type='manager'),0)";
     }
 
     public static function window(?string $now=null): array
@@ -45,14 +55,21 @@ final class ManagerPreparationEligibility
     /** One source row, not a full conversation/photo/knowledge snapshot. */
     public static function input(PDO $pdo,int $cid,?string $now=null): ?string
     {
+        return self::source($pdo,$cid,$now)['revision'] ?? null;
+    }
+
+    /** Source identity is distinct from the last transcript event. */
+    public static function source(PDO $pdo,int $cid,?string $now=null): ?array
+    {
         $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
         $q=$pdo->prepare('SELECT mi.id,mi.text,mi.created_at,mi.channel,mi.metadata_json FROM messages mi WHERE mi.conversation_id=? AND mi.id='
-            .self::latestSql('mi.conversation_id',$driver).' AND '.self::currentSql('mi','mi.conversation_id'));
+            .self::latestSql('mi.conversation_id',$driver).' AND '.self::currentSql('mi','mi.conversation_id',$driver));
         $q->execute(array_merge([$cid],self::window($now)));
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
         $row['id']=(int)$row['id'];
-        return hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR));
+        return ['id'=>$row['id'],'recorded_at'=>ConversationRecordClock::read($row['metadata_json']),
+            'revision'=>hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR))];
     }
 
     /** Completed input stays handled after TTL or reference/instruction changes. */

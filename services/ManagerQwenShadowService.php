@@ -23,6 +23,11 @@ final class ManagerQwenShadowService
 Верни только JSON с ровно тремя ключами next_action, draft, rationale. next_action: clarify (нужен вопрос), answer_question (известен ответ), check_offer (нужна проверка), prepare_selection (можно готовить подборку) или no_contact (ответ не нужен). draft: строка для клиента или null. Для clarify и answer_question нужен непустой черновик. Для no_contact нужен null. rationale: короткая внутренняя причина без персональных данных.
 PROMPT;
 
+    public static function systemInstruction(): string
+    {
+        return self::PROMPT;
+    }
+
     public static function settings(string|false $path, string $appRoot): ?array
     {
         if ($path === false || $path === '') return null;
@@ -167,14 +172,16 @@ PROMPT;
             $raw = null;
         }
         $elapsed = max(0, (int) round((hrtime(true) - $start) / 1000000));
-        $answer = is_string($raw) ? self::proposal($raw, $modelId) : null;
+        $rejection = null;
+        $answer = is_string($raw) ? self::proposal($raw, $modelId, $rejection) : null;
         $now = $clock();
         if (!$reader->stillAdmitted($candidate, $now)) {
             $ledger->finish($key, 'revoked', $now, $elapsed);
             return self::status('revoked', 1);
         }
         $state = $answer !== null ? 'ready' : (is_string($raw) ? 'invalid_response' : 'unknown');
-        $ledger->finish($key, $state, $now, $elapsed, $answer, $baselineAction);
+        $ledger->finish($key, $state, $now, $elapsed, $answer, $baselineAction,
+            $rejection === null ? null : ['reason'=>$rejection, 'body'=>$raw]);
         return self::status($state, 1);
     }
 
@@ -198,6 +205,12 @@ PROMPT;
             throw new RuntimeException('shadow_candidate_invalid');
         }
         return hash('sha256', ManagerQwenShadowLedger::json([$lane, $id, $input, $revision, $contract]));
+    }
+
+    /** Reuse the approved text projection and its fail-closed attachment rules. */
+    public static function automaticFallbackPayload(array $context, bool $imagesOmitted): ?string
+    {
+        return self::payload(['context'=>['context'=>$context]],'qwen4-anytour',$imagesOmitted);
     }
 
     private static function payload(array $candidate, string $modelId, bool $imagesOmitted): ?string
@@ -262,30 +275,44 @@ PROMPT;
         return strlen($payload) <= self::MAX_PAYLOAD_BYTES ? $payload : null;
     }
 
-    private static function proposal(string $raw, string $modelId): ?array
+    /** Decode a bounded response and optionally return a fixed, text-free rejection reason. */
+    public static function proposal(string $raw, string $modelId, ?string &$rejection = null): ?array
     {
+        $rejection = 'response_too_large';
         if (strlen($raw) > self::MAX_RESPONSE_BYTES) return null;
+        $rejection = 'response_json_invalid';
         try {
             $response = json_decode($raw, true, 12, JSON_THROW_ON_ERROR);
+            $rejection = 'response_envelope_invalid';
             $choices = $response['choices'] ?? null;
             if (($response['model'] ?? null) !== $modelId || !is_array($choices)
                 || !array_is_list($choices) || count($choices) !== 1) return null;
             $choice = $choices[0];
+            $finish = $choice['finish_reason'] ?? null;
+            if ($finish !== 'stop') {
+                $rejection = $finish === 'length' ? 'output_limit' : 'finish_reason_invalid';
+                return null;
+            }
             $content = $choice['message']['content'] ?? null;
-            if (($choice['finish_reason'] ?? null) !== 'stop' || !is_string($content)) return null;
+            if (!is_string($content)) return null;
+            $rejection = 'proposal_json_invalid';
             $value = json_decode($content, true, 5, JSON_THROW_ON_ERROR);
         } catch (JsonException $ignored) {
             return null;
         }
         // Exactly three scalar members, including before JSON decoding can collapse repeated names.
+        $rejection = 'proposal_schema_invalid';
         preg_match_all('~"(?:[^"\\\\]|\\\\.)*"|:~s', $content, $tokens);
         if ((array_count_values($tokens[0])[':'] ?? 0) !== 3 || !is_array($value) || count($value) !== 3
-            || !in_array($value['next_action'] ?? null, self::ACTIONS, true) || !array_key_exists('draft', $value)
-            || !self::safeText($value['rationale'] ?? null, 400)) return null;
+            || !in_array($value['next_action'] ?? null, self::ACTIONS, true) || !array_key_exists('draft', $value)) return null;
+        $rejection = 'rationale_rejected';
+        if (!self::safeText($value['rationale'] ?? null, 400)) return null;
+        $rejection = 'draft_rejected';
         $action = $value['next_action'];
         $draft = $value['draft'];
         if (($draft !== null && (!self::safeText($draft, 1200) || $action === 'no_contact'))
             || ($draft === null && in_array($action, ['clarify', 'answer_question'], true))) return null;
+        $rejection = null;
         return ['next_action'=>$action, 'draft'=>$draft, 'rationale'=>$value['rationale']];
     }
 

@@ -6,6 +6,7 @@ require_once __DIR__.'/InternalOwnerDialogueScope.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
 require_once __DIR__.'/ManagerPreparedInputService.php';
 require_once __DIR__.'/ManagerPreparationPolicy.php';
+require_once __DIR__.'/ManagerPreparedReplyService.php';
 require_once __DIR__.'/RoutingAccessService.php';
 
 /** Private comparison inputs, without image bytes; this reader never generates or writes. */
@@ -104,7 +105,9 @@ final class ManagerQwenShadowBaselineReader
             $timeColumn = 'r.prepared_at';
             $source = 'manager_prepared_replies r JOIN manager_prepared_reply_input_links l ON l.job_id=r.job_id'
                 .' JOIN manager_prepared_reply_inputs i ON i.job_id=l.job_id AND i.receipt_id=l.receipt_id';
-            $sourceGate = "r.status='ready' AND r.purpose='background'";
+            // Native Ghost Text is eligible for offline comparison from its frozen receipt.
+            $sourceGate = "r.status='ready' AND r.purpose='background' AND r.job_id NOT LIKE '"
+                .ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX."%'";
         }
         $managerIds = $this->optInManagerIds === 'all' ? [] : $this->optInManagerIds;
         // All managers still requires an active assigned owner in this project and the normal eligibility checks.

@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "operation": "hotel_publisher_button_wave",
+  "rows": [
+    {
+      "hotel_id": 50261,
+      "source_publication_id": 1575,
+      "source_message_id": "713",
+      "target_message_id": "1725",
+      "target_published_unixtime": 1790061812,
+      "next_caption": "✈️ Туры в Milaidhoo Island Maldives\n📍 Атолл Баа, Мальдивы.\n\nКамерный остров для спокойного отдыха среди бирюзовой воды. Пляжные и надводные виллы с бассейнами, домашний риф и ужины с видом на океан.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "46eb4b1f71fe7fcaaa1eef45f46a302ace7eb09d6c64ac483c0de3442af6fdc5",
+      "prior_keyboard": [[{"text": "ПОДОБРАТЬ ТУР 🔎", "url": "https://t.me/anyru_bot?start=tg_anytour_msk"}]],
+      "button_url": "https://t.me/anyru_bot?start=p_svLPYTW3JuJeGS13d_1abL7N"
+    },
+    {
+      "hotel_id": 54914,
+      "source_publication_id": 1903,
+      "source_message_id": "879",
+      "target_message_id": "1706",
+      "target_published_unixtime": 1788608259,
+      "next_caption": "✈️ Туры в The Anam Cam Ranh\n📍 Камрань, Вьетнам.\n\nКолониальная атмосфера, зелёные лужайки и песчаный Бай Дай. Три бассейна, рестораны и спа для неспешного отпуска в Камрани; для детей работает клуб.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "86943ce0332102764580345aadea9ec46f1e8ed885524edb727c85218d2a51f6",
+      "prior_keyboard": [[{"text": "ПОДОБРАТЬ ТУР 🔎", "url": "https://t.me/anyru_bot?start=tg_anytour_msk"}]],
+      "button_url": "https://t.me/anyru_bot?start=p_H38-8ysH5aAnADEAdw4LM7A1"
+    },
+    {
+      "hotel_id": 1313,
+      "source_publication_id": 759,
+      "source_message_id": "329",
+      "target_message_id": "1056",
+      "target_published_unixtime": 1742803506,
+      "next_caption": "✈️ Туры в LOCEANICA BEACH RESORT HOTEL\n📍 Турция · Кемер\n\nВ основном корпусе мини клуб для детей от 4 до 12 лет.\n\n• Пляж примерно в 100 м через дорогу.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "9654c0c87f8c2dd83f514459727074d86e2d46c9e207fcb3a8420a9b6b46f4fc",
+      "prior_keyboard": [[{"text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱", "url": "https://t.me/AnyTour_MSK"}]],
+      "button_url": "https://t.me/anyru_bot?start=p_lQMvEAjPdiw-u-N9me_7A-d9"
+    },
+    {
+      "hotel_id": 28509,
+      "source_publication_id": 1069,
+      "source_message_id": "485",
+      "target_message_id": "1077",
+      "target_published_unixtime": 1744788143,
+      "next_caption": "✈️ Туры в Green World Hotel Nha Trang\n📍 Нячанг, Вьетнам.\n\nОтель в центре Нячанга для тех, кто хочет сочетать прогулки по городу, пляж и отдых у бассейна.\n\n• Бассейн в отеле.\n• Фитнес-центр и спа.\n• Рестораны и кафе для завтрака или ужина.\n• Общественный песчаный пляж в пешей доступности.\n\nДо пляжа нужно перейти дорогу.\n\nПодберём тур на ваши даты.",
+      "next_caption_sha256": "b8fb9496aeb38205181c9c09001e5d6edcb4ffbbcf24ee12a42e70e0af18e805",
+      "prior_keyboard": [[{"text": "СВЯЗАТЬСЯ С МЕНЕДЖЕРОМ 📱", "url": "https://t.me/AnyTour_MSK"}]],
+      "button_url": "https://t.me/anyru_bot?start=p_KtI0e1dOwS50H5Nqj04kzXCo"
+    }
+  ]
+}

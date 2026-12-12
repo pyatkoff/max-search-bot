@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/services/ManagerQwenShadowService.php';
+require_once dirname(__DIR__) . '/services/ManagerExternalBenchmarkTextRedactor.php';
 
 final class QwenShadowFixtureReader
 {
@@ -239,19 +240,43 @@ try {
     qwenShadowAssert($skipped['state'] === 'unsupported_input' && $skipped['provider_calls'] === 0, 'genuinely unread input excluded');
 
     $invalidCases = [
-        qwenShadowResponse(['next_action'=>'clarify', 'draft'=>null, 'rationale'=>'Отсутствует нужное вложение.']),
-        qwenShadowResponse($success, 'another-model'),
-        qwenShadowResponse($success, 'qwen4-anytour', 'length'),
-        qwenShadowResponse('{"next_action":"clarify","next_action":"clarify","draft":"Даты?","rationale":"Уточнить."}'),
-        qwenShadowResponse(array_replace($success, ['draft'=>'fixture@example.test'])),
+        [qwenShadowResponse(['next_action'=>'clarify', 'draft'=>null, 'rationale'=>'Отсутствует нужное вложение.']), 'draft_rejected'],
+        [qwenShadowResponse($success, 'another-model'), 'response_envelope_invalid'],
+        [qwenShadowResponse($success, 'qwen4-anytour', 'length'), 'output_limit'],
+        [qwenShadowResponse('{"next_action":"clarify","next_action":"clarify","draft":"Даты?","rationale":"Уточнить."}'),
+            'proposal_schema_invalid'],
+        [qwenShadowResponse(array_replace($success, ['draft'=>'fixture@example.test'])), 'draft_rejected'],
+        ["\xFF", 'response_json_invalid'],
+        [str_repeat('x', 24577), 'response_too_large'],
     ];
-    foreach ($invalidCases as $index => $response) {
+    $rejectionPaths = [];
+    foreach ($invalidCases as $index => [$response, $reason]) {
         $now += 60;
         $bad = qwenShadowCandidate('prepared', 10 + $index);
         $reader->candidates[] = $bad;
         $invalid = ManagerQwenShadowService::tick($settings, $maker, static fn()=>$response, $clock);
-        [, $invalidReceipt] = qwenShadowReceipt($ledger, $bad);
-        qwenShadowAssert($invalid['state'] === 'invalid_response' && !isset($invalidReceipt['result_day']), 'unvalidated output not retained');
+        [, $invalidReceipt, $invalidClaimPath] = qwenShadowReceipt($ledger, $bad);
+        qwenShadowAssert($invalid['state'] === 'invalid_response' && !isset($invalidReceipt['result_day'])
+            && !isset($invalidReceipt['qwen_next_action']) && $invalidReceipt['rejection_reason'] === $reason
+            && $invalidReceipt['rejection_response_bytes'] === strlen($response),
+            'rejected output keeps its reason without becoming a draft');
+        $day = intdiv($now, 86400);
+        $key = basename($invalidClaimPath, '.claim.json');
+        $path = $ledger . '/results-' . $day . '/' . $key . '.rejected.json';
+        qwenShadowAssert(!file_exists($ledger . '/results-' . $day . '/' . $key . '.json'),
+            'unvalidated output not retained as a proposal');
+        if ($reason === 'response_too_large') {
+            qwenShadowAssert(!$invalidReceipt['rejection_raw_saved'] && !file_exists($path),
+                'oversized diagnostic body not retained');
+            continue;
+        }
+        qwenShadowAssert($invalidReceipt['rejection_raw_saved'] && $invalidReceipt['rejection_day'] === $day
+            && $invalidReceipt['rejection_expires_at'] === ($day + 7) * 86400,
+            'bounded rejection evidence has the existing private retention');
+        $rejected = ManagerQwenShadowLedger::read($path, 65536);
+        qwenShadowAssert($rejected['reason'] === $reason && base64_decode($rejected['response_base64'], true) === $response,
+            'private diagnostic retains the exact bounded body');
+        $rejectionPaths[] = $path;
     }
 
     $now += 60;
@@ -323,6 +348,9 @@ try {
     $now += 7 * 86400;
     ManagerQwenShadowService::tick($settings, $maker, $failIfCalled, $clock);
     qwenShadowAssert(!file_exists($bodyPath) && is_file($claimPath), 'review text expires and deduplication remains intact');
+    foreach ($rejectionPaths as $path) {
+        qwenShadowAssert(!file_exists($path), 'rejected bodies expire with private review text');
+    }
     qwenShadowAssert(hash_file('sha256', $primary) === $primaryBefore, 'shadow never changes existing prepared and manual drafts');
     echo "Manager Qwen shadow regression: ok\n";
 } finally {
@@ -333,3 +361,73 @@ try {
 require __DIR__ . '/qwen_ssh_transport_checks.php';
 require __DIR__ . '/fixtures/manager_qwen_shadow_pilot.php';
 require __DIR__ . '/fixtures/manager_qwen_pilot_status.php';
+
+require __DIR__ . '/fixtures/anytour_archive_qwen_replay.php';
+
+$externalRedactionCases = [
+    [
+        'Анна, проверьте бронь №AB-123456. Пишите @anytour_fixture или t.me/anytour_fixture',
+        '[имя скрыто], проверьте бронь [номер скрыт]. Пишите [аккаунт скрыт] или [ссылка не прочитана]',
+    ],
+    [
+        'ФИО: Иванов Иван Иванович. Паспорт серия и номер 12 34 567890. Карта: № 1234 5678 9012 3456.',
+        'ФИО: [имя скрыто]. Паспорт [номер скрыт]. Карта [номер скрыт].',
+    ],
+    [
+        "Меня зовут Жанна-Софи Дюпон.\nДоговор ZX_876543, почта person@example.test, тел. +7 (900) 000-00-00",
+        "Меня зовут [имя скрыто].\nДоговор [номер скрыт], почта [email скрыт], тел. [телефон скрыт]",
+    ],
+    [
+        'Новые даты 12.06.2027–19.06.2027, 7–9 ночей, двое взрослых и ребёнок 8 лет, до 180 000 ₽. Отель Rixos Premium Belek.',
+        'Новые даты 12.06.2027–19.06.2027, 7–9 ночей, двое взрослых и ребёнок 8 лет, до 180 000 ₽. Отель Rixos Premium Belek.',
+    ],
+    [
+        'ФИО: иванов иван иванович. Бронь 2027-06-18. Бронь 120000 ₽.',
+        'ФИО: [имя скрыто]. Бронь 2027-06-18. Бронь 120000 ₽.',
+    ],
+    [
+        'Паспорт 12 3456789. СНИЛС 123-456-789 00. Оплату по заявке #ZX12345 проверим.',
+        'Паспорт [номер скрыт]. СНИЛС [номер скрыт]. Оплату по заявке [номер скрыт] проверим.',
+    ],
+    [
+        "Здравствуйте, Ayşe! ФИО: IVANOV IVAN, дата рождения 12.04.1988.\nС уважением, Sarah Jones",
+        "Здравствуйте, [имя скрыто]! ФИО: [имя скрыто], дата рождения [дата рождения скрыта].\nС уважением, [имя скрыто]",
+    ],
+    [
+        'Rixos Sungate, Barut Hemera, Анталья, Кемер, Пхукет. Вылет 15.06.2027, 2 взр + 1 реб 5 лет, 150 000 руб или 2500$; предел 2000000 ₽.',
+        'Rixos Sungate, Barut Hemera, Анталья, Кемер, Пхукет. Вылет 15.06.2027, 2 взр + 1 реб 5 лет, 150 000 руб или 2500$; предел 2000000 ₽.',
+    ],
+    [
+        'Бронь на 18.06.2027; заявка от 27.01; подборка https://qui-quo.ru/s/example.',
+        'Бронь на 18.06.2027; заявка от 27.01; подборка [ссылка на подборку не прочитана]',
+    ],
+];
+foreach ($externalRedactionCases as [$raw, $expected]) {
+    $projected = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($raw);
+    qwenShadowAssert($projected === $expected, 'benchmark text masks personal data and preserves trip facts');
+    qwenShadowAssert(ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($projected) === $projected, 'benchmark projection is idempotent');
+}
+foreach ([
+    'Контакт @ab',
+    'Код 1234567',
+    'Здесь 12 34 567890',
+    'IVANOV IVAN',
+    'Иванов Иван Иванович 12.04.1988',
+] as $unresolved) {
+    qwenShadowAssert(
+        ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($unresolved) === null,
+        'benchmark candidate with unresolved identifying patterns must stay for review'
+    );
+}
+try {
+    ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark("\xff");
+    throw new RuntimeException('benchmark projection accepted invalid UTF-8');
+} catch (InvalidArgumentException $expected) {
+    // Invalid text has no exportable projection.
+}
+$selectionUnread = $linksRedacted = false;
+qwenShadowAssert(
+    ManagerAiTextRedactor::redact('Анна, бронь AB-123456.', $selectionUnread, $linksRedacted) === 'Анна, бронь AB-123456.',
+    'the existing live projection retains its current behavior'
+);
+echo "Manager external benchmark redaction: ok\n";

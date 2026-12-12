@@ -20,6 +20,17 @@ function postThrows(callable $operation, string $reason): bool
     return false;
 }
 
+require_once dirname(__DIR__) . '/config/AnyTourPublisherV36WavePlan.php';
+
+postCheck('Telegram native singleton video duration matches either public whole seconds or the next second',
+    AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(16, 16)
+    && AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(17, 16));
+postCheck('Telegram singleton video rejects different durations and malformed duration fields',
+    !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(15, 16)
+    && !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(18, 16)
+    && !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration('17', 16)
+    && !AnyTourPublisherV36WavePlan::matchesNativeVideoDuration(1, 0));
+
 $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 createChannelPostRegistryFixture($pdo);
 $pdo->exec("INSERT INTO projects VALUES (1,'anytour','AnyTour',1),(2,'anex','ANEX',1);
@@ -565,6 +576,12 @@ postCheck('legacy publisher preserves the matching entry bot file ID, context, d
     && $waveComplete['snapshot']['metadata']['hotel_transfer']['kind'] === 'telegram_legacy_publisher_transfer_v1');
 postCheck('legacy publisher completion is idempotent on the identical saved response',
     $waveRegistry->completeLegacyPublisherHotelTransfer($waveReservation,$waveRow,$waveDigest,$waveResponse)['already_completed'] === true);
+require_once dirname(__DIR__).'/config/AnyTourPublisherHotelButtonWave.php';
+$registeredButtonPlan = AnyTourPublisherHotelButtonWave::plan(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST);
+postCheck('registered buttons bind precisely the reviewed four existing publication versions',
+    array_column($registeredButtonPlan['rows'], 'target_message_id') === ['1725','1706','1056','1077']
+    && array_column(array_column($registeredButtonPlan['rows'], 'registered_target'), 'version_id') === [20416,20417,20418,20415]
+    && AnyTourPublisherHotelButtonWave::row(AnyTourPublisherHotelButtonWave::REGISTERED_DIGEST, '1058') === null);
 [$transferDb,$transferRegistry,$transferRow,$transferPlan,$transferSource] = hotelTransferFixture();
 $beforeTransfer = $transferDb->query('SELECT * FROM post_publications')->fetchAll();
 postCheck('hotel identity reservation defaults denied without creating a native observation or identity',

@@ -55,6 +55,12 @@ function stage(releases, version, bytes) {
   }
 }
 
+function requireBundledUi(root) {
+  const releases = path.join(root, 'manager2-ui-releases');
+  requireThat(!fs.lstatSync(path.join(releases, 'pending.json'), {throwIfNoEntry:false}) &&
+    !fs.lstatSync(path.join(releases, 'current'), {throwIfNoEntry:false}), 'manager2_ui_selected');
+}
+
 function main(args) {
   const contractOption = '--contract-sha256=';
   const hasApprovedContract = args.at(-1)?.startsWith(contractOption);
@@ -71,11 +77,11 @@ function main(args) {
   const root = path.join(path.dirname(app), 'max-search-bot-private-logs');
   privateDirectory(root);
   const releases = path.join(root, 'manager2-style-releases');
-  const lockRoot = path.join(root, 'hotel-catalogue-releases');
   if (preflight) {
     const approved = application_sha;
     requireThat(SHA256.test(approved), 'invalid_manager2_style_operation');
-    return withLock(lockRoot, () => {
+    return withLock(releases, () => {
+      requireBundledUi(root);
       const installed = applicationHead(app);
       if (fs.lstatSync(releases, {throwIfNoEntry:false})) {
         privateDirectory(releases);
@@ -100,13 +106,14 @@ function main(args) {
   const request = activate ? {action, operation, ...scope, previous, package_sha256}
     : {action, operation, ...scope, activation:previous};
   fs.mkdirSync(releases, {recursive:true, mode:0o700});
-  return transact({releases, lockRoot, contract:RECEIPT, request}, (pending, prior) => {
+  return transact({releases, contract:RECEIPT, request}, (pending, prior) => {
     checkApplication(app, application_sha);
     const contract_sha256 = contractPin(app);
     requireThat(approvedContract === null || contract_sha256 === approvedContract, 'manager2_style_contract_changed');
     const actual = currentVersion(releases);
     let from, to, state;
     if (activate) {
+      requireBundledUi(root);
       from = previous;
       to = package_sha256 + '-' + contract_sha256;
       state = 'activated';

@@ -42,9 +42,9 @@ class ManagerConversationService
         return "(SELECT MAX(er.created_at) FROM conversation_events er WHERE er.conversation_id={$conversationAlias}.id AND er.event_type='waiting_manager')";
     }
 
-    private static function awaitingFirstReplySql(string $conversationAlias='c'): string
+    private static function awaitingFirstReplySql(string $conversationAlias='c',?string $request=null): string
     {
-        $request=self::latestManagerRequestSql($conversationAlias);
+        $request??=self::latestManagerRequestSql($conversationAlias);
         return "({$conversationAlias}.status='manager' AND {$request} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages mr WHERE mr.conversation_id={$conversationAlias}.id AND mr.direction='outbound' AND mr.sender_type='manager' AND mr.created_at>={$request}))";
     }
 
@@ -90,6 +90,13 @@ class ManagerConversationService
         return self::listRows($managerId,$queue,$limit,$projectKey,$managerFilter,$leadStageKey,$leadTagId,$personalFilters,$pageMetadata,false);
     }
 
+    /** Pipeline candidates retain access, ordering and search facts; sales presentation is page-only. */
+    public static function listPipelineCandidates(int $managerId,string $queue,string $projectKey='*',string $managerFilter='',string $leadStageKey='',int $leadTagId=0): array
+    {
+        $pageMetadata=null;
+        return self::listRows($managerId,$queue,200,$projectKey,$managerFilter,$leadStageKey,$leadTagId,[],$pageMetadata,false,false,true);
+    }
+
     /** Internal queue counters retain the list's candidate/routing rules, without display data. */
     public static function queueCountRows(int $managerId,string $queue,string $projectKey='*'): array
     {
@@ -104,7 +111,7 @@ class ManagerConversationService
         return self::listRows($managerId,'waiting',200,$projectKey,'','',0,[],$pageMetadata,true,true);
     }
 
-    private static function listRows(int $managerId,string $queue,int $limit,string $projectKey,string $managerFilter,string $leadStageKey,int $leadTagId,array $personalFilters,?array &$pageMetadata,bool $countsOnly,bool $rawWaiting=false): array
+    private static function listRows(int $managerId,string $queue,int $limit,string $projectKey,string $managerFilter,string $leadStageKey,int $leadTagId,array $personalFilters,?array &$pageMetadata,bool $countsOnly,bool $rawWaiting=false,bool $deferSalesProjection=false): array
     {
         RoutingAccessService::ensureSchema();ManagerReadService::ensureSchema();
         $manager=ManagerAuthService::byId($managerId);if(!$manager)return[];$isAdmin=ManagerAuthService::isAdmin($manager);
@@ -182,7 +189,12 @@ class ManagerConversationService
         $mid=(int)$managerId;
         $requestSql=self::latestManagerRequestSql('c');
         $awaitingSql=self::awaitingFirstReplySql('c');
-        $replySql=self::awaitingManagerReplySql('c',$mysql);
+        // Scope the measured request-frontier optimization to Mine on MySQL
+        // versions that support correlated derived tables. Other queues and
+        // older engines retain their original canonical SQL.
+        $materializeBoundary=ManagerReplyQueueService::supportsCorrelatedBoundary(ConversationDb::connection());
+        $aggregateLegacyRequest=$queue==='mine'&&$mysql&&$materializeBoundary;
+        $replySql=ManagerReplyQueueService::neededSql('c',$mysql,$aggregateLegacyRequest);
         $replyProjection='CASE WHEN '.$replySql.' THEN 1 ELSE 0 END';
         $currentWaitOrder=in_array($queue,['waiting','attention'],true)&&!$rawWaiting;
         if(!$isAdmin)$where[]=RegionalRoutingScopeService::candidatePredicate($managerId,'c',$args,(array)($manager['projects']??[]));
@@ -196,7 +208,16 @@ class ManagerConversationService
         if($queue==='mine'){
             // Rank every eligible assignment before the cap, then annotate only
             // that page. Reuse its exact reply rank rather than evaluating it again.
-            $fromSql='FROM (SELECT c.id,'.$replyProjection.' AS awaiting_manager_reply FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE '.$whereSql.' ORDER BY '.$orderSql.' LIMIT 200) inbox_page JOIN conversations c ON c.id=inbox_page.id JOIN customers cu ON cu.id=c.customer_id';
+            $rankedSql='SELECT c.id,'.$replyProjection.' AS awaiting_manager_reply FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE '.$whereSql.' ORDER BY '.$orderSql.' LIMIT 200';
+            if($mysql&&$deferSalesProjection&&!$countsOnly){
+                // Native paired evidence: compute the legacy request clock once
+                // after the unchanged cap. Preserve the current reply policy.
+                $rankedSql='SELECT ranked.id,ranked.awaiting_manager_reply,'.self::latestManagerRequestSql('ranked')
+                    .' AS manager_request_at FROM ('.$rankedSql.') ranked LIMIT 200';
+                $requestSql='inbox_page.manager_request_at';
+                $awaitingSql=self::awaitingFirstReplySql('c',$requestSql);
+            }
+            $fromSql='FROM ('.$rankedSql.') inbox_page JOIN conversations c ON c.id=inbox_page.id JOIN customers cu ON cu.id=c.customer_id';
             $predicateSql='';
             $replyProjection='inbox_page.awaiting_manager_reply';
         }elseif($queue==='all'||$queue==='closed'||$queue==='personal'){
@@ -206,13 +227,12 @@ class ManagerConversationService
             $fromSql='FROM (SELECT c.id FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE '.$whereSql.' ORDER BY '.$orderSql.' LIMIT 200) inbox_page JOIN conversations c ON c.id=inbox_page.id JOIN customers cu ON cu.id=c.customer_id';
             $predicateSql='';
         }
-        $materializeBoundary=ManagerReplyQueueService::supportsCorrelatedBoundary(ConversationDb::connection());
         if($currentWaitOrder){
             // The queue predicate already excludes resolved and suspended conversations.
             $replyProjection='1';
             $currentWaitSql=ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary);
         }elseif($queue==='mine'){
-            $currentWaitSql='(CASE WHEN inbox_page.awaiting_manager_reply=1 THEN '.ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary).' ELSE NULL END)';
+            $currentWaitSql='(CASE WHEN inbox_page.awaiting_manager_reply=1 THEN '.ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary,$aggregateLegacyRequest).' ELSE NULL END)';
         }else{
             $currentWaitSql=ManagerReplyQueueService::waitStartedSql('c',$mysql,$materializeBoundary);
         }
@@ -246,7 +266,7 @@ class ManagerConversationService
         }
         foreach($rows as &$row)$row['can_edit_customer_name']=ManagerConversationAccessPolicy::canEditVisibleConversation($row,$manager);
         unset($row);
-        $rows=SalesPipelineService::decorateConversationRows($rows);
+        if(!$deferSalesProjection)$rows=SalesPipelineService::decorateConversationRows($rows);
         $failures=ManagerDeliveryStateService::activeFailures(array_map(static function($row){return(int)($row['id']??0);},$rows));
         $rows=ManagerReplyQueueService::decorate($rows);
         $rows=self::decorateLastMessagePreviews($rows,$failures);
@@ -724,6 +744,12 @@ class ManagerConversationService
             $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')->execute(['manager',$managerId,$conversationId]);
             $pdo->prepare('INSERT INTO manager_assignments (conversation_id,manager_id,assignment_type) VALUES (?,?,?)')->execute([$conversationId,$managerId,'manual']);
             ConversationControlService::event($conversationId,'manager_taken','manager',$managerId);
+            if($row['status']==='waiting_manager'&&$row['manager_id']===null&&$row['project_key']==='anytour'){
+                try {
+                    require_once __DIR__.'/ManagerPreparedReplyService.php';
+                    ManagerPreparedReplyService::recordWaitingTake($pdo,$conversationId,$managerId);
+                }catch(Throwable $ignored){/* Draft evidence must not block a manager from taking a chat. */}
+            }
             $pdo->commit();
             return ['ok'=>true];
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}

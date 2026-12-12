@@ -32,6 +32,23 @@ final class ManagerQwenShadowPilotStatus
         }
     }
 
+    /** Project only numeric fields from an already validated synthetic completion. */
+    public static function syntheticMeasurement(string $response, int $elapsedMs): array
+    {
+        $body = json_decode($response, true, 12, JSON_THROW_ON_ERROR);
+        $measurement = ['elapsed_ms'=>$elapsedMs];
+        foreach (['prompt_tokens', 'completion_tokens'] as $name) {
+            $value = $body['usage'][$name] ?? null;
+            $measurement[$name] = is_int($value) && $value >= 0 ? $value : null;
+        }
+        foreach (['prompt_ms', 'predicted_ms', 'prompt_per_second', 'predicted_per_second'] as $name) {
+            $value = $body['timings'][$name] ?? null;
+            $measurement[$name] = (is_int($value) || is_float($value)) && is_finite((float) $value) && $value >= 0
+                ? $value : null;
+        }
+        return $measurement;
+    }
+
     private static function summarize(string $directory): array
     {
         if (!ManagerQwenShadowLedger::privateDirectory($directory) || ($handle = @opendir($directory)) === false) {

@@ -108,8 +108,7 @@ try {
     if ($action === 'ensure_prepared') {
         if($policy!==null&&!$policy['allowed'])aiDraftRespond(['ok'=>true,'requested'=>false,'queued'=>false,'preparation_state'=>'paused']+$policyProjection);
         if (!$automaticPreparation) aiDraftRespond(['ok'=>false,'error'=>'forbidden']);
-        // Opening an authorized chat requests work through the existing ChatGPT
-        // connection. This path never selects the manual model/API transport.
+        // The authorized opening only schedules work. Inference runs on APP separately.
         session_write_close();
         if(!$supervisor&&ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS)!==null){
             ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
@@ -119,13 +118,16 @@ try {
                 aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
             aiDraftRespond(['ok'=>true,'requested'=>true,'queued'=>false,'preparation_state'=>'ready']+$projection+$policyProjection);
         }
-        $events = aiDraftPreparationEvents();
-        if (!$events->hasActiveSubscriptions()) aiDraftRespond(['ok'=>false,'error'=>'preparation_unavailable']);
-        $requested = ManagerPreparedReplyService::requestOnOpen($cid,$actor,$before);
-        if (!empty($requested['ok']) && ($requested['preparation_state'] ?? '') === 'pending') {
-            // Persisted work also remains available to the existing minute cron
-            // if immediate callback delivery is temporarily unavailable.
-            try { $events->deliverPending(); } catch (Throwable $ignored) {}
+        if(($before['project_key']??null)==='anytour'){
+            require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+            $requested=ManagerAutomaticDraftService::requestFromOpen($cid,$owner,$before);
+        }else{
+            $events = aiDraftPreparationEvents();
+            if (!$events->hasActiveSubscriptions()) aiDraftRespond(['ok'=>false,'error'=>'preparation_unavailable']);
+            $requested = ManagerPreparedReplyService::requestOnOpen($cid,$actor,$before);
+            if (!empty($requested['ok']) && ($requested['preparation_state'] ?? '') === 'pending') {
+                try { $events->deliverPending(); } catch (Throwable $ignored) {}
+            }
         }
         ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
         $after = ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
@@ -180,7 +182,13 @@ try {
             // UI hints are derived only after the exact saved proposal passed its
             // canonical checks. They are never part of its wire JSON or hash.
             $prepared['promise_candidates']=ManagerPromiseCandidates::project($proposal,$before);
-            if($passivePreview)unset($prepared['job_id']);
+            if($passivePreview){
+                unset($prepared['job_id']);
+                if(!$supervisor&&$before['project_key']==='anytour'&&$prepared['preparation_source']==='manager2_automatic'){
+                    require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+                    $prepared['draft_suggestion']=ManagerAutomaticDraftService::suggestion($cid,$actor,$expectedLatest);
+                }
+            }
             aiDraftRespond($proposal+$prepared+$projection+$policyProjection);
         }
         if (($data['check_preparation']??false)===true&&!empty($prepared['ok'])&&empty($prepared['prepared'])) {

@@ -23,18 +23,24 @@ final class ManagerReplyQueueService
         return "COALESCE((SELECT CAST(COALESCE($value,0) AS UNSIGNED) FROM conversation_events rq WHERE rq.conversation_id=$alias.id AND rq.event_type='".self::EVENT."' ORDER BY rq.id DESC LIMIT 1),0)";
     }
     /** New replies carry the pre-transport frontier. Historical replies retain their recorded semantics. */
-    private static function sentSql(string $alias,bool $request): string
+    private static function sentSql(string $alias,bool $request,bool $aggregateLegacyRequest=false): string
     {
         $present=self::json('ro.metadata_json','$.'.self::SEND_BOUNDARY.'.version');
         $field=$request?'request_event_id':'customer_message_id';$cutoff=self::json('ro.metadata_json','$.'.self::SEND_BOUNDARY.'.'.$field);
+        // In the supported MySQL Mine path, MAX over nested legacy event lookups
+        // equals one event lookup at the greatest legacy reply timestamp. Keep
+        // explicit request IDs independent; event IDs need not follow timestamps.
+        if($request&&$aggregateLegacyRequest){
+            return "COALESCE((SELECT GREATEST(COALESCE(sb.explicit_cutoff,0),COALESCE((SELECT MAX(re.id) FROM conversation_events re WHERE re.conversation_id=$alias.id AND re.event_type='waiting_manager' AND re.created_at<=sb.legacy_created_at),0)) FROM (SELECT MAX(CASE WHEN $present IS NULL THEN ro.created_at END) AS legacy_created_at,MAX(CASE WHEN $present=1 THEN CAST(COALESCE($cutoff,0) AS UNSIGNED) ELSE 0 END) AS explicit_cutoff FROM messages ro WHERE ro.conversation_id=$alias.id AND ro.direction='outbound' AND ro.sender_type='manager') sb),0)";
+        }
         $legacy=$request?"COALESCE((SELECT MAX(re.id) FROM conversation_events re WHERE re.conversation_id=$alias.id AND re.event_type='waiting_manager' AND re.created_at<=ro.created_at),0)":'ro.id';
         return "COALESCE((SELECT MAX(CASE WHEN $present IS NULL THEN $legacy WHEN $present=1 THEN CAST(COALESCE($cutoff,0) AS UNSIGNED) ELSE 0 END) FROM messages ro WHERE ro.conversation_id=$alias.id AND ro.direction='outbound' AND ro.sender_type='manager'),0)";
     }
-    private static function cutoffSql(string $alias,bool $request,bool $mysql): string
+    private static function cutoffSql(string $alias,bool $request,bool $mysql,bool $aggregateLegacyRequest=false): string
     {
         // Both scalar reads produce numeric IDs, with zero for an absent boundary.
         $manual=self::manualSql($alias,$request?'through_request_event_id':'through_message_id');
-        $sent=self::sentSql($alias,$request);
+        $sent=self::sentSql($alias,$request,$mysql&&$aggregateLegacyRequest);
         $maximum=$mysql?'GREATEST':'MAX';
         return "$maximum($manual,$sent)";
     }
@@ -50,9 +56,9 @@ final class ManagerReplyQueueService
         // is missing. Old outgoing rows cannot prove this request was answered.
         return "($alias.status='waiting_manager' AND ".self::requestSql($alias)."=0 AND $active='')";
     }
-    public static function neededSql(string $alias='c',bool $mysql=true): string
+    public static function neededSql(string $alias='c',bool $mysql=true,bool $aggregateLegacyRequest=false): string
     {
-        $alias=self::alias($alias);$message=self::cutoffSql($alias,false,$mysql);$request=self::cutoffSql($alias,true,$mysql);
+        $alias=self::alias($alias);$message=self::cutoffSql($alias,false,$mysql);$request=self::cutoffSql($alias,true,$mysql,$aggregateLegacyRequest);
         $suspended=ManagerDeliveryStateService::activeSuspensionSql($alias);$human=self::humanSql('ri');
         // Only the newest genuine inbound can exceed the resolved message ID.
         // Compare after its indexed lookup so older rows never repeat the cutoff calculation.
@@ -76,9 +82,9 @@ final class ManagerReplyQueueService
         return '(CASE WHEN '.self::neededSql($alias,$mysql).' THEN '.self::pendingWaitStartedSql($alias,$mysql,$materializeBoundary).' ELSE NULL END)';
     }
     /** The caller has already established that this conversation needs a reply. */
-    public static function pendingWaitStartedSql(string $alias='c',bool $mysql=true,bool $materializeBoundary=false): string
+    public static function pendingWaitStartedSql(string $alias='c',bool $mysql=true,bool $materializeBoundary=false,bool $aggregateLegacyRequest=false): string
     {
-        $alias=self::alias($alias);$request=self::requestSql($alias);$resolved=self::cutoffSql($alias,true,$mysql);$message=self::cutoffSql($alias,false,$mysql);
+        $alias=self::alias($alias);$request=self::requestSql($alias);$resolved=self::cutoffSql($alias,true,$mysql,$aggregateLegacyRequest);$message=self::cutoffSql($alias,false,$mysql);
         $requestClock=ConversationRecordClock::sql('s.payload_json',$mysql);$messageClock=ConversationRecordClock::sql('s.metadata_json',$mysql);$human=self::humanSql('s');
         // A scalar cutoff inside the message filter can rescan all old replies
         // for every genuine inbound. Materialize one cutoff per conversation.

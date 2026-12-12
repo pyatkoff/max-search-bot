@@ -481,6 +481,18 @@ for(const width of [390,1440])test(`Inbox AI badges expire, clear on failed refr
  expect(await target.evaluate(el=>el===window.syntheticAiStatusRow)).toBe(true);expect(await other.evaluate(el=>el===window.syntheticAiStatusOther)).toBe(true);await expect(target.locator('.m2RowOpen')).toBeFocused();
  expect(s.calls.slice(before).filter(c=>c.action==='detail'||c.path==='/manager/ai-draft.php')).toEqual([]);
  data[0].ai_preparation_status='pending';await page.evaluate(()=>WorkspaceV2Inbox.load());await settled(page,s);await expect(target.locator('.leadAiStatus')).toHaveText('AI готовится');expect(await other.evaluate(el=>el===window.syntheticAiStatusOther)).toBe(true);await expect(target.locator('.m2RowOpen')).toBeFocused();
+ // Wait for the initial lazy portraits before counting every request during badge expiry.
+ const portraits=await page.locator('#inboxList .leadAvatar[data-customer-avatar]').evaluateAll(nodes=>new Promise(resolve=>{
+   if(!nodes.length)return resolve(0);
+   const visible=new Set(),seen=new Set();
+   const observer=new IntersectionObserver(entries=>{
+     for(const entry of entries){seen.add(entry.target);if(entry.isIntersecting)visible.add(entry.target)}
+     if(seen.size===nodes.length){observer.disconnect();resolve(visible.size)}
+   },{threshold:0.01});
+   nodes.forEach(node=>observer.observe(node));
+ }));
+ await expect.poll(()=>s.calls.filter(c=>c.path==='/manager/customer-avatar.php').length).toBeGreaterThanOrEqual(portraits);
+ await settled(page,s);
  data[0].ai_preparation_expires_at=new Date(Date.now()+2200).toISOString();await page.evaluate(()=>WorkspaceV2Inbox.load());await settled(page,s);await expect(target.locator('.leadAiStatus')).toBeVisible();const expiryCalls=s.calls.length;
  await expect(target.locator('.leadAiStatus')).toHaveCount(0,{timeout:6000});expect(s.calls.length).toBe(expiryCalls);await expect(target.locator('.m2RowOpen')).toBeFocused();await expect(target.locator('.m2RowOpen')).not.toHaveAttribute('aria-describedby',/leadAiStatus/);
  data[0].ai_preparation_expires_at=new Date(Date.now()+3600000).toISOString();await page.evaluate(()=>WorkspaceV2Inbox.load());await settled(page,s);await expect(target.locator('.leadAiStatus')).toHaveText('AI готовится');

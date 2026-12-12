@@ -507,10 +507,20 @@ capture time must be considered separately from the tick's own timestamps.
 The existing cron can run a second, bounded process after the ordinary PHP tick.
 It runs only when the APP account can read `data/private/manager-qwen-shadow/config.json`.
 The approved initial rollout creates this file after the APP SSH probe passes.
-The primary tick retains its normal queue,
-webhook, manager visibility, and `provider_calls:0` contract. The comparison
-reads saved suggestions and their captured inputs from the two existing lanes.
-The manager's button makes no Qwen4 request.
+For AnyTour, the primary tick uses the existing queue to run GPT-6.2 Sol with
+low reasoning and a six-second timeout. New text in an assigned chat can
+wake the same APP worker immediately. Fast suggestions use an 80-token budget
+and a two-field model response. The minute tick uses the full proposal,
+including the internal reason. Both routes share an ID bound to the conversation,
+latest tourist message and prompt contract. Only the current proposal is exposed,
+through the existing readiness poll and the latest chat detail.
+
+The Qwen4 comparison reads saved suggestions and their captured inputs from
+the two existing lanes. The APP worker saves the successful Sol baseline and
+its input in the closed receipt store. The existing Qwen4 comparison can keep
+collecting pairs even when Sol succeeds. A Qwen4 fallback uses the approved
+text projection and is excluded from that comparison to avoid pairing Qwen4
+with itself. The archive replay retains its existing separate scope.
 
 Provision the private config and ledger for the APP cron account with modes
 `0600` and `0700` respectively. The private config uses this shape.
@@ -754,3 +764,74 @@ footer and editing stay with the constructor owner.
 `should_draft` отвечает за наличие полезного текста туристу, `next_action` — за оставшуюся работу менеджера. Полезное частичное объяснение совместимо с `check_offer`. Если нужен только новый расчёт и его ещё нет, `draft=null`: старая цена или план пересчёта не становятся ответом. Известные условия остаются в профиле и не дублируются после уточняющих вопросов.
 
 Формат из восьми полей сохранён. Изменение точных инструкций меняет существующую `instruction_revision`; сохранённый ответ со старой версией недоступен через обычное чтение без изменения его записи, срока хранения или очереди. Проверки с подставным ответом проверяют контракт и интерфейс, а не качество живой модели. Клиентские переписки в публичные тесты и PR не включаются.
+
+### Manager2 Ghost Text copilot and audit pairs
+
+The AnyTour MAX/Telegram webhook detaches the existing preparation worker for
+an already routed conversation after recording the input and before manager
+Web Push delivery. Inputs routed later in the webhook start after handling.
+New inputs record a 300 ms burst window in «Ожидают» and «Мои».
+Previously stored windows are honored. The latest eligible
+message and current preparation policy are rechecked before claiming the job
+and before saving. Opening an owned chat can enqueue a missing draft.
+The minute tick is the fallback.
+A completed waiting draft can follow an authorized take of the same input.
+An open editor briefly probes the exact latest input for a ready suggestion.
+A retired automatic job ends the probes while its deduplication key is retained.
+No background entry point delivers a reply.
+
+The fast Sol response has a 240-token output limit and a two-field schema
+(`next_action`, `draft`). It has no model-authored rationale. The transport
+reports cache tokens only when the provider supplies them. The private
+`manager_ghost_sol_metrics` row joins the same preparation job to
+server-side webhook, recording, model start and observed ready times in
+milliseconds. Only a committed usable draft supplies a ready timestamp.
+`fallback_attempted` separates Qwen fallback from Sol. Sol timings record
+transport time to first byte and total time, with token timing unavailable.
+The existing scheduled shadow reader excludes automatic Ghost Text jobs.
+Their frozen input receipts remain available for offline comparison.
+The UI's `shown` receipt is a separate server event. When available, its
+millisecond server timestamp can be matched to the claim. Acceptance
+requires a prior impression and edits require actual input
+after acceptance. The existing `ghost-stats` readback reports acceptance
+among shown job/manager pairs and edits among their accepted pairs through
+the end of the observation window. Unobserved acceptance has no rejection label.
+
+`php tools/manager_prepared_replies.php ghost-latency <from-unix> <until-unix>`
+reads a bounded attempt cohort and emits aggregate stage timings in milliseconds
+by MAX/Telegram, queue lane and `event`/`cron`. The webhook attempt precedes
+CLI startup and the worker normally enters before the series quiet period ends.
+Event lane comes from the inbound routing decision. Cron lane comes from the
+conversation status at its quiet gate. Both retain the saved quiet period when
+the dialogue is assigned after the message arrives.
+The CLI captures attempt timestamps in memory and writes them after the open
+worker or the cron batch finishes draft processing. The reader matches the
+existing validated browser event by job and conversation.
+The cron attempt measures local job handoff inside the running tick. The
+event worker also measures job lookup and possible enqueue as one interval.
+A separate stop reason records a rejected job lookup, a still-open quiet
+window, a busy conversation lock, full model slots or a failed claim. Manager
+open and stale-recovery launches have no webhook or cron label. A failed
+event launch can have a trigger timestamp without a worker entry. The save
+timestamp is taken after the inbound INSERT returns in autocommit. It is
+unavailable if that receipt was never saved. The aggregate counts committed
+results and usable drafts separately, and uses the first accepted browser
+visibility receipt for this job. Each interval reports its own sample size.
+
+
+The audit stores the text of the first successfully sent manual reply (plain
+text or a media caption) for a shown Sol draft when both texts can be redacted. A Qwen fallback, a generated
+recommendation that was never shown, and failed or suppressed sends do
+not enter this sample. The classifications are `accepted_exact` (explicit
+acceptance, equal sent text), `accepted_edited` (explicit acceptance, changed
+sent text), and `rejected_rewritten` (the manager sent independently without
+a recorded acceptance). Comparisons precede redaction. These describe the
+manager's use of the draft, without assigning blame to the model.
+
+The server-side command `php tools/manager_ghost_audit.php sample 20` reads a
+bounded sample for private evaluation. It has no HTTP/API route, scheduler or
+model call. Review the redacted sample before sharing it with an evaluator.
+Judge changes against the supplied facts and customer request. Classify them
+as factual or grounding corrections, missing answers or next steps, stylistic
+preference, mixed, or insufficient evidence. Use the context to substantiate
+a finding, and distinguish redacted or unavailable evidence from model error.

@@ -83,9 +83,11 @@ class ManagerOutboundService
             if($accepted!==null&&!self::calculationDispatchIdentity($c,$calculationIdentity))return false;
             $replyBoundary=ManagerReplyQueueService::captureSendBoundary($conversationId);
             $storedText = htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $ghostFence=self::ghostFence($projectKey,$conversationId,$managerId,$replyBoundary);
             $ok = $adapter->send($chatId, $storedText);
             if ($ok) {
                 $metadata=['project_key'=>$projectKey,ManagerReplyQueueService::SEND_BOUNDARY=>$replyBoundary];
+                if($ghostFence>0)$metadata[ManagerGhostAuditService::SEND_FENCE]=$ghostFence;
                 if ($aiDraftId !== null) {
                     require_once __DIR__ . '/ManagerAiDraftFeedbackService.php';
                     $feedback=ManagerAiDraftFeedbackService::forMessage($conversationId,$managerId,$projectKey,$aiDraftId,$text);
@@ -156,12 +158,14 @@ class ManagerOutboundService
         if($accepted!==null&&!self::calculationDispatchIdentity($c,$calculationIdentity))return false;
         $safeCaption=trim($caption)!==''?htmlspecialchars(trim($caption),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'';
         $replyBoundary=ManagerReplyQueueService::captureSendBoundary($conversationId);
+        $ghostFence=$safeCaption!==''?self::ghostFence($projectKey,$conversationId,$managerId,$replyBoundary):0;
         $ok=$adapter->sendMedia($c['external_chat_id'],$type,$filePath,$fileName,$mimeType,$safeCaption,$previewUrl);
         if($ok){
             $preview=$safeCaption!==''?$safeCaption:ConversationRecorder::attachmentPreview([['type'=>$type]]);
             $attachment=['type'=>$type,'name'=>$fileName,'mime_type'=>$mimeType];
             if(trim($previewUrl)!=='')$attachment['url']=trim($previewUrl);
             $metadata=['project_key'=>$projectKey,'attachments'=>[$attachment],ManagerReplyQueueService::SEND_BOUNDARY=>$replyBoundary];$nativeId=in_array($channel,['max','telegram'],true)?$adapter->lastExternalMessageId():'';
+            if($ghostFence>0)$metadata[ManagerGhostAuditService::SEND_FENCE]=$ghostFence;
             if($accepted!==null&&$nativeId!==''){
                 try{$accepted(['channel'=>$channel,'native_mid'=>$nativeId,'identity'=>$calculationIdentity,
                     'text'=>$preview,'metadata'=>$metadata,'initial_ai_text'=>null]);}
@@ -175,6 +179,15 @@ class ManagerOutboundService
             return true;
         }
         return self::recordFailure($conversationId,$managerId,$channel,(string)$c['project_key'],['media_type'=>$type],$adapter);
+    }
+
+    private static function ghostFence(string $project,int $cid,int $manager,array $boundary): int
+    {
+        if($project!=='anytour'||$boundary['customer_message_id']<=0)return 0;
+        try{
+            require_once __DIR__.'/ManagerGhostAuditService.php';
+            return ManagerGhostAuditService::fence(ConversationDb::connection(),$cid,$manager);
+        }catch(Throwable $ignored){return 0;}
     }
 
     private static function mediaNotDispatched(string $reason): bool

@@ -460,6 +460,75 @@ try {
     $pinnedReads=inboxNativeKeyReads($pdo,$before['sql'],$before['args']);
     echo 'PREVIEW_READS '.json_encode(['driver'=>'mysql','policy'=>'same_current_queue','candidate_rows'=>count($afterReads['rows']),'four_projections'=>$beforeReads['handler_read_key'],'one_join'=>$afterReads['handler_read_key'],'production_latency'=>null],JSON_THROW_ON_ERROR)."\n";
     echo 'TOTAL_POLICY_READS '.json_encode(['pinned_legacy_policy'=>$pinnedReads['handler_read_key'],'current_policy'=>$afterReads['handler_read_key'],'improvement_claimed'=>false],JSON_THROW_ON_ERROR)."\n";
+    // Experiment only: the full Mine query repeats the same legacy request
+    // timestamp in its projection, first-reply check (twice) and wait age.
+    // Materialize it once AFTER the original reply-ranked 200-candidate cap.
+    // Keep an independent reconstruction of the measured SQL and assert that
+    // the actual pipeline candidate loader uses precisely that variant.
+    $requestExpr="(SELECT MAX(er.created_at) FROM conversation_events er WHERE er.conversation_id=c.id AND er.event_type='waiting_manager')";
+    $innerStart='FROM (SELECT c.id,';
+    $innerEnd=') inbox_page JOIN conversations c ON c.id=inbox_page.id';
+    $fixedNow="CAST('2026-12-08 12:00:00' AS DATETIME)";
+    $requestBaseline=str_replace('NOW()',$fixedNow,$after['sql']);
+    if(substr_count($requestBaseline,$requestExpr)!==4||substr_count($requestBaseline,$innerStart)!==1||substr_count($requestBaseline,$innerEnd)!==1)
+        throw new RuntimeException('unreviewed_mine_request_projection_shape');
+    $requestOnce=str_replace($requestExpr,'inbox_page.manager_request_at',$requestBaseline);
+    $start=strpos($requestOnce,$innerStart)+strlen('FROM (');
+    $end=strpos($requestOnce,$innerEnd,$start);
+    $ranked=substr($requestOnce,$start,$end-$start);
+    $projected='SELECT ranked.id,ranked.awaiting_manager_reply,'.str_replace('er.conversation_id=c.id','er.conversation_id=ranked.id',$requestExpr)
+        .' AS manager_request_at FROM ('.$ranked.') ranked LIMIT 200';
+    $requestOnce=substr_replace($requestOnce,$projected,$start,$end-$start);
+    $pdo->resetEvidence();
+    $pipelineRows=ManagerConversationService::listPipelineCandidates(7,'mine','*');
+    $runtimeSql=str_replace('NOW()',$fixedNow,$pdo->listSql??'');
+    inboxNativeCheck('pipeline Mine executes the exact measured materialized request SQL',$runtimeSql===$requestOnce&&$pdo->listArgs===$after['args']);
+    inboxNativeCheck('pipeline Mine retains exact visible candidate IDs',array_column($pipelineRows,'id')===array_column($after['rows'],'id'));
+    $requestSqls=['before'=>$requestBaseline,'once'=>$runtimeSql];
+    $requestEvidence=[];$requestExpected=null;
+    foreach($requestSqls as $variant=>$sql){
+        $reads=inboxNativeKeyReads($pdo,$sql,$after['args']);
+        if($requestExpected===null)$requestExpected=$reads['rows'];
+        inboxNativeCheck('request timestamp experiment exact raw page '.$variant,$reads['rows']===$requestExpected&&count($reads['rows'])===200);
+        $requestEvidence[$variant]=['handler_read_key'=>$reads['handler_read_key'],'plan'=>inboxNativePlan($pdo,$sql,$after['args']),'samples_ms'=>[]];
+    }
+    // Alternate order. Exclude EXPLAIN and status reads from latency samples.
+    for($i=0;$i<7;++$i){
+        foreach($i%2===0?['before','once']:['once','before'] as $variant){
+            $started=hrtime(true);
+            $q=$pdo->prepare($requestSqls[$variant]);$q->execute($after['args']);$rows=$q->fetchAll();$q->closeCursor();
+            $requestEvidence[$variant]['samples_ms'][]=(hrtime(true)-$started)/1e6;
+            if($rows!==$requestExpected)throw new RuntimeException('request_timestamp_experiment_page_mismatch');
+        }
+    }
+    foreach($requestEvidence as &$entry){
+        $entry['median_ms']=round(inboxNativeMedian($entry['samples_ms']),3);
+        $entry['max_ms']=round(max($entry['samples_ms']),3);
+        $entry['samples']=count($entry['samples_ms']);unset($entry['samples_ms']);
+    }unset($entry);
+    echo 'MINE_REQUEST_TIMESTAMP_EXPERIMENT '.json_encode(['candidates'=>count($requestExpected),'exact_raw_rows'=>true,'baseline_expressions'=>4,'candidate_expressions'=>1,'variants'=>$requestEvidence,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+    inboxNativeCheck('request timestamp experiment preserves all manager state',inboxNativeReadState($pdo)===$initialReads&&$pdo->query('SELECT id,status,manager_id FROM conversations ORDER BY id')->fetchAll()===$businessBefore);
+
+    // Exercise NULL and multiple request timestamps, including a request after
+    // a manager response. Compare the entire raw projection, not only rank.
+    $pdo->beginTransaction();
+    try {
+        $rawIds=array_map('intval',array_column($requestExpected,'id'));
+        $pdo->prepare("DELETE FROM conversation_events WHERE conversation_id=? AND event_type='waiting_manager'")->execute([$rawIds[0]]);
+        $event->execute([$rawIds[1],'2026-10-13 00:00:00']);
+        $event->execute([$rawIds[1],'2026-10-14 00:00:00']);
+        foreach([['','',0],['','quote',1]] as [$managerFilter,$stage,$tagId]){
+            ManagerConversationService::list(7,'mine',200,'*',$managerFilter,$stage,$tagId);
+            $oldSql=str_replace('NOW()',$fixedNow,$pdo->listSql??'');$oldArgs=$pdo->listArgs;
+            ManagerConversationService::listPipelineCandidates(7,'mine','*',$managerFilter,$stage,$tagId);
+            $newSql=str_replace('NOW()',$fixedNow,$pdo->listSql??'');$newArgs=$pdo->listArgs;
+            $old=inboxNativeKeyReads($pdo,$oldSql,$oldArgs)['rows'];
+            $new=inboxNativeKeyReads($pdo,$newSql,$newArgs)['rows'];
+            inboxNativeCheck('materialized request preserves complete raw page with missing/repeated events and stage/tag scope '.$stage,$old===$new);
+        }
+    } finally { $pdo->rollBack(); }
+    inboxNativeCheck('pipeline request experiment leaves stored ownership and reads unchanged',inboxNativeReadState($pdo)===$initialReads&&$pdo->query('SELECT id,status,manager_id FROM conversations ORDER BY id')->fetchAll()===$businessBefore);
+
     // Two warmups each, then alternating order against exactly the same rows.
     for ($warm = 0; $warm < 2; ++$warm) foreach ([BaselineManagerConversationService::class,ManagerConversationService::class] as $class) inboxNativeRun($pdo,$class,$arguments);
     $samples = ['before'=>[],'after'=>[]]; $execSamples = $samples; $counts = $samples;
@@ -709,6 +778,108 @@ try {
                 'production_latency'=>null,'absolute_latency_gate'=>false,'production_speedup_claimed'=>false],JSON_THROW_ON_ERROR)."\n";
         }
     }
+
+    // Isolate long owned histories from all earlier compatibility fixtures.
+    // These are synthetic writes to the guarded empty loopback schema only.
+    $longIds=range(10000,10239);
+    $pdo->beginTransaction();
+    foreach($longIds as $cid){
+        $clock=strtotime('2026-10-15 09:00:00 UTC')+($cid-10000);
+        $at=gmdate('Y-m-d H:i:s',$clock);
+        $conversation->execute([$cid,1,'native-inbox',1,'max','manager','new',7,$at,gmdate('Y-m-d H:i:s',$clock+100),0]);
+        $event->execute([$cid,$at]);$requestId=(int)$pdo->lastInsertId();
+        $baseId=3000000+($cid-10000)*100;
+        for($part=1;$part<=60;$part++){
+            $kind=$part%3;$direction=$kind===1?'inbound':'outbound';$sender=$kind===1?'customer':($kind===2?'manager':'ai');
+            $meta=$sender==='manager'&&$part%2===0
+                ?json_encode([ManagerReplyQueueService::SEND_BOUNDARY=>['version'=>1,'customer_message_id'=>$baseId+$part-1,'request_event_id'=>$requestId]],JSON_THROW_ON_ERROR)
+                :($sender==='manager'&&$part%5===0?'invalid historic metadata':'{}');
+            $message->execute([$baseId+$part,$cid,$direction,$sender,'max','Synthetic long history '.$part,$meta,gmdate('Y-m-d H:i:s',$clock+$part)]);
+            if($part%10===0)$event->execute([$cid,gmdate('Y-m-d H:i:s',$clock+$part)]);
+        }
+        // Three independent cases: a late genuine inbound, a late request, or
+        // a legacy reply which resolves the newest request by timestamp.
+        if($cid%3===0)$message->execute([$baseId+61,$cid,'outbound','manager','max','Synthetic final reply','{}',gmdate('Y-m-d H:i:s',$clock+61)]);
+        elseif($cid%3===1)$message->execute([$baseId+61,$cid,'inbound','customer','max','Synthetic new question','{}',gmdate('Y-m-d H:i:s',$clock+61)]);
+        else $event->execute([$cid,gmdate('Y-m-d H:i:s',$clock+61)]);
+        // A later event ID with an older timestamp must not be lost by the aggregate.
+        if($cid%7===0)$event->execute([$cid,gmdate('Y-m-d H:i:s',$clock+5)]);
+    }
+    $pdo->commit();
+    $longArgs=[7,'mine',200,'native-inbox','','',0,['ids'=>$longIds]];
+    $longReference=inboxNativeRun($pdo,ManagerConversationService::class,$longArgs);
+    inboxNativeCheck('long owned cohort retains canonical bounded page',count($longReference['rows'])===200&&$longReference['metadata']===['candidate_count'=>200,'limit_reached'=>true]);
+    $longBefore=inboxNativeReadState($pdo);
+    $sql=$longReference['sql'];$binds=$longReference['args'];
+    // Compare the actual runtime aggregate to an independently reconstructed
+    // legacy request frontier. No alternate execution path in production.
+    $legacy=(new ReflectionMethod(ManagerReplyQueueService::class,'sentSql'))->invoke(null,'c',true);
+    $json=static fn(string $field):string=>"JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(ro.metadata_json) THEN ro.metadata_json ELSE '{}' END,'$.".ManagerReplyQueueService::SEND_BOUNDARY.".".$field."'))";
+    $present=$json('version');$cutoff=$json('request_event_id');
+    $candidate="COALESCE((SELECT GREATEST(COALESCE(sb.explicit_cutoff,0),COALESCE((SELECT MAX(re.id) FROM conversation_events re WHERE re.conversation_id=c.id AND re.event_type='waiting_manager' AND re.created_at<=sb.legacy_created_at),0)) FROM (SELECT MAX(CASE WHEN $present IS NULL THEN ro.created_at END) AS legacy_created_at,MAX(CASE WHEN $present=1 THEN CAST(COALESCE($cutoff,0) AS UNSIGNED) ELSE 0 END) AS explicit_cutoff FROM messages ro WHERE ro.conversation_id=c.id AND ro.direction='outbound' AND ro.sender_type='manager') sb),0)";
+    if(ManagerReplyQueueService::supportsCorrelatedBoundary($pdo)){
+        $alternative=$sql;
+        $sql=str_replace($candidate,$legacy,$alternative,$replaced);
+        inboxNativeCheck('runtime Mine uses the independently measured aggregate in rank and wait clock',$replaced===2&&strpos($alternative,$legacy)===false);
+    }else{
+        $alternative=str_replace($legacy,$candidate,$sql,$replaced);
+        inboxNativeCheck('unsupported engine keeps the legacy request frontier',$replaced>0);
+    }
+    $sql=str_replace('NOW()',$fixedNow,$sql);
+    $alternative=str_replace('NOW()',$fixedNow,$alternative);
+    $clockExpression='(CASE WHEN inbox_page.awaiting_manager_reply=1 THEN '.ManagerReplyQueueService::pendingWaitStartedSql('c',true,ManagerReplyQueueService::supportsCorrelatedBoundary($pdo)).' ELSE NULL END)';
+    $withoutClock=str_replace($clockExpression,'NULL',$sql,$clockReplaced);
+    inboxNativeCheck('captured Mine SQL contains exactly one display wait clock',$clockReplaced===1);
+    $runRaw=static function(string $statement,array $params)use($pdo):array{
+        $started=hrtime(true);$q=$pdo->prepare($statement);$q->execute($params);$rows=$q->fetchAll();$q->closeCursor();
+        return ['rows'=>$rows,'ms'=>(hrtime(true)-$started)/1e6];
+    };
+    $measureLong=static function()use($pdo,$sql,$binds,$alternative,$runRaw,$longReference,$longArgs,$withoutClock):array{
+        $oracle=$runRaw($sql,$binds)['rows'];
+        // Use the last 100 too: no assumption that the first 100 are the
+        // final task-ranked page. Retain the selected candidate's reply flag.
+        $page=array_slice($oracle,-100);
+        $pendingIds=array_map('intval',array_column(array_values(array_filter($page,static fn($r)=>!empty($r['awaiting_manager_reply']))),'id'));
+        $complete=static function()use($pdo,$runRaw,$withoutClock,$binds,$pendingIds):array{
+            $started=hrtime(true);$rows=array_slice($runRaw($withoutClock,$binds)['rows'],-100);
+            $byId=[];
+            if($pendingIds){
+                $in=implode(',',array_fill(0,count($pendingIds),'?'));
+                $q=$pdo->prepare('SELECT c.id,'.ManagerReplyQueueService::pendingWaitStartedSql('c',true,ManagerReplyQueueService::supportsCorrelatedBoundary($pdo)).' AS reply_wait_started_unix FROM conversations c WHERE c.id IN ('.$in.')');
+                $q->execute($pendingIds);$byId=array_column($q->fetchAll(),'reply_wait_started_unix','id');$q->closeCursor();
+            }
+            foreach($rows as &$row)$row['reply_wait_started_unix']=$byId[(int)$row['id']]??null;unset($row);
+            return ['rows'=>$rows,'ms'=>(hrtime(true)-$started)/1e6];
+        };
+        $variants=['current'=>static fn()=>$runRaw($sql,$binds),'frontier'=>static fn()=>$runRaw($alternative,$binds),'deferred_clock'=>$complete];
+        $times=['current'=>[],'frontier'=>[],'deferred_clock'=>[]];
+        for($sample=0;$sample<9;$sample++){
+            $order=array_keys($variants);if($sample%2)$order=array_reverse($order);
+            foreach($order as $key){
+                $result=$variants[$key]();
+                if($result['rows']!==($key==='deferred_clock'?$page:$oracle))throw new RuntimeException('FAIL long Mine variant changes projected rows '.$key);
+                $times[$key][]=$result['ms'];
+            }
+        }
+        $actual=inboxNativeRun($pdo,ManagerConversationService::class,$longArgs);
+        if($actual['rows']!==$longReference['rows']||$actual['metadata']!==$longReference['metadata'])throw new RuntimeException('FAIL long Mine index changes authorized service page');
+        $stats=[];foreach($times as $key=>$values){sort($values);$stats[$key]=['median_ms'=>round($values[4],3),'max_ms'=>round(max($values),3)];}
+        $plans=['current'=>inboxNativePlan($pdo,$sql,$binds),'frontier'=>inboxNativePlan($pdo,$alternative,$binds)];
+        return ['samples_per_variant'=>9,'candidate_rows'=>count($oracle),'hydrated_rows'=>count($page),'deferred_pending_clocks'=>count($pendingIds),'timing'=>$stats,'plans'=>$plans];
+    };
+    if(ManagerReplyQueueService::supportsCorrelatedBoundary($pdo)){
+        $longBaseline=$measureLong();
+        $pdo->exec('CREATE INDEX fixture_inbox_sender ON messages(conversation_id,sender_type,direction,id)');
+        $longSender=$measureLong();
+        $pdo->exec('CREATE INDEX fixture_inbox_event ON conversation_events(conversation_id,event_type,created_at,id)');
+        $longCombined=$measureLong();
+        $pdo->exec('DROP INDEX fixture_inbox_event ON conversation_events');
+        $pdo->exec('DROP INDEX fixture_inbox_sender ON messages');
+        $longRestored=$measureLong();
+        inboxNativeCheck('long-history frontier and deferred wait clock preserve exact native projections with each index variant',inboxNativeReadState($pdo)===$longBefore);
+        echo 'LONG_MINE_QUERY_EXPERIMENT '.json_encode(['conversations'=>count($longIds),'messages_per_conversation'=>60,'baseline'=>$longBaseline,'sender_index'=>$longSender,'combined_indexes'=>$longCombined,'restored'=>$longRestored,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+    }
+
     echo 'EVIDENCE ' . json_encode(['scope'=>'synthetic_native_service_list','base_sha'=>'bc9d104b1f9619d5d6cbb0a7ee05dced06376abf',
         'owned_fixture_rows'=>count(array_filter($fixtures,static fn(array $f):bool=>$f['project']==='native-inbox'&&$f['owner']===7&&$f['status']==='manager'&&!$f['isTest'])),
         'sample_count_each'=>20,'order'=>'alternating','cache_state'=>'two_warmups_each_uncontrolled_server_cache','result_sha256'=>hash('sha256',json_encode([$before['rows'],$before['metadata']],JSON_THROW_ON_ERROR)),

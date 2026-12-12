@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../services/ProjectConfig.php';
 require_once __DIR__.'/../services/VirtualReplySourceReader.php';
+require_once __DIR__.'/../services/AnyTourArchiveBenchmarkCheckpoint.php';
 
 $passed = 0; $failed = 0;
 function sourceCheck(string $name, bool $ok): void {
@@ -477,6 +478,322 @@ sourceCheck('technical archive permission failures stay sanitized and close the 
 require_once __DIR__.'/fixtures/virtual_reply_exposure.php';
 $sharedExposure=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 virtualReplyExposureAssertions($sharedExposure,'sourceCheck');
+
+
+$benchmarkDb = sourceDb();
+$benchmarkDb->exec('INSERT INTO telegram_archive_accounts VALUES ("anytour","archive",101,"second",1,1,7);
+    INSERT INTO telegram_dialogue_connections VALUES ("anytour","archive","second",101,1)');
+$benchmarkReader = new VirtualReplySourceReader($benchmarkDb);
+$secret = str_repeat('k', 32);
+$evalChats = [];
+$trainChat = 0;
+for ($peer = 2000; count($evalChats) < 29 || $trainChat === 0; $peer++) {
+    $alias = VirtualReplySamplingIdentity::archive((string)$peer, 'Тур')['identity_keys'][0];
+    if (AnyTourArchiveBenchmarkPilot::evalPeer($alias, $secret)) {
+        $evalChats[] = $peer;
+    } else {
+        $trainChat = $peer;
+    }
+}
+$history = ['source_kind' => 'desktop_import', 'bot_key' => null, 'connection_id' => null];
+$caseAt = 1792490400;
+$unsafe = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур в "@ab"', $caseAt, $history, 'anytour', 100, $evalChats[0]);
+sourceArchive($benchmarkDb, 2, 'manager', 'Подберу варианты.', $caseAt + 1, $history, 'anytour', 100, $evalChats[0]);
+sourceArchive($benchmarkDb, 3, 'customer', 'Хочу тур на июнь', $caseAt + 2, $history, 'anytour', 100, $evalChats[0]);
+sourceArchive($benchmarkDb, 4, 'manager', 'Уточню, контакт @ab', $caseAt + 3, $history, 'anytour', 100, $evalChats[0]);
+$withheld = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур на следующие выходные', $caseAt, $history, 'anytour', 100, $trainChat);
+sourceArchive($benchmarkDb, 2, 'manager', 'Посмотрю варианты.', $caseAt + 1, $history, 'anytour', 100, $trainChat);
+$scenario = [
+    ['Хочу тур в Египет', []],
+    ['Поменялись даты на 15 июня', []],
+    ['Трансфер входит?', []],
+    ['Посмотрите подборку https://qui-quo.ru/s/example', []],
+    ['Спасибо!', []],
+];
+$questionIds = [];
+foreach (range(0, 3) as $round) {
+    foreach ($scenario as $i => [$question, $extra]) {
+        $chat = $evalChats[1 + $round * count($scenario) + $i];
+        $id = sourceArchive($benchmarkDb, 10, 'customer', $question, $caseAt, $history + $extra, 'anytour', 100, $chat);
+        $questionIds[] = $id;
+        sourceArchive($benchmarkDb, 11, 'bot', 'Вижу ваше сообщение.', $caseAt + 1, $history, 'anytour', 100, $chat);
+        sourceArchive($benchmarkDb, 12, 'manager', "Подберу варианты.\nС уважением, Анна", $caseAt + 2, $history, 'anytour', 100, $chat);
+        if ($round === 0 && $i === 0) {
+            sourceArchive($benchmarkDb, 10, 'customer', $question, $caseAt, $history, 'anytour', 101, $chat);
+            sourceArchive($benchmarkDb, 12, 'manager', 'Дубликат архивной пары.', $caseAt + 2, $history, 'anytour', 101, $chat);
+        }
+    }
+}
+$allowedPeer = static fn(string $peer): bool => AnyTourArchiveBenchmarkPilot::evalPeer($peer, $secret);
+$first = $benchmarkReader->archiveBenchmarkPair($questionIds[0], $allowedPeer);
+sourceCheck('benchmark pair stops the frozen prefix before the observed manager answer',
+    $first['human_manager_reply'] === "Подберу варианты.\nС уважением, Анна"
+    && count($first['payload']['messages']) === 1
+    && !isset($benchmarkReader->snapshot('telegram_archive', $questionIds[0])['human_manager_reply']));
+sourceCheck('benchmark pair does not retrieve the answer outside the eval peer split',
+    !isset($benchmarkReader->archiveBenchmarkPair($withheld, $allowedPeer)['human_manager_reply']));
+
+$readBenchmark = static function (int $id) use ($benchmarkReader, $allowedPeer, $questionIds): ?array {
+    $source = $benchmarkReader->archiveBenchmarkPair($id, $allowedPeer);
+    if ($source !== null && $id === $questionIds[0]) {
+        $source['payload']['origin_post'] = [
+            'title' => 'Подбор @fixture_post',
+            'caption' => 'Связь +7 (900) 000-00-00',
+            'source_id' => 'PRIVATE_POST_SOURCE',
+        ];
+        $source['payload']['verified_company_facts'] = [
+            ['text' => 'Справки person@example.test', 'source' => 'PRIVATE_FACT_SOURCE'],
+        ];
+    }
+    return $source;
+};
+$pilot = AnyTourArchiveBenchmarkPilot::collect(
+    static fn(int $after, int $limit): array => $benchmarkReader->scan('telegram_archive', $after, $limit),
+    $readBenchmark, $secret, 20
+);
+sourceCheck('synthetic pilot meets all five quotas with disjoint peers',
+    $pilot['summary']['accepted'] === 20 && $pilot['summary']['stop'] === 'quota_reached'
+    && array_values($pilot['summary']['categories']) === [4,4,4,4,4]
+    && $pilot['summary']['rejected']['redaction'] === 2 && $pilot['summary']['rejected']['duplicate_peer'] === 1
+    && $pilot['summary']['rejected']['future_train'] === 1);
+$line = ManagerQwenShadowLedger::json($pilot['rows'][0]);
+$restored = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+$firstInput = json_decode($restored['frozen_payload'][1]['content'], true, 16, JSON_THROW_ON_ERROR);
+sourceCheck('benchmark redacts and allowlists the origin post and company facts',
+    $firstInput['origin_post'] === ['title'=>'Подбор [аккаунт скрыт]', 'caption'=>'Связь [телефон скрыт]', 'current_offer_verified'=>false]
+    && $firstInput['verified_company_facts'] === ['Справки [email скрыт]']
+    && !str_contains($line, 'PRIVATE_'));
+sourceCheck('serialized rows hide original identifiers and isolate the actual answer from the model',
+    array_keys($restored) === ['case_id','category','frozen_payload','human_manager_reply']
+    && preg_match('/\A[a-f0-9]{64}\z/D', $restored['case_id']) === 1
+    && !str_contains($line, 'message_id') && !str_contains($line, 'chat_id') && !str_contains($line, 'account_id')
+    && !str_contains($line, 'Анна') && str_contains($restored['human_manager_reply'], '[имя скрыто]')
+    && !str_contains(ManagerQwenShadowLedger::json($restored['frozen_payload']), 'Подберу варианты'));
+echo 'ARCHIVE_BENCHMARK_SYNTHETIC ' . ManagerQwenShadowLedger::json($pilot['summary']) . "\n";
+
+// A synthetic scan makes the time boundary deterministic while exercising the same checkpoint as APP.
+$resumeRows = [];
+$fixturePeers = [];
+for ($number = 1; count($fixturePeers) < 52; $number++) {
+    $fixturePeer = hash('sha256', 'archive-resume-fixture-' . $number);
+    if (AnyTourArchiveBenchmarkPilot::evalPeer($fixturePeer, $secret)) $fixturePeers[] = $fixturePeer;
+}
+$fixture = static function (int $id, string $peer, string $category, string $text) use ($first): array {
+    $source = $first;
+    $source['source_id'] = $id;
+    $source['sampling']['identity_keys'] = [$peer];
+    $source['sampling']['kind'] = $category === 'no_contact' ? 'social' : 'question';
+    $source['payload']['cutoff']['native_message_id'] = (string) $id;
+    $source['payload']['history_incomplete'] = $category === 'incomplete';
+    $focal = &$source['payload']['messages'][0];
+    $focal['id'] = $id;
+    $focal['text'] = $text;
+    return $source;
+};
+$resumeRows[1] = $fixture(1, $fixturePeers[0], 'details', 'Сколько стоит трансфер?');
+$resumeRows[2] = $fixture(2, $fixturePeers[1], 'details', 'Входит питание?');
+// Different source step in the same canonical dialogue.
+$resumeRows[3] = $fixture(3, $fixturePeers[0], 'details', 'Ещё вопрос?');
+$topics = [
+    'details' => 'У моря, пожалуйста.',
+    'initial_request' => 'Хочу тур',
+    'changed_requirements' => 'Теперь хотим другие даты',
+    'incomplete' => 'Посмотрите описание',
+    'no_contact' => 'Спасибо',
+];
+$id = 4;
+foreach ($topics as $category => $text) {
+    for ($i = 0; $i < 9; $i++, $id++) {
+        $resumeRows[$id] = $fixture($id, $fixturePeers[$id - 2], $category, $text);
+    }
+}
+$scanCursors = [];
+$scanFixture = static function (int $after, int $limit) use ($resumeRows, &$scanCursors): array {
+    $scanCursors[] = $after;
+    $ids = array_values(array_filter(array_keys($resumeRows), static fn(int $id): bool => $id > $after));
+    return ['source_ids' => array_slice($ids, 0, $limit), 'has_more' => count($ids) > $limit];
+};
+$readFixture = static fn(int $id): array => $resumeRows[$id];
+$clockCalls = 0;
+$clock = static function () use (&$clockCalls): int {
+    return ++$clockCalls >= 5 ? 30_000_000_000 : 0;
+};
+$firstTick = AnyTourArchiveBenchmarkPilot::collect($scanFixture, $readFixture, $secret, 40, 0, [], $clock);
+sourceCheck('first tick pauses after two cases at the 30 second boundary',
+    $firstTick['after'] === 2 && $firstTick['summary']['accepted'] === 2
+    && $firstTick['summary']['stop'] === 'scan_budget');
+
+$fixtureDir = realpath(sys_get_temp_dir()) . '/benchmark-resume-' . bin2hex(random_bytes(6));
+$legacyDir = $fixtureDir . '/legacy';
+$oldUmask = umask(0077);
+mkdir($fixtureDir, 0700);
+mkdir($legacyDir, 0700);
+try {
+    $contract = AnyTourArchiveBenchmarkCheckpoint::contract($secret);
+    $checkpoint = new AnyTourArchiveBenchmarkCheckpoint($fixtureDir, $contract, 40);
+    $checkpoint->commit($checkpoint->load(false), $firstTick);
+    $firstState = file_get_contents($fixtureDir . '/state.json');
+    $checkpointRefuses = static function (callable $action, string $reason): bool {
+        try {
+            $action();
+        } catch (RuntimeException $error) {
+            return $error->getMessage() === $reason;
+        }
+        return false;
+    };
+    sourceCheck('starting without resume refuses existing JSONL',
+        $checkpointRefuses(static fn() => $checkpoint->load(false), 'benchmark_output_exists'));
+    $incompatible = new AnyTourArchiveBenchmarkCheckpoint($fixtureDir, str_repeat('f', 64), 40);
+    sourceCheck('resume refuses a changed selection or redaction contract',
+        $checkpointRefuses(static fn() => $incompatible->load(true), 'benchmark_contract_changed'));
+    $saved = $checkpoint->load(true);
+    $scanCursors = [];
+    $finished = AnyTourArchiveBenchmarkPilot::collect(
+        $scanFixture, $readFixture, $secret, 40, $saved['state']['last_scanned_id'], $saved['state']['cases']
+    );
+    sourceCheck('resume starts strictly after the checkpoint and fills all five quotas',
+        $scanCursors[0] === 2 && $finished['summary']['accepted'] === 38
+        && $finished['summary']['total_accepted'] === 40 && $finished['summary']['stop'] === 'quota_reached'
+        && array_values($finished['summary']['total_categories']) === [8, 8, 8, 8, 8]
+        && $finished['summary']['rejected']['duplicate_peer'] === 1);
+    sourceCheck('fallback details are counted within the quota of eight',
+        $finished['summary']['total_details_fallback'] === 6 && $finished['summary']['rejected']['quota_full'] > 0);
+
+    $checkpoint->commit($saved, $finished);
+    // Recreate the precise persistent state of an interruption after JSONL replacement.
+    $nextState = file_get_contents($fixtureDir . '/state.json');
+    file_put_contents($fixtureDir . '/state.pending.json', $nextState);
+    file_put_contents($fixtureDir . '/state.json', $firstState);
+    $recovered = $checkpoint->load(true);
+    sourceCheck('resume reconciles JSONL already written before interruption',
+        count($recovered['state']['cases']) === 40 && $recovered['state']['last_scanned_id'] === $finished['after']
+        && str_starts_with($recovered['bytes'], $saved['bytes']) && !is_file($fixtureDir . '/state.pending.json'));
+
+    $legacy = new AnyTourArchiveBenchmarkCheckpoint($legacyDir, $contract, 40);
+    $legacyPath = $legacyDir . '/' . $saved['state']['filename'];
+    file_put_contents($legacyPath, $saved['bytes']);
+    $unbound = $legacy->load(true);
+    $bound = AnyTourArchiveBenchmarkPilot::collect(
+        $scanFixture, $readFixture, $secret, 40, $unbound['state']['legacy_after'], $unbound['state']['cases']
+    );
+    $legacy->commit($unbound, $bound);
+    $migrated = $legacy->load(true);
+    $replayed = AnyTourArchiveBenchmarkPilot::collect(
+        $scanFixture, $readFixture, $secret, 40, $migrated['state']['last_scanned_id'], $migrated['state']['cases']
+    );
+    $legacy->commit($migrated, $replayed);
+    $finalLegacy = $legacy->load(true);
+    sourceCheck('legacy resume preserves both original rows and binds peers before accepting new rows',
+        $bound['summary']['stop'] === 'legacy_reconciled' && $bound['rows'] === []
+        && $migrated['bytes'] === $saved['bytes'] && $migrated['state']['last_scanned_id'] === 0
+        && $replayed['summary']['rejected']['duplicate_peer'] === 3 && $replayed['summary']['total_accepted'] === 40
+        && str_starts_with($finalLegacy['bytes'], $saved['bytes']));
+} finally {
+    foreach ([$legacyDir, $fixtureDir] as $directory) {
+        foreach (glob($directory . '/*') as $path) unlink($path);
+        rmdir($directory);
+    }
+    umask($oldUmask);
+}
+
+$currentQuestion = sourceArchive($benchmarkDb, 1, 'customer', 'Хочу тур в Анталью', $caseAt, $history, 'anytour', 100, 8001);
+sourceArchive($benchmarkDb, 2, 'customer', 'Поменялись даты', $caseAt + 1, $history, 'anytour', 100, 8001);
+sourceArchive($benchmarkDb, 3, 'manager', 'Ответ уже на новые даты.', $caseAt + 2, $history, 'anytour', 100, 8001);
+sourceCheck('a later customer turn prevents assignment of the later manager answer',
+    !isset($benchmarkReader->archiveBenchmarkPair($currentQuestion, static fn(): bool => true)['human_manager_reply']));
+
+
+$contactRedacted = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark(
+    "Анны Сергея Иванова\nСергей\n+79000000000\nИмя - Татьяна.\nvisitor@example.test"
+);
+sourceCheck('contact names with inflection, standalone name lines and dash labels are hidden',
+    is_string($contactRedacted) && str_contains($contactRedacted, '[телефон скрыт]')
+    && str_contains($contactRedacted, '[email скрыт]')
+    && !preg_match('~Анны|Серге[йя]|Иванова|Татьяна~u', $contactRedacted));
+$places = ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark("Турция Анталья, вылет из Москвы, +79000000000");
+sourceCheck('public tourism locations are allowed in contact messages',
+    $places === 'Турция Анталья, вылет из Москвы, [телефон скрыт]');
+sourceCheck('unknown title-case contact pairs and overlapping non-places fail closed',
+    ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Неизвестный Спутник, visitor@example.test') === null
+    && ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Турция Анталья Неизвестный, visitor@example.test') === null
+    && ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark("Неизвестный\nСпутник\nvisitor@example.test") === null);
+sourceCheck('birth date triggers the contact name check',
+    ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark('Анна Сергей, дата рождения: 12.02.1991')
+        === '[имя скрыто], дата рождения: [дата рождения скрыта]');
+
+$diagnosticIds = [];
+foreach (range(21, 28) as $index) {
+    $metadata = $index === 27 ? [] : $history;
+    $diagnosticIds[] = sourceArchive($benchmarkDb, 10, 'customer', 'Хочу тур на июнь', $caseAt, $metadata, 'anytour', 100, $evalChats[$index]);
+}
+$chat = $evalChats[21];
+sourceArchive($benchmarkDb, 11, 'manager', 'Здравствуйте!', $caseAt + 1, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 12, 'manager', 'На сколько ночей подобрать тур?', $caseAt + 2, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 13, 'customer', 'На десять ночей', $caseAt + 3, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 14, 'manager', 'Ответ уже на новые условия.', $caseAt + 4, $history, 'anytour', 100, $chat);
+sourceArchive($benchmarkDb, 11, 'manager', 'Здравствуйте! 👋', $caseAt + 1, $history, 'anytour', 100, $evalChats[22]);
+sourceArchive($benchmarkDb, 11, 'bot', 'Вижу ваше сообщение.', $caseAt + 1, $history, 'anytour', 100, $evalChats[23]);
+sourceArchive($benchmarkDb, 11, 'manager', '', $caseAt + 1, $history + ['attachments' => [['type' => 'photo']]], 'anytour', 100, $evalChats[24]);
+sourceArchive($benchmarkDb, 11, 'manager', 'Неподтверждённый ответ.', $caseAt + 1, $history + ['sender_id' => '999'], 'anytour', 100, $evalChats[25]);
+sourceArchive($benchmarkDb, 11, 'customer', 'Новый вопрос до ответа.', $caseAt + 1, $history, 'anytour', 100, $evalChats[26]);
+sourceArchiveEdit($benchmarkDb, $diagnosticIds[7], ['is_deleted' => true]);
+
+$diagnostics = AnyTourArchiveBenchmarkPilot::collect(
+    static fn(int $after): array => ['source_ids' => $after === 0 ? $diagnosticIds : [], 'has_more' => false],
+    static function (int $id) use ($benchmarkReader, $allowedPeer): array {
+        $reason = null;
+        return $benchmarkReader->archiveBenchmarkPair($id, $allowedPeer, $reason) ?? ['benchmark_ineligible_reason' => $reason];
+    },
+    $secret, 40
+);
+sourceCheck('a human reply joins confirmed text within the inbound boundary',
+    array_column($diagnostics['rows'], 'human_manager_reply') === ["Здравствуйте!\nНа сколько ночей подобрать тур?"]);
+sourceCheck('greeting-only reply is excluded without counting as no-pair',
+    $diagnostics['summary']['accepted'] === 1 && $diagnostics['summary']['rejected']['greeting_only_reply'] === 1
+    && $diagnostics['summary']['rejected']['no_pair'] === 4 && $diagnostics['summary']['rejected']['ineligible'] === 2);
+$expectedReasons = array_fill_keys(['no_pair_bot_reply','no_pair_non_text','no_pair_unverified_sender',
+    'no_pair_no_outbound','ineligible_live_source','ineligible_missing_or_deleted'], 1);
+sourceCheck('pilot counts mutually exclusive pairing and eligibility reasons',
+    array_filter($diagnostics['summary']['rejection_details']) == $expectedReasons);
+
+
+$qualityCases = [];
+$qualityQuestions = [
+    'Добрый день, есть что-то недорогое на каникулы?',
+    'Можно у вас попросить рассчитать и подобрать тур?',
+    'Можете подобрать отели в Египте?',
+    'Какие туры порекомендуете за 150000 рублей?',
+    'Сколько стоит этот тур, можете подобрать даты?',
+    'Хочу тур в Египет',
+    'Хочу тур в Таиланд',
+    'Трансфер входит?',
+];
+foreach ($qualityQuestions as $index => $questionText) {
+    $id = 1000 + $index;
+    $source = $fixture($id, $fixturePeers[$index], 'details', $questionText);
+    $source['human_manager_reply'] = 'Уточню условия и подберу варианты.';
+    $qualityCases[$id] = $source;
+}
+$prior = $qualityCases[1004]['payload']['messages'][0];
+$prior['id'] = 999;
+$prior['sender_type'] = 'manager';
+$prior['text'] = 'Отправляю вариант тура.';
+array_unshift($qualityCases[1004]['payload']['messages'], $prior);
+$prior['text'] = 'Подскажите, пожалуйста, даты вылета.';
+array_unshift($qualityCases[1001]['payload']['messages'], $prior);
+$qualityCases[1005]['human_manager_reply'] = 'Подобрала вариант, подробнее https://qui-quo.ru/s/example';
+$qualityCases[1006]['human_manager_reply'] = 'Тур доступен, [стоимость скрыта].';
+$qualityCases[1007]['human_manager_reply'] = 'Трансфер входит, описание отеля https://example.test/description.';
+$quality = AnyTourArchiveBenchmarkPilot::collect(
+    static fn(int $after): array => ['source_ids' => $after === 0 ? array_keys($qualityCases) : [], 'has_more' => false],
+    static fn(int $id): array => $qualityCases[$id],
+    $secret, 40
+);
+sourceCheck('initial tour requests outrank question-mark details until the manager has made an offer',
+    array_column($quality['rows'], 'category') === ['initial_request','initial_request','initial_request','initial_request','details','details']);
+sourceCheck('redacted offer links and hidden prices remove the whole case, ordinary links may remain masked',
+    $quality['summary']['accepted'] === 6 && $quality['summary']['rejected']['hidden_offer_reply'] === 2
+    && str_contains($quality['rows'][5]['human_manager_reply'], '[ссылка не прочитана]'));
 
 echo "Virtual reply source regression: {$passed} passed, {$failed} failed\n";
 exit($failed ? 1 : 0);

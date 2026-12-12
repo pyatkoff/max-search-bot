@@ -422,7 +422,8 @@ check(set(tail_events) == {'workflow_run', 'workflow_dispatch', 'push'}, 'only t
 terminal_branches = ['ops/recover-pr1505-terminal-20261112', 'ops/recover-pr1529-terminal-20261113',
                      'ops/recover-pr1597-terminal-20261117', 'ops/recover-pr1643-terminal-20261121',
                      'ops/recover-pr1701-terminal-20261125', 'ops/recover-pr1720-terminal-20261125',
-                     'ops/recover-pr1785-terminal-20261128']
+                     'ops/recover-pr1785-terminal-20261128', 'ops/recover-pr1921-terminal-20261208',
+                     'ops/recover-pr1973-terminal-20261210']
 check(tail_events['push'] == {'branches': terminal_branches}, 'terminal continuations use only the fixed owner branches, no timer')
 recovery = tail_workflow['jobs']['release-slot-recovery']
 check(recovery['if'] == "github.event_name == 'push' && (" +
@@ -477,13 +478,40 @@ check('release-slot-close:v1' in (root/'docs/RELEASE_PRIORITY.md').read_text(),
       'single existing publisher opt-in is documented')
 
 
-# Installation and verification retain the existing job count and serialization.
+# CORE retains its original proof jobs; UI source refs have a separate, read-only router.
 deployment = load('deploy.yml')
 dj = deployment['jobs']
-check(set(dj) == {'verify-inventory','verify-syntax','verify-groups','deploy','verify'},
-      'no new release queue or job identifiers')
-check(dj['deploy']['needs'] == ['verify-inventory','verify-syntax','verify-groups']
-      and dj['deploy']['if'] == 'always()', 'source aggregate cannot skip a missing group')
+core_jobs = {'verify-inventory','verify-syntax','verify-groups','deploy','verify'}
+check(set(dj) == core_jobs, 'CORE keeps only its canonical deployment proof jobs')
+deployment_events = deployment.get('on', deployment.get(True))
+check(deployment_events == {'push': {'branches': ['main']}, 'workflow_dispatch': None}
+      and deployment['concurrency'] == {'group':'production-deploy','cancel-in-progress':False},
+      'only main can use the CORE concurrency group')
+check(dj['verify-syntax']['if'] == "github.ref == 'refs/heads/main'"
+      and dj['deploy']['needs'] == ['verify-inventory','verify-syntax','verify-groups']
+      and dj['deploy']['if'] == "always() && github.ref == 'refs/heads/main'",
+      'CORE retains its fatal source aggregate and stays outside Manager2 requests')
+routing = load('manager2-ui-route.yml')
+routing_events = routing.get('on', routing.get(True))
+rj = routing['jobs']
+check(routing_events == {'push': {'branches': ['manager2-release/pr-*']}}
+      and routing['concurrency'] == {'group':'manager2-release-routing','cancel-in-progress':False}
+      and set(rj) == {'manager2-source','manager2-package'}
+      and all(level == 'read' for level in routing['permissions'].values()),
+      'Manager2 uses its own reviewed source refs and read-only routing group')
+check(rj['manager2-package']['needs'] == 'manager2-source'
+      and rj['manager2-package']['uses'] == './.github/workflows/manager2-ui-package.yml'
+      and rj['manager2-package']['with']['action'] == 'package'
+      and 'secrets' not in rj['manager2-package']
+      and 'write' not in rj['manager2-package']['permissions'].values(),
+      'routing may build one reviewed Manager2 package without production access')
+manager2_release = load('manager2-ui-package.yml')
+manager2_publish = manager2_release['jobs']['publish']
+check(manager2_publish['concurrency'] == {'group':'manager2-ui-activation','cancel-in-progress':False}
+      and "github.event_name == 'workflow_dispatch'" in manager2_publish['if']
+      and "github.ref == 'refs/heads/main'" in manager2_publish['if']
+      and "needs.package.result == 'success'" in manager2_publish['if'],
+      'only the separate manual versioned workflow can activate a verified artifact')
 check(dj['deploy']['steps'][0]['name'] == 'Require the complete deployment verification'
       and 'test "$GITHUB_RUN_ATTEMPT" = 1' in dj['deploy']['steps'][0]['run'],
       'installer replay stopped before checkout or protected access')
@@ -591,8 +619,8 @@ check('MAX_SEARCH_APPLY_AI_PROFILE' not in json.dumps(dj['verify'])
       'verification does not repeat installer mutations or export')
 check('--check-only' in next(s for s in vs if s.get('id') == 'check')['run'],
       'verification uses read-only log boundary checks')
-for job in dj.values():
-    for step in job['steps']:
+for job in (*dj.values(), *manager2_release['jobs'].values()):
+    for step in job.get('steps', []):
         if 'run' in step:
             check(subprocess.run(['bash','-n'],input=step['run'],text=True,capture_output=True).returncode == 0,
                   'actual deployment shell syntax: '+step.get('name','unnamed'))
@@ -602,17 +630,38 @@ for filename in ['max-tls-preflight.yml','max-production-health.yml','telegram-p
     w = load(filename)
     check("format('deploy-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt)" in w['run-name'],
           'exact upstream attempt metadata: '+filename)
+telegram_health = load('telegram-production-health.yml')
+telegram_health_run = next(s for s in telegram_health['jobs']['inspect']['steps']
+                           if s.get('name') == 'Inspect Telegram webhook and exercise real controller smoke')['run']
+check('for attempt in 1 2 3' in telegram_health_run and 'sleep 10' in telegram_health_run
+      and telegram_health_run.count('telegram_webhook_status.php') == 1
+      and 'pending_update_count": 0' in telegram_health_run,
+      'Telegram health permits only three bounded read-only backlog observations')
 tls_continuation = load('max-tls-preflight.yml')
 tls_events = tls_continuation.get('on',tls_continuation.get(True))
 check(set(tls_events) == {'push','workflow_run','workflow_dispatch'}, 'TLS continuation adds no timer or new workflow')
-check(tls_events['push'] == {'branches':['ops/recover-pr1505-terminal-20261112']}, 'TLS has only the same fixed native continuation branch')
-check(tls_continuation['permissions'] == {'contents':'read','actions':'read'}, 'TLS gate gains no write capability')
+check(tls_events['push'] == {'branches':['ops/recover-pr1505-terminal-20261112', 'ops/recover-pr1921-terminal-20261208']}, 'TLS has only the same fixed native continuation branch')
+check(tls_continuation['permissions'] == {'contents':'read','actions':'read','issues':'read','pull-requests':'read'}, 'TLS gate gains no write capability')
 tls_steps = tls_continuation['jobs']['strict-tls-preflight']['steps']
 check(next(s for s in tls_steps if s.get('id') == 'provenance')['if'] == "github.event_name != 'push'", 'only the authenticated ops continuation separates source and installed identity')
 tls_resolve = next(s for s in tls_steps if s.get('id') == 'release')
 check(tls_resolve['run'] == 'node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"', 'source-checked admission always precedes TLS credentials')
 tls_key = next(s for s in tls_steps if s.get('name') == 'Prepare SSH private key')
 check(tls_steps.index(tls_resolve) < tls_steps.index(tls_key), 'no TLS credential before exact continuation admission')
+for name, job_id in [('max-production-health.yml', 'inspect'), ('telegram-production-health.yml', 'inspect'),
+                     ('modeled-conversion-monitor.yml', 'monitor')]:
+    workflow = load(name)
+    events = workflow.get('on', workflow.get(True))
+    check(events.get('push') == {'branches':['ops/recover-pr1921-terminal-20261208']}, 'bounded PR1921 gate continuation: '+name)
+    job = workflow['jobs'][job_id]
+    permissions = job.get('permissions', workflow['permissions'])
+    check(all(value == 'read' for value in permissions.values()), 'PR1921 continuation is read-only: '+name)
+    resolve = next(s for s in job['steps'] if s.get('id') == 'release')
+    credentials = next(s for s in job['steps'] if s.get('name') == 'Prepare SSH private key')
+    check(job['steps'].index(resolve) < job['steps'].index(credentials), 'admission precedes credentials: '+name)
+    if job_id == 'monitor':
+        check("github.event_name == 'push' && github.ref == 'refs/heads/ops/recover-pr1921-terminal-20261208' && 'release'" in job['env']['MONITOR_MODE'],
+              'PR1921 monitor continuation can only run the release health check')
 activation = load('modeled-pipeline-monitor-activation.yml')
 check("format('monitor-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt)" in activation['run-name'],
       'activation provenance follows the exact original monitor')

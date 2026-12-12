@@ -9,6 +9,9 @@ final class ManagerDraftClient
     private const MAX_OUTPUT_BYTES = 24576;
     public const MAX_REQUEST_BYTES = 196608;
     public const MAX_IMAGE_REQUEST_BYTES = 6291456;
+    private const DEFAULT_TIMEOUT_SECONDS = 20;
+    public const AUTOMATIC_TIMEOUT_SECONDS = 6;
+    public const AUTOMATIC_FAST_OUTPUT_TOKENS = 240;
     private const ENDPOINT = 'https://api.openai.com/v1/responses';
 
     public static function requestJson(string $instructions,array $payload,?callable $metadataObserver=null,array $images=[]): array
@@ -156,7 +159,7 @@ final class ManagerDraftClient
         }catch(Throwable $ignored){return ['_error'=>'provider_metadata_unavailable'];}
     }
 
-    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192): array
+    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=self::DEFAULT_TIMEOUT_SECONDS,?callable $timingObserver=null): array
     {
         if (!defined('OPENAI_API_KEY') || !is_string(OPENAI_API_KEY) || trim(OPENAI_API_KEY)===''
             || OPENAI_API_KEY==='PASTE_OPENAI_API_KEY_HERE' || strlen(OPENAI_API_KEY)>4096
@@ -171,7 +174,7 @@ final class ManagerDraftClient
             try {
                 $configured=curl_setopt_array($handle,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$encoded,
                     CURLOPT_HTTPHEADER=>['Authorization: Bearer '.OPENAI_API_KEY,'Content-Type: application/json'],
-                    CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,
+                    CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>$timeout,CURLOPT_FOLLOWLOCATION=>false,
                     CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
                     CURLOPT_PROXY=>'',CURLOPT_RETURNTRANSFER=>false,
                     CURLOPT_WRITEFUNCTION=>static function($ignored,string $chunk) use (&$bytes,&$oversized,$development,$developmentResponseLimit): int {
@@ -186,6 +189,16 @@ final class ManagerDraftClient
                 if (!$configured) return ['_error'=>'provider_unavailable'];
                 $success=curl_exec($handle);
                 $errno=curl_errno($handle);$status=(int)curl_getinfo($handle,CURLINFO_HTTP_CODE);
+                if ($timingObserver !== null) {
+                    $firstByte = curl_getinfo($handle,CURLINFO_STARTTRANSFER_TIME);
+                    $total = curl_getinfo($handle,CURLINFO_TOTAL_TIME);
+                    try {
+                        $timingObserver([
+                            'ttfb_ms'=>$firstByte>0 ? (int)round($firstByte*1000) : null,
+                            'total_ms'=>$total>0 ? (int)round($total*1000) : null,
+                        ]);
+                    } catch (Throwable $ignored) { /* Model transport is independent of metrics. */ }
+                }
             } finally {curl_close($handle);}
             if ($development) {
                 $meta=null;
@@ -202,8 +215,49 @@ final class ManagerDraftClient
             if ($oversized) return ['_error'=>'provider_response_too_large'];
             if ($errno===CURLE_OPERATION_TIMEDOUT) return ['_error'=>'provider_timeout'];
             if ($success===false || $errno!==0) return ['_error'=>'provider_unavailable'];
+            if ($timingObserver!==null && $status>=200 && $status<300) {
+                try {
+                    $response=json_decode($bytes,true,32,JSON_THROW_ON_ERROR);
+                    if (is_array($response)) $timingObserver(self::responseMetadata($response));
+                } catch (Throwable $ignored) { /* Usage is optional, including on incomplete responses. */ }
+            }
             return $hotel?self::parseHotelResponse($bytes,$status,$metadataObserver):self::parseResponse($bytes,$status,$metadataObserver);
         } catch (Throwable $ignored) {return ['_error'=>'provider_unavailable'];}
+    }
+
+    public const AUTOMATIC_FAST_SUFFIX = <<<'PROMPT'
+
+
+Быстрый режим Ghost Text. Верни только next_action и draft, без rationale, проверок и служебных полей. Напиши полноценный ответ туристу: ответь по существу на каждый открытый вопрос, опираясь на переписку, прочитанную цитату поста и доступные привязанные материалы. Не утверждай цену, наличие или условия без подтверждения, не выдавай старое объявление за актуальное предложение. Если факт неизвестен, назови конкретно, что известно и чего не хватает для ответа. Не подбирай туры, не имитируй поиск и не обещай проверить или вернуться. Не заменяй ответ заглушками «Сейчас посмотрю», «Уточню и вернусь» и их аналогами. Заверши одним или двумя точными вопросами, когда они помогают следующему шагу; не повторяй уже известные данные. Для no_contact и когда полезный безопасный ответ невозможен верни draft = null.
+PROMPT;
+
+    public static function automaticBody(string $instructions, array $context, array $images, bool $fast): array
+    {
+        $base=ManagerAiDraftService::instructions();
+        if(!str_starts_with($instructions,$base))throw new InvalidArgumentException('automatic_prompt_prefix');
+        $body=self::buildRequestBody($base,$context,$images,'gpt-6.2-sol','low','default');
+        $suffix=substr($instructions,strlen($base)).($fast?self::AUTOMATIC_FAST_SUFFIX:'');
+        if($suffix!==''){
+            array_splice($body['input'],1,0,[[ 'role'=>'developer','content'=>[['type'=>'input_text','text'=>$suffix]] ]]);
+        }
+        if ($fast) {
+            $properties = array_intersect_key(self::responseSchema()['properties'], array_flip(['next_action','draft']));
+            $body['text']['format']['name'] = 'manager_fast_suggestion';
+            $body['text']['format']['schema'] = [
+                'type'=>'object','properties'=>$properties,'required'=>array_keys($properties),'additionalProperties'=>false,
+            ];
+            $body['max_output_tokens'] = self::AUTOMATIC_FAST_OUTPUT_TOKENS;
+        }
+        return $body;
+    }
+
+    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast, ?callable $observer=null): array
+    {
+        return self::requestPreparedJson(
+            self::automaticBody($instructions, $context, $images, $fast),
+            ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES),
+            timeout:self::AUTOMATIC_TIMEOUT_SECONDS, timingObserver:$observer
+        );
     }
 
     /** No credentials in this pure request projection; usable by offline regression/evaluation. */

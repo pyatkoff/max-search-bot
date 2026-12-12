@@ -101,6 +101,38 @@ the existing owner, not automatic proof of an incident. A metric alone is not an
 incident. Incident priority does not skip any CI, data protection or active
 publisher. Do not create an issue or another approval chain merely for priority.
 
+## Prepare a completed package once, before final CI
+
+Manager2 PR1912 demonstrated repeated full CI on unchanged package bytes while
+unrelated releases advanced main. Use the existing publisher's read-only
+preparation command before refreshing a completed, reviewed product package:
+
+```sh
+GITHUB_REPOSITORY=pyatkoff/max-search-bot node tools/release_preparation.js PR REVIEWED_BASE REVIEWED_HEAD CURRENT_BASE CURRENT_HEAD
+```
+
+All four exact Git commits must be available in the server/GitHub checkout.
+The reviewed pins come from the original owner-approved package, not just
+whatever is currently on the branch. The command authenticates the unchanged
+old/new Git blob, mode and path tuple for every change, rejects overlaps with
+main and checks the existing canonical predecessor and priority admission.
+It refuses an occupied/unconfirmed predecessor rather than triggering another
+unnecessary final CI. It uses no write capability and never grants merge or
+deployment authorization. No prior CI is reused for the changed main.
+
+The existing product owner consumes a fresh plan only: for `refresh_once`,
+integrate the returned main into the same PR using the existing expected-head
+CAS, verify the resulting unchanged package and run the command again with
+the new exact head. For `reserve_before_final_ci`, verify the current
+main/head/body once more, then save the proposed single existing v1 marker
+using the current PR metadata owner. Do not copy the marker across a head/base
+change; an existing marker (even expired) prevents automated renewal. If the
+PR changes or another reservation wins, stop. The existing full current-head
+CI, final --admit, sole publisher acquisition, branch protection, installation
+and terminal proof all remain mandatory. No new writer, scheduler, queue or
+CI bypass is introduced. This is a preparatory CLI; it is not wired to
+automatic publisher writes in this revision.
+
 ## Existing required checks
 
 The required `regression` aggregate first requires every existing gate.
@@ -173,6 +205,14 @@ mandatory gates, and the original closer with terminal publication and slot
 release both skipped. It creates no PR1630 binding, terminal artifact or server
 installation. PR1631 still requires its own ordinary binding before merge and
 its own original completion receipt with technical gates.
+
+The exact PR1933 → PR1953 transition uses the same read-only verification.
+The original `db07796c` installation is Deploy `48327421828` attempt 1.
+Closer `48329447001`, job `148393536496`, skipped both terminal steps because
+PR1933 had no binding. The diagnostics blob, original gates and current main
+must still match the pinned evidence. Only PR1953 can use this proof. It must
+acquire its own ordinary publisher binding and finish its own Deploy and
+technical terminal. No APP reinstall or historical slot update is needed.
 
 ### Reconciliation of the superseded PR1701 slot
 
@@ -284,6 +324,26 @@ ordered as before; failed/UNKNOWN writes hold without replay. After actual FREE,
 the protocol source is installed through ordinary fresh admission.
 
 
+## PR1921 post-install gate continuation
+
+The existing TLS, MAX, Telegram and release-health Monitor jobs admit one
+checked fast-forward of `ops/recover-pr1921-terminal-20261208` from the exact installed
+`597ba988608322f5cb73ea878af5f1cc96f87019`. Admission requires the same publisher
+and current main, exact-head CI on #1923, the successful original Deploy and
+its digest-bound publication, and the original pre-SSH failures. If the Jobs API retains the literal upload
+step expression, the exact completed upload and its verified, run-scoped ZIP
+must additionally prove the record commit, blob and SHA-256. The original
+pending artifact is pinned by ID and archive digest. The classifier
+keeps the canonical zero-step activation. The Monitor continuation is health
+only. The original notifications, schedules and installation remain outside it.
+
+The existing metadata-only terminal job binds the four new native producers and
+the unchanged original successful gates to the original installation. It
+publishes the digest-bound terminal proof before the single slot update. Missing
+or ambiguous evidence, source changes and an unknown write outcome retain the
+existing ownership. The original failed checks and closer remain failed in
+GitHub history.
+
 ## Automatic terminal update
 
 PR1529 has a separately owner-authorised, fixed metadata-only continuation after
@@ -352,8 +412,12 @@ and skipped the protected operations. No new live probe or acceptance is run.
 A same-source scheduled monitor may independently create a skipped activation
 while the original deployment tail is running. The closer classifies that child
 separately: the exact origin ID must identify a completed original scheduled
-monitor with a `success` or `failure` conclusion in this repository, on main and
-at the same source; the child must retain that exact origin. Only a completed
+monitor with a `success` or `failure` conclusion in this repository and on main.
+The child must retain that exact origin and the current source. If GitHub
+attributed the child to main after a push, the monitor source must be the current
+deploy commit's first parent. The monitor must have started before the current
+deploy was created, and the child must have been created at or after the deploy.
+Only a completed
 child with one original `activate` job,
 explicitly skipped and with zero steps, is excluded from release candidates.
 The original deployment monitor's activation remains mandatory and is the only
@@ -364,7 +428,7 @@ refusing a still-pending release cannot make its harmless child a new closure
 gate. Cancelled, pending and unknown parent outcomes still refuse. A pending
 independent child shares the existing finite metadata wait; it cannot silently
 permit closure. Duplicate
-origins, wrong repository/source/attempt, failed or executed jobs, incomplete
+origins, unproved source transitions, wrong repository or attempt, failed or executed jobs, incomplete
 metadata and API failures retain the publisher. This classification starts no
 monitor, activation, installation or retry and changes no workflow or schedule.
 

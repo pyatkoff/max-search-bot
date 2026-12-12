@@ -450,6 +450,126 @@ try {
     $releaseLock->closeCursor();
 }
 
+$secondMaxChannel = ChannelPostRegistryService::REVIEWED_MAX_SECOND_CHANNEL;
+$registry->configureChannel(array_replace($configuration, [
+    'channel_id'=>$secondMaxChannel, 'button_text'=>$reviewedChannelButton, 'is_enabled'=>true, 'expected_version'=>0,
+]));
+$secondMaxMid = 'mid.ffffbe59992f6fed01234567890abcde';
+$secondMaxUrl = 'https://max.ru/channel_anytoour/' . rtrim(strtr(base64_encode(hex2bin(substr($secondMaxMid,-16))), '+/', '-_'), '=');
+$secondMaxMessage = [
+    'recipient'=>['chat_id'=>(int)$secondMaxChannel,'chat_type'=>'channel'],
+    'timestamp'=>1796000000000, 'url'=>$secondMaxUrl,
+    'body'=>['mid'=>$secondMaxMid,'text'=>$media['text'],'markup'=>[],
+        'attachments'=>[['type'=>'video','payload'=>['id'=>'123','token'=>'fixture-token']]]],
+];
+$secondMaxPhotoMid = 'mid.ffffbe59992f6fed01234567890abcdf';
+$secondMaxPhoto = $secondMaxMessage;
+$secondMaxPhoto['url'] = 'https://max.ru/channel_anytoour/' . rtrim(strtr(
+    base64_encode(hex2bin(substr($secondMaxPhotoMid, -16))), '+/', '-_'), '=');
+$secondMaxPhoto['body']['mid'] = $secondMaxPhotoMid;
+$secondMaxPhoto['body']['attachments'] = [['type'=>'image','payload'=>['photo_id'=>'456','token'=>'photo-token']]];
+$secondMaxPhotoSnapshot = ChannelPostIncomingAdapter::maxSnapshot($secondMaxPhoto);
+$secondMaxPhotoSnapshot['metadata']['hotel_catalog_id'] = 920174;
+nativePostCheck('second MAX photo requires its exact MID lock',
+    $registry->registerReviewedMaxMediaPublication($secondMaxPhotoMid, $secondMaxPhotoSnapshot, true, $secondMaxChannel) === null);
+$secondMaxPhotoLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxPhotoMid, $secondMaxChannel);
+$getLock->execute([$secondMaxPhotoLock]);
+nativePostCheck('second MAX photo editor acquires its exact lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $duplicatePhotoHotel = $secondMaxPhotoSnapshot;
+    $duplicatePhotoHotel['metadata']['hotel_catalog_id'] = 2222;
+    nativePostCheck('second MAX photo preserves canonical hotel uniqueness',
+        $registry->registerReviewedMaxMediaPublication($secondMaxPhotoMid, $duplicatePhotoHotel, true, $secondMaxChannel) === null);
+    $secondPhoto = $registry->registerReviewedMaxMediaPublication(
+        $secondMaxPhotoMid, $secondMaxPhotoSnapshot, true, $secondMaxChannel);
+    nativePostCheck('second MAX registers a native singleton photo using the existing fence',
+        is_array($secondPhoto) && $secondPhoto['state'] === 'pending'
+        && $secondPhoto['publication_button_text'] === ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA);
+} finally {
+    $releaseLock->execute([$secondMaxPhotoLock]);
+    $releaseLock->closeCursor();
+}
+
+$secondMaxOldMid = 'mid.ffffbe59992f6fed01234567890abce0';
+$secondMaxOldPhoto = $secondMaxPhoto;
+$secondMaxOldPhoto['url'] = 'https://max.ru/channel_anytoour/' . rtrim(strtr(
+    base64_encode(hex2bin(substr($secondMaxOldMid, -16))), '+/', '-_'), '=');
+$secondMaxOldPhoto['body']['mid'] = $secondMaxOldMid;
+$secondMaxOldSnapshot = ChannelPostIncomingAdapter::maxSnapshot($secondMaxOldPhoto);
+$oldUnbound = $registry->registerPublication('anytour', 'max', 'id9704048781_1_bot',
+    $secondMaxChannel, $secondMaxOldMid, $secondMaxOldSnapshot);
+nativePostCheck('existing unbound photo is eligible for an exact second MAX wave',
+    is_array($oldUnbound) && ChannelPostRegistryService::reviewedMax2UnboundTarget($oldUnbound));
+nativePostCheck('unknown prior write is ineligible for a second MAX wave',
+    !ChannelPostRegistryService::reviewedMax2UnboundTarget(array_replace($oldUnbound, ['state'=>'unknown'])));
+$oldTargetLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxOldMid, $secondMaxChannel);
+$getLock->execute([$oldTargetLock]);
+nativePostCheck('existing unbound photo requires a target lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $secondMaxOldSnapshot['metadata']['hotel_catalog_id'] = 920175;
+    $secondMaxOldSnapshot['metadata']['reviewed_max2_wave_sha256'] = str_repeat('a', 64);
+    $secondMaxOldSnapshot['metadata']['reviewed_max2_wave_previous_version_id'] = $oldUnbound['version_id'] + 1;
+    nativePostCheck('existing unbound photo rejects a changed version',
+        $registry->registerReviewedMaxMediaPublication($secondMaxOldMid, $secondMaxOldSnapshot, true, $secondMaxChannel) === null);
+    $secondMaxOldSnapshot['metadata']['reviewed_max2_wave_previous_version_id'] = $oldUnbound['version_id'];
+    $secondMaxRepurposed = $registry->registerReviewedMaxMediaPublication(
+        $secondMaxOldMid, $secondMaxOldSnapshot, true, $secondMaxChannel);
+    nativePostCheck('same old MAX2 publication receives a distinct reviewed version and canonical CTA',
+        is_array($secondMaxRepurposed) && $secondMaxRepurposed['publication_id'] === $oldUnbound['publication_id']
+        && $secondMaxRepurposed['version_id'] !== $oldUnbound['version_id']
+        && $secondMaxRepurposed['publication_button_text'] === ChannelPostRegistryService::REVIEWED_MAX_HOTEL_DATES_CTA);
+} finally {
+    $releaseLock->execute([$oldTargetLock]);
+    $releaseLock->closeCursor();
+}
+
+$secondMaxMedia = ChannelPostIncomingAdapter::maxSnapshot($secondMaxMessage);
+$secondMaxMedia['metadata']['hotel_catalog_id'] = 920173;
+$secondMaxLock = ChannelPostRegistryService::reviewedMaxMediaLockName($secondMaxMid,$secondMaxChannel);
+nativePostCheck('second MAX channel requires its exact MID lock',
+    $registry->registerReviewedMaxMediaPublication($secondMaxMid,$secondMaxMedia,true,$secondMaxChannel) === null);
+$getLock->execute([$secondMaxLock]);
+nativePostCheck('second MAX editor acquires its exact lock', (int)$getLock->fetchColumn() === 1);
+$getLock->closeCursor();
+try {
+    $duplicateHotel = $secondMaxMedia;
+    $duplicateHotel['metadata']['hotel_catalog_id'] = 2222;
+    nativePostCheck('second MAX rejects a canonical TVID already bound on the first channel',
+        $registry->registerReviewedMaxMediaPublication($secondMaxMid,$duplicateHotel,true,$secondMaxChannel) === null);
+    $second = $registry->registerReviewedMaxMediaPublication($secondMaxMid,$secondMaxMedia,true,$secondMaxChannel);
+    $id = $second['publication_id'];
+    $ver = $second['version_id'];
+    $queued = array_column($otherRegistry->pendingPublications('anytour','max','id9704048781_1_bot',25),'publication_id');
+    nativePostCheck('second MAX video remains fenced from the ordinary queue and other PDO sessions',
+        !in_array($id,$queued,true) && $otherRegistry->claimPublication($id,$ver) === null);
+    $claim = $registry->claimPublication($id,$ver);
+    nativePostCheck('second MAX exact editor owns the existing one-write path',
+        is_array($claim) && $registry->markExternalWriteStarted($id,$ver,$claim['claim_token']));
+    $secondMaxMessage['body']['attachments'][] = ['type'=>'inline_keyboard','payload'=>['buttons'=>[[[
+        'type'=>'link','text'=>$hotelDatesButton,'url'=>ChannelPostButtonTransport::buttonUrl($claim),
+    ]]]]];
+    $wrongSource = $secondMaxMessage;
+    $wrongSource['recipient']['chat_id'] = (int)$reviewedChannel;
+    $wrongSourceRejected = false;
+    try {
+        ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+            $claim,ChannelPostIncomingAdapter::maxSnapshot($wrongSource),'scoped_media_button');
+    } catch (InvalidArgumentException $error) {
+        $wrongSourceRejected = $error->getMessage() === 'reviewed_max_media_readback_invalid';
+    }
+    nativePostCheck('second MAX receipt rejects the first channel even with the exact MID and video', $wrongSourceRejected);
+    $proof = ChannelPostRegistryService::reviewedMaxMediaReadbackReceipt(
+        $claim,ChannelPostIncomingAdapter::maxSnapshot($secondMaxMessage),'scoped_media_button');
+    nativePostCheck('second MAX completes with an exact proof of its original video and CTA',
+        $registry->finishPublication($id,$ver,$claim['claim_token'],'sent','verified',
+            $proof+['verified'=>true,'write_attempts'=>1,'content_preserved'=>true,'button_verified'=>true]));
+} finally {
+    $releaseLock->execute([$secondMaxLock]);
+    $releaseLock->closeCursor();
+}
+
 $sentMid = 'mid.ffffc1752b045fed01234567890abcaa';
 $sentMedia = array_replace($media, ['metadata'=>['hotel_catalog_id'=>2223]]);
 $sentMedia['attachments'][] = ['provider'=>'max','type'=>'image','photo_id'=>'456','token'=>'fixture-photo'];

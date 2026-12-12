@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../services/ChannelPostAutomationService.php';
 require_once __DIR__ . '/../integrations/MaxIncomingAdapter.php';
+require_once __DIR__ . '/../integrations/ChannelPostApiTransport.php';
 $fixtures = require __DIR__ . '/fixtures/channel_post_automation.php';
 $failed = 0; $passed = 0;
 function channelPostCheck(string $name, $actual, $expected = true): void {
@@ -2245,6 +2246,26 @@ channelPostCheck('MAX transfer rejects any other historical post before native I
     ['http'=>0, 'data'=>null, 'transport_error'=>true]);
 
 
+
+$max2WaveMid = 'mid.ffffbe59992f6fed019f0d62d9545fd5';
+$max2WaveUrl = 'https://max.ru/id9704048781_1_bot?start=p_'.str_repeat('a', 24);
+$max2WavePhoto = ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'New hotel', 'image',
+    'fixture-photo', $max2WaveUrl);
+channelPostCheck('MAX2 wave builds a caption, one source photo and one scoped keyboard',
+    [$max2WavePhoto['text'], array_column($max2WavePhoto['attachments'], 'type')],
+    ['New hotel', ['image', 'inline_keyboard']]);
+$max2WaveVideo = ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, null, 'video',
+    'fixture-video', $max2WaveUrl);
+channelPostCheck('MAX2 anchor leaves its original caption and uses the existing video token',
+    [array_keys($max2WaveVideo), $max2WaveVideo['attachments'][0]],
+    [['attachments'], ['type'=>'video', 'payload'=>['token'=>'fixture-video']]]);
+channelPostCheck('MAX2 wave rejects another channel, invalid media and unrelated CTA before I/O', [
+    ChannelPostApiTransport::maxSecondChannelWavePayload('mid.ffffc1752b045fed019f0d62d9545fd5', 'Hotel', 'image', 'fixture', $max2WaveUrl),
+    ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'Hotel', 'audio', 'fixture', $max2WaveUrl),
+    ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'Hotel', 'video', 'bad token', $max2WaveUrl),
+    ChannelPostApiTransport::maxSecondChannelWavePayload($max2WaveMid, 'Hotel', 'image', 'fixture', 'https://max.ru/anytour'),
+], [null, null, null, null]);
+
 $maxRecoveryTarget = $maxTransferPlan['target'];
 $oldPublicEnvelope = '<script>message:{id:116775577486376060,link:'
     .json_encode($maxRecoveryTarget['url'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
@@ -2759,6 +2780,11 @@ channelPostCheck('the next installed wave has six different exact destinations a
 $continuedWave = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::CONTINUATION_DIGEST);
 channelPostCheck('continuation has only the five destinations the original publisher never reached',
     $continuedWave['rows'], array_slice($nextWave['rows'], 1));
+$priorityTwo = AnyTour\ExistingPostBatch\publisherLegacyWavePlan(dirname(__DIR__), AnyTourPublisherLegacyPhotoWave::PRIORITY_TWO_DIGEST);
+channelPostCheck('priority pair keeps only the two exact agreed destinations',
+    array_column($priorityTwo['rows'], 'target_message_id'), ['1725','1706']);
+channelPostCheck('priority pair keeps the two exact agreed hotels',
+    array_column($priorityTwo['rows'], 'hotel_id'), [50261,54914]);
 channelPostCheck('the native completion survives an independent stale public keyboard read',
     AnyTour\ExistingPostBatch\publisherLegacyWavePublicReadback(static function (): void {
         throw new RuntimeException('transfer_target_keyboard_changed');
@@ -2787,6 +2813,35 @@ $waveReadbackRefusal = null;
 try { AnyTour\ExistingPostBatch\publisherLegacyWaveSavedResponse($serializeWaveJournal($journal),$waveApproved,$waveDigest,str_repeat('f',40),'42'); }
 catch (RuntimeException $error) { $waveReadbackRefusal = $error->getMessage(); }
 channelPostCheck('completion rejects an uncertain original without attempting another edit',$waveReadbackRefusal,'publisher_wave_saved_response_unconfirmed');
+
+$blockedCalls = [
+    ['telegram', 'POST', 'sendPhoto'],
+    ['telegram', 'POST', 'sendMessage'],
+    ['telegram', 'POST', 'sendVideo'],
+    ['telegram', 'POST', 'sendMediaGroup'],
+    ['telegram', 'POST', 'copyMessage'],
+    ['telegram', 'POST', 'forwardMessages'],
+    ['max', 'POST', '/messages'],
+    ['max', 'POST', '/messages/'],
+];
+foreach ($blockedCalls as [$platform, $http, $path]) {
+    $response = ChannelPostApiTransport::buttonRequest($platform, $http, $path, [], null);
+    channelPostCheck("native channel send is blocked before I/O {$platform} {$path}",
+        [$response['reason'] ?? null, $response['http']], ['new_post_blocked', 0]);
+}
+$existingMessageCalls = [
+    ['telegram', 'POST', 'editMessageText'],
+    ['telegram', 'POST', 'editMessageCaption'],
+    ['telegram', 'POST', 'editMessageMedia'],
+    ['telegram', 'POST', 'editMessageReplyMarkup'],
+    ['telegram', 'POST', 'getChat'],
+    ['max', 'PUT', '/messages'],
+    ['max', 'GET', '/messages/mid.test'],
+];
+foreach ($existingMessageCalls as [$platform, $http, $path]) {
+    channelPostCheck("existing-message operation remains permitted {$platform} {$path}",
+        ChannelPostApiTransport::channelWriteBlockReason($platform, $http, $path), null);
+}
 
 echo 'Channel post automation: ' . $passed . ' passed, ' . $failed . ' failed' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

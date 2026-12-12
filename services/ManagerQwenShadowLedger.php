@@ -6,6 +6,7 @@ declare(strict_types=1);
 final class ManagerQwenShadowLedger
 {
     private const RETENTION_DAYS = 7;
+    private const MAX_REJECTED_BODY_BYTES = 24576;
 
     public function __construct(private readonly string $directory) {}
 
@@ -59,31 +60,55 @@ final class ManagerQwenShadowLedger
         $this->write($this->casePath($key, 'claim'), $metadata);
     }
 
-    public function recover(?string $key, int $now): void
+    public function claimMetadata(string $key): array
     {
-        if ($key === null || !$this->seen($key) || self::present($this->casePath($key, 'receipt'))) return;
-        $this->finish($key, 'unknown', $now, null);
+        return self::read($this->casePath($key, 'claim'), 2048);
     }
 
-    public function finish(string $key, string $state, int $now, ?int $elapsedMs, ?array $proposal = null, ?string $baselineAction = null): void
+    public function recover(?string $key, int $now): bool
+    {
+        if ($key === null || !$this->seen($key) || self::present($this->casePath($key, 'receipt'))) return false;
+        $this->finish($key, 'unknown', $now, null);
+        return true;
+    }
+
+    /** @param null|array{reason: string, body: string} $rejection */
+    public function finish(string $key, string $state, int $now, ?int $elapsedMs, ?array $proposal = null,
+        ?string $baselineAction = null, ?array $rejection = null): void
     {
         $receipt = ['state'=>$state, 'finished_at'=>$now, 'elapsed_ms'=>$elapsedMs];
         if ($proposal !== null) {
             $day = intdiv($now, 86400);
-            $resultDirectory = $this->resultDirectory($day);
-            if (!self::present($resultDirectory) && !@mkdir($resultDirectory, 0700)) {
-                throw new RuntimeException('ledger_result_directory_unavailable');
-            }
-            if (!self::privateDirectory($resultDirectory)) {
-                throw new RuntimeException('ledger_result_directory_invalid');
-            }
+            $resultDirectory = $this->ensureResultDirectory($day);
             $this->write($resultDirectory . '/' . $key . '.json', $proposal);
             $receipt['result_day'] = $day;
             $receipt['result_expires_at'] = ($day + self::RETENTION_DAYS) * 86400;
             $receipt['qwen_next_action'] = $proposal['next_action'];
             $receipt['action_matches_baseline'] = $baselineAction === null ? null : $proposal['next_action'] === $baselineAction;
         }
-        $this->write($this->casePath($key, 'receipt'), $receipt);
+        $receiptPath = $this->casePath($key, 'receipt');
+        if ($state === 'invalid_response' && $rejection !== null) {
+            $receipt['rejection_reason'] = $rejection['reason'];
+            $receipt['rejection_response_bytes'] = strlen($rejection['body']);
+            $receipt['rejection_raw_saved'] = false;
+            if ($receipt['rejection_response_bytes'] <= self::MAX_REJECTED_BODY_BYTES) {
+                try {
+                    $day = intdiv($now, 86400);
+                    $directory = $this->ensureResultDirectory($day);
+                    // Rejected bodies are never addressable as drafts. Base64 preserves invalid UTF-8.
+                    $this->write($directory . '/' . $key . '.rejected.json', [
+                        'reason'=>$rejection['reason'],
+                        'response_base64'=>base64_encode($rejection['body']),
+                    ]);
+                    $receipt['rejection_raw_saved'] = true;
+                    $receipt['rejection_day'] = $day;
+                    $receipt['rejection_expires_at'] = ($day + self::RETENTION_DAYS) * 86400;
+                } catch (RuntimeException $ignored) {
+                    // Optional evidence must not change the terminal outcome or replay the call.
+                }
+            }
+        }
+        $this->write($receiptPath, $receipt);
     }
 
     /** At most 64 removals per tick, with a durable daily cursor after downtime. */
@@ -121,7 +146,7 @@ final class ManagerQwenShadowLedger
             while ($remaining > 0 && ($name = readdir($handle)) !== false) {
                 if ($name === '.' || $name === '..') continue;
                 $path = $directory . '/' . $name;
-                if (preg_match('/\A(?:[a-f0-9]{64}\.json|\.shadow-[a-f0-9]{32}\.tmp)\z/D', $name) !== 1
+                if (preg_match('/\A(?:[a-f0-9]{64}(?:\.rejected)?\.json|\.shadow-[a-f0-9]{32}\.tmp)\z/D', $name) !== 1
                     || !self::privateFile($path) || !@unlink($path)) {
                     throw new RuntimeException('ledger_prune_file_invalid');
                 }
@@ -132,6 +157,18 @@ final class ManagerQwenShadowLedger
         }
         if ($remaining > 0 && !@rmdir($directory)) throw new RuntimeException('ledger_prune_failed');
         return $remaining;
+    }
+
+    private function ensureResultDirectory(int $day): string
+    {
+        $directory = $this->resultDirectory($day);
+        if (!self::present($directory) && !@mkdir($directory, 0700)) {
+            throw new RuntimeException('ledger_result_directory_unavailable');
+        }
+        if (!self::privateDirectory($directory)) {
+            throw new RuntimeException('ledger_result_directory_invalid');
+        }
+        return $directory;
     }
 
     private function resultDirectory(int $day): string

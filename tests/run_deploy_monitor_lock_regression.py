@@ -2,10 +2,13 @@
 """Native flock regressions using private fixtures; no SSH or production access."""
 
 import fcntl
+import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -152,33 +155,78 @@ class DeployMonitorLockRegression(unittest.TestCase):
         self.assertFalse(missing.exists())
         self.assertEqual(self.journal.read_bytes(), self.original)
 
-    def test_both_real_sync_scripts_hold_lock_through_reset(self):
+    def test_real_sync_scripts_hold_locks_through_checkout_and_migration_proof(self):
         # Execute each unchanged workflow run block with local fake transports and
         # Git/PHP/curl commands. This catches acquiring the guard in a child shell,
         # sending it after reset, or breaking the remote script's quoting.
-        for workflow, step, next_step, bundle_prefix in (
-            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production"),
-            ("deploy-standby.yml", "Sync standby checkout", "Normalize standby runtime configuration", "max-search-bot"),
+        for workflow, step, next_step, bundle_prefix, case in (
+            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production", "clean"),
+            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production", "fence_denied"),
+            ("deploy.yml", "Sync canonical production checkout", "Apply database migrations", "max-search-production", "pending"),
+            ("deploy-standby.yml", "Sync standby checkout", "Normalize standby runtime configuration", "max-search-bot", "clean"),
         ):
-            with self.subTest(workflow=workflow):
-                work = self.root / workflow
+            with self.subTest(workflow=workflow, case=case):
+                work = self.root / (workflow + "-" + case)
                 work.mkdir()
                 (work / "tools").mkdir()
                 (work / "tools/deploy_monitor_lock.sh").write_text(self.guard())
                 if workflow == "deploy.yml":
                     catalogue_guard = (ROOT / "tools/deploy_hotel_catalogue_guard.sh").read_bytes()
                     (work / "tools/deploy_hotel_catalogue_guard.sh").write_bytes(catalogue_guard)
-                    (work.parent / "max-search-bot-private-logs").mkdir()
+                    private_logs = work.parent / "max-search-bot-private-logs"
+                    private_logs.mkdir(exist_ok=True)
+                    writer_state = private_logs / "app-writer-state.json"
+                    writer_state.write_text("predecessor")
+                    runner = (ROOT / "tools/run_deploy_sync.py").read_bytes()
+                    (work / "tools/run_deploy_sync.py").write_bytes(runner)
+                    migrations = (ROOT / "tools/deploy_locked_migrations.sh").read_text()
+                    (work / "tools/deploy_locked_migrations.sh").write_text(
+                        migrations.replace("/usr/bin/php ", "php ")
+                    )
                 fence = (ROOT / "tools/check_public_runtime_log_fence.sh").read_bytes()
                 (work / "tools/check_public_runtime_log_fence.sh").write_bytes(fence)
                 binary = work / "bin"
                 binary.mkdir()
                 entered, release = work / "reset-entered", work / "reset-release"
+                migrations_entered = work / "migrations-entered"
+                status_entered, status_release = work / "status-entered", work / "status-release"
+                state_entered, state_release = work / "seal-entered", work / "seal-release"
                 stubs = {
-                    "ssh": "exec bash -s\n",
+                    "ssh": 'if [[ "${@: -1}" == bash\\ -c* ]]; then exec bash -c "${@: -1}"; fi\nexec bash -s\n',
                     "scp": "exit 0\n",
-                    "php": "exit 0\n",
-                    "curl": "printf 403\n",
+                    "php": (
+                        'case "$1:${2:-}" in\n'
+                        '  tools/conversation_db.php:migrate) : > "$FIXTURE_MIGRATIONS" ;;\n'
+                        '  tools/conversation_db.php:migration-status)\n'
+                        '    [[ "$3" == --require-clean ]]\n'
+                        '    : > "$FIXTURE_STATUS"\n'
+                        '    for ((n=0; n<500; n++)); do\n'
+                        '      if [[ -e "$FIXTURE_STATUS_RELEASE" ]]; then\n'
+                        '        [[ "$FIXTURE_CASE" != pending ]]\n'
+                        '        printf "PENDING: 0\\nCHECKSUM_MISMATCH: 0\\n"\n'
+                        '        exit 0\n'
+                        '      fi\n'
+                        '      sleep 0.01\n'
+                        '    done\n'
+                        '    exit 24 ;;\n'
+                        'esac\n'
+                    ),
+                    "curl": 'if [[ "$FIXTURE_CASE" == fence_denied ]]; then printf 200; else printf 403; fi\n',
+                    "python3": (
+                        'if [[ "$*" != "-B tools/deploy_app_writer_state.py $EXPECTED_SHA" ]]; then\n'
+                        f'  exec {shlex.quote(sys.executable)} "$@"\n'
+                        'fi\n'
+                        "[[ \"$(cat)\" == $'PENDING: 0\\nCHECKSUM_MISMATCH: 0' ]]\n"
+                        ': > "$FIXTURE_STATE_ENTERED"\n'
+                        'for ((n=0; n<500; n++)); do\n'
+                        '  if [[ -e "$FIXTURE_STATE_RELEASE" ]]; then\n'
+                        '    printf "%s\\n" "$EXPECTED_SHA" > "$FIXTURE_WRITER_STATE"\n'
+                        '    exit 0\n'
+                        '  fi\n'
+                        '  sleep 0.01\n'
+                        'done\n'
+                        'exit 24\n'
+                    ),
                     "git": (
                         'case "$1" in\n'
                         '  diff|fetch|cat-file) exit 0 ;;\n'
@@ -199,7 +247,11 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     target.chmod(0o700)
                 text = (ROOT / ".github/workflows" / workflow).read_text()
                 block = text.split("      - name: " + step, 1)[1].split("      - name: " + next_step, 1)[0]
-                self.assertIn("timeout-minutes: 45", block)
+                if workflow == "deploy.yml":
+                    self.assertIn("checkout_deadline=$(( $(date +%s) + 45 * 60 ))", block)
+                    self.assertNotIn("timeout-minutes: 45", block)
+                else:
+                    self.assertIn("timeout-minutes: 45", block)
                 self.assertIn("ServerAliveInterval=15", block)
                 self.assertIn("ServerAliveCountMax=4", block)
                 script = "\n".join(line[10:] for line in block.split("        run: |\n", 1)[1].splitlines())
@@ -209,7 +261,11 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     RUNNER_TEMP=str(work), EXPECTED_SHA="1" * 40,
                     DEPLOY_USER="fixture", DEPLOY_HOST="fixture",
                     STANDBY_DEPLOY_USER="fixture", STANDBY_DEPLOY_HOST="fixture",
-                    FIXTURE_ENTERED=str(entered), FIXTURE_RELEASE=str(release))
+                    FIXTURE_ENTERED=str(entered), FIXTURE_RELEASE=str(release),
+                    FIXTURE_MIGRATIONS=str(migrations_entered), FIXTURE_STATUS=str(status_entered),
+                    FIXTURE_STATUS_RELEASE=str(status_release), FIXTURE_CASE=case,
+                    FIXTURE_STATE_ENTERED=str(state_entered), FIXTURE_STATE_RELEASE=str(state_release),
+                    FIXTURE_WRITER_STATE=str(work.parent / "max-search-bot-private-logs/app-writer-state.json"))
                 with self.journal.open("rb") as monitor:
                     fcntl.flock(monitor, fcntl.LOCK_EX)
                     process, output = self.start(script, cwd=work, env=environment)
@@ -221,10 +277,88 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     if workflow == "deploy.yml":
                         catalogue_lock = work.parent / "max-search-bot-private-logs/hotel-catalogue-releases/operation.lock"
                         self.assert_locked(catalogue_lock)
+                        self.assertFalse(writer_state.exists())
                     release.touch()
-                    self.finish(process, output)
+                    if workflow == "deploy.yml" and case != "fence_denied":
+                        self.wait_for(status_entered.exists, output)
+                        self.assertTrue(migrations_entered.exists())
+                        self.assert_locked()
+                        self.assert_locked(catalogue_lock)
+                        status_release.touch()
+                    if workflow == "deploy.yml" and case == "clean":
+                        self.wait_for(state_entered.exists, output)
+                        self.assertFalse(writer_state.exists())
+                        self.assert_locked()
+                        self.assert_locked(catalogue_lock)
+                        state_release.touch()
+                    self.finish(process, output, 0 if case == "clean" else 1)
+                if workflow == "deploy.yml":
+                    receipt = work / "locked-migrations.receipt"
+                    if case == "clean":
+                        self.assertEqual(receipt.read_text(), "app_migration_pending_zero=" + "1" * 40 + "\n")
+                        self.assertEqual(writer_state.read_text(), "1" * 40 + "\n")
+                    else:
+                        self.assertFalse(receipt.exists())
+                        self.assertFalse(writer_state.exists())
+                        self.assertFalse(state_entered.exists())
+                    if case == "fence_denied":
+                        self.assertFalse(migrations_entered.exists())
+                        self.assertFalse(status_entered.exists())
+                    with catalogue_lock.open("rb") as contender:
+                        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.assert_unlocked()
                 self.assertEqual(self.journal.read_bytes(), self.original)
+
+
+    def test_writer_state_seals_exact_installed_bytes(self):
+        app = self.root / "app"
+        app.mkdir()
+        private_logs = self.root / "max-search-bot-private-logs"
+        private_logs.mkdir()
+        state = private_logs / "app-writer-state.json"
+        files = {}
+        for folder in ("config", "integrations", "migrations", "services", "tools"):
+            dependency = app / folder / "dependency"
+            dependency.parent.mkdir()
+            dependency.write_text(folder)
+            files[f"{folder}/dependency"] = hashlib.sha256(folder.encode()).hexdigest()
+        feed_reader = app / "hotel-posts-telegram-main19.php"
+        feed_code = b"<?php /* fixture feed reader */"
+        feed_reader.write_bytes(feed_code)
+        files[feed_reader.name] = hashlib.sha256(feed_code).hexdigest()
+        (app / "config.php").write_bytes(b"fixture local configuration")
+        subprocess.run(["git", "init", "-q"], cwd=app, check=True)
+        subprocess.run(["git", "add", "."], cwd=app, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "-qm", "dependencies"], cwd=app, check=True)
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=app, text=True).strip()
+
+        def run(expected_sha, schema="PENDING: 0\nCHECKSUM_MISMATCH: 0\n"):
+            return subprocess.run([sys.executable, "-B", str(ROOT / "tools/deploy_app_writer_state.py"), expected_sha],
+                                  cwd=app, input=schema, text=True, capture_output=True)
+
+        self.assertNotEqual(run(sha, "PENDING: 1\nCHECKSUM_MISMATCH: 0\n").returncode, 0)
+        self.assertNotEqual(run("0" * 40).returncode, 0)
+        self.assertFalse(state.exists())
+        dependency = app / "services/dependency"
+        dependency.write_text("out-of-band change")
+        self.assertNotEqual(run(sha).returncode, 0)
+        self.assertFalse(state.exists())
+
+        dependency.write_text("services")
+        feed_reader.write_bytes(b"changed reader")
+        self.assertNotEqual(run(sha).returncode, 0)
+        self.assertFalse(state.exists())
+
+        feed_reader.write_bytes(feed_code)
+        result = run(sha)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(state.read_text()), {
+            "schema": "anytour.app-writer-state.v1", "app_sha": sha, "pending": 0, "checksum_mismatch": 0,
+            "dependencies_sha256": files,
+        })
+        self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+        self.assertNotEqual(run(sha).returncode, 0)
 
 
 def load_tests(loader, tests, pattern):

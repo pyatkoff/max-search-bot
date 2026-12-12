@@ -116,9 +116,32 @@ class ConversationRecorder
             if ($attachments) $metadata['attachments'] = $attachments;
             $linked=(array)($incoming['linked_message']??[]);
             if(in_array((string)($linked['type']??''),['reply','forward'],true)) $metadata['linked_message']=$linked;
-            $meta = self::json(ConversationRecordClock::stamp($metadata));
+            $native=$incoming['raw']['message']??[];
+            $bot=$projectKey==='anytour'&&(($user['is_bot']??false)===true
+                ||($native['from']['is_bot']??false)===true||($native['sender']['is_bot']??false)===true);
+            if($bot)$metadata['is_bot']=true;
+            $automatic = $projectKey==='anytour' && in_array($platform,['max','telegram'],true)
+                && !$bot && $type==='message' && trim($text)!=='' && !$pdo->inTransaction();
+            if($automatic){
+                try {
+                    require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
+                    $lane=$pdo->prepare("SELECT status,manager_id FROM conversations WHERE id=? AND is_test=0");
+                    $lane->execute([$conversationId]);$routing=$lane->fetch(PDO::FETCH_ASSOC);$lane->closeCursor();
+                    $automatic=$routing!==false && in_array($routing['status'],['ai','waiting_manager','manager'],true);
+                    if($automatic)$metadata['_ghost_quiet_ms']=ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS;
+                } catch (Throwable $ignored) {
+                    $automatic = false;
+                    self::logFailure('ghost_routing',new RuntimeException('automatic_routing_unavailable'));
+                }
+            }
+            $recordedMs=(int)(microtime(true)*1000);
+            $receivedMs=(int)(($_SERVER['REQUEST_TIME_FLOAT']??0)*1000);
+            $meta = self::json($automatic && $receivedMs>0
+                ? ManagerAutomaticDraftDispatch::stampWebhookMessage($metadata,$recordedMs,$receivedMs)
+                : ConversationRecordClock::stamp($metadata,intdiv($recordedMs,1000)));
             $stmt = $pdo->prepare('INSERT INTO messages (conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES (?,?,?,?,?,?,?,?)');
             $stmt->execute([$conversationId,'inbound','customer',$externalUserId,$platform,$messageId !== '' ? $messageId : null,$text,$meta]);
+            $savedMs = $automatic ? (int)(microtime(true)*1000) : null;
             $inputId = (string)$pdo->lastInsertId();
             self::touch($conversationId);
             if ($legacy && $projectKey === 'anytour' && in_array($platform, ['max','telegram'], true)
@@ -127,6 +150,13 @@ class ConversationRecorder
                 self::$wizardInput = ['conversation_id'=>$conversationId, 'chat_id'=>$chatId,
                     'input_message_id'=>$inputId, 'input_kind'=>$type, 'input_text_sha256'=>hash('sha256',$text)];
                 self::$wizardReceiptReason = 'ready';
+            }
+            if($automatic && ctype_digit($inputId) && (int)$inputId>0){
+                try {
+                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status']);
+                } catch (Throwable $ignored) {
+                    self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
+                }
             }
             return true;
         } catch (Throwable $e) {
@@ -211,6 +241,8 @@ class ConversationRecorder
             // must not masquerade as a historical reply covering every lower ID.
             // Never capture here: a new inbound may already have arrived.
             if($senderType==='manager'&&!array_key_exists('_manager_reply_boundary',$metadata))$metadata['_manager_reply_boundary']=['version'=>0,'customer_message_id'=>0,'request_event_id'=>0];
+            $ghostFence=$metadata['_manager_ghost_send_fence']??null;
+            unset($metadata['_manager_ghost_send_fence']);
             $pdo = ConversationDb::connection();
             $stmt = $pdo->prepare('INSERT INTO messages (conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES (?,?,?,?,?,?,?,?)');
             $stmt->execute([$conversationId,'outbound',$senderType,$senderId,$platform,$externalMessageId !== '' ? $externalMessageId : null,$text,self::json(ConversationRecordClock::stamp($metadata))]);
@@ -224,6 +256,14 @@ class ConversationRecorder
                     require_once __DIR__.'/ManagerAiSentTextService.php';
                     ManagerAiSentTextService::record($pdo,$messageId,$conversationId,$senderType,$senderId,$text,$metadata,$initialAiText);
                 }catch(Throwable $ignored){/* Optional provenance only. */}
+            }
+            $tourist=$metadata['_manager_reply_boundary']['customer_message_id']??null;
+            if($senderType==='manager'&&($metadata['project_key']??null)==='anytour'&&is_int($ghostFence)&&$ghostFence>0&&is_int($tourist)){
+                try{
+                    require_once __DIR__.'/ManagerGhostAuditService.php';
+                    ManagerGhostAuditService::record($pdo,$insertedMessageId,$conversationId,(int)$senderId,$tourist,
+                        $ghostFence,html_entity_decode($text,ENT_QUOTES|ENT_HTML5,'UTF-8'));
+                }catch(Throwable $ignored){/* Optional redacted audit cannot fail a delivered reply. */}
             }
             self::touch($conversationId);
             return true;

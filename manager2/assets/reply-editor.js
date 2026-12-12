@@ -1,6 +1,6 @@
 (function(){
   if(!document.body.classList.contains('manager2'))return;
-  const {S,$}=window.WorkspaceV2;
+  const {S,$,api}=window.WorkspaceV2;
   const form=$('composer'),reply=$('replyText'),zone=$('conversationZone');
   if(!form||!reply||!zone)return;
   let view=null,scheduled=0,sizingContext=null,motionFrame=0,lastReplyHeight=0;
@@ -46,10 +46,15 @@
 
   function context(){return window.WorkspaceV2Conversation.captureReplyContext()}
   function sameContext(c){const now=context();return Object.keys(now).every(key=>now[key]===c[key])}
-  function unavailable(){
-    const c=S.detail?.conversation,issue=$('conversationLifecycleStatus');
-    return S.authExpired||!S.current||Number(c?.id)!==Number(S.current)||c.status!=='manager'||Number(c.manager_id)!==Number(S.manager?.id)||form.classList.contains('hidden')||S.detail?.delivery_failure?.category==='suspended'||issue&&!issue.classList.contains('hidden');
+  function draftUnavailable(){
+    const c=S.detail?.conversation;
+    return S.authExpired||!S.current||Number(c?.id)!==Number(S.current)||c.status!=='manager'||Number(c.manager_id)!==Number(S.manager?.id)||form.classList.contains('hidden');
   }
+  function lifecycleBlocked(){
+    const issue=$('conversationLifecycleStatus');
+    return S.detail?.delivery_failure?.category==='suspended'||issue&&!issue.classList.contains('hidden');
+  }
+  function unavailable(){return draftUnavailable()||lifecycleBlocked()}
   function selection(){return {start:reply.selectionStart,end:reply.selectionEnd,direction:reply.selectionDirection,top:reply.scrollTop,left:reply.scrollLeft}}
   function restoreSelection(saved,focus){
     if(focus&&!reply.disabled)reply.focus({preventScroll:true});
@@ -57,6 +62,71 @@
     reply.scrollTop=saved.top;reply.scrollLeft=saved.left;
     if(focus)revealCaret();
   }
+  // Browsers can replay edits from a previous client even after .value changes.
+  // Keep the single composer and its bindings. Only admit history results seen
+  // in this opening of this chat, before autosave and Ghost receive the input.
+  let edits=null,pendingHistory=null,imeScope=null;
+  function resetEdits(){
+    pendingHistory=null;
+    edits={scope:context(),values:[reply.value],at:0};
+  }
+  function syncEdits(){
+    if(imeScope&&!sameContext(imeScope))composing=false;
+    if(draftUnavailable()){
+      edits=pendingHistory=null;
+      return;
+    }
+    // A lifecycle warning can block sending while the same draft is still editable.
+    if(reply.disabled||lifecycleBlocked()||!edits||!sameContext(edits.scope)||(!composing&&edits.values[edits.at]!==reply.value))resetEdits();
+  }
+  function rememberEdit(){
+    if(!edits||!sameContext(edits.scope)){resetEdits();return}
+    const {values,at}=edits;
+    if(values[at]===reply.value)return;
+    values.length=at+1;
+    // Retain the starting value for grouped typing. Limit both count and
+    // combined size, including very large pastes in this unbounded textarea.
+    if(values.length>=64)values.splice(1,1);
+    if(values.reduce((size,v)=>size+v.length,reply.value.length)>65536){resetEdits();return}
+    edits.at=values.push(reply.value)-1;
+  }
+  function direction(event){
+    return event.inputType==='historyUndo'?-1:event.inputType==='historyRedo'?1:0;
+  }
+  form.addEventListener('beforeinput',event=>{
+    if(event.target!==reply)return;
+    syncEdits();
+    pendingHistory=null;
+    const step=direction(event);
+    if(!step)return;
+    const next=edits&&edits.at+step;
+    const valid=edits&&!reply.disabled&&!composing&&next>=0&&next<edits.values.length;
+    if(!valid&&event.cancelable){event.preventDefault();return}
+    pendingHistory={step:valid?step:0,selection:selection()};
+  },true);
+  form.addEventListener('input',event=>{
+    if(event.target!==reply)return;
+    const step=direction(event),pending=pendingHistory;
+    pendingHistory=null;
+    const expiredIme=(event.isComposing||event.inputType==='insertCompositionText'||event.inputType==='insertFromComposition')&&imeScope&&!sameContext(imeScope);
+    if(!step&&!pending&&!expiredIme){
+      if(event.isComposing&&composing)return;
+      if(!event.isTrusted)resetEdits();
+      else if(!composing)rememberEdit();
+      return;
+    }
+    if(edits&&sameContext(edits.scope)&&!draftUnavailable()){
+      const {values,at}=edits;
+      if(!lifecycleBlocked()&&!reply.disabled&&step&&pending?.step===step&&reply.value!==values[at]){
+        const index=step<0?values.lastIndexOf(reply.value,at-1):values.indexOf(reply.value,at+1);
+        if(index>=0){edits.at=index;return}
+      }
+      reply.value=values[at];
+      if(pending)restoreSelection(pending.selection,false);
+    }else reply.value='';
+    event.stopImmediatePropagation();
+  },true);
+
   function sizeDialog(){
     const viewport=window.visualViewport,height=viewport?.height||innerHeight,gap=height<=540?8:24;
     dialog.style.setProperty('--m2-editor-height',Math.max(0,height-gap*2)+'px');
@@ -75,11 +145,179 @@
   }
   // This presentation owns Manager2 sizing. The original cabinet retains its
   // canonical sizing path; there is no second draft, textarea or submit owner.
-  function ghostSuggestion(){return reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
-  function positionGhost(){const ghost=ghostSuggestion();if(ghost)ghost.style.height=reply.getBoundingClientRect().height+'px'}
+  const narrow=window.matchMedia('(max-width:740px)');
+  const dismissedSuggestions=new Set();
+  const ghost=document.createElement('div');
+  ghost.className='m2ReplyGhost';ghost.hidden=true;
+  const ghostText=document.createElement('span');
+  ghostText.className='m2ReplyGhostText';ghostText.setAttribute('aria-hidden','true');
+  const ghostTap=document.createElement('button');
+  ghostTap.className='m2ReplyGhostTap';ghostTap.type='button';ghostTap.tabIndex=-1;
+  ghostTap.setAttribute('aria-label','Принять тусклый текст');
+  const ghostAccept=document.createElement('button');
+  ghostAccept.className='m2ReplyGhostAccept';ghostAccept.type='button';ghostAccept.textContent='Принять подсказку';
+  ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
+
+  let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
+  const ghostProbeDelays=[500,900,1400,2100,3000];
+  const reportedGhostEvents=new Map();
+  function reportGhost(event,suggestion){
+    const previous=reportedGhostEvents.get(suggestion.key);
+    if(previous?.events.has(event))return;
+    const events=previous?.events||new Set();
+    events.add(event);
+    const sent=(previous?.sent||Promise.resolve()).then(()=>api('ghost_text_event',{
+      event,conversation_id:suggestion.conversationId,message_id:suggestion.messageId
+    })).catch(()=>{});
+    reportedGhostEvents.set(suggestion.key,{events,sent});
+    if(reportedGhostEvents.size>100)reportedGhostEvents.delete(reportedGhostEvents.keys().next().value);
+  }
+  reply.addEventListener('input',event=>{
+    if(!event.isTrusted||!acceptedGhost)return;
+    const latest=S.detail?.messages?.at(-1);
+    if(Number(S.current)!==acceptedGhost.conversationId||Number(latest?.id)!==acceptedGhost.latestMessageId){
+      acceptedGhost=null;return;
+    }
+    if(reply.value!==acceptedGhost.text){
+      reportGhost('edited',acceptedGhost);
+      acceptedGhost=null;
+    }
+  });
+  function ghostEditorBlocked(){
+    return unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+      ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
+      ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
+      ||$('replyFile')?.files?.length;
+  }
+  function currentSuggestion(){
+    const detail=S.detail,draft=detail?.draft_suggestion;
+    if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
+      ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
+    const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
+    const id=draft.last_tourist_message_id;
+    if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(latestId))return null;
+    if(draft.latest_message_id===undefined){
+      if(latest.sender_type!=='customer'||id!==latestId)return null;
+    }else if(draft.latest_message_id!==latestId||id>latestId)return null;
+    const key=JSON.stringify([S.manager.id,S.current,id]);
+    const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
+    if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
+    return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
+  }
+  function reportVisibleGhost(){
+    const suggestion=currentSuggestion();
+    if(!suggestion||ghost.hidden)return;
+    const bounds=ghost.getBoundingClientRect();
+    if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
+      reportGhost('shown',suggestion);
+  }
+  if(typeof IntersectionObserver==='function'){
+    new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting))reportVisibleGhost();
+    }).observe(ghost);
+  }
+  function renderGhost(){
+    const suggestion=currentSuggestion(),text=suggestion?.text||'';
+    const hidden=!suggestion;
+    const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
+    if(textChanged)ghostText.textContent=text;
+    // The composer observes hidden attributes throughout its subtree.
+    if(visibilityChanged)ghost.hidden=hidden;
+    if(suggestion&&(visibilityChanged||textChanged))requestAnimationFrame(reportVisibleGhost);
+    const expires=suggestion?.expires||0;
+    if(expires!==ghostExpiry){
+      clearTimeout(ghostTimer);ghostExpiry=expires;
+      if(expires)ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
+    }
+    return visibilityChanged||textChanged;
+  }
+  function scheduleGhostProbe(){
+    const mobile=window.WorkspaceV2Mobile;
+    const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
+    const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
+    if(!isOpen()||ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    const scope=context(),key=JSON.stringify([scope,latestId]);
+    if(ghostProbe?.key!==key){
+      clearTimeout(ghostProbe?.timer);
+      ghostProbe={key,next:0,timer:0,reading:false};
+    }
+    const probe=ghostProbe;
+    if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
+    const current=()=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
+      &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
+    probe.timer=setTimeout(async()=>{
+      probe.timer=0;
+      if(!current())return;
+      const observed=S.detail;
+      ++probe.next;
+      probe.reading=true;
+      try{
+        const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
+        if(!current()||S.detail!==observed||!result?.ok)return;
+        if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
+        observed.ghost_pending=result.ghost_pending===true;
+      }catch(e){/* Ordinary conversation refresh remains available. */}
+      finally{
+        probe.reading=false;
+        if(ghostProbe===probe)syncGhost();
+      }
+    },ghostProbeDelays[probe.next]);
+  }
+  function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
+  function acceptGhost({focus=true}={}){
+    const suggestion=currentSuggestion();if(!suggestion)return false;
+    reportVisibleGhost();
+    reply.value=suggestion.text;
+    reply.dispatchEvent(new Event('input',{bubbles:true}));
+    acceptedGhost=suggestion;
+    reportGhost('accepted',suggestion);
+    if(focus)reply.focus({preventScroll:true});
+    reply.setSelectionRange(reply.value.length,reply.value.length,'none');
+    if(focus)revealCaret();
+    return true;
+  }
+  ghostAccept.addEventListener('click',()=>acceptGhost());
+  ghostTap.addEventListener('mousedown',event=>event.preventDefault());
+  ghostTap.addEventListener('click',()=>acceptGhost({focus:false}));
+  reply.addEventListener('compositionstart',()=>{syncEdits();imeScope=context();composing=true;syncGhost()});
+  reply.addEventListener('compositionend',()=>{
+    // A final insertCompositionText can arrive after compositionend. Keep
+    // its original scope even if the chat switch happens after compositionend.
+    if(imeScope&&sameContext(imeScope))rememberEdit();
+    composing=false;syncGhost();
+  });
+  reply.addEventListener('beforeinput',event=>{
+    if(narrow.matches&&event.cancelable&&!event.isComposing&&event.inputType==='insertText'&&event.data===' '&&acceptGhost())event.preventDefault();
+  });
+  reply.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.isComposing||event.repeat||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
+    const suggestion=currentSuggestion();if(!suggestion)return;
+    if(event.key==='Escape'){
+      dismissedSuggestions.add(suggestion.key);
+      if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
+      syncGhost();
+    }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key))acceptGhost();
+    else return;
+    event.preventDefault();event.stopImmediatePropagation();
+  },true);
+  document.addEventListener('visibilitychange',syncGhost);
+  const media=$('mediaSelection');
+  if(media&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(media,{attributes:true,childList:true});
+  function ghostSuggestion(){return !ghost.hidden?ghost:reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
+  function positionGhost(){
+    const overlay=ghostSuggestion();if(!overlay)return;
+    overlay.style.height=reply.getBoundingClientRect().height+'px';
+    if(overlay===ghost){
+      ghost.style.top=reply.offsetTop+'px';ghost.style.left=reply.offsetLeft+'px';ghost.style.width=reply.offsetWidth+'px';
+      const style=getComputedStyle(reply);
+      for(const key of measureProperties)ghostText.style[key]=style[key];
+      ghostText.style.borderWidth=style.borderWidth;
+    }
+  }
   function resize(){
+    syncEdits();
     const transcript=window.WorkspaceV2Jump,position=transcript?.capture();
-    fitViewport();
+    fitViewport();renderGhost();
     if(view){sizeDialog();reply.style.height='';positionGhost();preserveVisibleCaret();transcript?.restore(position,{preserveScroll:true});return true}
     if(form.classList.contains('hidden')){form.classList.remove('m2ReplyAnimate');sizingContext=null;return true}
     const current=context(),same=sizingContext&&Object.keys(current).every(key=>current[key]===sizingContext[key]);
@@ -107,9 +345,9 @@
     // Measure plain text outside layout, never collapse the live textarea to
     // zero. This preserves native selection and avoids clamping the transcript.
     styleMeasure(style);
-    const ghost=ghostSuggestion(),suggested=ghost?.querySelector('.aiSuggestionText')?.textContent||'';
-    const ghostFooter=suggested?(ghost.querySelector('.aiSuggestionActions')?.getBoundingClientRect().height||0)+10:0;
-    const details=[...main.children].filter(el=>el!==reply&&!el.classList.contains('aiSuggestionGhost'));
+    const overlay=ghostSuggestion(),suggested=overlay===ghost?ghostText.textContent:overlay?.querySelector('.aiSuggestionText')?.textContent||'';
+    const ghostFooter=suggested?((overlay===ghost?ghostAccept:overlay.querySelector('.aiSuggestionActions'))?.getBoundingClientRect().height||0)+10:0;
+    const details=[...main.children].filter(el=>el!==reply&&el!==ghost&&!el.classList.contains('aiSuggestionGhost'));
     let multiline,desired;
     try{
       // Suggested text is presentation only. The native draft remains empty
@@ -167,8 +405,9 @@
     resize();restoreSelection(saved,restoreFocus&&current);
   }
   function sync(){
+    syncEdits();
     if(view&&(!sameContext(view.context)||unavailable()))close(false);
-    expand.disabled=!!reply.disabled||!!unavailable();
+    expand.disabled=!!reply.disabled||!!unavailable();syncGhost();
     if(view)$('m2ReplyEditorRecipient').textContent=[S.detail.conversation.display_name||'Клиент',String(S.detail.conversation.channel||'').toUpperCase()].filter(Boolean).join(' · ');
     if(!view)schedule();
   }
@@ -194,13 +433,25 @@
   window.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('scroll',schedule);
-  window.addEventListener('pagehide',()=>close(false));
+  window.addEventListener('pagehide',()=>{close(false);edits=pendingHistory=imeScope=null;composing=false});
+  window.addEventListener('pageshow',syncEdits);
   if(typeof ResizeObserver==='function'){
     const observer=new ResizeObserver(schedule);observer.observe(zone);observer.observe(form);
     // Opening a panel can change only the transcript, leaving zone/form sizes
     // unchanged until the draft is resized against the new available space.
     if($('messages'))observer.observe($('messages'));
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close};
+  function settleGhostEvents(conversationId){
+    const c=S.detail?.draft_suggestion;
+    const key=JSON.stringify([S.manager.id,conversationId,c?.last_tourist_message_id]);
+    const pending=reportedGhostEvents.get(key)?.sent;
+    if(!pending)return;
+    // Audit acknowledgement is best-effort. It cannot strand a human send.
+    return new Promise(resolve=>{
+      const timer=setTimeout(resolve,350);
+      pending.finally(()=>{clearTimeout(timer);resolve()});
+    });
+  }
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents};
   sync();
 })();
