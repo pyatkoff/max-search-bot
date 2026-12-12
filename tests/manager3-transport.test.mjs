@@ -1,0 +1,197 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createManager3Transport,connectManager3} from '../manager3/manager3-transport.mjs';
+import {createManager3Reader} from '../manager3/manager3-reader.mjs';
+
+const inbox = {queue:'all', project_key:'anytour'};
+const selection = {conversation_id:101, before_id:0, open_unread:false};
+const row = {id:101, project_key:'anytour', channel:'telegram', display_name:'Тест'};
+const page = {ok:true, viewer_id:7, conversations:[row], has_more:false};
+const detail = {ok:true, viewer_id:7, conversation:row, history:{mode:'latest', has_more:true}, messages:[]};
+const headers = {'Cache-Control':'private, No-Store', 'Content-Type':'application/json; charset=utf-8'};
+const session = () => ({actorId:7, generation:0, admitted:true, csrf:'b'.repeat(48), binding:'a'.repeat(64)});
+const response = (data = page) => new Response(JSON.stringify(data), {headers});
+const denied = async promise => assert.rejects(promise, error => {
+  assert.equal(error.message, 'manager3_read_unavailable');
+  assert.equal(error.cause, undefined);
+  assert.deepEqual(Object.keys(error), []);
+  return true;
+});
+
+function fixture(reply = () => response()) {
+  const current = session(), requests = [];
+  const currentSession = () => current;
+  const transport = createManager3Transport({currentSession, fetchImpl(url, options) {
+    requests.push([url, options]);
+    return reply(requests.length);
+  }});
+  return {current, currentSession, requests, transport};
+}
+
+test('passive until explicit reader actions, two exact same-origin requests with no viewer or routing input', async () => {
+  const f = fixture(n => response(n === 1 ? page : detail));
+  let view;
+  const reader = createManager3Reader({...f.transport, currentSession:f.currentSession, present:value => view = value});
+  assert.deepEqual(Object.keys(f.transport), ['readInbox','readConversation']);
+  assert.deepEqual(f.requests, []);
+  assert.equal(await reader.list('all'), true);
+  assert.equal(await reader.open(view.rows[0]), true);
+  assert.equal(view.state, 'conversation');
+  assert.equal(view.hasEarlier, true);
+  const {csrf, binding} = f.current;
+  assert.deepEqual(f.requests, [
+    {action:'inbox', csrf}, {action:'conversation', conversation_id:101, csrf}
+  ].map(body => ['/manager/manager3-read.php', {
+    method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
+    headers:{'Content-Type':'application/json', 'X-Manager3-Read':'1', 'X-Manager3-Binding':binding},
+    body:JSON.stringify(body)
+  }]));
+  assert.doesNotMatch(JSON.stringify(view), new RegExp(csrf+'|'+binding));
+});
+
+test('reject unsupported reader arguments before I/O, including caller-supplied identity and mutations', async () => {
+  const {transport, requests} = fixture();
+  for (const input of [undefined, null, {}, Object.create(inbox), {queue:'all'}, {...inbox, queue:'mine'},
+    {...inbox, queue:'waiting'}, {...inbox, project_key:'another'}, {...inbox, actorId:1}, {...inbox, binding:'x'},
+    {...inbox, action:'send'}, {...inbox, csrf:'x'}, {...inbox, url:'/other'}]) {
+    await denied(transport.readInbox(input));
+  }
+  for (const input of [null, {conversation_id:101}, {...selection, before_id:1}, {...selection, open_unread:true},
+    {...selection, acknowledge:true}, {...selection, viewer_id:7}, {...selection, project_key:'anytour'},
+    ...[0, -1, 1.5, '101', Number.MAX_SAFE_INTEGER+1, NaN].map(conversation_id => ({...selection, conversation_id}))]) {
+    await denied(transport.readConversation(input));
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('missing or invalid local admission never starts a fetch', async () => {
+  for (const fields of [{actorId:'7'}, {actorId:0}, {actorId:1.2}, {actorId:2**53}, {generation:-1},
+    {generation:null}, {admitted:1}, {csrf:''}, {csrf:' '}, {csrf:null}, {binding:undefined},
+    {binding:'A'.repeat(64)}, {binding:'g'.repeat(64)}, {binding:'a'.repeat(63)}, {binding:'a'.repeat(65)}]) {
+    const f = fixture();
+    Object.assign(f.current, fields);
+    await denied(f.transport.readInbox(inbox));
+    assert.deepEqual(f.requests, []);
+  }
+});
+
+test('HTTP denial, redirects, missing no-store or wrong MIME type prevent even JSON decoding', async () => {
+  for (const changes of [{ok:false}, {redirected:true}, {headers:new Headers()},
+    ...['private', 'x-no-store', 'no-store=1', 'ext="x, no-store, y"'].map(value =>
+      ({headers:new Headers({...headers, 'Cache-Control':value})})),
+    ...['text/html', 'application/jsonp', 'application/json, text/html'].map(value =>
+      ({headers:new Headers({...headers, 'Content-Type':value})}))]) {
+    let decoded = false;
+    const f = fixture(() => ({ok:true, redirected:false, headers:new Headers(headers),
+      json() { decoded = true; return page; }, ...changes}));
+    await denied(f.transport.readInbox(inbox));
+    assert.equal(decoded, false);
+    assert.equal(f.requests.length, 1);
+  }
+});
+
+test('network, session, decoding and viewer failures expose no cause, response or credentials and never retry', async () => {
+  const fail = () => { throw new Error(JSON.stringify(session())); };
+  await denied(createManager3Transport({currentSession:fail, fetchImpl:fail}).readInbox(inbox));
+  for (const reply of [fail, () => new Response('PRIVATE', {headers}), () => response(null),
+    ...[{ok:false, error:'PRIVATE'}, {ok:1}, {viewer_id:undefined}, {viewer_id:'7'}, {viewer_id:8}]
+      .map(patch => () => response({...page,...patch}))]) {
+    const f = fixture(reply);
+    await denied(f.transport.readInbox(inbox));
+    assert.equal(f.requests.length, 1);
+  }
+});
+
+test('a changed session blocks decoding and also invalidates an in-flight body, including same-actor re-login', async () => {
+  for (const phase of ['headers','body']) {
+    for (const change of [{actorId:8}, {generation:1}, {admitted:false}, {csrf:'c'.repeat(48)}, {binding:'d'.repeat(64)}]) {
+      let decoded = false;
+      const f = fixture(async () => {
+        if (phase === 'headers') Object.assign(f.current, change);
+        return {ok:true, redirected:false, headers:new Headers(headers), async json() {
+          decoded = true;
+          Object.assign(f.current, change);
+          return detail;
+        }};
+      });
+      await denied(f.transport.readConversation(selection));
+      assert.equal(decoded, phase === 'body');
+      assert.equal(f.requests.length, 1);
+    }
+  }
+});
+
+test('a delayed body from a previous login cannot replace or clear the new conversation', async () => {
+  let start, finish;
+  const started = new Promise(resolve => start = resolve);
+  const pending = new Promise(resolve => finish = resolve);
+  const f = fixture(n => {
+    if (n === 2) return {ok:true, redirected:false, headers:new Headers(headers), json() {
+      start();
+      return pending;
+    }};
+    return response(n === 4 ? detail : page);
+  });
+  const views = [];
+  const reader = createManager3Reader({...f.transport, currentSession:f.currentSession, present:value => views.push(value)});
+  assert.equal(await reader.list('all'), true);
+  const previous = reader.open(views.at(-1).rows[0]);
+  await started;
+  reader.clear();
+  f.current.generation++;
+  f.current.binding = 'e'.repeat(64);
+  assert.equal(await reader.list('all'), true);
+  assert.equal(await reader.open(views.at(-1).rows[0]), true);
+  const visible = views.at(-1);
+  assert.equal(visible.state, 'conversation');
+  finish({...detail, conversation:{...row, display_name:'PRIVATE'}});
+  assert.equal(await previous, false);
+  assert.equal(views.at(-1), visible);
+  assert.doesNotMatch(JSON.stringify(views), /PRIVATE/);
+  assert.equal(f.requests.length, 4);
+  assert.equal(f.requests[3][1].headers['X-Manager3-Binding'], f.current.binding);
+});
+
+test('admission keeps the binding in memory only and never silently renews it',async()=>{
+  const {actorId,csrf,binding}=session();
+  const controller=new AbortController();
+  const calls=[];
+  const source=await connectManager3({signal:controller.signal,fetchImpl:async(url,options)=>{
+    calls.push([url,options]);
+    return response({ok:true,actorId,csrf,binding});
+  }});
+  const [[url,options]]=calls;
+  assert.equal(url,'/manager/manager3-read.php');
+  assert.deepEqual(JSON.parse(options.body),{action:'session'});
+  assert.deepEqual(options.headers,{'Content-Type':'application/json','X-Manager3-Read':'1'});
+  assert.deepEqual([options.method,options.mode,options.credentials,options.redirect,options.cache],
+    ['POST','same-origin','same-origin','error','no-store']);
+  assert.equal(source.currentSession().actorId,actorId);
+  controller.abort();
+  assert.equal(source.currentSession(),null);
+  await denied(source.readInbox(inbox));
+  assert.equal(calls.length,1);
+});
+
+test('reject malformed, non-private or superseded admission before using any data',async()=>{
+  const {actorId,csrf,binding}=session();
+  const data={ok:true,actorId,csrf,binding};
+  for(const invalid of [{actorId:0},{csrf:''},{ok:false},{binding:'bad'},{conversations:[]},{generation:0}]) {
+    await denied(connectManager3({signal:new AbortController().signal,fetchImpl:()=>response({...data,...invalid})}));
+  }
+  await denied(connectManager3({signal:new AbortController().signal,fetchImpl:()=>new Response(JSON.stringify(data))}));
+  for(const when of ['before','headers','body']){
+    const c=new AbortController();
+    let sent=false,decoded=false;
+    if(when==='before')c.abort();
+    await denied(connectManager3({signal:c.signal,fetchImpl:()=>{
+      sent=true;
+      const r=response(data);
+      if(when==='headers')c.abort();
+      r.json=async()=>{decoded=true;c.abort();return data};
+      return r;
+    }}));
+    assert.equal(sent,when!=='before');
+    assert.equal(decoded,when==='body');
+  }
+});

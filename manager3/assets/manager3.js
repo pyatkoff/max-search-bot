@@ -47,7 +47,7 @@
     if(button.getClientRects().length===0)chatName.focus({preventScroll:true});
   }
   for(const button of threads)button.addEventListener('click',()=>openThread(button));
-  document.querySelector('.m3-back').addEventListener('click',()=>{body.dataset.mobile='list';threads.find(t=>t.getAttribute('aria-pressed')==='true')?.focus({preventScroll:true})});
+  document.querySelector('.m3-back')?.addEventListener('click',()=>{body.dataset.mobile='list';threads.find(t=>t.getAttribute('aria-pressed')==='true')?.focus({preventScroll:true})});
   document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){menu.open=false;menu.querySelector('summary').focus()}});
   // Reload/back must re-enter the server admission route, never mint a second cookie.

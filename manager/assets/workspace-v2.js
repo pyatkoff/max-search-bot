@@ -128,10 +128,20 @@ async function verifyChangedToken(check){
 const api=(action,data={},options)=>request('api.php',action,data,options);
 const pipe=(action,data={},options)=>request('pipeline-api.php',action,data,options);
 const notificationEvents=cursor=>request('notification-events.php','poll',{cursor});
+// Other tabs may still display a previous login. A signal only closes those views.
+// Login and logout must continue even if this browser cannot notify peers.
+function invalidateManagerViews(){
+  let channel;
+  try{
+    channel=new BroadcastChannel('anytour.manager.session.v1');
+    channel.postMessage(null);
+  }catch{}finally{try{channel?.close()}catch{}}
+}
 function logout(){
   if(logoutFlight)return logoutFlight;
   const csrf=S.csrf;
   if(S.authExpired)S.authGeneration++;
+  invalidateManagerViews();
   showAuthRecovery('Завершаем сеанс…');
   S.logoutPending=true;$('managerAuthSubmit').disabled=true;
   logoutFlight=(async()=>{
@@ -155,7 +165,7 @@ function logout(){
     }catch(e){
       showAuthRecovery('Не удалось подтвердить выход. Проверьте соединение и повторите попытку.');
       return{ok:false,error:'logout_unconfirmed'};
-    }finally{S.logoutPending=false;logoutFlight=null;$('managerAuthSubmit').disabled=false}
+    }finally{invalidateManagerViews();S.logoutPending=false;logoutFlight=null;$('managerAuthSubmit').disabled=false}
   })();
   return logoutFlight;
 }
@@ -290,12 +300,13 @@ async function loginFromRecovery(){
   const login=$('managerAuthLogin').value.trim(),password=$('managerAuthPassword').value;
   const submit=$('managerAuthSubmit'),error=$('managerAuthError');
   if(!login||!password)return;
+  invalidateManagerViews();
   tokenCheck=null;
   const submitLabel=submit.textContent;
   const generation=S.authGeneration;
   submit.disabled=true;submit.textContent='Входим…';error.classList.add('hidden');
   try{
-    const r=await fetch('api.php',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action:'login',login,password})});
+    const r=await fetch('api.php',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action:'login',login,password})}).finally(invalidateManagerViews);
     const j=await r.json().catch(()=>({ok:false,error:'invalid_response'}));
     if(generation!==S.authGeneration||S.logoutPending)return;
     if(!r.ok||!j?.ok){error.textContent=r.status===401?'Неверный логин или пароль.':'Не удалось войти. Проверьте соединение и попробуйте ещё раз.';error.classList.remove('hidden');return}

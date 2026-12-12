@@ -620,6 +620,48 @@ async function exitInitiallyReachable(page){
   expect(geometry.scroll).toBe(0);expect(geometry.hit).toBe(true);
 }
 
+test('Manager2 broadcasts only empty session invalidations to a sibling tab on logout and login',async({page,context})=>{
+  const sibling=await context.newPage(),errors=[];
+  sibling.on('pageerror',error=>errors.push(error.message));
+  try{
+    const url=origin+'/session-observer';
+    await sibling.route('**/*',route=>route.request().url()===url
+      ?route.fulfill({contentType:'text/html',body:'<!doctype html><title>Observer</title>'})
+      :route.abort());
+    await sibling.goto(url);
+    await sibling.evaluate(()=>{
+      const channel=new BroadcastChannel('anytour.manager.session.v1');
+      window.signals={count:0,invalid:false};
+      channel.onmessage=event=>{
+        if(event.data!==null||event.origin!==location.origin)signals.invalid=true;
+        signals.count++;
+      };
+      channel.onmessageerror=()=>{signals.invalid=true};
+      addEventListener('pagehide',()=>channel.close(),{once:true});
+    });
+    const count=()=>sibling.evaluate(()=>window.signals.count);
+    const s=await setup(page);
+    await openAccount(page);
+    expect(await count()).toBe(0);
+    await Promise.all([page.waitForEvent('domcontentloaded'),page.locator('#m2Logout').click()]);
+    await expect(page.locator('#managerAuthRecovery')).toBeVisible();
+    await expect.poll(count,{message:'logout invalidates the sibling session'}).toBeGreaterThan(0);
+    await page.locator('#managerAuthLogin').fill('synthetic-login');
+    await page.locator('#managerAuthPassword').fill('synthetic-password');
+    const beforeLogin=await count();
+    await page.locator('#managerAuthSubmit').click();
+    await expect(page.locator('#inboxList .leadItem')).toHaveCount(2);
+    await expect.poll(count,{message:'login invalidates the sibling session'}).toBeGreaterThan(beforeLogin);
+    expect(await sibling.evaluate(()=>window.signals.invalid)).toBe(false);
+    expect(s.calls.filter(c=>['logout','login'].includes(c.action)).map(c=>c.action)).toEqual(['logout','login']);
+    expect(s.sends).toEqual([]);
+    expect(s.unexpected).toEqual([]);
+    expect([...errors,...s.errors]).toEqual([]);
+  }finally{
+    if(!sibling.isClosed())await sibling.close();
+  }
+});
+
 for(const height of [900,420])for(const width of [390,430,768,1440])test('Manager2 account logout ends the session and clears the previous reply at '+width+(height===420?' short':''),async({page,browserName})=>{
   await page.setViewportSize({width,height});const s=await setup(page);await openLead(page);
   await page.locator('#replyText').fill('Личный неотправленный черновик');

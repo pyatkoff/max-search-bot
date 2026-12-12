@@ -4,8 +4,10 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404); exit;
 }
-function manager3Render(string $css, string $js): void
+function manager3Render(string $css, string $js, ?string $readerCss = null, ?string $readerJs = null): void
 {
+    $live = $readerCss !== null && $readerJs !== null;
+    if (!$live && PHP_SAPI !== 'cli') throw new RuntimeException('manager3_reader_unavailable');
     $escape = static fn(string $s):string => htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     ?>
 <!doctype html>
@@ -19,6 +21,10 @@ function manager3Render(string $css, string $js): void
 <title>AnyTour — Manager3</title>
 <link rel="stylesheet" href="<?=$escape($css)?>">
 <script src="<?=$escape($js)?>" defer></script>
+<?php if ($live): ?>
+<link rel="stylesheet" href="<?=$escape($readerCss)?>">
+<script type="module" src="<?=$escape($readerJs)?>"></script>
+<?php endif; ?>
 </head>
 <body class="manager3" data-view="dialogues" data-mobile="list">
 <div class="m3-app">
@@ -41,6 +47,11 @@ function manager3Render(string $css, string $js): void
     </details>
   </header>
   <main class="m3-main">
+    <?php if ($live): ?>
+    <section id="m3-inbox" data-panel="dialogues" aria-label="Диалоги">
+      <p class="m3in-empty">Открываем диалоги… <a href="/manager2/">Перейти в Manager2</a></p>
+    </section>
+    <?php else: ?>
     <section class="m3-dialogues" data-panel="dialogues" aria-label="Диалоги">
       <aside class="m3-list">
         <div class="m3-heading"><h1>Диалоги</h1><p>Предпросмотр · демоданные</p></div>
@@ -56,6 +67,7 @@ function manager3Render(string $css, string $js): void
         <div class="m3-preview-footer"><p>Переписка пока доступна в рабочем кабинете.</p><a href="/manager2/">Открыть Manager2 <span aria-hidden="true">↗</span></a></div>
       </section>
     </section>
+    <?php endif; ?>
     <section class="m3-ideas" data-panel="ideas" aria-label="Идеи" hidden>
       <div class="m3-ideas-inner"><h1>Идеи</h1><div class="m3-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z"/></svg><h2>Пока нет идей</h2><p>Здесь появятся подходящие поводы для общения с туристами.</p></div></div>
     </section>

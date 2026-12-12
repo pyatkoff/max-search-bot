@@ -91,25 +91,48 @@ final class Manager3WorkspaceAssets
         });
     }
 
+    // The passive reader is part of CORE. Its server contract cannot be switched
+    // by the independent two-file presentation pointer.
+    private const READER = ['reader.js','reader.css'];
+
+    private static function bundled(string $app, string $file): ?string
+    {
+        if ($file === 'reader.css') return self::readFile($app.'/manager3/manager3-inbox.css',self::MAX_BYTES);
+        if ($file !== 'reader.js') return self::readFile($app.'/manager3/assets/'.$file,self::MAX_BYTES);
+
+        // These five source modules use only named imports within this fixed set.
+        // Ship one module so a browser cannot reuse a nested import from an old CORE.
+        $bytes = '';
+        foreach (['reader','session','transport','inbox','start'] as $name) {
+            $code = self::readFile($app.'/manager3/manager3-'.$name.'.mjs',self::MAX_BYTES);
+            if ($code === null) return null;
+            $code = preg_replace("~^import \\{[a-zA-Z0-9, ]+\\} from '\\./manager3-(reader|session|inbox|transport)\\.mjs';$~m", '', $code);
+            if ($code === null || preg_match('/^\s*import\b/m',$code)) return null;
+            $bytes .= $code."\n";
+        }
+        $bytes .= "startManager3(document.getElementById('m3-inbox'));\n";
+        return strlen($bytes) <= self::MAX_BYTES ? $bytes : null;
+    }
+
     public static function href(string $app, string $file, ?string $version): string
     {
-        if (!in_array($file,self::FILES,true)) throw new InvalidArgumentException('invalid_manager3_asset');
+        if (!in_array($file,self::FILES,true) && !($version === null && in_array($file,self::READER,true))) throw new InvalidArgumentException('invalid_manager3_asset');
         $url = '/manager3/assets/release.php?asset='.$file.'&release=';
         if ($version !== null) {
             if (!self::validVersion($version)) throw new InvalidArgumentException('invalid_manager3_release');
             return $url.$version;
         }
-        $bytes = self::readFile($app.'/manager3/assets/'.$file,self::MAX_BYTES);
+        $bytes = self::bundled($app,$file);
         if ($bytes === null) throw new RuntimeException('manager3_bundled_asset_unavailable');
         return $url.'bundled&sha='.hash('sha256',$bytes);
     }
 
     public static function asset(string $app, string $version, string $file, string $sha = ''): ?string
     {
-        if (!in_array($file,self::FILES,true)) return null;
+        if (!in_array($file,self::FILES,true) && !($version === 'bundled' && in_array($file,self::READER,true))) return null;
         if ($version === 'bundled') {
             if (!preg_match('/\A[a-f0-9]{64}\z/D',$sha)) return null;
-            $bytes = self::readFile($app.'/manager3/assets/'.$file,self::MAX_BYTES);
+            $bytes = self::bundled($app,$file);
             return $bytes !== null && hash_equals($sha,hash('sha256',$bytes)) ? $bytes : null;
         }
         if (!self::validVersion($version) || $sha !== '') return null;
