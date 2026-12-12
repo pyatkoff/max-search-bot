@@ -1453,3 +1453,66 @@ base('Manager3 Ideas never resumes a revoked session',async({page})=>{
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
   expect(errors).toEqual([]);
 });
+
+base('Manager3 dialogue search leaves system and consumed keys alone and keeps both directions',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{window.snapshot={messages:[1,2].map(id=>({id,conversation_id:1,
+    sender_type:'customer',text:'Вопрос '+id,created_at:'2026-01-01T23:32:00Z'}))};});
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-find-open').click({timeout:2000});
+  const find=page.locator('.m3in-find input');
+  await find.fill('Вопрос');
+  const count=page.locator('.m3in-count');
+  const first=await count.innerText();
+  expect(first).toMatch(/^1 из [2-9]/);
+  const consumed=await find.evaluate(input=>{
+    const results=[];
+    for (const key of ['Enter','Escape']) {
+      for (const options of [{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true},{keyCode:229}]) {
+        results.push(input.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options})));
+      }
+      const event=new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true});
+      event.preventDefault();
+      input.dispatchEvent(event);
+    }
+    return results;
+  });
+  expect(consumed).toEqual(Array(10).fill(true));
+  await find.dispatchEvent('keydown',{key:'Escape',shiftKey:true});
+  await expect(find).toBeFocused();
+  await expect(count).toHaveText(first);
+  await find.press('Enter');
+  await expect(count).toHaveText(first.replace(/^1/,'2'));
+  await find.press('Shift+Enter');
+  await expect(count).toHaveText(first);
+  await find.press('Escape');
+  await expect(page.locator('.m3in-find-open')).toBeFocused();
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 dialogue search preserves a query when Escape dismisses settings first',async({page})=>{
+  const {errors}=await openCoreChat(page);
+  await page.locator('.m3in-find-open').click({timeout:2000});
+  const find=page.locator('.m3in-find input');
+  await find.fill('Сообщение 17');
+  const summary=page.locator('.m3-menu summary');
+  await summary.click();
+  await find.focus();
+  await find.evaluate(input=>{
+    for (const options of [{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true},{keyCode:229},{shiftKey:true},{}]) {
+      const event=new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true,...options});
+      if (!Object.keys(options).length) event.preventDefault();
+      input.dispatchEvent(event);
+    }
+  });
+  expect(await page.locator('.m3-menu').evaluate(menu=>menu.open)).toBe(true);
+  await expect(find).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(summary).toBeFocused();
+  await expect(page.locator('.m3-menu')).not.toHaveAttribute('open','');
+  await expect(find).toHaveValue('Сообщение 17',{timeout:900});
+  expect((await searchHit(page)).text).toBe('Сообщение 17');
+  await find.press('Escape');
+  await expect(page.locator('.m3in-find-open')).toBeFocused();
+  expect(errors).toEqual([]);
+});

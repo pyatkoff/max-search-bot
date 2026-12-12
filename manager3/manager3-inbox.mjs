@@ -417,8 +417,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       input.addEventListener('input',event=>{if (!event.isComposing) find();});
       input.addEventListener('compositionend',find);
       panel.addEventListener('keydown',event=>{
-        if (event.isComposing || event.keyCode===229) return;
+        if (closed || root.hidden || doc.hidden || event.defaultPrevented || event.target!==doc.activeElement
+            || event.isComposing || event.keyCode===229 || event.ctrlKey || event.metaKey || event.altKey) return;
         if (event.key==='Escape') {
+          if (event.shiftKey || doc.querySelector('.m3-menu[open]')) return;
           event.preventDefault();
           finish();
         } else if (event.target===input && event.key==='Enter') {
