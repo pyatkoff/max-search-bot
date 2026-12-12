@@ -553,6 +553,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     reader.clear();
   }
+  function onDisconnect() {
+    // Cancel the pending admission or private snapshot. Network hints do not
+    // authorize a retry or prevent an explicit refresh on the same session.
+    if (!reader) return pause();
+    if (!busy && search.disabled) return; // Keep the existing pause or denial.
+    reader.clear();
+    notice.textContent='Проверьте соединение и нажмите «Обновить».';
+  }
   function onVisibility() {
     if (!reader && doc.hidden) pause();
     else if (!doc.hidden) admitWhenActive();
@@ -621,6 +629,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     reader?.clear();
     unbind?.();
     page.removeEventListener('blur',pause);
+    page.removeEventListener('offline',onDisconnect);
     page.removeEventListener('focus',admitWhenActive);
     doc.removeEventListener('visibilitychange',onVisibility);
     stopWatch?.();
@@ -643,6 +652,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (connect) {
       page.addEventListener('focus',admitWhenActive);
       page.addEventListener('blur',pause);
+      page.addEventListener('offline',onDisconnect);
       doc.addEventListener('visibilitychange',onVisibility);
       reload.disabled=search.disabled=true;
       notice.textContent='Просмотр приостановлен.';

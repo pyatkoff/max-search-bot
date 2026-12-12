@@ -1084,7 +1084,7 @@ base('Manager3 inbox mobile back works before a slow conversation arrives',async
   expect(await page.evaluate(()=>reads)).toEqual([1,2]);
 });
 
-for (const scenario of ['resume','logout','unavailable','timeout']) {
+for (const scenario of ['resume','logout','unavailable','timeout','disconnect']) {
   base('Manager3 protected startup waits for focus and handles '+scenario,async({page})=>{
     const calls=[];
     const origin='https://manager.invalid';
@@ -1106,7 +1106,7 @@ for (const scenario of ['resume','logout','unavailable','timeout']) {
       if(url.pathname!=='/manager/manager3-read.php')return route.abort();
       const {action}=route.request().postDataJSON();
       calls.push(action);
-      if(action==='session' && (scenario==='logout'||scenario==='timeout'))await gate;
+      if(action==='session' && ['logout','timeout','disconnect'].includes(scenario))await gate;
       const data=action==='session'
         ? {ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
         : {ok:true,viewer_id:2,has_more:false,conversations:[{id:7,channel:'telegram',
@@ -1123,6 +1123,13 @@ for (const scenario of ['resume','logout','unavailable','timeout']) {
     if(scenario==='logout') {
       await page.evaluate(()=>events.dispatchEvent(new Event('change')));
       finish();
+    }
+    if (scenario==='disconnect') {
+      await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+      try {
+        await expect(page.locator('main')).toContainText('Просмотр закрыт',{timeout:1000});
+      } finally { finish(); }
+      await page.evaluate(()=>{window.dispatchEvent(new Event('online'));activate()});
     }
     if (scenario==='timeout') {
       await page.clock.fastForward(20000);
@@ -1430,6 +1437,80 @@ base('Manager3 inbox receives late Ghost in the digest-verified CORE bundle with
   await expect(history).toBeFocused();
   expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
   expect(calls).toEqual([['session',undefined],['inbox',undefined],['conversation',7],['conversation',7]]);
+  expect(errors).toEqual([]);
+});
+
+for (const stalled of ['inbox','conversation','ghost']) {
+  base('Manager3 disconnect during '+stalled+' releases the UI and waits for manual refresh',async({page})=>{
+    // Simulate a stalled response body which can resolve even after cancellation.
+    await page.addInitScript(stalled=>{
+      let lists=0,details=0;
+      const send=window.fetch;
+      window.fetch=async(...args)=>{
+        const action=JSON.parse(args[1].body).action;
+        const hold=stalled==='inbox' ? action==='inbox' && ++lists===2
+          : action==='conversation' && ++details===(stalled==='ghost'?2:1);
+        const response=await send(...args);
+        if (hold) {
+          const read=response.json.bind(response);
+          response.json=async()=>{
+            const data=await read();
+            window.readSignal=args[1].signal;
+            await new Promise(resolve=>window.releaseBody=resolve);
+            return data;
+          };
+        }
+        return response;
+      };
+    },stalled);
+    const {calls,errors}=await openCoreInbox(page);
+    if (stalled==='ghost') {
+      await page.locator('.m3in-row').click();
+      await expect(page.locator('.m3in-bubble')).toHaveCount(50);
+    }
+    if (stalled==='inbox') await page.locator('.m3in-refresh').press('Enter');
+    if (stalled==='conversation') await page.locator('.m3in-row').click();
+    await page.waitForFunction(()=>!!window.releaseBody);
+    const before=calls.length;
+    const state=await page.evaluate(()=>{
+      Object.defineProperty(navigator,'onLine',{value:false,configurable:true});
+      window.dispatchEvent(new Event('offline'));
+      return [readSignal.aborted,document.querySelectorAll('.m3in-row,.m3in-bubble,.m3in-ghost').length];
+    });
+    expect(state).toEqual([true,0]);
+    await expect(page.locator('.m3in-notice')).toContainText('Проверьте соединение');
+    const refresh=page.locator('.m3in-refresh');
+    await expect(refresh).toBeEnabled();
+    await expect(refresh).not.toHaveAttribute('aria-disabled','true');
+    // A network hint can be wrong. Do not lock out a deliberate retry.
+    await refresh.click();
+    await expect(page.locator('.m3in-row')).toHaveCount(1);
+    await page.evaluate(async()=>{
+      releaseBody();
+      window.dispatchEvent(new Event('online'));
+      await new Promise(requestAnimationFrame);
+    });
+    await expect(page.locator('.m3in-row')).toHaveCount(1);
+    await expect(page.locator('.m3in-bubble,.m3in-ghost')).toHaveCount(0);
+    expect(calls.slice(before)).toEqual([['inbox',undefined]]);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 disconnect cancels scheduled Ghost checks and online never reopens the inbox',async({page})=>{
+  await page.clock.install();
+  const {calls,errors}=await openCoreChat(page);
+  await page.evaluate(()=>{
+    for (const type of ['offline','offline','online']) window.dispatchEvent(new Event(type));
+  });
+  await page.clock.fastForward(25000);
+  await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
+  await expect(page.locator('.m3in-notice')).toContainText('Проверьте соединение');
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  await expect(page.locator('.m3in-notice')).not.toContainText('Проверьте соединение');
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','inbox']);
   expect(errors).toEqual([]);
 });
 
