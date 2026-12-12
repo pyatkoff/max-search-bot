@@ -201,6 +201,25 @@ base('Manager3 inbox renders plain text, Moscow time and only the selected Ghost
   await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.');
 });
 
+base('Manager3 inbox shows only valid UTC instants in Moscow time across month boundaries',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    const times=['2024-02-29T20:59:00Z','2024-02-29T21:00:00Z','2026-02-29T08:30:00Z',
+      '2026-04-31T09:30:00Z','2026-12-31T24:00:00Z','2026-12-31 22:10:00',
+      '2026-12-31T21:10:00Z','2026-12-31T23:10:00+02:00'];
+    window.snapshot={messages:times.map((created_at,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Текст '+i,created_at}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const stamps=page.locator('.m3in-bubble small');
+  await expect(stamps).toHaveCount(8);
+  await expect(stamps).toHaveText([
+    /29.*фев.*23:59/,/1.*мар.*00:00/,'Клиент','Клиент','Клиент','Клиент',/1.*янв.*00:10/,'Клиент'
+  ],{timeout:1000});
+  await expect(page.locator('.m3in-bubble p')).toHaveCount(8);
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
 base('Manager3 inbox avoids duplicate reads on double click and held Enter but allows a new activation',async({page})=>{
   await openInbox(page,1160);
   const item=page.locator('.m3in-row').first();

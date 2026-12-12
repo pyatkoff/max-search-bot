@@ -1,4 +1,4 @@
-import {createManager3Reader,bindManager3Lifetime} from './manager3-reader.mjs';
+import {createManager3Reader,bindManager3Lifetime,parseMessageTime} from './manager3-reader.mjs';
 import {watchManagerSession} from './manager3-session.mjs';
 
 const channel = {max:'MAX', website:'Сайт', telegram:'Telegram'};
@@ -51,6 +51,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
   let rendered=null, ghost=null, jumpState=null;
+  let messageClock;
   // A registered Range retains its document nodes. Remove it on every context change.
   const highlightName='m3in-current';
   let mark=null;
@@ -397,10 +398,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const bubble=el('article','m3in-bubble '+(message.author==='manager'?'m3in-out':''));
       const label=el('small','',sender[message.author]);
       if (message.callback) label.textContent+=' · Кнопка';
-      if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(message.createdAt)) {
-        const date=new Date(message.createdAt);
-        if (Number.isFinite(date.getTime())) label.textContent+=' · '+date.toLocaleString('ru-RU',
+      const time=parseMessageTime(message.createdAt);
+      if (time!==null) {
+        messageClock??=new Intl.DateTimeFormat('ru-RU',
           {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+        label.textContent+=' · '+messageClock.format(time);
       }
       bubble.append(label);
       if (message.text) bubble.append(el('p','',message.text));

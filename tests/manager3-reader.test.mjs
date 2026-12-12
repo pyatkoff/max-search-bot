@@ -518,6 +518,21 @@ test('bounded passive reads stop after four checks and never overlap',async t=>{
   assert.equal(f.views.length,4);
 });
 
+test('an impossible UTC date cannot trigger a Ghost check on the next day',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.UTC(2026,2,1,0,0,5)});
+  const data=recent();
+  const f=fixture({conversation:()=>data});
+  await f.reader.list('all');
+  for (const stamp of ['2026-02-29T00:00:00Z','2026-02-28T24:00:00Z','2026-03-01T00:00:00Z']) {
+    data.messages[0].created_at=stamp;
+    const before=f.calls.length;
+    await f.reader.open(f.rows[0]);
+    await advance(t,1500);
+    assert.equal(f.calls.length-before,stamp==='2026-03-01T00:00:00Z'?2:1);
+  }
+  f.reader.clear();
+});
+
 test('no follow-up after an answer, stale or ambiguous clocks or a suspended timer',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   const data=recent();

@@ -116,6 +116,14 @@ function sameTranscript(a, b) {
   });
 }
 
+// Use the same clock for displayed messages and follow-up scheduling.
+// A parser can normalize impossible dates and 24:00 into the next day.
+export function parseMessageTime(stamp) {
+  if (typeof stamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(stamp)) return null;
+  const time = Date.parse(stamp);
+  return Number.isFinite(time) && new Date(time).toISOString() === stamp.slice(0,-1) + '.000Z' ? time : null;
+}
+
 // This limits extra reads only. The server remains the sole source of eligibility
 // and authorization. Never infer a timezone for historical SQL timestamps.
 function questionTime(messages) {
@@ -124,10 +132,7 @@ function questionTime(messages) {
     if (m.sender_type === 'manager') return null;
     if (m.sender_type !== 'customer' || m.service_action || m.is_bot
         || ['callback','start','bot_started','spam'].includes(m.event_type)) continue;
-    const stamp = m.created_at;
-    if (typeof stamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(stamp)) return null;
-    const time = Date.parse(stamp);
-    return Number.isFinite(time) && new Date(time).toISOString() === stamp.slice(0,-1) + '.000Z' ? time : null;
+    return parseMessageTime(m.created_at);
   }
   return null;
 }
