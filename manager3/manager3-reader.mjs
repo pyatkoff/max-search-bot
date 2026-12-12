@@ -24,13 +24,24 @@ function conversation(row) {
   return {id: positiveId(row.id), channel: row.channel, name: text(row.display_name)};
 }
 
+const reasons = new Map([
+  ['task_due', 'Наступил срок задачи'],
+  ['unassigned', 'Нет ответственного'],
+  ['recent', 'Последняя активность']
+]);
+
 function inbox(result) {
+  requireValid(result.has_more === undefined || typeof result.has_more === 'boolean');
   requireValid(Array.isArray(result.conversations) && result.conversations.length <= 100);
   const seen = new Set();
   return Array.from(result.conversations, row => {
     const item = conversation(row);
     requireValid(!seen.has(item.id));
     seen.add(item.id);
+    if (row.priority_reason !== undefined) {
+      requireValid(reasons.has(row.priority_reason));
+      item.reason = reasons.get(row.priority_reason);
+    }
     // Use the server's display projection, never the raw callback payload.
     return Object.freeze({...item, preview: text(row.last_preview_text)});
   });
@@ -165,7 +176,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);
       requireValid(positiveId(result.viewer_id) === session.actor);
-      const view = isInbox ? {state: 'inbox', rows: inbox(result)} : transcript(result, input);
+      const view = isInbox ? {state: 'inbox', rows: inbox(result), hasMore: result.has_more === true} : transcript(result, input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       if (isInbox) {

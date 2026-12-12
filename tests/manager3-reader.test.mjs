@@ -367,3 +367,24 @@ test('session change, hiding and page exit revoke the visible transcript without
   sessionEvents.dispatchEvent(new Event('change'));
   assert.equal(f.views.length, count);
 });
+
+test('unified list preserves server rank, explains priority and signals truncation', async () => {
+  const reasons = ['task_due','unassigned','recent'];
+  const f = fixture({inbox: () => freeze({...list(), has_more:true, conversations:
+    reasons.map((reason,i) => ({...row(30-i), priority_reason:reason, task_title:'PRIVATE'}))})});
+  assert.equal(await f.reader.list('all'), true);
+  assert.deepEqual(f.calls, [['list',{queue:'all',project_key:'anytour'}]]);
+  assert.equal(f.views.at(-1).hasMore,true);
+  assert.deepEqual(f.rows.map(r=>[r.id,r.reason]), [
+    [30,'Наступил срок задачи'], [29,'Нет ответственного'], [28,'Последняя активность']
+  ]);
+  assert.doesNotMatch(JSON.stringify(f.views), /PRIVATE/);
+});
+
+test('untrusted priority text or malformed overflow cannot become a recommendation', async () => {
+  for (const bad of [{has_more:'false'}, {conversations:[{...row(7), priority_reason:'PRIVATE'}]}]) {
+    const f=fixture({inbox:()=>({...list(7),...bad})});
+    assert.equal(await f.reader.list('all'), false);
+    assert.deepEqual(f.views.at(-1), {state:'unavailable'});
+  }
+});

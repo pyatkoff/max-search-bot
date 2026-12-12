@@ -1,0 +1,100 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/ManagerCallbackPresentationService.php';
+
+/** One ranked, read-only first page. No personal filters, tickets, drafts or read receipts. */
+final class Manager3InboxSnapshot
+{
+    public static function fromSession(string $csrf): ?array
+    {
+        $sessionActor = Manager3ReadAccess::sessionActor($csrf);
+        return $sessionActor ? self::read($sessionActor) : null;
+    }
+
+    /** @param Closure():int $sessionActor Trusted session adapter, never request input. */
+    public static function read(Closure $sessionActor): ?array
+    {
+        try {
+            ProjectAccessService::initializeReadOnly();
+            $actor = $sessionActor();
+            $pdo = ConversationDb::connection();
+            if (!is_int($actor) || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) return null;
+
+            // Check the unlocked session before reading any conversation and again after I/O.
+            if ($sessionActor() !== $actor || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) return null;
+            $page = self::page($pdo);
+            $visible = ManagerConversationAccessPolicy::visibleRows($actor, $page);
+            if (count($visible) !== count($page) || $sessionActor() !== $actor
+                || $pdo->inTransaction() || !self::stillOpen($pdo, $page)
+                || !Manager3ReadAccess::admitted($actor)) return null;
+            $rows = [];
+            foreach (array_slice($visible, 0, 100) as $row) {
+                $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
+                $rows[] = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
+                    'display_name'=>$row['display_name'], 'last_preview_text'=>self::preview($row),
+                    'priority_reason'=>$reason];
+            }
+            return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>count($visible)>100, 'conversations'=>$rows];
+        } catch (Throwable $ignored) {
+            return null;
+        }
+    }
+
+    private static function page(PDO $pdo): array
+    {
+        // Rank the whole eligible set, then fetch only one preview per selected row.
+        // Use one snapshot for task state, overflow and content. Activity is not wait time.
+        $open = Manager3ReadAccess::openPredicate($pdo);
+        $order = "CASE WHEN due IS NOT NULL THEN 0 WHEN c.manager_id IS NULL THEN 1 ELSE 2 END,
+            due, CASE WHEN c.manager_id IS NULL THEN c.started_at END,
+            COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
+        $q = $pdo->prepare("SELECT c.*,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
+                SUBSTR(m.metadata_json,1,4097) AS metadata_json
+            FROM (
+                SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
+                    c.started_at,c.last_message_at,t.due,COALESCE(cn.working_name,cu.display_name) AS display_name
+                FROM conversations c JOIN customers cu ON cu.id=c.customer_id
+                LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
+                LEFT JOIN (SELECT conversation_id, MIN(due_at_utc) AS due FROM lead_tasks
+                    WHERE status='open' AND due_at_utc<=? GROUP BY conversation_id) t ON t.conversation_id=c.id
+                WHERE $open ORDER BY $order LIMIT 101
+            ) c
+            LEFT JOIN messages m ON m.id=(SELECT lm.id FROM messages lm
+                WHERE lm.conversation_id=c.id ORDER BY lm.id DESC LIMIT 1)
+            ORDER BY $order");
+        $q->execute([gmdate('Y-m-d H:i:s')]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** A reassignment, closure or change of customer during the read invalidates this page. */
+    private static function stillOpen(PDO $pdo, array $page): bool
+    {
+        if (!$page) return true;
+        $ids = array_column($page, 'id');
+        $params = implode(',', array_fill(0, count($ids), '?'));
+        $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status
+            FROM conversations c WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo));
+        $q->execute($ids);
+        $fresh = array_column($q->fetchAll(PDO::FETCH_ASSOC), null, 'id');
+        foreach ($page as $row) {
+            $now = $fresh[$row['id']] ?? null;
+            if (!$now) return false;
+            foreach ($now as $field=>$value) {
+                if ($row[$field] !== $value) return false;
+            }
+        }
+        return true;
+    }
+
+    private static function preview(array $row): string
+    {
+        $metadata = $row['metadata_json'];
+        if ($metadata !== null && (strlen($metadata)>4096 || !is_array(json_decode($metadata, true)))) return '';
+        $action = ManagerCallbackPresentationService::fromMessage($row);
+        if ($action) return $action['label'];
+        $text = (string)$row['text'];
+        return $row['sender_type']==='manager' ? html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8') : $text;
+    }
+}

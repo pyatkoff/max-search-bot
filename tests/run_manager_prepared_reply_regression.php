@@ -627,6 +627,7 @@ function preparedReplyRun(): void
     if(getenv('PREPARATION_CONTROLS_ONLY')==='1'){echo 'PREPARATION CONTROLS PASS '.($preparedReplyPassed-$startedWith)."\n";return;}
     preparedReplyAutomaticFreshness();
     preparedReplyManager3Read();
+    preparedReplyManager3Inbox();
     preparedReplySolAutomatic();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
@@ -852,6 +853,96 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
             ->execute([gmdate('Y-m-d H:i:s',$recorded+3*3600),$metadata]);
     } finally {
         $pdo->guard=true;
+    }
+}
+
+function preparedReplyManager3Inbox(): void
+{
+    require_once dirname(__DIR__).'/services/Manager3InboxSnapshot.php';
+    $pdo=preparedReplyFixture();
+    $viewer=static fn():int=>2;
+    $read=static fn()=>Manager3InboxSnapshot::read($viewer);
+    $start=count($pdo->executed);
+    $single=$read();
+    $cost=count($pdo->executed)-$start;
+    preparedReplyCheck('M3 list uses working name and current message only',
+        ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
+            'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
+            'priority_reason'=>'recent'] && !$single['has_more'] && $single['viewer_id']===2);
+    foreach ([0,1,3] as $actor) {
+        preparedReplyCheck("M3 list refuses actor $actor",Manager3InboxSnapshot::read(static fn():int=>$actor)===null);
+    }
+    $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,channel,status,manager_id,started_at) VALUES
+        (102,10,'anytour','max','waiting_manager',NULL,'2026-01-02 00:00:00'),
+        (103,10,'anytour','website','manager',1,'2025-01-01 00:00:00'),
+        (104,10,'anytour','max','waiting_manager',NULL,'2026-01-01 00:00:00'),
+        (105,10,'AnyTour','max','manager',1,'2026-01-01 00:00:00'),
+        (106,10,'anytour','MAX','manager',1,'2026-01-01 00:00:00'),
+        (107,10,'anytour','max','waiting_manager',1,'2026-01-01 00:00:00'),
+        (109,10,'anytour','max','MANAGER',1,'2026-01-01 00:00:00'),
+        (9007199254740992,10,'anytour','max','manager',1,'2026-01-01 00:00:00'),
+        (108,10,'anytour','max','manager',NULL,'2026-01-01 00:00:00');
+        INSERT INTO lead_tasks VALUES(1,103,1,'open','2021-01-01 00:00:00'),(2,103,1,'open','2020-01-01 00:00:00'),
+        (3,101,1,'done','2019-01-01 00:00:00'),(4,101,1,'open','2099-01-01 00:00:00');
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
+        (3,102,'inbound','customer','tour_like_SECRET','{\"type\":\"callback\"}'),
+        (4,103,'outbound','manager','A &amp; B',NULL),
+        (5,104,'inbound','customer','SECRET','{broken')");
+    $page=$read();
+    $rows=$page['conversations']??[];
+    preparedReplyCheck('M3 one row per open dialogue with a verifiable reason',
+        array_column($rows,'id')===[103,104,102,101] &&
+        array_column($rows,'priority_reason')===['task_due','unassigned','unassigned','recent']);
+    preparedReplyCheck('M3 safely projects buttons, broken metadata and HTML entities',
+        array_column($rows,'last_preview_text')===['A & B','','Нажата кнопка «Нравится»',$single['conversations'][0]['last_preview_text']]);
+    $pdo->mutate("UPDATE messages SET metadata_json='{\"type\":\"callback\",\"extra\":\"".str_repeat('x',4100)."\"}' WHERE id=5");
+    preparedReplyCheck('M3 never renders a payload when callback metadata exceeds the preview bound',
+        ($read()['conversations'][1]['last_preview_text']??null)==='');
+    $checks=0;
+    $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
+        if(++$checks===2)$pdo->mutate("UPDATE conversations SET project_key='other' WHERE id=101;
+            UPDATE conversations SET is_test=1 WHERE id=102;
+            UPDATE conversations SET closed_at='2026-01-01 00:01:00' WHERE id=103");
+        return 2;
+    });
+    preparedReplyCheck('M3 discards rows removed during session revalidation',
+        array_column($changed['conversations']??[],'id')===[104]);
+    $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,channel,status,manager_id,started_at)
+        VALUES ".implode(',',array_map(static fn($i)=>"($i,10,'anytour','max','manager',1,'2026-01-01 00:00:00')",range(201,301))).";
+        INSERT INTO lead_tasks VALUES(5,201,1,'open','2020-01-01 00:00:00')");
+    $before=preparedReplySourceState($pdo);
+    $start=count($pdo->executed);
+    $full=$read();
+    $queries=array_slice($pdo->executed,$start);
+    preparedReplyCheck('M3 ranks before truncation and reports the overflow',
+        ($full['has_more']??false) && array_column($full['conversations'],'id')===[201,104,...range(301,204)]);
+    preparedReplyCheck('M3 uses constant SQL round trips and never reads or generates suggestions in the list',
+        count($queries)<=$cost && !str_contains(implode(' ',$queries),'manager_prepared_replies')
+        && $pdo->cacheWrites===0 && $pdo->sourceWriteAttempts===0 && preparedReplySourceState($pdo)===$before);
+    $checks=0;
+    $updated=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
+        if(++$checks===2)$pdo->mutate("UPDATE lead_tasks SET status='done' WHERE conversation_id=201;
+            UPDATE conversations SET is_test=1 WHERE id=104");
+        return 2;
+    });
+    preparedReplyCheck('M3 recomputes rank and overflow when a task ends and a row disappears',
+        ($updated['has_more']??false) && array_column($updated['conversations'],'id')===range(301,202)
+        && array_unique(array_column($updated['conversations'],'priority_reason'))===['recent']);
+    foreach (['switch','reassign','demote','revoke'] as $case) {
+        $checks=0;
+        $denied=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo,$case):int{
+            if(++$checks===3){
+                if($case==='switch')return 1;
+                if($case==='reassign'){
+                    $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=301");
+                    return 2;
+                }
+                $pdo->mutate($case==='demote'?"UPDATE managers SET role='manager' WHERE id=2":"DELETE FROM manager_projects WHERE manager_id=2");
+            }
+            return 2;
+        });
+        preparedReplyCheck("M3 list denies late $case",$checks===3 && $denied===null);
+        $pdo->mutate("UPDATE managers SET role='admin' WHERE id=2");
     }
 }
 

@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/../manager/lib/ManagerHttp.php';
-require_once __DIR__.'/Manager3PreviewAccess.php';
+require_once __DIR__.'/Manager3ReadAccess.php';
 require_once __DIR__.'/ManagerAutomaticDraftService.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
@@ -12,19 +11,8 @@ final class Manager3ConversationSnapshot
     /** Caller starts the existing authenticated Manager session and sets no-store. */
     public static function fromSession(int $cid, string $csrf): ?array
     {
-        if (session_status() !== PHP_SESSION_ACTIVE || !ManagerHttp::validCsrf($csrf)) return null;
-        $actor = ManagerHttp::managerId();
-        $session = session_id();
-        if (!session_abort() || $session === '' || $actor < 1) return null;
-        $first = true;
-        return self::read($cid, static function() use ($actor, $session, $csrf, &$first): int {
-            if ($first) {
-                $first = false;
-                return $actor;
-            }
-            ManagerHttp::revalidateSession($actor, $csrf);
-            return hash_equals($session, session_id()) ? $actor : 0;
-        });
+        $sessionActor = Manager3ReadAccess::sessionActor($csrf);
+        return $sessionActor ? self::read($cid, $sessionActor) : null;
     }
 
     /**
@@ -85,7 +73,7 @@ final class Manager3ConversationSnapshot
                     $ghost = null;
                 }
             }
-            if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header) return null;
+            if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || !Manager3ReadAccess::admitted($actor)) return null;
             if ($ghost && $ghost['expires_at'] <= gmdate('Y-m-d H:i:s')) $ghost = null;
             return ['ok'=>true, 'viewer_id'=>$actor, 'conversation'=>$header['conversation'],
                 'current_source_id'=>$ghost['last_tourist_message_id'] ?? null, 'ghost_audit'=>$ghost] + $history;
@@ -106,11 +94,10 @@ final class Manager3ConversationSnapshot
 
     private static function visible(PDO $pdo, int $cid, int $actor): ?array
     {
-        if (!Manager3PreviewAccess::allowed(ManagerAuthService::byId($actor), $actor)) return null;
+        if (!Manager3ReadAccess::admitted($actor)) return null;
         $c = ManagerConversationService::visibleConversation($cid, $actor, true);
         if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)) return null;
-        $q = $pdo->prepare("SELECT 1 FROM conversations WHERE id=? AND project_key='anytour' AND is_test=0
-            AND closed_at IS NULL AND ((status='manager' AND manager_id>0) OR (status='waiting_manager' AND manager_id IS NULL))");
+        $q = $pdo->prepare('SELECT 1 FROM conversations c WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
         $q->execute([$cid]);
         if (!$q->fetchColumn()) return null;
         return ['owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
