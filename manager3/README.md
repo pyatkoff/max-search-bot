@@ -1,6 +1,8 @@
-# Manager3 — M3.1 closed visual foundation
+# Manager3 — M3.2 dialogue preview
 
-Manager3 is an alternate visual preview, not a second CRM, sender or production workspace. The two surfaces are Dialogues and Ideas; all example dialogue text is synthetic and there are no customer/model/API calls. The working cabinet remains Manager2. No editing, drafts, delivery, real recommendations or proactive worker is included in M3.1. Those are later packages.
+Manager3 is an alternate visual preview, not a second CRM, sender or production workspace. The two surfaces are Dialogues and Ideas; all example dialogue text is synthetic and there are no customer/model/API calls. The working cabinet remains Manager2. The editor keeps a separate demo draft and reply target per example until the page closes. Search and the draft filter work locally. A plain right arrow accepts a visible question completion at the end of the draft. Tab still moves focus. The example prompts use fixed text.
+
+In Ideas, select one or more options and expand the answer preview to see the proposed draft. It includes the question when the combined action is available. The separate options action adds just the missing items. Previewing leaves the draft unchanged. Closing the preview or leaving Ideas removes the displayed text. There is no delivery or model call.
 
 ## Server admission
 

@@ -44,6 +44,12 @@ function manager3Render(string $css, string $js): void
     <section class="m3-dialogues" data-panel="dialogues" aria-label="Диалоги">
       <aside class="m3-list">
         <div class="m3-heading"><h1>Диалоги</h1><p>Предпросмотр · демоданные</p></div>
+        <div class="m3-search" hidden>
+          <label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input id="m3-search" type="search" aria-label="Поиск по диалогам" placeholder="Имя, сообщение, черновик" autocomplete="off" spellcheck="false" maxlength="160" enterkeyhint="search">
+          </label>
+          <p role="status" id="m3-search-status"></p>
+        </div>
         <button type="button" class="m3-thread" data-demo-thread="0" aria-pressed="true"><span class="m3-avatar">И</span><span class="m3-thread-copy"><strong>Ирина</strong><span>Хотим в Турцию с ребёнком…</span></span><time>15:42</time></button>
         <button type="button" class="m3-thread" data-demo-thread="1" aria-pressed="false"><span class="m3-avatar">А</span><span class="m3-thread-copy"><strong>Александр</strong><span>Спасибо, посмотрим варианты.</span></span><time>14:18</time></button>
         <button type="button" class="m3-thread" data-demo-thread="2" aria-pressed="false"><span class="m3-avatar">Е</span><span class="m3-thread-copy"><strong>Елена</strong><span>Можно ближе к морю?</span></span><time>12:05</time></button>
@@ -53,7 +59,11 @@ function manager3Render(string $css, string $js): void
         <div class="m3-messages" tabindex="0" aria-label="Демонстрационная история">
           <div class="m3-messages-inner"><p class="m3-date">Сегодня</p><p class="m3-bubble" id="m3-msg-in">Добрый день! Хотим в Турцию в июне, двое взрослых и ребёнок. Желательно хороший пляж.</p><p class="m3-bubble m3-out" id="m3-msg-out">Ирина, здравствуйте! Подскажите, из какого города планируете вылет?</p><p class="m3-bubble" id="m3-msg-last">Из Москвы, ориентируемся на 200–220 тысяч.</p></div>
         </div>
-        <div class="m3-preview-footer"><p>Переписка пока доступна в рабочем кабинете.</p><a href="/manager2/">Открыть Manager2 <span aria-hidden="true">↗</span></a></div>
+        <div class="m3-demo-editor">
+          <label for="m3-demo-draft">Демо-черновик · не отправляется</label>
+          <textarea id="m3-demo-draft" rows="2" maxlength="4000" autocomplete="off" spellcheck="false" placeholder="Только тестовый текст" aria-describedby="m3-demo-draft-note"></textarea>
+          <div class="m3-demo-editor-note"><p id="m3-demo-draft-note">Не вводите данные клиентов.</p><a href="/manager2/">Открыть Manager2 <span aria-hidden="true">↗</span></a></div>
+        </div>
       </section>
     </section>
     <section class="m3-ideas" data-panel="ideas" aria-label="Идеи" hidden>
