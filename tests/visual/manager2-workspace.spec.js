@@ -1308,9 +1308,14 @@ test('Manager2 reply editor grows and preserves its native draft '+viewport.widt
     const available=el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
     return 'i'.repeat(Math.ceil(available/ctx.measureText('i').width)+1);
   });
-  await reply.fill(wrappingText);const wrapped=await editorGeometry(page);
-  if(narrow){stablePhoneWidth(wrapped);expect(wrapped.height).toBeGreaterThan(short.height+10);await controlsInsideVisualViewport(page,['replyText','m2ReplyExpand','sendReply'])}
-  else expect(wrapped.width).toBeGreaterThan(empty.width+80);
+  await reply.fill(wrappingText);
+  if(narrow){
+    const wrapped=await editorGeometry(page);
+    stablePhoneWidth(wrapped);expect(wrapped.height).toBeGreaterThan(short.height+10);await controlsInsideVisualViewport(page,['replyText','m2ReplyExpand','sendReply']);
+  }else{
+    // WebKit can report no running transition while the last width is still pending.
+    await expect.poll(async()=>(await editorGeometry(page)).width,{timeout:1500}).toBeGreaterThan(empty.width+80);
+  }
   await reply.fill('');expect((await editorGeometry(page)).lines).toBeLessThanOrEqual(1.1);await capture(page,browserName,viewport.width,'reply-compact-empty-'+viewport.height);
   expect(await reply.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
   if(narrow)stablePhoneWidth(await editorGeometry(page));
