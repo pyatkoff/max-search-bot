@@ -605,6 +605,12 @@ jobs:
           (cd "$snapshot"; tar -cf snapshot.tar -- *.json; sha256sum snapshot.tar > snapshot.sha256)
           chmod 400 "$snapshot/snapshot.tar" "$snapshot/snapshot.sha256"
           if [[ "$release_event" == push && "$release_attempt" == 1 ]]; then
+            # One owner-approved preview grant. Only this release can initialize the private ACL.
+            m3_installer=tools/install_manager3_owner_preview.php
+            if [[ "$(git rev-parse "$EXPECTED_SHA^1")" == 6efa6b8e9a3a93f766fa37c5c26410a330aa961c &&
+                  "$(git diff --no-renames --name-status "$EXPECTED_SHA^1" "$EXPECTED_SHA" -- "$m3_installer")" == $'A\t'"$m3_installer" ]]; then
+              /usr/bin/php "$m3_installer" "$EXPECTED_SHA"
+            fi
             qwen_installer=tools/install_manager_qwen_shadow_pilot.php
             qwen_change="$(git diff --no-renames --name-status "$EXPECTED_SHA^1" "$EXPECTED_SHA" -- "$qwen_installer")"
             if [[ "$qwen_change" == $'A\t'"$qwen_installer" ]]; then

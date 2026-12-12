@@ -55,12 +55,13 @@ final class ManagerAuthService
             throw new RuntimeException('Auth preceded read-only initialization');
         }
         $state = managerAiHttpFixtureState();
-        return $id === 7 && $state['active'] ? ['id'=>7,'role'=>'manager'] : null;
+        return $id === 7 && $state['active'] ? ['id'=>7,'is_active'=>1,'role'=>$state['role']??'manager',
+            'login'=>$state['login']??'employee','display_name'=>$state['display_name']??'Мария'] : null;
     }
 
     public static function isAdmin(array $manager): bool
     {
-        return false;
+        return $manager['role']==='admin';
     }
 }
 
@@ -78,7 +79,7 @@ final class ManagerAiDraftContextService
     {
         $s=self::snapshot($conversationId,$viewer);if(empty($s['ok']))return $s;
         $state=managerAiHttpFixtureState();
-        return $s+['owner_id'=>!empty($state['supervisor_read'])?8:$viewer,'supervisor_read'=>!empty($state['supervisor_read'])]+(!empty($state['supervisor_read'])?['owner_read'=>!empty($state['owner_read']),'viewer_access_revision'=>$state['viewer_access_revision']??str_repeat('e',64)]:[]);
+        return $s+['owner_id'=>!empty($state['supervisor_read'])?($state['owner_id']??8):$viewer,'supervisor_read'=>!empty($state['supervisor_read'])]+(!empty($state['supervisor_read'])?['owner_read'=>!empty($state['owner_read']),'viewer_access_revision'=>$state['viewer_access_revision']??str_repeat('e',64)]:[]);
     }
 
     public static function snapshot(int $conversationId, int $managerId): array
@@ -109,6 +110,14 @@ final class ManagerAiDraftContextService
 
 final class ManagerAutomaticDraftService
 {
+    public static function auditSuggestion(int $cid,array $snapshot): ?array
+    {
+        managerAiHttpFixtureEvent('ghost_audit',['conversation_id'=>$cid,'owner_id'=>$snapshot['owner_id'],
+            'session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
+        ManagerPreparedReplyService::waitForPrepared();
+        return managerAiHttpFixtureState()['ghost']??null;
+    }
+
     public static function requestFromOpen(int $cid,int $owner,array $snapshot): array
     {
         managerAiHttpFixtureEvent('native_preparation_requested',['conversation_id'=>$cid,'owner_id'=>$owner,
@@ -152,6 +161,13 @@ final class ManagerPreparedReplyService
     {
         managerAiHttpFixtureEvent('prepared_read',['conversation_id'=>$cid,'manager_id'=>$actor,
             'session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
+        self::waitForPrepared();
+        if($passive&&(managerAiHttpFixtureState()['preparation_policy']['allowed']??true)===false)return ['ok'=>true,'prepared'=>false];
+        return managerAiHttpFixtureState()['prepared_result']??['ok'=>true,'prepared'=>false];
+    }
+
+    public static function waitForPrepared(): void
+    {
         if((managerAiHttpFixtureState()['prepared_mode']??'')==='wait'){
             file_put_contents(managerAiHttpFixtureDirectory().'/prepared-ready','ready');
             $deadline=microtime(true)+6;
@@ -160,8 +176,6 @@ final class ManagerPreparedReplyService
                 usleep(10000);
             }
         }
-        if($passive&&(managerAiHttpFixtureState()['preparation_policy']['allowed']??true)===false)return ['ok'=>true,'prepared'=>false];
-        return managerAiHttpFixtureState()['prepared_result']??['ok'=>true,'prepared'=>false];
     }
 }
 

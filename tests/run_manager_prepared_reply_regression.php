@@ -856,7 +856,14 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
 
 function preparedReplySolAutomatic(): void
 {
-    $pdo=preparedReplyFixture();
+    $auditFixture=static function(string $channel='telegram'): PreparedReplyPdo {
+        $pdo=preparedReplyFixture($channel);
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            UPDATE managers SET login='Manager' WHERE id=2");
+        return $pdo;
+    };
+    $pdo=$auditFixture();
     preparedReplyShiftInboundClock($pdo);
     $before=preparedReplySourceState($pdo);
     $job=ManagerAutomaticDraftService::request(101,2);
@@ -874,6 +881,8 @@ function preparedReplySolAutomatic(): void
         && ManagerPreparedReplyService::pending()['jobs']===[]
         && ManagerPreparedReplyService::pending(automatic:true)['jobs'][0]['job_id']===$job);
 
+    $auditor=ManagerAiDraftContextService::viewerSnapshot(101,2);
+    preparedReplyCheck('audit ignores pending jobs',ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
     $calls=0;
     $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls):array {
         ++$calls;
@@ -893,14 +902,23 @@ function preparedReplySolAutomatic(): void
         &&$ready['state']==='ready'&&$ready['last_tourist_message_id']===2
         &&ManagerAutomaticDraftService::suggestion(101,3,2)===null
         &&preparedReplySourceState($pdo)===$before);
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('passive observer gets exactly the assigned current Ghost without recording use',
+        ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===$ready
+        &&ManagerAutomaticDraftService::auditSuggestion(101,ManagerAiDraftContextService::viewerSnapshot(101,3))===null
+        &&ManagerAutomaticDraftService::suggestion(101,2,2)===null
+        &&$writes===$pdo->cacheWrites&&preparedReplySourceState($pdo)===$before);
 
     require_once dirname(__DIR__).'/services/ManagerQwenShadowBaselineReader.php';
     $pdo->mutate('CREATE TEMPORARY TABLE manager_ai_draft_inputs(draft_id CHAR(32) PRIMARY KEY,input_json TEXT,input_sha256 CHAR(64))');
     $baseline=(new ManagerQwenShadowBaselineReader($pdo,'all'))->next(static fn(array $candidate):bool=>false,time());
     preparedReplyCheck('scheduled Qwen skips native Sol while the private input receipt remains linked',
         $baseline===null&&ManagerPreparedInputService::linked($pdo,$job)!==null);
+    $pdo->mutate("UPDATE messages SET text='Другая дата.' WHERE id=2");
+    preparedReplyCheck('audit ignores a stale proposal after an edit with the same message id',
+        ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
 
-    $pdo=preparedReplyFixture();
+    $pdo=$auditFixture();
     $job=ManagerAutomaticDraftService::request(101,2);
     $newJob=null;
     $run=ManagerAutomaticDraftService::run($job,true,static function()use($pdo,&$newJob):array {
@@ -916,9 +934,10 @@ function preparedReplySolAutomatic(): void
     $run=ManagerAutomaticDraftService::run($newJob,true,
         static fn():array=>['next_action'=>'no_contact','draft'=>null]);
     preparedReplyCheck('no_contact never appears as a suggestion',
-        $run['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,3)===null);
+        $run['state']==='ready'&&ManagerAutomaticDraftService::suggestion(101,1,3)===null
+        &&ManagerAutomaticDraftService::auditSuggestion(101,ManagerAiDraftContextService::viewerSnapshot(101,2))===null);
 
-    $pdo=preparedReplyFixture('max');
+    $pdo=$auditFixture('max');
     $pdo->mutate('CREATE TABLE manager_ghost_sol_metrics (
         job_id CHAR(64) PRIMARY KEY,request_started_ms BIGINT,recorded_ms BIGINT,webhook_ms BIGINT,
         ready_observed_ms BIGINT,ttfb_ms INTEGER,total_ms INTEGER,input_tokens INTEGER,cached_tokens INTEGER,
@@ -988,7 +1007,15 @@ function preparedReplySolAutomatic(): void
         $waiting===ManagerPreparedReplyService::automaticJobId(101,5)
         &&ManagerAutomaticDraftService::run($waiting,true,$draft)['state']==='ready'
         &&ManagerAutomaticDraftService::suggestion(101,1,5)===null);
+    $auditor=ManagerAiDraftContextService::viewerSnapshot(101,2);
+    $before=preparedReplySourceState($pdo);$writes=$pdo->cacheWrites;
+    preparedReplyCheck('waiting Ghost audit never takes the conversation, regenerates or acknowledges it',
+        ($auditor['owner_id']??-1)===0&&(ManagerAutomaticDraftService::auditSuggestion(101,$auditor)['draft']??null)==='Откуда вылет?'
+        &&$before===preparedReplySourceState($pdo)&&$writes===$pdo->cacheWrites);
     $take();
+    preparedReplyCheck('a take invalidates the old auditor snapshot while keeping the current real owner draft',
+        ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null
+        &&ManagerAutomaticDraftService::auditSuggestion(101,ManagerAiDraftContextService::viewerSnapshot(101,2))===ManagerAutomaticDraftService::suggestion(101,1,5));
     preparedReplyCheck('lawful take makes the waiting draft available to its new owner without generation',
         (ManagerAutomaticDraftService::suggestion(101,1,5)['draft']??null)==='Откуда вылет?'
         &&ManagerAutomaticDraftService::suggestion(101,2,5)===null

@@ -382,14 +382,16 @@ try {
 
     $race = static function(string $name,array $change,?string $sessionMutation,int $status,string $error,int $snapshotCount,array $setup=[],string $action='generate') use ($tmp,$fixture,$address,$body,$writeState,$clearEvents,$events,$login,$expectError,&$children): void {
         $writeState($setup); $cookie = $login();
-        $barrier=$action==='prepared_preview'?'prepared':($action==='ensure_prepared'?'ensure':'provider');
+        $audit=$action==='ghost_audit';
+        $barrier=$action==='prepared_preview'||$audit?'prepared':($action==='ensure_prepared'?'ensure':'provider');
         $waiting=[$barrier.'_mode'=>'wait'];
         $writeState($waiting+$setup); $clearEvents();
         foreach ([$barrier.'-ready',$barrier.'-release','result.json'] as $file) if (is_file($tmp.'/'.$file)) unlink($tmp.'/'.$file);
         $worker = proc_open([PHP_BINARY,$fixture,'http-request'],[0=>['pipe','r'],1=>['file',$tmp.'/client.log','a'],2=>['file',$tmp.'/client.log','a']],$pipes);
         if (!is_resource($worker)) throw new RuntimeException('Cannot start asynchronous HTTP client');
         $children[] = $worker;
-        fwrite($pipes[0],json_encode(['address'=>$address,'data'=>array_replace($body,['action'=>$action]),'cookie'=>$cookie,'result_path'=>$tmp.'/result.json'])); fclose($pipes[0]);
+        $input=$audit?['action'=>'prepared_status','ghost_audit'=>true]:['action'=>$action];
+        fwrite($pipes[0],json_encode(['address'=>$address,'data'=>array_replace($body,$input),'cookie'=>$cookie,'result_path'=>$tmp.'/result.json'])); fclose($pipes[0]);
         try {
             $deadline = microtime(true)+3;
             while (!is_file($tmp.'/'.$barrier.'-ready') && microtime(true) < $deadline) usleep(10000);
@@ -413,7 +415,7 @@ try {
         $expectError($name.' rejects stale proposal',$response,$status,$error);
         managerAiEndpointCheck($name.' does not leak generated text',!str_contains($response['body'],'Какие даты вылета'));
         managerAiEndpointCheck($name.' uses expected fresh authorization boundary',count(array_filter($events(),static fn(array $event): bool=>$event['event'] === 'snapshot')) === $snapshotCount);
-        if(in_array($action,['prepared_preview','ensure_prepared'],true))managerAiEndpointCheck($name.' has no provider or feedback side effects',!array_intersect(['provider','feedback_record','feedback_insert_request'],array_column($events(),'event')));
+        if(in_array($action,['prepared_preview','ensure_prepared','ghost_audit'],true))managerAiEndpointCheck($name.' has no provider or feedback side effects',!array_intersect(['provider','feedback_record','feedback_insert_request'],array_column($events(),'event')));
     };
     $writeState(['capture_input'=>true]);$clearEvents();
     $captured=$request($body,$cookie);
@@ -451,6 +453,59 @@ try {
         &&!array_intersect(['provider','feedback_record','feedback_insert_request'],array_column($events(),'event'))
         &&(array_values(array_filter($events(),static fn($e)=>$e['event']==='prepared_read'))[0]['manager_id']??null)===8);
     $race('foreign scope lost during passive preview',['access'=>false],null,403,'forbidden',2,['supervisor_read'=>true,'prepared_result'=>$stored],'prepared_preview');
+    $audit=$statusRequest+['ghost_audit'=>true,'owner_id'=>99,'role'=>'admin','login'=>'Manager'];
+    $ghost=['state'=>'ready','draft'=>$proposal['draft'],'latest_message_id'=>10,'last_tourist_message_id'=>9,
+        'expires_at'=>gmdate('Y-m-d H:i:s',time()+600)];
+    $auditor=['login'=>'Manager','role'=>'admin','project_key'=>'anytour','supervisor_read'=>true,'owner_read'=>true,
+        'ghost'=>$ghost+['job_id'=>'private','next_action'=>'clarify']];
+    $cookie=$login();
+    foreach([8,0] as $ownerId){
+        $writeState(['owner_id'=>$ownerId]+$auditor);$clearEvents();$result=$request($audit,$cookie);
+        managerAiEndpointCheck('exact Manager ghost audit is a passive current projection for owner '.$ownerId,
+            $result['status']===200&&$result['json']===['ok'=>true,'prepared'=>false,'automatic_preparation'=>false,'ghost_audit'=>$ghost]
+            &&array_column($events(),'event')===['initialize_read_only','auth','snapshot','ghost_audit','snapshot','auth']
+            &&$events()[3]['owner_id']===$ownerId&&$events()[3]['session_closed']);
+    }
+    foreach(['case'=>['login'=>'manager'],'whitespace'=>['login'=>'Manager '],'display_name'=>['login'=>'other','display_name'=>'Manager'],
+        'role'=>['role'=>'manager'],'supervisor'=>['owner_read'=>false],'project'=>['project_key'=>'other'],
+        'own chat'=>['supervisor_read'=>false],'access'=>['access'=>false]] as $reason=>$denial){
+        $writeState($denial+$auditor);$clearEvents();
+        $expectError('ghost audit rejects '.$reason,$request($audit,$cookie),403,'forbidden');
+        managerAiEndpointCheck('audit refusal precedes read or generation '.$reason,
+            !array_intersect(['ghost_audit','prepared_read','provider','native_preparation_requested'],array_column($events(),'event')));
+    }
+    $writeState(['active'=>false]+$auditor);
+    $expectError('inactive Manager cannot audit',$request($audit,$cookie),401,'unauthorized');
+    $writeState($auditor);$clearEvents();
+    foreach(['prepared','prepared_preview','generate','validate','ensure_prepared'] as $action)
+        $expectError('audit flag is status-only '.$action,$request(['action'=>$action]+$audit,$cookie),400,'invalid_request');
+    $expectError('audit requires boolean opt-in',$request(['ghost_audit'=>'true']+$audit,$cookie),400,'invalid_request');
+    $expectError('audit rejects history',$request(['latest_message_id'=>9]+$audit,$cookie),409,'context_stale');
+    managerAiEndpointCheck('malformed audit cannot read or enqueue work',
+        !array_intersect(['ghost_audit','prepared_read','provider','native_preparation_requested'],array_column($events(),'event')));
+    foreach([null,['expires_at'=>gmdate('Y-m-d H:i:s',time()-1)]+$ghost] as $missing){
+        $writeState(['ghost'=>$missing]+$auditor);$clearEvents();
+        managerAiEndpointCheck('missing or expired ghost returns no text or preparation hint',
+            $request($audit,$cookie)['json']===['ok'=>true,'prepared'=>false,'automatic_preparation'=>false,'ghost_audit'=>null]
+            &&!array_intersect(['provider','native_preparation_requested','feedback_record'],array_column($events(),'event')));
+    }
+    $automatic=['preparation_source'=>'manager2_automatic']+$stored;
+    foreach([['owner_read'=>false,'role'=>'manager'],['login'=>'other'],[]] as $identity){
+        $writeState($identity+['prepared_result'=>$automatic]+$auditor);
+        foreach([$prepared,$previewRequest,$statusRequest] as $ordinary){
+            $clearEvents();
+            managerAiEndpointCheck('ordinary '.$ordinary['action'].' cannot reveal a foreign automatic text',
+                $request($ordinary,$cookie)['json']===['ok'=>true,'prepared'=>false,'automatic_preparation'=>false]
+                &&!array_intersect(['provider','native_preparation_requested','feedback_record'],array_column($events(),'event')));
+        }
+    }
+    $writeState(['prepared_result'=>$automatic]);$clearEvents();
+    managerAiEndpointCheck('assigned manager retains automatic text',$request($prepared,$cookie)['json']['draft']===$proposal['draft']);
+    foreach(['renamed'=>['login'=>'manager'],'demoted'=>['role'=>'manager'],'permission'=>['owner_read'=>false]] as $name=>$change)
+        $race('audit '.$name,$change,null,403,'forbidden',2,$auditor,'ghost_audit');
+    foreach(['reassigned'=>['owner_id'=>12],'new message'=>['latest_message_id'=>11],'scope'=>['viewer_access_revision'=>str_repeat('a',64)]] as $name=>$change)
+        $race('audit '.$name,$change,null,409,'context_stale',2,$auditor,'ghost_audit');
+    $race('audit session changed',[],'change_account',401,'unauthorized',1,$auditor,'ghost_audit');
     $writeState(['supervisor_read'=>true]);$clearEvents();$super=$request($body,$cookie);
     managerAiEndpointCheck('explicit supervisor generation uses existing provider without foreign feedback',$super['status']===200&&$super['json']['draft_id']===null&&$super['json']['owner_id']===8&&count(array_filter($events(),static fn($e)=>$e['event']==='provider'))===1&&!in_array('feedback_record',array_column($events(),'event'),true));
     $clearEvents();$expectError('supervisor cannot validate insertion',$request(array_replace($body,['action'=>'validate','revision'=>$baseState['revision']]),$cookie),403,'forbidden');$assertNoProvider('supervisor insertion refusal has no provider');

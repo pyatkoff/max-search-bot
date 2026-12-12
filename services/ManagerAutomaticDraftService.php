@@ -248,6 +248,18 @@ final class ManagerAutomaticDraftService
         return self::suggestionStatus($conversationId,$viewer,$displayedLatest,false)['draft_suggestion'];
     }
 
+    /** The HTTP caller checks the auditor both before and after this passive lookup. */
+    public static function auditSuggestion(int $conversationId, array $snapshot): ?array
+    {
+        if(empty($snapshot['ok'])||empty($snapshot['owner_read'])||($snapshot['project_key']??null)!=='anytour')return null;
+        $source=ManagerPreparationEligibility::source(ConversationDb::connection(),$conversationId);
+        if($source===null)return null;
+        // An unassigned waiting job has owner zero. Keep the authorized viewer
+        // snapshot so prepared() can recheck that binding without a take.
+        return self::readySuggestion($conversationId,$snapshot['owner_id'],$snapshot['latest_message_id'],
+            $snapshot,$source,ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']));
+    }
+
     /** The caller authorizes the owned conversation before using the pending hint. */
     public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true): array
     {
@@ -276,13 +288,18 @@ final class ManagerAutomaticDraftService
             return $status;
         }
         $snapshot=ManagerAiDraftContextService::snapshot($conversationId,$viewer);
+        $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,$snapshot,$source,$id);
+        return $status;
+    }
+
+    private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,array $snapshot,array $source,string $id): ?array
+    {
         $ready=ManagerPreparedReplyService::prepared($conversationId,$viewer,$snapshot,true,$id);
         $proposal=$ready['proposal']??null;
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
-            ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return $status;
-        if(ManagerPreparationEligibility::source($pdo,$conversationId)!==$source)return $status;
-        $status['draft_suggestion']=['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
+            ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
+        if(ManagerPreparationEligibility::source(ConversationDb::connection(),$conversationId)!==$source)return null;
+        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
-        return $status;
     }
 }
