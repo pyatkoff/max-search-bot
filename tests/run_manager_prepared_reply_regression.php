@@ -998,6 +998,23 @@ function preparedReplyManager3Read(): void
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;})===null&&$checks===2);
     preparedReplyCheck('M3 audit has zero business or cache writes',
         $writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0&&$before===preparedReplySourceState($pdo));
+    $duringWait=static function(string $change)use($pdo):?array{
+        $checks=0;
+        $snapshot=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo,$change):int{
+            if(++$checks===3)$pdo->mutate($change);
+            return 2;
+        });
+        return $checks===3 ? $snapshot : null;
+    };
+    $edited=$duringWait("UPDATE messages SET text='Другая дата' WHERE id=1");
+    $pdo->mutate("UPDATE messages SET text='Здравствуйте!' WHERE id=1");
+    $extended=$duringWait("INSERT INTO messages VALUES(4,101,'inbound','customer','tour_like_PRIVATE','2026-10-19 10:03:00','telegram','{\"type\":\"callback\"}',NULL,NULL)");
+    $pdo->mutate('DELETE FROM messages WHERE id=4');
+    preparedReplyCheck('M3 normal read drops Ghost if an earlier message changes during the final session wait',
+        !empty($edited['ok']) && $edited['ghost_audit']===null && $edited['current_source_id']===null);
+    preparedReplyCheck('M3 normal read drops Ghost if a callback advances the tail during the final session wait',
+        !empty($extended['ok']) && $extended['ghost_audit']===null && $extended['current_source_id']===null);
+    preparedReplyCheck('M3 unchanged transcript keeps the authorized Ghost after the session wait',$read()===$result);
     $changedOwner=static function(PreparedReplyPdo $pdo,int $next):bool{
         $checks=0;
         $snapshot=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo,$next):int{

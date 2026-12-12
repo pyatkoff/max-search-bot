@@ -72,7 +72,9 @@ final class Manager3ConversationSnapshot
                         && ($before['viewer_access_revision'] ?? null) === ($after['viewer_access_revision'] ?? null)
                         && $candidate['state'] === 'ready' && $candidate['latest_message_id'] === $latest
                         && $candidate['last_tourist_message_id'] === $source['id']
-                        && $source === ManagerPreparationEligibility::source($pdo, $cid)) {
+                        && $source === ManagerPreparationEligibility::source($pdo, $cid)
+                        // Edits and service events can leave the triggering message unchanged.
+                        && self::history($pdo, $cid) === $history) {
                         $ghost = ['viewer_id'=>$actor, 'conversation_id'=>$cid] +
                             array_intersect_key($candidate, array_flip(['state','draft','expires_at',
                                 'latest_message_id','last_tourist_message_id']));
