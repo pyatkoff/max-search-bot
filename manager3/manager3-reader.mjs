@@ -142,10 +142,11 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   function scope() {
     const session = currentSession();
     requireValid(session?.admitted === true && Number.isSafeInteger(session.generation) && session.generation >= 0);
-    return {actor: positiveId(session.actorId), generation: session.generation};
+    // A repeated login can keep the same actor, generation and CSRF token.
+    return {actor: positiveId(session.actorId), generation: session.generation, binding:session.binding};
   }
   function matches(left, right) {
-    return left?.actor === right.actor && left?.generation === right.generation;
+    return left?.actor === right.actor && left?.generation === right.generation && left?.binding === right.binding;
   }
   function clear(state = 'cleared') {
     ++intent;

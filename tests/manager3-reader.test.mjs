@@ -388,3 +388,13 @@ test('untrusted priority text or malformed overflow cannot become a recommendati
     assert.deepEqual(f.views.at(-1), {state:'unavailable'});
   }
 });
+
+test('same actor and generation cannot reuse a row after the login binding changes', async () => {
+  const f = fixture();
+  f.session.binding = 'a'.repeat(64);
+  await f.reader.list('all');
+  f.session.binding = 'b'.repeat(64);
+  assert.equal(await f.reader.open(f.rows[0]), false);
+  assert.deepEqual(f.views.at(-1), {state:'unavailable'});
+  assert.equal(f.calls.length, 1);
+});

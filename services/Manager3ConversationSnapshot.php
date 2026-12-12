@@ -16,7 +16,7 @@ final class Manager3ConversationSnapshot
     }
 
     /**
-     * The trusted session adapter must return the authenticated actor twice,
+     * The trusted session adapter must return the same authenticated actor on each check,
      * failing closed on a changed session or CSRF token, even for the same ID.
      * Neither identity nor permissions are taken from the conversation request.
      * @param Closure():int $sessionActor
@@ -57,8 +57,16 @@ final class Manager3ConversationSnapshot
             if ($sessionActor() !== $actor || $pdo->inTransaction()) return null;
             $ghost = null;
             if ($candidate) {
+                if (!Manager3ReadAccess::admitted($actor)) return null;
                 try {
                     $after = self::context($cid, $actor, $owner);
+                } catch (Throwable $ignored) {
+                    $after = null;
+                }
+                // Do not swallow a session failure as a missing optional suggestion.
+                // Recheck the input and conversation *after* waiting for the lock.
+                if ($sessionActor() !== $actor || $pdo->inTransaction()) return null;
+                try {
                     if ($after && $after['latest_message_id'] === $latest
                         && hash_equals($before['revision'], $after['revision'])
                         && ($before['viewer_access_revision'] ?? null) === ($after['viewer_access_revision'] ?? null)
