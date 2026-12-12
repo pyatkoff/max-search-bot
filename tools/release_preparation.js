@@ -6,7 +6,7 @@
 // plan or a claim that source checks on a previous base authorize a merge.
 const {execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
-const {readOpenPulls,runGuard,MAX_WINDOW_MS}=require('./release_priority');
+const {readOpenPulls,runGuard,decidePriority,MAX_WINDOW_MS}=require('./release_priority');
 const SHA=/^[0-9a-f]{40}$/;
 const REPOSITORY='pyatkoff/max-search-bot';
 const TRUSTED=new Set(['OWNER','MEMBER','COLLABORATOR']);
@@ -84,31 +84,39 @@ async function prepare({git,reviewedBase,reviewedHead,currentBase,currentHead,pr
   const context={repository:REPOSITORY,prNumber,headSha:currentHead,baseSha:currentBase};
   const source=gitPackagePlan({git,reviewedBase,reviewedHead,currentBase,currentHead});
   const read=()=>readPulls(REPOSITORY,env.GITHUB_TOKEN,fetchImpl);
-  const first=target(await read(),context);
-  // Never automatically renew even an expired or stale marker. Only the
-  // existing owner can explicitly release a prior one under the old contract.
-  if(MARKER.test(first.body))return {...source,action:'hold_existing_reservation',marker:null};
-  // This is preparation readiness, NOT final merge admission. Exact CI has
-  // not been checked here. runGuard verifies the predecessor and priority.
-  const decision=await guard({env,admission:context,fetchImpl,now:now()});
-  if(!decision.allowed)return {...source,action:'hold_priority',holderPr:decision.holder_pr,marker:null};
-  const last=target(await read(),context);
-  requireValue(last.body===first.body,'pr_body_changed');
-  const {decidePriority}=require('./release_priority');
+  const initial=await read();
+  const body=target(initial,context).body;
+  // Never automatically renew even an expired or stale marker.
+  if(MARKER.test(body))return {...source,action:'hold_existing_reservation',marker:null};
+  const checkPreparation=pulls=>requireValue(target(pulls,context).body===body,'pr_body_changed');
+  const hold=decision=>({...source,action:'hold_priority',holderPr:decision.holder_pr,marker:null});
+  const first=decidePriority(initial,{...context,now:now()});
+  if(!first.allowed)return hold(first);
+  // This is not final merge admission. Keep the canonical predecessor proof
+  // and inspect the target on its own two reads, without issuing extra GETs.
+  const decision=await guard({env,admission:context,fetchImpl,now:now(),checkPreparation});
+  if(!decision.allowed)return hold(decision);
+  // A later matching read cannot undo a withdrawal we already observed.
+  const confirmed=await read();
+  checkPreparation(confirmed);
   const time=Math.floor(now()/1000)*1000;
   requireValue(Number.isFinite(time),'invalid_clock');
-  const fresh=decidePriority(await read(),{...context,now:time});
-  if(!fresh.allowed)return {...source,action:'hold_priority',holderPr:fresh.holder_pr,marker:null};
-  // Verify target identity/body in the same complete snapshot used for the
-  // final priority decision; avoid using a new read as an implied CAS.
-  const snapshot=await read();
-  requireValue(target(snapshot,context).body===first.body,'pr_body_changed');
-  const final=decidePriority(snapshot,{...context,now:time});
-  if(!final.allowed)return {...source,action:'hold_priority',holderPr:final.holder_pr,marker:null};
+  const confirmedPriority=decidePriority(confirmed,{...context,now:time});
+  if(!confirmedPriority.allowed)return hold(confirmedPriority);
+  // Keep both original final reads and the same start of the 30-minute window.
+  for(let i=0;i<2;i++){
+    const snapshot=await read();
+    checkPreparation(snapshot);
+    const priority=decidePriority(snapshot,{...context,now:time});
+    if(!priority.allowed)return hold(priority);
+    const observed=now();
+    requireValue(Number.isFinite(observed)&&observed>=time,'invalid_clock');
+    requireValue(observed<time+MAX_WINDOW_MS,'preparation_expired');
+  }
   const marker=source.action==='reserve_before_final_ci'
     ? '<!-- anytour-release-priority:v1 '+JSON.stringify({head:currentHead,base:currentBase,
         started_at:iso(time),expires_at:iso(time+MAX_WINDOW_MS),kind:'product'})+' -->':null;
-  return {...source,marker,expectedBodySha256:digest(first.body),planOnly:true};
+  return {...source,marker,expectedBodySha256:digest(body),planOnly:true};
 }
 module.exports={parsePackage,gitPackagePlan,prepare};
 if(require.main===module){

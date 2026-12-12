@@ -120,6 +120,14 @@ It refuses an occupied/unconfirmed predecessor rather than triggering another
 unnecessary final CI. It uses no write capability and never grants merge or
 deployment authorization. No prior CI is reused for the changed main.
 
+During preparation, every observed target snapshot must still pass the same
+eligibility checks and have the original PR description. This includes the
+open PR lists and direct target reads inside the predecessor proof. An
+observed withdrawal or competing priority stops this attempt even if the
+next read would have matched again. The final two reads consume time inside
+the original window. An expired plan cannot propose a new marker. Changes
+between reads can still go unseen.
+
 The existing product owner consumes a fresh plan only: for `refresh_once`,
 integrate the returned main into the same PR using the existing expected-head
 CAS, verify the resulting unchanged package and run the command again with

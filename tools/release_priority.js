@@ -262,14 +262,17 @@ async function verifyUnboundPredecessor(api, location, native, p) {
 
 // Final admission alone authenticates the previous technical release. Ordinary
 // source CI must remain independent of an unrelated production wait.
-async function verifyPreviousRelease(context, token, fetchImpl) {
+async function verifyPreviousRelease(context, token, fetchImpl, checkPreparation) {
   const R = require('./deployment_release');
   const C = require('./release_slot_close');
   if (context.repository !== R.REPOSITORY) refusal('unsupported_release_repository');
   const api = async (method, resource, body, raw = false) => {
     if (method !== 'GET' || body !== undefined || !resource.startsWith(R.API_ROOT + '/'))
       refusal('invalid_release_read');
-    return readJson(context.repository, resource.slice(R.API_ROOT.length + 1), token, fetchImpl, raw);
+    const result = await readJson(context.repository, resource.slice(R.API_ROOT.length + 1), token, fetchImpl, raw);
+    if (checkPreparation && resource === R.API_ROOT + '/pulls/' + context.prNumber)
+      await checkPreparation([result]);
+    return result;
   };
   // Reuse the canonical pinned-log reader and its bounded signed-URL policy.
   // Final admission is a single fresh read: it never retries temporary failures.
@@ -485,7 +488,7 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
     refusal('base_changed');
 }
 
-async function runGuard({ env, readEvent, fetchImpl, admission, now = Date.now(), clock = () => performance.now() }) {
+async function runGuard({ env, readEvent, fetchImpl, admission, checkPreparation, now = Date.now(), clock = () => performance.now() }) {
   // Manual validation remains full validation, but cannot grant a merge.
   if (!admission && env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
     return { allowed: true, reason: 'manual_checks_only', holder_pr: null, expires_at: null };
@@ -516,8 +519,9 @@ async function runGuard({ env, readEvent, fetchImpl, admission, now = Date.now()
   const pulls = await readOpenPulls(context.repository, env.GITHUB_TOKEN, fetchImpl);
   const decision = continuing ? await continuePublisher(pulls, context, admission.publisher, env.GITHUB_TOKEN, fetchImpl) :
     decidePriority(pulls, context);
+  if (checkPreparation) await checkPreparation(pulls);
   if (admission && decision.allowed) {
-    await verifyPreviousRelease(context, env.GITHUB_TOKEN, fetchImpl);
+    await verifyPreviousRelease(context, env.GITHUB_TOKEN, fetchImpl, checkPreparation);
     // The predecessor proof can take time. Refresh the existing priority rules
     // rather than admitting a superseded target or ignoring a new reservation.
     const fresh = await readOpenPulls(context.repository, env.GITHUB_TOKEN, fetchImpl);
@@ -528,6 +532,7 @@ async function runGuard({ env, readEvent, fetchImpl, admission, now = Date.now()
     const finalContext = { ...context, now: context.now + elapsed };
     const final = continuing ? await continuePublisher(fresh, finalContext, admission.publisher, env.GITHUB_TOKEN, fetchImpl) :
       decidePriority(fresh, finalContext);
+    if (checkPreparation) await checkPreparation(fresh);
     if ((await readJson(context.repository, 'git/ref/heads/main', env.GITHUB_TOKEN, fetchImpl))?.object?.sha !== context.baseSha)
       refusal('base_changed');
     return final;

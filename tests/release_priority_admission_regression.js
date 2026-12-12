@@ -198,6 +198,32 @@ module.exports = async function verifyPublisherAdmission(check = assert.equal) {
     check(observed, code, message);
   };
 
+  // Preparation must also see the two snapshots inside the predecessor proof.
+  for (const at of [1, 2]) {
+    reset(); other.body = '';
+    let seen = 0;
+    await rejects(() => runGuard({ env, admission, fetchImpl, now, checkPreparation(pulls) {
+      assert.deepEqual(pulls, [target, other]);
+      if (++seen === at) throw Object.assign(new Error('withdrawn'), { code: 'pr_body_changed' });
+    }}), 'pr_body_changed', 'preparation refusal survives the guard');
+    check(seen, at, 'stop on the first observed withdrawal');
+    check(Boolean(previous), at === 2, 'first refusal precedes the expensive predecessor proof');
+  }
+  reset();
+  // Some predecessor proofs read the target directly to select their branch.
+  const priorBase = 'b1dba2b40091e2539d14a51893f18dd36d255a81';
+  const direct = { ...target, draft: true, base: { ref: 'main', sha: priorBase } };
+  let directReads = 0;
+  await rejects(() => verifyPreviousRelease({ ...admission, baseSha: priorBase }, env.GITHUB_TOKEN,
+    async url => {
+      assert.ok(url.endsWith('/pulls/1438'));
+      directReads++;
+      return response(direct);
+    }, pulls => {
+      assert.deepEqual(pulls, [direct]);
+      throw Object.assign(new Error('withdrawn'), { code: 'target_changed' });
+    }), 'target_changed', 'the direct preparation read also observes a draft');
+  check(directReads, 1, 'do not refresh an observed draft');
   // Reproduce the actual interleaving: admission, acquisition, then a new reservation.
   other.body = '';
   check((await runGuard({ env, admission, fetchImpl, now: Date.parse(acquired) - 8000 })).allowed,

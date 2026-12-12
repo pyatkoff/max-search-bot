@@ -58,6 +58,43 @@ module.exports=async function releasePreparationRegression(check=assert.equal){
     let reads=0;
     await assert.rejects(prepare({...input,readPulls:async()=>[{...pr,body:++reads===1?pr.body:'concurrent edit'}]}),{code:'pr_body_changed'});
     check(true,true,'draft, stale head and concurrent body edit refuse');
+    // A later matching snapshot cannot erase a withdrawal observed in between.
+    for(const at of [2,3,4]){
+      for(const [patch,code] of [[{draft:true},'target_changed'],[{author_association:'NONE'},'target_changed'],
+        [{body:'withdrawn'},'pr_body_changed']]){
+        let n=0;
+        await assert.rejects(prepare({...input,readPulls:async()=>[++n===at?{...pr,...patch}:pr]}),{code});
+        check(n,at,'stop at the first changed preparation snapshot');
+      }
+    }
+    for(const at of [1,2,3,4]){
+      const competing={...pr,number:11,body:plan.marker};
+      let n=0;
+      const held=await prepare({...input,readPulls:async()=>++n===at?[pr,competing]:[pr]});
+      check(held.action,'hold_priority','a competing reservation in any snapshot stops preparation');
+      check(held.marker,null,'no marker after an observed competing reservation');
+      check(n,at,'no further reads after an observed hold');
+    }
+    let time=now(), snapshots=0;
+    const delayed=async()=>{
+      if(++snapshots>2)time+=10000;
+      return [pr];
+    };
+    const slow=await prepare({...input,now:()=>time,readPulls:delayed});
+    check(slow.marker,plan.marker,'latency of the last two reads never renews the window');
+    check(snapshots,4,'unchanged targets retain all four preparation snapshots');
+    time=now();snapshots=0;
+    await assert.rejects(prepare({...input,now:()=>time,readPulls:async()=>{
+      if(++snapshots===4)time+=1800000;
+      return [pr];
+    }}),{code:'preparation_expired'});
+    let guardChecks=0;
+    await assert.rejects(prepare({...input,guard:async({checkPreparation})=>{
+      guardChecks++;
+      checkPreparation([{...pr,body:'withdrawn'}]);
+      return {allowed:true};
+    }}),{code:'pr_body_changed'});
+    check(guardChecks,1,'guard snapshots check the same frozen body');
     put('manager/inbox.php','unreviewed');const changed=commit('source changed');
     assert.throws(()=>gitPackagePlan({...current,currentHead:changed}),{code:'package_bytes_changed'});
     check(true,true,'a changed patch requires fresh review');
