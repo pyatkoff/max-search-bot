@@ -52,7 +52,7 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
         }
     },true);
 }
-Manager3ReadHttp::serve();
+Manager3ReadHttp::serve(ManagerHttp::startJson(...));
 `;
 
 export async function fixture(t) {

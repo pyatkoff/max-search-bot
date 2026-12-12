@@ -996,6 +996,19 @@ function preparedReplyManager3Read(): void
     $result=$read();
     preparedReplyCheck('M3 keeps history but drops Ghost after an in-place edit',
         ($result['messages'][1]['text']??'')==='Уточнение даты'&&$result['ghost_audit']===null);
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
+        (4,101,'inbound','customer','hotel_intent_PRIVATE','{broken'),
+        (5,101,'inbound','customer','Без метаданных',NULL),
+        (6,101,'inbound','customer','Пустая строка',''),
+        (7,101,'inbound','customer','Пустой объект','{}'),
+        (8,101,'inbound','customer','Пустой список','[]')");
+    $result=$read();
+    $history=array_column($result['messages']??[],null,'id');
+    preparedReplyCheck('M3 history withholds a broken callback payload and keeps the adjacent button label',
+        ($history[4]['text']??null)===''&&!str_contains(json_encode($result,JSON_THROW_ON_ERROR),'hotel_intent_PRIVATE')
+        &&($history[3]['service_action']['label']??null)==='Нажата кнопка «Нравится»');
+    preparedReplyCheck('M3 history retains ordinary text with absent and empty metadata',
+        array_slice(array_column($history,'text'),-4)===['Без метаданных','Пустая строка','Пустой объект','Пустой список']);
     $pdo=$fixture();
     $pdo->mutate('UPDATE conversations SET manager_id=2');
     $job=ManagerAutomaticDraftService::request(101,2);

@@ -131,9 +131,11 @@ final class Manager3ConversationSnapshot
         if ($more) array_pop($rows);
         $messages = [];
         foreach (array_reverse($rows) as $row) {
-            $meta = json_decode((string)$row['metadata_json'], true);
+            $raw = (string)$row['metadata_json'];
+            $meta = $raw === '' ? [] : json_decode($raw, true);
             $action = ManagerCallbackPresentationService::fromMessage($row, is_array($meta) ? $meta : []);
-            $text = (string)$row['text'];
+            // Malformed metadata can hide a callback whose text is a private token.
+            $text = is_array($meta) ? (string)$row['text'] : '';
             if ($row['sender_type'] === 'manager') $text = html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
             $recorded = ConversationRecordClock::read($row['metadata_json']);
             $message = ['id'=>(int)$row['id'], 'conversation_id'=>(int)$row['conversation_id'],

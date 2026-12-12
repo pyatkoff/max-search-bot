@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Closed M3.1 presentation only. No account grant, business data or writer. */
+/** Authenticated shell only. Each passive request rechecks admission separately. */
 final class Manager3PreviewAccess
 {
     public static function allowed(?array $manager, int $actor): bool
@@ -24,7 +24,7 @@ final class Manager3PreviewAccess
             if ($actor <= 0) { self::refuse(); return; }
             ProjectAccessService::initializeReadOnly();
             if (!self::allowed(ManagerHttp::manager(), $actor)) { self::refuse(); return; }
-            // The demo template needs only immutable asset URLs. Do not block
+            // The protected template needs only immutable asset URLs. Do not block
             // another Manager request on filesystem reads or asset checksums.
             session_write_close();
             require_once $app.'/services/Manager3WorkspaceAssets.php';
@@ -33,7 +33,9 @@ final class Manager3PreviewAccess
             // Resolve exact asset URLs before emitting any HTML.
             $css = Manager3WorkspaceAssets::href($app, 'manager3.css', $release);
             $js = Manager3WorkspaceAssets::href($app, 'manager3.js', $release);
-            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') manager3Render($css, $js);
+            $readerCss = Manager3WorkspaceAssets::href($app, 'reader.css', null);
+            $readerJs = Manager3WorkspaceAssets::href($app, 'reader.js', null);
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') manager3Render($css, $js, $readerCss, $readerJs);
         } catch (Throwable $ignored) {
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             http_response_code(503);

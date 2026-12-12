@@ -21,6 +21,8 @@ function m3clean(string $path):void{
 try{
     mkdir($tmp,0700);mkdir($app,0700);mkdir($private,0700);mkdir($tmp.'/sessions',0700);
     $paths=['manager/index.php','manager/manager3-preview.php','manager/lib/ManagerHttp.php','services/ManagerRequestContext.php','services/Manager3PreviewAccess.php','services/Manager3WorkspaceAssets.php','manager3/index.php','manager3/workspace.php','manager3/assets/manager3.css','manager3/assets/manager3.js','manager3/assets/release.php'];
+    foreach (['reader','session','inbox','transport','start'] as $module) $paths[]='manager3/manager3-'.$module.'.mjs';
+    $paths[]='manager3/manager3-inbox.css';
     foreach($paths as $path){
         $dest=$app.'/'.$path;
         if(!is_dir(dirname($dest)))mkdir(dirname($dest),0700,true);
@@ -86,7 +88,7 @@ PHP);
     $socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);
     if(!$socket)throw new RuntimeException('fixture_port_failed');
     $address=stream_socket_get_name($socket,false);fclose($socket);
-    $server=proc_open([PHP_BINARY,'-d','session.save_path='.$tmp.'/sessions','-d','display_errors=0','-S',$address,'-t',$app,$app.'/router.php'],[0=>['pipe','r'],1=>['file',$tmp.'/server.log','a'],2=>['file',$tmp.'/server.log','a']],$pipes,$app);
+    $server=proc_open([PHP_BINARY,'-d','session.use_strict_mode=1','-d','session.save_path='.$tmp.'/sessions','-d','display_errors=0','-S',$address,'-t',$app,$app.'/router.php'],[0=>['pipe','r'],1=>['file',$tmp.'/server.log','a'],2=>['file',$tmp.'/server.log','a']],$pipes,$app);
     if(!is_resource($server))throw new RuntimeException('fixture_server_failed');
     $ready=false;
     for($i=0;$i<50;$i++){
@@ -111,7 +113,9 @@ PHP);
     };
     $login=static fn(int $id):array=>$request('/manager/fixture.php','POST',['action'=>'login','id'=>$id]);
     $enter=static fn():array=>$request('/manager/manager3-preview.php');
-    $admitted=static fn(array $r):bool=>$r['status']===200&&str_contains($r['body'],'class="manager3"')&&str_contains($r['body'],'Предпросмотр · демоданные');
+    $admitted=static fn(array $r):bool=>$r['status']===200&&str_contains($r['body'],'class="manager3"')&&str_contains($r['body'],'id="m3-inbox"')
+        &&str_contains($r['body'],'asset=reader.js')&&str_contains($r['body'],'asset=reader.css')
+        &&!str_contains($r['body'],'data-demo-thread')&&!str_contains($r['body'],'демоданные');
     $noStore=static fn(array $r):bool=>array_values(array_filter($r['headers'],
         static fn(string $line):bool=>stripos($line,'Cache-Control:')===0))===['Cache-Control: no-store'];
     $refused=static fn(array $r):bool=>$r['status']===302&&$r['location']==='/manager/'&&$noStore($r)
@@ -122,6 +126,10 @@ PHP);
     m3check($request('/manager3/workspace.php')['status']===404,'direct template refuses');
     m3check($request('/manager3/','POST')['status']===405,'entry refuses POST');
     m3check($request('/manager/manager3-preview.php','POST')['status']===405,'protected entry refuses POST');
+    $cookie='anytour_manager_panel=expiredtabcookie';
+    $expired=$enter();
+    m3check($refused($expired)&&$expired['set']===[],'stale navigation cannot overwrite a new login cookie');
+    $cookie='';
     $r=$login(7);$csrf=$r['json']['csrf']??'';$originalCookie=$cookie;
     $cookieHeaders=implode("\n",$r['set']);
     m3check($r['status']===200&&strlen($csrf)===48&&stripos($cookieHeaders,'path=/manager/')!==false&&stripos($cookieHeaders,'secure')!==false&&stripos($cookieHeaders,'httponly')!==false&&stripos($cookieHeaders,'samesite=Lax')!==false,'canonical session cookie and CSRF');
@@ -171,6 +179,19 @@ PHP);
     m3check($r['status']===200&&$r['body']===file_get_contents($app.'/manager3/assets/manager3.css'),'bundled static asset pinned to exact bytes');
     m3check($request(str_replace('sha=','sha=0',$css))['status']===404,'incorrect bundled digest refuses');
     m3check($request('/manager3/assets/release.php?release=bundled&asset=../config.php&sha='.str_repeat('a',64))['status']===404,'asset allowlist refuses traversal');
+    foreach(['reader.js'=>'application/javascript','reader.css'=>'text/css'] as $file=>$type){
+        $url=Manager3WorkspaceAssets::href($app,$file,null);
+        $bundle=$request($url);
+        m3check($bundle['status']===200&&in_array('Content-Type: '.$type.'; charset=utf-8',$bundle['headers'],true)
+            &&str_ends_with($url,hash('sha256',$bundle['body'])),'reader delivered with exact type and digest '.$file);
+        m3check($request(str_replace('sha=','sha=0',$url))['status']===404,'reader rejects stale digest '.$file);
+        if($file==='reader.js'){
+            m3check(str_contains($bundle['body'],'startManager3(')&&!preg_match('/^import /m',$bundle['body']),'all reader modules travel together');
+            file_put_contents($app.'/manager3/manager3-reader.mjs',"
+// updated",FILE_APPEND);
+            m3check($request($url)['status']===404,'nested module changes invalidate reader URL');
+        }
+    }
     $releaseRoot=$private.'/manager3-ui-releases';
     m3check(Manager3WorkspaceAssets::active($app)===null&&!file_exists($releaseRoot),'bundled reads do not create release root or lock');
     mkdir($releaseRoot,0700);file_put_contents($releaseRoot.'/operation.lock','');

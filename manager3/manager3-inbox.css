@@ -58,3 +58,15 @@
   .m3in h2{font-size:16px}
   .m3in-bubble{max-width:92%}
 }
+#m3-inbox{flex:1;min-width:0;min-height:0}
+#m3-inbox a{text-decoration:underline;text-underline-offset:3px}
+#m3-inbox .m3in-empty{margin:auto}
+#m3-inbox .m3in-ghost p,#m3-inbox .m3in-bubble p{margin-top:3px}
+:root[data-theme=light] .m3in {
+  --paper:#fff;--pane:#f6f8f7;--ink:#192e29;--gray:#576963;--rule:#dde6e1;
+  --green:#0a6650;--mint:#def3e9;--highlight:#76500d;--sand:#fff1d5
+}
+:root[data-theme=dark] .m3in {
+  --paper:#18211f;--pane:#111a18;--ink:#ecf3ef;--gray:#b3c5be;--rule:#344841;
+  --green:#99e3c5;--mint:#213f34;--highlight:#f8d18f;--sand:#46351f
+}

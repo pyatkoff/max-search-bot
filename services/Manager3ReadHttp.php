@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Manager3ConversationSnapshot.php';
 require_once __DIR__.'/Manager3InboxSnapshot.php';
 
-/** Passive adapter. No public entry point or modification of the demo shell. */
+/** Passive Manager3 reads. The endpoint supplies the canonical session starter. */
 final class Manager3ReadHttp
 {
     /**
@@ -21,7 +21,7 @@ final class Manager3ReadHttp
     }
 
     /** Invoke with the canonical Manager configuration loaded, before session start. */
-    public static function serve(): never
+    public static function serve(Closure $start): never
     {
         // ManagerHttp can exit during an unlocked session recheck. A stale read
         // must neither replace a newer login cookie nor inherit a public limiter.
@@ -66,7 +66,7 @@ final class Manager3ReadHttp
             $cookie = $_COOKIE['anytour_manager_panel'] ?? null;
             if (!is_string($cookie) || $cookie === '') self::deny(401);
             if (session_status() !== PHP_SESSION_NONE) self::deny(503);
-            ManagerHttp::startJson();
+            $start();
             $actor = ManagerHttp::managerId();
             if ($actor < 1 || !hash_equals($cookie, session_id())) self::deny(401);
             if ($action === 'session') self::session($actor);
