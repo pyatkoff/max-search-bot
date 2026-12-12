@@ -119,12 +119,28 @@ function questionTime(messages) {
   return null;
 }
 
-// Keep transcript comparisons at 1.5, 3.5, 7.5 and 15.5 seconds of timer time.
-// Only the gaps use a compact check. A positive result still needs the full snapshot.
+// Preserve each full comparison's delay from the previous response. Space
+// the smaller probes between the two request starts, without an extra read.
 const followUps = [
-  {delay:1500}, {delay:2000}, {delay:2000,probe:true}, {delay:2000},
-  {delay:2000,probe:true}, {delay:2000,probe:true}, {delay:2000,probe:true}, {delay:2000}
+  {delay:1500, probes:0}, {delay:2000, probes:0},
+  {delay:4000, probes:1}, {delay:8000, probes:3}
 ];
+
+function comparisonWindow(index, started) {
+  const step = followUps[index];
+  if (!step) return [];
+  const now = Date.now();
+  // A stall must not bring probes right up against the preceding response.
+  const latency = Math.min(1000, Math.max(0, now - started));
+  const spacing = (step.delay + latency) / (step.probes + 1);
+  const end = now + step.delay;
+  const checks = [];
+  for (let left = step.probes; left > 0; --left) {
+    checks.push({probe:true, due:end - Math.floor(left * spacing)});
+  }
+  checks.push({probe:false, due:end});
+  return checks;
+}
 
 /**
  * currentSession() is a synchronous local observation of the existing admission.
@@ -192,17 +208,13 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
 
   // One bounded series per selection. No list refresh, overlapping reads or
   // subscription. Switching away invalidates even a response already in flight.
-  function checkLater(row, ticket, session, view, recorded, attempt = 0, anchor = Date.now()) {
+  function checkLater(row, ticket, session, view, recorded, index = 0, checks = comparisonWindow(0, Date.now())) {
     if (recorded === null || ticket !== intent || recorded > Date.now()) return;
-    // Probe latency consumes the existing gap. Skip missed probes instead of
-    // replaying a backlog or postponing a full comparison beyond the time limit.
-    let step = followUps[attempt];
-    while (step?.probe && anchor + step.delay <= Date.now()) {
-      anchor += step.delay;
-      step = followUps[++attempt];
-    }
+    // Skip missed probes, never the final comparison of a window.
+    let step = checks.shift();
+    while (step?.probe && step.due <= Date.now()) step = checks.shift();
     if (!step) return;
-    const due = anchor + step.delay;
+    const {due} = step;
     if (due > recorded + 120000) return;
     followUp = setTimeout(async () => {
       if (ticket !== intent) return;
@@ -210,6 +222,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       try {
         requireValid(opened === row && matches(scope(), session));
         if (Date.now() < recorded || Date.now() > recorded + 120000) return;
+        const started = Date.now();
         const result = await readDetail(row, step.probe);
         if (ticket !== intent) return;
         requireValid(opened === row && matches(scope(), session) && result?.ok === true
@@ -217,7 +230,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (step.probe && Object.hasOwn(result, 'conversation_id')) {
           requireValid(Reflect.ownKeys(result).length === 4 && result.ghost_audit === null
             && result.conversation_id === row.id && matches(scope(), session));
-          checkLater(row, ticket, session, view, recorded, attempt + 1, step.probe ? due : Date.now());
+          checkLater(row, ticket, session, view, recorded, index, checks);
           return;
         }
         const next = transcript(result, row);
@@ -235,7 +248,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
           scheduleExpiry(next, ticket, session);
           present(next);
         } else if (result.ghost_audit == null) {
-          checkLater(row, ticket, session, view, recorded, attempt + 1, step.probe ? due : Date.now());
+          if (step.probe) checkLater(row, ticket, session, view, recorded, index, checks);
+          else checkLater(row, ticket, session, view, recorded, index + 1, comparisonWindow(index + 1, started));
         }
       } catch {
         if (ticket === intent) clear('unavailable');

@@ -446,6 +446,71 @@ test('already ready Ghost needs no follow-up',async t=>{
 
 const miss = {ok:true,viewer_id:7,conversation_id:11,ghost_audit:null};
 
+test('slow transcript reads spread probes without shortening the last chance for Ghost',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const starts=[];
+  const f=fixture({conversation:input=>{
+    const at=Date.now()-startTime;
+    starts.push([at,!!input.check_ghost]);
+    const data=input.check_ghost ? miss : recent(11,at>=16000);
+    return new Promise(resolve=>setTimeout(()=>resolve(data),400));
+  }});
+  await f.reader.list('all');
+  const open=f.reader.open(f.rows[0]);
+  await advance(t,400);
+  await open;
+  const expected=[[0,false],[1900,false],[4300,false],[6500,true],[8700,false],
+    [10800,true],[12900,true],[15000,true],[17100,false]];
+  for(const [at] of expected.slice(1)){
+    await advance(t,at-(Date.now()-startTime)-1);
+    assert.ok(starts.at(-1)[0]<at);
+    await advance(t,1);
+    assert.equal(starts.at(-1)[0],at);
+    await advance(t,400);
+  }
+  assert.equal(f.views.at(-1).ghost?.text,'Даты?');
+  await advance(t,60000);
+  assert.deepEqual(starts,expected);
+});
+
+test('a stalled transcript does not cause immediate probes or postpone the next full check',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const slow=delayed(), starts=[];
+  const f=fixture({conversation:input=>{
+    starts.push(Date.now()-startTime);
+    return starts.length===3 ? slow.promise : input.check_ghost ? miss : recent();
+  }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  for(const ms of [1500,2000,9000])await advance(t,ms);
+  slow.resolve(recent());
+  await advance(t,0);
+  await advance(t,1499);
+  assert.deepEqual(starts,[0,1500,3500]);
+  await advance(t,1);
+  await advance(t,2500);
+  assert.deepEqual(starts,[0,1500,3500,14000,16500]);
+});
+
+test('a backward clock adjustment cannot repeat a compact check',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const pending=delayed(), reads=[];
+  const f=fixture({conversation:input=>{
+    reads.push(!!input.check_ghost);
+    return reads.length===4 ? pending.promise : input.check_ghost ? miss : recent();
+  }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  for(const ms of [1500,2000,2000])await advance(t,ms);
+  t.mock.timers.setTime(startTime+5000);
+  pending.resolve(miss);
+  await advance(t,0);
+  await advance(t,500);
+  assert.deepEqual(reads,[false,false,false,true]);
+  await advance(t,2000);
+  assert.deepEqual(reads,[false,false,false,true,false]);
+});
+
 test('bounded passive reads interleave four small probes without overlapping or adding history reads',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   const slow=delayed(), reads=[];
