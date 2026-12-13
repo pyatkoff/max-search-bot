@@ -76,11 +76,20 @@ def first_words(buf):
         # A partial escape or incomplete Unicode sequence is never displayed.
         try:
             draft, _ = json.JSONDecoder().raw_decode('"' + tail)
+            # An actual closing quote terminates a final word even without punctuation.
+            draft += ' '
         except ValueError:
             draft = json.loads('"' + tail + '"')
         return len(re.findall(r'\w+(?=\W)', draft)) >= 2
     except ValueError:
         return False
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError()
+    return result
 
 
 def measure(lines, elapsed):
@@ -104,13 +113,18 @@ def measure(lines, elapsed):
             part, = item['content']
             if r['status'] != 'completed' or part['type'] != 'output_text' or part['text'] != buf:
                 raise ValueError()
-            obj = json.loads(buf)
+            obj = json.loads(buf, object_pairs_hook=unique_fields)
             if (set(obj) != {'next_action','draft'} or obj['next_action'] not in ACTIONS
                     or (obj['draft'] is not None and not isinstance(obj['draft'], str))):
                 raise ValueError()
-            if obj['next_action'] == 'no_contact':
-                return ('no_contact', None, None)
-            if not (obj['draft'] or '').strip():
+            # Match projectCompact and the draft text limits in ManagerAiDraftProposal.
+            # Abstention is a valid result, but never a usable draft or a latency win.
+            draft = obj['draft']
+            if draft is None:
+                outcome = 'no_contact' if obj['next_action'] == 'no_contact' else 'no_draft'
+                return (outcome, None, None)
+            if (obj['next_action'] == 'no_contact' or not draft.strip(' \t\r\n')
+                    or len(draft) > 3000 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]', draft)):
                 raise ValueError()
             return ('draft', first, elapsed())
         elif kind in ('error','response.failed','response.incomplete'):
@@ -163,6 +177,7 @@ def compare(rows, models, call):
     pairs = [i for i in range(len(rows)) if all(r[i][0]=='draft' for r in results.values())]
     words = [i for i in pairs if all(r[i][1] is not None for r in results.values())]
     return {m: dict(attempts=len(r), drafts=sum(v[0]=='draft' for v in r),
+                    no_draft=sum(v[0]=='no_draft' for v in r),
                     no_contact=sum(v[0]=='no_contact' for v in r),
                     errors=sum(v[0]=='error' for v in r),
                     paired_two_words_ms=stats(r[i][1] for i in words),
