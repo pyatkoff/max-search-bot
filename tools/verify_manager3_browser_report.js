@@ -3,6 +3,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const {crc32, inflateSync} = require('node:zlib');
 const {collectCases} = require('./manager2_visual_inventory');
 const {exactCases} = require('./manager2_visual_reuse');
 
@@ -16,8 +17,41 @@ function checkCapture(attachment, name, size) {
   const bytes = Buffer.from(attachment.body, 'base64');
   assert.equal(bytes.toString('base64'), attachment.body);
   assert.equal(bytes.subarray(0, 16).toString('hex'), '89504e470d0a1a0a0000000d49484452');
-  assert.equal(bytes.subarray(-12).toString('hex'), '0000000049454e44ae426082');
-  assert.equal(bytes.readUInt32BE(16) + 'x' + bytes.readUInt32BE(20), size);
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+  assert.equal(width + 'x' + height, size);
+  // The pinned Chromium and WebKit runners capture non-interlaced RGB or RGBA.
+  assert.ok(bytes[25] === 2 || bytes[25] === 6);
+  assert.equal(bytes[24], 8);
+  assert.deepEqual(bytes.subarray(26, 29), Buffer.alloc(3));
+  const data = [];
+  let offset = 8, ended = false, previous;
+  while (offset < bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const type = bytes.toString('latin1', offset + 4, offset + 8);
+    const end = offset + 8 + length;
+    assert.ok(end + 4 <= bytes.length, 'Truncated PNG chunk');
+    assert.equal(crc32(bytes.subarray(offset + 4, end)), bytes.readUInt32BE(end), 'PNG checksum');
+    if (type === 'IDAT') {
+      assert.ok(!data.length || previous === 'IDAT');
+      data.push(bytes.subarray(offset + 8, end));
+    } else if (type === 'IEND') {
+      assert.equal(length, 0);
+      assert.equal(end + 4, bytes.length);
+      ended = true;
+    } else if (offset !== 8) {
+      assert.match(type, /^[a-z][A-Za-z]{3}$/, 'Unexpected critical PNG chunk');
+    }
+    previous = type;
+    offset = end + 4;
+  }
+  assert.ok(ended && data.length, 'Incomplete PNG');
+  // Bound decompression by the already verified viewport, including one filter byte per row.
+  const stride = 1 + width * (bytes[25] === 2 ? 3 : 4);
+  const compressed = Buffer.concat(data);
+  const {buffer, engine} = inflateSync(compressed, {maxOutputLength: stride * height, info: true});
+  assert.equal(engine.bytesWritten, compressed.length);
+  assert.equal(buffer.length, stride * height);
+  for (let i = 0; i < buffer.length; i += stride) assert.ok(buffer[i] <= 4, 'Invalid PNG row filter');
 }
 
 function verifyReport(plan, result, browser) {
