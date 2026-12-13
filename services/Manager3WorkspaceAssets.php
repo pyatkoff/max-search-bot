@@ -13,6 +13,7 @@ final class Manager3WorkspaceAssets
         'manager3/manager3-start.mjs',
     ];
     private const MAX_BYTES = 1048576;
+    private const LOCK_WAIT_NS = 100_000_000;
 
     private static function root(string $app): string
     {
@@ -35,16 +36,39 @@ final class Manager3WorkspaceAssets
     private static function locked(string $root, callable $read)
     {
         $path = $root.'/operation.lock';
+        clearstatcache(true, $path);
         if (realpath($root) !== $root || is_link($path) || !is_file($path)) {
             throw new RuntimeException('manager3_asset_lock_unavailable');
         }
         $lock = @fopen($path, 'rb');
         if (!$lock) throw new RuntimeException('manager3_asset_lock_unavailable');
         try {
-            if (!flock($lock, LOCK_SH | LOCK_NB)) throw new RuntimeException('manager3_asset_busy');
-            return $read();
+            // Only retry contention, never a failed snapshot. Bound the wait per request.
+            $deadline = hrtime(true) + self::LOCK_WAIT_NS;
+            while (!flock($lock, LOCK_SH | LOCK_NB, $busy)) {
+                if (!$busy) throw new RuntimeException('manager3_asset_lock_unavailable');
+                usleep(2000);
+                if (hrtime(true) >= $deadline) throw new RuntimeException('manager3_asset_busy');
+            }
+            self::checkLock($root, $lock);
+            $value = $read();
+            self::checkLock($root, $lock);
+            return $value;
         } finally {
             fclose($lock);
+        }
+    }
+
+    /** A waiter may have acquired an old inode after the named lock was replaced. */
+    private static function checkLock(string $root, $lock): void
+    {
+        clearstatcache(true, $root);
+        $named = @lstat($root.'/operation.lock');
+        $opened = fstat($lock);
+        if (realpath($root) !== $root || !$named || !$opened ||
+            ($named['mode'] & 0170000) !== 0100000 || $named['nlink'] !== 1 ||
+            $opened['dev'] !== $named['dev'] || $opened['ino'] !== $named['ino']) {
+            throw new RuntimeException('manager3_asset_lock_unavailable');
         }
     }
 
@@ -85,13 +109,16 @@ final class Manager3WorkspaceAssets
     {
         $root = self::root($app);
         $pointer = $root.'/current';
-        clearstatcache(true, $pointer);
-        if (is_link($root) || (file_exists($root) && realpath($root) !== $root)) {
-            throw new RuntimeException('manager3_asset_root_invalid');
-        }
-        if (!is_link($pointer) && !file_exists($pointer)) return null;
-        return self::locked($root, static function() use ($root,$pointer,$app,$preview): array {
+        clearstatcache(true, $root);
+        if (is_link($root)) throw new RuntimeException('manager3_asset_root_invalid');
+        if (!file_exists($root)) return null;
+        if (!is_dir($root) || realpath($root) !== $root) throw new RuntimeException('manager3_asset_root_invalid');
+        return self::locked($root, static function() use ($root,$pointer,$app,$preview): ?array {
+            // Once the registry exists, even the first bundled page must agree with the writer.
             clearstatcache(true, $pointer);
+            if (!is_link($pointer) && !file_exists($pointer)) {
+                return $preview ? ['version'=>null,'urls'=>self::completePreview($app, [])] : null;
+            }
             $target = is_link($pointer) ? readlink($pointer) : false;
             $version = is_string($target) ? basename($target) : '';
             $manifest = $target === $root.'/'.$version ? self::manifest($root,$version) : null;
@@ -122,7 +149,7 @@ final class Manager3WorkspaceAssets
                     $urls[$name] = self::bundledHref($app,$name,$core);
                 }
             }
-            return ['version'=>$version,'urls'=>$urls];
+            return ['version'=>$version,'urls'=>$preview ? self::completePreview($app, $urls) : $urls];
         });
     }
 
@@ -134,7 +161,11 @@ final class Manager3WorkspaceAssets
     /** Load the checked template and resolve one page from one pointer read. */
     public static function previewUrls(string $app): array
     {
-        $urls = self::snapshot($app,true)['urls'] ?? [];
+        return self::snapshot($app,true)['urls'] ?? self::completePreview($app, []);
+    }
+
+    private static function completePreview(string $app, array $urls): array
+    {
         if (!isset($urls['reader.css'])) require_once $app.'/manager3/workspace.php';
         foreach (['manager3.css','manager3.js','reader.css','reader.js'] as $name) {
             $urls[$name] ??= self::href($app,$name,null);

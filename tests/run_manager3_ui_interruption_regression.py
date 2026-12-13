@@ -10,6 +10,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -32,29 +33,7 @@ register_shutdown_function(static function() {
     if (ob_get_level()) result();
 });
 while (($line = fgets(STDIN)) !== false) {
-    [$mode, $url] = json_decode($line, true, 4, JSON_THROW_ON_ERROR);
-    $lock = null;
-    if ($mode !== 'direct') {
-        $lock = fopen($argv[1], 'rb');
-        if (!flock($lock, LOCK_SH | LOCK_NB, $busy)) {
-            if (!$busy) exit(2);
-            fwrite(STDOUT, "waiting\n");
-            if (!flock($lock, LOCK_SH)) exit(3);
-        }
-        clearstatcache(true, $argv[1]);
-        $named = lstat($argv[1]);
-        $opened = fstat($lock);
-        if (!$named || !$opened || ($named['mode'] & 0170000) !== 0100000 || $named['nlink'] !== 1 ||
-            $opened['dev'] !== $named['dev'] || $opened['ino'] !== $named['ino']) {
-            fclose($lock);
-            fwrite(STDOUT, "stale\n");
-            continue;
-        }
-        if ($mode === 'hold') {
-            fwrite(STDOUT, "held\n");
-            if (fgets(STDIN) !== "continue\n") exit(4);
-        }
-    }
+    $url = json_decode($line, true, 4, JSON_THROW_ON_ERROR);
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_GET = [];
     http_response_code(200);
@@ -65,16 +44,15 @@ while (($line = fgets(STDIN)) !== false) {
         parse_str(parse_url($url, PHP_URL_QUERY), $_GET);
         require 'manager3/assets/release.php';
     }
-    if ($lock) fclose($lock);
     result();
 }
 """
 
 
 class PersistentReader:
-    def __init__(self, app, lock):
+    def __init__(self, app):
         self.process = subprocess.Popen(
-            ['php', '-n', '-d', 'allow_url_fopen=0', '-d', f'open_basedir={app.parent}', '-r', WORKER, lock],
+            ['php', '-n', '-d', 'allow_url_fopen=0', '-d', f'open_basedir={app.parent}', '-r', WORKER],
             cwd=app, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={'PATH': os.environ['PATH']})
 
     def close(self):
@@ -90,9 +68,24 @@ class PersistentReader:
         if self.process.returncode:
             raise AssertionError('PHP worker failed')
 
-    def send(self, mode, url=None):
-        self.process.stdin.write(json.dumps([mode, url]).encode() + b'\n')
+    def send(self, url=None):
+        self.process.stdin.write(json.dumps(url).encode() + b'\n')
         self.process.stdin.flush()
+
+    def wait_for_open(self, path):
+        # Observe the real PHP reader on Linux. Do not acquire a lock on its behalf.
+        expected = path.stat()
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            for fd in Path(f'/proc/{self.process.pid}/fd').iterdir():
+                try:
+                    if os.path.samestat(expected, fd.stat()):
+                        return
+                except FileNotFoundError:
+                    pass
+            if select.select([self.process.stdout], [], [], 0.001)[0]:
+                break
+        raise AssertionError('reader did not wait on the expected lock')
 
     def read(self):
         if not select.select([self.process.stdout], [], [], 3)[0]:
@@ -280,54 +273,110 @@ class InterruptedFirstSwitch(unittest.TestCase):
             self.inspect()
 
     def worker(self):
-        worker = PersistentReader(self.app, self.lock)
+        worker = PersistentReader(self.app)
         self.addCleanup(worker.close)
         return worker
 
-    def test_direct_reader_under_exclusive_lock_exposes_the_first_switch_gap(self):
+    def test_reader_keeps_absent_registry_read_only_and_supports_legacy_v1(self):
         worker = self.worker()
-        with self.locked() as fd:
-            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'bundled')
-            worker.send('direct')
-            old = worker.links()
-            self.assertEqual(len(old), 4)
-            self.assertTrue(all('&release=bundled&' in url for url in old))
+        saved = self.registry.with_name('staged')
+        self.registry.rename(saved)
+        worker.send()
+        bundled = worker.links()
+        self.assertEqual(len(bundled), 4)
+        self.assertTrue(all('&release=bundled&' in url for url in bundled))
+        self.assertFalse(self.registry.exists())
+        saved.rename(self.registry)
+        base = self.git('rev-parse', 'HEAD')
+        (self.repo / ui.STYLES['manager3.css']).write_bytes(b'body{color:blue}')
+        build = self.app.parent / 'legacy'
+        version = ui.prepare(self.repo, base, self.commit(), build)['version']
+        with self.locked():
+            (build / version).rename(self.registry / version)
+            self.current.symlink_to(self.registry / version)
+        worker.send()
+        links = worker.links()
+        self.assertEqual(links[1::2], bundled[1::2])
+        self.assertEqual(links[::2], [f'{reader.ENDPOINT}?asset={name}&release={version}'
+                                    for name in ('manager3.css', 'manager3.js')])
+        worker.send(links[0])
+        self.assertEqual(worker.response(), b'body{color:blue}')
+
+    def test_reader_resolves_pointer_after_wait_including_rollback_or_invalid_target(self):
+        worker = self.worker()
+        worker.send()
+        old = worker.links()
+        with self.locked():
             self.current.symlink_to(self.target)
-            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'v2')
-            worker.send('direct')
-            self.assertNotIn(b'm3-inbox', worker.response(503))
-            worker.send('direct', f'{reader.ENDPOINT}?asset=reader.css&release={self.version}')
+            worker.send()
+            worker.wait_for_open(self.lock)
+            self.current.unlink()
+        self.assertEqual(worker.links(), old)
+        with self.locked():
+            worker.send()
+            worker.wait_for_open(self.lock)
+            self.current.symlink_to(self.registry / 'invalid')
+        self.assertNotIn(b'm3-inbox', worker.response(503))
+
+    def test_reader_timeout_refuses_busy_registry_with_or_without_a_pointer(self):
+        worker = self.worker()
+        with self.locked():
+            for active in (False, True):
+                if active:
+                    self.current.symlink_to(self.target)
+                started = time.monotonic()
+                worker.send()
+                self.assertNotIn(b'm3-inbox', worker.response(503))
+                elapsed = time.monotonic() - started
+                self.assertGreaterEqual(elapsed, 0.08)
+                self.assertLess(elapsed, 1)
+            started = time.monotonic()
+            worker.send(f'{reader.ENDPOINT}?asset=reader.css&release={self.version}')
             self.assertEqual(worker.response(404), b'')
+            elapsed = time.monotonic() - started
+            self.assertGreaterEqual(elapsed, 0.08)
+            self.assertLess(elapsed, 1)
+
+    def test_reader_refuses_ambiguous_lock_without_creating_one(self):
+        worker = self.worker()
+        backup = self.registry / 'other'
+        self.lock.rename(backup)
+        worker.send()
+        worker.response(503)
+        self.assertFalse(self.lock.exists())
+        self.lock.symlink_to(backup)
+        worker.send()
+        worker.response(503)
+        self.lock.unlink()
+        os.link(backup, self.lock)
+        worker.send()
+        worker.response(503)
+        backup.unlink()
+        worker.send()
+        self.assertEqual(len(worker.links()), 4)
 
     def test_reader_waiting_on_replaced_lock_must_not_take_bundled_fast_path(self):
         worker = self.worker()
         with self.locked() as old_fd:
-            worker.send('guard')
-            self.assertEqual(worker.read(), b'waiting')
+            worker.send()
+            worker.wait_for_open(self.lock)
             self.lock.rename(self.registry / 'retired.lock')
             self.lock.touch()
             with self.locked():
-                # Resume the waiter while the new lock still has an exclusive owner.
                 fcntl.flock(old_fd, fcntl.LOCK_UN)
-                self.assertEqual(worker.read(), b'stale')
+                worker.response(503)
 
-    def test_cooperating_reader_spans_first_switch_and_rollback_without_mixing_generations(self):
+    def test_reader_spans_first_switch_and_rollback_without_mixing_generations(self):
         worker = self.worker()
-        # The hypothetical outer read lock covers the no-pointer fast path too.
-        worker.send('hold')
-        self.assertEqual(worker.read(), b'held')
-        with self.assertRaises(BlockingIOError), self.locked():
-            self.fail('writer acquired lock before page resolution')
-        worker.process.stdin.write(b'continue\n')
-        worker.process.stdin.flush()
+        worker.send()
         old = worker.links()
         self.assertEqual(len(old), 4)
         self.assertTrue(all('&release=bundled&' in url for url in old))
         before = reader._observe(self.app, self.original)
         with self.locked() as fd:
             self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'bundled')
-            worker.send('guard')
-            self.assertEqual(worker.read(), b'waiting')
+            worker.send()
+            worker.wait_for_open(self.lock)
             self.current.symlink_to(self.target)
             self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'v2')
         new = worker.links()
@@ -335,23 +384,23 @@ class InterruptedFirstSwitch(unittest.TestCase):
         self.assertEqual(new[2:], old[2:])
         names = (*ui.STYLES, 'manager3.js', 'reader.js')
         for name, url in zip(names, old, strict=True):
-            worker.send('guard', url)
+            worker.send(url)
             self.assertEqual(worker.response(), before[name])
         # One style arrives before rollback, the other request crosses the unlink.
         files = dict(self.snapshot.files)
-        worker.send('guard', new[0])
+        worker.send(new[0])
         self.assertEqual(worker.response(), files['manager3.css'])
         with self.locked() as fd:
             self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'v2')
-            worker.send('guard', new[1])
-            self.assertEqual(worker.read(), b'waiting')
+            worker.send(new[1])
+            worker.wait_for_open(self.lock)
             self.current.unlink()
             self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'bundled')
         self.assertEqual(worker.response(), files['reader.css'])
         for name, url in zip(names[2:], new[2:], strict=True):
-            worker.send('guard', url)
+            worker.send(url)
             self.assertEqual(worker.response(), before[name])
-        worker.send('guard')
+        worker.send()
         self.assertEqual(worker.links(), old)
         self.assert_neighbor()
 
