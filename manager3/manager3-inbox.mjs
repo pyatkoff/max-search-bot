@@ -142,7 +142,83 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // All three belong to this admitted snapshot. Never carry a control across a reload.
   const searchText=new Map();
   let visible=new Map(), lastFilter=null, previousFilter=null, missedPosition=null;
+  // Only the admitted list projection belongs in a preview. Do not select
+  // a conversation, fetch history or change the reader's Ghost lifecycle.
+  let sheet=null, hold=null;
+  function cancelHold() {
+    if (hold) page.clearTimeout(hold.timer);
+    hold=null;
+  }
+  function dismissPreview(restore=false) {
+    cancelHold();
+    if (!sheet) return;
+    const {dialog,opener}=sheet;
+    sheet=null;
+    dialog.close();
+    dialog.replaceChildren();
+    dialog.remove();
+    if (restore && list.contains(opener)) {
+      opener.focus({preventScroll:true});
+      opener.scrollIntoView({block:'nearest'});
+    }
+  }
+  function previewRow(row,item,opener) {
+    cancelHold();
+    if (closed || sheet || busy || root.hidden || doc.hidden || !root.isConnected ||
+        visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
+    const dialog=el('dialog','m3in-sheet');
+    dialog.setAttribute('aria-label','Быстрый просмотр');
+    const header=el('header','m3in-person');
+    const close=button('m3in-close','Закрыть',()=>dismissPreview(true));
+    header.append(el('strong','',row.name||'Без имени'),close);
+    dialog.append(header,el('small','',channel[row.channel]),el('p','',row.preview||'Нет текста'));
+    if (row.reason && row.priority!=='recent') dialog.append(el('small','',row.reason));
+    dialog.addEventListener('cancel',event=>{
+      event.preventDefault();
+      dismissPreview(true);
+    });
+    sheet={dialog,opener};
+    shell.append(dialog);
+    dialog.showModal();
+  }
+  function bindPreview(row,item) {
+    const entry=el('div','m3in-entry');
+    const more=button('m3in-more','···',()=>previewRow(row,item,more));
+    more.setAttribute('aria-label','Быстрый просмотр — '+(row.name||'Без имени'));
+    more.setAttribute('aria-haspopup','dialog');
+    entry.append(item,more);
+    // Escape can close the dialog before pointerup. Discard the click from
+    // this press only, leaving the keyboard and the next tap independent.
+    let consumed=false;
+    item.addEventListener('click',event=>{
+      if (consumed && event.detail>0) event.stopImmediatePropagation();
+    },true);
+    item.addEventListener('pointerdown',event=>{
+      cancelHold();
+      if (!event.isPrimary || event.button!==0 || sheet) return;
+      consumed=false;
+      const timer=page.setTimeout(()=>{
+        consumed=true;
+        previewRow(row,item,item);
+      },500);
+      hold={timer,id:event.pointerId,x:event.clientX,y:event.clientY};
+    });
+    item.addEventListener('contextmenu',event=>{
+      if (hold || sheet) event.preventDefault();
+    });
+  }
+  list.addEventListener('pointermove',event=>{
+    if (hold && (event.pointerId!==hold.id ||
+        Math.hypot(event.clientX-hold.x,event.clientY-hold.y)>9)) cancelHold();
+  });
+  list.addEventListener('pointerout',event=>{
+    if (hold && !event.target.closest('.m3in-row')?.contains(event.relatedTarget)) cancelHold();
+  });
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) list.addEventListener(type,cancelHold);
+  list.addEventListener('scroll',cancelHold);
+  side.addEventListener('scroll',cancelHold);
   function clearRows() {
+    dismissPreview();
     channelFilter.hidden=true;
     searchText.clear();
     visible.clear();
@@ -162,7 +238,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function createRow(row) {
     const item=button('m3in-row','',event=>{
-      if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
+      if (closed || sheet || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
       // A filter can recreate the button during a read. Track the admitted row,
       // and ignore the second click even if the first response was immediate.
       if (selected===row) {
@@ -178,6 +254,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const heading=el('span','m3in-person');
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
     item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
+    bindPreview(row,item);
     return item;
   }
   function matchesQuery(row,q) {
@@ -219,6 +296,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
+    dismissPreview();
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
@@ -236,11 +314,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Both filters keep server order, so only entering and leaving rows need DOM changes.
     const next=new Map();
     for (const row of matches) next.set(row,visible.get(row) || createRow(row));
-    for (const [row,item] of visible) if (!next.has(row)) item.remove();
+    for (const [row,item] of visible) if (!next.has(row)) item.parentElement.remove();
     let cursor=list.firstChild;
     for (const item of next.values()) {
-      if (item===cursor) cursor=cursor.nextSibling;
-      else list.insertBefore(item,cursor);
+      const entry=item.parentElement;
+      if (entry===cursor) cursor=cursor.nextSibling;
+      else list.insertBefore(entry,cursor);
     }
     visible=next;
     notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
@@ -837,7 +916,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A held Enter can outlive a fast read or follow focus back to the search opener.
     // Keep native repeat for moving between matches in the search field.
     if (event.key==='Enter' && event.repeat &&
-        (current===reload || current.parentElement===list || current.classList.contains('m3in-find-open')
+        (sheet || current===reload || list.contains(current) || current.classList.contains('m3in-find-open')
           || current.classList.contains('m3in-ghost-toggle'))) {
       event.preventDefault();
       return;
@@ -847,13 +926,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     let target;
     if (current===search) {
       if (composingList()) return;
-      if (event.key==='ArrowDown') target=list.firstElementChild;
-    } else if (current.parentElement===list) {
+      if (event.key==='ArrowDown') target=list.firstElementChild?.firstElementChild;
+    } else if (list.contains(current)) {
+      const control=entry=>current.classList.contains('m3in-more') ? entry?.lastElementChild : entry?.firstElementChild;
       switch (event.key) {
-        case 'ArrowDown': target=current.nextElementSibling; break;
-        case 'ArrowUp': target=current.previousElementSibling || search; break;
-        case 'Home': target=list.firstElementChild; break;
-        case 'End': target=list.lastElementChild; break;
+        case 'ArrowDown': target=control(current.parentElement.nextElementSibling); break;
+        case 'ArrowUp': target=control(current.parentElement.previousElementSibling) || search; break;
+        case 'Home': target=control(list.firstElementChild); break;
+        case 'End': target=control(list.lastElementChild); break;
         case 'Escape':
           if (doc.querySelector('.m3-menu[open]')) return;
           target=search;
@@ -907,7 +987,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     page.matchMedia('(max-height:420px)').addEventListener('change',()=>{
       if (closed || root.hidden || doc.hidden) return;
       const active=doc.activeElement;
-      if (active?.parentElement===list) active.scrollIntoView({block:'nearest'});
+      if (list.contains(active)) active.scrollIntoView({block:'nearest'});
     },{signal:lifetime.signal});
     stopWatch=watchManagerSession(page,revoke);
     sessionEvents.addEventListener('change',revoke);
