@@ -103,6 +103,12 @@ def verify(repo, base, source, output, *, styles=False):
     return receipt
 
 
+def _reject_rollback(original, current, proposed):
+    for name in STYLES:
+        if current[name] != original[name] and proposed[name] == original[name]:
+            raise ValueError('implicit Manager3 style rollback')
+
+
 def check_transition(repo, base, source, version, *, next_styles=None, next_core=None):
     """Compare a trusted active v2 receipt against one proposed change, offline."""
     if (next_styles is None) == (next_core is None):
@@ -120,9 +126,7 @@ def check_transition(repo, base, source, version, *, next_styles=None, next_core
             git(repo, 'merge-base', '--is-ancestor', source, next_styles)
         except subprocess.CalledProcessError as error:
             raise ValueError('stale Manager3 style branch') from error
-        for name in STYLES:
-            if current[name] != original[name] and assets[name] == original[name]:
-                raise ValueError('implicit Manager3 style rollback')
+        _reject_rollback(original, current, assets)
     else:
         if not re.fullmatch('[0-9a-f]{40}', next_core) or git(repo, 'cat-file', '-t', next_core) != b'commit\n':
             raise ValueError('expected a full CORE commit ID')
@@ -135,6 +139,28 @@ def check_transition(repo, base, source, version, *, next_styles=None, next_core
         candidate = {name: read_blob(repo, path, next_core) for name, path in STYLES.items()}
         if candidate not in (original, current):
             raise ValueError('active Manager3 styles would mask a CORE change')
+
+
+def check_style_rebase(repo, base, source, version, output, *, next_core, next_styles):
+    """Check a proposed CORE and CSS successor against a trusted local v2 package.
+
+    This proves source continuity only. It never observes or changes the live
+    pointer and cannot prove that the proposed CORE is installed.
+    """
+    verify(repo, base, source, output, styles=True)
+    check_transition(repo, base, source, version, next_core=next_core)
+    try:
+        git(repo, 'merge-base', '--is-ancestor', source, next_core)
+    except subprocess.CalledProcessError as error:
+        raise ValueError('stale Manager3 CORE branch') from error
+    # Keeping the overlay permits the original pair. Retiring it requires both
+    # bundled stylesheets to match the active bytes, including the untouched one.
+    current = {name: read_blob(repo, path, source) for name, path in STYLES.items()}
+    if any(read_blob(repo, path, next_core) != current[name] for name, path in STYLES.items()):
+        raise ValueError('Manager3 CORE did not adopt the active styles')
+    _, proposed = package(repo, next_core, next_styles, styles=True)
+    original = {name: read_blob(repo, path, base) for name, path in STYLES.items()}
+    _reject_rollback(original, current, proposed)
 
 
 def main():
