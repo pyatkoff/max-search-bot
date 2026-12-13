@@ -155,12 +155,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // All three belong to this admitted snapshot. Never carry a control across a reload.
   const searchText=new Map();
-  let visible=new Map(), lastQuery='';
+  let visible=new Map(), lastFilter=null;
   function clearRows() {
     channelFilter.hidden=true;
     searchText.clear();
     visible.clear();
-    lastQuery='';
+    lastFilter=null;
     rows=[];
     list.replaceChildren();
     filters.replaceChildren();
@@ -212,16 +212,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function searchRows() {
     const q=normalize(search.value);
-    if (q!==lastQuery) renderRows(q);
+    if (q!==lastFilter?.query) renderRows(q);
   }
   // A filter change during composition must use the last committed query.
-  function renderRows(q=lastQuery,restore=false) {
+  function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
-    lastQuery=q;
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
-    const found=selectedChannel || q ? rows.filter(row=>
-      (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q))) : rows;
-    const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
+    // A longer normalized query cannot bring back a rejected name or preview.
+    // Cache the whole channel result, including rows hidden by the attention filter.
+    const reuse=!restore && lastFilter?.channel===selectedChannel;
+    if (!reuse || q!==lastFilter.query) {
+      const source=reuse && q.startsWith(lastFilter.query) ? lastFilter.found : rows;
+      const found=selectedChannel || q ? source.filter(row=>
+        (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q))) : rows;
+      const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
+      lastFilter={channel:selectedChannel,query:q,found,urgent};
+    }
+    const {found,urgent}=lastFilter;
     const matches=attentionOnly ? urgent : found;
     all.textContent='Все '+found.length;
     attention.textContent='Требуют внимания '+urgent.length;

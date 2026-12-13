@@ -2495,6 +2495,37 @@ async function openChannelList(page,width) {
   return filter;
 }
 
+base('Manager3 narrows inbox results before attention and resets them on channel changes and reload',async({page})=>{
+  const filter=await openChannelList(page,1080);
+  const names=page.locator('.m3in-person strong'),search=page.locator('.m3in-search');
+  const counts=page.locator('.m3in-filters button');
+  await search.fill('тур 1');
+  await expect(names).toHaveCount(11);
+  await counts.last().click();
+  await expect(names).toHaveText(['Гость 1']);
+  await search.fill('ТУР 19');
+  await expect(names).toHaveCount(0);
+  await expect(counts).toHaveText(['Все 1','Требуют внимания 0']);
+  await counts.first().click();
+  await expect(names).toHaveText(['Гость 19']);
+  await filter.selectOption('website');
+  await expect(names).toHaveCount(0);
+  await search.fill('тур 1');
+  await expect(names).toHaveText(['Гость 13']);
+  await filter.selectOption('');
+  await expect(names).toHaveCount(11);
+  await search.fill('тур 190');
+  await expect(names).toHaveCount(0);
+  await page.evaluate(()=>{rows[2].last_preview_text='Тур 1900';});
+  await page.locator('.m3in-refresh').click();
+  await expect(names).toHaveText(['Гость 3']);
+  await search.fill('тур 1900');
+  await expect(names).toHaveText(['Гость 3']);
+  await search.fill('тур 19');
+  await expect(names).toHaveText(['Гость 3','Гость 19']);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([3,[]]);
+});
+
 base('Manager3 channel filter combines local search and attention without extra reads',async({page})=>{
   const filter=await openChannelList(page,1080);
   const names=page.locator('.m3in-person strong');
