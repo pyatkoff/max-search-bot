@@ -155,12 +155,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // All three belong to this admitted snapshot. Never carry a control across a reload.
   const searchText=new Map();
-  let visible=new Map(), lastFilter=null;
+  let visible=new Map(), lastFilter=null, previousFilter=null;
   function clearRows() {
     channelFilter.hidden=true;
     searchText.clear();
     visible.clear();
-    lastFilter=null;
+    lastFilter=previousFilter=null;
     rows=[];
     list.replaceChildren();
     filters.replaceChildren();
@@ -214,20 +214,33 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const q=normalize(search.value);
     if (q!==lastFilter?.query) renderRows(q);
   }
+  function filterRows(q,restore) {
+    // Keep one successful prefix, including rows hidden by the attention filter.
+    // Only a longer normalized query may narrow those candidates.
+    let source=rows;
+    if (restore || lastFilter?.channel!==selectedChannel) {
+      previousFilter=null;
+    } else if (q===lastFilter.query) {
+      return lastFilter;
+    } else if (q.startsWith(lastFilter.query)) {
+      source=lastFilter.found;
+      if (lastFilter.query && source.length) previousFilter=lastFilter;
+    } else if (previousFilter && q.startsWith(previousFilter.query)) {
+      if (q===previousFilter.query) return previousFilter;
+      source=previousFilter.found;
+    } else {
+      previousFilter=null;
+    }
+    const found=selectedChannel || q ? source.filter(row=>
+      (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q))) : rows;
+    const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
+    return {channel:selectedChannel,query:q,found,urgent};
+  }
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
-    // A longer normalized query cannot bring back a rejected name or preview.
-    // Cache the whole channel result, including rows hidden by the attention filter.
-    const reuse=!restore && lastFilter?.channel===selectedChannel;
-    if (!reuse || q!==lastFilter.query) {
-      const source=reuse && q.startsWith(lastFilter.query) ? lastFilter.found : rows;
-      const found=selectedChannel || q ? source.filter(row=>
-        (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q))) : rows;
-      const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
-      lastFilter={channel:selectedChannel,query:q,found,urgent};
-    }
+    lastFilter=filterRows(q,restore);
     const {found,urgent}=lastFilter;
     const matches=attentionOnly ? urgent : found;
     all.textContent='Все '+found.length;

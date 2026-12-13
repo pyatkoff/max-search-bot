@@ -2495,6 +2495,37 @@ async function openChannelList(page,width) {
   return filter;
 }
 
+base('Manager3 restores inbox results after a typo only within the same channel and snapshot',async({page})=>{
+  const filter=await openChannelList(page,1080);
+  const search=page.locator('.m3in-search'),names=page.locator('.m3in-person strong');
+  const counts=page.locator('.m3in-filters button');
+  await search.fill('тур 1');
+  await search.fill('тур 19');
+  await search.fill('тур 190');
+  await search.fill('тур 1900');
+  await counts.last().click();
+  await search.fill('ТУР  19');
+  await expect(counts).toHaveText(['Все 1','Требуют внимания 0']);
+  await expect(names).toHaveCount(0);
+  await counts.first().click();
+  await expect(names).toHaveText(['Гость 19']);
+  await search.fill('тур 190');
+  await filter.selectOption('website');
+  await search.fill('тур 19');
+  await expect(names).toHaveCount(0);
+  await search.fill('тур 13');
+  await expect(names).toHaveText(['Гость 13']);
+  await search.fill('тур 130');
+  await page.evaluate(()=>{rows[12].last_preview_text='Тур 90';});
+  await page.locator('.m3in-refresh').click();
+  await expect(search).toBeEnabled();
+  await search.fill('тур 13');
+  await expect(names).toHaveCount(0);
+  await search.fill('тур 90');
+  await expect(names).toHaveText(['Гость 13']);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([3,[]]);
+});
+
 base('Manager3 narrows inbox results before attention and resets them on channel changes and reload',async({page})=>{
   const filter=await openChannelList(page,1080);
   const names=page.locator('.m3in-person strong'),search=page.locator('.m3in-search');
