@@ -263,27 +263,55 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       anchor=null;
     }
   }
-  function updateGhost(suggestion,history) {
+  function resizeGhost(history,change) {
     const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
-    // Read the scroll position even if its event has not arrived yet.
+    // A manual scroll may not have fired yet. Only follow an already visible hit.
     if (mark) syncMatch(history);
-    const returning=ghost && doc.activeElement===ghost;
-    ghost?.remove();
-    ghost=null;
-    if (suggestion) {
-      ghost=el('aside','m3in-ghost');
-      const label='Ghost · Подсказка';
-      ghost.tabIndex=0;
-      ghost.setAttribute('role','region');
-      ghost.setAttribute('aria-label',label);
-      ghost.append(el('strong','',label),el('p','',suggestion.text));
-      history.after(ghost);
-    }
-    if (returning) history.focus({preventScroll:true});
-    // A previously fitting chat can become scrollable. Keep a visible hit in view,
-    // but don't pull the reader back after they have scrolled away from it.
+    change();
     if (matchView?.visible) syncMatch(history);
     else if (atEnd) history.scrollTop=history.scrollHeight;
+  }
+  function ghostPanel(suggestion,history) {
+    const panel=el('aside','m3in-ghost'), label='Ghost · Подсказка';
+    panel.tabIndex=0;
+    panel.setAttribute('role','region');
+    panel.setAttribute('aria-label',label);
+    const draft=el('p','',suggestion.text);
+    draft.id='m3in-ghost-text';
+    const toggle=button('m3in-ghost-toggle',label,event=>{
+      if (closed || root.hidden || doc.hidden || ghost!==panel || event.detail>1) return;
+      // A delayed timer must not let a collapsed suggestion reappear after expiry.
+      if (Date.now()>=suggestion.expiresAt) return updateGhost(null,history);
+      if (jumpState.folded) jumpState.update(); // A scroll or resize event may still be pending.
+      const top=history.scrollTop, restore=jumpState.folded;
+      const reading=jumpState.searchOrigin===undefined && history.scrollHeight-history.clientHeight-top>2;
+      resizeGhost(history,()=>{
+        draft.hidden=!draft.hidden;
+        toggle.setAttribute('aria-expanded',String(!draft.hidden));
+        panel.tabIndex=draft.hidden?-1:0;
+      });
+      // Folding can clamp the scroll position to a new maximum. Restore only
+      // if the reader has not navigated or reflowed the transcript since.
+      jumpState.folded=null;
+      if (draft.hidden && reading && history.scrollTop<top) {
+        jumpState.folded={top,clamped:history.scrollTop,width:history.clientWidth,height:history.clientHeight};
+      } else if (!draft.hidden && restore && top===restore.clamped) {
+        history.scrollTop=restore.top;
+      }
+    });
+    toggle.setAttribute('aria-controls',draft.id);
+    toggle.setAttribute('aria-expanded','true');
+    panel.append(toggle,draft);
+    return panel;
+  }
+  function updateGhost(suggestion,history) {
+    resizeGhost(history,()=>{
+      const returning=ghost?.contains(doc.activeElement);
+      ghost?.remove();
+      ghost=suggestion?ghostPanel(suggestion,history):null;
+      if (ghost) history.after(ghost);
+      if (returning) history.focus({preventScroll:true});
+    });
   }
   // Keep only message IDs and the viewport offset across an explicit reload.
   function readingPosition(history) {
@@ -358,7 +386,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function addHistoryJump(history,footer) {
     let firstAdded=null;
-    const state={boundary:null,searchOrigin:undefined,pinnedAt:null,update,restore};
+    const state={boundary:null,folded:null,searchOrigin:undefined,pinnedAt:null,update,restore};
     function restore(boundary,bubbles) {
       // IDs strictly increase, but the boundary message may have disappeared.
       const index=rendered.findIndex(message=>message.id>boundary);
@@ -381,6 +409,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     footer.append(jump);
     function update() {
       if (!chat.contains(history)) return;
+      const folded=state.folded;
+      if (folded && (history.scrollTop!==folded.clamped || history.clientWidth!==folded.width
+          || history.clientHeight!==folded.height || state.searchOrigin!==undefined)) state.folded=null;
       // Search scrolls temporarily and restores the reading position on close.
       if (state.searchOrigin!==undefined) {
         state.pinnedAt=null;
@@ -717,7 +748,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A held Enter can outlive a fast read or follow focus back to the search opener.
     // Keep native repeat for moving between matches in the search field.
     if (event.key==='Enter' && event.repeat &&
-        (current===reload || current.parentElement===list || current.classList.contains('m3in-find-open'))) {
+        (current===reload || current.parentElement===list || current.classList.contains('m3in-find-open')
+          || current.classList.contains('m3in-ghost-toggle'))) {
       event.preventDefault();
       return;
     }

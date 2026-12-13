@@ -2663,3 +2663,106 @@ base('Manager3 dialogue search keeps the contact and channel visible beside a ta
   await expect(page.locator('.m3in-head h2')).toHaveCount(1);
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[1]]);
 });
+
+base('Manager3 folds a late Ghost in short CORE search and removes the focused control at expiry',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  await page.clock.install();
+  const {history,calls,errors}=await openCoreChat(page,gate,{draft:'Какие даты? '.repeat(75)});
+  await page.setViewportSize({width:320,height:320});
+  await page.locator('.m3in-find-open').click();
+  const input=page.locator('.m3in-find input');
+  await input.fill('Сообщение 17');
+  release();
+  const toggle=page.getByRole('button',{name:'Ghost · Подсказка'});
+  const text=page.locator('.m3in-ghost p');
+  await expect(text).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded','true',{timeout:1000});
+  const height=()=>history.evaluate(node=>node.clientHeight);
+  const small=await height();
+  await toggle.press('Enter');
+  await expect(text).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  expect(await height()).toBeGreaterThanOrEqual(small+32);
+  expect(await searchHit(page)).toMatchObject({text:'Сообщение 17',visible:true});
+  await toggle.press('Space');
+  await expect(text).toBeVisible();
+  await expect(toggle).toBeFocused();
+  await expect.poll(async()=> (await searchHit(page))?.visible).toBe(true);
+  await toggle.press('Enter');
+  await page.clock.fastForward(65000);
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  await expect(history).toBeFocused();
+  await expect(input).toHaveValue('Сообщение 17');
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','conversation']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 folding Ghost keeps the reading anchor and never follows a different selection',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{
+    const messages=Array.from({length:40},(_,i)=>({id:i+1,conversation_id:1,sender_type:'customer',text:'Текст '+i}));
+    window.snapshot={messages,current_source_id:40,ghost_audit:{state:'ready',draft:'Даты поездки '.repeat(100),
+      viewer_id:2,conversation_id:1,latest_message_id:40,last_tourist_message_id:40,
+      expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+  });
+  const rows=page.locator('.m3in-row'), history=page.locator('.m3in-history');
+  await rows.first().click();
+  const toggle=page.getByRole('button',{name:'Ghost · Подсказка'});
+  await expect(toggle).toBeVisible({timeout:1000});
+  const atEnd=()=>history.evaluate(n=>n.scrollHeight-n.clientHeight-n.scrollTop<=2);
+  await toggle.click();
+  expect(await atEnd()).toBe(true);
+  await toggle.click();
+  expect(await atEnd()).toBe(true);
+  const near=await history.evaluate(n=>{n.scrollTop=n.scrollHeight-n.clientHeight-10;return n.scrollTop;});
+  await toggle.click();
+  expect(await history.evaluate(n=>n.scrollTop)).toBeLessThan(near);
+  await toggle.click();
+  expect(await history.evaluate(n=>n.scrollTop)).toBe(near);
+  // A deliberate scroll in the larger history must supersede the clamped position.
+  await toggle.click();
+  await history.evaluate(n=>n.scrollTop=200);
+  await toggle.click();
+  expect(await history.evaluate(n=>n.scrollTop)).toBe(200);
+  const top=await history.evaluate(n=>{n.scrollTop=300;return n.scrollTop;});
+  await toggle.click();
+  await toggle.click();
+  expect(await history.evaluate(n=>n.scrollTop)).toBe(top);
+  const stale=await toggle.elementHandle();
+  await toggle.click();
+  await page.evaluate(()=>delete window.snapshot);
+  await rows.nth(1).click();
+  await expect(page.locator('.m3in-ghost p')).toHaveText('Подсказка для 2');
+  await stale.evaluate(node=>node.click());
+  await expect(toggle).toHaveAttribute('aria-expanded','true');
+  await expect(page.locator('.m3in-ghost p')).toBeVisible();
+  await toggle.click();
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1,2]]);
+});
+
+base('Manager3 refuses to reopen an expired Ghost before a delayed timer runs',async({page})=>{
+  await openInbox(page,390);
+  await page.locator('.m3in-row').first().click();
+  const toggle=page.getByRole('button',{name:'Ghost · Подсказка'});
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  expect(await toggle.evaluate(node=>{
+    const held=new KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true});
+    return node.dispatchEvent(held);
+  })).toBe(false);
+  const expired=await toggle.evaluate(node=>{
+    const now=Date.now;
+    const text=document.getElementById(node.getAttribute('aria-controls'));
+    try {
+      Date.now=()=>now()+65000;
+      node.click();
+      return {hidden:text.hidden,removed:!node.isConnected};
+    } finally {Date.now=now;}
+  });
+  expect(expired).toEqual({hidden:true,removed:true});
+  await expect(page.locator('.m3in-history')).toBeFocused();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
