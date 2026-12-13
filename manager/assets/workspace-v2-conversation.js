@@ -434,18 +434,30 @@ function restoreMessageSelection(saved){
 function renderMessages(messages,{stickToBottom=false,preserveScroll=false,prepend=false,resetRows=false,selectionSnapshot=null}={}){
   const pendingControls=[],rows=messages||[];if(photoViewer&&!rows.some(m=>(m.attachments||[]).some(a=>a?.url===photoViewer.url)))closePhotoViewer(false);
   const box=$('messages'),selection=resetRows?null:selectionSnapshot||captureMessageSelection(box),position=window.WorkspaceV2Jump?.capture(),distanceFromBottom=Math.max(0,box.scrollHeight-box.scrollTop-box.clientHeight),previousTop=box.scrollTop,previousHeight=box.scrollHeight;
+  let authorsReady=false;
   if(typeof box.insertBefore==='function'&&typeof box.removeChild==='function'){
     const existing=new Map();if(!resetRows)[...box.children].forEach(node=>{const record=messageRows.get(node);if(record)existing.set(record.key,node)});
     const syntheticCounts=new Map();const desired=rows.map(m=>{const kind=[m.sender_type||'',m.direction||'',m.service_action?.type||''].join(':'),ordinal=syntheticCounts.get(kind)||0;if(!validId(Number(m.id)))syntheticCounts.set(kind,ordinal+1);const key=validId(Number(m.id))?'id:'+Number(m.id):'synthetic:'+kind+':'+ordinal,fingerprint=messageFingerprint(m),contentFingerprint=messageContentFingerprint(m),current=existing.get(key),record=current&&messageRows.get(current);if(current&&record?.contentFingerprint===contentFingerprint){if(record.fingerprint!==fingerprint){const meta=[...current.children].find(node=>node.className==='msgMeta');if(meta){meta.textContent=messageTime(m.created_at||'');meta.title=window.ManagerTime.format(m.created_at,{year:true})+' МСК'}messageRows.set(current,{key,fingerprint,contentFingerprint})}existing.delete(key);return current}const node=createMessageRow(m,pendingControls);messageRows.set(node,{key,fingerprint,contentFingerprint});return node});
     if(!desired.length){const prior=[...box.children].find(node=>node.className==='conversationEmpty');desired.push(prior||emptyMessageRow())}
     const retained=new Set(desired);[...box.children].forEach(node=>{if(!retained.has(node)){retireMessageMedia(node);box.removeChild(node)}});
-    let cursor=box.firstChild;for(const node of desired){if(node===cursor)cursor=cursor.nextSibling;else box.insertBefore(node,cursor)}
+    // Set captions before connecting a fresh media transcript. In WebKit,
+    // editing each caption around mounted players makes switching chats slow.
+    // Never detach retained rows or enable native controls in the fragment.
+    if(resetRows&&pendingControls.length&&document.body?.classList.contains('manager2')){
+      const batch=document.createDocumentFragment();
+      for(const node of desired)batch.appendChild(node);
+      renderMessageAuthors(batch,rows,window.WorkspaceV2History?.getState?.());
+      authorsReady=true;
+      box.appendChild(batch);
+    }else{
+      let cursor=box.firstChild;for(const node of desired){if(node===cursor)cursor=cursor.nextSibling;else box.insertBefore(node,cursor)}
+    }
   }else{
     const frag=document.createDocumentFragment();rows.forEach(m=>frag.appendChild(createMessageRow(m,pendingControls)));if(!frag.childNodes.length)frag.appendChild(emptyMessageRow());[...box.children].forEach(retireMessageMedia);box.replaceChildren(frag);
   }
   // Author presentation is independent of message content: renaming an author
   // or joining a history page must not recreate a retained bubble/player.
-  renderMessageAuthors(box,rows,window.WorkspaceV2History?.getState?.());
+  if(!authorsReady)renderMessageAuthors(box,rows,window.WorkspaceV2History?.getState?.());
   // WebKit initializes native control UI on connection. Enable new players only
   // after the complete row batch is connected; retained players stay untouched.
   for(const media of pendingControls)media.controls=true;

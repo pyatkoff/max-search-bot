@@ -160,6 +160,22 @@ for(const boundary of ['auth','identity','access','denied-refresh'])test('handof
  assert.equal(root.hidden,true);assert.equal(root.children.length,0);assertNoMutations(h);
 });
 
+test('Manager2 switches a media chat with grouped authors already set before insertion',async()=>{
+ const h=await setup({reconcileMessages:true}),box=h.ids.get('messages'),insert=box.insertBefore.bind(box),seen=[];
+ h.document.body.classList.add('manager2');
+ box.insertBefore=(node,before)=>{
+  const label=node.querySelector?.('.messageSender');
+  if(node.className?.split(' ').includes('msg')&&label)seen.push([label.textContent,label.hidden]);
+  return insert(node,before);
+ };
+ const author={direction:'outbound',sender_type:'manager',author:{manager_id:8,name:'Елена'}};
+ h.arrive([{...first,...author,attachments:[{type:'audio',url:'synthetic-audio'}]},{...next,...author}]);
+ await h.C.open(102);
+ assert.deepEqual(seen,[['Елена',false],['Елена',true]]);
+ const player=box.querySelector('audio');assert.ok(player?.isConnected&&player.controls);
+ await h.C.refreshVisible();assert.equal(box.querySelector('audio'),player);assert.equal(seen.length,2);assertNoMutations(h);
+});
+
 test('new media controls initialize against the complete reconciled transcript',async()=>{
  const h=await setup({reconcileMessages:true}),box=h.ids.get('messages'),create=h.document.createElement.bind(h.document),activated=[];
  h.document.createElement=tag=>{
