@@ -441,14 +441,14 @@ base('Manager3 inbox flags changed history and restores the visible message on e
   expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
 });
 
-base('Manager3 refresh keeps the reading position and jumps to the first added reply without extra reads',async({page})=>{
-  await openInbox(page,320);
+async function openSlidingTranscript(page,width) {
+  await openInbox(page,width);
   await page.evaluate(()=>{
     window.snapshot={messages:Array.from({length:40},(_,i)=>({id:i+1,conversation_id:1,
       sender_type:'customer',text:'Реплика '+(i+1),created_at:'2026-01-01T23:32:00Z'}))};
   });
-  await page.locator('.m3in-row').first().click();
-  const history=page.locator('.m3in-history');
+  const row=page.locator('.m3in-row').first(),history=page.locator('.m3in-history');
+  await row.click();
   const old=history.getByText('Реплика 15',{exact:true});
   const before=await old.evaluate(node=>{
     node.scrollIntoView({block:'center'});
@@ -456,6 +456,32 @@ base('Manager3 refresh keeps the reading position and jumps to the first added r
     for(let id=41;id<=60;id++) snapshot.messages.push({...snapshot.messages[0],id,text:'Реплика '+id});
     return node.getBoundingClientRect().top;
   });
+  return {row,history,old,before};
+}
+
+base('Manager3 reselecting the current row keeps the reading position and first unread jump',async({page})=>{
+  const {row,history,old,before}=await openSlidingTranscript(page,1160);
+  await row.press('Enter');
+  await expect(history.getByText('Реплика 60',{exact:true})).toHaveCount(1);
+  await expect(row).toBeFocused();
+  expect(Math.abs(await old.evaluate(node=>node.getBoundingClientRect().top)-before)).toBeLessThanOrEqual(1);
+  const jump=page.getByRole('button',{name:'Новые сообщения, к первому добавленному'});
+  await expect(jump).toBeInViewport({timeout:1500});
+  await page.evaluate(()=>window.waitForRead=true);
+  await row.click();
+  await expect(history).toHaveCount(0);
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 2');
+  await page.evaluate(()=>releaseRead());
+  await expect(jump).toBeInViewport({timeout:1500});
+  await expect(search).toBeFocused();
+  await jump.click({timeout:1500});
+  await expect(history.getByText('Реплика 41',{exact:true})).toBeInViewport();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1,1,1]]);
+});
+
+base('Manager3 refresh keeps the reading position and jumps to the first added reply without extra reads',async({page})=>{
+  const {history,old,before}=await openSlidingTranscript(page,320);
   await page.getByRole('button',{name:'Обновить диалог'}).click();
   const first=history.getByText('Реплика 41',{exact:true});
   const last=history.getByText('Реплика 60',{exact:true});

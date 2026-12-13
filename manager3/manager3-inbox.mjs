@@ -127,12 +127,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
       // A filter can recreate the button during a read. Track the admitted row,
       // and ignore the second click even if the first response was immediate.
-      if (selected===row && (rendered===null || event.detail>1)) return;
-      if (selected!==row) {
-        visible.get(selected)?.setAttribute('aria-pressed','false');
-        selected=row;
-        item.setAttribute('aria-pressed','true');
+      if (selected===row) {
+        if (rendered!==null && event.detail<=1 && (!connect || doc.hasFocus())) refreshSelected(false);
+        return;
       }
+      visible.get(selected)?.setAttribute('aria-pressed','false');
+      selected=row;
+      item.setAttribute('aria-pressed','true');
       reader.open(row);
     });
     if (row.priority==='task_due') item.dataset.due='';
@@ -239,9 +240,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (offset<=-box.height) offset=0;
     history.scrollTop+=box.top-history.getBoundingClientRect().top-offset;
   }
-  async function refreshChat(event) {
+  function refreshChat(event) {
     if (closed || root.hidden || doc.hidden || event.detail>1 || !selected || !chat.contains(event.currentTarget)
         || (connect && !doc.hasFocus())) return;
+    return refreshSelected(true);
+  }
+  // Both controls refresh the same transcript. Only the footer button is
+  // replaced during loading, so a keyboard user can stay on the list row.
+  async function refreshSelected(focusHistory) {
     const row=selected;
     // A null search origin means the reader was at the end. Only undefined
     // means the search is closed and the current position is authoritative.
@@ -271,7 +277,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         jumpState.restore(position.boundary,bubbles);
       }
     }
-    if (doc.activeElement===doc.body || chat.contains(doc.activeElement)) history.focus({preventScroll:true});
+    if (focusHistory && (doc.activeElement===doc.body || chat.contains(doc.activeElement))) history.focus({preventScroll:true});
   }
   function addHistoryJump(history,footer) {
     let firstAdded=null;
