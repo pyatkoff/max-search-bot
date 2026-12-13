@@ -1846,9 +1846,18 @@ base('Manager3 dialogue search walks repeated literal hits inside long replies a
   await check(3,'Рейс [2]');
   await find.fill('🌊');
   await expect(page.locator('.m3in-count')).toHaveText('1 из 150');
-  expect((await searchHit(page)).before.endsWith('поездка ')).toBe(true);
+  expect(await searchHit(page)).toMatchObject({text:'🌊',visible:true,after:' поездка  Потом · РЕЙС [2]'});
   await find.press('Shift+Enter');
   await expect(page.locator('.m3in-count')).toHaveText('150 из 150');
+  expect(await searchHit(page)).toMatchObject({text:'🌊',visible:true,before:'Сначала · рейс [2] '});
+  // Undo a typo after navigating across several offset blocks. Return
+  // to the latest hit, then wrap to the first using the restored pattern.
+  await find.fill('🌊!');
+  await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
+  await find.fill('🌊');
+  await expect(page.locator('.m3in-count')).toHaveText('1 из 150');
+  expect(await searchHit(page)).toMatchObject({text:'🌊',visible:true,after:' поездка  Потом · РЕЙС [2]'});
+  await find.press('Shift+Enter');
   expect(await searchHit(page)).toMatchObject({text:'🌊',visible:true,before:'Сначала · рейс [2] '});
   await find.fill('аба');
   await expect(page.locator('.m3in-count')).toHaveText('1 из 1');
@@ -1881,9 +1890,11 @@ for (const fallback of [false,true]) {
       // A sibling prefix must find Чартер even though чай excluded it.
       ['чар','1 из 1',3],['чай','1 из 2',3],['чайк','1 из 2',2],['чайка','1 из 2',2],
       ['чайка!','Не найдено',2],['чайка!!','Не найдено',0],
-      ['чайка!','Не найдено',2],['чайка','1 из 2',2],
+      ['чайка!','Не найдено',2],['чайка','1 из 2',1],
       ['чайках','Не найдено',2],['чайками','Не найдено',2],
-      ['рейс','1 из 197',200],['рей','1 из 197',200],['','',0],['чайка','1 из 2',200]
+      ['рейс','1 из 197',200],['рейс!','Не найдено',197],['рейс!!','Не найдено',0],
+      ['рейс','1 из 197',1],['рейс 1','1 из 110',197],['рейс','1 из 197',1],
+      ['рей','1 из 197',200],['','',0],['чайка','1 из 2',200]
     ];
     const counts=await input.evaluate((el,queries)=>{
       const nodes=Array.from(document.querySelectorAll('.m3in-history article p'));

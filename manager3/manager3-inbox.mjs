@@ -570,12 +570,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         // that whole message because overlapping starts may become relevant.
         // Completing a surrogate pair changes the last code point under /u.
         const extendsPrefix=prefix=>prefix && query.startsWith(prefix) && !/[\uD800-\uDBFF]$/.test(prefix);
-        // Keep one successful prefix inside this panel. Backspacing a typo
-        // or replacing its suffix can reuse its nodes, never its hit offsets.
+        // This panel belongs to a fixed transcript. Keep one successful
+        // prefix and its sparse offsets. Only an exact return can reuse
+        // offsets, since a different suffix can shift overlapping matches.
         let candidates;
         if (extendsPrefix(lastQuery)) {
           candidates=matches.length<texts.length ? matches.map(hit=>hit.node) : texts;
-          if (total) previous={prefix:lastQuery,nodes:candidates};
+          if (total) previous={prefix:lastQuery,nodes:candidates,matches,total,pattern};
         } else if (previous && extendsPrefix(previous.prefix)) {
           candidates=previous.nodes;
         } else previous=null;
@@ -583,7 +584,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         clearMark();
         matches=[];
         total=index=0;
-        if (query) {
+        if (query===previous?.prefix) {
+          // move() resets lastIndex to the block containing the newest hit.
+          ({matches,total,pattern}=previous);
+        } else if (query) {
           // Store a running count per matching message, never a DOM node per hit.
           // Match against the original text to keep UTF-16 offsets for Range and mark.
           const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[еёий]/gi,russianLetter);
