@@ -190,6 +190,32 @@ async function openInbox(page,width) {
   await expect(page.locator('.m3in-row')).toHaveCount(26);
 }
 
+for (const width of [390,1160]) {
+  base('Manager3 smart feed keeps server order without per-row status labels at '+width,async({page})=>{
+    await openInbox(page,width);
+    await page.evaluate(()=>{
+      window.rows=[rows[2],rows[0],rows[1]].map((row,i)=>({
+        ...row,priority_reason:['task_due','unassigned','recent'][i]
+      }));
+    });
+    await page.locator('.m3in-refresh').click();
+    const list=page.locator('.m3in-row');
+    await expect(list).toHaveCount(3);
+    expect(await list.evaluateAll(items=>items.map(item=>Array.from(item.children,n=>n.textContent))))
+      .toEqual([3,1,2].map(id=>['Гость '+id+'MAX','Тур '+id]));
+    const search=page.locator('.m3in-search');
+    await search.fill('Тур 1');
+    await expect(list).toHaveCount(1);
+    await search.fill('');
+    await expect(list.locator('strong')).toHaveText(['Гость 3','Гость 1','Гость 2']);
+    await expect(page.locator('.m3in-reason,.m3in-row[data-due]')).toHaveCount(0);
+    expect(await page.evaluate(()=>reads)).toEqual([]);
+    await list.first().click();
+    await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 3');
+    expect(await page.evaluate(()=>reads)).toEqual([3]);
+  });
+}
+
 base('Manager3 inbox renders plain text, Moscow time and only the selected Ghost', async({page})=>{
   await openInbox(page,1160);
   await expect(page.locator('.m3in-ghost')).toHaveCount(0);

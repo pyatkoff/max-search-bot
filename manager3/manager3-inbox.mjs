@@ -191,12 +191,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       item.setAttribute('aria-pressed','true');
       reader.open(row);
     });
-    if (row.priority==='task_due') item.dataset.due='';
     item.setAttribute('aria-pressed',String(row===selected));
     const heading=el('span','m3in-person');
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
     item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
-    if (row.reason) item.append(el('span','m3in-reason',row.reason));
     return item;
   }
   function matchesQuery(row,q) {

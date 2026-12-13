@@ -50,8 +50,6 @@
 .m3in-preview{max-width:100%;font-size:14px;color:var(--gray)}
 .m3in small,.m3in-info{font-size:12px;font-weight:500;color:var(--gray)}
 .m3in small{flex-shrink:0}
-.m3in-reason{font-size:12px;font-weight:600;color:var(--green);margin-top:3px}
-.m3in-row[data-due] .m3in-reason{background:var(--sand);color:var(--highlight);border-radius:6px;padding:2px 6px}
 .m3in-chat{background:var(--pane)}
 .m3in-head{padding:6px 24px;border-bottom:1px solid var(--rule);background:var(--paper)}
 .m3in h2{font-size:18px;letter-spacing:-.3px}
