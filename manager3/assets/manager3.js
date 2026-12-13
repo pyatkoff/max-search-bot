@@ -240,12 +240,12 @@
     return {id,draft:saved?.value??'',quote:saved?.replyTo??null};
   }
 
-  // The same button can change from a suffix to a full question during a tap.
+  // A tap can outlive the suggested text or the conversation behind a reply.
   // Bind the press to what the manager saw, then revalidate again on activation.
-  function onSuggestion(button,offer,activate){
+  function onDraftAction(button,target,activate){
     let press=null;
     function remember(){
-      press={id:ideasOrigin?.id??activeThread,revision:draftRevision,text:offer()};
+      press={id:ideasOrigin?.id??activeThread,revision:draftRevision,target:target()};
     }
     button.addEventListener('pointerdown',remember);
     button.addEventListener('pointercancel',()=>{press=null});
@@ -256,7 +256,7 @@
       const expected=press;
       press=null;
       if(expected&&(expected.id!==(ideasOrigin?.id??activeThread)||
-        expected.revision!==draftRevision||expected.text!==offer()))return;
+        expected.revision!==draftRevision||expected.target!==target()))return;
       activate();
     });
   }
@@ -504,7 +504,7 @@
       if(recipient)openThread(recipient);
       appendPrompt(text);
     }
-    onSuggestion(action,()=>addition,()=>{
+    onDraftAction(action,()=>addition,()=>{
       if(body.dataset.view!=='ideas'||card.hidden||action.hidden||composing)return;
       const offered=addition;
       renderPrompts();
@@ -521,8 +521,8 @@
       else updateOptions();
       if(offered&&offered===(withQuestion?combined:selected))openDraft(offered);
     }
-    onSuggestion(add,()=>selected,()=>insertOptions(false));
-    onSuggestion(both,()=>combined,()=>insertOptions(true));
+    onDraftAction(add,()=>selected,()=>insertOptions(false));
+    onDraftAction(both,()=>combined,()=>insertOptions(true));
     addEventListener('pagehide',()=>{
       closeAnswerPreview();
       optionPreview=null;
@@ -605,7 +605,7 @@
       return atEnd()&&editor.value===offeredDraft&&offered===questionTail(hint)
         &&editor.value.length+offered.length<=editor.maxLength?offered:'';
     }
-    onSuggestion(insert,()=>offered,()=>{
+    onDraftAction(insert,()=>offered,()=>{
       const text=currentPrompt();
       if(text)appendPrompt(text);
     });
@@ -647,6 +647,13 @@
     cancel.textContent='×';
     context.append(quote,cancel);
     composer.prepend(context);
+    function onReply(button,activate){
+      button.addEventListener('focus',keepChatVisible);
+      onDraftAction(button,()=>replyTo,()=>{
+        // Opening the compact list hides the chat without changing its draft.
+        if(button.getClientRects().length)activate();
+      });
+    }
     const actions=[...scroller.querySelectorAll('.m3-bubble')].map((bubble,index)=>{
       const line=document.createElement('div');
       line.className='m3-message-line';
@@ -658,8 +665,7 @@
       action.setAttribute('aria-describedby',bubble.id);
       action.title='Ответить';
       action.textContent='↩︎';
-      action.addEventListener('focus',keepChatVisible);
-      action.addEventListener('click',()=>choose(index));
+      onReply(action,()=>choose(index));
       bubble.before(line);
       line.append(bubble,action);
       return action;
@@ -682,16 +688,14 @@
       editor.focus({preventScroll:true});
       if(atEnd)scroller.scrollTop=scroller.scrollHeight;
     }
-    quote.addEventListener('focus',keepChatVisible);
-    quote.addEventListener('click',()=>{
+    onReply(quote,()=>{
       const action=actions[replyTo];
       if(!action)return;
       rememberSelection();
       action.focus({preventScroll:true});
       action.parentElement.scrollIntoView({block:'nearest'});
     });
-    cancel.addEventListener('focus',keepChatVisible);
-    cancel.addEventListener('click',()=>choose(null));
+    onReply(cancel,()=>choose(null));
     render();
     return render;
   }

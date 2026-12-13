@@ -2217,6 +2217,56 @@ test('Manager3 search uses the live field for Enter and clears a delayed edit in
   expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
 });
 
+for(const operation of ['select','cancel','reveal']){
+  test('Manager3 ignores a pending reply action after opening a search result: '+operation,async({page,m3Server})=>{
+    await page.setViewportSize({width:1440,height:900});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const replies=replyButtons(page);
+    const search=page.locator('#m3-search');
+    const editor=page.locator('#m3-demo-draft');
+    const excerpt=page.locator('#m3-reply-excerpt');
+    const action=operation==='select'?replies.first():page.locator(operation==='cancel'?'#m3-cancel-reply':'#m3-reply-quote');
+    await thread(page,1).click();
+    await replies.last().click();
+    await editor.fill('Уточню даты.');
+    const saved=await excerpt.textContent();
+    await thread(page,0).click();
+    await replies.nth(1).click();
+    await action.dispatchEvent('pointerdown');
+    await search.fill('Александр');
+    await search.press('Enter');
+    await expect(thread(page,1)).toBeFocused();
+    // The same controls now point at another recipient's messages.
+    await action.dispatchEvent('click');
+    expect(await excerpt.textContent()).toBe(saved);
+    expect(await thread(page,1).evaluate(row=>row===document.activeElement)).toBe(true);
+    await expect(editor).toHaveValue('Уточню даты.');
+    await action.click();
+    if(operation==='select')await expect(excerpt).toHaveText(await page.locator('#m3-msg-in').innerText());
+    if(operation==='cancel')await expect(page.locator('#m3-reply-context')).toBeHidden();
+    if(operation==='reveal')await expect(replies.last()).toBeFocused();
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+
+test('Manager3 ignores a pending reply action behind the mobile list',async({page,m3Server})=>{
+  await page.setViewportSize({width:390,height:844});
+  const {unexpected,errors}=await setup(page,m3Server);
+  const cancel=page.locator('#m3-cancel-reply');
+  await thread(page,0).click();
+  await replyButtons(page).last().click();
+  const excerpt=page.locator('#m3-reply-excerpt');
+  const saved=await excerpt.textContent();
+  await cancel.dispatchEvent('pointerdown');
+  await back(page).click();
+  await cancel.dispatchEvent('click');
+  await thread(page,0).click();
+  expect(await excerpt.textContent()).toBe(saved);
+  await cancel.click();
+  await expect(page.locator('#m3-reply-context')).toBeHidden();
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});
+
 for(const change of ['quote','chat round trip']){
   test('Manager3 ignores a pending completion after a '+change,async({page,m3Server})=>{
     await page.setViewportSize({width:1440,height:900});
