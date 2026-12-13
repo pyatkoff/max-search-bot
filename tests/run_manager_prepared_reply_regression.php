@@ -1173,9 +1173,15 @@ function preparedReplySolAutomatic(): void
     $auditor=ManagerAiDraftContextService::viewerSnapshot(101,2);
     preparedReplyCheck('audit ignores pending jobs',ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
     $calls=0;
-    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls):array {
+    $fastInstructions='';
+    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions):array {
         ++$calls;
         $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
+        $fastInstructions=$wire['input'][0]['content'][0]['text'].$wire['input'][1]['content'][0]['text'];
+        preparedReplyCheck('fast rules follow the shared and contextual instructions exactly once',
+            $wire['input'][1]['role']==='developer'
+            &&!str_contains($instructions,ManagerDraftClient::AUTOMATIC_FAST_SUFFIX)
+            &&$fastInstructions===$instructions.ManagerDraftClient::AUTOMATIC_FAST_SUFFIX);
         preparedReplyCheck('fast Sol has stable prompt prefix, low reasoning and no rationale schema',
             $fast&&$wire['model']==='gpt-6.2-sol'&&$wire['reasoning']['effort']==='low'
             &&$wire['max_output_tokens']===240
@@ -1203,6 +1209,11 @@ function preparedReplySolAutomatic(): void
     $baseline=(new ManagerQwenShadowBaselineReader($pdo,'all'))->next(static fn(array $candidate):bool=>false,time());
     preparedReplyCheck('scheduled Qwen skips native Sol while the private input receipt remains linked',
         $baseline===null&&ManagerPreparedInputService::linked($pdo,$job)!==null);
+    $query=$pdo->prepare('SELECT job_id AS preparation_job_id,project_key,conversation_id,latest_message_id,instruction_revision,proposal_json FROM manager_prepared_replies WHERE job_id=?');
+    $query->execute([$job]);
+    $receipt=ManagerPreparedInputService::read($pdo,$query->fetch(PDO::FETCH_ASSOC));
+    preparedReplyCheck('historical Ghost input retains the exact developer instructions used for this answer',
+        ($receipt['prepared_packet']['instructions']??null)===$fastInstructions);
     $pdo->mutate("UPDATE messages SET text='Другая дата.' WHERE id=2");
     preparedReplyCheck('audit ignores a stale proposal after an edit with the same message id',
         ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
@@ -1557,12 +1568,68 @@ function preparedReplyGhostAudit(): void
         unset($pdo);
     }
 
+    foreach(['Пожалуйста, не звоните мне больше.', 'Спасибо, больше не пишите.', 'Не пишите мне, пожалуйста!',
+        'Спасибо! Прошу больше мне не писать.', 'Мы уже купили тур.'] as $stop){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($stop)." WHERE id=2");
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>throw new RuntimeException('unexpected inference'),
+            static fn()=>throw new RuntimeException('unexpected fallback'));
+        preparedReplyCheck('an explicit no-contact message generates no model call and no suggestion',
+            $run['state']==='ready'&&$run['calls']===0&&$run['fallback']===0&&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+    }
+
+    // A bare thank-you or a request for a different contact channel needs
+    // context. Only an unambiguous opt-out may short-circuit the provider.
+    foreach(['Спасибо!', 'Спасибо, не звоните, пожалуйста, ответьте в чате. Сколько стоит?',
+        'Спасибо, не звоните.', 'Прошу не звонить.'] as $mixed){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("UPDATE messages SET text='Сколько стоит? Ответьте здесь.' WHERE id=2");
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer',".$pdo->quote($mixed).",".
+            $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'telegram',NULL,'synthetic','mixed')");
+        $before=preparedReplySourceState($pdo);
+        $job=ManagerAutomaticDraftService::request(101,3);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'check_offer','draft'=>null]);
+        preparedReplyCheck('contextual decision remains available after thanks or a new explicit question',
+            $run['state']==='ready'&&$run['calls']===1&&$run['fallback']===0
+            &&preparedReplySourceState($pdo)===$before);
+    }
+
     $pdo=preparedReplyFixture();
-    $pdo->mutate("UPDATE messages SET text='Пожалуйста, не звоните мне больше.' WHERE id=2");
-    $job=ManagerAutomaticDraftService::request(101,2);
-    $run=ManagerAutomaticDraftService::run($job,true,static fn()=>throw new RuntimeException('unexpected inference'));
-    preparedReplyCheck('an explicit no-contact message generates no model call and no suggestion',
-        $run['state']==='ready'&&$run['calls']===0&&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+    $pdo->mutate("UPDATE messages SET text='Больше не пишите' WHERE id=2");
+    $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Можно снова спросить?',".
+        $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'telegram','{\"type\":\"other\"}',NULL,'other-input')");
+    $job=ManagerAutomaticDraftService::request(101,3);
+    $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'check_offer','draft'=>null]);
+    preparedReplyCheck('an unknown newer input cannot inherit the prior deterministic stop',
+        $run['state']==='ready'&&$run['calls']===1&&$run['fallback']===0);
+
+    // The stub verifies the evidence boundary, including the second turn.
+    foreach(['telegram','max'] as $channel){
+        $pdo=preparedReplyFixture($channel);
+        $original='Из Уфы, только прямой рейс, двое взрослых и ребёнок 8 лет, вернуться до 20 июня. Сколько стоит?';
+        $correction='Спасибо! Меняем только вылет на Казань.';
+        $pdo->mutate('UPDATE messages SET text='.$pdo->quote($original).' WHERE id=2');
+        $first=ManagerAutomaticDraftService::request(101,2);
+        $inputs=[];
+        $capture=static function(string $instructions,array $context,array $images,bool $fast) use (&$inputs):array {
+            $body=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
+            $wire=json_decode($body['input'][2]['content'][0]['text'],true,512,JSON_THROW_ON_ERROR);
+            $inputs[] = array_column($wire['messages'],'text','id');
+            return ['next_action'=>'check_offer','draft'=>null];
+        };
+        $one=ManagerAutomaticDraftService::run($first,true,$capture);
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer',".$pdo->quote($correction).",".
+            $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'$channel',NULL,'synthetic','change-city')");
+        $second=ManagerAutomaticDraftService::request(101,3);
+        $two=ManagerAutomaticDraftService::run($second,true,$capture);
+        preparedReplyCheck($channel.' fast Ghost isolates each version and retains the original constraints alongside a correction',
+            $first!==$second && $one['state']==='ready' && $two['state']==='ready'
+            && count($inputs)===2 && !isset($inputs[0][3])
+            && ($inputs[0][2]??null)===$original && ($inputs[1][2]??null)===$original
+            && ($inputs[1][3]??null)===$correction
+            && ManagerAutomaticDraftService::suggestion(101,1,3)===null);
+    }
 
     $pdo=preparedReplyFixture();
     $now=(int)(microtime(true)*1000);

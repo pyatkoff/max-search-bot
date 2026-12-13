@@ -80,8 +80,7 @@ final class ManagerAutomaticDraftService
                         static function(array $metadata) use (&$timing):void{$timing+=$metadata;});
                 };
                 $qwen ??= [self::class,'qwen'];
-                $last=self::lastTouristText($context);
-                if($last!==null&&preg_match('/\A\s*(?:(?:пожалуйста[, ]+)?не\s+(?:пишите|звоните)(?:\s+(?:мне|больше))*|(?:мы|я)\s+уже\s+купил[аи]?\s+тур)[.!\s]*\z/iu',$last)===1){
+                if(self::explicitStop($context)){
                     $result=['next_action'=>'no_contact','draft'=>null];
                     $proposal=self::projectCompact($result,$context,false);
                 }else{
@@ -189,12 +188,25 @@ final class ManagerAutomaticDraftService
         }catch(Throwable $ignored){/* A metric cannot invalidate a saved suggestion. */}
     }
 
-    private static function lastTouristText(array $context): ?string
+    // Only a complete, unambiguous stop can bypass contextual interpretation.
+    // A phone restriction alone cannot cancel a preceding request in chat.
+    private static function explicitStop(array $context): bool
     {
-        foreach(array_reverse($context['messages']) as $row){
-            if($row['sender_type']==='customer'&&($row['event_type']??'message')==='message')return $row['text'];
+        $messages=$context['messages'];
+        $latest=array_pop($messages);
+        if(($latest['sender_type']??null)!=='customer'||($latest['event_type']??'message')!=='message'
+            ||!empty($latest['text_truncated'])||!empty($latest['media_unread']))return false;
+        if(preg_match('~\A\s*(?:спасибо[\s,.!]+)?(?:пожалуйста[\s,]+)?(?:
+            (?:прошу\s+)?(?:(?:больше|мне)\s+){0,2}не\s+(?:пишите|звоните|писать|звонить)
+                (?:\s+(?:мне|больше)){0,2}(?:[\s,]+пожалуйста)?
+            |(?:мы|я)\s+уже\s+купил[аи]?\s+тур
+        )[.!\s]*\z~iux',$latest['text'])!==1)return false;
+        if(preg_match('/звоните|звонить/iu',$latest['text'])!==1)return true;
+        foreach(array_reverse($messages) as $row){
+            if($row['sender_type']==='manager')return true;
+            if($row['sender_type']==='customer'&&($row['event_type']??'message')==='message')return false;
         }
-        return null;
+        return empty($context['history_incomplete']);
     }
 
     private static function invoke(callable $provider, array $arguments): ?array

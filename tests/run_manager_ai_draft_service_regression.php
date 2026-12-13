@@ -279,6 +279,16 @@ draftCheck('maximum integer IDs with full message and four-byte character limits
     && ($wirePayload['messages']??null)===$wireBoundary['messages']
     && strlen($wireBytes)<=ManagerDraftClient::MAX_REQUEST_BYTES);
 
+// The common admission gate measures the full schema. Ghost swaps in a
+// smaller schema but adds a developer message. Keep the same input intact.
+$fastWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions(),$wirePayload,[],true);
+$fastBytes=json_encode($fastWire,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+draftCheck('fast Ghost fits the same maximum transcript without dropping user evidence',
+    $fastWire['input'][0]===$wireBody['input'][0]
+    && $fastWire['input'][2]===$wireBody['input'][1]
+    && strlen($fastBytes)<=ManagerDraftClient::MAX_REQUEST_BYTES
+    && strlen($fastBytes)<=strlen($wireBytes));
+
 // Synthetic server capability fixture; real selection/SQL is covered by the
 // context suite. This isolates the final wire admission after useful evidence.
 function draftHotelReferenceFixture(array $context,array $data): ManagerAiDraftReferenceContext
@@ -311,6 +321,14 @@ draftCheck('manual request receives the hotel policy only with the admitted grou
     $hotelResult===draftResult()&&str_contains($hotelPrompt[0],ManagerHotelKnowledge::instructions())
     &&$hotelPrompt[0]===ManagerAiDraftService::instructions($ready['context'])
     &&!str_contains(ManagerAiDraftService::instructions(),'hotel_reference —'));
+$fastHotel=ManagerDraftClient::automaticBody($hotelPrompt[0],$hotelPrompt[1],[],true);
+$fullHotel=ManagerDraftClient::automaticBody($hotelPrompt[0],$hotelPrompt[1],[],false);
+draftCheck('only fast Ghost adds its rules after hotel policy and both modes retain the same evidence',
+    $fullHotel['input'][0]['content'][0]['text'].$fullHotel['input'][1]['content'][0]['text']===$hotelPrompt[0]
+    && !str_contains($hotelPrompt[0],ManagerDraftClient::AUTOMATIC_FAST_SUFFIX)
+    && $fastHotel['input'][0]===$fullHotel['input'][0]
+    && $fastHotel['input'][1]['content'][0]['text']===$fullHotel['input'][1]['content'][0]['text'].ManagerDraftClient::AUTOMATIC_FAST_SUFFIX
+    && $fastHotel['input'][2]===$fullHotel['input'][2]);
 
 // Private evidence observes the exact normalized input actually used by a valid
 // generation. It is not another source reader, approval or provider call.
@@ -877,6 +895,19 @@ draftCheck('metadata observer never expands the eight-field manager result',$ser
 
 $prompt=ManagerAiDraftService::instructions();
 draftCheck('actual provider receives current shared policy once',substr_count($captured[0],TourConsultationPolicy::instructions())===1 && substr_count($prompt,TourConsultationPolicy::instructions())===1);
+// Check the actual fast instructions, not whether a model follows them.
+$ghostRules=$fastWire['input'][1]['content'][0]['text']??'';
+draftCheck('Ghost distinguishes waiting complaints from reminders without inventing timing',
+    str_contains($ghostRules,'извинись и назови следующий шаг без срока')
+    && str_contains($ghostRules,'Напоминание — факты без обещаний'));
+draftCheck('Ghost keeps remaining conditions and compares room categories for a cheaper room',
+    str_contains($ghostRules,'сохрани остальные условия')
+    && str_contains($ghostRules,'Номер дешевле — сравни категории')
+    && str_contains($ghostRules,'Отели сравни по фактам'));
+draftCheck('Ghost requires offer evidence and keeps unresolved questions through thanks',
+    str_contains($ghostRules,'Цена, наличие, возврат, рассрочка — лишь с подтверждением')
+    && str_contains($ghostRules,'«Спасибо» не закрывает вопрос')
+    && str_contains($ghostRules,'no_contact — draft=null'));
 // Exact instruction delivery, not a claim that a model obeyed these rules.
 $pairRule='«Двое/на двоих» — исходно двое взрослых без уточнения гипотетических детей; явный ребёнок/иной состав важнее.';
 $directQuestionRule='При уточнении сразу задай существенные вопросы без пересказа и «подберу/посмотрю».';
