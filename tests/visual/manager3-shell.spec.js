@@ -2341,7 +2341,15 @@ for(const finish of ['switch','switch unflagged','confirm deletion','ordinary de
         e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:e.value}));
       });
     }
-    if(finish==='confirm deletion')await editor.dispatchEvent('compositionend',{data:''});
+    if(finish==='switch'||finish==='confirm deletion'){
+      await page.locator('#m3-search').focus();
+      const prompt=page.locator('.m3-draft-row button');
+      expect(await prompt.isVisible()).toBe(false);
+      if(finish==='confirm deletion'){
+        await editor.dispatchEvent('compositionend',{data:''});
+        await expect(prompt).toBeVisible();
+      }
+    }
     if(finish==='ordinary deletion'){
       await page.locator('#m3-search').focus();
       await editor.fill('Другой текст');
@@ -2373,9 +2381,57 @@ for(const finish of ['switch','switch unflagged','confirm deletion','ordinary de
   });
 }
 
-for(const finish of ['switch','mobile return','confirmed deletion','different edit','append idea']){
+test('Manager3 ignores an unflagged arrow during IME without compositionstart',async({page,m3Server})=>{
+  await page.setViewportSize({width:1440,height:900});
+  const {unexpected,errors}=await setup(page,m3Server);
+  const editor=page.locator('#m3-demo-draft'),button=page.locator('.m3-draft-row button');
+  await editor.focus();
+  const ignored=await editor.evaluate(e=>{
+    e.value='Сколько ле';
+    e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+    e.value='Сколько лет';
+    e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:false,inputType:'insertCompositionText'}));
+    return e.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+  });
+  expect(ignored).toBe(true);
+  await expect(editor).toHaveValue('Сколько лет');
+  await expect(button).toBeHidden();
+  await editor.dispatchEvent('compositionend');
+  await expect(button).toBeVisible();
+  await editor.press('ArrowRight');
+  await expect(editor).toHaveValue('Сколько лет будет ребёнку на дату вылета?');
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});
+
+test('Manager3 keeps an ordinary deletion after a cancelled IME beforeinput',async({page,m3Server})=>{
+  await page.setViewportSize({width:1440,height:900});
+  const {unexpected,errors}=await setup(page,m3Server);
+  const editor=page.locator('#m3-demo-draft');
+  await editor.fill('Сколько лет ребёнку');
+  const cancelled=await editor.evaluate(e=>{
+    e.setSelectionRange('Сколько лет'.length,e.value.length);
+    e.addEventListener('beforeinput',event=>event.preventDefault(),{once:true});
+    return !e.dispatchEvent(new InputEvent('beforeinput',{
+      bubbles:true,cancelable:true,isComposing:true,inputType:'insertCompositionText'
+    }));
+  });
+  expect(cancelled).toBe(true);
+  await editor.press('Backspace');
+  await expect(editor).toHaveValue('Сколько лет');
+  await expect(page.locator('.m3-draft-row button')).toBeVisible();
+  await thread(page,1).click();
+  await thread(page,0).click();
+  await expect(editor).toHaveValue('Сколько лет');
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});
+
+for(const finish of [
+  'switch','mobile return','confirmed deletion','different edit','append idea',
+  'beforeinput switch','beforeinput mobile return','beforeinput late mobile return',
+  'beforeinput late unflagged mobile return','beforeinput only','beforeinput deletion','beforeinput no type'
+]){
   test('Manager3 preserves the correct text during a partial IME replacement: '+finish,async({page,m3Server})=>{
-    const mobile=finish==='mobile return';
+    const mobile=finish.endsWith('mobile return');
     await page.setViewportSize(mobile?{width:390,height:760}:{width:1440,height:900});
     const {unexpected,errors}=await setup(page,m3Server);
     if(mobile)await thread(page,0).click();
@@ -2385,13 +2441,15 @@ for(const finish of ['switch','mobile return','confirmed deletion','different ed
     const changed=rest.slice(0,-1)+'!';
     await editor.fill(original);
     const old=await editor.elementHandle();
-    await old.evaluate((e,[start,end,value])=>{
+    await old.evaluate((e,[start,end,value,mode])=>{
       e.setSelectionRange(start,end,'backward');
-      e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      if(mode.startsWith('beforeinput'))e.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+      else e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
       e.value=value;
-      e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
-    },[prefix.length,prefix.length+word.length,finish==='different edit'?changed:rest]);
-    if(finish==='confirmed deletion')await editor.dispatchEvent('compositionend',{data:''});
+      e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:mode!=='beforeinput only',
+        inputType:mode==='beforeinput no type'?'':'insertCompositionText'}));
+    },[prefix.length,prefix.length+word.length,finish==='different edit'?changed:rest,finish]);
+    if(finish.endsWith('deletion'))await editor.dispatchEvent('compositionend',{data:''});
     if(finish==='append idea'){
       await page.getByRole('button',{name:'Идеи',exact:true}).click();
       await page.getByRole('button',{name:'Добавить в конец черновика',exact:true}).click({timeout:2000});
@@ -2402,6 +2460,15 @@ for(const finish of ['switch','mobile return','confirmed deletion','different ed
       await expect(editor).toHaveValue(original);
     }else if(mobile){
       await page.locator('.m3-back').click();
+      if(finish.startsWith('beforeinput late')){
+        await old.evaluate((e,flagged)=>{
+          for(const type of ['beforeinput','input']){
+            e.dispatchEvent(new InputEvent(type,{
+              bubbles:true,isComposing:type==='beforeinput'||flagged,inputType:'insertCompositionText'
+            }));
+          }
+        },!finish.includes('unflagged'));
+      }
       await search.fill(word);
       await expect(thread(page,0)).toContainText('Найдено в черновике',{timeout:2000});
       await thread(page,0).click();
@@ -2417,7 +2484,7 @@ for(const finish of ['switch','mobile return','confirmed deletion','different ed
       await expect(editor).toHaveValue('');
       await thread(page,0).click();
     }
-    const expected=finish==='confirmed deletion'?rest:finish==='different edit'?changed:original;
+    const expected=finish.endsWith('deletion')?rest:finish==='different edit'?changed:original;
     expect(await editor.inputValue()).toBe(expected);
     if(expected===original&&finish!=='append idea'){
       expect(await editor.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]))

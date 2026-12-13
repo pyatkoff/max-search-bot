@@ -36,7 +36,7 @@
   let composing=false;
   // Replacing a selection with an IME can temporarily remove just the selected range.
   // Blur may precede the commit, so keep the original until a definite edit.
-  let replacement=null;
+  let replacement=null,pendingReplacement=null;
   let draftRevision=0;
   const search=document.getElementById('m3-search');
   const drafts=new Map();
@@ -66,7 +66,7 @@
       editor=fresh;
     }
     composing=false;
-    replacement=null;
+    replacement=pendingReplacement=null;
     editor.value=value;
   }
 
@@ -93,13 +93,38 @@
 
   if(editor){
     editor.value='';
-    onEditor('compositionstart',()=>{
-      replacement=editor.selectionStart<editor.selectionEnd
+    function selectedDraft(){
+      return editor.selectionStart<editor.selectionEnd
         ?{value:editor.value,selection:currentSelection()}:null;
+    }
+    onEditor('compositionstart',()=>{
+      pendingReplacement=null;
+      if(!composing)replacement=selectedDraft();
+      composing=true;
     });
-    onEditor('compositionend',()=>{replacement=null});
+    // Without compositionstart, beforeinput is the last chance to see the
+    // selected text. A cancelled edit must not start an IME session.
+    onEditor('beforeinput',event=>{
+      pendingReplacement=!composing&&event.isComposing
+        ?{event,snapshot:selectedDraft()}:null;
+    });
+    onEditor('compositionend',()=>{
+      composing=false;
+      replacement=pendingReplacement=null;
+    });
     onEditor('input',event=>{
-      if(!composing&&!event.isComposing)replacement=null;
+      const pending=pendingReplacement;
+      pendingReplacement=null;
+      const paired=pending&&!pending.event.defaultPrevented&&
+        (event.isComposing||event.inputType==='insertCompositionText');
+      // Late IME events after blur must not restart composition or discard the snapshot.
+      if(!composing){
+        if(!event.isComposing&&!paired)replacement=null;
+        else if(document.activeElement===editor){
+          composing=true;
+          if(paired)replacement=pending.snapshot;
+        }
+      }
       draftRevision++;
       // A late edit can land while the chat is hidden or before Tab is released.
       if(pendingSelection)pendingSelection=currentSelection();
@@ -124,7 +149,11 @@
       enteringSelection=null;
     });
     onEditor('keydown',()=>{enteringSelection=null});
-    onEditor('blur',()=>{enteringSelection=null});
+    onEditor('blur',()=>{
+      composing=false;
+      pendingReplacement=null;
+      enteringSelection=null;
+    });
     document.addEventListener('focusin',event=>{
       // When both panes are visible, let focus leaving the chat restore the list for a narrow screen.
       if(compactChatForEditor&&!chat.contains(event.target)&&threadList.getClientRects().length){
@@ -530,8 +559,8 @@
     insert.setAttribute('aria-controls',editor.id);
     editor.before(row);
     row.append(editor,insert);
-    function render(interim=false){
-      const blocked=composing||interim;
+    function render(){
+      const blocked=composing||!!interruptedReplacement();
       const prompt=!blocked&&(replyTo===null||replyTo===2)?suggestions[activeThread]:'';
       if(body.dataset.view==='ideas'){
         const context=ideaContext();
@@ -564,18 +593,13 @@
       const description=offered?prompt:hint;
       if(insert.getAttribute('aria-description')!==description)insert.setAttribute('aria-description',description);
     }
-    function update(event){
-      if(event.type==='compositionstart')composing=true;
-      if(event.type==='compositionend'||event.type==='blur')composing=false;
-      render(event.type==='input'&&event.isComposing);
-    }
-    for(const type of ['compositionstart','compositionend','input','blur'])onEditor(type,update);
+    for(const type of ['compositionstart','compositionend','input','blur'])onEditor(type,render);
     document.addEventListener('selectionchange',()=>{
       if(document.activeElement===editor&&caretAtEnd!==atEnd())render();
     });
     insert.addEventListener('focus',keepChatVisible);
     function currentPrompt(){
-      if(body.dataset.view!=='dialogues'||insert.hidden||composing||(replyTo!==null&&replyTo!==2))return '';
+      if(body.dataset.view!=='dialogues'||insert.hidden||composing||interruptedReplacement()||(replyTo!==null&&replyTo!==2))return '';
       const hint=suggestions[activeThread];
       if(!offered)return editor.value?'':hint;
       return atEnd()&&editor.value===offeredDraft&&offered===questionTail(hint)
@@ -1063,7 +1087,7 @@
     search.addEventListener('compositionend',finishSearch);
     // A keyboard may close without sending compositionend.
     search.addEventListener('blur',finishSearch);
-    onEditor('input',event=>{if(!composing&&!event.isComposing)updateDraft()});
+    onEditor('input',event=>{if(!composing&&!event.isComposing&&!interruptedReplacement())updateDraft()});
     // Some IMEs blur before compositionend. Use the actual field, never late event data.
     onEditor('compositionend',updateDraft);
     onEditor('blur',()=>{
