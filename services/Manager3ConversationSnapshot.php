@@ -142,6 +142,14 @@ final class Manager3ConversationSnapshot
                 'sender_type'=>$row['sender_type'], 'created_at'=>$recorded === null
                     ? $row['created_at'] : gmdate('Y-m-d\TH:i:s\Z', $recorded),
                 'text'=>$action ? '' : $text];
+            // The reader independently checks the last eligible question.
+            // Expose only the flags it recognizes, never the metadata object.
+            if ($row['direction'] === 'inbound' && $row['sender_type'] === 'customer' && is_array($meta)) {
+                if (($meta['is_bot'] ?? null) === true) $message['is_bot'] = true;
+                if (in_array($meta['type'] ?? null, ['start','bot_started','spam'], true)) {
+                    $message['event_type'] = $meta['type'];
+                }
+            }
             if ($action) $message['service_action'] = ['type'=>'callback','label'=>$action['label']];
             if (is_array($meta['attachments'] ?? null) && $meta['attachments']) $message['attachments'] = [true];
             $messages[] = $message;

@@ -957,6 +957,24 @@ function preparedReplyManager3Read(): void
     };
     $viewer=static fn():int=>2;
     $read=static fn()=>Manager3ConversationSnapshot::read(101,$viewer);
+    // Match the reader's last-question test without forwarding arbitrary metadata.
+    foreach ([
+        [['type'=>'message','is_bot'=>true],['is_bot'=>true]],
+        [['type'=>'start'],['event_type'=>'start']],
+        [['type'=>'bot_started'],['event_type'=>'bot_started']],
+        [['type'=>'spam'],['event_type'=>'spam']],
+        [['type'=>'message','is_bot'=>false],[]],
+        [['type'=>'PRIVATE','is_bot'=>'true'],[]],
+    ] as [$meta,$flags]) {
+        $pdo=$fixture();
+        $json=json_encode($meta+['raw_payload'=>'PRIVATE'],JSON_THROW_ON_ERROR);
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Вопрос','2026-10-19 10:02:00','telegram',"
+            .$pdo->quote($json).",NULL,NULL)");
+        $message=$read()['messages'][2]??[];
+        preparedReplyCheck('M3 exposes only recognized customer event flags '.json_encode($meta,JSON_THROW_ON_ERROR),
+            ($message['id']??0)===3 && array_intersect_key($message,['event_type'=>1,'is_bot'=>1])===$flags
+            && !str_contains(json_encode($message,JSON_THROW_ON_ERROR),'PRIVATE'));
+    }
     $pdo=$fixture();
     $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','tour_like_PRIVATE','2026-10-19 10:02:00','telegram','{\"type\":\"callback\"}',NULL,NULL)");
     $job=ManagerAutomaticDraftService::request(101,2);

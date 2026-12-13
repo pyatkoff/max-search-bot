@@ -28,6 +28,11 @@ $pdo=preparedReplyFixture();
 $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
     ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
     INSERT INTO manager_projects VALUES(3,1)");
+if (isset($_SERVER['HTTP_X_TEST_BOT'])) {
+    $stamp=$pdo->quote(gmdate('Y-m-d H:i:s',time()-30));
+    $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Бот',$stamp,'telegram',
+        '{\"is_bot\":true,\"type\":\"message\"}',NULL,NULL)");
+}
 $job=ManagerAutomaticDraftService::request(101,2);
 ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
 $writes=$pdo->cacheWrites;
@@ -121,6 +126,16 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   assert.equal(await reader.open(view.rows[0]),true);
   assert.equal(view.ghost.text,'Когда хотите вылететь?');
   reader.clear();
+  const withBot=createManager3Transport({...options,fetchImpl:(url,init)=>
+    send(url,{...init,headers:{...init.headers,'X-Test-Bot':'1'}})});
+  const afterBot=createManager3Reader({...options,...withBot,present:v=>view=v});
+  for (let attempt=0;attempt<2;attempt++) {
+    assert.equal(await afterBot.list('all'),true);
+    assert.equal(await afterBot.open(view.rows[0]),true);
+    assert.equal(view.messages.at(-1).text,'Бот');
+    assert.equal(view.ghost?.text,'Когда хотите вылететь?');
+  }
+  afterBot.clear();
   await expectDenied(403,{csrf:'wrong'});
   await expectDenied(403,{}, {'Sec-Fetch-Site':'cross-site'});
   await expectDenied(403,{}, {'X-Manager3-Read':'0'});
