@@ -1083,25 +1083,32 @@ base('Manager3 refresh never labels edits as new and ignores old jump buttons af
 base('Manager3 inbox search starts at the first result and keeps unchanged rows during IME input',async({page})=>{
   await openInbox(page,320);
   const list=page.locator('.m3in-list'), search=page.locator('.m3in-search');
-  const first=await list.locator('button').first().elementHandle();
+  const rows=list.locator('.m3in-row'), previews=list.locator('.m3in-more');
+  const first=await rows.first().elementHandle();
+  const oldPreview=await previews.first().elementHandle();
   await list.evaluate(el=>el.scrollTop=el.scrollHeight);
-  await expect(list.locator('button').first()).not.toBeInViewport();
+  await expect(rows.first()).not.toBeInViewport();
   await search.evaluate(el=>{
     el.value='Тур 1';
     el.dispatchEvent(new InputEvent('input',{isComposing:true}));
   });
-  await expect(list.locator('button')).toHaveCount(26);
-  await expect(list.locator('button').first()).not.toBeInViewport();
+  await expect(rows).toHaveCount(26);
+  await expect(previews).toHaveCount(26);
+  await expect(rows.first()).not.toBeInViewport();
   await search.dispatchEvent('compositionend');
-  await expect(list.locator('button')).toHaveCount(11);
-  await expect(list.locator('button').first()).toBeInViewport({timeout:1500});
+  await expect(rows).toHaveCount(11);
+  await expect(previews).toHaveCount(11);
+  await expect(rows.first()).toBeInViewport({timeout:1500});
   expect(await first.evaluate(node=>node===document.querySelector('.m3in-row'))).toBe(true);
   await list.evaluate(el=>el.scrollTop=el.scrollHeight);
   await search.dispatchEvent('input');
-  await expect(list.locator('button').last()).toBeInViewport();
+  await expect(rows.last()).toBeInViewport();
   await search.fill('Тур 19');
   await first.evaluate(node=>node.click());
-  await expect(list.locator('button')).toHaveText([/Гость 19/]);
+  await oldPreview.evaluate(node=>node.click());
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await expect(previews).toHaveCount(1);
+  await expect(rows).toHaveText([/Гость 19/]);
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
 });
 
@@ -2617,7 +2624,7 @@ for (const width of [390,1080]) {
       return node.scrollTop;
     });
     expect(position).toBeGreaterThan(100);
-    const old=await list.locator('button').nth(12).elementHandle();
+    const old=await list.locator('.m3in-row').nth(12).elementHandle();
     await input.pressSequentially('хх');
     await expect(list.locator('button')).toHaveCount(0);
     await input.press('Backspace');
@@ -3531,4 +3538,139 @@ base('Manager3 distinguishes an attached currency range from an earlier payment 
   expect(await page.locator('.m3in-preview').allTextContents()).toEqual([
     '… от 99 000₽ до 125 000₽ за тур','… Полная стоимость тура 125 000₽ за тур','… Аванс от 10 000 руб. до 125 000₽ за тур'
   ]);
+});
+base('Manager3 quick view keeps the active conversation and uses only the list snapshot',async({page})=>{
+  await openInbox(page,960);
+  const items=page.locator('.m3in-row');
+  await items.nth(1).click();
+  const ghost=page.locator('.m3in-ghost');
+  await expect(ghost).toContainText('Подсказка для 2');
+  const more=page.getByRole('button',{name:'Быстрый просмотр — Гость 1',exact:true});
+  await expect(more).toHaveCount(1,{timeout:800});
+  await more.press('Enter');
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toContainText('Тур 1');
+  await expect(sheet).toContainText('Наступил срок задачи');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(items.nth(1)).toHaveAttribute('aria-pressed','true');
+  await expect(ghost).toContainText('Подсказка для 2');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[2]]);
+});
+
+base('Manager3 quick view releases a held row without reading it and clears on session change',async({page})=>{
+  await openInbox(page,360);
+  const item=page.locator('.m3in-row').nth(18);
+  await item.scrollIntoViewIfNeeded();
+  const list=page.locator('.m3in-list');
+  const top=await list.evaluate(node=>node.scrollTop);
+  await item.click({delay:620});
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toContainText('Тур 19',{timeout:1200});
+  await expect(sheet).not.toContainText('Последняя активность');
+  await sheet.getByRole('button',{name:'Закрыть'}).click();
+  await expect(item).toBeFocused();
+  expect(await list.evaluate(node=>node.scrollTop)).toBe(top);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
+  await item.click();
+  await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 19');
+  await page.locator('.m3in-back').click();
+  await page.locator('.m3in-more').nth(18).click();
+  await expect(sheet).toContainText('Гость 19');
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('dialog,.m3in-row')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText('Гость 19');
+  expect(await page.evaluate(()=>reads)).toEqual([19]);
+});
+
+base('Manager3 quick view cancels on movement, scrolling, filtering and interrupted touch',async({page})=>{
+  await openInbox(page,390);
+  await page.clock.install();
+  const first=page.locator('.m3in-row').first();
+  const touch={pointerType:'touch',pointerId:42,isPrimary:true,button:0,clientX:80,clientY:120};
+  const sheet=page.locator('dialog');
+  for(const action of ['move','scroll','cancel','filter']){
+    await first.dispatchEvent('pointerdown',touch);
+    if(action==='move')await first.dispatchEvent('pointermove',{...touch,clientX:112});
+    if(action==='scroll')await page.locator('.m3in-list').dispatchEvent('scroll');
+    if(action==='cancel')await first.dispatchEvent('pointercancel',touch);
+    if(action==='filter')await page.locator('.m3in-search').fill('Гость 23');
+    await page.clock.fastForward(600);
+    await expect(sheet).toHaveCount(0);
+  }
+  await first.dispatchEvent('pointerdown',touch);
+  await page.clock.fastForward(600);
+  await expect(sheet).toContainText('Тур 23');
+  await first.dispatchEvent('pointerup',touch);
+  await first.dispatchEvent('click');
+  await expect(sheet).toContainText('Тур 23');
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('dialog,.m3in-row')).toHaveCount(0);
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+});
+
+base('Manager3 quick view clears on blur in the bundled workspace without an API read',async({page})=>{
+  const {calls,errors}=await openCoreInbox(page);
+  await page.locator('.m3in-more').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('dialog,.m3in-row')).toHaveCount(0);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 quick view keyboard stays in preview controls across rotation',async({page})=>{
+  await openInbox(page,360);
+  const buttons=page.locator('.m3in-more');
+  await buttons.first().press('ArrowDown');
+  await expect(buttons.nth(1)).toBeFocused({timeout:800});
+  await page.keyboard.press('End');
+  await expect(buttons.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toContainText('Тур 26');
+  await page.setViewportSize({width:680,height:330});
+  await page.keyboard.press('Escape');
+  await expect(buttons.last()).toBeFocused();
+  await expect(buttons.last()).toBeInViewport({ratio:0.98});
+  await page.keyboard.press('Home');
+  await expect(buttons.first()).toBeFocused();
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+});
+
+base('Manager3 quick view consumes the held click even if Escape precedes release',async({page})=>{
+  await openInbox(page,980);
+  const row=page.locator('.m3in-row').first();
+  await row.hover();
+  await page.mouse.down();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.mouse.up();
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+  await row.press('Enter');
+  await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 1');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 quick view expands the original price message without losing the filtered excerpt',async({page})=>{
+  await openInbox(page,320);
+  const original='Варианты на двоих. '.repeat(9)+'Доплата 125 000 ₽ за номер, а не цена тура.';
+  await page.evaluate(value=>rows[0].last_preview_text=value,original);
+  await page.locator('.m3in-refresh').click();
+  const search=page.locator('.m3in-search'), row=page.locator('.m3in-row');
+  await search.fill('125 000');
+  await expect(row).toHaveCount(1);
+  const excerpt=await row.locator('.m3in-preview').textContent();
+  expect(excerpt).toContain('Доплата 125 000 ₽');
+  expect(excerpt).not.toContain('Варианты');
+  await page.locator('.m3in-more').click();
+  await expect(page.getByRole('dialog').locator('p')).toHaveText(original);
+  await page.keyboard.press('Escape');
+  await expect(row.locator('.m3in-preview')).toHaveText(excerpt);
+  await expect(search).toHaveValue('125 000');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
