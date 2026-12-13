@@ -65,11 +65,11 @@ class ManagerConversationService
     }
 
     /** One canonical lifecycle/ownership predicate, also used by saved unions. */
-    private static function queuePredicate(string $queue,int $managerId,bool $isAdmin,array &$args,bool $rawWaiting=false): string
+    private static function queuePredicate(string $queue,int $managerId,bool $isAdmin,array &$args,bool $rawWaiting=false,bool $aggregateWaiting=false): string
     {
         if($queue==='attention'||$queue==='waiting'){
             $mysql=ConversationDb::connection()->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
-            $sql=$rawWaiting?"((c.status='waiting_manager' AND c.manager_id IS NULL) OR ".self::awaitingFirstReplySql('c').')':self::awaitingManagerReplySql('c',$mysql);
+            $sql=$rawWaiting?"((c.status='waiting_manager' AND c.manager_id IS NULL) OR ".self::awaitingFirstReplySql('c').')':ManagerReplyQueueService::neededSql('c',$mysql,$aggregateWaiting);
             if($queue==='waiting'||!$isAdmin){$sql.=' AND (c.manager_id IS NULL OR c.manager_id=?)';$args[]=$managerId;}
             return '('.$sql.')';
         }
@@ -124,6 +124,10 @@ class ManagerConversationService
             $projectKey=self::resolveProject($managerId,$projectKey);if($projectKey==='')return[];$where[]='c.project_key=?';$args[]=$projectKey;
         }
         $mysql=ConversationDb::connection()->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $materializeBoundary=ManagerReplyQueueService::supportsCorrelatedBoundary(ConversationDb::connection());
+        // Ordinary Waiting checks assigned histories before the cap. Use Mine's
+        // single legacy event lookup in both its filter and wait clock.
+        $aggregateWaiting=$queue==='waiting'&&!$rawWaiting&&!$personalFilters&&$mysql&&$materializeBoundary;
         $queues=$personalFilters['queues']??null;
         if(array_key_exists('queues',$personalFilters)){
             if(!is_array($queues)||!array_is_list($queues)||!$queues||count($queues)>4||count(array_unique($queues,SORT_REGULAR))!==count($queues))throw new InvalidArgumentException('Invalid personal queues');
@@ -135,7 +139,7 @@ class ManagerConversationService
             $where[]='('.implode(' OR ',$parts).')';
             // A union has one newest-first bounded page, never one page per queue.
             $queue=count($queues)===1?$queues[0]:'personal';
-        }else $where[]=self::queuePredicate($queue,$managerId,$isAdmin,$args,$rawWaiting);
+        }else $where[]=self::queuePredicate($queue,$managerId,$isAdmin,$args,$rawWaiting,$aggregateWaiting);
 
         if($isAdmin && $queue!=='mine'){
             $managerFilter=trim($managerFilter);
@@ -189,10 +193,6 @@ class ManagerConversationService
         $mid=(int)$managerId;
         $requestSql=self::latestManagerRequestSql('c');
         $awaitingSql=self::awaitingFirstReplySql('c');
-        // Scope the measured request-frontier optimization to Mine on MySQL
-        // versions that support correlated derived tables. Other queues and
-        // older engines retain their original canonical SQL.
-        $materializeBoundary=ManagerReplyQueueService::supportsCorrelatedBoundary(ConversationDb::connection());
         $aggregateLegacyRequest=$queue==='mine'&&$mysql&&$materializeBoundary;
         $replySql=ManagerReplyQueueService::neededSql('c',$mysql,$aggregateLegacyRequest);
         $replyProjection='CASE WHEN '.$replySql.' THEN 1 ELSE 0 END';
@@ -230,7 +230,7 @@ class ManagerConversationService
         if($currentWaitOrder){
             // The queue predicate already excludes resolved and suspended conversations.
             $replyProjection='1';
-            $currentWaitSql=ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary);
+            $currentWaitSql=ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary,$aggregateWaiting);
         }elseif($queue==='mine'){
             $currentWaitSql='(CASE WHEN inbox_page.awaiting_manager_reply=1 THEN '.ManagerReplyQueueService::pendingWaitStartedSql('c',$mysql,$materializeBoundary,$aggregateLegacyRequest).' ELSE NULL END)';
         }else{

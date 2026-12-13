@@ -27,7 +27,7 @@ function findAnchor(box){
 function anchorRow(anchor,box){return anchor?.row.parentElement===box?anchor.row:anchor?.key?[...box.children].find(el=>el.dataset.scrollMessageKey===anchor.key):null}
 function rememberGeometry(box){
   lastGeometry=geometry(box);const edge=box.getBoundingClientRect().top;
-  lastRows=[...box.children].map(row=>{const rect=row.getBoundingClientRect();return {row,key:row.dataset.scrollMessageKey||'',top:rect.top-edge+box.scrollTop,bottom:rect.bottom-edge+box.scrollTop};});
+  lastRows=[...box.children].map(row=>{const rect=row.getBoundingClientRect();return {row,key:row.dataset.scrollMessageKey||'',top:rect.top-edge+lastGeometry.top,bottom:rect.bottom-edge+lastGeometry.top};});
 }
 function previousAnchor(top){
   const row=lastRows.find(row=>row.bottom>top+1);
