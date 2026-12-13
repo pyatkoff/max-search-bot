@@ -155,12 +155,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // All three belong to this admitted snapshot. Never carry a control across a reload.
   const searchText=new Map();
-  let visible=new Map(), lastFilter=null, previousFilter=null;
+  let visible=new Map(), lastFilter=null, previousFilter=null, missedPosition=null;
   function clearRows() {
     channelFilter.hidden=true;
     searchText.clear();
     visible.clear();
-    lastFilter=previousFilter=null;
+    lastFilter=previousFilter=missedPosition=null;
     rows=[];
     list.replaceChildren();
     filters.replaceChildren();
@@ -240,9 +240,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
+    const prior=lastFilter;
     lastFilter=filterRows(q,restore);
     const {found,urgent}=lastFilter;
     const matches=attentionOnly ? urgent : found;
+    // Capture before removing the rows. Only an exact return through empty
+    // results can restore the independent list, never the whole search column.
+    const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;
+    if (!editing || (missedPosition && !q.startsWith(missedPosition.query))) missedPosition=null;
+    const returning=missedPosition?.query===q ? missedPosition : null;
+    if (matches.length) missedPosition=null;
+    else if (editing && visible.size && prior.query && q.startsWith(prior.query)) {
+      const top=list.scrollTop;
+      if (top>0) missedPosition={query:prior.query,top,width:list.clientWidth};
+    }
     all.textContent='Все '+found.length;
     attention.textContent='Требуют внимания '+urgent.length;
     all.setAttribute('aria-pressed',String(!attentionOnly));
@@ -258,13 +269,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else list.insertBefore(item,cursor);
     }
     visible=next;
-    if (!restore) {
-      side.scrollTop=0;
-      list.scrollTop=0;
-    }
     notice.textContent=(!matches.length ? (selectedChannel || q || attentionOnly?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
       (more?'Загружены первые '+rows.length+' диалогов. ':'')+
       (attentionOnly && matches.length?'Фильтр «'+criterion+'».':'');
+    if (!restore) {
+      side.scrollTop=0;
+      list.scrollTop=returning && list.clientWidth===returning.width ? returning.top : 0;
+    }
     if (restore && anchor!==null) {
       // A delayed response must not pull focus out of settings or another control.
       const restoreFocus=doc.activeElement===doc.body || doc.activeElement===reload;

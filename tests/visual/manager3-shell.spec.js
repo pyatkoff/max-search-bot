@@ -2546,6 +2546,73 @@ async function openChannelList(page,width) {
   return filter;
 }
 
+for (const width of [390,1080]) {
+  base('Manager3 returns to the same inbox rows after correcting a typo at '+width,async({page})=>{
+    const channel=await openChannelList(page,width);
+    const input=page.locator('.m3in-search'),list=page.locator('.m3in-list');
+    const top=()=>list.evaluate(node=>node.scrollTop);
+    await input.fill('тур');
+    const position=await list.evaluate(node=>{
+      node.scrollTop=Math.floor((node.scrollHeight-node.clientHeight)/2);
+      return node.scrollTop;
+    });
+    expect(position).toBeGreaterThan(100);
+    const old=await list.locator('button').nth(12).elementHandle();
+    await input.pressSequentially('хх');
+    await expect(list.locator('button')).toHaveCount(0);
+    await input.press('Backspace');
+    await input.fill('ТУР ');
+    expect(await top()).toBe(position);
+    await expect(input).toBeFocused();
+    await expect(input).toBeInViewport();
+    await old.evaluate(node=>node.click());
+    const counts=page.locator('.m3in-filters button');
+    for (const change of ['attention','channel','match','clear','reload','resize']) {
+      await list.evaluate(node=>node.scrollTop=node.scrollHeight);
+      expect(await top()).toBeGreaterThan(100);
+      await input.fill('тур!');
+      if (change==='attention') {
+        await counts.last().click();
+        await counts.first().click();
+      } else if (change==='channel') {
+        await channel.selectOption('telegram');
+        await channel.selectOption('');
+      } else if (change==='match') {
+        await input.fill('тур 19');
+      } else if (change==='clear') {
+        await input.fill('');
+      } else if (change==='resize') {
+        await page.setViewportSize({width:width===390?1080:390,height:700});
+      } else {
+        await page.locator('.m3in-refresh').click();
+        await expect(input).toBeEnabled();
+      }
+      await input.fill('тур');
+      expect(await top(),change).toBe(0);
+    }
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([3,[]]);
+  });
+}
+
+base('Manager3 returns to the same inbox rows through hidden nonurgent matches',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    for (const row of rows) if (!row.last_preview_text.startsWith('Тур 2')) row.priority_reason='task_due';
+  });
+  await page.locator('.m3in-refresh').click();
+  const input=page.locator('.m3in-search'),list=page.locator('.m3in-list');
+  await page.locator('.m3in-filters button').last().click();
+  await input.fill('тур');
+  const position=await list.evaluate(node=>{node.scrollTop=400;return node.scrollTop;});
+  expect(position).toBe(400);
+  await input.fill('тур 2');
+  await expect(list.locator('button')).toHaveCount(0);
+  await input.fill('тур 2х');
+  await input.fill('тур');
+  expect(await list.evaluate(node=>node.scrollTop)).toBe(position);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
 base('Manager3 restores inbox results after a typo only within the same channel and snapshot',async({page})=>{
   const filter=await openChannelList(page,1080);
   const search=page.locator('.m3in-search'),names=page.locator('.m3in-person strong');
