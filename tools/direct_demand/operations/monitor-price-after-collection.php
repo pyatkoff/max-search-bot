@@ -704,7 +704,8 @@ function hook_route_provider_url(string $platform,array $publication):string {
     static $loaded=false;
     if(!$loaded){
         $reader=getcwd().'/services/PromotedHotelPriceWriter.php';
-        hook_need(hook_git(['hash-object','--',$reader],'hook_runtime_changed_stop')==='3f0eab4a96af1396bf45b4df6174c9514f9d4537',
+        hook_need(in_array(hook_git(['hash-object','--',$reader],'hook_runtime_changed_stop'),
+        ['3f0eab4a96af1396bf45b4df6174c9514f9d4537','a2459c55163e51d28e1a01ab2c83ce3f4a15c69f'],true),
             'hook_runtime_changed_stop');
         require_once $reader;
         $loaded=true;
@@ -850,7 +851,8 @@ function hook_attempt_readback(array $artifact, string $operation, ?int $deadlin
     foreach (['services/ChannelPostRuntime.php','services/ChannelPostAdminService.php','services/ChannelPostEntryService.php',
         'integrations/ChannelPostApiTransport.php','services/ChannelPostButtonTransport.php'] as $file) require_once $root.'/'.$file;
     $publicReader=$root.'/services/PromotedHotelPriceWriter.php';
-    hook_need(hook_git(['hash-object','--',$publicReader],'hook_runtime_changed')==='3f0eab4a96af1396bf45b4df6174c9514f9d4537','hook_runtime_changed');
+    hook_need(in_array(hook_git(['hash-object','--',$publicReader],'hook_runtime_changed'),
+        ['3f0eab4a96af1396bf45b4df6174c9514f9d4537','a2459c55163e51d28e1a01ab2c83ce3f4a15c69f'],true),'hook_runtime_changed');
     require_once $publicReader;
     $registry=new ChannelPostRegistryService(ConversationDb::connection());
     $posts=[];
@@ -1334,10 +1336,23 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
     $out['promoted_posts'] = ['status'=>'held_before_write'];
     $permit=hook_fresh_write_permit($out,$checkWindow);
     hook_need(hook_runtime() === $installed, 'hook_runtime_changed');
-    $registry = 'config/promoted_hotel_price_targets.json';
+    $transferBlob = '8dbaaf14cc57e928dcca346af3d46d0bdce37e2d';
+    $transferred = ($permit['promoted_targets_blob'] ?? null) === $transferBlob;
+    $registry = $transferred
+        ? 'config/promoted_hotel_price_transfers_204.json' : 'config/promoted_hotel_price_targets.json';
     $targetBlob = hook_git(['rev-parse', $installed.':'.$registry], 'hook_promoted_app_not_installed');
+    $maintenance = hook_git(['rev-parse', $installed.':services/PromotedHotelPriceMaintenance.php'], 'hook_promoted_app_not_installed');
+    $expandedApp = $maintenance === '95fb94ed756cafde7404f94e0e4e827465344abe';
     $legacy = $targetBlob === '472c62f554297a7374d984a11ba3c98d87eef4e8';
-    if ($legacy) {
+    if ($expandedApp) {
+        hook_need($targetBlob === ($transferred ? $transferBlob : 'f8872646c7304d74ebf0fe6bcf4fe5f9698ee093'),
+            'hook_promoted_app_not_installed');
+        $pins = [
+            'services/PromotedHotelPriceMaintenance.php'=>$maintenance,
+            'services/PromotedHotelPriceWriter.php'=>'a2459c55163e51d28e1a01ab2c83ce3f4a15c69f',
+            'tools/prepare_promoted_hotel_prices.py'=>'b48ef1fa5414b3a3c62bc83f04d1d5aa676327d0',
+        ];
+    } elseif ($legacy) {
         $pins = [
             'services/PromotedHotelPriceMaintenance.php'=>'0f437c1c0bbff2fb3990be62fd9e094adbc746be',
             'services/PromotedHotelPriceWriter.php'=>'70625a8f83d530b3f4bb84bd411c3f7cbcde93df',
@@ -1382,9 +1397,13 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
             && (!$expanded || $currentPermit['promoted_targets_blob'] === $targetBlob), 'hook_promoted_scope_changed');
     };
     $out['promoted_posts']['status'] = 'requires_original_receipt';
-    $result = $legacy
-        ? anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow)
-        : anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow, $expanded ? $targetBlob : null);
+    if ($transferred) {
+        $result = anytourApplyTransferredHotelPricesUnderPriceLock($lock, $requireWindow, $targetBlob);
+    } else {
+        $result = $legacy
+            ? anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow)
+            : anytourApplyPromotedPricesUnderPriceLock($lock, $requireWindow, $expanded ? $targetBlob : null);
+    }
     $counts = array_count_values(array_column($result['rows'], 'result'));
     $hasDeferred = $result['source_held'] !== []
         || array_diff(array_keys($counts), ['updated','already_current']) !== [];
