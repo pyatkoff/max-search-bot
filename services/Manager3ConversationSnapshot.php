@@ -42,7 +42,10 @@ final class Manager3ConversationSnapshot
             } catch (Throwable $ignored) {
                 $before = null;
             }
-            $history = self::history($pdo, $cid);
+            $rows = self::latestRows($pdo, $cid, 201);
+            $history = self::history($rows);
+            $window = $before ? self::draftWindow($rows) : null;
+            unset($rows);
             $latest = $history['messages'] ? $history['messages'][array_key_last($history['messages'])]['id'] : 0;
             $candidate = null;
             if ($before && $before['latest_message_id'] === $latest) {
@@ -72,7 +75,11 @@ final class Manager3ConversationSnapshot
                         && ($before['viewer_access_revision'] ?? null) === ($after['viewer_access_revision'] ?? null)
                         && $candidate['state'] === 'ready' && $candidate['latest_message_id'] === $latest
                         && $candidate['last_tourist_message_id'] === $source['id']
-                        && $source === ManagerPreparationEligibility::source($pdo, $cid)) {
+                        && $source === ManagerPreparationEligibility::source($pdo, $cid)
+                        // The question can stay unchanged across a new button or an
+                        // edit to an earlier message during the final session wait.
+                        && $window === self::draftWindow(self::latestRows(
+                            $pdo, $cid, ManagerAiDraftContextService::MAX_MESSAGES + 1))) {
                         $ghost = ['viewer_id'=>$actor, 'conversation_id'=>$cid] +
                             array_intersect_key($candidate, array_flip(['state','draft','expires_at',
                                 'latest_message_id','last_tourist_message_id']));
@@ -121,12 +128,24 @@ final class Manager3ConversationSnapshot
         return ($s['viewer_id'] ?? null) === $actor && !empty($s['supervisor_read']) && !empty($s['owner_read']) ? $s : null;
     }
 
-    private static function history(PDO $pdo, int $cid): array
+    private static function latestRows(PDO $pdo, int $cid, int $limit): array
     {
         $q = $pdo->prepare('SELECT id,conversation_id,direction,sender_type,text,created_at,metadata_json
-            FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 201');
+            FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT '.$limit);
         $q->execute([$cid]);
-        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    // Compare the draft input before display formatting or callback redaction.
+    // The extra row determines history completeness. Never include raw rows in the response.
+    private static function draftWindow(array $rows): array
+    {
+        $limit = ManagerAiDraftContextService::MAX_MESSAGES;
+        return [array_slice($rows, 0, $limit), count($rows) > $limit];
+    }
+
+    private static function history(array $rows): array
+    {
         $more = count($rows) > 200;
         if ($more) array_pop($rows);
         $messages = [];

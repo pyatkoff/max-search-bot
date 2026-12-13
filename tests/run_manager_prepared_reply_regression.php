@@ -1010,6 +1010,17 @@ function preparedReplyManager3Read(): void
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;})===null&&$checks===2);
     preparedReplyCheck('M3 audit has zero business or cache writes',
         $writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0&&$before===preparedReplySourceState($pdo));
+    // Both private payloads have the same visible button label and message ID.
+    $checks=0;
+    $changed=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo):int{
+        if(++$checks===3)$pdo->mutate("UPDATE messages SET text='tour_like_OTHER_PRIVATE' WHERE id=3");
+        return 2;
+    });
+    preparedReplyCheck('M3 discards Ghost on a redacted button edit during final session revalidation',
+        $checks===3 && ($changed['messages']??null)===$result['messages']
+        && $changed['ghost_audit']===null && $changed['current_source_id']===null
+        && $writes===$pdo->cacheWrites && $pdo->sourceWriteAttempts===0);
+    $pdo->mutate("UPDATE messages SET text='tour_like_PRIVATE' WHERE id=3");
     $pdo->mutate("UPDATE messages SET text='Уточнение даты' WHERE id=2");
     $result=$read();
     preparedReplyCheck('M3 keeps history but drops Ghost after an in-place edit',

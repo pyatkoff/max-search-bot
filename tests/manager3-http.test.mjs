@@ -49,6 +49,9 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
                 if ($_SERVER['HTTP_X_TEST_RACE']==='logout') return '';
                 $pdo->mutate(match ($_SERVER['HTTP_X_TEST_RACE']) {
                     'moved'=>"UPDATE conversations SET project_key='other' WHERE id=101",
+                    'earlier'=>"UPDATE messages SET text='Другая программа тура' WHERE id=1",
+                    'button'=>"INSERT INTO messages VALUES(3,101,'inbound','customer','meal_7',
+                        '2026-10-19 10:02:00','telegram','{\"type\":\"callback\"}',NULL,NULL)",
                     'edit'=>"UPDATE messages SET text='Обновление' WHERE id=2",
                     default=>'DELETE FROM manager_projects WHERE manager_id=2'
                 });
@@ -154,11 +157,16 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   await expectDenied(403,detail,{'X-Test-Race':'revoke'});
   await expectDenied(403,detail,{'X-Test-Race':'moved'});
   await expectDenied(403,{}, {'X-Test-Race':'moved'});
-  const edited=await send(path,{method:'POST',headers:{'Content-Type':'application/json',
-    'X-Manager3-Read':'1','X-Manager3-Binding':session.binding,'X-Test-Race':'edit'},
-    body:JSON.stringify({...detail,csrf:session.csrf})});
-  assert.equal(edited.status,200);
-  assert.equal((await edited.json()).ghost_audit,null);
+  for (const race of ['edit','button','earlier']) {
+    const edited=await send(path,{method:'POST',headers:{'Content-Type':'application/json',
+      'X-Manager3-Read':'1','X-Manager3-Binding':session.binding,'X-Test-Race':race},
+      body:JSON.stringify({...detail,csrf:session.csrf})});
+    assert.equal(edited.status,200,race);
+    const result=await edited.json();
+    assert.equal(result.messages.length,2,race);
+    assert.equal(result.ghost_audit,null,race);
+    assert.equal(result.current_source_id,null,race);
+  }
   for (const id of [2,3]) {
     const newer=await login(id);
     assert.equal(newer.csrf, session.csrf);
