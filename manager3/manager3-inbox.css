@@ -168,3 +168,6 @@
   font:16px system-ui,sans-serif;background:var(--pane);color:var(--ink);border:1px solid var(--rule);border-radius:10px}
 .m3in-compose .m3in-bind{width:100%;border-radius:10px;text-align:center;border:1px solid var(--rule)}
 .m3in-bind[aria-pressed=true]{background:var(--mint)}
+.m3in-verify-text:not([hidden]){display:flex;align-items:center;gap:10px;min-height:48px;font-size:14px;cursor:pointer}
+.m3in-verify-text input{width:20px;height:20px;flex:none;accent-color:var(--green)}
+.m3in-compose .m3in-only{width:100%;border:1px solid var(--rule);border-radius:12px;text-align:center}
