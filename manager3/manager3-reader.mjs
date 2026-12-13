@@ -144,14 +144,21 @@ export function parseMessageTime(stamp) {
 export async function boundedManagerRead(controller, start) {
   const {signal} = controller;
   signal.throwIfAborted();
+  const limit = 20000;
+  const started = performance.now();
   let cancel;
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), limit);
   try {
-    return await new Promise((resolve, reject) => {
+    const result = await new Promise((resolve, reject) => {
       cancel = () => reject(new Error('manager3_read_unavailable'));
       signal.addEventListener('abort', cancel, {once:true});
       Promise.resolve(start(signal)).then(resolve, reject);
     });
+    // Decoding can keep the event loop busy past the deadline. Promise
+    // callbacks can then run before the timer, even on a successful read.
+    if (performance.now() - started >= limit) controller.abort();
+    if (signal.aborted) throw new Error('manager3_read_unavailable');
+    return result;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', cancel);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createManager3Transport,connectManager3} from '../manager3/manager3-transport.mjs';
-import {createManager3Reader} from '../manager3/manager3-reader.mjs';
+import {boundedManagerRead,createManager3Reader} from '../manager3/manager3-reader.mjs';
 
 const inbox = {queue:'all', project_key:'anytour'};
 const selection = {conversation_id:101, before_id:0, open_unread:false};
@@ -271,4 +271,40 @@ test('a read completed just before its deadline leaves the selection usable',asy
   assert.equal(f.requests.at(-1)[1].signal.aborted,false);
   assert.equal(view.state,'conversation');
   assert.equal(reader.manager2Intent(selected).conversation_id,101);
+});
+
+for (const elapsed of [19999,20000,20001]) {
+  test('body decoded before the queued timeout callback at '+elapsed+' ms',async t=>{
+    // The clock advances during decoding, without running the timer task.
+    t.mock.timers.enable({apis:['setTimeout']});
+    let now=100;
+    t.mock.method(performance,'now',()=>now);
+    const views=[];
+    const f=fixture(n=>{
+      const res=response();
+      if(n===2) res.json=async()=>{now+=elapsed;return detail;};
+      return res;
+    });
+    const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:v=>views.push(v)});
+    await reader.list('all');
+    const admitted=elapsed<20000;
+    assert.equal(await reader.open(views.at(-1).rows[0]),admitted);
+    t.mock.timers.tick(21000);
+    assert.equal(f.requests[1][1].signal.aborted,!admitted);
+    assert.equal(views.at(-1).state,admitted?'conversation':'unavailable');
+    assert.equal(views.some(v=>v.state==='conversation'),admitted);
+    assert.equal(f.requests.length,2);
+    assert.equal(await reader.list('all'),true);
+    assert.equal(f.requests.length,3);
+    reader.clear();
+  });
+}
+
+test('cancellation wins after resolution but before returning the decoded result',async()=>{
+  const controller=new AbortController();
+  const pending=boundedManagerRead(controller,()=>{
+    queueMicrotask(()=>queueMicrotask(()=>controller.abort()));
+    return detail;
+  });
+  await denied(pending);
 });
