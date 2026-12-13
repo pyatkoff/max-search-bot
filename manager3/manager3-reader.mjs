@@ -101,10 +101,12 @@ function transcript(result, selected) {
     requireValid(id > previous);
     previous = id;
     requireValid(positiveId(message.conversation_id) === header.id);
-    const author = ['customer','manager','ai','bot','system'].includes(message.sender_type)
+    let author = ['customer','manager','ai','bot','system'].includes(message.sender_type)
       ? message.sender_type : 'other';
     const action = message.service_action;
     if (action != null) requireValid(action.type === 'callback' && typeof action.label === 'string');
+    // A callback may refer to the bot's original message, not the actor who clicked it.
+    if (author === 'customer' && action == null && message.is_bot === true) author = 'bot';
     return {id, author, callback: action != null, text: text(action ? action.label : message.text),
       attachment: Array.isArray(message.attachments) && message.attachments.length > 0,
       createdAt: text(message.created_at)};

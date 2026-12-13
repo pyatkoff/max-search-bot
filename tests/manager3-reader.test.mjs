@@ -422,6 +422,7 @@ for (const late of [false,true]) {
     ['attachment',{text:'',attachments:[true]},false],
     ['button',{service_action:{type:'callback',label:'Выбрана дата'}},true],
     ['bot',{is_bot:true},true],
+    ['button on bot message',{is_bot:true,service_action:{type:'callback',label:'Даты'}},true],
     ['ambiguous bot marker',{is_bot:'false'},false],
     ['bot started',{event_type:'bot_started'},true],
     ['callback marker',{event_type:'callback'},true],
@@ -445,6 +446,7 @@ for (const late of [false,true]) {
       if (late) await advance(t,1500);
       assert.equal(f.views.at(-1).state,'conversation');
       assert.equal(f.messages.length,3);
+      assert.equal(f.messages[1].author,kind==='bot'?'bot':'customer');
       assert.equal(f.views.at(-1).ghost?.text,valid?'Даты?':undefined);
       await advance(t,16000);
       assert.equal(reads,late?2:1);
@@ -455,7 +457,8 @@ for (const late of [false,true]) {
 for (const [name,before,after,changed] of [
   ['customer becomes bot',{}, {is_bot:true},true],
   ['callback becomes customer',{event_type:'callback'}, {},true],
-  ['same source despite new marker',{event_type:'callback'}, {is_bot:true},false],
+  ['same source but new author',{event_type:'callback'}, {is_bot:true},true],
+  ['same source despite new marker',{event_type:'callback'}, {event_type:'start'},false],
   ['same customer',{}, {is_bot:false},false]
 ]) {
   test('late Ghost source: '+name,async t=>{
@@ -467,7 +470,7 @@ for (const [name,before,after,changed] of [
       const flags=ready?after:before;
       data.messages.splice(1,0,{id:45,conversation_id:11,sender_type:'customer',
         text:'Июль',created_at:'2026-12-12T11:59:56Z',...flags});
-      if (ready && !flags.is_bot) data.current_source_id=data.ghost_audit.last_tourist_message_id=45;
+      if (ready && !flags.is_bot && !flags.event_type) data.current_source_id=data.ghost_audit.last_tourist_message_id=45;
       return freeze(data);
     }});
     await f.reader.list('all');

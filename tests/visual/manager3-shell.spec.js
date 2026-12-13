@@ -328,6 +328,78 @@ base('Manager3 inbox slow refresh leaves an active search focused',async({page})
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
 });
 
+base('Manager3 labels an incoming bot separately from a customer and a button on a bot message',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.snapshot={
+      messages:[
+        {id:1,conversation_id:1,sender_type:'customer',text:'Июль'},
+        {id:2,conversation_id:1,sender_type:'customer',is_bot:true,text:'Доступны даты'},
+        {id:3,conversation_id:1,sender_type:'customer',is_bot:true,service_action:{type:'callback',label:'Даты'}}
+      ],
+      current_source_id:1,
+      ghost_audit:{state:'ready',viewer_id:2,conversation_id:1,latest_message_id:3,
+        last_tourist_message_id:1,draft:'Когда в июле?',
+        expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}
+    };
+  });
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('.m3in-bubble small')).toHaveText(['Клиент','Бот','Клиент · Кнопка'],{timeout:1500});
+  await expect(page.locator('.m3in-ghost')).toContainText('Когда в июле?');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 list search ignores unflagged IME input and navigation until commit',async({page})=>{
+  await openInbox(page,960);
+  const search=page.locator('.m3in-search'),rows=page.locator('.m3in-row');
+  await search.fill('Тур 1');
+  await search.dispatchEvent('compositionstart');
+  await search.evaluate(el=>{el.value='Тур 19';el.dispatchEvent(new InputEvent('input',{bubbles:true}));});
+  expect(await rows.count()).toBe(11);
+  await search.dispatchEvent('keydown',{key:'ArrowDown'});
+  await expect(search).toBeFocused();
+  await search.dispatchEvent('compositionend');
+  await expect(rows).toHaveText([/Гость 19/]);
+  await search.press('ArrowDown');
+  await expect(rows.first()).toBeFocused();
+  await search.focus();
+  await search.evaluate(el=>{el.value='Тур 26';el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));});
+  await search.blur();
+  await search.press('ArrowDown');
+  expect(await rows.allTextContents()).toHaveLength(1);
+  await expect(rows.first()).toHaveText(/Гость 26/,{timeout:1000});
+  await expect(rows.first()).toBeFocused();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
+});
+
+base('Manager3 dialogue search ignores unflagged IME shortcuts and recovers after blur',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.snapshot={messages:[{id:1,conversation_id:1,sender_type:'customer',text:'Тур Тур'}]};
+  });
+  await page.locator('.m3in-row').first().click();
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'}),count=page.locator('.m3in-count');
+  await input.fill('Тур');
+  await input.dispatchEvent('compositionstart');
+  await input.dispatchEvent('keydown',{key:'Enter'});
+  expect(await count.textContent()).toBe('1 из 2');
+  await input.dispatchEvent('keydown',{key:'Escape'});
+  await expect(input).toBeFocused();
+  await input.evaluate(el=>{el.value='Даты';el.dispatchEvent(new InputEvent('input',{bubbles:true}));});
+  expect(await count.textContent()).toBe('1 из 2');
+  await input.blur();
+  await input.press('Enter');
+  expect(await count.textContent()).toBe('Не найдено');
+  await input.fill('Тур');
+  await expect(count).toHaveText('1 из 2');
+  await input.fill('Цена');
+  await expect(count).toHaveText('Не найдено');
+  await input.press('Escape');
+  await expect(input).toHaveCount(0);
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
 base('Manager3 checks the latest customer input before a trailing button when showing Ghost',async({page})=>{
   await openInbox(page,390);
   await page.evaluate(()=>{

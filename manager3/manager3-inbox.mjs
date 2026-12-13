@@ -9,6 +9,26 @@ const horizontalGap = /[ \t\u00a0\u2009\u202f]+/g;
 const searchPhrase = s => s.trim().replace(horizontalGap,' ');
 const normalize = s => searchPhrase(s).toLocaleLowerCase('ru').replaceAll('ё','е');
 
+// Some keyboards omit isComposing on intermediate input and navigation keys.
+// Keep the two searches independent and leave candidate selection to the IME.
+function bindSearch(input, commit) {
+  let composing=false;
+  input.addEventListener('compositionstart',()=>{composing=true;});
+  input.addEventListener('input',event=>{
+    if (event.isComposing) composing=true;
+    if (!composing) commit();
+  });
+  function finish() {
+    composing=false;
+    commit();
+  }
+  input.addEventListener('compositionend',finish);
+  // Some keyboards close without sending compositionend. Reconcile the field
+  // before focus returns so navigation cannot act on the previous results.
+  input.addEventListener('blur',()=>{if (composing) finish();});
+  return () => composing;
+}
+
 // Subscribe before the first request. Tests and offline demos can provide a synchronous source.
 export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,sessionEvents,connect}) {
   const doc=root.ownerDocument, page=doc.defaultView;
@@ -453,11 +473,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         jumpState.update();
         open.focus({preventScroll:true});
       }
-      input.addEventListener('input',event=>{if (!event.isComposing) find();});
-      input.addEventListener('compositionend',find);
+      const composing=bindSearch(input,find);
       panel.addEventListener('keydown',event=>{
         if (closed || root.hidden || doc.hidden || event.defaultPrevented || event.target!==doc.activeElement
-            || event.isComposing || event.keyCode===229 || event.ctrlKey || event.metaKey || event.altKey) return;
+            || composing() || event.isComposing || event.keyCode===229 || event.ctrlKey || event.metaKey || event.altKey) return;
         if (event.key==='Escape') {
           if (event.shiftKey || doc.querySelector('.m3-menu[open]')) return;
           event.preventDefault();
@@ -617,6 +636,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return reader.list('all');
   }
   // Navigate the filtered DOM in server order. Only native button activation opens a chat.
+  const composingList=bindSearch(search,searchRows);
   search.setAttribute('aria-keyshortcuts','ArrowDown');
   shell.addEventListener('keydown',event=>{
     if (closed || root.hidden || doc.hidden || event.defaultPrevented
@@ -634,6 +654,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (search.disabled) return;
     let target;
     if (current===search) {
+      if (composingList()) return;
       if (event.key==='ArrowDown') target=list.firstElementChild;
     } else if (current.parentElement===list) {
       switch (event.key) {
@@ -653,8 +674,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     event.preventDefault();
     if (target!==search) target.scrollIntoView({block:'nearest'});
   });
-  search.addEventListener('input',event=>{ if (!event.isComposing) searchRows(); });
-  search.addEventListener('compositionend',searchRows);
   // Switching to Ideas hides the panel without changing document.visibilityState.
   // Invalidate the selection even for hide + show within a single event loop turn.
   const panels=new MutationObserver(records=>{

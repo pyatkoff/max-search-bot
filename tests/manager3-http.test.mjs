@@ -133,6 +133,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
     assert.equal(await afterBot.list('all'),true);
     assert.equal(await afterBot.open(view.rows[0]),true);
     assert.equal(view.messages.at(-1).text,'Бот');
+    assert.equal(view.messages.at(-1).author,'bot');
     assert.equal(view.ghost?.text,'Когда хотите вылететь?');
   }
   afterBot.clear();
