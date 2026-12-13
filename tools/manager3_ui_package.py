@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Prepare or recheck a local Manager3 v1 or CSS-only v2 package. No activation or deployment."""
+"""Prepare or recheck a local Manager3 v1, CSS-only v2 or interface v3 package. No activation or deployment."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -22,6 +24,9 @@ CORE = (
 )
 LOADER = ('services/Manager3WorkspaceAssets.php', 'services/Manager3PreviewAccess.php',
           'manager3/assets/release.php')
+INTERFACE = {**STYLES, 'manager3.js': SHELL_FILES['manager3.js'], 'reader.js': 'manager3/manager3-inbox.mjs'}
+INTERFACE_CORE = (*CORE, *LOADER, *STYLES.values())
+ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1 << 20
 
 
@@ -79,7 +84,35 @@ def style_pair(repo, ref):
     return {name: blobs[path] for name, path in STYLES.items()}
 
 
-def package(repo, base, source, *, styles=False):
+def _reader(core, inbox):
+    # Reuse the trusted CORE bundler. Only module bytes come from the input Git tree.
+    loader = ROOT / 'services/Manager3WorkspaceAssets.php'
+    if core['services/Manager3WorkspaceAssets.php'] != loader.read_bytes():
+        raise ValueError('unreviewed Manager3 loader')
+    script = r'''
+        require $argv[1];
+        $url = Manager3WorkspaceAssets::href($argv[2], 'reader.js', null);
+        parse_str(parse_url($url, PHP_URL_QUERY), $query);
+        echo Manager3WorkspaceAssets::asset($argv[2], 'bundled', 'reader.js', $query['sha']);
+    '''
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp)
+        (app / 'manager3').mkdir()
+        for path in CORE:
+            if path.endswith('.mjs'):
+                (app / path).write_bytes(inbox if path == INTERFACE['reader.js'] else core[path])
+        result = subprocess.run(
+            ['php', '-n', '-d', 'allow_url_fopen=0', '-r', script, str(loader), str(app)],
+            env={'PATH': os.environ['PATH']}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+        )
+        if result.returncode or not 0 < len(result.stdout) <= MAX_BYTES:
+            raise ValueError('invalid Manager3 reader')
+        return result.stdout
+
+
+def package(repo, base, source, *, styles=False, interface=False):
+    if styles and interface:
+        raise ValueError('ambiguous Manager3 format')
     for sha in (base, source):
         if not re.fullmatch('[0-9a-f]{40}', sha) or git(repo, 'cat-file', '-t', sha) != b'commit\n':
             raise ValueError('expected full commit ID')
@@ -88,18 +121,28 @@ def package(repo, base, source, *, styles=False):
                '--name-status', '-z', base, source, '--')
     shell, inbox = (b'M\0' + path.encode() + b'\0' for path in STYLES.values())
     allowed = (shell, inbox, shell + inbox, inbox + shell) if styles else (shell,)
-    if diff not in allowed:
+    if interface:
+        changes = diff.removesuffix(b'\0').split(b'\0')
+        paths = changes[1::2]
+        if (not diff.endswith(b'\0') or changes[::2] != [b'M'] * len(paths)
+                or len(paths) != len(set(paths)) or not set(paths) <= {p.encode() for p in INTERFACE.values()}):
+            raise ValueError('manager3_requires_core')
+    elif diff not in allowed:
         raise ValueError('manager3_requires_core')
 
-    assets = STYLES if styles else SHELL_FILES
-    core = read_blobs(repo, base, CORE if styles else (), mode_only=assets.values())
+    assets = INTERFACE if interface else STYLES if styles else SHELL_FILES
+    bound = INTERFACE_CORE if interface else CORE if styles else ()
+    core = read_blobs(repo, base, bound, mode_only=assets.values())
     payload = read_blobs(repo, source, assets.values())
     files = {name: payload[path] for name, path in assets.items()}
     # Both readers require exact key order. Keep source in the separate receipt.
     schema = 'anytour.manager3-ui.v2' if styles else 'anytour.manager3-ui.v1'
+    if interface:
+        schema = 'anytour.manager3-ui.v3'
+        files['reader.js'] = _reader(core, files['reader.js'])
     manifest = {'schema': schema, 'base': base}
-    if styles:
-        manifest['core'] = {path: sha256(core[path]).hexdigest() for path in CORE}
+    if bound:
+        manifest['core'] = {path: sha256(core[path]).hexdigest() for path in bound}
     manifest['assets'] = {name: sha256(data).hexdigest() for name, data in files.items()}
     wire = json.dumps(manifest, separators=(',', ':')).encode()
     version = sha256(wire).hexdigest() + '-' + sha256(base.encode()).hexdigest()
@@ -107,8 +150,8 @@ def package(repo, base, source, *, styles=False):
     return {'base': base, 'source': source, 'version': version}, files
 
 
-def prepare(repo, base, source, output, *, styles=False):
-    receipt, files = package(repo, base, source, styles=styles)
+def prepare(repo, base, source, output, *, styles=False, interface=False):
+    receipt, files = package(repo, base, source, styles=styles, interface=interface)
     output.mkdir(mode=0o700)
     directory = output / receipt['version']
     directory.mkdir(mode=0o700)
@@ -121,8 +164,8 @@ def prepare(repo, base, source, output, *, styles=False):
     return receipt
 
 
-def verify(repo, base, source, output, *, styles=False):
-    receipt, files = package(repo, base, source, styles=styles)
+def verify(repo, base, source, output, *, styles=False, interface=False):
+    receipt, files = package(repo, base, source, styles=styles, interface=interface)
     version = receipt['version']
     directory = output / version
     for path, names in ((output, {version, 'receipt.json'}), (directory, set(files))):
@@ -199,7 +242,9 @@ def main():
     parser.add_argument('--base', required=True)
     parser.add_argument('--source', required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--styles', action='store_true', help='use the CSS-only v2 format')
+    fmt = parser.add_mutually_exclusive_group()
+    fmt.add_argument('--interface', action='store_true', help='use the four-asset v3 format')
+    fmt.add_argument('--styles', action='store_true', help='use the CSS-only v2 format')
     parser.add_argument('--current-version', help='trusted active v2 version for a transition check')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--next-styles', help='proposed successor CSS commit')
@@ -217,7 +262,7 @@ def main():
                 args.repository, args.base, args.source, args.current_version,
                 next_styles=args.next_styles, next_core=args.next_core, after_core_styles=args.after_core_styles,
             )
-        result = action(args.repository, args.base, args.source, args.output, styles=args.styles)
+        result = action(args.repository, args.base, args.source, args.output, styles=args.styles, interface=args.interface)
         if args.current_version:
             result['next_styles' if args.next_styles else 'next_core'] = args.next_styles or args.next_core
             if successor is not None:

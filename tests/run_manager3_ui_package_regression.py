@@ -188,6 +188,124 @@ class StylesheetLinks(HTMLParser):
 class StylesTest(PackageChecks, unittest.TestCase):
     styles = True
 
+    def preflight_fixture(self):
+        for path in (*builder.LOADER, *CORE, CSS, INBOX):
+            self.write(path, (ROOT / path).read_bytes())
+        base = self.commit()
+        self.write(INBOX, b'.m3in-row{padding:1px}')
+        return base, self.commit()
+
+    def test_offline_preflight_checks_real_handlers_in_an_isolated_copy(self):
+        base, source = self.preflight_fixture()
+        # Dirty checkout bytes must neither execute nor enter the overlay.
+        self.write(INBOX, b'dirty')
+        self.write(builder.LOADER[0], b'<?php exit(42);')
+        command = [sys.executable, ROOT / 'tools/manager3_ui_preflight.py',
+                   '--repository', self.app, '--base', base, '--source', source]
+        proof = json.loads(subprocess.check_output(command))
+        receipt, files = builder.package(self.app, base, source, styles=True)
+        self.assertEqual(proof['fixture'], receipt)
+        self.assertEqual(proof['installed_files'], {
+            path: sha256((ROOT / path).read_bytes()).hexdigest()
+            for path in (*builder.LOADER, *CORE, CSS, INBOX)
+        })
+        self.assertEqual(proof['before'], proof['restored'])
+        self.assertEqual(set(proof['before']), {'manager3.css', 'manager3.js', 'reader.css', 'reader.js'})
+        for name in builder.STYLES:
+            self.assertEqual(proof['v2'][name], sha256(files[name]).hexdigest())
+        self.assertNotEqual(proof['v2']['reader.css'], proof['before']['reader.css'])
+        for name in ('manager3.css', 'manager3.js', 'reader.js'):
+            self.assertEqual(proof['v2'][name], proof['before'][name])
+        self.assertEqual((self.app / INBOX).read_bytes(), b'dirty')
+        self.assertFalse((self.app.parent / 'max-search-bot-private-logs').exists())
+        mixed = subprocess.run(command[:-1] + [self.commit()], capture_output=True)
+        self.assertEqual((mixed.returncode, mixed.stdout), (1, b''))
+
+    def test_preflight_rejects_unknown_php_before_execution(self):
+        import manager3_ui_preflight as probe
+        self.preflight_fixture()
+        self.write(builder.LOADER[0], b'<?php exit(42);')
+        base = self.commit()
+        self.write(CSS, b'body{}')
+        source = self.commit()
+        with patch.object(probe, '_php', side_effect=AssertionError), self.assertRaisesRegex(ValueError, 'PHP'):
+            probe.preflight(self.app, base, source)
+
+    def test_preflight_rechecks_snapshot_after_each_unlocked_reader(self):
+        import manager3_ui_preflight as probe
+        base, source = self.preflight_fixture()
+        real = probe._observe
+        for stage in (1, 2, 3):
+            pages = 0
+
+            def changed(app, *args):
+                nonlocal pages
+                pages += 1
+                result = real(app, *args)
+                if pages == stage:
+                    (app / CORE[0]).write_bytes(b'changed after reader')
+                return result
+
+            with self.subTest(stage=stage), patch.object(probe, '_observe', changed):
+                with self.assertRaisesRegex(ValueError, 'different Manager3 bytes'):
+                    probe.preflight(self.app, base, source)
+                self.assertEqual(pages, stage)
+
+    def test_preflight_must_not_unlink_a_replacement_even_with_the_same_target(self):
+        import manager3_ui_preflight as probe
+        base, source = self.preflight_fixture()
+        real = probe._observe
+
+        def replaced(app, styles, version=None):
+            result = real(app, styles, version)
+            if version is not None:
+                root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+                replacement = root / 'other'
+                replacement.symlink_to(root / version)
+                replacement.replace(root / 'current')
+            return result
+
+        with patch.object(probe, '_observe', replaced), self.assertRaisesRegex(ValueError, 'stale'):
+            probe.preflight(self.app, base, source)
+
+    def test_preflight_refuses_partial_activation_js_drift_and_false_rollback(self):
+        import manager3_ui_preflight as probe
+        base, source = self.preflight_fixture()
+        real = probe._php
+        version = builder.package(self.app, base, source, styles=True)[0]['version'].encode()
+        shell = sha256((ROOT / CSS).read_bytes()).hexdigest().encode()
+        cases = [('mixed', 2, 'unexpected Manager3 release'),
+                 ('script', 2, 'changed Manager3 scripts'),
+                 ('script', 3, 'incomplete Manager3 rollback'),
+                 ('style', 3, 'unexpected Manager3 style bytes')]
+        for fault, stage, reason in cases:
+            pages = 0
+            script = b''
+
+            def faulty(app, url=None):
+                nonlocal pages, script
+                if pages == stage and fault == 'script' and url and 'asset=reader.js&' in url:
+                    return script + b'!'
+                output = real(app, url)
+                if url is None:
+                    pages += 1
+                    if pages == stage and fault == 'mixed':
+                        # An unchanged sheet still needs the v2 URL, even if its bytes match.
+                        return output.replace(version, b'bundled&amp;sha=' + shell, 1)
+                    if pages == stage and fault == 'script':
+                        # The new URL and response agree with each other but differ from CORE.
+                        return output.replace(sha256(script).hexdigest().encode(),
+                                              sha256(script + b'!').hexdigest().encode())
+                elif pages == 1 and 'asset=reader.js&' in url:
+                    script = output
+                elif pages == stage and fault == 'style' and 'asset=reader.css&' in url:
+                    return output + b'!'
+                return output
+
+            with self.subTest(fault=fault, stage=stage), patch.object(probe, '_php', faulty):
+                with self.assertRaisesRegex(ValueError, reason):
+                    probe.preflight(self.app, base, source)
+
     def test_read_core_and_styles_in_bounded_git_calls(self):
         # The tree order differs from the manifest. The payload has embedded delimiters.
         self.write(INBOX, b'new\n\x00body\n')
