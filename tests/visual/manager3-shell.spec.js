@@ -2839,6 +2839,62 @@ base('Manager3 folding Ghost keeps the reading anchor and never follows a differ
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1,2]]);
 });
 
+async function openNearEndWithGhost(page){
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    const messages=Array.from({length:40},(_,i)=>({id:i+1,conversation_id:1,sender_type:'customer',text:'Рейс '+i}));
+    window.snapshot={messages,current_source_id:40,ghost_audit:{state:'ready',draft:'Даты поездки '.repeat(100),
+      viewer_id:2,conversation_id:1,latest_message_id:40,last_tourist_message_id:40,
+      expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history'),toggle=page.locator('.m3in-ghost-toggle');
+  const near=await history.evaluate(n=>{n.scrollTop=n.scrollHeight-n.clientHeight-60;return n.scrollTop;});
+  async function findEarlier(){
+    await page.locator('.m3in-find-open').click();
+    await page.locator('.m3in-find input').fill('Рейс 10');
+    await expect(page.locator('.m3in-count')).toHaveText('1 из 1');
+  }
+  return {history,toggle,near,findEarlier};
+}
+
+for (const action of ['refresh','search then refresh','manual scroll then refresh']) {
+  base('Manager3 keeps the folded reading position through '+action,async({page})=>{
+    const {history,toggle,near,findEarlier}=await openNearEndWithGhost(page);
+    await toggle.click();
+    expect(await history.evaluate(n=>n.scrollTop)).toBeLessThan(near);
+    if(action==='search then refresh')await findEarlier();
+    await page.evaluate(()=>{
+      for(let id=41;id<=55;id++)snapshot.messages.push({id,conversation_id:1,sender_type:'customer',text:'Отель '+id});
+      snapshot.current_source_id=snapshot.ghost_audit.latest_message_id=snapshot.ghost_audit.last_tourist_message_id=55;
+    });
+    const manual=action==='manual scroll then refresh';
+    if(manual){
+      // A refresh can arrive before the pending scroll event.
+      await history.evaluate(n=>{n.scrollTop=200;document.querySelector('.m3in-recheck').click();});
+    }else await page.locator('.m3in-recheck').click();
+    await expect(history.locator('article')).toHaveCount(55);
+    await expect(page.locator('.m3in-jump')).toHaveText('Новые ↓');
+    expect(await history.evaluate(n=>n.scrollTop)).toBe(manual?200:near);
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1,1]]);
+  });
+}
+
+for (const when of ['before','during']) {
+  base('Manager3 restores the reading position after folding Ghost '+when+' search',async({page})=>{
+    const {history,toggle,near,findEarlier}=await openNearEndWithGhost(page);
+    if(when==='before')await toggle.click();
+    await findEarlier();
+    if(when==='during')await toggle.click();
+    await page.getByRole('button',{name:'Закрыть поиск'}).click();
+    await expect(toggle).toHaveAttribute('aria-expanded','false');
+    expect(await history.evaluate(n=>n.scrollTop)).toBeLessThan(near);
+    await toggle.click();
+    expect(await history.evaluate(n=>n.scrollTop)).toBe(near);
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+  });
+}
+
 base('Manager3 refuses to reopen an expired Ghost before a delayed timer runs',async({page})=>{
   await openInbox(page,390);
   await page.locator('.m3in-row').first().click();

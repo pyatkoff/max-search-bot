@@ -291,6 +291,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (matchView?.visible) syncMatch(history);
     else if (atEnd) history.scrollTop=history.scrollHeight;
   }
+  function rememberFold(history,top) {
+    const clamped=history.scrollTop;
+    if (clamped<top && history.scrollHeight-history.clientHeight-clamped<=2) {
+      jumpState.folded={top,clamped,width:history.clientWidth,height:history.clientHeight};
+    }
+  }
   function ghostPanel(suggestion,history) {
     const panel=el('aside','m3in-ghost'), label='Ghost · Подсказка';
     panel.tabIndex=0;
@@ -318,8 +324,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       // Folding can clamp the scroll position to a new maximum. Restore only
       // if the reader has not navigated or reflowed the transcript since.
       jumpState.folded=null;
-      if (draft.hidden && reading && history.scrollTop<top) {
-        jumpState.folded={top,clamped:history.scrollTop,width:history.clientWidth,height:history.clientHeight};
+      if (draft.hidden && reading) {
+        rememberFold(history,top);
       } else if (!draft.hidden && restore && top===restore.clamped) {
         history.scrollTop=restore.top;
       }
@@ -357,9 +363,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Keep only message IDs and the viewport offset across an explicit reload.
   function readingPosition(history) {
     // Search or refresh can start before ResizeObserver sees a smaller viewport.
+    // Folding Ghost can clamp the viewport to the bottom without the reader
+    // moving there. Resolve the original top against the still-mounted bubbles.
+    if (jumpState.folded) jumpState.update();
     const scroll=history.scrollTop;
-    if (scroll===jumpState.pinnedAt || history.scrollHeight-history.clientHeight-scroll<=2) return null;
-    const top=history.getBoundingClientRect().top;
+    const folded=jumpState.folded;
+    if (!folded && (scroll===jumpState.pinnedAt || history.scrollHeight-history.clientHeight-scroll<=2)) return null;
+    const top=history.getBoundingClientRect().top+(folded?folded.top-scroll:0);
     const bubbles=history.getElementsByTagName('article');
     // Bubbles are stacked in document order. Find the first one whose
     // bottom is below the top edge without measuring every earlier reply.
@@ -382,7 +392,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const box=bubble.getBoundingClientRect();
     // A paragraph can become shorter after a rotation or an edit.
     if (offset<=-box.height) offset=0;
-    history.scrollTop+=box.top-history.getBoundingClientRect().top-offset;
+    const top=history.scrollTop+(box.top-history.getBoundingClientRect().top-offset);
+    history.scrollTop=top;
+    return top;
   }
   function refreshChat(event) {
     if (closed || root.hidden || doc.hidden || event.detail>1 || !selected || !chat.contains(event.currentTarget)
@@ -618,7 +630,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         head.classList.remove('m3in-searching');
         if (position) {
           const index=rendered.findIndex(message=>message.id===position.id);
-          alignMessage(history,history.getElementsByTagName('article')[index],position.offset);
+          const top=alignMessage(history,history.getElementsByTagName('article')[index],position.offset);
+          // The reader may have folded Ghost before or during this search.
+          if (ghost?.querySelector('p').hidden) rememberFold(history,top);
         } else history.scrollTop=history.scrollHeight;
         jumpState.update();
         open.focus({preventScroll:true});
