@@ -352,6 +352,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return panel;
   }
   function updateGhost(suggestion,history) {
+    // Expiry can clamp the viewport twice if the reader already folded
+    // the draft. Keep the original offset unless they moved in between.
+    let readingTop;
+    if (!suggestion && ghost && jumpState.searchOrigin===undefined) {
+      if (jumpState.folded) jumpState.update();
+      const top=history.scrollTop;
+      if (jumpState.folded) readingTop=jumpState.folded.top;
+      else if (history.scrollHeight-history.clientHeight-top>2) readingTop=top;
+    }
     resizeGhost(history,()=>{
       const returning=ghost?.contains(doc.activeElement);
       ghost?.remove();
@@ -359,6 +368,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (ghost) history.after(ghost);
       if (returning) history.focus({preventScroll:true});
     });
+    if (readingTop!==undefined) rememberFold(history,readingTop);
   }
   // Keep only message IDs and the viewport offset across an explicit reload.
   function readingPosition(history) {
@@ -429,7 +439,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const bubble=bubbles[index];
       if (bubble) {
         const offset=rendered[index].id===position.id?position.offset:0;
-        alignMessage(history,bubble,offset);
+        const top=alignMessage(history,bubble,offset);
+        // A refresh with no new messages can leave the same anchor clamped.
+        if (!ghost && rendered[index].id===position.id) rememberFold(history,top);
         jumpState.restore(position.boundary,bubbles);
       }
     }
@@ -631,8 +643,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (position) {
           const index=rendered.findIndex(message=>message.id===position.id);
           const top=alignMessage(history,history.getElementsByTagName('article')[index],position.offset);
-          // The reader may have folded Ghost before or during this search.
-          if (ghost?.querySelector('p').hidden) rememberFold(history,top);
+          // Ghost may have folded or expired before or during this search.
+          if (!ghost || ghost.querySelector('p').hidden) rememberFold(history,top);
         } else history.scrollTop=history.scrollHeight;
         jumpState.update();
         open.focus({preventScroll:true});

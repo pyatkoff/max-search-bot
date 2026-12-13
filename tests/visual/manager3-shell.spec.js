@@ -2858,6 +2858,40 @@ async function openNearEndWithGhost(page){
   return {history,toggle,near,findEarlier};
 }
 
+for (const scenario of ['reading','folded','searching','at end','manual scroll','refreshing twice']) {
+  base('Manager3 refresh after Ghost expiry while '+scenario,async({page})=>{
+    await page.clock.install();
+    const {history,toggle,near,findEarlier}=await openNearEndWithGhost(page);
+    if(scenario==='folded')await toggle.click();
+    if(scenario==='searching')await findEarlier();
+    if(scenario==='at end')await history.evaluate(n=>{n.scrollTop=n.scrollHeight;});
+    await page.clock.fastForward(65000);
+    await expect(toggle).toHaveCount(0);
+    if(scenario==='searching')await page.getByRole('button',{name:'Закрыть поиск'}).click();
+    expect(await history.evaluate(n=>n.scrollTop)).toBeLessThan(near);
+    const twice=scenario==='refreshing twice';
+    if(twice){
+      await page.locator('.m3in-recheck').click();
+      await expect(history.locator('article')).toHaveCount(40);
+    }
+    await history.evaluate((n,manual)=>{
+      if(manual)n.scrollTop=200;
+      for(let id=41;id<=55;id++)snapshot.messages.push({id,conversation_id:1,sender_type:'customer',text:'Отель '+id});
+      snapshot.current_source_id=55;
+      snapshot.ghost_audit=null;
+      document.querySelector('.m3in-recheck').click();
+    },scenario==='manual scroll');
+    await expect(history.locator('article')).toHaveCount(55);
+    if(scenario==='at end'){
+      await expect(page.locator('.m3in-jump')).toBeHidden();
+      expect(await history.evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight)).toBeLessThanOrEqual(2);
+    }else{
+      expect(await history.evaluate(n=>n.scrollTop)).toBe(scenario==='manual scroll'?200:near);
+    }
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,twice?[1,1,1]:[1,1]]);
+  });
+}
+
 for (const action of ['refresh','search then refresh','manual scroll then refresh']) {
   base('Manager3 keeps the folded reading position through '+action,async({page})=>{
     const {history,toggle,near,findEarlier}=await openNearEndWithGhost(page);
