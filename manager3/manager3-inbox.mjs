@@ -600,7 +600,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         let candidates;
         if (extendsPrefix(lastQuery)) {
           candidates=matches.length<texts.length ? matches.map(hit=>hit.node) : texts;
-          if (total) previous={prefix:lastQuery,nodes:candidates,matches,total,pattern};
+          if (total) previous={prefix:lastQuery,nodes:candidates,matches,total,pattern,index};
         } else if (previous && extendsPrefix(previous.prefix)) {
           candidates=previous.nodes;
         } else previous=null;
@@ -609,8 +609,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         matches=[];
         total=index=0;
         if (query===previous?.prefix) {
-          // move() resets lastIndex to the block containing the newest hit.
-          ({matches,total,pattern}=previous);
+          ({matches,total,pattern,index}=previous);
         } else if (query) {
           // Store a running count per matching message, never a DOM node per hit.
           // Match against the original text to keep UTF-16 offsets for Range and mark.
@@ -630,8 +629,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           }
         }
         older.disabled=newer.disabled=total<2;
-        if (total) move(0);
-        else count.textContent=query?'Не найдено':'';
+        if (total) {
+          // Only keep the old position through an uninterrupted run of misses.
+          if (previous) previous.index=0;
+          move(0);
+        } else count.textContent=query?'Не найдено':'';
       }
       function finish() {
         if (!chat.contains(panel)) return;

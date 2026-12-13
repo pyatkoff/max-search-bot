@@ -1850,11 +1850,13 @@ base('Manager3 dialogue search walks repeated literal hits inside long replies a
   await find.press('Shift+Enter');
   await expect(page.locator('.m3in-count')).toHaveText('150 из 150');
   expect(await searchHit(page)).toMatchObject({text:'🌊',visible:true,before:'Сначала · рейс [2] '});
-  // Undo a typo after navigating across several offset blocks. Return
-  // to the latest hit, then wrap to the first using the restored pattern.
+  // Undo a typo across several offset blocks, then wrap in both directions.
   await find.fill('🌊!');
   await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
   await find.fill('🌊');
+  await expect(page.locator('.m3in-count')).toHaveText('150 из 150');
+  expect(await searchHit(page)).toMatchObject({text:'🌊',visible:true,before:'Сначала · рейс [2] '});
+  await find.press('Enter');
   await expect(page.locator('.m3in-count')).toHaveText('1 из 150');
   expect(await searchHit(page)).toMatchObject({text:'🌊',visible:true,after:' поездка  Потом · РЕЙС [2]'});
   await find.press('Shift+Enter');
@@ -1869,6 +1871,44 @@ base('Manager3 dialogue search walks repeated literal hits inside long replies a
 });
 
 for (const fallback of [false,true]) {
+  base('Manager3 restores the selected hit after an unmatched suffix, fallback '+fallback,async({page})=>{
+    await openInbox(page,390);
+    await page.evaluate(fallback=>{
+      if (fallback) Object.defineProperty(window,'Highlight',{value:undefined});
+      window.snapshot={messages:['Рейс утром','РЕЙС '.repeat(65)+'рейс вечером'].map((text,i)=>({
+        id:i+1,conversation_id:1,sender_type:'customer',text
+      }))};
+    },fallback);
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+    const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+    const count=page.locator('.m3in-count');
+    const hit=async()=>fallback?page.locator('.m3in-history mark').textContent():(await searchHit(page)).text;
+    await input.fill('рейс');
+    await input.press('Shift+Enter');
+    expect(await count.textContent()).toBe('67 из 67');
+    expect(await hit()).toBe('Рейс');
+    await input.pressSequentially('аа');
+    expect(await count.textContent()).toBe('Не найдено');
+    await input.press('Backspace');
+    await input.press('Backspace');
+    expect(await count.textContent()).toBe('67 из 67');
+    expect(await hit()).toBe('Рейс');
+    await input.press('Enter');
+    expect(await count.textContent()).toBe('1 из 67');
+    expect(await hit()).toBe('рейс');
+    await input.press('Shift+Enter');
+    await input.fill('рейс!');
+    await input.fill('реи\u0306с');
+    expect(await count.textContent()).toBe('67 из 67');
+    expect(await hit()).toBe('Рейс');
+    await input.fill('рейс утром');
+    expect(await count.textContent()).toBe('1 из 1');
+    await input.fill('рейс');
+    expect(await count.textContent()).toBe('1 из 67');
+    expect(await page.evaluate(()=>reads)).toEqual([1]);
+  });
+
   base('Manager3 narrows dialogue search without rescanning excluded messages, fallback '+fallback,async({page})=>{
     await openInbox(page,960);
     await page.evaluate(fallback=>{
