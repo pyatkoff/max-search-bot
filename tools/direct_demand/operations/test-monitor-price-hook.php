@@ -914,7 +914,7 @@ hook_test_check(count($monitorPins)===23
     &&$monitorPins['integrations/ChannelPostApiTransport.php']==='1398ac908fce80d233950f0988586b7512ac39e1'
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
     &&$monitorPins['services/ChannelPostButtonTransport.php']==='96732057da765a833df339e41a2c470eaedcec0a'
-    &&$monitorPins['services/ChannelPostMediaService.php']==='31b49594a7cc59ca4ccbef54d920e32860fbbe15'
+    &&$monitorPins['services/ChannelPostMediaService.php']==='c9e63c252ae819121def5fada285a14283144de7'
     &&$monitorPins['services/ChannelPostRegistryService.php']==='50ee427b7fb22b49b6277681a6d7edba427cde72'
     &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
     &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_monitor_pins_missing');
@@ -955,6 +955,9 @@ foreach([
     $runtimeFixturePins[$path]=$previousPin;
     hook_test_reject(static fn()=>hook_test_runtime(),'pre_pr1848_surface_accepted_'.$path);
 }
+$runtimeFixturePins=$monitorPins;
+$runtimeFixturePins['services/ChannelPostMediaService.php']='31b49594a7cc59ca4ccbef54d920e32860fbbe15';
+hook_test_reject(static fn()=>hook_test_runtime(),'pre_pr1986_media_surface_accepted');
 
 foreach(['services/ChannelPostAutomationService.php'=>'f5975ab95de5f45e087eb7a0f768f566c5bca648',
     'services/ChannelPostRegistryService.php'=>'94fb1988ac8caf90dc5103aa23c58e7aad6ea691',

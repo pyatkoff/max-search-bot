@@ -25,7 +25,7 @@ function anytourApplyPromotedPricesUnderPriceLock($lock, Closure $check, ?string
 }
 function anytourApplyTransferredHotelPricesUnderPriceLock($lock, Closure $check, string $targetBlob): array {
     global $expectedLock, $transferCalls, $receipt;
-    hook_need($lock === $expectedLock && $targetBlob === 'b38b9323d1ee4d7784cb2d86b8ec8c42076c3031', 'wrong_transfer_scope');
+    hook_need($lock === $expectedLock && $targetBlob === '8dbaaf14cc57e928dcca346af3d46d0bdce37e2d', 'wrong_transfer_scope');
     $transferCalls++;
     $check();
     return $receipt;
@@ -117,7 +117,7 @@ try {
         }
     }
     $transferPath='config/promoted_hotel_price_transfers_204.json';
-    $transfer='b38b9323d1ee4d7784cb2d86b8ec8c42076c3031';
+    $transfer='8dbaaf14cc57e928dcca346af3d46d0bdce37e2d';
     file_put_contents($root.'/'.$transferPath, '[]');
     $transferPins=array_replace($expandedPins, [
         $transferPath=>$transfer,

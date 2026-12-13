@@ -177,7 +177,7 @@ try {
         'services/ChannelPostEntryService.php'=>'67495424fdf415b489240e7115e9efedfb1d5c3b',
         'services/ConversationRecordClock.php'=>'8f1d5b9a4888174a0867408594a164fc776ddbe4',
         'services/ChannelPostButtonTransport.php'=>'96732057da765a833df339e41a2c470eaedcec0a',
-        'services/ChannelPostMediaService.php'=>'31b49594a7cc59ca4ccbef54d920e32860fbbe15',
+        'services/ChannelPostMediaService.php'=>'c9e63c252ae819121def5fada285a14283144de7',
         'services/ChannelPostRegistryService.php'=>'50ee427b7fb22b49b6277681a6d7edba427cde72',
         'services/ChannelPostReconciliationService.php'=>'9ab5eb8af649a7dd1079071bd086f515f1ffb775',
         'services/MaxTransport.php'=>'9401ae0787779997fe2fa399837e18789d17ca0e',
