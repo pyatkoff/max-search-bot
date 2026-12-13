@@ -119,7 +119,8 @@ function transcript(result, selected) {
   const ghost = currentGhost(result, header.id, questionId);
   // Only the verified question may be targeted. Its position is local to this
   // exact transcript, including when a late suggestion reuses the first view.
-  if (ghost) view.ghost = {...ghost, sourceIndex: result.messages.indexOf(source)};
+  if (source) view.questionIndex = result.messages.indexOf(source);
+  if (ghost) view.ghost = {...ghost, sourceIndex: view.questionIndex};
   return {view, questionId, questionTime: source?.created_at};
 }
 

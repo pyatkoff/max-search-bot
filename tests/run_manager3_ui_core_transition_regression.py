@@ -1,6 +1,8 @@
 """Offline proof of CSS continuity across a compatible CORE update."""
 from pathlib import Path
+import fcntl
 import json
+from unittest import mock
 import subprocess
 import sys
 import tempfile
@@ -8,6 +10,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import manager3_ui_package as ui
+import manager3_ui_snapshot as snapshot
+from manager3_ui_snapshot import ExpectedStyles
 
 
 class CoreTransitionTest(unittest.TestCase):
@@ -112,6 +116,96 @@ class CoreTransitionTest(unittest.TestCase):
         d = self.commit({self.shell: b'next shell'})
         with self.assertRaisesRegex(ValueError, 'incompatible Manager3 CORE'):
             self.check(c, d)
+
+    def registry(self):
+        root = self.repo.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+        root.mkdir(parents=True)
+        (self.out / self.version).rename(root / self.version)
+        self.pointer = root / 'current'
+        self.lock = root / 'operation.lock'
+        self.lock.touch()
+        self.active = ExpectedStyles.prepare(self.repo, self.b, active=(self.a, self.b, self.version))
+        self.bundled = ExpectedStyles.prepare(self.repo, self.b, active=None)
+        return root
+
+    def test_snapshot_requires_this_exact_open_exclusive_lock(self):
+        self.registry()
+        with self.lock.open('rb') as writer, self.lock.open('rb') as other:
+            fd = writer.fileno()
+            for mode in (fcntl.LOCK_UN, fcntl.LOCK_SH):
+                fcntl.flock(fd, mode)
+                with self.assertRaisesRegex(ValueError, 'exclusive'):
+                    self.bundled.verify_locked(self.repo, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.bundled.verify_locked(self.repo, fd)
+            with self.assertRaisesRegex(ValueError, 'exclusive'):
+                self.bundled.verify_locked(self.repo, other.fileno())
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            self.lock.rename(self.lock.with_suffix('.old'))
+            self.lock.touch()
+            with self.assertRaisesRegex(ValueError, 'invalid Manager3 lock'):
+                self.bundled.verify_locked(self.repo, fd)
+
+    def test_snapshot_rechecks_pointer_pending_and_pair_without_git(self):
+        root = self.registry()
+        with self.lock.open('rb') as writer, mock.patch.object(ui, 'git', side_effect=AssertionError):
+            fd = writer.fileno()
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.bundled.verify_locked(self.repo, fd)
+            with self.assertRaisesRegex(ValueError, 'pointer'):
+                self.active.verify_locked(self.repo, fd)
+            self.pointer.symlink_to(root / self.version)
+            self.active.verify_locked(self.repo, fd)
+            with self.assertRaisesRegex(ValueError, 'pointer'):
+                self.bundled.verify_locked(self.repo, fd)
+            pending = root / 'pending.json'
+            pending.symlink_to('missing')
+            with self.assertRaisesRegex(ValueError, 'pending'):
+                self.active.verify_locked(self.repo, fd)
+            pending.unlink()
+            for path in (root / self.version / 'manifest.json', root / self.version / 'manager3.css',
+                         root / self.version / 'reader.css', self.repo / self.inbox, self.repo / ui.CORE[0]):
+                with self.subTest(file=path):
+                    data = path.read_bytes()
+                    path.write_bytes(data + b'!')
+                    with self.assertRaisesRegex(ValueError, 'bytes'):
+                        self.active.verify_locked(self.repo, fd)
+                    path.write_bytes(data)
+            self.active.verify_locked(self.repo, fd)
+            (root / self.version / 'reader.css').unlink()
+            with self.assertRaises(FileNotFoundError):
+                self.active.verify_locked(self.repo, fd)
+
+    def test_snapshot_catches_change_during_verification(self):
+        root = self.registry()
+        self.pointer.symlink_to(root / self.version)
+        with self.lock.open('rb') as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            original = snapshot._same
+            def changed(path, data):
+                original(path, data)
+                if path.name == 'manifest.json':
+                    self.pointer.unlink()
+            with mock.patch.object(snapshot, '_same', changed):
+                with self.assertRaisesRegex(ValueError, 'changed Manager3 pointer'):
+                    self.active.verify_locked(self.repo, writer.fileno())
+
+    def test_snapshot_needs_exact_installed_commit_even_when_bundled(self):
+        for installed in ('HEAD', self.b + '^{tree}', self.git('rev-parse', 'HEAD^{tree}'), self.b[:8]):
+            for active in (None, (self.a, self.b, self.version)):
+                with self.subTest(installed=installed, active=active):
+                    with self.assertRaisesRegex(ValueError, 'installed commit'):
+                        ExpectedStyles.prepare(self.repo, installed, active=active)
+
+    def test_snapshot_needs_trusted_source_version_and_compatible_core(self):
+        with self.assertRaisesRegex(ValueError, 'version mismatch'):
+            ExpectedStyles.prepare(self.repo, self.b, active=(self.a, self.b, 'unknown'))
+        with self.assertRaises(subprocess.CalledProcessError):
+            ExpectedStyles.prepare(self.repo, self.b, active=(self.a, 'f' * 40, self.version))
+        c = self.commit({ui.CORE[0]: b'new template'})
+        with self.assertRaisesRegex(ValueError, 'incompatible'):
+            ExpectedStyles.prepare(self.repo, c, active=(self.a, self.b, self.version))
 
 
 if __name__ == '__main__':
