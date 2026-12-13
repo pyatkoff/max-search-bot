@@ -141,6 +141,44 @@ test('AnyTour provider-not-configured503 retains the existing explicit generatio
   const h=await harness(()=>response({ok:false,error:'provider_not_configured'},503));await h.draft('Свой туристический ответ');await h.click('aiDraftOpen');
   assert.deepEqual(h.aiCalls().map(call=>call.action),['prepared','generate']);assert.match(h.ids.get('aiDraftStatus').textContent,/AI сейчас недоступен/);assert.equal(h.ids.get('aiDraftRetry').hidden,false);assert.equal(h.ids.get('replyText').value,'Свой туристический ответ');assertNoMutations(h);
 });
+for(const state of ['unavailable','ghost pending','typing'])test('no fast parallel preparation reads while '+state,async()=>{
+  const first=deferred(),queued=state!=='unavailable';
+  const h=await harness(data=>data.action==='prepared_status'?first.promise:
+    response({ok:true,requested:true,queued,preparation_state:queued?'pending':'unavailable'}),{manager2:true,hosted:true});
+  if(state==='ghost pending')h.W.S.detail.ghost_pending=true;
+  first.resolve(response(automaticMiss));await tick();
+  if(state==='typing'){await h.draft('Мой ответ');await pollAi(h,1000)}
+  assert.deepEqual(h.aiCalls().map(c=>c.action),['prepared_status','ensure_prepared']);
+  assert.equal([...h.aiTimers.values()].some(t=>t.ms===1000),false);
+  if(!queued){
+    assert.equal(h.ids.get('aiPreparationNotice').hidden,true);
+    assert.equal(h.ids.get('aiDraftOpen').dataset.aiState,'idle');
+  }
+  await pollAi(h);
+  assert.deepEqual(h.aiCalls().map(c=>c.action),['prepared_status','ensure_prepared','prepared_status']);
+  assert.equal(h.ids.get('replyText').value,state==='typing'?'Мой ответ':'');assertNoMutations(h);
+});
+test('returning to the mobile inbox stops passive reads until the chat is visible again',async()=>{
+  const h=await harness(data=>response(data.action==='prepared_status'?automaticMiss:
+    {ok:true,requested:true,queued:true,preparation_state:'pending'}),{manager2:true});await tick();
+  let screen='inbox';
+  h.window.WorkspaceV2Mobile={isMobile:()=>true,getScreen:()=>screen};
+  h.ai.sync();await tick();
+  assert.equal(h.aiTimers.size,0);
+  screen='conversation';h.ai.sync();await tick();await pollAi(h,1000);
+  assert.deepEqual(h.aiCalls().map(c=>c.action),['prepared_status','ensure_prepared','prepared_status','prepared_status']);
+  assertNoMutations(h);
+});
+test('checking the mobile lead card keeps a manual AI preview without regenerating it',async()=>{
+  const h=await harness(data=>response(data.action==='generate'?generated():{ok:true,prepared:false}),{manager2:true,hosted:true});
+  await tick();await h.click('aiDraftOpen');
+  let screen='lead';
+  h.window.WorkspaceV2Mobile={isMobile:()=>true,getScreen:()=>screen};
+  h.ai.sync();await tick();
+  screen='conversation';h.ai.sync();await tick();
+  assert.equal(h.ids.get('replyText').value,generated().draft);
+  assert.equal(h.aiCalls().filter(c=>c.action==='generate').length,1);assertNoMutations(h);
+});
 test('opening an empty own chat queues one automatic preparation and later shows a Tab-ready ghost without AI click',async()=>{
   let completed=false;const queued=deferred(),h=await harness(data=>data.action==='prepared_status'?response(completed?readiness():automaticMiss):data.action==='ensure_prepared'?queued.promise:inlineHandler(data),{manager2:true});await tick();
   const reply=h.ids.get('replyText'),file={name:'keep-auto.txt'};h.setFile(file);reply.focus();

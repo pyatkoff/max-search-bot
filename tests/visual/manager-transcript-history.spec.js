@@ -828,6 +828,20 @@ for(const [width,height] of [[390,844],[430,844],[768,844],[1440,844],[390,420]]
  await expect(page.locator('#replyText')).toHaveValue('Черновик без отправки');await expect(page.locator('#mediaSelection')).toContainText('unread.txt');
  await screenshot(page,browserName,width,'explicit-read-'+height);clean(state);
 });
+test('mobile read acknowledgement refreshes the Inbox once on return including newer arrivals',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const state=await setup(page,{total:3,readAcknowledgements:true}),before=refreshLists(state);
+ const badge=page.locator('#inboxList [data-conversation-id="11"] .unreadBadge');
+ await expect(badge).toHaveText('2');
+ await open(page);
+ await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.read_state.last_read_message_id)).toBe(3);
+ await settled(page);expect(refreshLists(state)).toBe(before);
+ state.documents[11].push({id:4,sender_type:'customer',text:'Новое сообщение после прочтения'});
+ await page.locator('#mobileBack').click();
+ await expect(page.locator('#workspaceRoot')).toHaveAttribute('data-mobile-screen','inbox');
+ await expect(badge).toHaveText('1');
+ expect(refreshLists(state)).toBe(before+1);expect(state.readMarkers[11]).toBe(3);clean(state);
+});
 test('hidden and covered transcript never acknowledges display; visible current rows do',async({page})=>{
  await page.setViewportSize({width:1440,height:844});const state=await setup(page,{total:3,readAcknowledgements:true});
  await page.evaluate(()=>{window.readHidden=true;Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.readHidden?'hidden':'visible'});});await open(page);
