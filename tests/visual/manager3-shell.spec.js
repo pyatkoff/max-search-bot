@@ -1598,6 +1598,14 @@ base('Manager3 dialogue search navigates loaded messages locally with literal IM
   await page.getByRole('button',{name:'К совпадению выше'}).click();
   await expect(hit).toHaveText('Перелёт [1]');
   expect(await page.locator('.m3in-find').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  const locate=page.getByRole('button',{name:'2 из 2. Вернуться к текущему совпадению'});
+  const original=await hit.elementHandle();
+  await history.evaluate(node=>node.scrollTop=node.scrollHeight);
+  await expect(hit).not.toBeInViewport();
+  await locate.press('Space');
+  await expect(locate).toBeFocused();
+  await expect(hit).toBeInViewport();
+  expect(await original.evaluate(node=>node.isConnected)).toBe(true);
   await find.press('Escape');
   await expect(open).toBeFocused();
   await expect(hit).toHaveCount(0);
@@ -2804,6 +2812,13 @@ base('Manager3 Ghost goes directly to the actual question past repeated text, bu
   await expect(find).toHaveValue('Событие 47');
   await expect(page.locator('.m3in-ghost p')).toBeHidden();
   expect(await page.locator('.m3in-ghost').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  expect((await searchHit(page)).visible).toBe(false);
+  const locate=page.getByRole('button',{name:'1 из 1. Вернуться к текущему совпадению'});
+  const bounds=await locate.boundingBox();
+  expect(Math.min(bounds.width,bounds.height)).toBeGreaterThanOrEqual(44);
+  await locate.click();
+  expect(await searchHit(page)).toMatchObject({text:'Событие 47',visible:true});
+  await expect(find).not.toBeFocused();
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
 });
 
@@ -2853,4 +2868,62 @@ base('Manager3 late Ghost source uses the admitted CORE transcript and respects 
   await expect(page.locator('.m3in-ghost,.m3in-history')).toHaveCount(0);
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','conversation']);
   expect(errors).toEqual([]);
+});
+
+base('Manager3 return to current hit keeps the chosen result after leaving it on a phone',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    window.snapshot={history:{mode:'latest',has_more:false},messages:Array.from({length:80},(_,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',text:[1,25,74].includes(i)?'Тур '+i:'Даты '+i}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-find-open').click();
+  const input=page.locator('.m3in-find input'),count=page.locator('.m3in-count');
+  await input.fill('Тур');
+  await page.getByRole('button',{name:'К совпадению выше'}).click();
+  await expect(count).toHaveText('2 из 3');
+  expect(await searchHit(page)).toMatchObject({after:' 25',visible:true});
+  await page.locator('.m3in-history').evaluate(node=>node.scrollTop=0);
+  expect((await searchHit(page)).visible).toBe(false);
+  const range=await page.evaluateHandle(()=>[...CSS.highlights.get('m3in-current')][0]);
+  await count.click();
+  expect(await range.evaluate(r=>CSS.highlights.get('m3in-current').has(r))).toBe(true);
+  expect(await searchHit(page)).toMatchObject({after:' 25',visible:true});
+  await expect(count).toHaveText('2 из 3');
+  await expect(input).not.toBeFocused();
+  await page.getByRole('button',{name:'К совпадению ниже'}).click();
+  expect(await searchHit(page)).toMatchObject({after:' 74',visible:true});
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
+base('Manager3 return to current hit ignores a closed search and offers no action without results',async({page})=>{
+  await openInbox(page,960);
+  await page.evaluate(()=>{
+    window.snapshot={history:{mode:'latest',has_more:false},messages:Array.from({length:80},(_,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',text:'Даты '+i}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const open=page.locator('.m3in-find-open'),input=page.locator('.m3in-find input');
+  const locate=page.getByRole('button',{name:/Вернуться к текущему совпадению/});
+  await open.click();
+  await input.fill('Даты 1');
+  const stale=await locate.elementHandle();
+  await input.press('Escape');
+  await open.click();
+  await expect(locate).toHaveCount(0);
+  await input.fill('Даты 79');
+  const history=page.locator('.m3in-history');
+  await history.evaluate(node=>node.scrollTop=0);
+  await stale.evaluate(node=>node.click());
+  await expect(input).toBeFocused();
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(0);
+  await input.press('Tab');
+  await expect(locate).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await searchHit(page)).toMatchObject({text:'Даты 79',visible:true});
+  await input.fill('нет такого');
+  await expect(locate).toHaveCount(0);
+  await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
+  expect(await searchHit(page)).toBeNull();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
 });

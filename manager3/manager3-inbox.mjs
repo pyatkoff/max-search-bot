@@ -492,6 +492,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       input.setAttribute('aria-describedby',head.id);
       const count=el('span','m3in-count');
       count.setAttribute('aria-live','polite');
+      // A scroll or a visit to the Ghost source can leave the hit off screen.
+      // Reuse the exact range without advancing or reopening the keyboard.
+      const locate=button('m3in-locate','',()=>{
+        if (closed || root.hidden || doc.hidden || !chat.contains(panel) || !mark
+            || !history.contains(mark.startContainer ?? mark)) return;
+        syncMatch(history,true);
+      });
+      locate.title='Вернуться к текущему совпадению';
       const older=button('','↑',()=>move(1));
       const newer=button('','↓',()=>move(-1));
       const close=button('','×',finish);
@@ -507,7 +515,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (!total || !chat.contains(panel)) return;
         clearMark();
         index=(index+step+total)%total;
-        count.textContent=(index+1)+' из '+total;
+        locate.textContent=(index+1)+' из '+total;
+        locate.setAttribute('aria-label',locate.textContent+'. '+locate.title);
+        if (!locate.parentNode) count.replaceChildren(locate);
         // Walk upwards from the latest hit, counting non-overlapping matches
         // from the start of each message. Replay at most one block per move.
         const {node,through,offsets}=matches.find(item=>item.through>index);
@@ -545,7 +555,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         clearMark();
         matches=[];
         total=index=0;
-        count.textContent=query?'Не найдено':'';
         if (query) {
           // Store a running count per matching message, never a DOM node per hit.
           // Match against the original text to keep UTF-16 offsets for Range and mark.
@@ -565,7 +574,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           }
         }
         older.disabled=newer.disabled=total<2;
-        move(0);
+        if (total) move(0);
+        else count.textContent=query?'Не найдено':'';
       }
       function finish() {
         if (!chat.contains(panel)) return;
