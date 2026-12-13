@@ -1342,7 +1342,7 @@ base('Manager3 inbox mobile back works before a slow conversation arrives',async
   await page.locator('.m3in-row').nth(1).click();
   await expect(page.locator('h2')).toHaveText('Гость 2');
   await page.evaluate(()=>releaseRead());
-  await expect(page.locator('.m3in-ghost')).toHaveText('Ghost · ПодсказкаПодсказка для 2');
+  await expect(page.locator('.m3in-ghost')).toHaveText('Ghost · ПодсказкаК репликеПодсказка для 2');
   expect(await page.evaluate(()=>reads)).toEqual([1,2]);
 });
 
@@ -2690,6 +2690,13 @@ base('Manager3 folds a late Ghost in short CORE search and removes the focused c
   await expect(toggle).toBeFocused();
   await expect.poll(async()=> (await searchHit(page))?.visible).toBe(true);
   await toggle.press('Enter');
+  const jump=page.getByRole('button',{name:'К реплике клиента'});
+  await expect(jump).toBeInViewport({ratio:0.98});
+  await jump.press('Enter');
+  const last=history.locator('article').last();
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+  await toggle.focus();
   await page.clock.fastForward(65000);
   await expect(page.locator('.m3in-ghost')).toHaveCount(0);
   await expect(history).toBeFocused();
@@ -2765,4 +2772,85 @@ base('Manager3 refuses to reopen an expired Ghost before a delayed timer runs',a
   expect(expired).toEqual({hidden:true,removed:true});
   await expect(page.locator('.m3in-history')).toBeFocused();
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
+base('Manager3 Ghost goes directly to the actual question past repeated text, buttons and service events',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    const messages=Array.from({length:50},(_,i)=>({id:100+i*3,conversation_id:1,sender_type:'system',text:'Событие '+i}));
+    for(const i of [1,7]) Object.assign(messages[i],{sender_type:'customer',text:'Перенести на июль?'});
+    Object.assign(messages[8],{sender_type:'customer',service_action:{type:'callback',label:'Перенести на июль?'}});
+    Object.assign(messages[9],{sender_type:'customer',is_bot:true,text:'Перенести на июль?'});
+    window.snapshot={messages,current_source_id:121,history:{mode:'latest',has_more:true},
+      ghost_audit:{state:'ready',draft:'Какие даты? '.repeat(60),viewer_id:2,conversation_id:1,latest_message_id:247,
+        last_tourist_message_id:121,expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+  });
+  await page.locator('.m3in-row').first().click();
+  const source=page.locator('.m3in-bubble').nth(7);
+  await expect(source).not.toBeInViewport();
+  const jump=page.getByRole('button',{name:'К реплике клиента'});
+  await expect(jump).toBeInViewport({ratio:0.98,timeout:1000});
+  await jump.press('Enter');
+  await expect(source).toBeFocused();
+  await expect(source).toBeInViewport({ratio:0.98});
+  await page.locator('.m3in-find-open').click();
+  const find=page.locator('.m3in-find input');
+  await find.fill('Событие 47');
+  await expect(page.locator('.m3in-count')).toHaveText('1 из 1');
+  await page.locator('.m3in-ghost-toggle').click();
+  await jump.click();
+  await expect(source).toBeFocused();
+  await expect(source).toBeInViewport({ratio:0.98});
+  await expect(find).toHaveValue('Событие 47');
+  await expect(page.locator('.m3in-ghost p')).toBeHidden();
+  expect(await page.locator('.m3in-ghost').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
+base('Manager3 Ghost source navigation ignores stale controls after a switch and delayed expiry',async({page})=>{
+  await openInbox(page,1080);
+  const rows=page.locator('.m3in-row');
+  await rows.first().click();
+  const jump=page.getByRole('button',{name:'К реплике клиента'});
+  await expect(jump).toBeVisible({timeout:1000});
+  const stale=await jump.elementHandle();
+  await rows.nth(1).click();
+  await expect(page.locator('.m3in-ghost p')).toHaveText('Подсказка для 2');
+  const search=page.locator('.m3in-search');
+  await search.focus();
+  await stale.evaluate(node=>node.click());
+  await expect(search).toBeFocused();
+  await jump.evaluate(node=>{
+    node.focus();
+    const now=Date.now;
+    try {
+      Date.now=()=>now()+65000;
+      node.click();
+    } finally {Date.now=now;}
+  });
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  await expect(page.locator('.m3in-history')).toBeFocused();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1,2]]);
+});
+
+base('Manager3 late Ghost source uses the admitted CORE transcript and respects revocation during focus',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {calls,errors,history}=await openCoreChat(page,gate);
+  const jump=page.getByRole('button',{name:'К реплике клиента'});
+  await expect(jump).toHaveCount(0);
+  const source=history.locator('article').last();
+  await history.evaluate(node=>node.scrollTop=0);
+  release();
+  await expect(jump).toBeVisible();
+  await expect(source).not.toBeInViewport();
+  await jump.click();
+  await expect(source).toBeFocused();
+  await expect(source).toBeInViewport({ratio:0.98});
+  await jump.focus();
+  await source.evaluate(node=>node.addEventListener('focus',()=>window.dispatchEvent(new Event('pagehide')),{once:true}));
+  await jump.press('Enter');
+  await expect(page.locator('.m3in-ghost,.m3in-history')).toHaveCount(0);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','conversation']);
+  expect(errors).toEqual([]);
 });

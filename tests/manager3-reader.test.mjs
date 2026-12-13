@@ -288,7 +288,7 @@ test('show only an already prepared reply for this viewer, chat and latest incom
     await f.reader.list('all');
     assert.equal(await f.reader.open(f.rows[0]), true);
     assert.deepEqual(f.views.at(-1).ghost, valid ? {
-      text:'Проверить даты?', expiresAt:Date.UTC(2099,11,12,12,30)
+      text:'Проверить даты?', expiresAt:Date.UTC(2099,11,12,12,30), sourceIndex:0
     } : undefined);
     assert.doesNotMatch(JSON.stringify(f.views), /PRIVATE/);
     assert.equal(f.calls.length, 2);
@@ -323,6 +323,7 @@ test('audit distinguishes the triggering customer input from the latest transcri
     await f.reader.list('all');
     assert.equal(await f.reader.open(f.rows[0]), true);
     assert.equal(f.views.at(-1).ghost?.text, valid ? 'Даты?' : undefined);
+    assert.equal(f.views.at(-1).ghost?.sourceIndex, valid ? 0 : undefined);
   }
 });
 
@@ -480,6 +481,7 @@ for (const [name,before,after,changed] of [
     const next=f.views.at(-1);
     assert.equal(next.messages,original.messages);
     assert.equal(next.ghost?.text,changed?undefined:'Даты?');
+    assert.equal(next.ghost?.sourceIndex,changed?undefined:(after.event_type?0:1));
     assert.equal(next.changed,changed?true:undefined);
     await advance(t,9000);
     assert.equal(reads,2);
@@ -520,6 +522,7 @@ test('late Ghost arrives on the open transcript, keeps its identity and expires'
   await advance(t,1);
   assert.equal(f.views.at(-1).ghost?.text,'Даты?');
   assert.equal(f.messages,messages);
+  assert.equal(messages[f.views.at(-1).ghost.sourceIndex].id,44);
   assert.deepEqual(f.calls[2],f.calls[1]);
   await advance(t,28500);
   assert.equal(f.views.at(-1).ghost,undefined);

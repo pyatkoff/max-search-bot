@@ -278,10 +278,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     panel.setAttribute('aria-label',label);
     const draft=el('p','',suggestion.text);
     draft.id='m3in-ghost-text';
+    function active(event) {
+      if (closed || root.hidden || doc.hidden || ghost!==panel || event.detail>1) return false;
+      if (Date.now()<suggestion.expiresAt) return true;
+      // Both actions must respect expiry even when the timer is delayed.
+      updateGhost(null,history);
+      return false;
+    }
     const toggle=button('m3in-ghost-toggle',label,event=>{
-      if (closed || root.hidden || doc.hidden || ghost!==panel || event.detail>1) return;
-      // A delayed timer must not let a collapsed suggestion reappear after expiry.
-      if (Date.now()>=suggestion.expiresAt) return updateGhost(null,history);
+      if (!active(event)) return;
       if (jumpState.folded) jumpState.update(); // A scroll or resize event may still be pending.
       const top=history.scrollTop, restore=jumpState.folded;
       const reading=jumpState.searchOrigin===undefined && history.scrollHeight-history.clientHeight-top>2;
@@ -301,7 +306,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     toggle.setAttribute('aria-controls',draft.id);
     toggle.setAttribute('aria-expanded','true');
-    panel.append(toggle,draft);
+    const controls=el('div','m3in-ghost-controls');
+    controls.append(toggle);
+    const source=history.getElementsByTagName('article')[suggestion.sourceIndex];
+    if (source) {
+      const jump=button('m3in-ghost-source','К реплике',event=>{
+        if (!active(event) || !history.contains(source)) return;
+        jumpState.folded=jumpState.pinnedAt=null;
+        source.tabIndex=-1;
+        source.focus({preventScroll:true});
+        if (ghost!==panel || doc.activeElement!==source) return;
+        alignMessage(history,source,0);
+        jumpState.update();
+      });
+      jump.setAttribute('aria-label','К реплике клиента');
+      controls.append(jump);
+    }
+    panel.append(controls,draft);
     return panel;
   }
   function updateGhost(suggestion,history) {
