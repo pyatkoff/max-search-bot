@@ -166,9 +166,19 @@
     if(previous?.events.has(event))return;
     const events=previous?.events||new Set();
     events.add(event);
-    const sent=(previous?.sent||Promise.resolve()).then(()=>api('ghost_text_event',{
-      event,conversation_id:suggestion.conversationId,message_id:suggestion.messageId
-    })).catch(()=>{});
+    // Serialize shown → accepted → edited. A successful HTTP response can
+    // still mean no event was recorded. Retry once within the original scope.
+    const sent=(previous?.sent||Promise.resolve()).then(async()=>{
+      const {conversationId,messageId,latestMessageId,key,expires}=suggestion;
+      for(let attempt=0;attempt<2;attempt++){
+        if(JSON.stringify([S.manager?.id,S.current,messageId])!==key
+          ||Number(S.detail?.messages?.at(-1)?.id)!==latestMessageId||Date.now()>=expires)return;
+        try{
+          const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId});
+          if(result?.recorded===true)return;
+        }catch{/* Best effort only. Never block the editor. */}
+      }
+    });
     reportedGhostEvents.set(suggestion.key,{events,sent});
     if(reportedGhostEvents.size>100)reportedGhostEvents.delete(reportedGhostEvents.keys().next().value);
   }
@@ -204,9 +214,10 @@
     if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
     return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
   }
+  let renderedGhostKey=null;
   function reportVisibleGhost(){
     const suggestion=currentSuggestion();
-    if(!suggestion||ghost.hidden)return;
+    if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
     const bounds=ghost.getBoundingClientRect();
     if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
       reportGhost('shown',suggestion);
@@ -218,12 +229,13 @@
   }
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
-    const hidden=!suggestion;
+    const hidden=!suggestion,key=suggestion?.key??null,keyChanged=renderedGhostKey!==key;
+    renderedGhostKey=key;
     const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
     if(textChanged)ghostText.textContent=text;
     // The composer observes hidden attributes throughout its subtree.
     if(visibilityChanged)ghost.hidden=hidden;
-    if(suggestion&&(visibilityChanged||textChanged))requestAnimationFrame(reportVisibleGhost);
+    if(suggestion&&(visibilityChanged||textChanged||keyChanged))requestAnimationFrame(reportVisibleGhost);
     const expires=suggestion?.expires||0;
     if(expires!==ghostExpiry){
       clearTimeout(ghostTimer);ghostExpiry=expires;
@@ -239,7 +251,7 @@
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
       clearTimeout(ghostProbe?.timer);
-      ghostProbe={key,next:0,timer:0,reading:false};
+      ghostProbe={key,next:0,timer:0,reading:false,rechecked:false};
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
@@ -248,12 +260,22 @@
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
-      const observed=S.detail;
+      let observed=S.detail;
       ++probe.next;
       probe.reading=true;
       try{
-        const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
-        if(!current()||S.detail!==observed||!result?.ok)return;
+        const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
+        let result=await read();
+        if(!current()||!result?.ok)return;
+        if(S.detail!==observed){
+          // A concurrent detail refresh still says pending. Never transfer text
+          // across snapshots; revalidate once, even on the last scheduled poll.
+          if(probe.rechecked||result.draft_suggestion?.state!=='ready'||result.draft_suggestion.latest_message_id!==latestId)return;
+          probe.rechecked=true;
+          observed=S.detail;
+          result=await read();
+          if(!current()||S.detail!==observed||!result?.ok)return;
+        }
         if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
         observed.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
