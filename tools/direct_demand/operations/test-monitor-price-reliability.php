@@ -350,7 +350,17 @@ function hook_child(string $source,array $env,?array &$failure=null):array {
     foreach($input['price_updates'] as $binding){
         $updates[]=monitor_price_confirmed_journal(hook_journal($binding['operation']),$binding,time());
     }
-    foreach($input['files'] as $file){
+    $cut=$fixture['lose_reply_after']??null;
+    if($cut!==null){
+        $fixture['before_write']=$fixture['persisted'];
+        $intent=$fixture['before_write']['feed_batch']['started'];
+        $files=array_map(static fn($file)=>array_diff_key($file,['content_base64'=>true]),$input['files']);
+        reliability_check(is_array($intent)&&$intent['operation']===$input['operation']
+            &&$input['operation']===$env['PUBLIC_STATIC_FEED_OPERATION']&&$intent['files']===$files,
+            'missing_durable_intent_before_write');
+        if($cut===0)throw new RuntimeException('fixture_writer_reply_lost');
+    }
+    foreach($input['files'] as $i=>$file){
         $old=$fixture['files'][$file['name']];
         $new=base64_decode($file['content_base64'],true);
         reliability_check(hash('sha256',$old)===$file['expected_previous_sha256']
@@ -358,6 +368,7 @@ function hook_child(string $source,array $env,?array &$failure=null):array {
             &&monitor_price_render_feed($old,$updates,$file['name'],monitor_price_time($input['generated_at']))===$new,'batch_exact_writer_cas');
         $fixture['files'][$file['name']]=$new;
         if(isset($fixture['remote'][$file['name']]))$fixture['remote'][$file['name']]=$new;
+        if($cut===($i+1))throw new RuntimeException('fixture_writer_reply_lost');
     }
     return [];
 }
@@ -706,6 +717,63 @@ function reliability_preflight_tail():void {
 eval(reliability_driver_block('function hook_stop_channel_preflight(', 'function hook_reconcile_channel_preflight('));
 reliability_preflight_tail();
 
+// Lose the child response after any prefix of the three XML writes. Reopen
+// from durable state only, including the original exclusions for changed posts.
+function reliability_lost_writer_reply(array $baseline,array $tail,array $live,array $new,array $next,array $expected,array $stale):void {
+    $fixture=&$GLOBALS['batchFixture'];
+    $operations=array_column(array_column($expected,'binding'),'operation');
+    $initial=['updated_pairs'=>0,'updates'=>[],'deferred'=>[]];
+    foreach(range(0,3) as $cut){
+        $fixture=$baseline;
+        $fixture['lose_reply_after']=$cut;
+        $state=$tail;
+        $result=$initial;
+        $resume=static function(array $receipt)use(&$state,&$result,$live):void{
+            reliability_resume_batch($state,$result,$receipt,$live);
+        };
+        reliability_reject(static fn()=>$resume($new),'fixture_writer_reply_lost');
+        $saved=$fixture['persisted'];
+        $started=$saved['feed_batch']['started'];
+        $files=$fixture['files'];
+        reliability_check($saved===$fixture['before_write']&&$started['ids']===array_keys($expected)&&array_keys($started['deferred'])===$stale
+            &&$fixture['last_feed_operations']===$operations&&$saved['completed']===$tail['completed']
+            &&$fixture['https_reads']===$baseline['https_reads'],'lost_reply_wrong_intent');
+        foreach($started['files'] as $i=>$file){
+            reliability_check($file['sha256']!==$file['expected_previous_sha256']
+                &&hash('sha256',$files[$file['name']])===($i<$cut?$file['sha256']:$file['expected_previous_sha256']),
+                'wrong_interrupted_file_prefix');
+        }
+        unset($fixture['lose_reply_after']);
+        $state=$saved;
+        $result=$initial;
+        if($cut<3){
+            reliability_reject(static fn()=>$resume($next),'hook_feed_batch_outcome_unresolved_stop');
+            reliability_check($state===$saved&&$fixture['persisted']===$saved
+                &&!isset($result['reconciled_prior_feed_updates']),'partial_files_accepted');
+        }else{
+            $resume($next);
+            $updates=$result['reconciled_prior_feed_updates'];
+            $completed=$state['completed'];
+            $recovered=array_intersect_key($completed,$expected);
+            reliability_check($result['updated_pairs']===0&&$result['updates']===[]
+                &&array_diff_key($completed,$expected)===$tail['completed']
+                &&array_keys($recovered)===array_keys($expected)
+                &&array_column($recovered,'operation')===$operations
+                &&array_column($recovered,'feed_operation')===array_fill(0,count($expected),$started['operation']),
+                'lost_reply_wrong_completions');
+            reliability_check(!isset($state['feed_batch'])&&$state===$fixture['persisted']
+                &&$result['verified_feed_batches']===1&&$result['reconciled_prior_feed_pairs']===count($expected)
+                &&array_column($updates,'tourvisor_hotel_id')===array_keys($expected)
+                &&array_column($updates,'operation')===$operations
+                &&array_column($updates,'feed_operation')===array_fill(0,count($expected),$started['operation'])
+                &&array_column($result['deferred'],'reason','tourvisor_hotel_id')===$started['deferred']
+                &&array_intersect_key($state['completed'],array_flip($stale))===[],'lost_reply_wrong_recovery');
+        }
+        reliability_check($fixture['post_calls']===$baseline['post_calls']&&$fixture['feed_calls']===$baseline['feed_calls']+1
+            &&$fixture['files']===$files&&$fixture['https_reads']===$baseline['https_reads']+$cut,'lost_reply_replayed_or_unverified');
+    }
+}
+
 function reliability_interrupted_batch(int $total):void {
     $now=time();
     $old=reliability_native_receipt($now-600);
@@ -812,6 +880,7 @@ function reliability_interrupted_batch(int $total):void {
                 reliability_check($fixture['last_feed_operations']===$operations&&array_column($updates,'operation')===$operations
                     &&$fixture['feed_calls']===4&&$fixture['https_reads']===12
                     &&$result['verified_feed_batches']===1,'mixed_recovery_wrong_xml');
+                reliability_lost_writer_reply($baseline,$tail,$live,$new,$next,$expected,$stale);
             }
         }
     }
