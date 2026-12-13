@@ -16,6 +16,30 @@ Bundled CSS/JS are pinned by SHA-256. The optional immutable registry uses priva
 
 The existing publisher owns activation and rollback. Admission does not write to the private list, consume a grant, activate a UI pointer or change Manager2 permissions.
 
+### Offline package preparation
+
+The v1 package builder accepts a change to the existing regular file
+`manager3/assets/manager3.css` alone. It includes the unchanged shell JavaScript.
+A change to `manager3/manager3-inbox.css`, even together with the shell CSS,
+still needs CORE because v1 cannot switch `reader.css`. PR test scope and
+package eligibility are separate decisions.
+
+Use a fresh local output directory outside the release registry. Supply full
+commit IDs for the installed base and the candidate. Keep the receipt beside
+the version directory. Recheck both IDs from the trusted release record when
+verifying a prepared package.
+
+```sh
+python3 tools/manager3_ui_package.py prepare --repository . --base "$base" --source "$source" --output "$out"
+python3 tools/manager3_ui_package.py verify --repository . --base "$base" --source "$source" --output "$out"
+python3 -B tests/run_manager3_ui_package_regression.py
+```
+
+Verification compares the exact bytes and file set with Git. It confers no
+release authority. The publisher still owns current-base validation, CI,
+compatibility, revocation, locking, installation and rollback. Neither command
+updates the active version.
+
 ## Verification
 
 Run the PHP preview and prepared-reply regressions, node --test tests/manager3-*.test.mjs and the Manager3 shell Playwright suite on synthetic data. Check anonymous redirection, session changes, a revoked role, a delayed reply, no stale Ghost on conversation switch, and current asset hashes. Keep independent publication of Manager2 resources separate.
