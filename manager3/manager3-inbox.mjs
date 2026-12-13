@@ -9,8 +9,10 @@ const horizontalGap = /[ \t\u00a0\u2009\u202f]+/g;
 // Treat copied hyphens alike, keeping dashes and the mathematical minus distinct.
 const hyphen = /[-\u2010\u2011]/g;
 // Compose copied Russian letters before comparing prefixes. Other accents stay literal.
-const searchPhrase = s => s.trim().replace(horizontalGap,' ').replace(hyphen,'-')
-  .replace(/и\u0306|е\u0308/gi,pair=>pair.normalize('NFC'));
+const russianPair = /и\u0306|е\u0308/gi;
+const canonical = s => s.replace(horizontalGap,' ').replace(hyphen,'-')
+  .replace(russianPair,pair=>pair.normalize('NFC'));
+const searchPhrase = s => canonical(s.trim());
 // Highlight the complete original letter. Plain и must not match half of й.
 function russianLetter(letter) {
   switch (letter.toLowerCase()) {
@@ -155,7 +157,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function dismissPreview(restore=false) {
     cancelHold();
     if (!sheet) return;
-    const {dialog,opener}=sheet;
+    const {dialog,opener,observer}=sheet;
+    observer.disconnect();
     sheet=null;
     dialog.close();
     dialog.replaceChildren();
@@ -163,6 +166,28 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (restore && list.contains(opener)) {
       opener.focus({preventScroll:true});
       opener.scrollIntoView({block:'nearest'});
+    }
+  }
+  // The list compares normalized text. Map just its first hit back to the
+  // original message on demand, without building offsets for every row.
+  function previewMatch(row,body) {
+    const query=lastFilter?.query,fields=searchText.get(row);
+    if (!query || !fields || fields.name.includes(query) || composingList()) return;
+    const hit=fields.preview.indexOf(query);
+    if (hit<0) return;
+    const text=row.preview,source=text.trimStart(),lead=text.length-source.length;
+    const units=new RegExp(horizontalGap.source+'|'+russianPair.source+'|.','gisu');
+    let offset=0,start;
+    for (const {0:unit,index} of source.matchAll(units)) {
+      // Keep whole letters even when lowercasing expands a character.
+      offset+=(unit.length===1 ? unit : canonical(unit)).toLowerCase().length;
+      if (offset<=hit) continue;
+      start??=lead+index;
+      if (offset<hit+query.length) continue;
+      const end=lead+index+unit.length;
+      const mark=el('mark','',text.slice(start,end));
+      body.replaceChildren(text.slice(0,start),mark,text.slice(end));
+      return mark;
     }
   }
   function previewRow(row,item,opener) {
@@ -174,15 +199,38 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const header=el('header','m3in-person');
     const close=button('m3in-close','Закрыть',()=>dismissPreview(true));
     header.append(el('strong','',row.name||'Без имени'),close);
-    dialog.append(header,el('small','',channel[row.channel]),el('p','',row.preview||'Нет текста'));
+    const body=el('p','',row.preview||'Нет текста');
+    const mark=previewMatch(row,body);
+    dialog.append(header,el('small','',channel[row.channel]),body);
     if (row.reason && row.priority!=='recent') dialog.append(el('small','',row.reason));
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
       dismissPreview(true);
     });
-    sheet={dialog,opener};
+    // Reflow can turn a short message into a scrollable one. Follow the
+    // match on rotation only while the reader has not scrolled away.
+    let placed=0,follow=Boolean(mark);
+    function layout() {
+      if (sheet?.dialog!==dialog) return;
+      const limit=body.scrollHeight-body.clientHeight;
+      if (limit<=0) {
+        body.removeAttribute('tabindex');
+        placed=0;
+        return;
+      }
+      body.tabIndex=0;
+      if (body.scrollTop!==Math.min(placed,limit)) follow=false;
+      if (!follow) return;
+      const top=mark.getBoundingClientRect().top-body.getBoundingClientRect().top;
+      body.scrollTop+=top-body.clientHeight/3;
+      placed=body.scrollTop;
+    }
+    const observer=new page.ResizeObserver(layout);
+    sheet={dialog,opener,observer};
     shell.append(dialog);
     dialog.showModal();
+    layout();
+    observer.observe(body);
   }
   function bindPreview(row,item) {
     const entry=el('div','m3in-entry');

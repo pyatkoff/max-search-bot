@@ -3726,3 +3726,70 @@ base('Manager3 quick view expands the original price message without losing the 
   await expect(search).toHaveValue('125 000');
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
+
+base('Manager3 quick view locates the filtered price without scrolling the inbox on a short phone',async({page})=>{
+  await openInbox(page,320);
+  await page.setViewportSize({width:320,height:390});
+  const price='125\u202f \u00a0000';
+  const original='Начало. '.repeat(60)+'Доплата '+price+' ₽ за двоих. '+'Детали. '.repeat(65);
+  await page.evaluate(value=>{for(const row of rows)row.last_preview_text=value;},original);
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-search').fill('125 000');
+  const more=page.locator('.m3in-more').nth(14), list=page.locator('.m3in-side');
+  await more.scrollIntoViewIfNeeded();
+  const top=await list.evaluate(node=>node.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await more.click();
+  expect(await list.evaluate(node=>node.scrollTop)).toBe(top);
+  const sheet=page.getByRole('dialog'), mark=sheet.locator('mark');
+  await expect(mark).toHaveCount(1,{timeout:1000});
+  expect(await mark.textContent()).toBe(price);
+  expect(await sheet.locator('p').textContent()).toBe(original);
+  await expect(mark).toBeInViewport({ratio:0.98});
+  await expect(sheet.getByRole('button',{name:'Закрыть'})).toBeInViewport({ratio:0.98});
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  expect(await list.evaluate(node=>node.scrollTop)).toBe(top);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+base('Manager3 quick view keeps original letters and punctuation around a literal search hit',async({page})=>{
+  await openInbox(page,960);
+  const original='  🏝️ İstanbul  Е\u0308лка‑маи\u0306 [2+1] <b>текст</b>';
+  await page.evaluate(value=>rows[0].last_preview_text=value,original);
+  await page.locator('.m3in-refresh').click();
+  const sheet=page.getByRole('dialog');
+  for(const [query,exact] of [['елка-май','Е\u0308лка‑маи\u0306'],['[2+1]','[2+1]'],['Гость 1',''],['','']]){
+    await page.locator('.m3in-search').fill(query);
+    await page.locator('.m3in-more').first().click();
+    expect(await sheet.locator('p').textContent()).toBe(original);
+    expect(await sheet.locator('mark').allTextContents()).toEqual(exact?[exact]:[]);
+    await expect(sheet.locator('b')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  }
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+base('Manager3 quick view keeps a hit on rotation and respects manual reading',async({page})=>{
+  await openInbox(page,390);
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>rows[0].last_preview_text='Варианты в мае.\n'.repeat(16)+'Доплата 2500 ₽');
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-search').fill('2500');
+  await page.locator('.m3in-more').click();
+  const sheet=page.getByRole('dialog'), body=sheet.locator('p'), mark=sheet.locator('mark');
+  await expect(mark).toBeInViewport();
+  await expect(body).not.toHaveAttribute('tabindex','0');
+  await page.setViewportSize({width:680,height:320});
+  await expect(mark).toBeInViewport({ratio:0.98,timeout:1200});
+  await page.keyboard.press('Tab');
+  await expect(body).toBeFocused();
+  await body.evaluate(node=>node.scrollTop=0);
+  await expect(mark).not.toBeInViewport();
+  await page.setViewportSize({width:650,height:340});
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  expect(await body.evaluate(node=>node.scrollTop)).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
