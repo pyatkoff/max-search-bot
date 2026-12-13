@@ -62,11 +62,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         reader.open(row);
       });
       item.setAttribute('aria-pressed',String(row===selected));
-      if (row.reason==='Наступил срок задачи') item.dataset.due='';
       const heading=el('span','m3in-person');
       heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
       item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
-      if (row.reason) item.append(el('span','m3in-reason',row.reason));
       return item;
     });
     list.replaceChildren(...buttons);
