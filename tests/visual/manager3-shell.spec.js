@@ -3496,3 +3496,39 @@ base('Manager3 discards an inbox search longer than the dialogue limit without t
   await page.locator('.m3in-find-open').click();
   await expect(page.locator('.m3in-find input')).toHaveValue('');
 });
+
+for(const width of [390,1080]){
+  base('Manager3 keeps the price range and surcharge in a matching excerpt at '+width,async({page})=>{
+    await openInbox(page,width);
+    const labels=['от 99 000 ₽ до 125 000 ₽ за тур','98 000 руб. — 125 000 руб. за тур',
+      'Доплата составит 125 000 ₽ за двоих','Предоплата за бронь составит 125 000 ₽ до пятницы',
+      'Без доплаты не получится. Итого 125 000 ₽'];
+    await page.evaluate(labels=>{
+      const intro='Отправляю ещё несколько вариантов на ваши даты. ';
+      window.rows=labels.map((text,i)=>({...rows[i],last_preview_text:intro+text}));
+    },labels);
+    await page.locator('.m3in-refresh').click();
+    const previews=page.locator('.m3in-preview'), search=page.locator('.m3in-search');
+    for(const query of ['125','000 ₽ за','000 руб. за','125 000']){
+      await search.fill(query);
+      const indices=query==='000 ₽ за'?[0,2]:query==='000 руб. за'?[1]:[0,1,2,3,4];
+      await expect(previews).toHaveCount(indices.length);
+      expect(await previews.allTextContents()).toEqual(indices.map(i=>'… '+(i===4?'Итого 125 000 ₽':labels[i])));
+    }
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+  });
+}
+
+base('Manager3 distinguishes an attached currency range from an earlier payment sentence',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    const intro='Ответ по условиям брони на ваши даты. ';
+    window.rows=['от 99 000₽ до 125 000₽ за тур','Доплата 5 000 руб. Полная стоимость тура 125 000₽ за тур',
+      'Аванс от 10 000 руб. до 125 000₽ за тур'].map((text,i)=>({...rows[i],last_preview_text:intro+text}));
+  });
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-search').fill('000₽ за');
+  expect(await page.locator('.m3in-preview').allTextContents()).toEqual([
+    '… от 99 000₽ до 125 000₽ за тур','… Полная стоимость тура 125 000₽ за тур','… Аванс от 10 000 руб. до 125 000₽ за тур'
+  ]);
+});

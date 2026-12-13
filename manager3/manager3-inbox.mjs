@@ -192,18 +192,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function previewExcerpt(text,fields,hit) {
     if (fields.hit===hit) return fields.excerpt;
     const prefix=fields.preview.slice(0,hit);
-    let cut=0,skip=0,negative=false;
+    let cut=0,skip=0,keepContext=false;
     for (const word of prefix.matchAll(/\S+/gu)) {
       const token=word[0],end=word.index+token.length;
       // Keep the word containing the hit and some nearby context. A
       // preceding URL should not push the match off the right edge.
       if (end===hit || (end>hit-8 && hit-word.index<=16)) break;
       skip++;
-      // Keep a refusal through the rest of its sentence, even when a
-      // narrower query lands on the second group of digits in an amount.
-      if (/^[«“"(]?(?:не|ни|без|нет|нельзя)[,:]?$/u.test(token)) negative=true;
-      if (/[.!?;]$/u.test(token)) negative=false;
-      if (!negative && !/^(?:от|до|минус|[-−+]|[^\d/]*\d+)$/u.test(token)) cut=skip;
+      // Keep a refusal or payment label through its sentence. A deposit
+      // or surcharge must not look like the full price.
+      if (/^[«“"(]?(?:не|ни|без|нет|нельзя|доплата|предоплата|аванс|депозит)[,:]?$/u.test(token)) keepContext=true;
+      if (token==='полная' && /^\s+стоимость(?:\s|:)/u.test(prefix.slice(end))) keepContext=true;
+      // A currency abbreviation between the bounds is not a sentence end.
+      if (/^(?:\d+)?руб\.$/u.test(token) && /^\s+(?:до|[-–—])\s/u.test(prefix.slice(end))) continue;
+      if (/[.!?;]$/u.test(token)) keepContext=false;
+      if (!keepContext && !/^(?:от|до|минус|руб|[-–—−+₽$€]|[^\d/]*\d+(?:[₽$€]|руб)?)$/u.test(token)) cut=skip;
     }
     // Normalisation can shrink or expand letters and spaces. Count words
     // instead of slicing the original at a normalized UTF-16 offset.
