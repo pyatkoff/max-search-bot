@@ -171,6 +171,33 @@ publisher or status loop is needed. After admission, retain the fresh shared
 publisher lease, branch protection, head CAS and all release gates. Revalidate
 main if it changed before the operation; do not force a merge.
 
+### Cross-check Visual before requesting the installation slot
+
+The read-only CI observer can report a candidate while the screenshots job
+is absent. From a trusted checkout with Python 3, PyYAML and both commits
+available locally, check the original JSON line from that observer against
+the independently confirmed PR number and full current commit IDs.
+
+```sh
+python3 tools/check_release_visual.py PR_NUMBER MAIN_SHA HEAD_SHA < observer.json
+```
+
+This is a local diagnostic. It neither authenticates the supplied JSON nor
+changes the observer or its pins. A hold exits nonzero. If the trigger cannot
+be identified from the reported checks, inspect its native workflow before
+proceeding. A missing screenshots job on a matching path requires checking
+the actual Visual run and its aggregate on the current PR head and base.
+The tool reads the trusted base workflow and compares the complete Git trees,
+including both sides of renames, without fetching or executing PR code.
+
+`screenshots_observed` only describes the supplied snapshot.
+`outside_visual_paths` only describes the diff. GitHub can still run Visual,
+for example after a diff timeout. Always verify the current native checks,
+branch protection, PRICE, publisher and final admission separately. No result
+authorizes skipping checks, reusing stale CI or writing release state.
+
+Run the offline regression with `python3 -B tests/test_check_release_visual.py`.
+
 ### Authenticate the previous technical release before another merge
 
 Final `--admit` runs the existing canonical deployment resolver for the exact
