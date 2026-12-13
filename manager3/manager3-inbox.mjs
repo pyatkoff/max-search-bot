@@ -277,7 +277,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         jumpState.restore(position.boundary,bubbles);
       }
     }
-    if (focusHistory && (doc.activeElement===doc.body || chat.contains(doc.activeElement))) history.focus({preventScroll:true});
+    // A reader may already be on the replacement back button.
+    if (focusHistory && (doc.activeElement===doc.body || doc.activeElement===chat.querySelector('.m3in-head h2'))
+        && !doc.querySelector('.m3-menu[open]')) history.focus({preventScroll:true});
   }
   function addHistoryJump(history,footer) {
     let firstAdded=null;
@@ -462,6 +464,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       updateGhost(view.ghost,chat.querySelector('.m3in-history'));
       return;
     }
+    // Replacing the loading panel removes its focused back button.
+    const backFocused=doc.activeElement===chat.querySelector('.m3in-back');
     clearChat();
     rendered=view.messages;
     const head=el('header','m3in-head');
@@ -500,7 +504,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     footer.append(refresh);
     chat.append(footer);
     history.scrollTop=history.scrollHeight;
-    if (page.matchMedia('(max-width: 700px)').matches) name.focus({preventScroll:true});
+    if (page.matchMedia('(max-width: 700px)').matches
+        && (doc.activeElement===doc.body || doc.activeElement===visible.get(selected))
+        && !doc.querySelector('.m3-menu[open]')) {
+      (backFocused?back:name).focus({preventScroll:true});
+    }
   }
   function present(view) {
     if (closed) return;

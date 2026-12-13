@@ -1238,7 +1238,7 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?'}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000}={}) {
   const origin='https://manager.invalid';
   const files=new Map();
   for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
@@ -1258,7 +1258,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   `,...Array.from(files.values(),file=>file.url)],{cwd:root,encoding:'utf8'});
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
   const messages=Array.from({length:size},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
-    text:'Сообщение '+i,created_at:new Date(Date.now()-5000).toISOString().replace(/\.\d{3}Z$/,'Z')}));
+    text:'Сообщение '+i,created_at:new Date(Date.now()-messageAge).toISOString().replace(/\.\d{3}Z$/,'Z')}));
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
@@ -1282,6 +1282,50 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   await page.goto(origin+'/manager3/');
   await expect(page.locator('.m3in-row')).toHaveCount(1);
   return {calls,errors,size};
+}
+
+for(const target of ['heading','settings','dismissed settings','back','back on refresh','row']) {
+  base('Manager3 retains focus after a delayed chat read: '+target,async({page})=>{
+    // Keep automatic Ghost follow-ups out of the delayed read.
+    const {calls,errors}=await openCoreInbox(page,null,{messageAge:180000});
+    const width=target==='row'?701:target==='heading'?700:390;
+    await page.setViewportSize({width,height:700});
+    const refresh=target==='back on refresh';
+    const row=page.locator('.m3in-row');
+    if(refresh) {
+      await row.press('Enter');
+      await expect(page.locator('.m3in-head h2')).toBeFocused();
+    }
+    let release;
+    const pending=new Promise(resolve=>{release=resolve});
+    await page.route('**/manager/manager3-read.php',async route=>{
+      await pending;
+      await route.fallback();
+    },{times:1});
+    const back=page.locator('.m3in-back'), menu=page.locator('.m3-menu');
+    const summary=menu.locator('summary'), theme=menu.getByRole('radio').first();
+    try {
+      await (refresh?page.locator('.m3in-recheck'):row).press('Enter');
+      await expect(page.locator('.m3in-chat')).toContainText('Загружаем переписку');
+      if(target.includes('settings')) {
+        await summary.press('Enter');
+        await theme.focus();
+        if(target==='dismissed settings')await page.keyboard.press('Escape');
+      } else if(target.startsWith('back')) await back.focus();
+    } finally {release();}
+    await expect(page.locator('.m3in-history article')).toHaveCount(50);
+    const expected={settings:theme,'dismissed settings':summary,heading:page.locator('.m3in-head h2'),
+      row,back,'back on refresh':back};
+    await expect(expected[target]).toBeFocused({timeout:1000});
+    expect(await menu.evaluate(node=>node.open)).toBe(target==='settings');
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation',...(refresh?['conversation']:[])]);
+    if(target.startsWith('back')) {
+      await page.keyboard.press('Enter');
+      await expect(row).toBeFocused();
+      expect(calls.map(([action])=>action).at(-1)).toBe('inbox');
+    }
+    expect(errors).toEqual([]);
+  });
 }
 
 base('Manager3 inbox keyboard hands Escape to open settings without focusing search',async({page})=>{
