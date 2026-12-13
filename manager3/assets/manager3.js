@@ -887,6 +887,10 @@
     threadList.querySelector('h1').after(draftFilter);
     const records=new Map(threads.map(row=>{
       const id=row.dataset.demoThread;
+      if(editor){
+        row.setAttribute('aria-keyshortcuts','ArrowRight');
+        row.title='Enter — открыть диалог, → — перейти к черновику';
+      }
       const caption=row.querySelector('.m3-thread-copy span');
       return [id,{id,row,caption,missing:[],preview:caption.textContent,text:normalize(examples[id].join(' ')+' '+caption.textContent)}];
     }));
@@ -1109,6 +1113,15 @@
     threadList.addEventListener('keydown',event=>{
       if(event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
       const {key,target}=event;
+      if(key==='ArrowRight'){
+        // Leave caret navigation in search and the separate Ideas button alone.
+        if(!editor||event.repeat||event.keyCode===229||target!==document.activeElement||
+          !threads.includes(target)||target.hidden||!listVisible())return;
+        event.preventDefault();
+        openThread(target,true);
+        editor.focus();
+        return;
+      }
       if(!['Escape','Enter','ArrowDown','ArrowUp'].includes(key)||!listVisible())return;
       // The IME can deliver a confirming key without the composing flag.
       if(target===search){

@@ -1557,6 +1557,39 @@ for(const width of [390,1440]){
 }
 
 for(const width of [390,1440]){
+  test('Manager3 Right Arrow resumes the focused search result draft at '+width,async({page,m3Server})=>{
+    await page.setViewportSize({width,height:520});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const search=page.locator('#m3-search'),editor=page.locator('#m3-demo-draft');
+    await thread(page,2).click();
+    await editor.fill('Уточнить вылет');
+    await editor.evaluate(e=>e.setSelectionRange(2,7,'backward'));
+    if(width===390)await back(page).click();
+    await thread(page,0).click();
+    await editor.fill('Сверить даты');
+    if(width===390)await back(page).click();
+    await search.fill('MAX');
+    await search.press('Home');
+    await page.keyboard.press('ArrowRight');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveJSProperty('selectionStart',1);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await expect(thread(page,2)).toBeFocused();
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(thread(page,2)).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(editor).toBeFocused({timeout:1000});
+    await expect(page.locator('#m3-chat-name')).toHaveText('Елена');
+    await expect(editor).toHaveValue('Уточнить вылет');
+    expect(await selection(editor)).toEqual({selectionStart:2,selectionEnd:7,selectionDirection:'backward'});
+    if(width===390)await back(page).click();
+    await expect(search).toHaveValue('MAX');
+    await thread(page,0).click();
+    await expect(editor).toHaveValue('Сверить даты');
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+
   test('Manager3 local search opens a saved draft and keeps the reading position at '+width,async ({page,m3Server},testInfo)=>{
     await page.setViewportSize({width,height:420});
     const {unexpected,errors}=await setup(page,m3Server);
