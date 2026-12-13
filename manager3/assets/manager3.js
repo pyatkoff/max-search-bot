@@ -665,7 +665,13 @@
       action.setAttribute('aria-label','Ответить на сообщение '+(index+1));
       action.setAttribute('aria-describedby',bubble.id);
       action.title='Ответить';
-      action.textContent='↩︎';
+      const arrow=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      arrow.setAttribute('viewBox','0 0 24 24');
+      arrow.setAttribute('aria-hidden','true');
+      const path=document.createElementNS(arrow.namespaceURI,'path');
+      path.setAttribute('d','M9 5 3 11l6 6M3 11h10c5 0 8 3 8 8');
+      arrow.append(path);
+      action.append(arrow);
       onReply(action,()=>choose(index));
       bubble.before(line);
       line.append(bubble,action);

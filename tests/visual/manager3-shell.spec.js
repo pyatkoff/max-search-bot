@@ -1702,6 +1702,12 @@ for(const [width,height] of [[390,844],[1440,900]]){
     await thread(page,0).click();
     await expect(replies).toHaveCount(3,{timeout:1000});
     await expect(page.locator('.m3-messages').getByRole('button',{name:/^Ответить\s/})).toHaveCount(3);
+    // The reply arrow must render without a system font or emoji fallback.
+    const icons=replies.locator('svg[aria-hidden="true"] path');
+    await expect(icons).toHaveCount(3,{timeout:1000});
+    await expect(icons.first()).toBeVisible();
+    await expect(replies.first()).toHaveCSS('width','44px');
+    await expect(replies.first()).toHaveCSS('height','44px');
     await check('');
     const original=await page.locator('.m3-bubble').allTextContents();
     await editor.fill(first);
