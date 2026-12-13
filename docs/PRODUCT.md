@@ -41,6 +41,11 @@ The current handoff contract applies at every hour:
 
 During staffed hours, the UX may assert manager availability only when it is positively known. Otherwise, confirm only that the request was passed to the existing queue. Presentation never changes operator shifts or routing eligibility.
 
+The owner clarifications of September 29 and November 4, 2026 also protect
+the `bot_started` recovery event and entry attribution, quiet source reentry
+after a manager has replied, existing trip conditions and the physical shift
+interval. See [time and attribution rules](AGENT_TASKS.md#manager-time-and-attribution).
+
 ## Dialogue quality
 
 The bot should not ask again for information already supplied and should tolerate ordinary natural-language variants and common typos when deterministic recognition is safe.
@@ -98,36 +103,3 @@ Customer ↔ manager communication should support photo, video, audio/voice and 
 Do not change Yandex Metrica goals/counters or the existing lead-sending mechanism as part of product/refactor work unless the user explicitly requests that exact change.
 
 Do not automatically change manager shift state to improve queue health. Push health and working status are separate operational facts.
-
-
-## Owner correction — 2026-09-29
-
-Every explicit manager request (button or recognized text), and a non-hotel manager-first source, enters `waiting_manager` at any hour, before attempting a customer confirmation. Night hours affect response expectations only; phone is optional. Already waiting/manager-owned conversations keep ownership and do not receive duplicate queue events or push. Operator shifts and routing eligibility remain unchanged. This supersedes the older outside-hours self-service-only policy above.
-
-
-## Owner correction — quiet manager waiting (2026-09-29)
-
-After the initial manager-entry greeting, ordinary customer messages go to the existing manager/queue and trigger manager notification without a bot reply. This includes legacy phone-step conversations and typed phone numbers. Automatic five-minute phone offers are disabled; no scheduled bot followup should ask for a number while a manager is awaited. Explicit contact/manual-phone actions remain customer initiated. This supersedes the older automatic phone fallback policy.
-
-
-## Owner correction — one greeting per handoff (2026-09-29)
-
-A manager-source entry sends the initial concise greeting only when it creates a new handoff. Reopening a source link while already waiting or assigned is silent, including after a manager has replied. Preserve the genuine `bot_started` recovery event and entry attribution without changing ownership, queue or transcript. This supersedes the earlier acknowledgement on every source reentry. Night entry retains truthful working-hours wording.
-
-
-## Owner correction — hotel-channel needs first and Moscow time (2026-11-04)
-
-Hotel-channel and feed entries first establish the missing trip needs through the
-existing dialogue flow. They do not, by themselves, promise a manager or enter
-`waiting_manager`. Use the related publication as context, preserve the tourist's
-explicit conditions and ask only useful missing questions. A direct request for a
-manager still uses the existing immediate handoff; a waiting or assigned dialogue
-keeps its owner and quiet reentry behavior. When enough conditions are available,
-the qualifying flow uses the canonical manager handoff before confirming it.
-
-Manager-facing dates, task calendar days and user-visible event times use
-`Europe/Moscow`. Project a validated server recording receipt as an explicit instant
-when available; historical bare DATETIME values have mixed bases and must not be
-bulk-shifted or silently declared UTC. Preserve stored values and the original
-physical working interval, now expressed as 11:00–21:00 Moscow time. This does not
-change operator shifts, runtime server clocks or local travel departure/arrival times.
