@@ -50,7 +50,7 @@
   const examples=[
     ['Ирина','MAX','Добрый день! Хотим в Турцию в июне, двое взрослых и ребёнок. Желательно хороший пляж.','Ирина, здравствуйте! Подскажите, из какого города планируете вылет?','Из Москвы, ориентируемся на 200–220 тысяч.'],
     ['Александр','Telegram','Добрый день! Хотим отдохнуть вдвоём в мае.','Александр, добрый день! Давайте посмотрим подходящие направления.','Спасибо, посмотрим варианты.'],
-    ['Елена','MAX','Нам понравился первый вариант.','Елена, уточню, что для вас самое важное в отеле.','Можно ближе к морю?']
+    ['Елена','MAX','Нам понравился первый вариант.','Елена, уточню, что для вас самое важное в отеле.','Можно ближе к морю? А багаж входит?']
   ];
   const threads=[...document.querySelectorAll('[data-demo-thread]')];
   const threadList=document.querySelector('.m3-list');
@@ -580,6 +580,34 @@
   }
   const renderIdea=setupIdea();
 
+  // This deliberately handles one two-part demo message, never the live inbox.
+  const reminder=document.getElementById('m3-question-reminder');
+  function baggageAnswered(draft){
+    // Only accept direct answers. A question or a transfer allowance is inconclusive.
+    return draft.split(/[.!;\n]+/).some(sentence=>{
+      if(sentence.includes('?'))return false;
+      return sentence.split(',').some(part=>{
+        if(/трансфер|автобус|машин|ручной\s+багаж|багаж\s+ручной/.test(part))return false;
+        return /(?:^|[^а-я])багаж(?:\s+\d{1,2}\s*кг)?\s+(?:не\s+)?(?:включен[аоы]?|входит|оплачивается)(?![а-я]|\s+ли(?![а-я]))/.test(part)||
+          /(?:^|[^а-я])(?:включен[аоы]?|входит)\s+багаж(?![а-я])/.test(part)||
+          /(?:^|[^а-я])за багаж (?:нужно )?доплатить(?![а-я])/.test(part);
+      });
+    });
+  }
+  function renderReminder(blocked){
+    if(!reminder)return;
+    const question='А багаж входит?';
+    let quote='';
+    if(!blocked&&(replyTo===null||replyTo===2)&&examples[activeThread][4].endsWith(question)){
+      const draft=editor.value.toLowerCase().replace(/ё/g,'е');
+      if(/(?:^|[^а-я])(?:пляж|мор[еюя](?![а-я])|первой линии)/.test(draft)&&!baggageAnswered(draft)){
+        quote='«'+question+'»';
+      }
+    }
+    if(reminder.textContent!==quote)reminder.textContent=quote;
+    if(reminder.hidden===!!quote)reminder.hidden=!quote;
+  }
+
   // Keep these examples out of the searchable transcript until explicitly inserted.
   function setupPrompts(){
     if(!editor||!composer)return;
@@ -601,6 +629,7 @@
     row.append(editor,insert);
     function render(){
       const blocked=composing||!!interruptedReplacement();
+      renderReminder(blocked);
       const prompt=!blocked&&(replyTo===null||replyTo===2)?suggestions[activeThread]:'';
       if(body.dataset.view==='ideas'){
         const context=ideaContext();

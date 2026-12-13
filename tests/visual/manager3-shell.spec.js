@@ -700,6 +700,54 @@ test('Manager3 options return to the draft when only the question would fit',asy
 
 test.describe('Manager3 Ideas on touch screens',()=>{
   test.use({viewport:{width:390,height:420},hasTouch:true,colorScheme:'dark'});
+  test('keeps the second question near a partial answer only in its own draft',async({page,m3Server},testInfo)=>{
+    const {unexpected,errors}=await setup(page,m3Server);
+    const editor=page.locator('#m3-demo-draft');
+    const reminder=page.locator('#m3-question-reminder');
+    const beach='До пляжа пять минут пешком.';
+    await thread(page,2).tap();
+    await expect(reminder).toBeHidden();
+    await editor.fill('До метро пять минут пешком.');
+    await expect(reminder).toBeHidden();
+    await editor.fill(beach);
+    await expect(reminder).toHaveText('«А багаж входит?»',{timeout:1500});
+    await expect(reminder).toBeInViewport({ratio:1});
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue(beach);
+    await testInfo.attach('second-question',{body:await page.screenshot(),contentType:'image/png'});
+    for(const extra of ['Ручная кладь включена.', 'Ручной багаж включён.', 'Багаж входит в трансфер.', 'А багаж входит?', 'Багаж в автобусе бесплатно.', 'Уточню, входит ли багаж.', 'Завтрак включён, багаж уточню.']){
+      await editor.fill(beach+' '+extra);
+      await expect(reminder).toBeVisible();
+    }
+    for(const answer of ['В стоимость включён багаж.', 'Багаж не входит.', 'БАГАЖ 20 кг включен.', 'За багаж нужно доплатить.', 'Багаж включён, трансфер отдельно.', 'Ручная кладь и багаж включены.']){
+      await editor.fill(beach+' '+answer);
+      await expect(reminder).toBeHidden();
+    }
+    await editor.fill(beach);
+    await editor.dispatchEvent('compositionstart');
+    await expect(reminder).toBeHidden();
+    await editor.dispatchEvent('compositionend');
+    await expect(reminder).toBeVisible();
+    await replyButtons(page).first().tap();
+    await expect(reminder).toBeHidden();
+    await replyButtons(page).last().tap();
+    await expect(reminder).toBeVisible();
+    await back(page).tap();
+    await thread(page,0).tap();
+    await editor.fill(beach);
+    await expect(reminder).toBeEmpty();
+    await back(page).tap();
+    await thread(page,2).tap();
+    await expect(editor).toHaveValue(beach);
+    await expect(reminder).toBeVisible();
+    await editor.tap();
+    await editor.press('Control+a');
+    await editor.press('Backspace');
+    await expect(editor).toHaveValue('');
+    await expect(reminder).toBeEmpty();
+    await bounded(page);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
   test('question and options complete one quoted draft in a single undo step',async({page,m3Server},testInfo)=>{
     const {unexpected,errors}=await setup(page,m3Server);
     const editor=page.locator('#m3-demo-draft');
@@ -734,7 +782,7 @@ test.describe('Manager3 Ideas on touch screens',()=>{
     await both.tap();
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue(full);
-    await expect(page.locator('#m3-reply-excerpt')).toHaveText('Можно ближе к морю?');
+    await expect(page.locator('#m3-reply-excerpt')).toHaveText('Можно ближе к морю? А багаж входит?');
     await editor.press('Control+z');
     await expect(editor).toHaveValue(prefix);
     await editor.press('Control+Shift+z');
@@ -902,7 +950,7 @@ test.describe('Manager3 Ideas on touch screens',()=>{
     await page.getByRole('button',{name:'В черновик'}).tap();
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue(hint);
-    await expect(page.locator('#m3-reply-excerpt')).toHaveText('Можно ближе к морю?');
+    await expect(page.locator('#m3-reply-excerpt')).toHaveText('Можно ближе к морю? А багаж входит?');
     await expect(page.locator('.m3-bubble')).toHaveCount(3);
     await bounded(page);
     await back(page).tap();
@@ -1225,7 +1273,7 @@ test.describe('Manager3 ghost text on touch screens',()=>{
     await insert.tap();
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue(hint);
-    await expect(page.locator('#m3-reply-excerpt')).toHaveText('Можно ближе к морю?');
+    await expect(page.locator('#m3-reply-excerpt')).toHaveText('Можно ближе к морю? А багаж входит?');
     await expect(insert).toBeHidden();
     await expect(page.locator('.m3-bubble')).toHaveCount(3);
     expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
@@ -1974,7 +2022,7 @@ for(const width of [390,1440]){
     await clear();
     await expect(filter).toHaveCount(0);
     await expect(rows).toHaveCount(3);
-    await expect(thread(page,2)).toContainText('Можно ближе к морю?');
+    await expect(thread(page,2)).toContainText('Можно ближе к морю? А багаж входит?');
     await thread(page,1).click();
     await editor.fill('Локальный тест');
     await leave();

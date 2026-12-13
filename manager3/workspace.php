@@ -52,7 +52,7 @@ function manager3Render(string $css, string $js): void
         </div>
         <button type="button" class="m3-thread" data-demo-thread="0" aria-pressed="true"><span class="m3-avatar">И</span><span class="m3-thread-copy"><strong>Ирина</strong><span>Хотим в Турцию с ребёнком…</span></span><time>15:42</time></button>
         <button type="button" class="m3-thread" data-demo-thread="1" aria-pressed="false"><span class="m3-avatar">А</span><span class="m3-thread-copy"><strong>Александр</strong><span>Спасибо, посмотрим варианты.</span></span><time>14:18</time></button>
-        <button type="button" class="m3-thread" data-demo-thread="2" aria-pressed="false"><span class="m3-avatar">Е</span><span class="m3-thread-copy"><strong>Елена</strong><span>Можно ближе к морю?</span></span><time>12:05</time></button>
+        <button type="button" class="m3-thread" data-demo-thread="2" aria-pressed="false"><span class="m3-avatar">Е</span><span class="m3-thread-copy"><strong>Елена</strong><span>Можно ближе к морю? А багаж входит?</span></span><time>12:05</time></button>
       </aside>
       <section class="m3-chat" aria-label="Демонстрационная переписка">
         <header class="m3-chat-head"><button type="button" class="m3-back" aria-label="Вернуться к диалогам">‹</button><span class="m3-avatar" id="m3-chat-avatar">И</span><div><h2 id="m3-chat-name" tabindex="-1">Ирина</h2><p id="m3-chat-channel">MAX</p></div></header>
@@ -61,6 +61,7 @@ function manager3Render(string $css, string $js): void
         </div>
         <div class="m3-demo-editor">
           <label for="m3-demo-draft">Демо-черновик · не отправляется</label>
+          <span id="m3-question-reminder" role="status" hidden></span>
           <textarea id="m3-demo-draft" rows="2" maxlength="4000" autocomplete="off" spellcheck="false" placeholder="Только тестовый текст" aria-describedby="m3-demo-draft-note"></textarea>
           <div class="m3-demo-editor-note"><p id="m3-demo-draft-note">Не вводите данные клиентов.</p><a href="/manager2/">Открыть Manager2 <span aria-hidden="true">↗</span></a></div>
         </div>
