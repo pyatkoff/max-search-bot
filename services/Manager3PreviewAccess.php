@@ -28,14 +28,23 @@ final class Manager3PreviewAccess
             // another Manager request on filesystem reads or asset checksums.
             session_write_close();
             require_once $app.'/services/Manager3WorkspaceAssets.php';
-            require_once $app.'/manager3/workspace.php';
-            $release = Manager3WorkspaceAssets::active($app);
-            // Resolve exact asset URLs before emitting any HTML.
-            $css = Manager3WorkspaceAssets::href($app, 'manager3.css', $release);
-            $js = Manager3WorkspaceAssets::href($app, 'manager3.js', $release);
-            $readerCss = Manager3WorkspaceAssets::href($app, 'reader.css', null);
-            $readerJs = Manager3WorkspaceAssets::href($app, 'reader.js', null);
-            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') manager3Render($css, $js, $readerCss, $readerJs);
+            if (method_exists(Manager3WorkspaceAssets::class, 'previewUrls')) {
+                $urls = Manager3WorkspaceAssets::previewUrls($app);
+            } else {
+                // During a CORE update this request may still have the v1 class.
+                // Choose its API before resolution. Never retry a failed snapshot.
+                $release = Manager3WorkspaceAssets::active($app);
+                require_once $app.'/manager3/workspace.php';
+                $urls = [
+                    'manager3.css'=>Manager3WorkspaceAssets::href($app, 'manager3.css', $release),
+                    'manager3.js'=>Manager3WorkspaceAssets::href($app, 'manager3.js', $release),
+                    'reader.css'=>Manager3WorkspaceAssets::href($app, 'reader.css', null),
+                    'reader.js'=>Manager3WorkspaceAssets::href($app, 'reader.js', null),
+                ];
+            }
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') {
+                manager3Render($urls['manager3.css'], $urls['manager3.js'], $urls['reader.css'], $urls['reader.js']);
+            }
         } catch (Throwable $ignored) {
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             http_response_code(503);

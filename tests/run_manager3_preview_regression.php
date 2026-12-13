@@ -174,6 +174,38 @@ PHP);
     file_put_contents($legacyList,'broken');
     m3check($admitted($enter()),'malformed legacy list has no effect');
     $again=$login(7);$csrf=$again['json']['csrf'];$originalCookie=$cookie;
+    // The preview and asset classes can change on separate filesystem reads.
+    // Simulate the previous API only in the isolated loopback application.
+    $assetClass=$app.'/services/Manager3WorkspaceAssets.php';
+    $currentClass=file_get_contents($assetClass);
+    $olderApi=str_replace('function previewUrls(', 'function unavailablePreviewUrls(', $currentClass, $renamed);
+    m3check($renamed===1,'fixture removes only the new loader entry point');
+    $olderApi.="\nheader('X-Fixture-Loader: prior');\n";
+    $normalPage=$enter();
+    file_put_contents($assetClass,$olderApi);
+    try{
+        $mixed=$enter();
+        m3check(in_array('X-Fixture-Loader: prior',$mixed['headers'],true),'fixture reached the prior API');
+        m3check($admitted($mixed)&&$mixed['body']===$normalPage['body']&&$noStore($mixed)&&$released($mixed),
+            'prior loader returns identical bundled page under the current preview');
+        $head=$request('/manager/manager3-preview.php','HEAD');
+        m3check($head['status']===200&&$head['body']===''&&$noStore($head)&&$released($head),'prior loader accepts HEAD');
+        $accounts(null);
+        m3check($refused($enter()),'prior loader cannot serve a revoked account');
+        $accounts($admin);
+    }finally{file_put_contents($assetClass,$currentClass);}
+    // A refusal by the current resolver must not retry the prior API,
+    // even when the bundled assets would otherwise load successfully.
+    $throwing=str_replace('function previewUrls(', <<<'PHP'
+function previewUrls(string $app):array { throw new RuntimeException('fixture_refusal'); }
+    public static function unusedPreviewUrls(
+PHP, $currentClass);
+    file_put_contents($assetClass,$throwing);
+    try{
+        $failed=$enter();
+        m3check($failed['status']===503&&$released($failed)&&$noStore($failed)
+            &&!str_contains($failed['body'],'asset=reader.js'),'resolver refusal never retries the prior API');
+    }finally{file_put_contents($assetClass,$currentClass);}
     $css=Manager3WorkspaceAssets::href($app,'manager3.css',null);
     $r=$request($css);
     m3check($r['status']===200&&$r['body']===file_get_contents($app.'/manager3/assets/manager3.css'),'bundled static asset pinned to exact bytes');
@@ -208,9 +240,90 @@ PHP);
     m3check(Manager3WorkspaceAssets::active($app)===$v1,'independent current verifies manifest and assets');
     $r=$enter();m3check($admitted($r)&&str_contains($r['body'],$v1),'admitted shell pins active release');
     m3check($released($r),'shared session released before reading an independent release');
+    file_put_contents($assetClass,$olderApi);
+    try{
+        $mixed=$enter();
+        m3check($admitted($mixed)&&$mixed['body']===$r['body'],'prior loader keeps both active v1 links');
+        $held=fopen($releaseRoot.'/operation.lock','rb');
+        if(!$held||!flock($held,LOCK_EX|LOCK_NB))throw new RuntimeException('fixture_lock_failed');
+        try{m3check($enter()['status']===503,'prior loader still refuses a busy lock');}finally{fclose($held);}
+    }finally{file_put_contents($assetClass,$currentClass);}
     $v1url=Manager3WorkspaceAssets::href($app,'manager3.css',$v1);
     unlink($releaseRoot.'/current');symlink($releaseRoot.'/'.$v2,$releaseRoot.'/current');
     m3check(Manager3WorkspaceAssets::active($app)===$v2&&$request($v1url)['body']==='body{color:black}','old immutable URL survives current switch');
+    // A stylesheet package can only be used with the CORE it was tested against.
+    $styleFiles=['manager3.css'=>'.shell{color:red}', 'reader.css'=>'.inbox{color:blue}'];
+    $core=[];
+    foreach(['workspace.php','assets/manager3.js','manager3-reader.mjs','manager3-session.mjs',
+             'manager3-transport.mjs','manager3-inbox.mjs','manager3-start.mjs'] as $path){
+        $core['manager3/'.$path]=hash_file('sha256',$app.'/manager3/'.$path);
+    }
+    $styles=['schema'=>'anytour.manager3-ui.v2','base'=>str_repeat('b',40),'core'=>$core,
+             'assets'=>array_map(static fn($bytes)=>hash('sha256',$bytes),$styleFiles)];
+    $switch=static function(string $version)use($releaseRoot):void{
+        unlink($releaseRoot.'/current');
+        symlink($releaseRoot.'/'.$version,$releaseRoot.'/current');
+    };
+    $prepareStyles=static function(array $manifest)use($styleFiles,$releaseRoot,$switch):string{
+        $wire=json_encode($manifest,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $version=hash('sha256',$wire).'-'.hash('sha256',$manifest['base']);
+        $dir=$releaseRoot.'/'.$version;
+        mkdir($dir,0700);
+        file_put_contents($dir.'/manifest.json',$wire);
+        foreach($styleFiles as $name=>$bytes)file_put_contents($dir.'/'.$name,$bytes);
+        $switch($version);
+        return $version;
+    };
+    $styleVersion=$prepareStyles($styles);
+    $page=$enter();
+    m3check($admitted($page)&&$noStore($page)&&$released($page),'style package keeps private admission and releases the session');
+    $styleUrls=[];
+    foreach($styleFiles as $name=>$bytes){
+        $styleUrls[$name]='/manager3/assets/release.php?asset='.$name.'&release='.$styleVersion;
+        $response=$request($styleUrls[$name]);
+        m3check(str_contains(html_entity_decode($page['body']),$styleUrls[$name])&&$response['status']===200
+            &&$response['body']===$bytes&&in_array('Content-Type: text/css; charset=utf-8',$response['headers'],true),
+            'the same version serves exact stylesheet '.$name);
+    }
+    foreach(['manager3.js','reader.js'] as $js){
+        $bundled=Manager3WorkspaceAssets::href($app,$js,null);
+        m3check(str_contains(html_entity_decode($page['body']),$bundled)&&$request($bundled)['status']===200,
+            'styles leave JS on this CORE '.$js);
+        m3check($request('/manager3/assets/release.php?asset='.$js.'&release='.$styleVersion)['status']===404,
+            'style package cannot select JS '.$js);
+    }
+    $switch($v1);
+    $restored=$enter();
+    m3check($admitted($restored)&&str_contains($restored['body'],$v1)&&
+        str_contains(html_entity_decode($restored['body']),Manager3WorkspaceAssets::href($app,'reader.css',null)),
+        'rollback restores v1 shell and CORE inbox CSS');
+    m3check($request('/manager3/assets/release.php?asset=reader.css&release='.$v1)['status']===404,
+        'v1 cannot select inbox CSS');
+    foreach($styleUrls as $name=>$url){
+        m3check($request($url)['body']===$styleFiles[$name],'pinned CSS survives rollback '.$name);
+    }
+    $switch($styleVersion);
+    foreach(array_keys($core) as $path){
+        $original=file_get_contents($app.'/'.$path);
+        file_put_contents($app.'/'.$path,$original."\n");
+        $bad=$enter();
+        m3check($bad['status']===503&&$noStore($bad)&&$released($bad),'incompatible CORE refuses styles '.$path);
+        file_put_contents($app.'/'.$path,$original);
+    }
+    m3check($admitted($enter()),'original CORE accepts the same styles again');
+    $readerPath=$releaseRoot.'/'.$styleVersion.'/reader.css';
+    file_put_contents($readerPath,'changed');
+    m3check($enter()['status']===503&&$request($styleUrls['reader.css'])['status']===404,
+        'present invalid reader CSS refuses the whole preview');
+    $invalid=$styles;
+    unset($invalid['core']['manager3/manager3-start.mjs']);
+    $prepareStyles($invalid);
+    m3check($enter()['status']===503,'incomplete CORE contract refuses');
+    $invalid=$styles;
+    $invalid['assets']['manager3.js']=hash('sha256','void 0');
+    $prepareStyles($invalid);
+    m3check($enter()['status']===503,'unexpected script in style manifest refuses');
+    $switch($v2);
     file_put_contents($releaseRoot.'/'.$v2.'/manager3.js','tampered');
     $failed=$enter();
     m3check($failed['status']===503,'present corrupt release refuses preview instead of silently switching');

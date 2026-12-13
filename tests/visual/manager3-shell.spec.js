@@ -1454,24 +1454,38 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,inbox}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,inbox,styles}={}) {
   const origin='https://manager.invalid';
+  const {html,assets}=JSON.parse(execFileSync('php',['-r',`
+    require 'services/Manager3WorkspaceAssets.php';
+    $app=$argv[1];
+    $files=['manager3.css','manager3.js','reader.css','reader.js'];
+    if($app===''){
+      $app=getcwd();
+      require 'manager3/workspace.php';
+      foreach($files as $name)$urls[$name]=Manager3WorkspaceAssets::href($app,$name,null);
+    }else{
+      $urls=Manager3WorkspaceAssets::previewUrls($app);
+    }
+    foreach($files as $name){
+      $url=$urls[$name];
+      parse_str(parse_url($url,PHP_URL_QUERY),$q);
+      $assets[$name]=[$url,Manager3WorkspaceAssets::asset($app,$q['release'],$q['asset'],$q['sha']??'')];
+    }
+    ob_start();
+    manager3Render(...array_map(fn($name)=>$argv[2].$urls[$name],$files));
+    echo json_encode(['html'=>ob_get_clean(),'assets'=>$assets],JSON_THROW_ON_ERROR);
+  `,styles?.app??'',origin],{cwd:root,encoding:'utf8'}));
   const files=new Map();
   for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
-    const [href,body]=JSON.parse(execFileSync('php',['-r',`
-      require 'services/Manager3WorkspaceAssets.php';
-      $url=Manager3WorkspaceAssets::href(getcwd(),$argv[1],null);
-      parse_str(parse_url($url,PHP_URL_QUERY),$q);
-      echo json_encode([$url,Manager3WorkspaceAssets::asset(getcwd(),$q['release'],$q['asset'],$q['sha'])],JSON_THROW_ON_ERROR);
-    `,file],{cwd:root,encoding:'utf8'}));
+    const [href,body]=assets[file];
     const url=new URL(href,origin);
-    expect(crypto.createHash('sha256').update(body).digest('hex')).toBe(url.searchParams.get('sha'));
+    const versioned=styles&&file.endsWith('.css');
+    expect(url.searchParams.get('release')).toBe(versioned?styles.version:'bundled');
+    expect(crypto.createHash('sha256').update(body).digest('hex')).toBe(
+      versioned?styles.hashes[file]:url.searchParams.get('sha'));
     files.set(file,{url:url.href,body,contentType:file.endsWith('.js')?'application/javascript':'text/css'});
   }
-  const html=execFileSync('php',['-r',`
-    require 'manager3/workspace.php';
-    manager3Render($argv[1],$argv[2],$argv[3],$argv[4]);
-  `,...Array.from(files.values(),file=>file.url)],{cwd:root,encoding:'utf8'});
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
   const messages=Array.from({length:size},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Сообщение '+i,created_at:new Date(Date.now()-messageAge).toISOString().replace(/\.\d{3}Z$/,'Z')}));
@@ -1500,6 +1514,44 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.length??1);
   return {calls,errors,size};
 }
+
+base('Manager3 reads both styles from one version while CORE opens the conversation',async({page},testInfo)=>{
+  const home=testInfo.outputPath('style-fixture');
+  const app=path.join(home,'app');
+  fs.mkdirSync(app,{recursive:true});
+  const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+  const core={};
+  for(const file of ['manager3/workspace.php','manager3/assets/manager3.js',
+    ...['reader','session','transport','inbox','start'].map(name=>'manager3/manager3-'+name+'.mjs')]){
+    const bytes=fs.readFileSync(path.join(root,file));
+    core[file]=hash(bytes);
+    fs.mkdirSync(path.dirname(path.join(app,file)),{recursive:true});
+    fs.writeFileSync(path.join(app,file),bytes);
+  }
+  const css={
+    'manager3.css':fs.readFileSync(path.join(root,'manager3/assets/manager3.css'),'utf8')+'\nbody{--shell-proof:ready}',
+    'reader.css':fs.readFileSync(path.join(root,'manager3/manager3-inbox.css'),'utf8')+'\n.m3in-row{--inbox-proof:ready}'
+  };
+  const hashes=Object.fromEntries(Object.entries(css).map(([name,body])=>[name,hash(body)]));
+  const revision='b'.repeat(40);
+  const wire=JSON.stringify({schema:'anytour.manager3-ui.v2',base:revision,core,assets:hashes});
+  const version=hash(wire)+'-'+hash(revision);
+  const registry=path.join(home,'max-search-bot-private-logs','manager3-ui-releases');
+  const dir=path.join(registry,version);
+  fs.mkdirSync(dir,{recursive:true});
+  fs.writeFileSync(path.join(dir,'manifest.json'),wire);
+  for(const [name,bytes] of Object.entries(css))fs.writeFileSync(path.join(dir,name),bytes);
+  fs.writeFileSync(path.join(registry,'operation.lock'),'');
+  fs.symlinkSync(dir,path.join(registry,'current'));
+  const {calls,errors}=await openCoreInbox(page,null,{styles:{app,version,hashes},messageAge:180000});
+  const row=page.locator('.m3in-row');
+  await expect(page.locator('body')).toHaveCSS('--shell-proof','ready');
+  await expect(row).toHaveCSS('--inbox-proof','ready');
+  await row.click();
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость');
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
 
 for(const target of ['heading','settings','dismissed settings','back','back on refresh','row']) {
   base('Manager3 retains focus after a delayed chat read: '+target,async({page})=>{
