@@ -3291,3 +3291,99 @@ base('Manager3 formats one Moscow minute once while retaining each exact instant
   expect(await stamps.evaluateAll(nodes=>new Set(nodes.map(node=>node.dateTime)).size)).toBe(200);
   expect(await page.evaluate(()=>reads)).toEqual([1]);
 });
+
+for(const width of [320,1080]){
+  base('Manager3 shows the matching price inside long inbox previews at '+width,async({page})=>{
+    await openInbox(page,width);
+    const intro='İзмир   '+('Дубаи\u0306  🌴 Варианты вылета на двоих. '.repeat(5));
+    const original=intro+'Цена не 125\u202f000 ₽, а 130 000 ₽';
+    await page.evaluate(({intro,original})=>{
+      window.rows=[
+        {...rows[0],last_preview_text:original},
+        {...rows[1],channel:'telegram',last_preview_text:intro+'https://example.org/очень-длинная-ссылка-на-подборку/123456 Итого 125 000 ₽ за тур'},
+        {...rows[2],display_name:'Заявка 125 000 ₽',last_preview_text:intro+'Есть вопрос'}
+      ];
+    },{intro,original});
+    await page.locator('.m3in-refresh').click();
+    const list=page.locator('.m3in-row'), previews=list.locator('.m3in-preview');
+    const search=page.locator('.m3in-search');
+    await expect(list).toHaveCount(3);
+    const height=await list.first().evaluate(el=>el.offsetHeight);
+    const priceVisible=()=>previews.first().evaluate(node=>{
+      const text=node.firstChild, i=text.data.indexOf('125');
+      if(i<0)return false;
+      const range=document.createRange();
+      range.setStart(text,i);
+      range.setEnd(text,text.data.indexOf('₽',i)+1);
+      const hit=range.getBoundingClientRect(), box=node.getBoundingClientRect();
+      return hit.width>0 && hit.left>=box.left-1 && hit.right<=box.right+1;
+    });
+    expect(await priceVisible()).toBe(false);
+    await search.fill('125 000 ₽');
+    await expect(list.locator('strong')).toHaveText(['Гость 1','Гость 2','Заявка 125 000 ₽']);
+    expect(await priceVisible()).toBe(true);
+    expect(await previews.first().textContent()).toContain('не 125\u202f000 ₽, а 130 000 ₽');
+    expect(await previews.nth(2).textContent()).toBe(intro+'Есть вопрос');
+    expect(await list.first().evaluate(el=>el.offsetHeight)).toBe(height);
+    await search.fill('000 ₽');
+    expect(await previews.first().textContent()).toContain('не 125\u202f000 ₽');
+    await search.fill('000 ₽x');
+    await expect(list).toHaveCount(0);
+    await search.fill('000 ₽');
+    expect(await priceVisible()).toBe(true);
+    await page.locator('.m3in-channel').selectOption('telegram');
+    await expect(previews).toHaveCount(1);
+    expect(await previews.first().textContent()).toContain('Итого 125 000 ₽');
+    await search.fill('125 000 ₽');
+    expect(await priceVisible()).toBe(true);
+    await search.fill('');
+    await page.locator('.m3in-channel').selectOption('');
+    expect(await previews.first().textContent()).toBe(original);
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+  });
+}
+
+base('Manager3 tracks a matching destination inside the same row across edits and reload',async({page})=>{
+  await openInbox(page,390);
+  const intro='Дубровник. '+('Е\u0308лка   İ 🌊 '.repeat(10));
+  const original=intro+'Едем в Дубаи\u0306‑Марину <b>в мае</b>';
+  await page.evaluate(original=>{window.rows=[{...rows[0],last_preview_text:original}];},original);
+  await page.locator('.m3in-refresh').click();
+  const search=page.locator('.m3in-search'),preview=page.locator('.m3in-preview');
+  await expect(preview).toHaveCount(1);
+  await search.fill('дуб');
+  expect(await preview.textContent()).toBe(original);
+  await search.fill('дубай-м');
+  expect(await preview.textContent()).toMatch(/^… .*Едем в Дубаи\u0306‑Марину <b>в мае<\/b>$/);
+  await expect(preview.locator('b')).toHaveCount(0);
+  await search.fill('дуб');
+  expect(await preview.textContent()).toBe(original);
+  await search.fill('дубай-м');
+  await page.evaluate(()=>{rows[0].last_preview_text='Дубай-Марина с завтраком';});
+  await page.locator('.m3in-refresh').click();
+  await expect(preview).toHaveText('Дубай-Марина с завтраком');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([3,[]]);
+});
+
+base('Manager3 keeps a refusal near the matching price inside a cropped preview',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    const intro='Добрый день. Высылаю ещё несколько вариантов на двоих. ';
+    window.rows=['Мы с мужем не готовы платить 125 000 ₽',
+      'с 01.01.2027 до 12.01.2027 125 000 ₽ за тур',
+      'Не подходит. Ищем тур до 1 125 000 ₽ на всех',
+      'Мой ответ «Не готовы платить 125 000 ₽ за ночь»']
+      .map((text,i)=>({...rows[i],last_preview_text:intro+text}));
+  });
+  await page.locator('.m3in-refresh').click();
+  const results=page.locator('.m3in-preview');
+  await expect(results).toHaveCount(4);
+  for(const q of ['125','000 ₽']){
+    await page.locator('.m3in-search').fill(q);
+    await expect(results.first()).toContainText('не готовы платить 125 000 ₽',{timeout:1000});
+    await expect(results.nth(1)).toHaveText('… до 12.01.2027 125 000 ₽ за тур');
+    await expect(results.nth(2)).toContainText('до 1 125 000 ₽ на всех');
+    await expect(results.last()).toContainText('«Не готовы платить 125 000 ₽ за ночь»');
+  }
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});

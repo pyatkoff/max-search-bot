@@ -180,7 +180,41 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
     return item;
   }
-  function matchesQuery(row,q) {
+  // A one-line preview can hide the only reason this row matched. Keep
+  // a little context and never begin in the middle of a word or price.
+  function previewExcerpt(text,fields,hit) {
+    if (fields.hit===hit) return fields.excerpt;
+    const prefix=fields.preview.slice(0,hit);
+    let cut=0,skip=0,negative=false;
+    for (const word of prefix.matchAll(/\S+/gu)) {
+      const token=word[0],end=word.index+token.length;
+      // Keep the word containing the hit and some nearby context. A
+      // preceding URL should not push the match off the right edge.
+      if (end===hit || (end>hit-8 && hit-word.index<=16)) break;
+      skip++;
+      // Keep a refusal through the rest of its sentence, even when a
+      // narrower query lands on the second group of digits in an amount.
+      if (/^[«“"(]?(?:не|ни|без|нет|нельзя)[,:]?$/u.test(token)) negative=true;
+      if (/[.!?;]$/u.test(token)) negative=false;
+      if (!negative && !/^(?:от|до|минус|[-−+]|[^\d/]*\d+)$/u.test(token)) cut=skip;
+    }
+    // Normalisation can shrink or expand letters and spaces. Count words
+    // instead of slicing the original at a normalized UTF-16 offset.
+    let excerpt=text;
+    if (cut) {
+      for (const word of text.matchAll(/\S+/gu)) {
+        if (!cut) {
+          excerpt='… '+text.slice(word.index);
+          break;
+        }
+        cut--;
+      }
+    }
+    fields.hit=hit;
+    fields.excerpt=excerpt;
+    return excerpt;
+  }
+  function matchesQuery(row,q,excerpts) {
     // A contact suffix and the start of a message must not form a price.
     let fields=searchText.get(row);
     if (!fields) {
@@ -189,7 +223,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     if (fields.name.includes(q)) return true;
     fields.preview??=normalize(row.preview);
-    return fields.preview.includes(q);
+    const hit=fields.preview.indexOf(q);
+    if (hit<0) return false;
+    // Short prefixes already fit most rows. Leave them and name matches intact.
+    if (hit>=20) excerpts.set(row,previewExcerpt(row.preview,fields,hit));
+    return true;
   }
   function searchRows() {
     const q=normalize(search.value);
@@ -212,9 +250,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     } else {
       previousFilter=null;
     }
+    const excerpts=new Map();
     const found=selectedChannel || q ? source.filter(row=>
-      (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q))) : rows;
-    return {channel:selectedChannel,query:q,found};
+      (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q,excerpts))) : rows;
+    return {channel:selectedChannel,query:q,found,excerpts};
   }
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
@@ -233,9 +272,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const top=list.scrollTop;
       if (top>0) missedPosition={query:prior.query,top,width:list.clientWidth};
     }
-    // Both filters keep server order, so only entering and leaving rows need DOM changes.
+    // Keep the ranked buttons and only replace a preview when its excerpt changes.
     const next=new Map();
-    for (const row of matches) next.set(row,visible.get(row) || createRow(row));
+    for (const row of matches) {
+      const existing=visible.get(row);
+      const item=existing || createRow(row);
+      const excerpt=lastFilter.excerpts.get(row);
+      if (excerpt!==(existing && prior.excerpts.get(row))) {
+        item.lastElementChild.textContent=excerpt ?? row.preview;
+      }
+      next.set(row,item);
+    }
     for (const [row,item] of visible) if (!next.has(row)) item.remove();
     let cursor=list.firstChild;
     for (const item of next.values()) {
