@@ -158,8 +158,15 @@ $rows=static function(int $chat)use($pdo):array {
     $q=$pdo->prepare('SELECT * FROM runtime_dialogue_state WHERE chat_id=? ORDER BY id');
     $q->execute([(string)$chat]);return $q->fetchAll();
 };
-$withoutPending=static function(array $rows): array {
-    foreach ($rows as &$row) if ((int)$row['status_id']===MaxSearchApi::$statusStart) {
+$withoutPending=static function(array $rows,array $before=[]): array {
+    foreach ($rows as $i=>&$row) if ((int)$row['status_id']===MaxSearchApi::$statusStart) {
+        // Migration 022 updates the start row's clock when its metadata changes.
+        // Compare every other column and row, including their original clocks.
+        if (isset($before[$i]['updated_at'],$row['updated_at'])
+            && $before[$i]['id']===$row['id'] && $before[$i]['value_text']!==$row['value_text']
+            && $row['updated_at']>$before[$i]['updated_at']) {
+            $row['updated_at']=$before[$i]['updated_at'];
+        }
         $context=TripContextMetadataPolicy::fromStartValue($row['value_text']);
         unset($context['pending_budget']);
         $row['value_text']=TripContextMetadataPolicy::toStartValue($context);
@@ -176,13 +183,18 @@ foreach (['max','telegram'] as $index=>$platform) {
     abCheck('real optional prompt precedes clarification: '.$platform,OptionalBudgetPromptService::sendIfMissing($clarificationChat),true);
     foreach ([''=>'До73','menu'=>'до 64'] as $mode=>$text) {
         MaxSearchApi::setEditMode($clarificationChat,$mode);
+        if ($useMysql) {
+            // Exercise the cross-second case deterministically without sleeping.
+            $pdo->prepare("UPDATE runtime_dialogue_state SET updated_at='2001-01-01 00:00:00' WHERE chat_id=? AND status_id=?")
+                ->execute([(string)$clarificationChat,MaxSearchApi::$statusStart]);
+        }
         $before=$rows($clarificationChat);$sentBefore=count($messenger->sent);
         $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-unitless-'.$mode,$text));
         $amount=$mode===''?73:64;
         abCheck('unitless ceiling asks one clarification: '.$platform.'/'.$mode,array_column(array_slice($messenger->sent,$sentBefore),1),
             ["До $amount — в каких единицах и валюте? Это на всех или на человека?"]);
         abCheck('unitless ceiling changes only the pending question: '.$platform.'/'.$mode,
-            [$withoutPending($rows($clarificationChat)),MaxSearchApi::getEditMode($clarificationChat),
+            [$withoutPending($rows($clarificationChat),$before),MaxSearchApi::getEditMode($clarificationChat),
                 ConversationStateRepository::contextMetadataSnapshot($clarificationChat)['context']['pending_budget']??null],
             [$withoutPending($before),$mode,['amount'=>$amount]]);
         abCheck('original budget parser still rejects unitless ceiling: '.$platform.'/'.$mode,NeedValueResolver::resolve('budget',$text)['recognized'],false);
@@ -199,7 +211,7 @@ foreach (['max','telegram'] as $index=>$platform) {
     $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-budget-skip','Не знаю'));
     abCheck('optional refusal keeps its original acknowledgement: '.$platform,str_contains(end($messenger->sent)[1],'бюджет пока не фиксируем'),true);
     abCheck('optional refusal clears only the pending question and sends once: '.$platform,
-        [$withoutPending($rows($clarificationChat)),count($messenger->sent),isset(ConversationStateRepository::contextMetadataSnapshot($clarificationChat)['context']['pending_budget'])],
+        [$withoutPending($rows($clarificationChat),$before),count($messenger->sent),isset(ConversationStateRepository::contextMetadataSnapshot($clarificationChat)['context']['pending_budget'])],
         [$withoutPending($before),$sentBefore+1,false]);
     $say=static function(string $text) use($controller,$platform,$clarificationChat,$messenger):string {
         $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-'.count($messenger->sent),$text));
