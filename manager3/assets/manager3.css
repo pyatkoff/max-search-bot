@@ -116,6 +116,10 @@
 .m3-answer-preview{min-width:0;width:100%}
 .m3-fare-steps{display:flex;align-items:center;gap:12px;justify-content:space-between;margin-bottom:6px;font-size:14px;font-variant-numeric:tabular-nums}
 .m3-fare-steps button{min-width:44px;margin:0;font-size:18px}
+.m3-fare-steps>div{flex:1;position:relative;text-align:center}
+.m3-fare-steps .m3-fare-jump{width:100%;text-align:center;font-size:14px;padding:2px 4px}
+.m3-fare-jump:has(+span:not([hidden])){padding-bottom:20px}
+#m3-fare-position{position:absolute;inset:auto 0 2px;pointer-events:none;font-size:12px}
 .m3-answer-preview mark[aria-current=true]{outline:2px solid var(--focus);outline-offset:1px}
 .m3-answer-preview p{margin:0 0 6px;padding:12px 14px;max-height:34vh;overflow:auto;background:var(--own);border-radius:14px 14px 4px 14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
 .m3-options button:disabled{cursor:default;color:var(--muted);background:var(--soft);text-decoration:none}

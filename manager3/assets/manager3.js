@@ -356,6 +356,7 @@
           const before=phrase.slice(0,cue).trimEnd();
           const start=cue>40?before.lastIndexOf(' ')+1:0;
           const mark=document.createElement('mark');
+          mark.dataset.start=String(match.index+start);
           mark.textContent=phrase.slice(start);
           reply.append(draft.slice(offset,match.index+start),mark);
           offset=match.index+match[0].length;
@@ -444,7 +445,43 @@
       });
       return button;
     }
-    steps.append(stepButton('Предыдущая фраза','↑',-1),position,stepButton('Следующая фраза','↓',1));
+    const prev=stepButton('Предыдущая фраза','↑',-1);
+    const next=stepButton('Следующая фраза','↓',1);
+    const jump=document.createElement('button');
+    jump.type='button';
+    jump.className='m3-fare-jump';
+    jump.setAttribute('aria-controls',editor.id);
+    jump.setAttribute('aria-label','К фразе в черновике');
+    position.id='m3-fare-position';
+    jump.setAttribute('aria-describedby',title.id+' '+position.id);
+    jump.textContent='К фразе';
+    const destination=document.createElement('div');
+    destination.append(jump,position);
+    steps.append(prev,destination,next);
+    // Native Enter activates the button on keydown. Its repeats now target the editor.
+    let justJumped=false;
+    onEditor('keydown',event=>{
+      if(justJumped&&event.repeat&&event.key==='Enter'&&!event.isComposing&&event.keyCode!==229)event.preventDefault();
+      else justJumped=false;
+    });
+    for(const type of ['keyup','blur'])onEditor(type,()=>{justJumped=false});
+    onDraftAction(jump,()=>marks[index],()=>{
+      const mark=marks[index];
+      if(!mark||composing||!answer.open||steps.hidden||card.hidden||body.dataset.view!=='ideas')return;
+      const {id,draft}=ideaContext();
+      const start=Number(mark.dataset.start);
+      // The same sentence can appear twice. Use the offset in the exact reviewed draft.
+      if(optionPreview?.id!==id||optionPreview.draft!==draft||!draft.startsWith(mark.textContent,start)){
+        closeAnswerPreview();
+        return;
+      }
+      openDraft('');
+      if(activeThread!==id||editor.value!==draft||document.activeElement!==editor)return;
+      enteringSelection=null;
+      justJumped=true;
+      editor.setSelectionRange(start,start);
+      revealCaret();
+    });
     answer.append(caption,check,steps,reply);
     const pane=empty.closest('.m3-ideas');
     let paneTop=0,replyTop=0;
@@ -479,7 +516,7 @@
       index=(target+marks.length)%marks.length;
       const current=marks[index];
       current.setAttribute('aria-current','true');
-      if(!steps.hidden)position.textContent=(index+1)+' из '+marks.length;
+      position.textContent=position.hidden?'':(index+1)+' из '+marks.length;
       revealPhrase();
       addEventListener('resize',resizePreview);
     }
@@ -511,7 +548,8 @@
       fares.highlight(reply,draft);
       reply.append(combined||selected);
       marks=[...reply.querySelectorAll('mark')];
-      steps.hidden=marks.length<2;
+      steps.hidden=!marks.length;
+      prev.hidden=next.hidden=position.hidden=marks.length<2;
       focusPhrase(index);
     }
     answer.addEventListener('toggle',showAnswer);
@@ -928,6 +966,28 @@
   }
   const renderReply=setupReplies();
 
+  // Measure only on explicit navigation or collapse, never while typing.
+  // Keep the suffix in the line flow so a word can still wrap at the caret.
+  function revealCaret(){
+    if(editor.scrollHeight<=editor.clientHeight)return;
+    const caret=editor.selectionDirection==='backward'?editor.selectionStart:editor.selectionEnd;
+    const measure=document.createElement('div'),marker=document.createElement('span');
+    measure.className='m3-caret-measure';
+    measure.style.width=editor.clientWidth+'px';
+    measure.textContent=editor.value.slice(0,caret);
+    marker.textContent=editor.value.slice(caret)||'\u200b';
+    measure.appendChild(marker);
+    editor.after(measure);
+    try{
+      const style=getComputedStyle(editor);
+      const point=marker.getClientRects()[0]||marker.getBoundingClientRect();
+      const top=point.top-measure.getBoundingClientRect().top-parseFloat(style.paddingTop);
+      const bottom=top+parseFloat(style.lineHeight)+parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+      if(top<editor.scrollTop)editor.scrollTop=top;
+      else if(bottom>editor.scrollTop+editor.clientHeight)editor.scrollTop=bottom-editor.clientHeight;
+    }finally{measure.remove()}
+  }
+
   function setupEditorSize(){
     const label=document.querySelector('label[for="m3-demo-draft"]');
     if(!editor||!label)return;
@@ -944,27 +1004,6 @@
       toggle.setAttribute('aria-label',toggle.textContent+' редактор');
       toggle.setAttribute('aria-expanded',String(expanded));
       editor.classList.toggle('m3-expanded',expanded);
-    }
-    // Only measure a moved caret on collapse, never while typing. Keep the
-    // suffix in the same line flow so a word can still wrap at the caret.
-    function revealCaret(){
-      if(editor.scrollHeight<=editor.clientHeight)return;
-      const caret=editor.selectionDirection==='backward'?editor.selectionStart:editor.selectionEnd;
-      const measure=document.createElement('div'),marker=document.createElement('span');
-      measure.className='m3-caret-measure';
-      measure.style.width=editor.clientWidth+'px';
-      measure.textContent=editor.value.slice(0,caret);
-      marker.textContent=editor.value.slice(caret)||'\u200b';
-      measure.appendChild(marker);
-      editor.after(measure);
-      try{
-        const style=getComputedStyle(editor);
-        const point=marker.getClientRects()[0]||marker.getBoundingClientRect();
-        const top=point.top-measure.getBoundingClientRect().top-parseFloat(style.paddingTop);
-        const bottom=top+parseFloat(style.lineHeight)+parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
-        if(top<editor.scrollTop)editor.scrollTop=top;
-        else if(bottom>editor.scrollTop+editor.clientHeight)editor.scrollTop=bottom-editor.clientHeight;
-      }finally{measure.remove()}
     }
     onEditor('input',()=>{compactAnchor=null});
     toggle.addEventListener('focus',keepChatVisible);
