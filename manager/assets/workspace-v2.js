@@ -74,7 +74,22 @@ async function request(url,action,data={},options={}){
   if(S.logoutPending)throw new Error('logout_pending');
   if(S.authExpired){showAuthRecovery();throw new Error('unauthorized')}
   const generation=S.authGeneration;
+  // Lifecycle actions pass their own signal covering both the write and refresh.
+  const inboxList=action==='list'&&['pipeline-api.php','api.php','personal-workspace-api.php'].includes(url);
+  if(!options.signal&&(inboxList||(url==='api.php'&&(action==='detail'||action==='me')))){
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    return boundedRead(post(url,action,data,{signal:controller?.signal}),generation,controller,options);
+  }
   return readResponse(post(url,action,data,options),generation,options);
+}
+async function boundedRead(response,generation,controller,options={}){
+  let timer,expired=false;
+  const bounded={...options,isCurrent:r=>!expired&&(!options.isCurrent||options.isCurrent(r))};
+  try{
+    // Include body parsing and revoke late responses before auth handling.
+    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(new Error('workspace_read_timeout'));controller?.abort()},20000)});
+    return await Promise.race([readResponse(response,generation,bounded),deadline]);
+  }finally{clearTimeout(timer)}
 }
 function post(url,action,data,options){
   return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action,csrf:S.csrf,...data}),...(options.signal?{signal:options.signal}:{})});
@@ -321,7 +336,7 @@ async function boot(){
     const firstRead=initialIdentity;
     initialIdentity=null;
     const generation=firstRead?.generation??S.authGeneration;
-    const me=await (firstRead?readResponse(firstRead.response,generation):api('me')).catch(()=>null);
+    const me=await (firstRead?boundedRead(firstRead.response,generation,firstRead.controller):api('me')).catch(()=>null);
     if(generation!==S.authGeneration)return;
     if(!me?.ok){if(!S.authExpired)showStartupFailure();return}
     await resumeAuthenticated(me);
@@ -330,10 +345,11 @@ async function boot(){
 }
 // Start only the first identity read while the Manager2 feature scripts load.
 if(document.currentScript?.hasAttribute('data-early-identity')){
-  const response=post('api.php','me',{},{});
+  const controller=typeof AbortController==='function'?new AbortController():null;
+  const response=post('api.php','me',{},{signal:controller?.signal});
   // A fast rejection is consumed by boot's normal retry UI once modules are ready.
   response.catch(()=>{});
-  initialIdentity={response,generation:S.authGeneration};
+  initialIdentity={response,controller,generation:S.authGeneration};
 }
 window.WorkspaceV2={S,$,esc,api,pipe,request,notificationEvents,statusText,outcomeText,formatWait,val,tripField,boot,logout,showFatal,showAuthRecovery,showStartupFailure,openNotificationConversation,discardNotificationIntent,whenCatalogReady:()=>catalogReady};
 })();

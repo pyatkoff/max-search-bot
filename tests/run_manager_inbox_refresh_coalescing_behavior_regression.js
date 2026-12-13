@@ -102,6 +102,49 @@ test('automatic cycle remains coalesced until visible-conversation refresh compl
   assert.equal(lists(h).length,before+2);
 });
 
+for(const [endpoint,action] of [
+  ['pipeline-api.php','list'],['api.php','detail'],['api.php','list'],['personal-workspace-api.php','list']
+])test('stalled '+endpoint+' '+action+' releases automatic refresh and ignores late authentication errors',async()=>{
+  const deadlines=new Set(),pending=deferred();
+  const h=createHarness({inbox:true,clock:{
+    setTimeout(fn,ms){if(ms===20000)deadlines.add(fn);return fn;},
+    clearTimeout(fn){deadlines.delete(fn);}
+  }});
+  await h.start();await h.draft('Keep the mobile draft');
+  const inbox=h.window.WorkspaceV2Inbox,generation=h.W.S.authGeneration;
+  const fallback=endpoint==='api.php'&&action==='list';
+  if(fallback)h.W.S.queue='mine';
+  if(endpoint==='personal-workspace-api.php'){
+    h.loadAsset('workspace-v2-personal-workspace.js');
+    const state={tabs:[{id:7,kind:'group',group_label_id:9,name:'Group',queue:'mine'}],
+      labels:[{id:9,name:'Group'}],members:{9:[101]},pins:[],settings:{start_tab:'tab:7'}};
+    h.setHook((url,r)=>r.action==='snapshot'?response({ok:true,version:1,state}):null);
+    assert.equal(await h.window.WorkspaceV2PersonalWorkspace.activate(h.W.S.manager.id),true);
+  }
+  let signal,stalled=true;
+  h.setHook((url,request,options)=>{
+    if(fallback&&url==='pipeline-api.php'&&request.action==='list')return response({ok:false},503);
+    if(!stalled)return request.action==='list'?response({ok:true,conversations:rows(101)}):null;
+    if(request.action!==action||url!==endpoint)return null;
+    signal=options.signal;
+    // Drop the connection before headers or while reading the JSON body.
+    return action==='list'?pending.promise:{ok:false,status:403,json:()=>pending.promise};
+  });
+  assert.equal(inbox.autoRefresh(true),true);await flush();
+  assert.equal(inbox.autoRefresh(true),false);
+  for(const fire of [...deadlines])fire();
+  await flush();
+  stalled=false;
+  const before=h.calls.length;
+  assert.equal(inbox.autoRefresh(true),true,'a fresh cycle can start after 20 seconds');await flush();
+  assert.equal(signal.aborted,true);
+  assert.ok(h.calls.slice(before).some(r=>r.url===endpoint&&r.action===action));
+  assert.equal(deadlines.size,0);
+  pending.resolve(action==='list'?response({},401):{ok:false,error:'csrf'});await flush();
+  assert.equal(h.W.S.authGeneration,generation);assert.equal(h.W.S.authExpired,false);
+  assert.deepEqual(renderedIds(h),[101]);assert.equal(h.ids.get('replyText').value,'Keep the mobile draft');
+});
+
 for(const failure of ['http','network','conversation'])test('automatic guard clears after '+failure+' failure',async()=>{
   const h=await setup();let transcriptRefreshes=0;
   h.C.refreshVisible=async()=>{transcriptRefreshes++;if(failure==='conversation')throw new Error('Synthetic transcript outage');return true;};

@@ -267,6 +267,45 @@ test('authenticated session expiry asks to sign in again and keeps the recovery 
   assert.equal(hidden(h),true);assertNoMutations(h);
 });
 
+for(const scenario of ['stay','back','back during refresh','back with unknown result'])test('mobile take with delayed response: '+scenario,async()=>{
+  const h=createHarness({mobile:true,inbox:true}),take=deferred();
+  h.document.body.classList.add('manager2');
+  Object.assign(h.conversation,{status:'waiting_manager',manager_id:null});
+  await h.start();
+  const mobile=h.window.WorkspaceV2Mobile,offset=h.calls.length;
+  const reads=()=>h.calls.slice(offset).filter(r=>r.url==='api.php'&&r.action==='detail');
+  const refreshing=scenario==='back during refresh',refresh=deferred();
+  h.setHook((url,r)=>r.action==='take'?take.promise:refreshing&&url==='api.php'&&r.action==='detail'&&reads().length===1?refresh.promise:null);
+  const pending=h.ids.get('conversationActions').children.find(b=>b.textContent==='Взять').onclick();
+  if(scenario!=='stay'&&!refreshing)await h.history.back();
+  const unknown=scenario==='back with unknown result';
+  if(!unknown)Object.assign(h.conversation,{status:'manager',manager_id:7});
+  take.resolve(unknown?response({ok:false},503):response({ok:true}));
+  if(refreshing){
+    await new Promise(setImmediate);assert.equal(reads().length,1);
+    await h.history.back();
+    refresh.resolve(response({ok:true,conversation:{...h.conversation},messages:[]}));
+  }
+  await pending;
+  if(scenario!=='stay'){
+    assert.equal(mobile.getScreen(),'inbox');assert.equal(h.history.state.screen,'inbox');
+    assert.equal(h.C.getSavedSelection(),0);assert.equal(reads().length,refreshing?1:0);
+    if(!unknown)assert.ok(h.calls.slice(offset).some(r=>r.action==='list'));
+    await h.history.forward();await new Promise(setImmediate);
+  }
+  assert.equal(mobile.getScreen(),'conversation');assert.equal(h.history.state.screen,'conversation');
+  assert.equal(h.history.entries.length,2);assert.equal(h.C.getSavedSelection(),101);
+  if(unknown){
+    assert.match(h.ids.get('conversationLifecycleStatus').children[0].textContent,/Результат действия не подтверждён/);
+    assert.equal(h.ids.get('sendReply').disabled,true);
+  }else{
+    assert.equal(reads().length,refreshing?2:1);assert.equal(h.W.S.detail.conversation.manager_id,7);
+    assert.equal(hidden(h),false);assert.equal(h.ids.get('replyText').disabled,false);
+  }
+  assert.equal(h.calls.filter(r=>r.action==='take').length,1);
+  assert.equal(h.W.S.authExpired,false);
+});
+
 test('same manager recovery refreshes ownership and restores draft/file without mobile history or scroll loss',async()=>{
   const h=createHarness();await h.start();assert.equal(hidden(h),false);await h.draft();const file={name:'synthetic.png'};h.setFile(file);
   h.ids.get('messages').scrollTop=25;h.ids.get('messages').scrollHeight=400;h.ids.get('messages').clientHeight=100;

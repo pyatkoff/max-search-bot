@@ -707,7 +707,9 @@ async function change(a){
     confirmed=true;
     // Optional reads must never retain the write lock or release a newer operation.
     if(lifecycleFlight===flight){lifecycleFlight=null;setBusy(false)}
-    if(current()){
+    if(current()&&a==='take'&&window.WorkspaceV2Mobile?.deferConversationRefresh?.()){
+      setLoadStatus();
+    }else if(current()){
       const refreshing=open(target,{preserveMessageScroll:true,preserveHistory:true,preserveAttachment:true,mobileHistory:'none',signal:controller?.signal}),refreshGeneration=openSeq;feedbackGeneration=refreshGeneration;
       const refreshed=await refreshing;
       if(sameSession()&&openSeq===refreshGeneration&&Number(S.current)===target){if(refreshed)setLoadStatus(copy.success,'success');else showLifecycleIssue(flight,copy.success+'. Переписка пока не обновлена. Проверьте состояние перед следующим действием.','confirmed')}

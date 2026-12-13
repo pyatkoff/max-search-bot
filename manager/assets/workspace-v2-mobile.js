@@ -39,7 +39,16 @@ function apply(next){screen=next==='lead'?'lead':next==='conversation'?'conversa
 function record(next,{replace=false}={}){if(!isMobile())return;const state=currentState(next),generation=S.authGeneration;afterOverlayClose(()=>{if(Number(S.manager?.id||0)!==state.manager_id||S.authGeneration!==generation||S.authExpired)return;if(replace)history.replaceState(state,'',location.href);else history.pushState(state,'',location.href)})}
 function beginNavigation(){navigationSeq++;window.WorkspaceV2Conversation?.cancelPendingOpen?.();return navigationSeq}
 function showInbox({historyMode='push'}={}){beginNavigation();if(!isMobile()){apply('inbox');return}apply('inbox');window.WorkspaceV2Conversation?.rememberSelection(0);if(historyMode==='replace')record('inbox',{replace:true});else if(historyMode==='push')record('inbox')}
-function conversationOpened(id,{historyMode='push'}={}){if(!isMobile())return;if(historyMode!=='none')beginNavigation();S.current=Number(id||S.current||0);apply('conversation');if(historyMode==='none')return;record('conversation',{replace:historyMode==='replace'})}
+// Back keeps S.current for Forward. A confirmed change can invalidate that
+// retained view without giving a late response permission to navigate.
+let refreshOnReturn=false;
+function deferConversationRefresh(){
+ if(!isMobile())return false;
+ // Back may also cancel the follow-up read after it has started.
+ refreshOnReturn=true;
+ return screen!=='conversation';
+}
+function conversationOpened(id,{historyMode='push'}={}){if(!isMobile())return;refreshOnReturn=false;if(historyMode!=='none')beginNavigation();S.current=Number(id||S.current||0);apply('conversation');if(historyMode==='none')return;record('conversation',{replace:historyMode==='replace'})}
 function showLead({historyMode='push'}={}){if(!isMobile()||!S.current)return;beginNavigation();apply('lead');if(historyMode==='none')return;record('lead',{replace:historyMode==='replace'})}
 function back(){if(overlay){history.back();return}if(!isMobile())return;if(screen==='lead'||screen==='conversation'){history.back();return}showInbox({historyMode:'none'})}
 async function restore(state){
@@ -48,7 +57,7 @@ async function restore(state){
  const current=()=>seq===navigationSeq&&manager===Number(S.manager?.id||0)&&generation===S.authGeneration&&!S.authExpired&&isMobile();
  const target=state?.workspaceV2&&Number(state.manager_id)===manager?state.screen:'inbox',conversationId=Number(state?.conversation_id||0);
  if(target==='lead'||target==='conversation'){
-  if(conversationId&&conversationId!==Number(S.current)){
+  if(conversationId&&(conversationId!==Number(S.current)||refreshOnReturn)){
    const pending=window.WorkspaceV2Conversation?.open(conversationId,{mobileHistory:'none',preserveMessageScroll:true}),openGeneration=window.WorkspaceV2Conversation?.getOpenGeneration?.();
    const opened=await pending;
    // A late restore must not hide a newer client, erase its reload selection or
@@ -61,5 +70,5 @@ async function restore(state){
 }
 function bind(){if(bound)return;bound=true;if(isMobile()&&(!history.state?.workspaceV2||Number(history.state.manager_id)!==Number(S.manager?.id)))history.replaceState(currentState('inbox'),'',location.href);apply('inbox');$('mobileBack')?.addEventListener('click',e=>{e.preventDefault();back()});$('mobileLeadBtn')?.addEventListener('click',e=>{e.preventDefault();showLead()});$('mobileLeadClose')?.addEventListener('click',e=>{e.preventDefault();back()});window.addEventListener('popstate',e=>{if(!consumeOverlayBack(e))restore(e.state)});window.addEventListener('resize',()=>{if(!isMobile()){document.body.classList.remove('workspaceMobileDetail');$('workspaceRoot')?.removeAttribute('data-mobile-screen');$('conversationZone')?.classList.remove('open');$('leadZone')?.classList.remove('open');return}apply(screen)})}
 function reloadHistoryMode(){return history.state?.workspaceV2&&Number(history.state.manager_id)===Number(S.manager?.id)&&['conversation','lead'].includes(history.state.screen)?'replace':'push'}
-window.WorkspaceV2Mobile={bind,reloadHistoryMode,showInbox,conversationOpened,showLead,back,restore,openOverlay,closeOverlay,getScreen:()=>screen,isMobile};
+window.WorkspaceV2Mobile={bind,reloadHistoryMode,showInbox,conversationOpened,deferConversationRefresh,showLead,back,restore,openOverlay,closeOverlay,getScreen:()=>screen,isMobile};
 })();
