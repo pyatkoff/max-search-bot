@@ -95,6 +95,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   notice.setAttribute('role','status');
   side.append(bar,search,notice,list);
   chat.setAttribute('aria-label','Переписка');
+  chat.tabIndex=-1;
   shell.append(side,chat);
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
@@ -202,7 +203,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const body=el('p','',row.preview||'Нет текста');
     const mark=previewMatch(row,body);
     dialog.append(header,el('small','',channel[row.channel]),body);
-    if (row.reason && row.priority!=='recent') dialog.append(el('small','',row.reason));
+    const actions=el('footer','m3in-person');
+    if (row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
+    actions.append(button('m3in-enter',selected===row?'К диалогу':'Открыть диалог',()=>{
+      if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
+          visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
+      dismissPreview();
+      // A return to an open chat must not refresh it or reset its reading position.
+      if (selected===row) {
+        (chat.querySelector('.m3in-history') || chat).focus({preventScroll:true});
+        return;
+      }
+      openRow(row,item);
+      if (selected===row) chat.focus({preventScroll:true});
+    }));
+    dialog.append(actions);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
       dismissPreview(true);
@@ -288,6 +303,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     notice.textContent='';
     shell.classList.remove('m3in-open');
   }
+  function openRow(row,item) {
+    if (closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
+    visible.get(selected)?.setAttribute('aria-pressed','false');
+    selected=row;
+    const query=search.value.trim();
+    pendingQuery=query && !composingList() && normalize(query)===lastFilter.query
+      && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
+    item.setAttribute('aria-pressed','true');
+    reader.open(row);
+  }
   function createRow(row) {
     const item=button('m3in-row','',event=>{
       if (closed || sheet || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
@@ -297,13 +322,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (rendered!==null && event.detail<=1 && (!connect || doc.hasFocus())) refreshSelected(false);
         return;
       }
-      visible.get(selected)?.setAttribute('aria-pressed','false');
-      selected=row;
-      const query=search.value.trim();
-      pendingQuery=query && !composingList() && normalize(query)===lastFilter.query
-        && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
-      item.setAttribute('aria-pressed','true');
-      reader.open(row);
+      openRow(row,item);
     });
     item.setAttribute('aria-pressed',String(row===selected));
     const heading=el('span','m3in-person');
@@ -873,6 +892,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     // Replacing the loading panel removes its focused back button.
     const backFocused=doc.activeElement===chat.querySelector('.m3in-back');
+    const chatFocused=doc.activeElement===chat;
     clearChat();
     rendered=view.messages;
     // The current contact name can be newer than the list projection.
@@ -926,8 +946,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     chat.append(footer);
     history.scrollTop=history.scrollHeight;
     jumpState.update();
-    if (page.matchMedia('(max-width: 700px)').matches
-        && (doc.activeElement===doc.body || doc.activeElement===visible.get(selected))
+    if ((chatFocused || (page.matchMedia('(max-width: 700px)').matches
+        && (doc.activeElement===doc.body || doc.activeElement===visible.get(selected))))
         && !doc.querySelector('.m3-menu[open]')) {
       (backFocused?back:name).focus({preventScroll:true});
     }

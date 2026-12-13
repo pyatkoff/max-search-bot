@@ -3793,3 +3793,84 @@ base('Manager3 quick view keeps a hit on rotation and respects manual reading',a
   await expect(sheet).toHaveCount(0);
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
+
+base('Manager3 quick view opens the filtered chat only on a separate tap',async({page})=>{
+  await openInbox(page,320);
+  await page.locator('.m3in-search').fill('Тур 19');
+  const row=page.locator('.m3in-row');
+  await row.click({delay:620});
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Гость 19');
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+  const open=dialog.getByRole('button',{name:'Открыть диалог'});
+  await expect(open).toBeInViewport({ratio:0.98,timeout:1000});
+  await open.evaluate(node=>window.previousOpen=node);
+  await open.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 19');
+  await expect(page.locator('.m3in-chat h2')).toBeFocused();
+  await page.evaluate(()=>previousOpen.click());
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('Тур 19');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[19]]);
+});
+
+base('Manager3 quick view returns to the selected chat without replacing its search',async({page})=>{
+  await openInbox(page,960);
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-find-open').click();
+  const input=page.locator('.m3in-find input');
+  await input.fill('багаж');
+  await page.locator('.m3in-more').first().press('Enter');
+  const back=page.getByRole('dialog').getByRole('button',{name:'К диалогу'});
+  await expect(back).toBeVisible({timeout:1000});
+  await back.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(input).toHaveValue('багаж');
+  await expect(page.locator('.m3in-history')).toBeFocused();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
+base('Manager3 quick view ignores a previous dialog action after switching guest or session',async({page})=>{
+  await openInbox(page,960);
+  const more=page.locator('.m3in-more'), dialog=page.getByRole('dialog');
+  await more.first().click();
+  const open=dialog.getByRole('button',{name:'Открыть диалог'});
+  await expect(open).toBeVisible({timeout:1000});
+  await open.evaluate(node=>window.previousOpen=node);
+  await page.keyboard.press('Escape');
+  await more.nth(1).click();
+  await page.evaluate(()=>previousOpen.click());
+  await expect(dialog).toContainText('Гость 2');
+  await open.evaluate(node=>{
+    sessionEvents.dispatchEvent(new Event('change'));
+    node.click();
+  });
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
+});
+
+base('Manager3 quick view keeps the action beside the task on a narrow phone',async({page})=>{
+  await openInbox(page,320);
+  await page.setViewportSize({width:320,height:360});
+  await page.locator('.m3in-more').first().click();
+  const footer=page.getByRole('dialog').locator('footer');
+  await expect(footer).toContainText('Наступил срок задачи');
+  expect(await footer.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await expect(footer.getByRole('button')).toBeInViewport({ratio:0.98});
+});
+
+base('Manager3 quick view returns to a pending chat without triggering a second read',async({page})=>{
+  await openInbox(page,960);
+  await page.evaluate(()=>window.waitForRead=true);
+  await page.locator('.m3in-row').nth(1).click();
+  await page.waitForFunction(()=>window.releaseRead!==undefined);
+  await page.locator('.m3in-more').nth(1).press('Enter');
+  await page.getByRole('dialog').getByRole('button',{name:'К диалогу'}).press('Enter');
+  await expect(page.locator('.m3in-chat')).toBeFocused({timeout:800});
+  await page.setViewportSize({width:390,height:700});
+  await page.keyboard.press('Enter');
+  await page.evaluate(()=>releaseRead());
+  await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 2');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[2]]);
+});
