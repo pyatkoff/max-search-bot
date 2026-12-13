@@ -17,11 +17,15 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_STRUCTURED = 64 << 20
+PRIVATE_NAME = (
+    r'authorization|cookies?|password|passwd|(?:api|private)[_-]?key|'
+    r'(?:[a-z0-9_-]{1,48}[_-])?(?:token|secret)|phone|email|customer_name'
+)
+PRIVATE_FIELD = re.compile(rf'(?i)(?<![\w-])(?:{PRIVATE_NAME})(?![\w-])')
 SENSITIVE = re.compile(
-    r'(?i)\b(?:authorization|cookie|password|passwd|api[_-]?key|access[_-]?token|secret|'
-    r'token|private[_-]?key|phone|email|customer_name)\b["\x27]?\s*[:=]|'
-    r'\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|-----BEGIN .*PRIVATE KEY|'
-    r'[\w.+-]+@[\w.-]+\.\w+|(?<!\w)(?:\+\d[\d ()-]{8,}\d|[78]\d{10})(?!\w)'
+    rf'(?i)\b(?:{PRIVATE_NAME})\b["\x27]?\s*[:=]|<(?:[\w.-]+:)?(?:{PRIVATE_NAME})(?=[\s/>])|'
+    r'\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|-----BEGIN [A-Z ]{0,40}PRIVATE KEY|'
+    r'[\w.+-]{1,64}@[\w.-]{1,254}\.\w+|(?<!\w)(?:\+\d[\d ()-]{8,22}\d|[78]\d{10})(?!\w)'
 )
 
 
@@ -43,7 +47,7 @@ def signature(path):
 
 
 def private_dir(task):
-    key = digest(f'{ROOT}\0{task}'.encode())[:24]
+    key = digest(f'v2\0{ROOT}\0{task}'.encode())[:24]
     directory = Path(tempfile.gettempdir()) / f'codex-{os.getuid()}-{key}'
     directory.mkdir(mode=0o700, exist_ok=True)
     s = directory.lstat()
@@ -123,11 +127,14 @@ class Task:
             self.db.execute('INSERT OR REPLACE INTO sources VALUES(?,?)', (name, blob.name))
         return f'files={len(paths)} changed={changed} removed={len(old.keys() - paths)}'
 
-    def search(self, query, limit, fresh):
+    def refresh_index(self, fresh):
         paths = {row[0] for row in self.db.execute('SELECT path FROM sources')}
         if not paths:
             raise ValueError('index explicit reviewed source files first')
-        self.index(checked_paths(sorted(paths)), fresh)
+        self.index(checked_paths([ROOT / name for name in sorted(paths)]), fresh)
+        return list(self.db.execute('SELECT path,sha FROM sources ORDER BY path'))
+
+    def search(self, query, limit):
         terms = words(query)
         if not 1 <= len(terms) <= 32:
             raise ValueError('use 1 to 32 words')
@@ -139,7 +146,8 @@ class Task:
         for name, number, pos in hits[:limit]:
             wanted.setdefault(name, []).append((number, pos))
         for name, numbers in wanted.items():
-            with self.snapshot(ROOT / name).open('rb') as f:
+            sha, = self.db.execute('SELECT sha FROM sources WHERE path=?',(name,)).fetchone()
+            with (self.root / sha).open('rb') as f:
                 for i, offset in numbers:
                     f.seek(offset)
                     yield f'{name}:{i}: {f.readline().decode().rstrip()}'
@@ -187,6 +195,8 @@ def select_json(value, parts):
 
 
 def filtered(blob, args):
+    if PRIVATE_FIELD.search(args.selector) or PRIVATE_FIELD.search(args.fields or ''):
+        raise ValueError('sensitive selector')
     if blob.stat().st_size > MAX_STRUCTURED:
         raise ValueError('structured input exceeds 64 MiB, use read --match')
     text = blob.read_text(encoding='utf-8-sig')
@@ -195,7 +205,15 @@ def filtered(blob, args):
     else:
         if re.search('<!DOCTYPE|<!ENTITY', text, re.I):
             raise ValueError('DTD and entity declarations unsupported')
-        items = ET.fromstring(text).iterfind(args.selector or '.')
+        root = ET.fromstring(text)
+        for node in root.iter():
+            if PRIVATE_FIELD.search(node.tag):
+                node.clear()
+                node.text = '[redacted]'
+            for name in node.attrib:
+                if PRIVATE_FIELD.search(name):
+                    node.set(name, '[redacted]')
+        items = root.iterfind(args.selector or '.')
     fields = args.fields.split(',') if args.fields else []
     selected = []
     count = 0
@@ -304,11 +322,14 @@ def execute(task, args):
         print(task.index(checked_paths(args.paths), args.fresh))
         return 0
     if op == 'search':
-        result = bounded(task.search(args.query, args.limit, args.fresh), args.budget)
+        sources = task.refresh_index(args.fresh)
         key = digest(json.dumps(['search', args.query, args.limit, args.budget]).encode())
-        sig = digest(result.encode())
+        sig = digest(json.dumps(sources).encode())
         old = task.db.execute('SELECT sha FROM views WHERE key=?',(key,)).fetchone()
-        print('unchanged' if not args.fresh and old == (sig,) else result)
+        if not args.fresh and old == (sig,):
+            print('unchanged')
+            return 0
+        print(bounded(task.search(args.query, args.limit), args.budget))
         task.db.execute('INSERT OR REPLACE INTO views VALUES(?,?)',(key,sig))
         return 0
 
@@ -383,6 +404,8 @@ def parse_args():
     args = parser.parse_args()
     if args.budget < 1 or getattr(args,'limit',1)<1 or getattr(args,'start',1)<1:
         parser.error('positive limits required')
+    if args.action in ('log','tests','run') and args.limit > 100:
+        parser.error('log limit cannot exceed 100')
     return args
 
 

@@ -33,9 +33,9 @@ class ContextTest(unittest.TestCase):
     def git(self, *args):
         subprocess.run(['git', *args], cwd=self.root, env=self.env, check=True)
 
-    def cli(self, *args, task='release', code=0):
-        p = subprocess.run([sys.executable, '-B', 'tools/codex_context.py', '--task', task, *args],
-                           cwd=self.root, env=self.env, capture_output=True, text=True)
+    def cli(self, *args, task='release', code=0, cwd=None):
+        p = subprocess.run([sys.executable, '-B', self.root/'tools/codex_context.py', '--task', task, *args],
+                           cwd=cwd or self.root, env=self.env, capture_output=True, text=True, timeout=15)
         self.assertEqual(p.returncode,code,(p.stderr,p.stdout[:150]))
         return p.stdout + p.stderr
 
@@ -131,6 +131,32 @@ class ContextTest(unittest.TestCase):
         self.git('-c','user.name=Fixture','-c','user.email=test@example.invalid','commit','-qm','next','--allow-empty')
         self.assertIn('HEAD changed',self.cli('resume'))
         self.cli(*args,'password=bad',code=2)
+
+    def test_selector_does_not_strip_privacy_context(self):
+        self.src.write_text('{"account":{"access_token":"SYNTHETIC_ONLY"}}')
+        self.assertNotIn("SYNTHETIC_ONLY",self.cli('json',self.src,'account.access_token',code=2))
+        self.assertNotIn("SYNTHETIC_ONLY",self.cli('json',self.src,'account'))
+        self.src.write_text('<r><token><value>SYNTHETIC_ONLY</value></token></r>')
+        self.assertNotIn("SYNTHETIC_ONLY",self.cli('xml',self.src,'token',code=2))
+        self.assertNotIn("SYNTHETIC_ONLY",self.cli('xml',self.src,'.//value'))
+        self.assertNotIn("SYNTHETIC_ONLY",self.cli('xml',self.src))
+        self.src.write_text('x'*250000)
+        self.assertIn('[truncated]',self.cli('--budget','64','read',self.src))
+
+    def test_index_versions_and_subdirs(self):
+        self.src.write_text('coded one\ncoded two\n<token>DEMO_ONLY</token>')
+        self.cli('index','guide.md')
+        query = ('search','coded','--limit','1')
+        self.assertIn('coded one',self.cli(*query,cwd=self.root/'tools'))
+        self.assertIn('unchanged',self.cli(*query))
+        self.src.write_text('coded one\ncoded three\n<token>DEMO_ONLY</token>')
+        self.assertNotIn('unchanged',self.cli(*query))
+        self.assertIn('no matching',self.cli('search','demo_only'))
+
+    def test_bad_options_do_not_start_tests(self):
+        self.cli('run','--limit','101','--',sys.executable,'-c',
+                 'open("should-not-exist","w").close()',code=2)
+        self.assertFalse((self.root/'should-not-exist').exists())
 
     def test_unreadable_state_and_secret_masks(self):
         self.src.write_text('Authorization: bearer example\nnormal\n')
