@@ -256,6 +256,35 @@ Inputs are retained normalized evidence, not proof of the complete external
 model request. Manual input evidence and prepared input receipts may be absent.
 A retained virtual prefix can be replayed from an older customer question;
 author completion month does not make it a new live customer request.
+
+## Private Ghost usage
+
+For adoption questions, request the optional
+`quality_history.lanes.prepared.ghost_usage.start_cursor` through
+`list_current_dialogues`. The current AnyTour admin and the existing
+`quality:read` grant are checked before and after the read. The result contains
+aggregate counts only. There are no text samples, identifiers or per-manager
+breakdowns. The normal prepared inventory remains unchanged.
+
+Each read covers the previous seven days, including `from_utc` and excluding
+`until_utc`. Treat overlapping reads as snapshots. Never sum them.
+
+* `shown` counts distinct automatic jobs per manager in eligible native
+  conversations with a recorded display. A display does not prove attention.
+* `accepted` requires a subsequent recorded insertion for the same job,
+  conversation and manager within that window.
+* `sent_exact` and `sent_edited` count the first successful human text or caption
+  captured by the [Ghost audit](MANAGER_PREPARED_REPLIES.md). The audit compares
+  the final text with the suggestion after trimming both, before redaction.
+  An editor change alone cannot establish either outcome.
+
+The display and acceptance events cover the instrumented UI. The audit covers
+only eligible Sol suggestions whose texts could be redacted. A fallback, missing
+receipt, delayed send or failed audit can leave an acceptance unmatched.
+`accepted_without_audited_send` is an unknown outcome. Do not classify it as a
+rejection or a failure to send. A missing selector, unavailable source or more
+than 2,000 matching events makes the reading unavailable. Preserve the last
+confirmed snapshot and continue reviewing the conversations independently.
 Never reconstruct missing input from later messages. Oversized, malformed,
 missing or hash-mismatched values remain explicitly unavailable.
 

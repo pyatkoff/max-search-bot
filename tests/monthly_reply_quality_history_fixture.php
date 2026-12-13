@@ -9,7 +9,7 @@ function monthlyReplyQualityReadRegression(PDO $pdo): int
     $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     if($mysql&&preg_match('/\Amaxbot_prepared_test(?:_[A-Za-z0-9_]+)?\z/D',(string)$pdo->query('SELECT DATABASE()')->fetchColumn())!==1)
         throw new RuntimeException('monthly_quality_fixture_database_rejected');
-    $tables=['telegram_dialogue_messages','telegram_archive_accounts','telegram_dialogue_connections',
+    $tables=['manager_ghost_audit_pairs','telegram_dialogue_messages','telegram_archive_accounts','telegram_dialogue_connections',
         'modeled_conversion_profile_versions','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_ai_draft_inputs',
         'manager_ai_drafts','manager_prepared_replies','virtual_reply_sampling_claims','virtual_reply_case_sampling',
         'virtual_reply_sampling_aliases','virtual_reply_sampling_groups','virtual_reply_jobs','virtual_reply_cases'];
@@ -98,6 +98,9 @@ function monthlyReplyQualityReadRegression(PDO $pdo): int
             $pdo->prepare('INSERT INTO telegram_dialogue_messages VALUES(?,?,?,?,?,?,?,?,?)')
                 ->execute([$id,'anytour',8100,$chat,$messageId,$record['version_at'],$source,0,$json($record)]);
         }
+        $pdo->exec('ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(191)');
+        $pdo->exec('ALTER TABLE messages ADD COLUMN sender_id VARCHAR(191)');
+        $pdo->exec("CREATE TABLE manager_ghost_audit_pairs(message_id BIGINT PRIMARY KEY,job_id CHAR(64)$ascii UNIQUE,disposition VARCHAR(24)$ascii,saved_at DATETIME)$engine");
         $service=new MonthlyReplyQualityReadService($pdo,$clock,static fn():string=>$key);
         $fingerprint=static function()use($pdo,$tables):string{$rows=[];foreach([...$tables,'messages','conversations','customer_channels','conversation_events','manager_conversation_reads'] as $table)$rows[$table]=$pdo->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);return hash('sha256',serialize($rows));};
         $before=$fingerprint();$first=$service->inventory(1,$connection,['cursor'=>'qh.manual.start','limit'=>1]);
@@ -265,11 +268,76 @@ function monthlyReplyQualityReadRegression(PDO $pdo): int
         $changed=$json(['text'=>str_repeat('🌵',6000),'access_token'=>'SYNTHETIC_CREDENTIAL_MUST_NOT_DISCLOSE']);
         $pdo->prepare('UPDATE manager_ai_draft_inputs SET input_json=?,input_sha256=? WHERE draft_id=?')->execute([$changed,hash('sha256',$changed),$a]);
         $reject(fn()=>$service->context(1,$connection,['dialogue_ref'=>$inputRef,'cursor'=>$firstPart['next_cursor']]),'source_changed');
+
+        $usage=MonthlyReplyQualityReadService::descriptor()['lanes']['prepared']['ghost_usage']??[];
+        $check(($usage['window_seconds']??null)===604800,'aggregate_ghost_selector_in_prepared_lane');
+        $args=['cursor'=>$usage['start_cursor'],'limit'=>25];
+        $reject(fn()=>$service->inventory(2,$connection,$args),'forbidden');
+        $reject(fn()=>$review->inventory(1,$connection,$args),'invalid_arguments');
+        $empty=$service->inventory(1,$connection,$args);
+        $check($empty['counts']===['shown'=>0,'accepted'=>0,'sent_exact'=>0,'sent_edited'=>0],'empty_observed_ghost_cohort');
+
+        // No proposal text, audit text or customer identity is needed for these counts.
+        $job=static fn(int $i):string=>'a620d2af8afe'.substr(hash('sha256','synthetic'.$i),12);
+        $eventId=11000000;
+        $event=static function(int $i,string $kind,int $ts,int $actor=2,int $cid=9001)use($pdo,$job,$json,&$eventId):void{
+            $payload=['job_id'=>$i>0?$job($i):str_repeat('a',64),'extra'=>'PRIVATE_EVENT_CANARY'];
+            $pdo->prepare("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,actor_id)
+                VALUES(?,?,?,'manager',?,?)")->execute([++$eventId,$cid,'manager_ghost_'.$kind,
+                    $json($ts?ConversationRecordClock::stamp($payload,$ts):$payload),(string)$actor]);
+        };
+        $send=static function(int $i,string $status,int $ts,int $actor=2,int $cid=9001)use($pdo,$job):void{
+            $pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,channel,text)
+                VALUES(?,?,'outbound','manager',?,'max','PRIVATE_REPLY_CANARY')")->execute([12000000+$i,$cid,(string)$actor]);
+            $pdo->prepare('INSERT INTO manager_ghost_audit_pairs VALUES(?,?,?,?)')
+                ->execute([12000000+$i,$job($i),$status,gmdate('Y-m-d H:i:s',$ts)]);
+        };
+        $from=$now-7*86400;
+        foreach([1,2,3,4,5,6]as$i){
+            $event($i,'shown',$from);
+            $event($i,'shown',$from+1);
+            $event($i,'accepted',$from+2);
+            $event($i,'accepted',$from+2);
+        }
+        $event(1,'edited',$from+3);
+        $send(1,'accepted_exact',$now-1); // Edited in the UI, restored before sending.
+        $send(2,'accepted_edited',$now-1);
+        $send(3,'accepted_exact',$now); // Exclusive end.
+        $send(4,'accepted_exact',$now-1,3);
+        $send(5,'accepted_edited',$now-1,2,9002);
+        // Job 6 has no audited send. A second manager sees a separate impression.
+        $event(6,'shown',$now-10,3);
+        $event(7,'accepted',$from);
+        $event(7,'shown',$now-30);
+        $event(7,'accepted',$now-20,3);
+        $send(7,'rejected_rewritten',$now-1);
+        $event(8,'shown',$from-1);
+        $event(8,'accepted',$now-1);
+        $event(9,'shown',$now);
+        $event(10,'shown',0);
+        $event(0,'shown',$now-3);
+        foreach([1,2,14,15,16,17,18,19]as$cid)$event(11,'shown',$now-1,2,$cid);
+        $before=$fingerprint();
+        $report=$service->inventory(1,$connection,$args);
+        $check($report['counts']===['shown'=>8,'accepted'=>6,'sent_exact'=>1,'sent_edited'=>1]
+            &&$report['accepted_without_audited_send']===4&&$report['has_more']===false
+            &&$report['from_utc']===gmdate(DATE_ATOM,$from)&&$report['until_utc']===gmdate(DATE_ATOM,$now),
+            'one_actor_and_job_per_impression_ordered_acceptance_first_audited_send_and_half_open_window');
+        $check(!str_contains($json($report),'PRIVATE_')&&!str_contains($json($report),$job(1))
+            &&!preg_match('/"(?:actor_id|manager_id|conversation_id|job_id|message_id|draft|records|payload_json)":/',$json($report)),
+            'ghost_usage_returns_counts_only');
+        $calls=0;
+        $reject(fn()=>$lateDeny->inventory(1,$connection,$args),'forbidden');
+        $check(!$pdo->inTransaction()&&$before===$fingerprint(),'usage_and_late_revocation_leave_sources_unchanged');
+        for($i=0;$i<2001;$i++)$event(1,'shown',$now-1);
+        $reject(fn()=>$service->inventory(1,$connection,$args),'source_limit');
+        $pdo->exec('DROP TABLE manager_ghost_audit_pairs');
+        $reject(fn()=>$service->inventory(1,$connection,$args),'unavailable');
         return$count;
     }finally{
         if($pdo->inTransaction())$pdo->rollBack();
         $drop();
-        $pdo->exec('DELETE FROM messages WHERE id=9000000');
+        $pdo->exec('DELETE FROM messages WHERE id=9000000 OR id BETWEEN 12000001 AND 12000007');
         $pdo->exec('DELETE FROM conversation_events WHERE id>=9000001');
         $pdo->exec('DELETE FROM conversations WHERE id IN (9001,9002)');
         $pdo->exec('DELETE FROM customer_channels WHERE id IN (9001,9002)');

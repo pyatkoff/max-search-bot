@@ -13,6 +13,9 @@ final class MonthlyReplyQualityReadService
     private const TTL=1200;
     private const MAX_INPUT=1048576;
     private const FRAGMENT_BYTES=16384;
+    private const GHOST_USAGE_CURSOR='qh.prepared.ghost_usage.start';
+    private const GHOST_USAGE_SECONDS=7*86400;
+    private const GHOST_EVENT_LIMIT=2000;
     private float $deadline=0;
     private bool $mysql;
 
@@ -28,6 +31,9 @@ final class MonthlyReplyQualityReadService
         $lanes=[];
         foreach(['native','archive','manual','prepared','virtual'] as $lane)
             $lanes[$lane]=['start_cursor'=>'qh.'.$lane.'.start','required_scopes'=>$lane==='archive'?['quality:read','archive:read']:['quality:read']];
+        $lanes['prepared']['ghost_usage']=['start_cursor'=>self::GHOST_USAGE_CURSOR,
+            'operation'=>'quality_history_ghost_usage','window_seconds'=>self::GHOST_USAGE_SECONDS,
+            'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['archive']['newest_retained']=['start_cursor'=>'qh.archive.recent.start','operation'=>'recent_business_message_inventory',
             'order'=>'archive_record_id_desc','clock_basis'=>'stored_record_order_not_receipt_time',
             'text_materialized'=>false,'required_scopes'=>['quality:read','archive:read']];
@@ -65,6 +71,10 @@ final class MonthlyReplyQualityReadService
         return $this->run($admin,$connection,function(string $key)use($admin,$connection,$args):array{
             $cursor=$args['cursor']??'';$limit=$args['limit']??25;
             if(!is_string($cursor)||!is_int($limit)||$limit<1||$limit>50)self::fail('invalid_arguments');
+            if($cursor===self::GHOST_USAGE_CURSOR){
+                if($this->forecastReview)self::fail('invalid_arguments');
+                return $this->readOnly(fn():array=>$this->ghostUsage($this->now()));
+            }
             $directRecent=$cursor==='qh.archive.recent.start';
             if($directRecent||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){
                 $until=$this->now();$date=(new DateTimeImmutable('@'.$until))->setTimezone(new DateTimeZone('Europe/Moscow'));
@@ -155,6 +165,62 @@ final class MonthlyReplyQualityReadService
             if($result['has_more'])$result['next_cursor']=$this->encode(['k'=>'context','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'reference'=>hash('sha256',$ref),'off'=>$next,'projection'=>$projection],$key,$admin,$connection);
             return$result;
         });
+    }
+
+    /** One observation per shown job and manager. Never read or compare the two private texts here. */
+    private function ghostUsage(int $until): array
+    {
+        require_once __DIR__.'/ManagerPreparedReplyService.php';
+        $from=$until-self::GHOST_USAGE_SECONDS;
+        $clock=ConversationRecordClock::sql('s.payload_json',$this->mysql);
+        $payload="CASE WHEN JSON_VALID(s.payload_json) THEN s.payload_json ELSE '{}' END";
+        $job="JSON_EXTRACT($payload,'$.job_id')";
+        if($this->mysql)$job="CAST(JSON_UNQUOTE($job) AS BINARY)";
+        $integer=$this->mysql?'SIGNED':'INTEGER';
+        // The audit owner writes saved_at with gmdate. Native event time comes
+        // exclusively from the validated recording receipt, never created_at.
+        $q=$this->q("SELECT s.conversation_id,s.actor_id,s.event_type,$job AS job_id,$clock AS recorded,
+                a.disposition,a.saved_at,m.sender_id
+            FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            JOIN projects p ON p.project_key=c.project_key
+            LEFT JOIN manager_ghost_audit_pairs a ON a.job_id=$job AND a.saved_at>=? AND a.saved_at<?
+            LEFT JOIN messages m ON m.id=a.message_id AND m.conversation_id=c.id AND m.channel=c.channel
+                AND m.direction='outbound' AND m.sender_type='manager'
+            WHERE c.project_key='anytour' AND p.is_active=1 AND c.is_test=0 AND c.channel IN ('max','telegram')
+                AND NOT ".InternalOwnerDialogueScope::conversationSql('c')."
+                AND s.actor_type='manager' AND s.event_type IN ('manager_ghost_shown','manager_ghost_accepted')
+                AND $clock>=CAST(? AS $integer) AND $clock<CAST(? AS $integer)
+            ORDER BY s.id LIMIT ".(self::GHOST_EVENT_LIMIT+1),
+            [gmdate('Y-m-d H:i:s',$from),gmdate('Y-m-d H:i:s',$until),$from,$until]);
+        $shown=[];$accepted=[];$exact=0;$edited=0;$seen=0;
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            if(++$seen>self::GHOST_EVENT_LIMIT)self::fail('source_limit');
+            $id=$row['job_id'];$actor=(string)$row['actor_id'];
+            if(!is_string($id)||!preg_match('/\A[a-f0-9]{64}\z/D',$id)||!ManagerPreparedReplyService::isAutomaticJob($id)
+                ||!preg_match('/\A[1-9][0-9]*\z/D',$actor))continue;
+            $key=$row['conversation_id'].':'.$id.':'.$actor;
+            $at=(int)$row['recorded'];
+            if($row['event_type']==='manager_ghost_shown'){
+                $shown[$key]??=$at;
+                continue;
+            }
+            if($row['event_type']!=='manager_ghost_accepted'||!isset($shown[$key])
+                ||$at<$shown[$key]||isset($accepted[$key]))continue;
+            $accepted[$key]=true;
+            if((string)$row['sender_id']!==$actor||$row['saved_at']<gmdate('Y-m-d H:i:s',$at))continue;
+            if($row['disposition']==='accepted_exact')++$exact;
+            if($row['disposition']==='accepted_edited')++$edited;
+        }
+        $q->closeCursor();
+        return $this->base('ghost_usage',['f'=>$from,'t'=>$until])+[
+            'from_utc'=>gmdate(DATE_ATOM,$from),'until_utc'=>gmdate(DATE_ATOM,$until),'bounds'=>'[from,until)',
+            'unit'=>'shown_job_per_manager','counts'=>['shown'=>count($shown),'accepted'=>count($accepted),
+                'sent_exact'=>$exact,'sent_edited'=>$edited],
+            'accepted_without_audited_send'=>count($accepted)-$exact-$edited,
+            'send_coverage'=>'first recorded human send for auditable Sol pairs only; missing audit is inconclusive',
+            'has_more'=>false,'next_cursor'=>null];
     }
 
     private function metadataRows(string $lane,array $s,?string $id,int $limit): array
