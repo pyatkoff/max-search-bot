@@ -56,7 +56,11 @@ final class WaitingTripUpdates
             DepartureCityResolver::resolveAndStore($chatId,$text);
             return;
         }
-        if (preg_match('/(?<!\p{L})не(?!\p{L}|\s+(?:более|больше)\s+\d)/iu',$text)) return;
+        if (preg_match('/\A(?:вылет\s+)?не\s+(.+?),?\s+а\s+(.+)\z/iu',$text,$change)
+            && DateParser::namesDay($change[1]) && DateParser::namesDay($change[2])) {
+            $text='Только '.$change[2];
+        }
+        if (preg_match('/(?<!\p{L})не(?!\p{L}|\s+(?:более|больше|позднее)\s+\d)/iu',$text)) return;
         $current=MaxSearchApi::getAiSearchContext($chatId);
         $previous=(string)($current['date']??'');
         $budget=NeedValueResolver::resolve('budget',$text);
@@ -66,12 +70,11 @@ final class WaitingTripUpdates
             if ($text==='') return;
         }
         // A complete date can select an existing preview, a bare number cannot.
-        if (preg_match('/\A(?:только|вместо этого)\s+\d{1,2}[.!]*\z/iu',$text)) return;
-        $day = preg_replace('/\Aвылет\s+/iu', '', $text);
-        $namedDay = preg_match('~\A\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?[.!]?\z~u',$day)
-            || (preg_match('~\A\d{1,2}\s+[а-яё]+(?:\s+20\d{2})?[.!]?\z~iu',$day)
-                && !empty(DateParser::detectMonth($day)['month']));
-        $turn=AiDateContextService::applyDepartureChoice($chatId,$namedDay ? $day : $text,$previous,$namedDay ? 'date' : '');
+        $departure=preg_replace('/\Aвылет\s+/iu','',$text);
+        $day=preg_replace('/\A(?:только|вместо этого)\s+/iu','',$departure);
+        if (preg_match('/\A\d{1,2}[.!]*\z/u',$day)) return;
+        $namedDay=DateParser::namesDay($day);
+        $turn=AiDateContextService::applyDepartureChoice($chatId,$namedDay ? $departure : $text,$previous,$namedDay ? 'date' : '');
         if ($turn!==null) {
             // The return screen reads stored state, not the resolver's request to clarify.
             if ($namedDay && !empty($turn['ask'])) {
@@ -83,8 +86,19 @@ final class WaitingTripUpdates
             }
             return;
         }
+        if ($namedDay) {
+            if (PendingMonthStore::requiresClarification($chatId)) return;
+            $date=$previous!==''
+                ? DateParser::choiceDay($day,$previous,$previous)
+                : (DateParser::resolveDate($day)['date']??'');
+            if (!$date || !NativeDateService::isTodayOrFuture($date)
+                || empty(NeedApplicationService::applyParameters($chatId,['date'=>$date])['date'])) {
+                PendingMonthStore::set($chatId,0,0,true);
+            }
+            return;
+        }
         if (preg_match('/(?<!\p{L})(?:или|либо|вернуться|обратно|возврат|возвращение)(?!\p{L})/iu',$text)) return;
-        if (!$namedDay && preg_match('/\A[\d\s+().-]+\z/u',$text)) return;
+        if (preg_match('/\A[\d\s+().-]+\z/u',$text)) return;
         $facts=preg_replace('/(?<=\p{L})[,;](?=\s|$)/u',' ',$text);
         $params=LocalAiFallbackService::parameters($facts,$current);
         // The local fallback may synthesize Moscow. Only the directory resolver
@@ -95,10 +109,6 @@ final class WaitingTripUpdates
             unset($params['children']);
         }
         DepartureCityResolver::resolveAndStore($chatId,$text);
-        if ($namedDay && !PendingMonthStore::requiresClarification($chatId)) {
-            $date=DateParser::resolveDate($text)['date']??'';
-            if ($date!=='' && NativeDateService::isTodayOrFuture($date)) $params['date']=$date;
-        }
         if ($params) NeedApplicationService::applyParameters($chatId,$params);
     }
 }

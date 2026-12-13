@@ -22,6 +22,10 @@ class ManagerSummaryService
         if ($choice) {
             $start = $choice['from'];
             $end = $choice['to'];
+            if ($choice['kind']==='trip') {
+                require_once __DIR__ . '/PendingMonthStore.php';
+                [$start,$end] = PendingMonthStore::tripLabels($choice);
+            }
             $lines[] = match ($choice['kind']) {
                 'window' => "Вылет: в любой день с $start по $end",
                 'either' => "Вылет: $start или $end",

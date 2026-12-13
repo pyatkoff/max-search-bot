@@ -130,6 +130,14 @@ class DateParser
         return ['from'=>$previous, 'to'=>$other, 'kind'=>'either', 'no_children'=>$m[1] !== ''];
     }
 
+    /** A day and a month, possibly invalid. A bare count is not a date here. */
+    public static function namesDay(string $text): bool
+    {
+        return preg_match('~\A\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?[.!]?\z~u',$text)
+            || (preg_match('~\A\d{1,2}\s+[а-яё]+(?:\s+20\d{2})?[.!]?\z~iu',$text)
+                && !empty(self::detectMonth($text)['month']));
+    }
+
     /** null is another field, '' is an invalid or ambiguous day within this choice. */
     public static function choiceDay(string $text, string $from, string $to): ?string
     {

@@ -98,6 +98,18 @@ dcrCheck('a scalar guess cannot supersede a hard return',
     && PendingMonthStore::requiresClarification($chatId));
 DateContextResolver::clear($chatId);
 $preview = ['from'=>'04.04.2030','to'=>'06.04.2030','kind'=>'either','preview'=>'06.04.2030'];
+PendingMonthStore::set($chatId,0,0,false,$preview);
+$turn('Вернуться нужно до 15 апреля','','06.04.2030');
+$trip=PendingMonthStore::get($chatId)['departure_choice']??[];
+dcrCheck('adding a separate return keeps both options and revokes self-service search',
+    !empty($trip) && PendingMonthStore::requiresClarification($chatId) && !isset($trip['preview'])
+    && PendingMonthStore::tripLabels($trip)===['04.04.2030 или 06.04.2030','до 15.04.2030']);
+$turn('Только 7 апреля');
+$trip=PendingMonthStore::get($chatId)['departure_choice']??[];
+dcrCheck('replacing outbound options cannot cancel an independent deadline',
+    !empty($trip) && PendingMonthStore::requiresClarification($chatId)
+    && PendingMonthStore::tripLabels($trip)===['07.04.2030','до 15.04.2030']);
+DateContextResolver::clear($chatId);
 PendingMonthStore::set($chatId, 0, 0, false, $preview);
 dcrCheck('a preview belongs only to its own selected day',
     PendingMonthStore::currentChoice($chatId, '06.04.2030') === $preview

@@ -105,6 +105,21 @@ class PendingMonthStore
         return !empty(self::get($chatId)['requires_clarification']);
     }
 
+    /** Shared labels for a hard return with one or several outbound dates. */
+    public static function tripLabels(array $choice): array
+    {
+        $from=$choice['from'];
+        $other=DateValueContract::fromStorageValue($choice['outbound_end']??null);
+        if ($other!==null) {
+            $from=match ($choice['outbound_kind']??null) {
+                'either'=>"$from или $other",
+                'window'=>"в любой день с $from по $other",
+                default=>$from,
+            };
+        }
+        return [$from,(!empty($choice['return_by'])?'до ':'').$choice['to']];
+    }
+
     public static function clear($chatId): void
     {
         $file = self::filePath($chatId);

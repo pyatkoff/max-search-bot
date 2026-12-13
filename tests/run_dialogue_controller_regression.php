@@ -694,6 +694,31 @@ PHP
                      PendingMonthStore::get($chat),str_contains($summary['text']??'',"Вылет 05.04.$year"),
                      str_ends_with($summary['buttons'][0][0]['callback_data']??'','show_tours')],
                     ["05.04.$year",[],[],true,true]);
+
+                foreach (['Вылет 5 апреля','Вылет только 5 апреля','Не 6 апреля, а 5 апреля',
+                    'Вернуться нужно 15 апреля','Вылет 31 апреля','Вернуться до 15 апреля'] as $case=>$correction) {
+                    $user=$chatBase+964+2*$case+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                    $fixed=in_array($case,[0,4],true);
+                    MaxSearchApi::$needs[$chat]=[65=>'4',66=>'4',67=>'2',68=>'1',69=>'8',70=>'4',71=>'7',72=>'9'];
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                    $native($platform,$user,++$mid,$fixed?"06.04.$year":"4 или 6 апреля $year");
+                    $back('manager_request');
+                    if (!$fixed) $native($platform,$user,++$mid,'6 апреля');
+                    $native($platform,$user,++$mid,$correction);
+                    $back('back_check');
+                    $ctx=MaxSearchApi::getAiSearchContext($chat);
+                    $blocked=$case>=3;
+                    $check($platform.' wait correction keeps trip year or blocks stale search: '.$correction,
+                        [$ctx['date']??null,MaxSearchApi::getAiMissingFields($chat,true),empty(end($sent)['buttons'])],
+                        [$blocked?null:"05.04.$year",$blocked?['date']:[],$blocked]);
+                    if ($case===3 || $case===5) {
+                        $brief=ManagerHandoffContextService::build($ctx,[],[],$chat);
+                        $return=($case===5?'до ':'')."15.04.$year";
+                        $check($platform.' preserves both possible flights and the return condition: '.$correction,
+                            [str_contains($brief,"04.04.$year или 06.04.$year"),str_contains($brief,$return),
+                             str_contains(end($sent)['text'],$return)],[true,true,true]);
+                    }
+                }
             }
             // A confirmed departure window can qualify a manager request.
             // Self-service still needs a single explicit day after back_check.

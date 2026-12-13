@@ -66,6 +66,7 @@ class MissingFieldQuestionService
                 return self::sendText($chatId, "Вам нужно вылететь $from и вернуться $to или можно вылететь в любой день с $from по $to?");
             }
             if ($choice['kind'] === 'trip') {
+                [$from,$to] = PendingMonthStore::tripLabels($choice);
                 return self::sendText($chatId, "Вылет $from, вернуться нужно $to. Поиск по числу ночей не гарантирует дату прилёта. Чтобы проверить обратный рейс, напишите «Позвать менеджера».");
             }
             $dates = $choice['kind'] === 'either' ? "$from или $to" : "с $from по $to";
