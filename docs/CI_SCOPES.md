@@ -294,6 +294,29 @@ runner savings and duration must come from a subsequent ordinary styling PR,
 not an artificial release or a claimed percentage from these local fixtures.
 
 
+## Manager3 stylesheet checks
+
+A PR based on the verified current main may select `mode=full` with
+`backend=manager3-style` when its entire diff modifies one or both existing
+regular files `manager3/assets/manager3.css` and `manager3/manager3-inbox.css`
+in mode 100644. Changes to file modes, additions, deletions, renames, JS, PHP
+or any companion path disqualify this profile. Manual runs keep full coverage.
+The normal stale-base checks still apply.
+
+Regression retains inventory, PHP syntax and all three architecture jobs.
+The architecture job runs Manager3 access, bundle and reader tests. The
+aggregate requires both MySQL matrices to be skipped for this profile.
+Visual runs the entire Manager3 shell spec in Chromium and WebKit on the
+current checkout. Each engine lists its plan and must match it by engine,
+file and full title in one attempt with 36 attached PNGs across six sizes,
+two themes and three screens. Both engines must pass. The full, OAuth and
+tour branches must be skipped. No prior browser evidence is reused.
+
+Changes to the selector and workflows themselves retain full CI. This
+profile changes PR checks only. Release admission, PRICE coordination,
+the shared installation window and Deploy remain unchanged.
+
+
 ## Booking stylesheet backend subprofile
 
 A modification of exactly `manager/assets/workspace-v2-tour-choices.css` may

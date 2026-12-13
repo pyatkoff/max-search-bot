@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, hotelCatalogueAddition, telegramPublicObserverOnly } = require('../tools/ci_change_scope');
+const { classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, hotelCatalogueAddition, telegramPublicObserverOnly, manager3StyleOnlyChanges } = require('../tools/ci_change_scope');
 const { selectDeployScope } = require('../tools/deploy_hotel_catalogue_scope');
 const selector = path.resolve(__dirname, '../tools/ci_change_scope.js');
 const oauth = 'manager/ai-oauth.php';
@@ -62,6 +62,31 @@ const hotelChanges = [modifyHotel(hotelIndex),modifyHotel(hotelManifest),addHote
 const telegramObserver = 'tools/verify_ranked_telegram_public.php';
 const telegramObserverCases = 'tests/ranked_telegram_public_cases.php';
 const modifiedFile = path => ({path,status:'M',oldMode:'100644',newMode:'100644'});
+const manager3Styles = ['manager3/assets/manager3.css', 'manager3/manager3-inbox.css'];
+const [shellStyle, inboxStyle] = manager3Styles.map(modifiedFile);
+for (const changes of [[shellStyle], [inboxStyle], [shellStyle, inboxStyle], [inboxStyle, shellStyle]]) {
+  check(manager3StyleOnlyChanges(changes), true, 'each Manager3 stylesheet and the pair are eligible');
+}
+for (const changes of [null, [], [undefined], [{}], [shellStyle, shellStyle], [inboxStyle, shellStyle, inboxStyle]]) {
+  check(manager3StyleOnlyChanges(changes), false, 'require distinct Manager3 paths and a nonempty diff');
+}
+for (const patch of [
+  {status:'A',oldMode:'000000'}, {status:'D',newMode:'000000'}, {status:'R100'}, {status:'C100'},
+  {status:'T'}, {status:'U'}, {status:undefined}, {previousPath:'other.css'},
+  {newMode:'100755'}, {oldMode:'100755'}, {oldMode:'100755',newMode:'100755'},
+  {oldMode:'120000',newMode:'120000'}, {oldMode:'160000',newMode:'160000'}, {newMode:undefined}, {oldMode:undefined},
+]) {
+  check(manager3StyleOnlyChanges([shellStyle, {...inboxStyle, ...patch}]), false, 'Manager3 requires regular modifications');
+}
+for (const file of [
+  'manager3/manager3-reader.mjs', 'manager3/assets/manager3.js', 'manager3/workspace.php',
+  'manager3/README.md', 'manager3/assets/other.css', 'manager3/manager3-inbox.css.bak',
+  'manager/assets/workspace-v2-tour-choices.css', 'selection/selection.css', 'manager/manager3-preview.php',
+  'services/Manager3WorkspaceAssets.php', 'tests/manager3-reader.test.mjs', 'tests/visual/manager3-shell.spec.js',
+  'migrations/999.sql', 'tools/ci_change_scope.js', '.github/workflows/regression-tests.yml',
+]) {
+  check(manager3StyleOnlyChanges([inboxStyle, modifiedFile(file)]), false, 'no Manager3 style companion: '+file);
+}
 const telegramChanges = [modifiedFile(telegramObserver),modifiedFile(telegramObserverCases)];
 check(telegramPublicObserverOnly(telegramChanges),true,'the historical observer-only pair is isolated');
 for (const mixedPath of [
@@ -467,6 +492,36 @@ try {
   git(['add','-A']); git(['commit','-qm','mixed observer and writer proposal']);
   check(run(mainEvent(dataBase,git(['rev-parse','HEAD']))),'full','mixed observer keeps the shared workflow mode');
   check(lastBackend,'full','a writer change cannot use the observer backend');
+  git(['reset','--hard','-q',dataBase]);
+  for (const file of manager3Styles) put(file,'body { color: black; }\n');
+  git(['add','-A']); git(['commit','-qm','add Manager3 styles']);
+  const styleBase = git(['rev-parse','HEAD']);
+  check(run(mainEvent(dataBase,styleBase)), 'full', 'new Manager3 styles are outside the profile');
+  check(lastBackend, 'full', 'additions require full backend checks');
+  git(['update-ref','refs/remotes/origin/main',styleBase]);
+  for (const files of [[shellStyle.path], [inboxStyle.path], manager3Styles]) {
+    git(['reset','--hard','-q',styleBase]);
+    for (const file of files) put(file,'body { color: blue; }\n');
+    git(['add','-A']); git(['commit','-qm','modify Manager3 styles']);
+    check(run(mainEvent(styleBase,git(['rev-parse','HEAD']))), 'full', 'Manager3 keeps full workflow mode');
+    check(lastBackend, 'manager3-style', 'exact Manager3 style change: '+files);
+  }
+  const styleHead = git(['rev-parse','HEAD']);
+  for (const name of ['workflow_dispatch','push','']) {
+    check(run(mainEvent(styleBase,styleHead),{GITHUB_EVENT_NAME:name}), 'full', 'only PRs can select the profile');
+    check(lastBackend, undefined, 'non-PR events publish no backend shortcut');
+  }
+  const missingRef = mainEvent(styleBase,styleHead);
+  delete missingRef.pull_request.base.ref;
+  check(run(missingRef), 'full', 'Manager3 needs a main event');
+  check(lastBackend, 'full', 'a missing base ref never reduces Manager3 coverage');
+  put('manager3/assets/manager3.js','// mixed\n');
+  git(['add','-A']); git(['commit','-qm','mixed Manager3 style and JS']);
+  check(run(mainEvent(styleBase,git(['rev-parse','HEAD']))), 'full', 'mixed Manager3 diff retains full mode');
+  check(lastBackend, 'full', 'mixed Manager3 backend is full');
+  git(['update-ref','-d','refs/remotes/origin/main']);
+  check(run(mainEvent(styleBase,styleHead)), 'full', 'Manager3 needs current main evidence');
+  check(lastBackend, 'full', 'unavailable main never reduces Manager3 coverage');
   git(['reset', '--hard', '-q', integratedHead]);
 
   const brokenHead = git(['rev-parse', 'HEAD']);

@@ -33,7 +33,7 @@ check(len(policy_steps) == 1, 'exactly one canonical policy validation step')
 policy = policy_steps[0]
 check(policy.get('if') == "github.event_name != 'pull_request' || !contains(fromJSON('[\"Workspace V2 visual QA\",\"Workspace incoming sound\",\"Channel post context\"]'), github.workflow)", 'only known PR companions may omit duplicate policy validation')
 check(not policy.get('continue-on-error', False), 'policy validation failures remain fatal')
-for command in ['node tests/run_ci_change_scope_regression.js', 'node tests/run_oauth_browser_report_regression.js', 'python3 tests/check_ci_workflow_scopes.py']:
+for command in ['node tests/run_ci_change_scope_regression.js', 'node tests/run_oauth_browser_report_regression.js', 'node tests/run_manager3_browser_report_regression.js', 'python3 tests/check_ci_workflow_scopes.py']:
     check(command in policy['run'], 'required policy validation retains ' + command)
 selection_steps = [step for step in scope_steps if step.get('id') == 'scope']
 check(len(selection_steps) == 1 and not selection_steps[0].get('if') and not selection_steps[0].get('continue-on-error', False), 'every caller must run the fail-closed selector')
@@ -63,12 +63,13 @@ check(aggregate.get('permissions') == {'contents': 'read', 'pull-requests': 'rea
 check(admission.get('env', {}).get('GITHUB_TOKEN') == '${{ secrets.GITHUB_TOKEN }}', 'admission uses only the built-in read capability')
 checkout = next(s for s in aggregate['steps'] if s.get('uses') == 'actions/checkout@v4')
 check(aggregate['steps'].index(checkout) < aggregate['steps'].index(admission) and checkout.get('with', {}).get('persist-credentials') is False, 'admission reads checked source without persisted token')
-check(set(visual['screenshots']['needs']) == {'change-scope','full-screenshots','oauth-browser','tour-browser'}, 'visual aggregate must await all profile branches')
+check(set(visual['screenshots']['needs']) == {'change-scope','full-screenshots','oauth-browser','tour-browser','manager3-browser'}, 'visual aggregate must await all profile branches')
 for name in ['regression-tests.yml','workspace-v2-visual-qa.yml','workspace-sound.yml','channel-post-context.yml']:
     check(load(name)['jobs']['change-scope']['uses'] == './.github/workflows/ci-change-scope.yml', name + ' must use canonical selector')
+full_visual = "needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.backend != 'manager3-style'"
 for name, jobs in [('workspace-v2-visual-qa.yml',['selection','firefox-history','firefox-notifications']),('workspace-sound.yml',['sound','native-mysql']),('channel-post-context.yml',['browser','native-mysql'])]:
     for job in jobs:
-        check(load(name)['jobs'][job]['if'] == "needs.change-scope.outputs.mode == 'full'", name + '/' + job + ' must require full mode')
+        check(load(name)['jobs'][job]['if'] == (full_visual if name == 'workspace-v2-visual-qa.yml' else "needs.change-scope.outputs.mode == 'full'"), name + '/' + job + ' must require full mode')
         check('change-scope' in load(name)['jobs'][job]['needs'], name + '/' + job + ' must await selector')
 sound = load('workspace-sound.yml')['jobs']['sound']
 check(set(sound['strategy']['matrix']['browser']) == {'chromium', 'webkit'}, 'sound keeps both browser engines')
@@ -88,7 +89,7 @@ for job in ['required','prepared-mysql','appleservice39-mysql']:
     check('change-scope' in regression[job]['needs'],job+' awaits canonical selector')
 check(regression['required']['if'] == "needs.change-scope.outputs.mode == 'full' || needs.change-scope.outputs.mode == 'tour-selection'", 'every selection profile retains architecture')
 check(regression['prepared-mysql']['if'] == "(needs.change-scope.outputs.mode == 'full' && (needs.change-scope.outputs.backend == 'full' || needs.change-scope.outputs.backend == 'telegram-public-observer')) || (needs.change-scope.outputs.mode == 'tour-selection' && needs.change-scope.outputs.backend != 'selection-style')", 'the observer retains all shared native MySQL groups')
-expected_exclude = "${{ fromJSON(((needs.change-scope.outputs.mode == 'tour-selection' && needs.change-scope.outputs.backend == 'selection-style') || (needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.backend == 'workspace-style')) && '[{\"group\":\"dialogue\"},{\"group\":\"website\"},{\"group\":\"manager\"},{\"group\":\"diagnostics\"}]' || (needs.change-scope.outputs.backend == 'hotel-catalogue-data' && '[{\"group\":\"manager\"},{\"group\":\"apple-coverage\"},{\"group\":\"apple-device\"}]') || (needs.change-scope.outputs.backend == 'telegram-public-observer' && '[{\"group\":\"apple-coverage\"},{\"group\":\"apple-device\"}]') || '[]') }}"
+expected_exclude = "${{ fromJSON(((needs.change-scope.outputs.mode == 'tour-selection' && needs.change-scope.outputs.backend == 'selection-style') || (needs.change-scope.outputs.mode == 'full' && (needs.change-scope.outputs.backend == 'workspace-style' || needs.change-scope.outputs.backend == 'manager3-style'))) && '[{\"group\":\"dialogue\"},{\"group\":\"website\"},{\"group\":\"manager\"},{\"group\":\"diagnostics\"}]' || (needs.change-scope.outputs.backend == 'hotel-catalogue-data' && '[{\"group\":\"manager\"},{\"group\":\"apple-coverage\"},{\"group\":\"apple-device\"}]') || (needs.change-scope.outputs.backend == 'telegram-public-observer' && '[{\"group\":\"apple-coverage\"},{\"group\":\"apple-device\"}]') || '[]') }}"
 check(regression['required']['strategy']['matrix'] == {
     'group':['architecture','apple-coverage','apple-device','dialogue','website','manager','diagnostics'], 'exclude':expected_exclude},
     'catalogue excludes unrelated Manager2 tests and styling retains its existing matrix')
@@ -101,6 +102,22 @@ check(pr_required['env']['BACKEND_PROFILE'] == '${{ needs.change-scope.outputs.b
       and 'php tests/run_required_group.php architecture ci-architecture-core' in pr_required['run']
       and 'php tests/run_required_group.php architecture "ci-$REQUIRED_CHECK_GROUP"' in pr_required['run'],
       'PR architecture uses the proven profile without skipping the required group')
+required_steps = regression['required']['steps']
+manager3_guard = "matrix.group == 'architecture' && needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.backend == 'manager3-style'"
+manager3_php = next(s for s in required_steps if s.get('name') == 'Setup PHP')
+manager3_node = next(s for s in required_steps if s.get('name') == 'Set up Node for Manager3')
+manager3_checks = next(s for s in required_steps if s.get('name') == 'Verify Manager3 access, bundled assets and reader')
+check(not manager3_php.get('if') and manager3_php['uses'] == 'shivammathur/setup-php@v2'
+      and manager3_php['with']['extensions'] == "${{ matrix.group == 'architecture' && needs.change-scope.outputs.backend == 'manager3-style' && 'mbstring, pdo_sqlite' || 'mbstring' }}"
+      and manager3_node['uses'] == 'actions/setup-node@v4' and manager3_node['with']['node-version'] == '22'
+      and required_steps.index(manager3_php) < required_steps.index(manager3_node) < required_steps.index(manager3_checks),
+      'Manager3 HTTP tests require PHP with SQLite and Node before execution')
+manager3_commands = ['php tests/run_manager3_preview_regression.php', 'node --test tests/manager3-*.test.mjs']
+check(manager3_node['if'] == manager3_checks['if'] == manager3_guard
+      and not any(s.get('continue-on-error') for s in [manager3_php,manager3_node,manager3_checks,regression['required']])
+      and manager3_checks['run'].splitlines() == manager3_commands
+      and all(sum(s.get('run','').count(cmd) for s in required_steps) == 1 for cmd in manager3_commands),
+      'only the Manager3 architecture lane replaces the excluded manager checks, once and fatally')
 check(source_gate['env']['BACKEND_PROFILE'] == '${{ needs.change-scope.outputs.backend }}', 'aggregate uses the actual backend selection')
 hotel_job = regression['hotel-catalogue']
 check(hotel_job['needs'] == 'change-scope' and hotel_job['if'] ==
@@ -174,10 +191,10 @@ check(scope_events['workflow_call']['outputs']['backend']['value'] == '${{ jobs.
       and scope_document['jobs']['scope']['outputs']['backend'] == '${{ steps.scope.outputs.backend }}',
       'backend profile is bound through the canonical scope job')
 scope_step = next(step for step in scope_document['jobs']['scope']['steps'] if step.get('id') == 'scope')
-check('["workspace-style", "hotel-catalogue-data", "telegram-public-observer"].includes(result.backend)' in scope_step['run'],
-      'the canonical workflow passes through the exact observer backend')
+check('["workspace-style", "manager3-style", "hotel-catalogue-data", "telegram-public-observer"].includes(result.backend)' in scope_step['run'],
+      'the canonical workflow passes through only audited full-mode backends')
 check('node tests/check_ci_selection_style_scope.js' in policy['run'], 'style selector selftests are mandatory')
-check("needs.change-scope.outputs.mode == 'full'" in visual['browser-tests']['if'], 'full browser assembler must not run after OAuth-only skips')
+check(visual['browser-tests']['if'] == "always() && needs.change-scope.result == 'success' && " + full_visual, 'full browser assembler must not run after OAuth-only skips')
 check(set(visual['full-screenshots']['needs']) == {'browser-tests','firefox-history','firefox-notifications'}, 'full screenshot proof preserves all engines and Firefox')
 for job_name, pattern, destination in [
     ('browser-tests', 'workspace-v2-part-${{ github.sha }}-${{ matrix.browser }}-[0-3]',
@@ -188,6 +205,22 @@ for job_name, pattern, destination in [
                  if step.get('uses') == 'actions/download-artifact@v4']
     check(downloads == [{'pattern': pattern, 'path': destination, 'merge-multiple': False}],
           f'{job_name} downloads exact current-run archives once into separate named directories')
+m3 = visual['manager3-browser']
+check(m3['needs'] == 'change-scope' and m3['if'] == "github.event_name == 'pull_request' && needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.backend == 'manager3-style'", 'only audited Manager3 CSS changes use isolated browsers')
+check(m3['strategy'] == {'fail-fast':False,'matrix':{'browser':['chromium','webkit']}}, 'Manager3 needs both engines')
+check(not m3.get('continue-on-error') and all(not step.get('continue-on-error') and (not step.get('if') or step.get('uses') == 'actions/upload-artifact@v4') for step in m3['steps']), 'Manager3 evidence is mandatory')
+m3_command = 'npx playwright test tests/visual/manager3-shell.spec.js --browser=${{ matrix.browser }} --workers=1 --forbid-only --retries=0'
+check([step['run'] for step in m3['steps'] if 'run' in step][1:] == [
+    m3_command + ' --list --reporter=json > manager3-plan.json',
+    m3_command + ' --reporter=line,json',
+    'node tools/verify_manager3_browser_report.js manager3-plan.json manager3-result.json ${{ matrix.browser }}'
+], 'Manager3 must run and verify the complete current plan')
+check(m3['steps'][3]['env']['PLAYWRIGHT_JSON_OUTPUT_NAME'] == 'manager3-result.json', 'Manager3 captures its own report')
+upload = m3['steps'][-1]
+check(upload['uses'] == 'actions/upload-artifact@v4' and upload['if'] == 'always()' and upload['with']['if-no-files-found'] == 'error'
+      and {'manager3-plan.json','manager3-result.json'} <= set(upload['with']['path'].splitlines()), 'Manager3 preserves both receipts')
+visual_env = visual['screenshots']['steps'][-1]['env']
+check(visual_env['BACKEND_PROFILE'] == '${{ needs.change-scope.outputs.backend }}' and visual_env['M3_RESULT'] == '${{ needs.manager3-browser.result }}', 'visual aggregate consumes the selected profile and both Manager3 engines')
 check(visual['oauth-browser']['strategy']['matrix']['browser'] == ['chromium','webkit'], 'OAuth requires both browser engines')
 oauth_steps = '\n'.join(s.get('run','') for s in visual['oauth-browser']['steps'])
 check("--grep 'OAuth native (allow|deny|legacy policy control)'" in oauth_steps, 'OAuth scope must execute only native consent tests' )
@@ -306,7 +339,7 @@ check(plan_download['with']=={'artifact-ids':'${{ needs.selection.outputs.plan-i
 check(plan_steps.index(plan_guard)<plan_steps.index(plan_download),'empty ID cannot fall through to download every artifact')
 prepared=json.loads((root/'tools/browser_qa_environment.json').read_text())
 native_jobs={
-    'workspace-v2-visual-qa.yml':['selection','browser-parts','firefox-history','firefox-notifications','oauth-browser','tour-browser-parts'],
+    'workspace-v2-visual-qa.yml':['selection','browser-parts','firefox-history','firefox-notifications','oauth-browser','tour-browser-parts','manager3-browser'],
     'channel-post-context.yml':['browser'],
     'workspace-sound.yml':['sound'],
     'workspace-photo-viewer.yml':['photo-opening'],
@@ -363,9 +396,9 @@ for field in ['SCOPE_RESULT','INVENTORY_RESULT','SYNTAX_RESULT','REQUIRED_RESULT
     for value in ['success','failure','skipped','cancelled','timed_out','']:
         check(gate_passes(aggregate,{**style_valid,field:value},'Require every gate') == (value == style_valid[field]),
               'styling gate cannot hide a missing or incorrect result: '+field+'='+value)
-for mode,profile in itertools.product(['oauth','full','tour-selection','','unknown'],['selection-style','workspace-style','full','','unknown']):
+for mode,profile in itertools.product(['oauth','full','tour-selection','','unknown'],['selection-style','workspace-style','manager3-style','full','','unknown']):
     check(gate_passes(aggregate,{**style_valid,'CI_MODE':mode,'BACKEND_PROFILE':profile},'Require every gate')
-          == ((mode == 'tour-selection' and profile == 'selection-style') or (mode == 'full' and profile == 'workspace-style')),
+          == ((mode == 'tour-selection' and profile == 'selection-style') or (mode == 'full' and profile in ['workspace-style','manager3-style'])),
           'a styling result cannot certify another or missing profile')
 
 hotel_valid = {**style_valid, 'CI_MODE':'full', 'BACKEND_PROFILE':'hotel-catalogue-data',
@@ -383,12 +416,13 @@ check(not gate_passes(aggregate,{**commission,'HOTEL_RESULT':'skipped'},'Require
 
 # Independently exercise the source-result gate for the new backend profile.
 # Its browser mode remains full; existing full visual truth tables still apply.
-workspace_valid = {**style_valid,'CI_MODE':'full','BACKEND_PROFILE':'workspace-style'}
-check(gate_passes(aggregate,workspace_valid,'Require every gate'),'workspace styling baseline passes')
-for field in ['SCOPE_RESULT','INVENTORY_RESULT','SYNTAX_RESULT','REQUIRED_RESULT','PREPARED_MYSQL_RESULT','APPLESERVICE39_MYSQL_RESULT','OAUTH_RESULT']:
-    for value in ['success','failure','skipped','cancelled','timed_out','']:
-        check(gate_passes(aggregate,{**workspace_valid,field:value},'Require every gate') == (value == workspace_valid[field]),
-              'workspace styling cannot hide a missing or incorrect result: '+field+'='+value)
+for profile in ['workspace-style','manager3-style']:
+    workspace_valid = {**style_valid,'CI_MODE':'full','BACKEND_PROFILE':profile,'HOTEL_PROOF':'false','HOTEL_RESULT':'skipped'}
+    check(gate_passes(aggregate,workspace_valid,'Require every gate'),profile+' baseline passes')
+    for field in ['SCOPE_RESULT','INVENTORY_RESULT','SYNTAX_RESULT','REQUIRED_RESULT','PREPARED_MYSQL_RESULT','APPLESERVICE39_MYSQL_RESULT','OAUTH_RESULT','HOTEL_RESULT','HOTEL_PROOF']:
+        for value in ['success','failure','skipped','cancelled','timed_out','true','false','']:
+            check(gate_passes(aggregate,{**workspace_valid,field:value},'Require every gate') == (value == workspace_valid[field]),
+                  profile+' cannot hide a missing or incorrect result: '+field+'='+value)
 check(visual_triggered('manager/assets/workspace-v2-tour-choices.css'),'booking stylesheet must launch full browser proof')
 
 for mode in ['full','tour-selection','oauth']:
@@ -396,23 +430,33 @@ for mode in ['full','tour-selection','oauth']:
     full_valid = dict(CI_MODE=mode,SCOPE_RESULT='success',INVENTORY_RESULT='success',SYNTAX_RESULT='success',
         REQUIRED_RESULT='success' if backend else 'skipped',PREPARED_MYSQL_RESULT='success' if backend else 'skipped',APPLESERVICE39_MYSQL_RESULT='success' if backend else 'skipped',
         OAUTH_RESULT='skipped' if backend else 'success')
-    for profile in ['', 'unknown', 'selection-style', 'workspace-style']:
+    for profile in ['', 'unknown', 'selection-style', 'workspace-style', 'manager3-style']:
         check(not gate_passes(aggregate,{**full_valid,'BACKEND_PROFILE':profile},'Require every gate'),
               'full/OAuth results need their exact declared profile')
 for mode,scope,full,oauth in itertools.product(['oauth','full','','invalid'], ['success','failure','skipped','cancelled'], ['success','failure','skipped','cancelled'], ['success','failure','skipped','cancelled']):
-    env=dict(CI_MODE=mode,SCOPE_RESULT=scope,FULL_RESULT=full,OAUTH_RESULT=oauth,TOUR_RESULT='skipped',TOUR_PROOF='false')
+    env=dict(BACKEND_PROFILE='full',M3_RESULT='skipped',CI_MODE=mode,SCOPE_RESULT=scope,FULL_RESULT=full,OAUTH_RESULT=oauth,TOUR_RESULT='skipped',TOUR_PROOF='false')
     expected=scope=='success' and ((mode=='oauth' and oauth=='success' and full=='skipped') or (mode=='full' and full=='success' and oauth=='skipped'))
     check(gate_passes(visual['screenshots'],env)==expected,'visual gate accepted wrong results: '+str(env))
 for mode,proof,full,oauth,tour_result in [('tour-selection','false','skipped','skipped','success'),('full','true','success','skipped','success')]:
-    valid=dict(CI_MODE=mode,TOUR_PROOF=proof,SCOPE_RESULT='success',FULL_RESULT=full,OAUTH_RESULT=oauth,TOUR_RESULT=tour_result)
+    valid=dict(BACKEND_PROFILE='full',M3_RESULT='skipped',CI_MODE=mode,TOUR_PROOF=proof,SCOPE_RESULT='success',FULL_RESULT=full,OAUTH_RESULT=oauth,TOUR_RESULT=tour_result)
     check(gate_passes(visual['screenshots'],valid),'new profile baseline must pass')
-    for field in ['SCOPE_RESULT','FULL_RESULT','OAUTH_RESULT','TOUR_RESULT']:
+    for field in ['SCOPE_RESULT','FULL_RESULT','OAUTH_RESULT','TOUR_RESULT','M3_RESULT']:
         for value in ['success','failure','skipped','cancelled','timed_out','']:
             env={**valid,field:value}
             check(gate_passes(visual['screenshots'],env)==(value==valid[field]),'new profile hid missing/foreign evidence: '+str(env))
     for field,values in [('CI_MODE',['','unknown','oauth']),('TOUR_PROOF',['','invalid','0','1'])]:
         for value in values:
             check(not gate_passes(visual['screenshots'],{**valid,field:value}),'malformed profile/proof may not pass')
+
+m3_valid = dict(CI_MODE='full', BACKEND_PROFILE='manager3-style', TOUR_PROOF='false',
+                SCOPE_RESULT='success', M3_RESULT='success', FULL_RESULT='skipped', OAUTH_RESULT='skipped', TOUR_RESULT='skipped')
+check(gate_passes(visual['screenshots'],m3_valid), 'both Manager3 engines can satisfy the CSS profile')
+for field, expected in m3_valid.items():
+    for value in ['', 'unknown', 'failure', 'cancelled', 'skipped', 'success', 'true', 'full', 'oauth']:
+        if value != expected:
+            check(not gate_passes(visual['screenshots'],{**m3_valid,field:value}), 'Manager3 accepted wrong ' + field + '=' + value)
+for status in ['success', 'skipped', 'failure', 'cancelled']:
+    check(not gate_passes(visual['screenshots'],{**m3_valid,'M3_RESULT':status,'FULL_RESULT':'success'}), 'full results cannot replace Manager3 evidence')
 
 # Metadata-only release closure joins the existing post-deploy tail.
 # It must not change value operations, timers, check execution, or credentials.
@@ -550,6 +594,9 @@ with tempfile.TemporaryDirectory() as stub_dir:
         ('full','apple-coverage','architecture ci-apple-coverage'),
         ('full','apple-device','architecture ci-apple-device'),
         ('workspace-style','architecture','architecture ci-architecture-core'),
+        ('manager3-style','architecture','architecture ci-architecture-core'),
+        ('manager3-style','apple-coverage','architecture ci-apple-coverage'),
+        ('manager3-style','apple-device','architecture ci-apple-device'),
         ('telegram-public-observer','architecture','architecture telegram-public-observer'),
         ('hotel-catalogue-data','website','website'),
     ]:

@@ -57,7 +57,7 @@ jobs:
       matrix:
         group: [architecture, apple-coverage, apple-device, dialogue, website, manager, diagnostics]
         # Only an exact audited styling profile may omit unchanged server owners.
-        exclude: ${{ fromJSON(((needs.change-scope.outputs.mode == 'tour-selection' && needs.change-scope.outputs.backend == 'selection-style') || (needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.backend == 'workspace-style')) && '[{"group":"dialogue"},{"group":"website"},{"group":"manager"},{"group":"diagnostics"}]' || (needs.change-scope.outputs.backend == 'hotel-catalogue-data' && '[{"group":"manager"},{"group":"apple-coverage"},{"group":"apple-device"}]') || (needs.change-scope.outputs.backend == 'telegram-public-observer' && '[{"group":"apple-coverage"},{"group":"apple-device"}]') || '[]') }}
+        exclude: ${{ fromJSON(((needs.change-scope.outputs.mode == 'tour-selection' && needs.change-scope.outputs.backend == 'selection-style') || (needs.change-scope.outputs.mode == 'full' && (needs.change-scope.outputs.backend == 'workspace-style' || needs.change-scope.outputs.backend == 'manager3-style'))) && '[{"group":"dialogue"},{"group":"website"},{"group":"manager"},{"group":"diagnostics"}]' || (needs.change-scope.outputs.backend == 'hotel-catalogue-data' && '[{"group":"manager"},{"group":"apple-coverage"},{"group":"apple-device"}]') || (needs.change-scope.outputs.backend == 'telegram-public-observer' && '[{"group":"apple-coverage"},{"group":"apple-device"}]') || '[]') }}
     runs-on: ubuntu-latest
     name: required / ${{ matrix.group }}
     steps:
@@ -67,8 +67,19 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: mbstring
+          extensions: ${{ matrix.group == 'architecture' && needs.change-scope.outputs.backend == 'manager3-style' && 'mbstring, pdo_sqlite' || 'mbstring' }}
           coverage: none
+      - name: Set up Node for Manager3
+        if: matrix.group == 'architecture' && needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.backend == 'manager3-style'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The ordinary manager group owns preview access and asset assembly.
+      - name: Verify Manager3 access, bundled assets and reader
+        if: matrix.group == 'architecture' && needs.change-scope.outputs.mode == 'full' && needs.change-scope.outputs.backend == 'manager3-style'
+        run: |
+          php tests/run_manager3_preview_regression.php
+          node --test tests/manager3-*.test.mjs
       - name: Run required group
         env:
           REQUIRED_CHECK_REPORT: ${{ runner.temp }}/required-check-${{ matrix.group }}.json
@@ -262,7 +273,7 @@ jobs:
           test "$SYNTAX_RESULT" = success
           case "$CI_MODE:$BACKEND_PROFILE:$HOTEL_PROOF" in
             full:hotel-catalogue-data:false|full:full:true) test "$HOTEL_RESULT" = success ;;
-            oauth:full:false|full:full:false|tour-selection:full:false|full:workspace-style:false|tour-selection:selection-style:false|full:telegram-public-observer:false) test "$HOTEL_RESULT" = skipped ;;
+            oauth:full:false|full:full:false|tour-selection:full:false|full:workspace-style:false|full:manager3-style:false|tour-selection:selection-style:false|full:telegram-public-observer:false) test "$HOTEL_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
           case "$CI_MODE:$BACKEND_PROFILE" in
@@ -284,7 +295,7 @@ jobs:
               test "$APPLESERVICE39_MYSQL_RESULT" = skipped
               test "$OAUTH_RESULT" = skipped
               ;;
-            tour-selection:selection-style|full:workspace-style|full:hotel-catalogue-data)
+            tour-selection:selection-style|full:workspace-style|full:manager3-style|full:hotel-catalogue-data)
               test "$REQUIRED_RESULT" = success
               test "$PREPARED_MYSQL_RESULT" = skipped
               test "$APPLESERVICE39_MYSQL_RESULT" = skipped

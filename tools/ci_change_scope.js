@@ -348,6 +348,18 @@ function workspaceStyleOnlyChanges(changes) {
     change.oldMode === '100644' && change.newMode === '100644';
 }
 
+// Manager3WorkspaceAssets owns the shell stylesheet and the bundled reader.css.
+// Each existing file may occur only once, without any companion changes.
+function manager3StyleOnlyChanges(changes) {
+  const styles = new Set(['manager3/assets/manager3.css', 'manager3/manager3-inbox.css']);
+  if (!Array.isArray(changes) || !changes.length || changes.length > styles.size) return false;
+  for (const change of changes) {
+    if (!styles.delete(change?.path) || change.status !== 'M' || change.previousPath !== undefined ||
+        change.oldMode !== '100644' || change.newMode !== '100644') return false;
+  }
+  return true;
+}
+
 function selectScope(env = process.env) {
   if (env.GITHUB_EVENT_NAME !== 'pull_request') return full('not_pull_request');
   if (!env.GITHUB_EVENT_PATH) return full('missing_event_path');
@@ -415,14 +427,16 @@ function selectScope(env = process.env) {
     // CI-rule edits retain full coverage AND exercise the new scoped runner.
     // Ordinary full changes do not pay for this additional commissioning proof.
     const workspaceStyle = !snapshotFallback && result.mode === 'full' && workspaceStyleOnlyChanges(changes);
+    const manager3Style = !snapshotFallback && baseRef === 'main' && result.mode === 'full' && manager3StyleOnlyChanges(changes);
     const hotelData = !snapshotFallback && baseRef === 'main' && result.mode === 'full' &&
       hotelCatalogueAddition(changes, (side, file) => git(['show', `${side === 'base' ? base : head}:${file}`]));
     const telegramObserver = !snapshotFallback && baseRef === 'main' && result.mode === 'full' &&
       telegramPublicObserverOnly(changes);
     return { ...result,
-      reason: telegramObserver ? 'bounded_telegram_public_observer' : hotelData ? 'bounded_hotel_catalogue_addition' : workspaceStyle ? 'bounded_workspace_style_only' : result.reason,
+      reason: manager3Style ? 'bounded_manager3_style_only' :
+        telegramObserver ? 'bounded_telegram_public_observer' : hotelData ? 'bounded_hotel_catalogue_addition' : workspaceStyle ? 'bounded_workspace_style_only' : result.reason,
       backend: result.mode === 'tour-selection' && selectionStyleOnlyChanges(changes) ? 'selection-style' :
-        workspaceStyle ? 'workspace-style' : hotelData ? 'hotel-catalogue-data' :
+        manager3Style ? 'manager3-style' : workspaceStyle ? 'workspace-style' : hotelData ? 'hotel-catalogue-data' :
         telegramObserver ? 'telegram-public-observer' : 'full',
       proveTourSelection: result.mode === 'full' && changes.some(change => TOUR_CI_PROOF_PATHS.has(change.path)),
       proveHotelCatalogue: result.mode === 'full' && changes.some(change => HOTEL_CI_PROOF_PATHS.has(change.path)) };
@@ -443,4 +457,4 @@ if (require.main === module) {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-module.exports = { TOUR_SELECTION_PATHS, classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, publicManifestVersionOnlyChange, classifySelectionCompanionChanges, selectionStyleOnlyChanges, workspaceStyleOnlyChanges, hotelCatalogueAddition, telegramPublicObserverOnly, selectScope };
+module.exports = { TOUR_SELECTION_PATHS, classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, publicManifestVersionOnlyChange, classifySelectionCompanionChanges, selectionStyleOnlyChanges, workspaceStyleOnlyChanges, manager3StyleOnlyChanges, hotelCatalogueAddition, telegramPublicObserverOnly, selectScope };
