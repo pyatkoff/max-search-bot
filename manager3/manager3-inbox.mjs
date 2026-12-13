@@ -6,8 +6,11 @@ const sender = {manager:'Менеджер',customer:'Клиент',bot:'Бот',
 // A copied price can use narrow or non-breaking spaces. Keep line breaks
 // and require a separator so separate numbers cannot turn into one amount.
 const horizontalGap = /[ \t\u00a0\u2009\u202f]+/g;
-const searchPhrase = s => s.trim().replace(horizontalGap,' ');
-const normalize = s => searchPhrase(s).toLocaleLowerCase('ru').replaceAll('ё','е');
+// Treat copied hyphens alike, keeping dashes and the mathematical minus distinct.
+const hyphen = /[-\u2010\u2011]/g;
+const searchPhrase = s => s.trim().replace(horizontalGap,' ').replace(hyphen,'-');
+// Lowercasing a Greek prefix can produce final ς before the rest of the word is typed.
+const normalize = s => searchPhrase(s).toLocaleLowerCase('ru').replaceAll('ё','е').replaceAll('ς','σ');
 
 // Some keyboards omit isComposing on intermediate input and navigation keys.
 // Keep the two searches independent and leave candidate selection to the IME.
@@ -451,7 +454,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           // Store a running count per matching message, never a DOM node per hit.
           // Match against the original text to keep UTF-16 offsets for Range and mark.
           const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]');
-          pattern=new RegExp(literal.replaceAll(' ',horizontalGap.source),'giu');
+          pattern=new RegExp(literal.replaceAll('-',hyphen.source).replaceAll(' ',horizontalGap.source),'giu');
           texts??=Array.from(history.querySelectorAll('article p')).reverse();
           for (const node of candidates ?? texts) {
             const text=node.textContent,previous=total,offsets=[0];

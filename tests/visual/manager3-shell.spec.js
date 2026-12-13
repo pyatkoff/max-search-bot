@@ -1642,6 +1642,67 @@ base('Manager3 inbox search never joins a contact to an unrelated price or desti
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
 
+base('Manager3 keeps Greek destination prefixes through a word-final sigma',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.rows=['ΚΟΣΤΑ','Κως','ΚΟΣ','ΚΟΤΑ'].map((display_name,i)=>({...rows[i],display_name}));
+  });
+  await page.locator('.m3in-refresh').click();
+  const results=page.locator('.m3in-row strong'), search=page.locator('.m3in-search');
+  await expect(results).toHaveCount(4);
+  for (const query of ['ΚΟΣ','κοσ','κος']) {
+    await search.fill(query);
+    await expect(results).toHaveText(['ΚΟΣΤΑ','ΚΟΣ'],{timeout:1000});
+  }
+  await search.fill('ΚΟΣΤ');
+  await expect(results).toHaveText(['ΚΟΣΤΑ']);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+base('Manager3 inbox matches typographic hyphens in names and previews without merging words',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.rows=['Вылет','Санкт‐Петербург','Санкт-Петербург','Санкт Петербург','СанктПетербург','Санкт–Петербург']
+      .map((last_preview_text,i)=>({...rows[i],last_preview_text}));
+    rows[0].display_name='Санкт‑Петербург';
+  });
+  await page.locator('.m3in-refresh').click();
+  const results=page.locator('.m3in-row strong'), search=page.locator('.m3in-search');
+  await expect(results).toHaveCount(6);
+  for (const query of ['санкт-петербург','Санкт‑Петербург','Санкт‐Петербург']) {
+    await search.fill(query);
+    await expect(results).toHaveText(['Санкт‑Петербург','Гость 2','Гость 3'],{timeout:1000});
+  }
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+for (const fallback of [false,true]) {
+  base('Manager3 dialogue matches typographic hyphens and retains the original '+(fallback?'mark':'highlight'),async({page})=>{
+    await openInbox(page,390);
+    await page.evaluate(fallback=>{
+      if (fallback) Object.defineProperty(window,'Highlight',{value:undefined});
+      const texts=['[Wi-Fi]+','[Wi–Fi]+','[Wi−Fi]+','[Wi Fi]+','[Wi‐Fi]+','🌊 [Wi‑Fi]+'];
+      window.snapshot={messages:texts.map((text,i)=>({id:i+1,conversation_id:1,sender_type:'customer',text}))};
+    },fallback);
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+    const find=page.getByRole('searchbox',{name:'Поиск в диалоге'}), count=page.locator('.m3in-count');
+    const hit=async()=>fallback ? page.locator('.m3in-history mark').textContent() : (await searchHit(page))?.text;
+    await find.fill('[wi-');
+    await find.fill('[wi‑f');
+    await find.fill('[wi-fi]+');
+    await expect(count).toHaveText('1 из 3',{timeout:1000});
+    expect(await hit()).toBe('[Wi‑Fi]+');
+    await find.press('Enter');
+    await find.fill('[wi‐fi]+');
+    await expect(count).toHaveText('2 из 3');
+    expect(await hit()).toBe('[Wi‐Fi]+');
+    await find.press('Enter');
+    expect(await hit()).toBe('[Wi-Fi]+');
+    expect(await page.evaluate(()=>reads)).toEqual([1]);
+  });
+}
+
 base('Manager3 inbox price search handles copied spaces without merging digits or lines',async({page})=>{
   await openInbox(page,390);
   await page.evaluate(()=>{
