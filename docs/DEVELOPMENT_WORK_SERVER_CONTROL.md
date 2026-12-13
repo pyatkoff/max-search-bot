@@ -298,3 +298,21 @@ it never repairs, drops or normalizes the truncated byte. Native MySQL and both
 authenticated wrappers exercise this boundary. Unknown usage extras remain only
 in the unchanged complete raw response; the existing bounded metadata projection
 and the global/HOTEL parser remain unchanged.
+
+## Monitoring a queue without downloading proof bodies
+
+Call `development_work_status` with the same `queue_id` and optional
+`"view":"summary"` for routine polling on either DEVELOPMENT or generic MCP.
+The server performs the same ownership, integrity and full-size checks first.
+For a successful full_structured_v2 control pair or saved-finance proof the
+returned section uses `monitoring_summary_v1`. Its `full_proof_sha256` hashes
+the canonical original server_control or server_roadmap section, excluding
+volatile top-level health. Non-null base64 bodies and receipt JSON are omitted.
+States, errors, transport completeness flags, hashes and history remain.
+Other formats and errors keep the existing response. This saves transport
+bytes only. It does not avoid the underlying database reads.
+
+For verification, acceptance, failures, UNKNOWN or a changed proof, request
+the original with `"view":"full"` or omit view (the default). Verify the
+current original and its identity before acting. A summary is never proof or
+a dispatch instruction. Do not retry a write on the basis of a poll.

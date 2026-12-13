@@ -57,8 +57,8 @@ final class DevelopmentWorkMcpAdapter
                 ['queue_id'=>$id,'plan_sha256'=>$sha,'tasks'=>$tasks],['queue_id','plan_sha256','tasks'],false],
             ['development_work_append','Append 1–20 new immutable tasks with an expected-plan CAS. An exact recorded batch is idempotent and never resets a task, acknowledgement, claim or run. Current admitted work is preserved. An exact single server_model candidate explicitly opts into its finite future ordinary-cron model calls (ARM); no inline send, source edit or deploy occurs.',
                 ['queue_id'=>$id,'expected_plan_sha256'=>$sha,'plan_sha256'=>$sha,'tasks'=>$tasks],['queue_id','expected_plan_sha256','plan_sha256','tasks'],false],
-            ['development_work_status','Read one owned development metadata queue and its current task. Hashes and counters are authenticated attestations, not independent artifact, CI or production proof. For the fixed server_model control pair, return the installed opt-in candidate or full bounded original request/result/review bytes as base64. No credential, claim key, customer/hotel content or publisher permission is returned.',
-                ['queue_id'=>$id],['queue_id'],true],
+            ['development_work_status','Read one owned development metadata queue and its current task. Hashes and counters are authenticated attestations, not independent artifact, CI or production proof. For the fixed server_model control pair, return the installed opt-in candidate or full proof. For full_structured_v2 status use view=summary to omit proof bodies for monitoring only. Omit view for verification. No credential, claim key, customer/hotel content or publisher permission is returned.',
+                ['queue_id'=>$id,'view'=>['type'=>'string','enum'=>['full','summary']]],['queue_id'],true],
             ['development_work_claim','Claim the exact current task using expected_pending_event_id from the actual fresh trusted signed development_work.pending delivery. Never manufacture that evidence from status. Check the existing owner, private UNKNOWN, active jobs/files and source/publisher gates first. An already-claimed result never authorizes another dispatch.',
                 $claim+['expected_pending_event_id'=>['type'=>'string','pattern'=>'^dev_evt_[a-f0-9]{64}$']],[...array_keys($claim),'expected_pending_event_id'],false],
             ['development_work_started','Attest the actual original worker run for this exact claim once. Does not start a worker or replace source/publisher ownership. An uncertain or absent run must not be guessed or restarted.',
@@ -145,7 +145,7 @@ final class DevelopmentWorkMcpAdapter
         $remaining=2048;self::validateInput($args,$definition['inputSchema'],0,$remaining);
         $operation=substr($name,strlen('development_work_'));
         if ($operation==='status') {
-            if (count($args)!==1||!is_string($args['queue_id']??null)) throw new InvalidArgumentException('invalid_development_work_fields');
+            if (!is_string($args['queue_id']??null)) throw new InvalidArgumentException('invalid_development_work_fields');
             $arguments=[$admin,$connection,$args['queue_id']];
         } else $arguments=[$admin,$connection,$args];
         try {

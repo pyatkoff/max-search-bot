@@ -349,7 +349,8 @@ final class ManagerPreparationMcpService
         if(in_array($name,['development_work_status','development_work_roadmap_admit'],true)
             &&(($data['server_control']['readback_contract']??null)==='full_structured_v2'
             ||(($data['execution_kind']??null)==='server_saved_finance'&&($data['server_roadmap']['readback_contract']??null)==='full_structured_v2')))
-            return DevelopmentWorkServerContract::toolResult($data);
+            return DevelopmentWorkServerContract::toolResult($data,
+                $name==='development_work_status'&&($args['view']??null)==='summary');
         $content=[['type'=>'text','text'=>json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]];
         $imageBytes=0;
         foreach ($images as $image) {

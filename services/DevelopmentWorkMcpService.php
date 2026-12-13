@@ -116,7 +116,8 @@ final class DevelopmentWorkMcpService
             $data['roadmap_preparation']['tool_catalog']=DevelopmentWorkMcpAdapter::roadmapCatalogStatus(
                 $this->pdo,$this->clock,'development',$admin,$connection,$scopes,$this->tools());
         }
-        return DevelopmentWorkServerContract::toolResult($data);
+        return DevelopmentWorkServerContract::toolResult($data,
+            $name==='development_work_status'&&($args['view']??null)==='summary');
     }
 
     private function subscription(array $params,int $admin,string $connection,bool $remove): mixed
