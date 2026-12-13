@@ -2,6 +2,7 @@
 """Prepare or recheck a local Manager3 v1 or CSS-only v2 package. No activation or deployment."""
 import argparse
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -24,25 +25,58 @@ LOADER = ('services/Manager3WorkspaceAssets.php', 'services/Manager3PreviewAcces
 MAX_BYTES = 1 << 20
 
 
-def git(repo, *args):
+def git(repo, *args, input=None):
     return subprocess.check_output(
         ['git', '--no-replace-objects', '-C', str(repo), *args],
-        stderr=subprocess.DEVNULL, timeout=30,
+        stderr=subprocess.DEVNULL, timeout=30, input=input,
     )
 
 
-def read_blob(repo, path, *refs):
-    # Validate the mode at every supplied revision and read the last one.
-    for ref in refs:
-        entry = git(repo, 'ls-tree', ref, '--', path)
-        if not re.fullmatch(rb'100644 blob [0-9a-f]{40}\t' + re.escape(path.encode()) + rb'\n', entry):
+def read_blobs(repo, ref, paths, *, mode_only=()):
+    # Resolve a fixed set of paths once. The base CSS needs a mode check
+    # even when the payload is read only from the successor.
+    expected = set(paths) | set(mode_only)
+    entries = {}
+    tree = git(repo, 'ls-tree', '-l', '-z', ref, '--', *sorted(expected))
+    if not tree.endswith(b'\0'):
+        raise ValueError('incomplete Manager3 tree')
+    for row in tree[:-1].split(b'\0'):
+        match = re.fullmatch(rb'100644 blob ([0-9a-f]{40}) +([0-9]+)\t(.+)', row)
+        if not match:
             raise ValueError('invalid Manager3 asset mode')
-    obj = refs[-1] + ':' + path
-    if not 0 < int(git(repo, 'cat-file', '-s', obj)) <= MAX_BYTES:
+        path = match[3].decode('utf-8')
+        if path not in expected or path in entries:
+            raise ValueError('unexpected Manager3 asset')
+        entries[path] = (match[1], int(match[2]))
+    if entries.keys() != expected:
+        raise ValueError('incomplete Manager3 tree')
+    if not paths:
+        return {}
+    if any(not 0 < entries[p][1] <= MAX_BYTES for p in paths):
         raise ValueError('invalid Manager3 asset size')
-    data = git(repo, 'cat-file', 'blob', obj)
-    data.decode('utf-8')
-    return data
+
+    # Use immutable object IDs and byte lengths. A blob can contain newlines
+    # or share an ID with another path. Do not split the payload into lines.
+    request = b''.join(entries[p][0] + b'\n' for p in paths)
+    stream = BytesIO(git(repo, 'cat-file', '--batch', input=request))
+    blobs = {}
+    for path in paths:
+        oid, size = entries[path]
+        if stream.readline() != oid + b' blob %d\n' % size:
+            raise ValueError('unexpected Manager3 object header')
+        data = stream.read(size)
+        if len(data) != size or stream.read(1) != b'\n':
+            raise ValueError('incomplete Manager3 object')
+        data.decode('utf-8')
+        blobs[path] = data
+    if stream.read(1):
+        raise ValueError('unexpected Manager3 object data')
+    return blobs
+
+
+def style_pair(repo, ref):
+    blobs = read_blobs(repo, ref, STYLES.values())
+    return {name: blobs[path] for name, path in STYLES.items()}
 
 
 def package(repo, base, source, *, styles=False):
@@ -58,12 +92,14 @@ def package(repo, base, source, *, styles=False):
         raise ValueError('manager3_requires_core')
 
     assets = STYLES if styles else SHELL_FILES
-    files = {name: read_blob(repo, path, base, source) for name, path in assets.items()}
+    core = read_blobs(repo, base, CORE if styles else (), mode_only=assets.values())
+    payload = read_blobs(repo, source, assets.values())
+    files = {name: payload[path] for name, path in assets.items()}
     # Both readers require exact key order. Keep source in the separate receipt.
     schema = 'anytour.manager3-ui.v2' if styles else 'anytour.manager3-ui.v1'
     manifest = {'schema': schema, 'base': base}
     if styles:
-        manifest['core'] = {path: sha256(read_blob(repo, path, base)).hexdigest() for path in CORE}
+        manifest['core'] = {path: sha256(core[path]).hexdigest() for path in CORE}
     manifest['assets'] = {name: sha256(data).hexdigest() for name, data in files.items()}
     wire = json.dumps(manifest, separators=(',', ':')).encode()
     version = sha256(wire).hexdigest() + '-' + sha256(base.encode()).hexdigest()
@@ -109,14 +145,16 @@ def _reject_rollback(original, current, proposed):
             raise ValueError('implicit Manager3 style rollback')
 
 
-def check_transition(repo, base, source, version, *, next_styles=None, next_core=None):
+def check_transition(repo, base, source, version, *, next_styles=None, next_core=None, after_core_styles=None):
     """Compare a trusted active v2 receipt against one proposed change, offline."""
+    if after_core_styles is not None and next_core is None:
+        raise ValueError('missing intermediate CORE')
     if (next_styles is None) == (next_core is None):
         raise ValueError('expected one target')
     active, files = package(repo, base, source, styles=True)
     if active['version'] != version:
         raise ValueError('active Manager3 version mismatch')
-    original = {name: read_blob(repo, path, base) for name, path in STYLES.items()}
+    original = style_pair(repo, base)
     current = {name: files[name] for name in STYLES}
     if next_styles is not None:
         proposed, assets = package(repo, base, next_styles, styles=True)
@@ -136,31 +174,22 @@ def check_transition(repo, base, source, version, *, next_styles=None, next_core
         if git(repo, 'diff', '--no-ext-diff', '--ignore-submodules=none', '--no-renames',
                '--name-only', '-z', base, next_core, '--', *CORE, *LOADER):
             raise ValueError('incompatible Manager3 CORE')
-        candidate = {name: read_blob(repo, path, next_core) for name, path in STYLES.items()}
+        candidate = style_pair(repo, next_core)
         if candidate not in (original, current):
             raise ValueError('active Manager3 styles would mask a CORE change')
 
-
-def check_style_rebase(repo, base, source, version, output, *, next_core, next_styles):
-    """Check a proposed CORE and CSS successor against a trusted local v2 package.
-
-    This proves source continuity only. It never observes or changes the live
-    pointer and cannot prove that the proposed CORE is installed.
-    """
-    verify(repo, base, source, output, styles=True)
-    check_transition(repo, base, source, version, next_core=next_core)
-    try:
-        git(repo, 'merge-base', '--is-ancestor', source, next_core)
-    except subprocess.CalledProcessError as error:
-        raise ValueError('stale Manager3 CORE branch') from error
-    # Keeping the overlay permits the original pair. Retiring it requires both
-    # bundled stylesheets to match the active bytes, including the untouched one.
-    current = {name: read_blob(repo, path, source) for name, path in STYLES.items()}
-    if any(read_blob(repo, path, next_core) != current[name] for name, path in STYLES.items()):
-        raise ValueError('Manager3 CORE did not adopt the active styles')
-    _, proposed = package(repo, next_core, next_styles, styles=True)
-    original = {name: read_blob(repo, path, base) for name, path in STYLES.items()}
-    _reject_rollback(original, current, proposed)
+        if after_core_styles is not None:
+            # Keeping the overlay permits the original pair. Retiring it
+            # requires proof of adoption, including the untouched sheet.
+            try:
+                git(repo, 'merge-base', '--is-ancestor', source, next_core)
+            except subprocess.CalledProcessError as error:
+                raise ValueError('stale Manager3 CORE branch') from error
+            if candidate != current:
+                raise ValueError('Manager3 CORE did not adopt the active styles')
+            receipt, assets = package(repo, next_core, after_core_styles, styles=True)
+            _reject_rollback(original, current, assets)
+            return receipt
 
 
 def main():
@@ -175,17 +204,24 @@ def main():
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--next-styles', help='proposed successor CSS commit')
     target.add_argument('--next-core', help='proposed CORE commit')
+    parser.add_argument('--after-core-styles', help='check a CSS successor based on the proposed CORE')
     args = parser.parse_args()
+    if args.after_core_styles is not None and args.next_core is None:
+        parser.error('--after-core-styles requires --next-core')
     action = prepare if args.action == 'prepare' else verify
     try:
         if any(v is not None for v in (args.current_version, args.next_styles, args.next_core)):
             if args.action != 'verify' or not args.styles or not args.current_version:
                 parser.error('a transition requires verify --styles with --current-version')
-            check_transition(args.repository, args.base, args.source, args.current_version,
-                             next_styles=args.next_styles, next_core=args.next_core)
+            successor = check_transition(
+                args.repository, args.base, args.source, args.current_version,
+                next_styles=args.next_styles, next_core=args.next_core, after_core_styles=args.after_core_styles,
+            )
         result = action(args.repository, args.base, args.source, args.output, styles=args.styles)
         if args.current_version:
             result['next_styles' if args.next_styles else 'next_core'] = args.next_styles or args.next_core
+            if successor is not None:
+                result['proposed_styles'] = successor
         print(json.dumps(result))
     except (ValueError, OSError, subprocess.SubprocessError):
         parser.exit(1, 'Manager3 package refused\n')

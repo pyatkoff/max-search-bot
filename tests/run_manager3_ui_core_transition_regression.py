@@ -1,5 +1,6 @@
 """Offline proof of CSS continuity across a compatible CORE update."""
 from pathlib import Path
+import json
 import subprocess
 import sys
 import tempfile
@@ -39,7 +40,27 @@ class CoreTransitionTest(unittest.TestCase):
         self.version = ui.prepare(self.repo, self.a, self.b, self.out, styles=True)['version']
 
     def check(self, c, d):
-        ui.check_style_rebase(self.repo, self.a, self.b, self.version, self.out, next_core=c, next_styles=d)
+        ui.verify(self.repo, self.a, self.b, self.out, styles=True)
+        return ui.check_transition(self.repo, self.a, self.b, self.version, next_core=c, after_core_styles=d)
+
+    def test_cli_only_proposes_a_successor_for_a_verified_chain(self):
+        c = self.commit({'other.php': b'unrelated'})
+        d = self.commit({self.shell: b'new shell'})
+        command = [sys.executable, ui.__file__, 'verify', '--styles', '--repository', self.repo,
+                   '--base', self.a, '--source', self.b, '--output', self.out, '--current-version', self.version]
+        chain = ['--next-core', c, '--after-core-styles', d]
+        result = json.loads(subprocess.check_output(command + chain))
+        self.assertEqual(result['proposed_styles'], ui.package(self.repo, c, d, styles=True)[0])
+        self.assertEqual(result['next_core'], c)
+        self.assertEqual(result['version'], self.version)
+        for incomplete in [chain[2:], ['--next-styles', d, *chain[2:]]]:
+            failure = subprocess.run(command + incomplete, capture_output=True)
+            self.assertNotEqual(failure.returncode, 0)
+            self.assertEqual(failure.stdout, b'')
+        (self.out / 'receipt.json').write_bytes(b'{}')
+        failure = subprocess.run(command + chain, capture_output=True)
+        self.assertEqual(failure.returncode, 1)
+        self.assertEqual(failure.stdout, b'')
 
     def test_follow_up_shell_change_preserves_inbox_after_unrelated_core(self):
         c = self.commit({'other.php': b'unrelated'})

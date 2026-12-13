@@ -72,6 +72,14 @@ requires unchanged loader and script contracts. The entire proposed CSS pair
 must match the original or the active pair. Intentional rollbacks need separate
 review. The comparison checks Git content, without observing the live pointer.
 
+For an offline check across an intervening CORE update, append
+`--after-core-styles "$next_source"` to the `verify --styles` command with
+`--next-core`. The new CORE must descend from the active source and include
+both active stylesheets unchanged. The next CSS diff is checked against that
+CORE and cannot revert either active change to its original bytes.
+`proposed_styles` describes a candidate only. The command keeps the original
+receipt, never switches the active pointer and cannot attest to installation.
+
 The current deployment workflow does not perform these checks. Before any
 activation, the existing publisher must verify the installed reader supports
 v2, recheck the trusted live snapshot, release permission and compatibility
