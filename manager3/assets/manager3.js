@@ -444,9 +444,17 @@
           else input.removeAttribute('aria-describedby');
         }
       }
-      state.choices=new Map([...choices].filter(([,choice])=>choice.input.checked));
+      // Map keeps the manager's selection order across renders. Rechecking
+      // an option moves it to the end without reordering the checkboxes.
+      for(const [key,choice] of choices){
+        if(choice.input.checked)state.choices.set(key,choice);
+        else state.choices.delete(key);
+      }
       const checked=state.choices.size;
-      const fresh=[...optionPreview.missing.values()].filter(choice=>choice.input.checked);
+      const fresh=[];
+      for(const [key,choice] of state.choices){
+        if(optionPreview.missing.has(key))fresh.push(choice);
+      }
       setCount(state,fresh.length);
       const list=fresh.map(choice=>'• '+choice.text).join('\n');
       const text=suffix(list,draft);

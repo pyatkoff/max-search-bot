@@ -3239,3 +3239,50 @@ for(const width of [390,1440]){
     expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
   });
 }
+
+for(const width of [390,1440]){
+  test('Manager3 keeps the chosen option order across chats and undo at '+width,async({page,m3Server})=>{
+    await page.setViewportSize({width,height:760});
+    const {unexpected,errors}=await setup(page,m3Server);
+    if(width===390)await thread(page,0).click();
+    const editor=page.locator('#m3-demo-draft');
+    const beach='Пляж с пологим входом в море',club='Семейный отель с детским клубом',flat='Апартаменты с кухней у пляжа';
+    const draft='Ирина, предлагаю:\n• '+club;
+    const ideas=page.getByRole('button',{name:'Идеи',exact:true});
+    const choice=name=>page.getByRole('checkbox',{name,exact:true});
+    const add=page.getByRole('button',{name:'Добавить выбранное',exact:true});
+    const preview=page.locator('.m3-answer-preview');
+    await editor.fill(draft);
+    await ideas.click();
+    await choice(flat).check();
+    await choice(club).check();
+    await choice(beach).press('Space');
+    await expect(add).toHaveAccessibleDescription('Ирина · MAX · Добавим 2 из 3 • '+flat+' • '+beach,{timeout:1500});
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    if(width===390)await page.locator('.m3-back').click();
+    await thread(page,1).click();
+    await ideas.click();
+    await expect(page.getByRole('checkbox').first()).not.toBeChecked();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    if(width===390)await page.locator('.m3-back').click();
+    await thread(page,0).click();
+    await ideas.click();
+    const question=await page.locator('#m3-idea-question').textContent();
+    const ordered='\n• '+flat+'\n• '+beach;
+    await preview.locator('summary').click();
+    await expect.poll(()=>preview.locator('p').textContent()).toBe(draft+'\n'+question+ordered);
+    await questionOptions(page).click();
+    await expect(editor).toHaveValue(draft+'\n'+question+ordered);
+    await editor.press('Control+z');
+    await expect(editor).toHaveValue(draft);
+    await ideas.click();
+    await add.dispatchEvent('pointerdown');
+    await choice(flat).uncheck();
+    await choice(flat).check();
+    await add.dispatchEvent('click');
+    await expect(editor).toHaveValue(draft);
+    await add.click();
+    await expect(editor).toHaveValue(draft+'\n• '+beach+'\n• '+flat);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
