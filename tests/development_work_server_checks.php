@@ -372,6 +372,26 @@ function devServerWrapperChecks(array $savedStatus): void
             devAssert(!isset($reply['error'])&&strlen($wire)<=262144
                 &&($reply['result']['structuredContent']['server_control']??null)===$savedStatus['server_control'],
                 'real_'.$profile.'_handle_reads_full_saved_proof_and_escaped_ID');
+            $poll=$rpc;$poll['params']['arguments']['view']='summary';
+            $compact=$service->handle($poll,1,$connection,[$scope]);
+            $brief=$compact['result']['structuredContent']??[];
+            $proof=$brief['server_control']??[];
+            $original=$savedStatus['server_control'];
+            $summaryWire=json_encode($compact,JSON_THROW_ON_ERROR);
+            devAssert(($proof['readback_contract']??null)==='monitoring_summary_v1'
+                &&$proof['full_proof_sha256']===DevelopmentWorkServerContract::hash($original)
+                &&$proof['state']===$original['state']&&$proof['attention_reason']===$original['attention_reason']
+                &&$brief['unknown_receipt_sha256']===$savedStatus['unknown_receipt_sha256']
+                &&array_column($proof['attempts'],'response_sha256')===array_column($original['attempts'],'response_sha256')
+                &&!str_contains($summaryWire,'_base64":"')&&!str_contains($summaryWire,'"receipt_json":')
+                &&strlen($summaryWire)<strlen($wire),'real_'.$profile.'_summary_retains_status_without_original_bodies');
+            $poll['params']['arguments']['view']='full';
+            $full=$service->handle($poll,1,$connection,[$scope]);
+            devAssert(($full['result']['structuredContent']['server_control']??null)===$original,
+                'real_'.$profile.'_full_after_summary_retains_original');
+            $before=$calls;$poll['params']['arguments']['view']='invalid';
+            devAssert(($service->handle($poll,1,$connection,[$scope])['error']['code']??null)===-32602&&$calls===$before,
+                'real_'.$profile.'_rejects_invalid_view_before_store');
             $before=$calls;$rpc['id']=str_repeat('x',1025);
             $rejected=$service->handle($rpc,1,$connection,[$scope]);
             devAssert(($rejected['error']['code']??null)===-32600&&$rejected['id']===null&&$calls===$before,

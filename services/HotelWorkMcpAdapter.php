@@ -73,8 +73,8 @@ final class HotelWorkMcpAdapter
                     'start_country'=>['type'=>'string','enum'=>['EG','TH','VN','TR'],'default'=>'EG'],
                     'phase_counter'=>['type'=>'integer','minimum'=>0,'maximum'=>1,'default'=>0], 'baseline_sha256'=>$sha],
                 ['queue_id','baseline_sha256'],false],
-            ['hotel_work_status','Read one owned hotel-work queue, current stage, delivery state, accepted batch count and bounded private subscription metadata. Subscription state is not proof of host delivery or worker execution. Metadata only; no hotel files, callbacks, secrets or customer context.',
-                ['queue_id'=>$id],['queue_id'],true],
+            ['hotel_work_status','Read one owned hotel-work queue, current stage, delivery state, accepted batch count and bounded private subscription metadata. Subscription state is not proof of host delivery or worker execution. Use view=summary for monitoring without individual subscription candidates. Omit view for verification.',
+                ['queue_id'=>$id,'view'=>['type'=>'string','enum'=>['summary','full']]],['queue_id'],true],
             ['hotel_work_claim','Claim the exact ready hotel stage before asking the existing worker to run. After a delivery resume, pass expected_pending_event_id from the actual trusted signed pending event; the server checks it atomically against the current delivery identity. Never manufacture this proof from status metadata. Repeated claims never authorize replay. Preserve the client-held claim key; unknown outcomes remain held.',
                 $claim+['expected_pending_event_id'=>['type'=>'string','pattern'=>'^hotel_evt_[a-f0-9]{64}$']],array_keys($claim),false],
             ['hotel_work_started','Attest the actual existing worker run bound to your hotel-stage claim. This does not launch a worker; do not invent a run identifier.',
@@ -196,7 +196,8 @@ final class HotelWorkMcpAdapter
             if (count($args)!==count($allowed)||array_diff(array_keys($args),$allowed)) throw new InvalidArgumentException();
         }
         if ($operation==='status') {
-            if (array_diff(array_keys($args),['queue_id'])||!is_string($args['queue_id']??null)) throw new InvalidArgumentException();
+            if (array_diff(array_keys($args),['queue_id','view'])||!is_string($args['queue_id']??null)
+                ||(array_key_exists('view',$args)&&!in_array($args['view'],['summary','full'],true))) throw new InvalidArgumentException();
             $arguments=[$admin,$connection,$args['queue_id']];
         } else $arguments=[$admin,$connection,$args];
         if (in_array($operation,['handoff_preflight','handoff_connection','skip_research'],true)) {
@@ -235,6 +236,20 @@ final class HotelWorkMcpAdapter
             if ($this->store instanceof HotelWorkQueue) {
                 $reader=$this->events??new HotelWorkEventService($this->pdo,null,$this->clock,null,$this->store);
                 $result['subscription_setup']=$reader->subscriptionSetup($admin,$connection,$args['queue_id']);
+            }
+            if (($args['view']??null)==='summary'&&($result['ok']??null)===true) {
+                $setup=&$result['subscription_setup'];
+                $setup['view']='summary';
+                $candidates=$setup['candidates'];
+                if (is_array($candidates)) {
+                    $rows=[];
+                    foreach ($candidates as $candidate) $rows[]=json_encode($candidate,JSON_THROW_ON_ERROR);
+                    sort($rows,SORT_STRING);
+                    $setup['candidate_count']=count($rows);
+                    $setup['candidates_sha256']=hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR));
+                    unset($setup['candidates']);
+                }
+                unset($setup);
             }
         }
         return $result;

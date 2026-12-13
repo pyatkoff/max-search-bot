@@ -116,6 +116,18 @@ DepartureSuggestionCallbackAction::handle(501,'departure_suggest_41','max');
 suggestionCheck('repeat callback cannot replace a saved city',count(MaxSearchApi::$applies),1);
 
 MaxSearchApi::$current=[];MaxSearchApi::$applies=[];$messages=[];
+foreach (['Санкт-Петербург','СПб','Питер','Петербург'] as $name) {
+    MaxSearchApi::$current=[];MaxSearchApi::$applies=[];
+    $matched = DepartureCityResolver::resolveAndStore(501, $name, true);
+    suggestionCheck('current departure resolves exact active catalogue row: '.$name,
+        [$matched['city_id'] ?? null, $matched['field_answer'] ?? false, MaxSearchApi::$applies],
+        [5, true, [['city'=>'С.Петербург']]]);
+}
+MaxSearchApi::$current=[];MaxSearchApi::$applies=[];
+$pdo->exec('UPDATE catalog_departures SET is_active=0 WHERE id=5');
+suggestionCheck('inactive departure alias is not accepted', DepartureCityResolver::resolveAndStore(501, 'СПб', true), false);
+suggestionCheck('inactive departure alias makes no write', MaxSearchApi::$applies, []);
+$pdo->exec('UPDATE catalog_departures SET is_active=1 WHERE id=5');
 DepartureCityResolver::resolveAndStore(501,'Туры из Калининграда в Турцию');
 suggestionCheck('explicit city in the first rich message is saved before suggestion',MaxSearchApi::$current['city']??null,'Калининград');
 suggestionCheck('explicit first message does not receive a regional question',DepartureSuggestionService::forChat(501),[]);

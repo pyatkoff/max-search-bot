@@ -96,6 +96,38 @@ try {
     $unconfirmed = DestinationResolver::resolveAndStore($chatId, 'Не Турция, а Египет');
     $checks['application flag without canonical readback cannot publish a new destination'] =
         $unconfirmed === [] && DestinationResolver::getStored($chatId) === $before;
+
+    foreach (['Из Бали', 'Не Бали', 'Бали или Вьетнам', 'Бали?', 'Бали на 7 ночей'] as $otherText) {
+        $checks['not a standalone destination answer: '.$otherText] = DestinationResolver::resortAnswer($otherText) === null;
+    }
+    MaxSearchApi::$reportOnly = false;
+    $hint = DestinationResolver::resortAnswer('На Bali!');
+    $pdo->exec("INSERT INTO catalog_countries VALUES (43,'Индонезия',1)");
+    $pdo->exec("INSERT INTO catalog_regions VALUES (152,42,'Бали',1),(153,43,'о. Бали',0)");
+    MaxSearchApi::$context = [];
+    $checks['inactive island or foreign namesake never becomes a country-wide selection'] =
+        DestinationResolver::resolveAndStore($chatId, 'На Bali!', $hint) === []
+        && MaxSearchApi::$context === [] && DestinationResolver::getStored($chatId) === $before;
+    $pdo->exec('UPDATE catalog_regions SET is_active=1 WHERE id=153');
+    $pdo->exec("INSERT INTO catalog_regions VALUES (154,43,'Бали',1)");
+    $checks['conflicting active regions do not select an arbitrary island ID'] =
+        DestinationResolver::resolveAndStore($chatId, 'На Bali!', $hint) === []
+        && MaxSearchApi::$context === [] && DestinationResolver::getStored($chatId) === $before;
+    $pdo->exec('UPDATE catalog_regions SET is_active=0 WHERE id=154');
+    $island = DestinationResolver::resolveAndStore($chatId, 'На Bali!', $hint);
+    $checks['exact destination selects active island without inheriting the source hotel'] =
+        ($island['region_id'] ?? null) === 153 && ($island['hotel_id'] ?? null) === 0
+        && MaxSearchApi::$context === ['country'=>'Индонезия'] && DestinationResolver::getStored($chatId) === $island;
+    DestinationResolver::clear($chatId);
+    MaxSearchApi::$context = [];
+    $blocked = dirname(__DIR__).'/ai_destination/'.$chatId.'.json';
+    if (!mkdir($blocked, 0700)) throw new RuntimeException('fixture directory missing');
+    try {
+        $checks['a failed island write cannot report a confirmed resort'] =
+            DestinationResolver::resolveAndStore($chatId, 'На Bali!', $hint) === [];
+    } finally {
+        rmdir($blocked);
+    }
 } finally {
     DestinationResolver::clear($chatId);
     HotelDatabase::resetForTests();

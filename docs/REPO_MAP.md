@@ -91,7 +91,7 @@ next release without intake evidence.
 | GitHub Actions | [Workflow sources](../.github/workflows), [required checks](CI_SCOPES.md), [release priority and terminal records](RELEASE_PRIORITY.md) | Audit the exact source SHA and native run. One-off evidence retains its workflow and branch provenance. The existing deploy and diagnostics pipelines stay authoritative. |
 
 Instructions and skills follow their owning project. Start with
-[AGENTS.md](../AGENTS.md) and [START_HERE.md](../START_HERE.md), then use the
+[the startup sections](../START_HERE.md#resume-or-start) and [AGENTS.md](../AGENTS.md), then use the
 component instructions above and the [autonomous workflow](AUTOPILOT.md).
 The code review owns changes to tool contracts and scopes. The existing owners
 retain claims and release state in [issue #1122](https://github.com/pyatkoff/max-search-bot/issues/1122).
@@ -114,15 +114,10 @@ existing receiver's atomic commit. Keep authorization enforcement server-side.
 
 ## Durable docs
 
-- `/START_HERE.md` — first-read current handoff, verified checkpoint and next safe sequence;
-- `/AGENTS.md` — stable autonomous operating rules;
-- `docs/PRODUCT.md` — durable product policy;
-- `docs/ARCHITECTURE.md` — dependency/ownership contract;
-- `docs/AUTOPILOT.md` — execution loop;
-- `docs/OPERATIONS.md` — deploy/diagnostic runbook;
-- `docs/REFACTOR_ROADMAP.md` — architectural refactor direction;
-- `docs/TECHNICAL_AUDIT.md` — current technical baseline and prioritized refactor findings;
-- issue #55 — current live roadmap/status only.
+See [documentation ownership](AGENT_TASKS.md#documentation-ownership) for the
+current operating rules and [local context tools](CODEX_CONTEXT.md) for focused reads.
+[Refactor direction](REFACTOR_ROADMAP.md) and [technical baseline](TECHNICAL_AUDIT.md)
+apply when working on those areas.
 
 ## Explicitly out of scope
 

@@ -19,8 +19,10 @@ function trCheck(string $name, $actual, $expected): void {
 
 if (!class_exists('MaxSearchApi')) {
     class MaxSearchApi {
-        public static function getSavedData($chatId): array { return ['city'=>1]; }
-        public static $statusCityChoose=65,$statusContryChoose=66,$statusAdults=67,$statusChild=68,$statusAge=69,$statusStars=70,$statusMeal=71,$statusNights=72,$statusDate=73,$statusAi=76;
+        public static array $saved=[65=>1,66=>4,67=>3,68=>2,69=>'5, 8',70=>4,71=>7,72=>'9-11',73=>'15.09.2026'];
+        public static function getSavedData($chatId): array { return self::$saved; }
+        public static $statusStart=64,$statusCityChoose=65,$statusContryChoose=66,$statusAdults=67,$statusChild=68,$statusAge=69,$statusStars=70,$statusMeal=71,$statusNights=72,$statusDate=73,$statusCheck=74,$statusPhone=75,$statusAi=76;
+        public static string $lastClaimDate='15.09.2026';
         public static int $claims=0,$deletes=0,$links=0;
         public static array $events=[],$statuses=[];
         public static function setStatus($chatId,$status){self::$statuses[]=$status;}
@@ -29,7 +31,7 @@ if (!class_exists('MaxSearchApi')) {
         public static function linkSentYclid($chatId){self::$links++;}
         public static function saveClaim($chatId, $savedData): string { self::$claims++; return 'https://legacy.test/search/abc/?yclid=777'; }
         public static function getLastClaimForChat($chatId): array {
-            return ['UF_CITY'=>1,'UF_COUNTRY'=>4,'UF_ADULTS'=>3,'UF_CHILD'=>2,'UF_AGE'=>'5, 8','UF_STARS'=>4,'UF_MEAL'=>7,'UF_NIGHTS'=>'9-11','UF_DATE_DEPART'=>'15.09.2026','UF_CODE'=>'abc'];
+            return ['UF_CITY'=>1,'UF_COUNTRY'=>4,'UF_ADULTS'=>3,'UF_CHILD'=>2,'UF_AGE'=>'5, 8','UF_STARS'=>4,'UF_MEAL'=>7,'UF_NIGHTS'=>'9-11','UF_DATE_DEPART'=>self::$lastClaimDate,'UF_CODE'=>'abc'];
         }
         public static function getLatestYclid($chatId): string { return '777'; }
     }
@@ -149,7 +151,7 @@ function trMethods(string $source, string $first, string $next): string {
 $methods = trMethods($apiSource, 'private static function statusMap()', 'public static function showStart(')
     . trMethods($apiSource, 'public static function showToursChoice(', 'public static function showChannelOffer(')
     . trMethods($apiSource, 'public static function getAiMissingFields(', 'public static function applyAiParameters(');
-eval('class CurrentSearchApiProbe extends MaxSearchApi { public static array $saved=[]; public static function getSavedData($chatId): array { return self::$saved; } ' . $methods . '}');
+eval('class CurrentSearchApiProbe extends MaxSearchApi { ' . $methods . '}');
 $ready = [65=>1,66=>4,67=>2,68=>0,72=>'7',73=>date('d.m.Y', strtotime('+1 day'))];
 $messages = [];
 $captureReadiness = static function ($chatId, $text, array $buttons = []) use (&$messages): bool {
@@ -188,9 +190,36 @@ PendingMonthStore::clear(-930001);
 CurrentSearchApiProbe::$saved=$ready;
 $claimsBefore=MaxSearchApi::$claims;
 $linksBefore=MaxSearchApi::$links;
-trCheck('complete current search keeps canonical target',CurrentSearchApiProbe::showToursChoice(-930001),$expectedModelUrl);
+$readyDate=DateTimeImmutable::createFromFormat('!d.m.Y',$ready[73])->format('Y-m-d');
+$readyUrl=ProjectConfig::searchUrl(['from'=>1,'country'=>4,'dateFrom'=>$readyDate,'dateTo'=>$readyDate,
+    'daysFrom'=>7,'daysTill'=>7,'count_people'=>2,'yclid'=>'777']);
+trCheck('complete current search keeps canonical target',CurrentSearchApiProbe::showToursChoice(-930001),$readyUrl);
 trCheck('complete current search creates one claim',MaxSearchApi::$claims,$claimsBefore+1);
 trCheck('complete current search records delivered link once',MaxSearchApi::$links,$linksBefore+1);
+
+// The simulated save returns a link but deliberately leaves a previous claim
+// on the 5th. Neither "4 or 6 April" choice may inherit that day or party.
+$year=(int)date('Y')+2;
+MaxSearchApi::$lastClaimDate="05.04.$year";
+foreach (['max'=>$maxMessenger, 'telegram'=>$telegramMessenger] as $transport=>$adapter) {
+    IntegrationRegistry::useMessenger($adapter);
+    foreach (['04','06'] as $day) {
+        $nativeMessages=[];
+        $chat=$transport==='max' ? -930001 : 930001;
+        CurrentSearchApiProbe::$saved=array_replace($ready,[73=>"$day.04.$year"]);
+        $expected=ProjectConfig::searchUrl(['from'=>1,'country'=>4,'dateFrom'=>"$year-04-$day",
+            'dateTo'=>"$year-04-$day",'daysFrom'=>7,'daysTill'=>7,'count_people'=>2,'yclid'=>'777']);
+        $before=MaxSearchApi::$claims;
+        $target=CurrentSearchApiProbe::showToursChoice($chat);
+        $wire=$transport==='max' ? MaxTransport::convertButtons($nativeMessages[0]['buttons']??[])
+            : json_decode($nativeMessages[0]['payload']['reply_markup']??'{}',true)['inline_keyboard']??[];
+        $button=$wire[0][0]['url']??'';
+        parse_str((string)parse_url($button,PHP_URL_QUERY),$query);
+        trCheck("$transport day $day bypasses stale claim on intermediate date",
+            [$target,$button,$query['dateFrom']??null,$query['dateTo']??null,MaxSearchApi::$claims-$before],
+            [$expected,$expected,"$year-04-$day","$year-04-$day",1]);
+    }
+}
 IntegrationRegistry::resetForTests();
 
 $total=$passed+$failed;echo "\n--------------------------\nTOTAL {$total} | PASS {$passed} | FAIL {$failed}\n";exit($failed>0?1:0);

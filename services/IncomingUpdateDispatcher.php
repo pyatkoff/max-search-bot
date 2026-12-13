@@ -57,8 +57,12 @@ class IncomingUpdateDispatcher
                     $payload = (string)($incoming['callback_data'] ?? '');
                     if ($payload === 'phone_manual') $allow = true;
                     if (in_array($payload, ['back_check','tours_checked'], true)) {
-                        ConversationControlService::resumeAiByChat($platform, $chatId, 'handoff_cancelled');
-                        $allow = true;
+                        $allow = ConversationControlService::resumeAiByChat($platform, $chatId, 'handoff_cancelled');
+                        if ($allow && ($ownership['project_key'] ?? '') === 'anytour'
+                            && in_array($platform,['max','telegram'],true)) {
+                            require_once __DIR__.'/WaitingTripUpdates.php';
+                            WaitingTripUpdates::onReturn((int)$ownership['id'], $platform, $chatId);
+                        }
                     }
                 }
             }

@@ -453,6 +453,8 @@ final class ManagerPreparedReplyService
                 $snapshot['reference_context'] ?? null,
                 isset($snapshot['photo_context'])?static fn(array $context):?array=>$snapshot['photo_context']->read($context, budget:$budget):null);
             if (isset($input['error'])) return self::failure('context_unavailable');
+            // Project once for the provider and the matching private input receipt.
+            if ($automatic && $fast) $input['context']=ManagerAiDraftService::fastContext($input['context']);
             // Network I/O must not expose a now-revoked/edited/expired job.
             $fresh = self::load($pdo, $jobId);
             if ($fresh === null || $fresh['status'] !== 'pending' || !self::currentRow($fresh)) return self::failure('job_unavailable');

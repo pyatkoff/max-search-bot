@@ -17,7 +17,7 @@ class MissingFieldQuestionService
             'city' => !empty($options['departure_alternatives'])
                 ? 'Вы указали два города вылета. Какой из них взять для первого подбора?'
                 : (!empty($options['unresolved_city'])
-                ? 'Не получилось принять этот город для онлайн-подбора. Проверьте название. Если оно верное, напишите «Позвать менеджера» — он поможет проверить вылет из нужного вам города. Можно также указать другой удобный город вылета.'
+                ? 'Не удалось проверить вылет из этого города онлайн. Напишите «Позвать менеджера», чтобы уточнить варианты вылета.'
                 : 'Из какого города планируете вылет?'),
             'country' => !empty($options['country_help'])
                 ? 'Если пока не выбрали страну, можем обсудить варианты. Можно рассказать, какой отдых вам хочется, или написать «Позвать менеджера» — он поможет с выбором направления.'
@@ -29,9 +29,11 @@ class MissingFieldQuestionService
             'child_ages' => 'Сколько лет детям?',
             'stars' => 'Какая минимальная категория отеля нужна — 3, 4 или 5 звёзд?',
             'meal' => 'Какое питание предпочитаете?',
-            'nights' => !empty($options['unsupported_format'])
+            'nights' => !empty($options['days_only'])
+                ? 'Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».'
+                : (!empty($options['unsupported_format'])
                 ? 'Не получилось прочитать диапазон ночей: в нём есть буква. Подтвердите количество ночей цифрами, например «7» или «7-9».'
-                : 'На сколько ночей планируете поездку?',
+                : 'На сколько ночей планируете поездку?'),
             'date' => !empty($options['ambiguous_months'])
                 ? 'Поняла, подходят разные месяцы. Для первого поиска на сайте напишите, с какого месяца начать, или «Позвать менеджера», чтобы сравнить варианты.'
                 : (!empty($options['ambiguous_range'])
@@ -52,6 +54,23 @@ class MissingFieldQuestionService
             && SourceHandlingService::askHotelIntentIfPending($chatId)) return true;
         if (class_exists('MaxSearchApi')) {
             MaxSearchApi::setStatus($chatId, MaxSearchApi::$statusAi);
+        }
+        if ($field === 'date' && !empty($options['invalid_period'])) {
+            return self::sendText($chatId, 'Уточните, пожалуйста, даты поездки. Напишите обе даты с годом.');
+        }
+        if ($field === 'date' && class_exists('PendingMonthStore', false)
+            && ($choice = PendingMonthStore::get($chatId)['departure_choice'] ?? null)) {
+            $from = $choice['from'];
+            $to = $choice['to'];
+            if ($choice['kind'] === 'undecided') {
+                return self::sendText($chatId, "Вам нужно вылететь $from и вернуться $to или можно вылететь в любой день с $from по $to?");
+            }
+            if ($choice['kind'] === 'trip') {
+                [$from,$to] = PendingMonthStore::tripLabels($choice);
+                return self::sendText($chatId, "Вылет $from, вернуться нужно $to. Поиск по числу ночей не гарантирует дату прилёта. Чтобы проверить обратный рейс, напишите «Позвать менеджера».");
+            }
+            $dates = $choice['kind'] === 'either' ? "$from или $to" : "с $from по $to";
+            return self::sendText($chatId, "Вылет $dates. Какую дату выберем для первого просмотра на сайте? Если хотите сравнить даты с менеджером, напишите «Позвать менеджера».");
         }
         if ($field === 'city' && empty($options['suppress_departure_suggestion']) && empty($options['unresolved_city']) && empty($options['departure_alternatives'])) {
             require_once __DIR__ . '/DepartureSuggestionService.php';

@@ -192,12 +192,38 @@ final class DevelopmentWorkServerContract
         }
         return $s;
     }
-    public static function toolResult(array $data): array
+    /** Transport only, after the full proof has passed the normal readback checks. */
+    private static function monitoringProof(array $proof): array
+    {
+        $digest=self::hash($proof);
+        $strip=static function(array $row) use (&$strip): array {
+            foreach($row as $key=>$value){
+                if(is_array($value))$row[$key]=$strip($value);
+                elseif(is_string($key)&&is_string($value)&&(str_ends_with($key,'_base64')||$key==='receipt_json'))
+                    unset($row[$key]);
+            }
+            return $row;
+        };
+        $out=$strip($proof);
+        $out['readback_contract']='monitoring_summary_v1';
+        $out['full_proof_sha256']=$digest;
+        $out['completeness']='metadata_only_request_full_before_verification';
+        if(isset($out['steps']))foreach($out['steps'] as $i=>$step)
+            $out['steps'][$i]['read_history_scope']='metadata_only';
+        return $out;
+    }
+
+    public static function toolResult(array $data,bool $summary=false): array
     {
         $v2=($data['server_control']['readback_contract']??null)==='full_structured_v2'
             ||(($data['execution_kind']??null)==='server_saved_finance'&&($data['server_roadmap']['readback_contract']??null)==='full_structured_v2');
-        $text=$v2?self::json(['schema'=>'development-full-structured-readback-v2','queue_id'=>$data['queue_id']??self::QUEUE,
-            'state'=>$data['state']??($data['server_control']['state']??'unknown'),'accepted_count'=>$data['accepted_count']??null,'complete_data'=>'structuredContent',
+        $summary=$summary&&$v2&&($data['ok']??null)===true;
+        if($summary){
+            $field=($data['execution_kind']??null)==='server_saved_finance'?'server_roadmap':'server_control';
+            $data[$field]=self::monitoringProof($data[$field]);
+        }
+        $text=$v2?self::json(['schema'=>$summary?'development-monitoring-summary-v1':'development-full-structured-readback-v2','queue_id'=>$data['queue_id']??self::QUEUE,
+            'state'=>$data['state']??($data['server_control']['state']??'unknown'),'accepted_count'=>$data['accepted_count']??null,...($summary?['metadata_only'=>true,'verification_requires'=>'view=full']:['complete_data'=>'structuredContent']),
             'data_sha256'=>self::hash($data)]):json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         if($v2&&strlen($text)>1024)throw new DomainException('development_server_summary_budget');
         return ['content'=>[['type'=>'text','text'=>$text]],'structuredContent'=>$data,

@@ -29,7 +29,8 @@ class NeedValueResolver
         if ($field === 'budget') {
             $parsed = BudgetParser::parse($text);
             return array_merge(self::result($parsed !== null, $parsed['changes'] ?? null, 'deterministic:budget_parser'),
-                ['only_budget'=>$parsed['only_budget'] ?? false]);
+                ['only_budget'=>$parsed['only_budget'] ?? false],
+                isset($parsed['remaining_text']) ? ['remaining_text'=>$parsed['remaining_text']] : []);
         }
 
         if ($field === 'adults') {

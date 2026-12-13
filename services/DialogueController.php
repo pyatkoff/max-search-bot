@@ -102,8 +102,13 @@ class DialogueController
             && MaxSearchApi::getLastClaimForChat($chatId)) {
             return DialogueView::tourLinkHelp($chatId);
         }
-        // Budget is the only optional free-text clarification accepted on the
-        // completed check surface. Mixed text is deliberately not partially applied.
+        // Keep explicit window corrections on the same path after a preview.
+        // The budget handler also admits an explicit amount with a bounded date pair.
+        if ($status == MaxSearchApi::$statusCheck && MaxSearchApi::getEditMode($chatId) === ''
+            && AiMessageHandler::handleDepartureChoice($chatId, $plainText,
+                (string)(MaxSearchApi::getAiSearchContext($chatId)['date'] ?? ''), '')) {
+            return true;
+        }
         if ($status == MaxSearchApi::$statusCheck && AiBudgetHandler::handleCheck($chatId, $text)) {
             return true;
         }
@@ -133,6 +138,20 @@ class DialogueController
         if ($status == MaxSearchApi::$statusAi || !$status || $status == MaxSearchApi::$statusStart) {
             if (AiBudgetHandler::handle($chatId, $text)) return true;
             $missing = MaxSearchApi::getAiMissingFields($chatId);
+            // "Подобрать другой" asks for a destination even though the search
+            // contract lists departure first. Consume only a whole resort answer.
+            if (($missing[0] ?? '') === 'city' && in_array('country', $missing, true)
+                && SourceHandlingService::qualifyingTurn($chatId)
+                && ($resort = DestinationResolver::resortAnswer($plainText)) !== null
+                && (SourceHandlingService::sourcePostContext($chatId)['hotel_request_intent']['status'] ?? '') === 'custom_request') {
+                if (DestinationResolver::resolveAndStore($chatId, $plainText, $resort) !== []) {
+                    NeedProgressionService::advance($chatId);
+                } else {
+                    MissingFieldQuestionService::sendText($chatId,
+                        'Не удалось проверить направление для онлайн-подбора. Напишите «Позвать менеджера», чтобы уточнить варианты.');
+                }
+                return true;
+            }
             // Do not infer a destination or select a departure from two explicit
             // alternatives. Clarify only while the departure question is current.
             if (($missing[0] ?? '') === 'city'

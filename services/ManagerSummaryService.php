@@ -18,9 +18,27 @@ class ManagerSummaryService
         $dateFrom = trim((string)($state['dates']['from'] ?? ''));
         $dateTo = trim((string)($state['dates']['to'] ?? ''));
         $month = trim((string)($state['dates']['month'] ?? ''));
-        if ($dateFrom !== '') $lines[] = 'Вылет: ' . $dateFrom . ($dateTo !== '' && $dateTo !== $dateFrom ? ' — ' . $dateTo : '');
-        elseif ($month !== '') $lines[] = 'Период: ' . $month;
-        if ($dateFrom === '') $unknown[] = 'дата вылета';
+        $choice = $state['dates']['departure_choice'] ?? null;
+        if ($choice) {
+            $start = $choice['from'];
+            $end = $choice['to'];
+            if ($choice['kind']==='trip') {
+                require_once __DIR__ . '/PendingMonthStore.php';
+                [$start,$end] = PendingMonthStore::tripLabels($choice);
+            }
+            $lines[] = match ($choice['kind']) {
+                'window' => "Вылет: в любой день с $start по $end",
+                'either' => "Вылет: $start или $end",
+                'trip' => "Вылет: $start, возврат: $end. Проверить дату обратного прилёта.",
+                default => "Уточнить смысл дат $start и $end — вылет и возврат или диапазон вылета.",
+            };
+            if (isset($choice['preview'])) $lines[] = "Для первого просмотра: {$choice['preview']}. Сравнить подходящие даты.";
+        } elseif ($dateFrom !== '') {
+            $lines[] = 'Вылет: ' . $dateFrom . ($dateTo !== '' && $dateTo !== $dateFrom ? ' — ' . $dateTo : '');
+        } else {
+            if ($month !== '') $lines[] = 'Период: ' . $month;
+            $unknown[] = 'дата вылета';
+        }
 
         $nMin = $state['nights']['min'] ?? null;
         $nMax = $state['nights']['max'] ?? null;
@@ -61,11 +79,19 @@ class ManagerSummaryService
         } else {
             $lines[] = 'Не указано: бюджет (необязательно; уточнять только если нужен до первого предложения)';
         }
-        if (!empty($state['hotel']['stars_min'])) {
-            $stars = (int)$state['hotel']['stars_min'];
-            $lines[] = $stars === 1 ? 'Категория отеля: не важна' : 'Отель: от ' . $stars . '★';
+        $stars = (int)($state['hotel']['stars_min'] ?? 0);
+        $meal = (string)($state['hotel']['meal'] ?? '');
+        if ($stars || $meal !== '') {
+            $lines[] = 'Фильтры поиска';
+            if ($stars) $lines[] = $stars === 1 ? 'Категория отеля: не важна' : 'Отель: от ' . $stars . '★';
+            if ($meal !== '') $lines[] = 'Питание: ' . self::mealLabel($meal);
+            // Legacy values contain no provenance. A match does not establish who selected the filter.
+            if (preg_match('/\A(?:турция|египет)\z/ui', $to)) {
+                if ($stars === 4 && $meal === 'all_inclusive') $lines[] = 'Оба фильтра совпадают с настройками по умолчанию.';
+                elseif ($stars === 4) $lines[] = 'Категория совпадает с настройкой по умолчанию.';
+                elseif ($meal === 'all_inclusive') $lines[] = 'Питание совпадает с настройкой по умолчанию.';
+            }
         }
-        if (!empty($state['hotel']['meal'])) $lines[] = 'Питание: ' . self::mealLabel((string)$state['hotel']['meal']);
         if (!empty($state['preferences'])) $lines[] = 'Пожелания: ' . implode(', ', (array)$state['preferences']);
         if (!empty($state['negative_preferences'])) $lines[] = 'Не подходит: ' . implode(', ', (array)$state['negative_preferences']);
 

@@ -137,7 +137,8 @@ if($action==='detail'){
         if($chatId!==null&&$chatId!==''&&ProjectMaxConnection::isLegacyProject((string)($d['conversation']['project_key']??''))&&class_exists('MaxSearchApi')){
             try{
                 $handoffContext=ManagerHandoffEventContextService::latestManagerRequest($conversationId);
-                $summary=ManagerHandoffContextService::build((array)MaxSearchApi::getAiSearchContext($chatId),$d['messages'],$handoffContext);
+                $native = in_array($d['conversation']['channel'] ?? '', ['max','telegram'], true);
+                $summary=ManagerHandoffContextService::build((array)MaxSearchApi::getAiSearchContext($chatId),$d['messages'],$handoffContext,$native ? $chatId : null);
                 if($summary!==''){
                     $d['handoff_context']=['summary'=>$summary,'guidance'=>ManagerHandoffContextService::firstReplyGuidance(),'attachments'=>ManagerHandoffContextService::customerAttachments($d['messages'])];
                 }
