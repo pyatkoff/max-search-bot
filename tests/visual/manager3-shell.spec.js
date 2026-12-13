@@ -2408,3 +2408,88 @@ base('Manager3 allows keyboard access to a long Ghost without losing the reading
   expect(calls).toHaveLength(4);
   expect(errors).toEqual([]);
 });
+
+async function openChannelList(page,width) {
+  await openInbox(page,width);
+  await page.evaluate(()=>{
+    rows[2].channel='telegram';
+    rows[2].priority_reason='unassigned';
+    rows[12].channel='website';
+    rows[18].channel='telegram';
+  });
+  await page.locator('.m3in-refresh').click();
+  const filter=page.getByRole('combobox',{name:'Канал загруженных диалогов'});
+  await expect(filter).toBeVisible({timeout:1300});
+  return filter;
+}
+
+base('Manager3 channel filter combines local search and attention without extra reads',async({page})=>{
+  const filter=await openChannelList(page,1080);
+  const names=page.locator('.m3in-person strong');
+  await filter.selectOption('telegram');
+  await expect(names).toHaveText(['Гость 3','Гость 19']);
+  const counts=page.locator('.m3in-filters button');
+  await expect(counts).toHaveText(['Все 2','Требуют внимания 1']);
+  await counts.last().click();
+  await expect(names).toHaveText(['Гость 3']);
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 1');
+  await expect(counts).toHaveText(['Все 1','Требуют внимания 0']);
+  await expect(names).toHaveCount(0);
+  await expect(page.locator('.m3in-notice')).toContainText('первые 26');
+  await counts.first().click();
+  await expect(names).toHaveText(['Гость 19']);
+  await filter.selectOption('website');
+  await expect(names).toHaveText(['Гость 13']);
+  await filter.selectOption('max');
+  await expect(names).toHaveCount(9);
+  await filter.selectOption('');
+  await expect(names).toHaveCount(11);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+base('Manager3 channel filter survives back but never substitutes another channel on reload',async({page})=>{
+  const filter=await openChannelList(page,320);
+  await filter.selectOption('website');
+  const row=page.locator('.m3in-row');
+  await row.click();
+  await page.locator('.m3in-back').click();
+  await expect(filter).toHaveValue('website');
+  await expect(row).toBeFocused();
+  await expect(row).toContainText('Гость 13');
+  await row.click();
+  await page.evaluate(()=>rows.forEach(r=>r.channel='max'));
+  await page.locator('.m3in-back').click();
+  await expect(filter).toHaveValue('website');
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('.m3in-notice')).toContainText('не подходит под фильтр');
+  await filter.selectOption('');
+  await expect(row).toHaveCount(26);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([4,[13,13]]);
+});
+
+base('Manager3 channel filter fits narrow lists and resets on panel hide',async({page})=>{
+  const filter=await openChannelList(page,710);
+  await filter.selectOption('telegram');
+  for (const width of [710,320]) {
+    await page.setViewportSize({width,height:320});
+    expect(await filter.evaluate(control=>{
+      const bar=control.parentElement;
+      return bar.scrollWidth<=bar.clientWidth && bar.clientHeight===44 && control.offsetHeight>=44 &&
+        [...bar.children].every(item=>item.scrollWidth<=item.clientWidth);
+    })).toBe(true);
+    expect(await page.locator('.m3in-list').evaluate(node=>node.clientHeight)).toBeGreaterThanOrEqual(72);
+  }
+  await page.evaluate(()=>document.querySelector('main').hidden=true);
+  await expect(page.locator('.m3in-row')).toHaveCount(0);
+  await page.locator('.m3in-channel').evaluate(control=>{
+    control.value='website';
+    control.dispatchEvent(new Event('change'));
+  });
+  await page.evaluate(()=>document.querySelector('main').hidden=false);
+  await expect(filter).toHaveValue('');
+  await expect(page.locator('.m3in-row')).toHaveCount(26);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([3,[]]);
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('.m3in-channel')).toHaveCount(0);
+});
