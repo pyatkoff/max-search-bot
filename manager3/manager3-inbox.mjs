@@ -138,12 +138,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Manual edits belong only to this admission. Never cache the Ghost, question
   // or history in a draft. Each new read requires a fresh human review, even
   // when message IDs match (edits in place, changed flags or expired offers).
-  const drafts=new Map();
+  const journeys=new Map();
   const draftKey=row=>row.channel+'/'+row.id;
   let composer=null;
   // A working quote is separate from the editable answer. Never use a price
   // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
-  const trips=new Map();
+  const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan) || false;
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
     return match ? Number(match[1].replace(/\s/g,''))*100+Number((match[2]||'').padEnd(2,'0')) : null;
@@ -173,7 +173,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return 'Туристов — '+plan.people+'.\n'+lines.join('\n\n');
   }
 
-  function tripEditor(key,active,changed,onChange) {
+  function tripEditor(item,active,changed,onChange) {
     const panel=el('section','m3in-trips');
     panel.hidden=true;
     let until=null, confirm=null, timer=null, accepted=null;
@@ -208,13 +208,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (active()) onChange();
     }
     function value() {
-      if (!trips.has(key)) return '';
+      if (!item.plan) return '';
       return accepted && accepted.deadline>Date.now() ? accepted.text : null;
     }
     function build() {
       close();
       panel.hidden=false;
-      const plan=trips.get(key) || {people:'',offers:[{}]};
+      const plan=item.plan || {people:'',offers:[{}]};
       const result=el('p','m3in-trip-result');
       function deadline() {
         const time=new Date(until.value).getTime();
@@ -247,7 +247,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         control.addEventListener('input',()=>{
           if (!active() || !panel.contains(control)) return;
           model[name]=control.value;
-          trips.set(key,plan);
+          item.plan=plan;
           if (name!=='until') until.value='';
           if (name==='bag') {
             model.outFee=model.inFee='';
@@ -286,7 +286,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (!active() || !panel.contains(event.currentTarget) || event.detail>1) return;
         if (second) plan.offers.pop();
         else plan.offers.push({});
-        trips.set(key,plan);
+        item.plan=plan;
         build();
         onChange();
         panel.querySelector('fieldset:last-of-type').scrollIntoView({block:'start'});
@@ -305,7 +305,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       });
       const remove=button('','Убрать подборку',event=>{
         if (!active() || !panel.contains(event.currentTarget)) return;
-        trips.delete(key);
+        delete item.plan;
         close();
         onChange();
         toggle.focus();
@@ -316,19 +316,151 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return {toggle,panel,value,close,update(previewing) {
       toggle.hidden=previewing;
       toggle.setAttribute('aria-expanded',String(!panel.hidden));
-      toggle.textContent=!panel.hidden?'Свернуть подборку':!trips.has(key)?'Подборка':
+      toggle.textContent=!panel.hidden?'Свернуть подборку':!item.plan?'Подборка':
         value()===null?'Проверить подборку':'Изменить подборку';
       if (changed() && confirm) confirm.disabled=true;
     }};
   }
-  function addComposer({header,messages,questionIndex,ghost:initial},footer) {
+  function addComposer({header,messages,questionIndex,ghost},footer) {
     const row=selected, key=draftKey(header);
     const question=messages[questionIndex];
-    let suggestion=initial, changed=false, review=drafts.has(key), inserted=false;
     const dialog=el('dialog','m3in-compose');
     const recipient=(header.name||'Без имени')+' · '+channel[header.channel];
     dialog.setAttribute('aria-label','Черновик для '+recipient);
     const top=el('div','m3in-person');
+    const bar=el('div','m3in-journey'), pick=el('select',''), label=el('input','');
+    pick.setAttribute('aria-label','Поездка');
+    label.setAttribute('aria-label','Название поездки');
+    pick.autocomplete=label.autocomplete='off';
+    label.maxLength=36;
+    label.placeholder='Например, родители';
+    label.hidden=true;
+    const body=el('section','');
+    let editor=null, changed=false;
+    const set=journeys.get(key) || {index:0,items:[{}]};
+    const current=()=>set.items[set.index];
+    const active=()=>!closed && !root.hidden && !doc.hidden && row===selected &&
+      messages===rendered && dialog.open && chat.contains(dialog);
+    // Links belong to this admitted transcript, never to its replacement.
+    // One question can genuinely cover two trips. Never guess which ones.
+    const linked=new Set();
+    const bind=button('m3in-bind','',event=>{
+      if (!active() || bind.hidden || changed || event.detail>1) return;
+      editor.destroy();
+      if (linked.has(current())) linked.delete(current());
+      else linked.add(current());
+      load();
+    });
+    function scopedGhost() {
+      return set.items.length===1 || linked.has(current()) ? ghost : null;
+    }
+    function showLink() {
+      bind.hidden=!question || set.items.length===1;
+      bind.disabled=changed;
+      const attached=linked.has(current());
+      bind.setAttribute('aria-pressed',String(attached));
+      bind.textContent=attached?'Вопрос привязан · отвязать':'Привязать вопрос к этой поездке';
+    }
+    function choices() {
+      pick.replaceChildren();
+      function add(value,title) {
+        const option=el('option','',title);
+        option.value=value;
+        pick.append(option);
+      }
+      set.items.forEach((item,index)=>add(index,item.name?(index+1)+' · '+item.name:'Поездка '+(index+1)));
+      if (set.items.length<3) add('new','+ Добавить поездку');
+      pick.value=String(set.index);
+    }
+    function endRename() {
+      label.hidden=true;
+      label.value='';
+      pick.hidden=false;
+      rename.textContent='Назвать';
+    }
+    const rename=button('','Назвать',event=>{
+      if (!active() || event.detail>1) return;
+      if (label.hidden) {
+        label.hidden=false;
+        pick.hidden=true;
+        label.value=current().name||'';
+        rename.textContent='Готово';
+        label.focus();
+        label.select();
+      } else {
+        current().name=label.value.trim();
+        endRename();
+        choices();
+        pick.focus();
+      }
+    });
+    label.addEventListener('keydown',event=>{
+      if (event.key==='Enter' && !event.isComposing && !event.repeat) {
+        event.preventDefault();
+        rename.click();
+      }
+    });
+    function load() {
+      const item=current();
+      editor=composeJourney(item,row,body,set.items.length>1,()=>active() && item===current());
+      showLink();
+      editor.sync(scopedGhost(),changed);
+      editor.restore();
+    }
+    pick.addEventListener('change',()=>{
+      if (!active() || pick.hidden) return;
+      const adding=pick.value==='new';
+      const index=adding?set.items.length:pick.selectedIndex;
+      if (index===set.index || index<0 || index>=3) return;
+      editor.destroy();
+      if (adding) set.items.push({});
+      set.index=index;
+      choices();
+      load();
+      dialog.scrollTop=0;
+    });
+    function finish() {
+      if (!active()) return;
+      editor.leave();
+      if (!label.hidden) current().name=label.value.trim();
+      endRename();
+      dialog.close();
+      dialog.remove();
+    }
+    top.append(el('strong','',recipient),button('','К диалогу',finish));
+    bar.append(pick,label,rename);
+    dialog.append(top);
+    if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
+    dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
+    dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
+    const open=button('m3in-write','Черновик',()=>{
+      if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
+      journeys.set(key,set);
+      choices();
+      chat.append(dialog);
+      dialog.showModal();
+      if (editor) editor.restore();
+      else load();
+    });
+    open.setAttribute('aria-haspopup','dialog');
+    footer.append(open);
+    return {sync(next,stale=false) {
+      ghost=next;
+      changed=changed || stale;
+      showLink();
+      editor?.sync(scopedGhost(),changed);
+    },destroy() {
+      editor?.destroy();
+      if (dialog.open) dialog.close();
+      label.value='';
+      pick.replaceChildren();
+      dialog.replaceChildren();
+    }};
+  }
+  // Recreate all editing controls on an explicit trip change. Native undo
+  // history, pending events and an untouched Ghost must not cross trips.
+  function composeJourney(item,row,body,multiple,isCurrent) {
+    let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
     field.placeholder='Напишите ответ…';
@@ -340,11 +472,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const receipt=el('p','m3in-trip-receipt');
     const preview=el('p','m3in-answer');
     preview.hidden=true;
-    const active=()=>!closed && !root.hidden && !doc.hidden && row===selected &&
-      messages===rendered && dialog.open && chat.contains(dialog);
+    const active=()=>isCurrent() && body.contains(field);
     const valid=()=>!changed && suggestion && suggestion.expiresAt>Date.now();
     function remember() {
-      const draft=drafts.get(key);
+      const draft=item.draft;
       if (draft) {
         draft.start=field.selectionStart;
         draft.end=field.selectionEnd;
@@ -352,7 +483,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
     }
     function resume() {
-      const draft=drafts.get(key);
+      const draft=item.draft;
       field.focus();
       if (draft) field.setSelectionRange(draft.start,draft.end,draft.direction);
     }
@@ -361,7 +492,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       preview.hidden=true;
       field.hidden=false;
     }
-    const trip=tripEditor(key,active,()=>changed,()=>{
+    const trip=tripEditor(item,active,()=>changed,()=>{
       edit();
       review=!!field.value;
       update();
@@ -370,9 +501,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const quote=trip.value();
       trip.update(!preview.hidden);
       receipt.hidden=!quote || !preview.hidden;
-      const body=receipt.hidden?'':quote;
-      if (receipt.textContent!==body) receipt.textContent=body;
-      const available=valid() && !field.value;
+      const summary=receipt.hidden?'':quote;
+      if (receipt.textContent!==summary) receipt.textContent=summary;
+      const available=preview.hidden && valid() && !field.value;
       idea.hidden=insert.hidden=!available;
       idea.textContent=available?suggestion.text:'';
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
@@ -383,13 +514,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       note.hidden=!warning;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim());
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
-      visible.get(row)?.classList.toggle('m3in-has-draft',drafts.has(key) || trips.has(key));
+      visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
     const insert=button('','Вставить Ghost',()=>{
-      if (!active() || field.value) return;
+      if (!active() || !preview.hidden || field.value) return;
       if (!valid()) return update();
       field.value=suggestion.text;
       inserted=true;
+      if (multiple) review=true;
       update();
       field.focus();
       field.setSelectionRange(field.value.length,field.value.length);
@@ -410,66 +542,51 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       update();
     });
-    function finish() {
-      if (!active()) return;
+    function leave() {
       remember();
       trip.close();
-      dialog.close();
-      dialog.remove();
       edit();
       receipt.textContent=idea.textContent=field.value='';
     }
-    top.append(el('strong','',recipient),button('','К диалогу',finish));
-    dialog.append(top);
-    if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
-    dialog.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,preview,check,
-      el('small','','Без отправки. При уходе из окна черновики удалятся.'));
-    dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
+    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,preview,check);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       if (inserted && field.value===suggestion?.text) {
         // Undo back to the exact proposal is not a personal edit.
-        drafts.delete(key);
+        delete item.draft;
         if (!valid()) return sync(null);
       } else if (field.value) {
-        drafts.set(key,{text:field.value});
+        item.draft={text:field.value};
         remember();
       } else {
-        drafts.delete(key);
+        delete item.draft;
         inserted=review=false;
       }
       update();
     });
-    const open=button('m3in-write','Черновик',()=>{
-      if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
-      // Only an explicit insertion in this exact transcript can restore a
-      // still-current, unedited suggestion. Manual edits always have priority.
-      field.value=drafts.get(key)?.text ?? (inserted && valid()?suggestion.text:'');
+    function restore() {
+      field.value=item.draft?.text ?? (inserted && valid()?suggestion.text:'');
       update();
-      chat.append(dialog);
-      dialog.showModal();
       resume();
-    });
-    open.setAttribute('aria-haspopup','dialog');
-    footer.append(open);
+    }
     function sync(next,stale=false) {
       suggestion=next;
       changed=stale;
       if (stale) trip.close();
       if (stale || (inserted && !valid())) {
-        if (!drafts.has(key)) field.value='';
+        if (!item.draft) field.value='';
         inserted=false;
-        review=drafts.has(key);
+        review=!!item.draft;
         edit();
       }
-      if (dialog.open) update();
+      if (active()) update();
     }
-    return {sync,destroy() {
-      trip.close();
-      if (dialog.open) dialog.close();
+    return {sync,restore,leave,destroy() {
+      if (active()) leave();
+      else trip.close();
       suggestion=null;
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
-      dialog.replaceChildren();
+      body.replaceChildren();
     }};
   }
   function clearChat() {
@@ -633,8 +750,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     list.replaceChildren();
   }
   function wipe() {
-    drafts.clear();
-    trips.clear();
+    journeys.clear();
     clearChat();
     clearRows();
     selectedChannel=channelFilter.value='';
@@ -669,7 +785,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const heading=el('span','m3in-person');
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
     item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
-    item.classList.toggle('m3in-has-draft',drafts.has(draftKey(row)) || trips.has(draftKey(row)));
+    item.classList.toggle('m3in-has-draft',hasDraft(row));
     bindPreview(row,item);
     return item;
   }
@@ -1328,7 +1444,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     } else if (view.state==='inbox') {
       rows=view.rows;
       const admitted=new Set(rows.map(draftKey));
-      for (const map of [drafts,trips]) for (const key of map.keys()) if (!admitted.has(key)) map.delete(key);
+      for (const key of journeys.keys()) if (!admitted.has(key)) journeys.delete(key);
       // Keep a missing channel selected until the user explicitly clears it.
       channelFilter.value=selectedChannel;
       channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);

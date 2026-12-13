@@ -163,3 +163,8 @@
 .m3in-compose .m3in-trip-result,.m3in-compose .m3in-trip-receipt,.m3in-compose .m3in-answer{max-height:none}
 .m3in-compose .m3in-trip-apply{margin-top:10px;border-radius:10px;background:var(--mint);width:100%;text-align:center}
 .m3in-trip-apply:disabled{opacity:.55;cursor:default}
+.m3in-journey{display:flex;align-items:center;gap:8px;margin:8px 0}
+.m3in-journey select,.m3in-journey input{min-width:0;flex:1;min-height:44px;padding:6px 8px;
+  font:16px system-ui,sans-serif;background:var(--pane);color:var(--ink);border:1px solid var(--rule);border-radius:10px}
+.m3in-compose .m3in-bind{width:100%;border-radius:10px;text-align:center;border:1px solid var(--rule)}
+.m3in-bind[aria-pressed=true]{background:var(--mint)}

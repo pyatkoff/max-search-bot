@@ -273,6 +273,88 @@ async function fillTrip(group,hotel,base,bag='included') {
 }
 
 for (const width of [320,1160]) {
+  base('Manager3 separate trips keep the same chat, private notes, edits and quotes at '+width,async({page})=>{
+    await openInbox(page,width);
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), pick=dialog.getByLabel('Поездка',{exact:true});
+    const toggle=dialog.locator('.m3in-trip-toggle'), group=dialog.locator('fieldset'), check=dialog.locator('.m3in-check');
+    const until=dialog.locator('[data-trip=until]'), preview=dialog.locator('.m3in-answer');
+    const open=async index=>{
+      await page.locator('.m3in-row').nth(index).click();
+      await page.locator('.m3in-write').click();
+    };
+    const close=async()=>{
+      await dialog.getByText('К диалогу',{exact:true}).click();
+      if (width<700) await page.locator('.m3in-back').click();
+    };
+    const rename=async name=>{
+      await dialog.getByText('Назвать',{exact:true}).click();
+      await dialog.getByLabel('Название поездки').fill(name);
+      await dialog.getByText('Готово',{exact:true}).click();
+    };
+    await open(0);
+    await expect(pick).toBeVisible({timeout:1300});
+    await rename('Семья');
+    await dialog.getByText('Вставить Ghost').click();
+    await field.fill('Подбираю номер с детской кроваткой.');
+    await field.evaluate(e=>e.setSelectionRange(2,6));
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('3');
+    await fillTrip(group,'Семейный','210000');
+    await until.fill('2097-04-30T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+    await check.click();
+    await expect(preview).toContainText('210 000');
+    await page.evaluate(()=>window.departed=document.querySelector('textarea'));
+    await pick.selectOption('new');
+    await expect(preview).toBeEmpty();
+    await expect(field).toHaveValue('');
+    await expect(dialog).not.toContainText('210');
+    await expect(dialog.locator('.m3in-question')).toContainText('Вопрос 1');
+    await rename('Родители');
+    await field.fill('Уточню трансфер.');
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(group,'Тихий','143000');
+    await pick.selectOption('0');
+    await expect(field).toHaveValue('Подбираю номер с детской кроваткой.');
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([2,6]);
+    await expect(check).toBeDisabled();
+    await toggle.click();
+    await expect(until).toHaveValue('');
+    await expect(group.locator('[data-trip=hotel]')).toHaveValue('Семейный');
+    await group.locator('[data-trip=depart]').fill('2097-05-18');
+    await group.locator('[data-trip=back]').fill('2097-05-25');
+    await pick.selectOption('1');
+    await expect(field).toHaveValue('Уточню трансфер.');
+    await toggle.click();
+    await expect(group.locator('[data-trip=depart]')).toHaveValue('2097-05-11');
+    await expect(group.locator('[data-trip=base]')).toHaveValue('143000');
+    await pick.selectOption('new');
+    await expect(pick.locator('option')).toHaveCount(3);
+    await expect(field).toHaveValue('');
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    await close();
+    await expect(page.locator('.m3in-row').first()).toHaveClass(/m3in-has-draft/);
+    await open(1);
+    await expect(pick.locator('option')).toHaveCount(2);
+    await expect(dialog).not.toContainText('Родители');
+    await close();
+    await open(0);
+    await expect(pick).toHaveValue('2');
+    await pick.selectOption('0');
+    await toggle.click();
+    await expect(group.locator('[data-trip=back]')).toHaveValue('2097-05-25');
+    expect(await page.evaluate(()=>[reads,localStorage.length,sessionStorage.length])).toEqual([[1,2,1],0,0]);
+    await page.evaluate(()=>{
+      window.tripSelect=document.querySelector('.m3in-journey select');
+      sessionEvents.dispatchEvent(new Event('change'));
+    });
+    expect(await page.evaluate(()=>[departed.value,tripSelect.textContent])).toEqual(['','']);
+    await expect(page.locator('dialog')).toHaveCount(0);
+  });
+}
+
+for (const width of [320,1160]) {
   base('Manager3 trip comparison keeps one bag per party, manual edits and separate recipients at '+width,async({page})=>{
     await openInbox(page,width);
     const rows=page.locator('.m3in-row'), dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
@@ -347,6 +429,73 @@ for (const width of [320,1160]) {
     expect(await page.evaluate(()=>[reads,localStorage.length,sessionStorage.length])).toEqual([[1,2,1],0,0]);
   });
 }
+
+base('Manager3 quote-only preview refuses a deferred Ghost click and saves the active name',async({page})=>{
+  await openInbox(page,390);
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), check=dialog.locator('.m3in-check');
+  const insert=dialog.getByText('Вставить Ghost');
+  await expect(insert).toBeVisible();
+  await dialog.locator('.m3in-trip-toggle').click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(dialog.locator('fieldset'),'У моря','214000');
+  await dialog.locator('[data-trip=until]').fill('2097-04-30T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  await check.click();
+  await expect(insert).toBeHidden();
+  await insert.evaluate(el=>el.click());
+  await check.click();
+  await expect(dialog.locator('textarea')).toHaveValue('');
+  await dialog.getByText('Назвать',{exact:true}).click();
+  await dialog.getByLabel('Название поездки').fill('Май');
+  await dialog.getByText('К диалогу').click();
+  await page.locator('.m3in-write').click();
+  await expect(dialog.locator('.m3in-journey option:checked')).toHaveText('1 · Май');
+});
+
+base('Manager3 shared question needs explicit trip selection for late Ghost and forgets it on reread',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {calls,errors}=await openCoreChat(page,gate,{size:3,draft:'Вам подойдёт семейный номер на троих?'});
+  const dialog=page.getByRole('dialog'), pick=dialog.getByLabel('Поездка',{exact:true});
+  const bind=dialog.locator('.m3in-bind'), insert=dialog.getByText('Вставить Ghost'), field=dialog.locator('textarea');
+  try {
+    await page.locator('.m3in-write').click();
+    await pick.selectOption('new');
+  } finally {release()}
+  await expect(page.locator('.m3in-ghost')).toContainText('на троих');
+  await expect(insert).toBeHidden({timeout:1200});
+  await expect(dialog).not.toContainText('на троих');
+  await expect(bind).toHaveAttribute('aria-pressed','false');
+  await bind.click();
+  await insert.click();
+  await expect(field).toHaveValue('Вам подойдёт семейный номер на троих?');
+  await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
+  await bind.click();
+  await expect(field).toHaveValue('');
+  await bind.click();
+  await insert.click();
+  await field.fill('Для родителей уточню номер.');
+  await bind.click();
+  await expect(field).toHaveValue('Для родителей уточню номер.');
+  await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
+  await bind.click();
+  await pick.selectOption('0');
+  await expect(insert).toBeHidden();
+  await bind.click();
+  await expect(insert).toBeVisible();
+  await pick.selectOption('1');
+  await expect(bind).toHaveAttribute('aria-pressed','true');
+  await expect(field).toHaveValue('Для родителей уточню номер.');
+  await dialog.getByText('К диалогу').click();
+  await page.locator('.m3in-recheck').click();
+  await page.locator('.m3in-write').click();
+  await expect(bind).toHaveAttribute('aria-pressed','false');
+  await expect(field).toHaveValue('Для родителей уточню номер.');
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','conversation','conversation']);
+  expect(errors).toEqual([]);
+});
 
 base('Manager3 trip quote closes on an updated question from CORE without replacing the manual answer',async({page})=>{
   let release;
