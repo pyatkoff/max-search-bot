@@ -499,6 +499,98 @@ function reliability_driver_block(string $start,string $end):string {
     hook_need($from!==false&&$to!==false,'route_driver_block_changed');
     return substr($batchDriver,$from,$to-$from);
 }
+// Run the real standing checks at pair admission and again before flushing a
+// previously confirmed pair. Only the three authority responses are synthetic.
+require_once __DIR__.'/monitor-price-native-policy.php';
+eval(reliability_driver_block('function hook_native_require_window(', '/** Use the installed large-channel writer'));
+function hook_native_authority(string $key):array {
+    $GLOBALS['authorityReads'][]=$key;
+    hook_need(isset($GLOBALS['authorityFixture'][$key]),'hook_native_permit_read_stop');
+    return $GLOBALS['authorityFixture'][$key];
+}
+function reliability_standing_stops():void {
+    $nativeReceipt=['deadline'=>time()+1800];
+    $line='PRICE_NATIVE_POLICY '.json_encode(['state'=>'active','scope'=>'price-1000-and-baseline-85',
+        'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600)],JSON_THROW_ON_ERROR);
+    $binding=['workflow_sha'=>str_repeat('a',40),'receipt_cutoff'=>$nativeReceipt['deadline']-300,
+        'standing_policy_sha256'=>hash('sha256',$line)];
+    $good=['main'=>['object'=>['sha'=>$binding['workflow_sha']]],'feed'=>['body'=>'{"state":"FEED55_PERMIT_NONE"}'],
+        'handoff'=>['body'=>"PRIVATE\n".$line,'user'=>['login'=>'pyatkoff','id'=>226193297]]];
+    $feed55Approved=null;
+    [$state,$out,$rows]=reliability_fixture_start(2);
+    reliability_fixture_edit($state,$out,$rows[1]);
+    $before=$state;
+    eval(reliability_driver_block('$checkWindow=static function(', '$permitExpiry=hook_measure('));
+    $GLOBALS['authorityFixture']=$good;
+    $GLOBALS['authorityReads']=[];
+    reliability_check($checkWindow()===$binding['receipt_cutoff']&&!isset($out['standing_permit_stops']),
+        'valid_standing_permit_reported_as_stop');
+    $GLOBALS['authorityFixture']['main']['object']['sha']=str_repeat('b',40);
+    eval('do{'.reliability_driver_block("try{\n                hook_fresh_write_permit(", '// Leave time for the last edit').'}while(false);');
+    $changed='hook_native_permit_changed_stop';
+    reliability_check($out['admission_stop_reason']===$changed&&$out['bounded_pass_stopped'],'pair_stop_not_preserved');
+    $GLOBALS['authorityFixture']=$good;
+    $GLOBALS['authorityFixture']['feed']['body']='{"state":"HELD"}';
+    reliability_reject(static function()use(&$state,&$out,$checkWindow):void{
+        hook_flush_feed_batch($state,null,'fixture',$out,$checkWindow,null);
+    },$changed);
+    $fixture=$GLOBALS['batchFixture'];
+    reliability_check($state===$before&&$state['feed_batch']['started']===null&&$fixture['post_calls']===1
+        &&$fixture['feed_calls']===0&&$fixture['https_reads']===0,'standing_stop_mutated_pending_batch');
+    reliability_check($GLOBALS['authorityReads']===array_merge(...array_fill(0,3,['main','feed','handoff'])),
+        'diagnostics_changed_authority_reads');
+    reliability_check(($out['standing_permit_stops']??null)===[
+        ['phase'=>'pair_admission','check'=>'main_sha_mismatch'],
+        ['phase'=>'feed_write','check'=>'feed_state'],
+    ],'pair_and_feed_stops_indistinguishable');
+
+    // A valid baseline permit can still be insufficient for an older batch.
+    // That separate guard must not be reported as rejection of the standing policy.
+    $GLOBALS['authorityFixture']=$good;
+    $state['feed_batch']['pairs'][1]['requires_feed55']=true;
+    $out=[];
+    reliability_reject(static function()use(&$state,&$out,$checkWindow):void{
+        hook_flush_feed_batch($state,null,'fixture',$out,$checkWindow,null);
+    },'hook_feed55_scope_changed_stop');
+    reliability_check(!isset($out['standing_permit_stops'])&&$GLOBALS['batchFixture']['feed_calls']===0
+        &&$state['feed_batch']['started']===null,'separate_feed_scope_gate_misattributed');
+
+    // Never infer revocation from changed bytes or an authority read failure.
+    $invalid='hook_native_permit_invalid_stop';
+    $expired='hook_native_permit_expired_stop';
+    $revoked=$line."\n".str_replace('"active"','"revoked"',$line);
+    $cases=[
+        ['main_sha_unavailable',$changed,['main'=>['object'=>null]]],
+        ['main_sha_unavailable',$changed,['main'=>['object'=>['sha'=>'PRIVATE']]]],
+        ['handoff_owner',$changed,['handoff'=>['user'=>null],'main'=>['object'=>null]]],
+        ['policy_line_missing',$changed,['handoff'=>['body'=>'PRIVATE']]],
+        ['policy_line_mismatch',$changed,['handoff'=>['body'=>$revoked]]],
+        ['feed_json',$invalid,['feed'=>['body'=>'PRIVATE']]],
+        ['feed55_grant','hook_feed55_scope_changed_stop',['handoff'=>['body'=>$line."\nPRICE_NATIVE_FEED55 PRIVATE"]]],
+        ['authority_read','hook_native_permit_read_stop',['main'=>null]],
+        ['policy_json',$invalid,[],'PRICE_NATIVE_POLICY PRIVATE'],
+        ['policy_scope_or_state',$changed,[],str_replace('"active"','"revoked"',$line)],
+        ['policy_expiry_format',$invalid,[],str_replace('Z"','X"',$line)],
+        ['policy_expired',$expired,[],preg_replace('/\d{4}-\d\d-\d\dT[^"]+/','2001-01-01T00:00:00Z',$line)],
+        ['receipt_cutoff',$expired,[],null,time()-1],
+    ];
+    foreach($cases as $case){
+        [$label,$reason,$changes]=$case;
+        $GLOBALS['authorityFixture']=array_replace_recursive($good,$changes);
+        $policyLine=$case[3]??$line;
+        if(isset($case[3]))$GLOBALS['authorityFixture']['handoff']['body']=$policyLine;
+        $binding['standing_policy_sha256']=hash('sha256',$policyLine);
+        $binding['receipt_cutoff']=$case[4]??$nativeReceipt['deadline']-300;
+        $out=[];
+        eval(reliability_driver_block('$checkWindow=static function(', '$permitExpiry=hook_measure('));
+        reliability_reject($checkWindow,$reason);
+        reliability_check($out===['standing_permit_stops'=>[['phase'=>'other','check'=>$label]]],
+            'unexpected_standing_diagnostic_'.$label);
+    }
+    unset($GLOBALS['authorityFixture'],$GLOBALS['authorityReads']);
+}
+reliability_standing_stops();
+
 // Resume only the unstarted XML batch after an interrupted native cycle.
 // The registry, permit, post editor, XML writer and HTTP transport are all local doubles.
 function reliability_native_receipt(int $start):array {

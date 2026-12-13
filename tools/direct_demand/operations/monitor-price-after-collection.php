@@ -35,9 +35,9 @@ function hook_measure(array &$out,string $stage,callable $action):mixed {
         $out['timings_ms'][$stage]=($out['timings_ms'][$stage]??0)+(int)round((hrtime(true)-$start)/1000000);
     }
 }
-function hook_fresh_write_permit(array &$out,callable $allow):?array {
+function hook_fresh_write_permit(array &$out,callable $allow,string $phase='other'):?array {
     $permit=null;
-    hook_measure($out,'writer_permit',static function()use($allow,&$permit):void{$allow($permit);});
+    hook_measure($out,'writer_permit',static function()use($allow,&$permit,$phase):void{$allow($permit,$phase);});
     return $permit;
 }
 function hook_read(string $path,int $max=10000000):string {
@@ -427,7 +427,7 @@ function hook_flush_feed_batch(array &$state,$lock,string $installed,array &$out
             return ['schema_version'=>3,'operation'=>$operation,'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$now),
                 'price_updates'=>$bindings];
         });
-        $permit=hook_fresh_write_permit($out,$allow);
+        $permit=hook_fresh_write_permit($out,$allow,'feed_write');
         foreach($fresh as $tv=>$record){
             hook_need(!$batch['pairs'][$tv]['requires_feed55']||($permit['feed55_approved']??false)===true,
                 'hook_feed55_scope_changed_stop');
@@ -1302,12 +1302,13 @@ function hook_native_authority(string $resource):array {
     hook_need(is_array($value),'hook_native_permit_read_stop');
     return $value;
 }
-function hook_native_require_window(array $binding,callable $read,?array &$permit=null):int {
+function hook_native_require_window(array $binding,callable $read,?array &$permit=null,?string &$check=null):int {
     if (isset($binding['standing_policy_sha256'])) {
         $main = $read('main');
         $feed = $read('feed');
         $handoff = $read('handoff');
-        $expiry = monitor_hook_native_standing_permit($handoff, $feed, $main, $binding, time());
+        $expiry = monitor_hook_native_standing_permit($handoff, $feed, $main, $binding, time(), $check);
+        $check = 'feed55_grant';
         $permit = monitor_hook_feed55_approved($handoff) ? ['feed55_approved'=>true] : [];
         return $expiry;
     }
@@ -1471,13 +1472,27 @@ try{
         $binding += $standing
             ? ['standing_policy_sha256'=>$argv[4], 'receipt_cutoff'=>$nativeReceipt['deadline'] - 300]
             : ['handoff_updated_at'=>$argv[4]];
-        $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt,&$feed55Approved):int{
-            $expiry=hook_native_require_window($binding,'hook_native_authority',$permit);
-            $approved=($permit['feed55_approved']??false)===true;
-            hook_need($feed55Approved===null||$feed55Approved===$approved,'hook_feed55_scope_changed_stop');
-            $feed55Approved=$approved;
-            hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
-            return $expiry;
+        $checkWindow=static function(?array &$permit=null,string $phase='other')use($binding,$nativeReceipt,&$feed55Approved,&$out):int{
+            // The authority relay can fetch multiple resources together.
+            // A read error cannot identify which one failed.
+            $check='authority_read';
+            try{
+                $expiry=hook_native_require_window($binding,'hook_native_authority',$permit,$check);
+                $approved=($permit['feed55_approved']??false)===true;
+                hook_need($feed55Approved===null||$feed55Approved===$approved,'hook_feed55_scope_changed_stop');
+                $feed55Approved=$approved;
+                $check='receipt_deadline';
+                hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
+                return $expiry;
+            }catch(RuntimeException $error){
+                // A failed pair can still be followed by a separate feed check.
+                // Keep both in order in the result only, never in the journal.
+                if(isset($binding['standing_policy_sha256'])){
+                    if(!in_array($phase,['pair_admission','feed_write'],true))$phase='other';
+                    $out['standing_permit_stops'][]=['phase'=>$phase,'check'=>$check];
+                }
+                throw $error;
+            }
         };
         $permitExpiry=hook_measure($out,'writer_permit', $checkWindow);
     }
@@ -1742,7 +1757,7 @@ try{
         $out['eligible_pairs']++;$out['eligible_ids'][]=$tv;if($inspect)continue;
         if($native){
             try{
-                hook_fresh_write_permit($out,$checkWindow);
+                hook_fresh_write_permit($out,$checkWindow,'pair_admission');
             }catch(RuntimeException $e){
                 $out['admission_stop_reason']=$e->getMessage();$out['bounded_pass_stopped']=true;break;
             }
