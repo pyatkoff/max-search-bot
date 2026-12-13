@@ -77,7 +77,7 @@
 .m3-messages-inner{width:min(100%,760px);min-height:100%;margin:auto;display:flex;flex-direction:column;justify-content:flex-end;gap:10px}
 .m3-date{color:var(--muted);font-size:12px;text-align:center;padding:4px 0 12px}
 .m3-bubble{background:var(--bubble);border-radius:var(--radius) var(--radius) var(--radius) 5px;padding:11px 15px;max-width:min(82%,540px);width:fit-content;overflow-wrap:anywhere;align-self:start;line-height:1.45}
-.m3-thread-copy mark,.m3-bubble mark{color:#382700;background:#ffe397;border-radius:3px}
+.m3-thread-copy mark,.m3-bubble mark,.m3-answer-preview mark{color:#382700;background:#ffe397;border-radius:3px}
 .m3-out{background:var(--own);border-radius:var(--radius) var(--radius) 5px var(--radius);align-self:end}
 .m3-message-line{display:flex;align-items:center;gap:4px;flex:none}
 .m3-own-line{flex-direction:row-reverse}
@@ -112,6 +112,8 @@
 .m3-options label:has(:checked){background:var(--own)}
 #m3-options-status{white-space:pre-line;padding-top:6px;color:var(--muted);font-size:13px}
 .m3-answer-preview summary{padding:12px 0;min-height:44px;color:var(--focus);cursor:pointer;font-size:14px;font-weight:600}
+#m3-preview-check{margin-bottom:6px;color:var(--focus);font-size:14px;font-weight:600}
+.m3-answer-preview{min-width:0;max-width:100%}
 .m3-answer-preview p{margin:0 0 6px;padding:12px 14px;max-height:34vh;overflow:auto;background:var(--own);border-radius:14px 14px 4px 14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
 .m3-options button:disabled{cursor:default;color:var(--muted);background:var(--soft);text-decoration:none}
 .m3-add-both small{display:none}

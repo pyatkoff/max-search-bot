@@ -322,11 +322,36 @@
       fares.hidden=review.hidden=true;
       first.textContent=second.textContent=result.textContent='';
     };
-    return (context,visible)=>{
-      fares.hidden=!visible||context.id!=='2';
-      if(fares.hidden)fares.open=false;
-      else calculate();
-      review.hidden=fares.hidden||!/(?:дешев|выгод|дороже|сэконом|цена|цену|стоимост|₽|\d\s*(?:руб|тыс)|\d{3}[ \u00a0\u202f]?\d{3})/.test(normalize(context.draft));
+    const price=/деш[её]в|выгод|дороже|сэконом|(?:^|[^а-я])цен[ауые](?![а-я])|стоимост|₽|\d\s*(?:руб|тыс)|(?:^|\D)(?:209|214|215)\s?000(?!\d)/i;
+    return {
+      render(context,visible){
+        fares.hidden=!visible||context.id!=='2';
+        if(fares.hidden)fares.open=false;
+        else calculate();
+        review.hidden=fares.hidden||!price.test(context.draft);
+      },
+      note(){
+        if(review.hidden)return '';
+        const bag=mode.value==='cabin'?'Только ручная кладь':'Один чемодан на двоих';
+        return bag+' · '+result.textContent;
+      },
+      // Only mark the author's words, never a proposed question or option.
+      highlight(reply,draft){
+        let offset=0;
+        for(const match of draft.matchAll(/[^\s.!?][^.!?\n]*[.!?]*/g)){
+          const phrase=match[0];
+          const cue=phrase.search(price);
+          if(cue<0)continue;
+          // A long lead-in must not scroll the actual comparison out of sight.
+          const before=phrase.slice(0,cue).trimEnd();
+          const start=cue>40?before.lastIndexOf(' ')+1:0;
+          const mark=document.createElement('mark');
+          mark.textContent=phrase.slice(start);
+          reply.append(draft.slice(offset,match.index+start),mark);
+          offset=match.index+match[0].length;
+        }
+        reply.append(draft.slice(offset));
+      }
     };
   }
 
@@ -389,20 +414,39 @@
     const reply=document.createElement('p');
     reply.tabIndex=0;
     reply.setAttribute('aria-labelledby',title.id);
-    answer.append(caption,reply);
+    const check=document.createElement('aside');
+    check.id='m3-preview-check';
+    check.hidden=true;
+    answer.append(caption,check,reply);
     closeAnswerPreview=()=>{
       answer.open=false;
-      reply.textContent='';
+      check.hidden=true;
+      check.textContent=reply.textContent='';
+      reply.removeAttribute('aria-describedby');
     };
     function showAnswer(){
       if(!answer.open||answer.hidden||body.dataset.view!=='ideas'||card.hidden)return closeAnswerPreview();
       const {id,draft}=ideaContext();
       if(optionPreview?.id!==id||optionPreview.draft!==draft)return closeAnswerPreview();
       const text=draft+(combined||selected);
-      if(reply.textContent!==text){
+      const note=fares?.note()||'';
+      if(reply.textContent===text&&check.textContent===note)return;
+      check.hidden=!note;
+      check.textContent=note;
+      if(!note){
+        reply.removeAttribute('aria-describedby');
         reply.textContent=text;
         reply.scrollTop=reply.scrollHeight;
+        return;
       }
+      reply.setAttribute('aria-describedby',check.id);
+      reply.replaceChildren();
+      fares.highlight(reply,draft);
+      reply.append(combined||selected);
+      const first=reply.querySelector('mark');
+      reply.scrollTop=0;
+      if(first)reply.scrollTop=first.getBoundingClientRect().top-reply.getBoundingClientRect().top-12;
+      answer.scrollIntoView({block:'nearest'});
     }
     answer.addEventListener('toggle',showAnswer);
     const add=document.createElement('button');
@@ -425,7 +469,7 @@
     edit.setAttribute('aria-controls',editor.id);
     edit.setAttribute('aria-describedby',title.id+' '+status.id);
     card.append(title,question,note,action,options);
-    const renderFares=setupFares(options);
+    const fares=setupFares(options);
     empty.before(card);
     let addition='',selected='',combined='';
     function suffix(text,draft){
@@ -532,8 +576,8 @@
       const together=addition+'\n'+list;
       combined=addition&&fresh.length&&draft.length+together.length<=editor.maxLength?together:'';
       both.hidden=!combined;
-      answer.hidden=!selected;
-      caption.textContent=combined?'Посмотреть ответ с вопросом и вариантами':'Посмотреть ответ с вариантами';
+      answer.hidden=!selected&&!fares?.note();
+      caption.textContent=!selected?'Сверить черновик':combined?'Посмотреть ответ с вопросом и вариантами':'Посмотреть ответ с вариантами';
       if(answer.open)showAnswer();
       const preview=combined?question.textContent:'';
       if(questionPreview.textContent!==preview)questionPreview.textContent=preview;
@@ -556,7 +600,7 @@
       const choosing=group.contains(document.activeElement)||group.querySelector('input:checked');
       card.hidden=blocked||(!hint&&!choosing);
       empty.hidden=!card.hidden;
-      renderFares?.(context,!card.hidden&&!!hint);
+      fares?.render(context,!card.hidden&&!!hint);
       if(card.hidden)return closeAnswerPreview();
       const [name,channel]=examples[id];
       title.textContent=name+' · '+channel;
