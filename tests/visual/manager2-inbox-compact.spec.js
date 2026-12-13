@@ -126,6 +126,10 @@ for(const width of [390,1440])test('repeated tap on a loading Inbox row only ope
    await tap(11);await tap(14);await expect.poll(()=>ids.includes(14)).toBe(true);
    await tap(11);await tap(11);
    await expect.poll(()=>ids).toEqual([11,14,11]);
+   if(width===390){
+     await expect(row(page,11).locator('.inboxLoadStatus')).toBeInViewport();
+     await expect(row(page,14).locator('.inboxLoadStatus')).toHaveCount(0);
+   }
    const cardIds=()=>s.calls.filter(c=>c.path==='/manager/pipeline-api.php'&&c.action==='detail').map(c=>c.conversation_id);
    await expect.poll(cardIds).toEqual([11,14,11]);
  }finally{for(const release of gates)release();}
@@ -141,7 +145,9 @@ for(const width of [390,1440])test('repeated tap on a loading Inbox row only ope
    return route.fallback();
  });
  await tap(14);await expect(page.getByText('Не удалось открыть диалог. Текущий диалог не изменён.')).toBeVisible();
+ if(width===390)await expect(row(page,14).locator('.inboxLoadStatus.error')).toBeInViewport();
  await tap(14);await expect(page.locator('#conversationTitle')).toHaveText('Синтетический клиент 3');
+ await expect(page.locator('#inboxList .inboxLoadStatus')).toHaveCount(0);
  if(await page.locator('#mobileBack').isVisible())await page.locator('#mobileBack').click();
  await tap(11);await expect(page.locator('#replyText')).toHaveValue('Проверенный черновик');
 });

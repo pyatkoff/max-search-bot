@@ -186,7 +186,7 @@
   function syncPreparation(){
     if(!preparationNotice)return;
     const saved=watch,attempt=saved?.automatic,late=!!saved&&Date.now()>=saved.until;
-    const shown=!!attempt&&attempt.phase!=='complete'&&automaticEligible(saved)&&(editablePreview()?!panel.hidden:panel.hidden)&&!flight&&!(ready&&currentSnapshot(ready.snapshot));
+    const shown=!!attempt&&attempt.phase!=='complete'&&attempt.phase!=='unavailable'&&automaticEligible(saved)&&(editablePreview()?!panel.hidden:panel.hidden)&&!flight&&!(ready&&currentSnapshot(ready.snapshot));
     let changed=preparationNotice.hidden===shown;
     if(changed)preparationNotice.hidden=!shown;
     if(!shown){if(changed)window.WorkspaceV2ReplyEditor?.resize?.();return}
@@ -229,7 +229,10 @@
       if(unsupportedResult(result)){markProjectUnsupported(saved.snapshot);return}
       if(result?.preparation_policy?.allowed===false){saved.blocked=true;if(ready?.kind!=='generated')clearReady();return}
       if(result?.http_status===403||result?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
-      if(result?.ok===true&&(result.requested===true||result.queued===true)){
+      // The server acknowledges the request even when there is no eligible job.
+      if(result?.ok===true&&result.preparation_state==='unavailable'){
+        attempt.phase='unavailable';
+      }else if(result?.ok===true&&(result.requested===true||result.queued===true)){
         attempt.phase='pending';saved.refreshStatus=result.preparation_state==='ready';
       }else{attempt.phase='failed';attempt.error=result?.error||'preparation_unavailable'}
     }catch(error){if(isCurrent()){attempt.phase='failed';attempt.error='preparation_unavailable'}}
@@ -251,7 +254,7 @@
     if(flight){state='loading';label=flight.action==='generate'?'Помощник — Готовим ответ':'Помощник — Проверяем';hint=flight.action==='generate'?'Готовим новый вариант по вашему нажатию.':'Проверяем готовый ответ и актуальность переписки.'}
     if(editablePreview()){
       label='AI';
-      if(!projectUnsupported()&&!ready&&!flight&&watch?.automatic){
+      if(!projectUnsupported()&&!ready&&!flight&&watch?.automatic&&watch.automatic.phase!=='unavailable'){
         const attempt=watch.automatic;state=attempt.phase==='failed'?'error':'loading';
         hint=attempt.phase==='failed'?'Автоподготовка недоступна. Ответ можно подготовить вручную кнопкой AI.':Date.now()>=watch.until?'Подготовка ответа задерживается.':'Ответ готовится автоматически.';
       }
@@ -281,6 +284,11 @@
   }
   function abortStatusRead(){const previous=statusFlight;statusFlight=null;previous?.controller?.abort();window.clearTimeout?.(watchTimer);watchTimer=null}
   function stopWatching({keepManual=false}={}){syncAutomaticIdentity();abortStatusRead();clearGhostAudit();window.clearTimeout?.(watch?.deadlineTimer);watch=null;if(!keepManual||ready?.kind!=='generated')clearReady();syncPreparation()}
+  function needsQuickStatus(saved){
+    // The reply editor already checks a fresh Ghost with bounded lightweight reads.
+    // Keep the normal readiness cycle for recommendations and later changes.
+    return !S.detail?.ghost_pending&&!S.detail?.draft_suggestion&&automaticEligible(saved);
+  }
   function scheduleStatus(saved=watch){
     const waiting=view;
     if(waiting?.waitingUntil>Date.now()&&visible()&&!panel.hidden&&!flight&&currentSnapshot(waiting.snapshot)){
@@ -292,11 +300,15 @@
     }
     if(!saved)return;
     if(watch!==saved||saved.blocked||!preparationPermission().allowed||saved.policyToken!==preparationPermission().token||!visible()||!currentSnapshot(saved.snapshot)||Date.now()>=saved.until)return;
-    const recentRequest=saved.automatic?.phase==='pending'&&Date.now()<saved.automatic.quickUntil;
+    const recentRequest=saved.automatic?.phase==='pending'&&Date.now()<saved.automatic.quickUntil&&needsQuickStatus(saved);
     // Audit gets no pending flag. Recheck only an explicit empty response for
     // this visible snapshot, without starting or extending a generation job.
     const quickAudit=saved.audit&&Date.now()<saved.auditQuickUntil;
-    window.clearTimeout?.(watchTimer);watchTimer=window.setTimeout?.(()=>{watchTimer=null;void readStatus(saved)},Math.max(1,Math.min((recentRequest||quickAudit)?1000:15000,saved.until-Date.now())));
+    window.clearTimeout?.(watchTimer);watchTimer=window.setTimeout?.(()=>{
+      watchTimer=null;
+      if(recentRequest&&Date.now()<saved.until&&!needsQuickStatus(saved)){scheduleStatus(saved);return}
+      void readStatus(saved);
+    },Math.max(1,Math.min((recentRequest||quickAudit)?1000:15000,saved.until-Date.now())));
   }
   async function readStatus(saved){
     if(saved.audit&&!canReadAudit()){if(watch===saved)stopWatching();return}
@@ -348,6 +360,7 @@
     syncAutomaticIdentity();
     // A server predating the new preference does not advertise readiness support.
     if(!manager2()||!(canCompose()||ownerRead())||!visible()||window.WorkspaceV2PersonalWorkspace?.supportsAiReadiness?.()===false){stopWatching();return}
+    if(window.WorkspaceV2Mobile?.isMobile()&&window.WorkspaceV2Mobile.getScreen()!=='conversation'){stopWatching({keepManual:true});return}
     const permission=preparationPermission(),audit=auditMode();
     if(audit&&!canReadAudit()){stopWatching();return}
     if(projectUnsupported())return;

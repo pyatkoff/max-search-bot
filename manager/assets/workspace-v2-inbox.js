@@ -92,6 +92,18 @@ function setInboxBusy(value){const busy=!!value;[$('inboxList'),$('kanbanBoard')
 function setDataStale(value){const stale=!!value;[$('inboxList'),$('kanbanBoard')].forEach(el=>{if(!el)return;el.classList.toggle('inboxDataStale',stale);if(stale)el.dataset.stale='true';else delete el.dataset.stale});if(stale)clearAiStatuses()}
 function hasRenderedData(){if(S.viewMode==='kanban')return !!document.querySelector('#kanbanBoard .kanbanCard');return !!document.querySelector('#inboxList .leadItem')}
 function setQueue(queue,{reload=false,personal=false}={}){queue=String(queue||'waiting');const button=document.querySelector(`.queueTabs button[data-q="${queue}"]`);if(!button)return false;if(!personal)window.WorkspaceV2PersonalWorkspace?.clearSelection();else window.WorkspaceV2Kanban?.setMode('list');document.querySelectorAll('.queueTabs button[data-q]').forEach(x=>x.classList.toggle('active',x===button));S.queue=queue;refreshSelectionScope();window.Manager2Presentation?.syncNavigation();if(reload)return load({preserveScroll:false});return true}
+function mobileDetailVisible(){
+  const screen=$('workspaceRoot')?.dataset.mobileScreen;
+  return !!window.Manager2Presentation&&(screen==='conversation'||screen==='lead');
+}
+function resumeInbox(){
+  const scope=currentRefreshScope();
+  // An explicit load (assignment, filters, navigation) already covers the missed poll.
+  if(scope.deferredAt!==loadSeq||mobileDetailVisible()||document.visibilityState==='hidden'
+    ||S.authExpired||S.logoutPending||$('workspaceRoot')?.dataset.m2Section==='tasks')return;
+  scope.lastAutoRefreshAt=Date.now();
+  void load({preserveScroll:true});
+}
 function autoRefresh(force=false){
  syncAiStatusExpiry();
   if(document.visibilityState==='hidden'||S.authExpired)return false;
@@ -110,7 +122,7 @@ function autoRefresh(force=false){
   }
   if(!force&&!due)return false;
   const cycle={};scope.lastAutoRefreshAt=now;scope.automatic=cycle;
-  const generation=S.authGeneration,managerId=Number(S.manager?.id||0),refreshing=load({preserveScroll:true}),seq=loadSeq;
+  const generation=S.authGeneration,managerId=Number(S.manager?.id||0),refreshing=load({preserveScroll:true,deferIfCovered:true}),seq=loadSeq;
   // If a chat is already open, its authorized read can start with the list.
   // A selection made during list loading can still refresh when the list lands.
   const ready=S.current?Promise.resolve(true):refreshing;
@@ -122,7 +134,16 @@ function autoRefresh(force=false){
   Promise.allSettled([refreshing,transcript]).then(()=>{if(scope.automatic===cycle)scope.automatic=null});
   return true;
 }
-function startAutoRefresh(){if(refreshTimer)return;refreshTimer=setInterval(()=>autoRefresh(false),AUTO_REFRESH_MS);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')autoRefresh(true)});window.addEventListener('focus',()=>autoRefresh(true))}
+function startAutoRefresh(){
+  if(refreshTimer)return;
+  const root=$('workspaceRoot');
+  if(window.Manager2Presentation&&root&&typeof MutationObserver==='function'){
+    new MutationObserver(resumeInbox).observe(root,{attributes:true,attributeFilter:['data-mobile-screen']});
+  }
+  refreshTimer=setInterval(()=>autoRefresh(false),AUTO_REFRESH_MS);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')autoRefresh(true)});
+  window.addEventListener('focus',()=>autoRefresh(true));
+}
 function bind(){if(bound)return;bound=true;window.addEventListener('pagehide',clearAiStatuses);document.querySelectorAll('.queueTabs button[data-q]').forEach(b=>b.onclick=async()=>{await setQueue(b.dataset.q||'waiting',{reload:true})});startAutoRefresh()}
 // The legacy list supports project scope, but cannot honor enriched Inbox filters.
 function canUseMineFallback(payload){return payload.queue==='mine'&&!Number(payload.source_id||0)&&!Number(payload.lead_tag_id||0)&&!['lead_stage_key','lead_outcome','lead_task_filter','search'].some(key=>String(payload[key]||'').trim())}
@@ -276,6 +297,11 @@ function renderList(rows,{preserveScroll=true}={}){
  syncAiStatusExpiry();
 }
 
-async function load(options={}){if(!window.Manager2Presentation?.listFilters?.())window.WorkspaceV2PersonalWorkspace?.prepareInitialSelection();refreshSelectionScope();const seq=++loadSeq,scope=currentRefreshScope();scope.pendingLoads++;const selectedScope=selectionScope(true);loadedSelection=null;selectionStatus='loading';setInboxBusy(true);try{let knownCount=null;const rows=await fetchRows(count=>{knownCount=count});if(seq!==loadSeq)return false;if(selectedScope!==selectionScope(true)||S.authExpired)return false;loadedSelection={scope:selectionScope(),rows};selectionStatus='ready';setLoadStatus();setDataStale(false);if(S.viewMode==='kanban')window.WorkspaceV2Kanban?.render(rows);else renderList(rows,options);refreshQueueCounts(knownCount);return true}catch(e){if(seq!==loadSeq)return false;selectionStatus='unavailable';const hasData=hasRenderedData();setDataStale(hasData);if(!S.authExpired){setLoadStatus(hasData?'Не удалось обновить список диалогов. Показаны последние загруженные данные.':'Не удалось загрузить список диалогов. Проверьте соединение и попробуйте ещё раз.','error',true);if(!hasData&&S.viewMode!=='kanban'){$('inboxList').innerHTML='<div class="empty"><strong>Список временно недоступен</strong><br>Проверьте соединение и нажмите «Повторить».</div>'}}return false}finally{scope.pendingLoads--;if(seq===loadSeq)setInboxBusy(false)}}
+async function load(options={}){
+  if(options.deferIfCovered&&mobileDetailVisible()){
+    currentRefreshScope().deferredAt=loadSeq;
+    return false;
+  }
+  if(!window.Manager2Presentation?.listFilters?.())window.WorkspaceV2PersonalWorkspace?.prepareInitialSelection();refreshSelectionScope();const seq=++loadSeq,scope=currentRefreshScope();scope.pendingLoads++;const selectedScope=selectionScope(true);loadedSelection=null;selectionStatus='loading';setInboxBusy(true);try{let knownCount=null;const rows=await fetchRows(count=>{knownCount=count});if(seq!==loadSeq)return false;if(selectedScope!==selectionScope(true)||S.authExpired)return false;loadedSelection={scope:selectionScope(),rows};selectionStatus='ready';setLoadStatus();setDataStale(false);if(S.viewMode==='kanban')window.WorkspaceV2Kanban?.render(rows);else renderList(rows,options);refreshQueueCounts(knownCount);return true}catch(e){if(seq!==loadSeq)return false;selectionStatus='unavailable';const hasData=hasRenderedData();setDataStale(hasData);if(!S.authExpired){setLoadStatus(hasData?'Не удалось обновить список диалогов. Показаны последние загруженные данные.':'Не удалось загрузить список диалогов. Проверьте соединение и попробуйте ещё раз.','error',true);if(!hasData&&S.viewMode!=='kanban'){$('inboxList').innerHTML='<div class="empty"><strong>Список временно недоступен</strong><br>Проверьте соединение и нажмите «Повторить».</div>'}}return false}finally{scope.pendingLoads--;if(seq===loadSeq)setInboxBusy(false)}}
 window.WorkspaceV2Inbox={bind,replyWaitMeta,aiStatusMeta,aiStatusChip,clearAiStatuses,syncAiStatusExpiry,refreshSelectionScope,setQueue,load,fetchRows,getLoadedSelection,getLoadedSelectionStatus,renderList,markActive,markRead,autoRefresh,startAutoRefresh,refreshQueueCounts,renderQueueCount,waitUrgency,formatTaskDue,formatLastActivity,formatSaleAmount,formatSaleDate,saleSummary,hiddenTaskUrgency,hiddenTaskUrgencyChip,taskSectionMeta,initials,originText,contactOwnerSignals,messagePreview,setLoadStatus};
 })();
