@@ -1,10 +1,12 @@
 """Process-loss rehearsal. All writes are confined to a disposable, synthetic application."""
+import base64
 from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,97 @@ import manager2_ui_package as m2
 import manager3_ui_package as ui
 import manager3_ui_preflight as reader
 from manager3_ui_snapshot import ExpectedStyles
+
+
+# One loaded PHP class and template across requests. Synchronise through pipes,
+# never a server, sleep or production registry. A release.php 404 calls exit.
+WORKER = reader.PREVIEW_CONTEXT + r"""
+function result(): void {
+    $body = ob_get_clean();
+    fwrite(STDOUT, json_encode([http_response_code(), base64_encode($body)])."\n");
+}
+register_shutdown_function(static function() {
+    if (ob_get_level()) result();
+});
+while (($line = fgets(STDIN)) !== false) {
+    [$mode, $url] = json_decode($line, true, 4, JSON_THROW_ON_ERROR);
+    $lock = null;
+    if ($mode !== 'direct') {
+        $lock = fopen($argv[1], 'rb');
+        if (!flock($lock, LOCK_SH | LOCK_NB, $busy)) {
+            if (!$busy) exit(2);
+            fwrite(STDOUT, "waiting\n");
+            if (!flock($lock, LOCK_SH)) exit(3);
+        }
+        clearstatcache(true, $argv[1]);
+        $named = lstat($argv[1]);
+        $opened = fstat($lock);
+        if (!$named || !$opened || ($named['mode'] & 0170000) !== 0100000 || $named['nlink'] !== 1 ||
+            $opened['dev'] !== $named['dev'] || $opened['ino'] !== $named['ino']) {
+            fclose($lock);
+            fwrite(STDOUT, "stale\n");
+            continue;
+        }
+        if ($mode === 'hold') {
+            fwrite(STDOUT, "held\n");
+            if (fgets(STDIN) !== "continue\n") exit(4);
+        }
+    }
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_GET = [];
+    http_response_code(200);
+    ob_start();
+    if ($url === null) {
+        Manager3PreviewAccess::serve(getcwd());
+    } else {
+        parse_str(parse_url($url, PHP_URL_QUERY), $_GET);
+        require 'manager3/assets/release.php';
+    }
+    if ($lock) fclose($lock);
+    result();
+}
+"""
+
+
+class PersistentReader:
+    def __init__(self, app, lock):
+        self.process = subprocess.Popen(
+            ['php', '-n', '-d', 'allow_url_fopen=0', '-d', f'open_basedir={app.parent}', '-r', WORKER, lock],
+            cwd=app, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={'PATH': os.environ['PATH']})
+
+    def close(self):
+        self.process.stdin.close()
+        try:
+            self.process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+            raise
+        finally:
+            self.process.stdout.close()
+        if self.process.returncode:
+            raise AssertionError('PHP worker failed')
+
+    def send(self, mode, url=None):
+        self.process.stdin.write(json.dumps([mode, url]).encode() + b'\n')
+        self.process.stdin.flush()
+
+    def read(self):
+        if not select.select([self.process.stdout], [], [], 3)[0]:
+            raise TimeoutError('PHP worker stalled')
+        return self.process.stdout.readline().strip()
+
+    def response(self, status=200):
+        code, body = json.loads(self.read())
+        if code != status:
+            raise AssertionError(f'expected {status}, got {code}')
+        return base64.b64decode(body, validate=True)
+
+    def links(self):
+        page = reader._Page()
+        page.feed(self.response().decode())
+        page.close()
+        return page.styles + page.scripts
 
 
 class InterruptedFirstSwitch(unittest.TestCase):
@@ -185,6 +278,82 @@ class InterruptedFirstSwitch(unittest.TestCase):
         (self.target / 'reader.css').unlink()
         with self.assertRaises(FileNotFoundError):
             self.inspect()
+
+    def worker(self):
+        worker = PersistentReader(self.app, self.lock)
+        self.addCleanup(worker.close)
+        return worker
+
+    def test_direct_reader_under_exclusive_lock_exposes_the_first_switch_gap(self):
+        worker = self.worker()
+        with self.locked() as fd:
+            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'bundled')
+            worker.send('direct')
+            old = worker.links()
+            self.assertEqual(len(old), 4)
+            self.assertTrue(all('&release=bundled&' in url for url in old))
+            self.current.symlink_to(self.target)
+            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'v2')
+            worker.send('direct')
+            self.assertNotIn(b'm3-inbox', worker.response(503))
+            worker.send('direct', f'{reader.ENDPOINT}?asset=reader.css&release={self.version}')
+            self.assertEqual(worker.response(404), b'')
+
+    def test_reader_waiting_on_replaced_lock_must_not_take_bundled_fast_path(self):
+        worker = self.worker()
+        with self.locked() as old_fd:
+            worker.send('guard')
+            self.assertEqual(worker.read(), b'waiting')
+            self.lock.rename(self.registry / 'retired.lock')
+            self.lock.touch()
+            with self.locked():
+                # Resume the waiter while the new lock still has an exclusive owner.
+                fcntl.flock(old_fd, fcntl.LOCK_UN)
+                self.assertEqual(worker.read(), b'stale')
+
+    def test_cooperating_reader_spans_first_switch_and_rollback_without_mixing_generations(self):
+        worker = self.worker()
+        # The hypothetical outer read lock covers the no-pointer fast path too.
+        worker.send('hold')
+        self.assertEqual(worker.read(), b'held')
+        with self.assertRaises(BlockingIOError), self.locked():
+            self.fail('writer acquired lock before page resolution')
+        worker.process.stdin.write(b'continue\n')
+        worker.process.stdin.flush()
+        old = worker.links()
+        self.assertEqual(len(old), 4)
+        self.assertTrue(all('&release=bundled&' in url for url in old))
+        before = reader._observe(self.app, self.original)
+        with self.locked() as fd:
+            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'bundled')
+            worker.send('guard')
+            self.assertEqual(worker.read(), b'waiting')
+            self.current.symlink_to(self.target)
+            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'v2')
+        new = worker.links()
+        self.assertEqual(new[:2], [f'{reader.ENDPOINT}?asset={name}&release={self.version}' for name in ui.STYLES])
+        self.assertEqual(new[2:], old[2:])
+        names = (*ui.STYLES, 'manager3.js', 'reader.js')
+        for name, url in zip(names, old, strict=True):
+            worker.send('guard', url)
+            self.assertEqual(worker.response(), before[name])
+        # One style arrives before rollback, the other request crosses the unlink.
+        files = dict(self.snapshot.files)
+        worker.send('guard', new[0])
+        self.assertEqual(worker.response(), files['manager3.css'])
+        with self.locked() as fd:
+            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'v2')
+            worker.send('guard', new[1])
+            self.assertEqual(worker.read(), b'waiting')
+            self.current.unlink()
+            self.assertEqual(self.snapshot.first_switch(self.app, fd).state, 'bundled')
+        self.assertEqual(worker.response(), files['reader.css'])
+        for name, url in zip(names[2:], new[2:], strict=True):
+            worker.send('guard', url)
+            self.assertEqual(worker.response(), before[name])
+        worker.send('guard')
+        self.assertEqual(worker.links(), old)
+        self.assert_neighbor()
 
     def interrupt(self, after_link):
         # No inherited lock handle. Simulate process exit without any finally/cleanup.

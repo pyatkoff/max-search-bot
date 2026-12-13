@@ -16,6 +16,17 @@ from manager3_ui_snapshot import ExpectedStyles
 # Run this tool from a trusted checkout. Never execute PHP supplied only by the input repository.
 ROOT = Path(__file__).resolve().parents[1]
 ENDPOINT = '/manager3/assets/release.php'
+PREVIEW_CONTEXT = r"""
+final class ManagerHttp {
+    public static function managerId(): int { return 7; }
+    public static function manager(): array {
+        return ['id'=>7, 'is_active'=>1, 'projects'=>[['project_key'=>'anytour']]];
+    }
+    public static function isAdmin(array $manager): bool { return true; }
+}
+final class ProjectAccessService { public static function initializeReadOnly(): void {} }
+require 'services/Manager3PreviewAccess.php';
+"""
 REQUEST = r"""
 $_SERVER['REQUEST_METHOD'] = 'GET';
 http_response_code(200);
@@ -26,15 +37,7 @@ if (isset($argv[1])) {
     parse_str(parse_url($argv[1], PHP_URL_QUERY), $_GET);
     require 'manager3/assets/release.php';
 } else {
-    final class ManagerHttp {
-        public static function managerId(): int { return 7; }
-        public static function manager(): array {
-            return ['id'=>7, 'is_active'=>1, 'projects'=>[['project_key'=>'anytour']]];
-        }
-        public static function isAdmin(array $manager): bool { return true; }
-    }
-    final class ProjectAccessService { public static function initializeReadOnly(): void {} }
-    require 'services/Manager3PreviewAccess.php';
+""" + PREVIEW_CONTEXT + r"""
     Manager3PreviewAccess::serve(getcwd());
 }
 """
