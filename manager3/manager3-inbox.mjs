@@ -435,6 +435,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (!chat.contains(panel)) return;
         const query=searchPhrase(input.value);
         if (query===lastQuery) return;
+        // A longer literal can only match a previous hit's message. Recheck
+        // that whole message because overlapping starts may become relevant.
+        // Completing a surrogate pair changes the last code point under /u.
+        const narrow=lastQuery && query.startsWith(lastQuery) && !/[\uD800-\uDBFF]$/.test(lastQuery);
+        const candidates=narrow && matches.length<texts.length ? matches.map(hit=>hit.node) : null;
         lastQuery=query;
         clearMark();
         matches=[];
@@ -446,7 +451,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]');
           pattern=new RegExp(literal.replaceAll(' ',horizontalGap.source),'giu');
           texts??=Array.from(history.querySelectorAll('article p')).reverse();
-          for (const node of texts) {
+          for (const node of candidates ?? texts) {
             const text=node.textContent,previous=total,offsets=[0];
             pattern.lastIndex=0;
             while (pattern.test(text)) {

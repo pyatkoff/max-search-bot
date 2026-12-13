@@ -1733,6 +1733,76 @@ base('Manager3 dialogue search walks repeated literal hits inside long replies a
   expect(await page.evaluate(()=>reads)).toEqual([1]);
 });
 
+for (const fallback of [false,true]) {
+  base('Manager3 narrows dialogue search without rescanning excluded messages, fallback '+fallback,async({page})=>{
+    await openInbox(page,960);
+    await page.evaluate(fallback=>{
+      if (fallback) Object.defineProperty(window,'Highlight',{value:undefined});
+      const messages=Array.from({length:200},(_,i)=>({
+        id:i+1,conversation_id:1,sender_type:'customer',text:'Рейс '+i
+      }));
+      messages[0].text='Чайка';
+      messages[97].text='Чартер';
+      messages[199].text='ЧАЙКА';
+      window.snapshot={messages};
+    },fallback);
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+    const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+    const counts=await input.evaluate(el=>{
+      const nodes=Array.from(document.querySelectorAll('.m3in-history article p'));
+      const get=Object.getOwnPropertyDescriptor(Node.prototype,'textContent').get;
+      const seen=new Set();
+      try {
+        nodes.forEach((node,i)=>Object.defineProperty(node,'textContent',{
+          configurable:true,get(){seen.add(i);return get.call(this);}
+        }));
+        return ['ч','ча','чай','чайк','чайка','чайка!','чайка!!','рейс','рей','','чайка'].map(query=>{
+          seen.clear();
+          el.value=query;
+          el.dispatchEvent(new InputEvent('input',{bubbles:true}));
+          return [document.querySelector('.m3in-count').textContent,seen.size];
+        });
+      } finally {
+        for (const node of nodes) delete node.textContent;
+      }
+    });
+    expect(counts.map(([label])=>label)).toEqual(['1 из 3','1 из 3','1 из 2','1 из 2','1 из 2',
+      'Не найдено','Не найдено','1 из 197','1 из 197','','1 из 2']);
+    const hit=async()=>fallback?page.locator('.m3in-history mark').textContent():(await searchHit(page)).text;
+    expect(await hit()).toBe('ЧАЙКА');
+    await input.press('Enter');
+    expect(await hit()).toBe('Чайка');
+    expect(await page.evaluate(()=>reads)).toEqual([1]);
+    expect(counts.map(([,seen])=>seen)).toEqual([200,3,3,2,2,2,0,200,200,0,200]);
+  });
+}
+
+base('Manager3 narrows dialogue search by whole message across overlaps and split emoji',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.snapshot={messages:['аааБ','🌊 рейс','Ещё\u00a0рейс'].map((text,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',text
+    }))};
+  });
+  await page.locator('.m3in-row').first().click();
+  await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+  const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await input.fill('аа');
+  await input.fill('ааб');
+  expect((await searchHit(page)).text).toBe('ааБ');
+  await input.evaluate(el=>{
+    el.value=String.fromCharCode(0xd83c);
+    el.dispatchEvent(new InputEvent('input',{bubbles:true}));
+  });
+  await input.fill('🌊');
+  expect((await searchHit(page)).text).toBe('🌊');
+  await input.fill('еще');
+  await input.fill('еще рейс');
+  expect((await searchHit(page)).text).toBe('Ещё\u00a0рейс');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
 base('Manager3 dialogue search clears on selection and session change without searching Ghost',async({page})=>{
   await openInbox(page,960);
   const open=page.getByRole('button',{name:'Поиск в диалоге'});
