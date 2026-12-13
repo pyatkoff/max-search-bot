@@ -90,11 +90,20 @@ final class Manager3InboxSnapshot
 
     private static function preview(array $row): string
     {
-        $metadata = $row['metadata_json'];
-        if ($metadata !== null && (strlen($metadata)>4096 || !is_array(json_decode($metadata, true)))) return '';
-        $action = ManagerCallbackPresentationService::fromMessage($row);
+        $raw = $row['metadata_json'];
+        if ($raw !== null && strlen($raw)>4096) return '';
+        $metadata = $raw === null ? [] : json_decode($raw, true);
+        if (!is_array($metadata)) return '';
+        $action = ManagerCallbackPresentationService::fromMessage($row, $metadata);
         if ($action) return $action['label'];
         $text = (string)$row['text'];
-        return $row['sender_type']==='manager' ? html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8') : $text;
+        if ($row['sender_type']==='manager') $text = html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
+        $attachments = $metadata['attachments'] ?? null;
+        if (is_array($attachments) && array_is_list($attachments) && preg_match('/^\s*$/uD', $text)) {
+            foreach ($attachments as $file) {
+                if (is_array($file) && in_array($file['type'] ?? null, ['image','video','audio','file'], true)) return 'Вложение';
+            }
+        }
+        return $text;
     }
 }

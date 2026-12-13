@@ -1424,7 +1424,7 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false}={}) {
   const origin='https://manager.invalid';
   const files=new Map();
   for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
@@ -1455,6 +1455,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     const {action,conversation_id}=req.postDataJSON();
     calls.push([action,conversation_id]);
     const ready=action==='conversation' && calls.length===4;
+    if(ready && denyFollowUp) return route.fulfill({status:403,headers:{'Cache-Control':'no-store'},json:{ok:false}});
     if(ready && waitForGhost)await waitForGhost;
     const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
       :action==='inbox'?{ok:true,viewer_id:2,conversations:[conversation]}
@@ -2036,15 +2037,44 @@ for (const stalled of ['inbox','conversation','ghost']) {
   });
 }
 
+base('Manager3 keeps recovery instructions after a denied Ghost check and tab switch',async({page})=>{
+  await page.clock.install();
+  const {calls,errors}=await openCoreChat(page,null,{denyFollowUp:true});
+  await page.clock.fastForward(2000);
+  const link=page.getByRole('link',{name:'Открыть кабинет заново'});
+  await expect(link).toHaveAttribute('href','/manager3/');
+  await page.evaluate(()=>{
+    window.dispatchEvent(new Event('blur'));
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('offline'));
+  });
+  await page.clock.fastForward(25000);
+  await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
+  await expect(link).toBeVisible({timeout:1000});
+  await expect(page.locator('.m3in-notice')).toContainText('Не удалось открыть диалоги');
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','conversation']);
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  await expect(link).toHaveCount(0);
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('.m3in-notice')).toContainText('Просмотр приостановлен');
+  await expect(link).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 disconnect cancels scheduled Ghost checks and online never reopens the inbox',async({page})=>{
   await page.clock.install();
   const {calls,errors}=await openCoreChat(page);
   await page.evaluate(()=>{
-    for (const type of ['offline','offline','online']) window.dispatchEvent(new Event(type));
+    for (const type of ['offline','offline','blur','focus','online']) window.dispatchEvent(new Event(type));
   });
   await page.clock.fastForward(25000);
   await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
-  await expect(page.locator('.m3in-notice')).toContainText('Проверьте соединение');
+  await expect(page.locator('.m3in-notice')).toContainText('Проверьте соединение',{timeout:1000});
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
   await page.locator('.m3in-refresh').click();
   await expect(page.locator('.m3in-row')).toHaveCount(1);

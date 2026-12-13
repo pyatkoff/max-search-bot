@@ -564,6 +564,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       (backFocused?back:name).focus({preventScroll:true});
     }
   }
+  // Keep only the recovery reason across repeated blur/visibility clears.
+  // Every clear still discards the conversation, list and search.
+  let recovery=null;
   function present(view) {
     if (closed) return;
     busy=view.state==='loading-inbox';
@@ -585,6 +588,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     shell.classList.remove('m3in-open');
     if (view.state==='loading-inbox') {
+      recovery=null;
       clearRows();
       notice.textContent='Загружаем диалоги…';
     } else if (view.state==='inbox') {
@@ -595,8 +599,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     } else {
       wipe();
       search.disabled=true;
-      notice.textContent=view.state==='unavailable'?'Не удалось открыть диалоги.':'Просмотр приостановлен.';
-      if (connect && view.state==='unavailable') notice.append(' ',reopen());
+      if (view.state==='unavailable') recovery='unavailable';
+      if (recovery==='unavailable') {
+        notice.textContent='Не удалось открыть диалоги.';
+        if (connect) notice.append(' ',reopen());
+      } else {
+        notice.textContent=recovery==='offline'?'Проверьте соединение и нажмите «Обновить».':'Просмотр приостановлен.';
+      }
     }
   }
   function reopen() {
@@ -632,8 +641,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // authorize a retry or prevent an explicit refresh on the same session.
     if (!reader) return pause();
     if (!busy && search.disabled) return; // Keep the existing pause or denial.
+    recovery='offline';
     reader.clear();
-    notice.textContent='Проверьте соединение и нажмите «Обновить».';
   }
   function onVisibility() {
     if (!reader && doc.hidden) pause();
@@ -697,6 +706,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function revoke() {
     if (closed) return;
     closed=true;
+    recovery=null;
     wipe();
     panels.disconnect();
     lifetime.abort();

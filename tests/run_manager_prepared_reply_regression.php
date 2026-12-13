@@ -903,6 +903,31 @@ function preparedReplyManager3Inbox(): void
     $pdo->mutate("UPDATE messages SET metadata_json='{\"type\":\"callback\",\"extra\":\"".str_repeat('x',4100)."\"}' WHERE id=5");
     preparedReplyCheck('M3 never renders a payload when callback metadata exceeds the preview bound',
         ($read()['conversations'][1]['last_preview_text']??null)==='');
+    $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"file\",\"name\":\"PRIVATE_FILE.pdf\"}]}' WHERE id=4;
+        UPDATE messages SET metadata_json='{\"type\":\"callback\",\"attachments\":[{\"type\":\"image\"}]}' WHERE id=3;
+        UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"audio\",\"telegram_file_id\":\"PRIVATE_AUDIO\"}]}' WHERE id=2;
+        UPDATE messages SET text='  ',metadata_json='{\"attachments\":[{\"type\":\"image\",\"token\":\"PRIVATE_IMAGE\"}]}' WHERE id=5");
+    $media=$read();
+    preparedReplyCheck('M3 labels captionless media without disclosing metadata or replacing captions and buttons',
+        array_column($media['conversations'],'last_preview_text')===['A & B','Вложение','Нажата кнопка «Нравится»','Вложение']
+        && !str_contains(json_encode($media,JSON_THROW_ON_ERROR),'PRIVATE_'));
+    $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"video\"}]}' WHERE id=2;
+        UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"file\"}]}' WHERE id=4;
+        UPDATE messages SET text='📎 Фото' WHERE id=5");
+    preparedReplyCheck('M3 keeps existing media descriptions and handles video and file attachments',
+        array_column($read()['conversations'],'last_preview_text')===['Вложение','📎 Фото','Нажата кнопка «Нравится»','Вложение']);
+    $mediaJson='{"attachments":[{"type":"image"}],"pad":""}';
+    $atLimit=substr_replace($mediaJson,str_repeat('x',4096-strlen($mediaJson)),-2,0);
+    $pdo->mutate('UPDATE messages SET metadata_json='.$pdo->quote($atLimit).' WHERE id=2');
+    preparedReplyCheck('M3 recognizes media at the exact preview byte limit',
+        ($read()['conversations'][3]['last_preview_text']??null)==='Вложение');
+    foreach (['empty'=>'{"attachments":[]}','unknown'=>'{"attachments":[true,{},{"type":"unknown"}]}',
+        'scalar'=>'{"attachments":"PRIVATE"}','quoted'=>'{"linked_message":{"attachments":[{"type":"image"}]}}',
+        'broken'=>'{"attachments":[{"type":"image"}]','oversize'=>$atLimit.' '] as $case=>$raw) {
+        $pdo->mutate('UPDATE messages SET metadata_json='.$pdo->quote($raw).' WHERE id=2');
+        preparedReplyCheck("M3 skips $case attachment metadata",
+            ($read()['conversations'][3]['last_preview_text']??null)==='');
+    }
     $checks=0;
     $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
         if(++$checks===2)$pdo->mutate("UPDATE conversations SET project_key='other' WHERE id=101;
