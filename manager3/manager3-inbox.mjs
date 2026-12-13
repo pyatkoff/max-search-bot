@@ -135,7 +135,148 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     else if (hit.top<box.top) history.scrollTop=scroll+hit.top-box.top;
     else if (hit.bottom>box.bottom) history.scrollTop=scroll+hit.bottom-box.bottom;
   }
+  // Manual edits belong only to this admission. Never cache the Ghost, question
+  // or history in a draft. Each new read requires a fresh human review, even
+  // when message IDs match (edits in place, changed flags or expired offers).
+  const drafts=new Map();
+  const draftKey=row=>row.channel+'/'+row.id;
+  let composer=null;
+  function addComposer({header,messages,questionIndex,ghost:initial},footer) {
+    const row=selected, key=draftKey(header);
+    const question=messages[questionIndex];
+    let suggestion=initial, changed=false, review=drafts.has(key), inserted=false;
+    const dialog=el('dialog','m3in-compose');
+    const recipient=(header.name||'Без имени')+' · '+channel[header.channel];
+    dialog.setAttribute('aria-label','Черновик для '+recipient);
+    const top=el('div','m3in-person');
+    const field=el('textarea','');
+    field.setAttribute('aria-label','Ответ туристу');
+    field.placeholder='Напишите ответ…';
+    field.autocomplete='off';
+    field.spellcheck=false;
+    field.rows=5;
+    const note=el('p','m3in-warning'), idea=el('p','m3in-idea');
+    note.setAttribute('role','status');
+    const preview=el('p','m3in-answer');
+    preview.hidden=true;
+    const active=()=>!closed && !root.hidden && !doc.hidden && row===selected &&
+      messages===rendered && dialog.open && chat.contains(dialog);
+    const valid=()=>!changed && suggestion && suggestion.expiresAt>Date.now();
+    function remember() {
+      const draft=drafts.get(key);
+      if (draft) {
+        draft.start=field.selectionStart;
+        draft.end=field.selectionEnd;
+        draft.direction=field.selectionDirection;
+      }
+    }
+    function resume() {
+      const draft=drafts.get(key);
+      field.focus();
+      if (draft) field.setSelectionRange(draft.start,draft.end,draft.direction);
+    }
+    function edit() {
+      preview.textContent='';
+      preview.hidden=true;
+      field.hidden=false;
+    }
+    function update() {
+      const available=valid() && !field.value;
+      idea.hidden=insert.hidden=!available;
+      idea.textContent=available?suggestion.text:'';
+      const warning=changed?'Диалог изменился. Обновите переписку перед сверкой.':
+        review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
+      if (note.textContent!==warning) note.textContent=warning;
+      note.hidden=!warning;
+      check.disabled=changed || !field.value.trim();
+      check.textContent=!preview.hidden?'К правке':review?'Сверил · посмотреть':'Предпросмотр';
+      visible.get(row)?.classList.toggle('m3in-has-draft',drafts.has(key));
+    }
+    const insert=button('','Вставить Ghost',()=>{
+      if (!active() || field.value) return;
+      if (!valid()) return update();
+      field.value=suggestion.text;
+      inserted=true;
+      update();
+      field.focus();
+      field.setSelectionRange(field.value.length,field.value.length);
+    });
+    const check=button('m3in-check','Предпросмотр',event=>{
+      if (!active() || changed || event.detail>1 || !field.value.trim()) return;
+      if (inserted && !valid()) return sync(null);
+      if (preview.hidden) {
+        remember();
+        preview.textContent=field.value;
+        preview.hidden=false;
+        field.hidden=true;
+      } else {
+        edit();
+        resume();
+      }
+      update();
+    });
+    function finish() {
+      if (!active()) return;
+      remember();
+      dialog.close();
+      dialog.remove();
+      edit();
+      idea.textContent=field.value='';
+    }
+    top.append(el('strong','',recipient),button('','К диалогу',finish));
+    dialog.append(top);
+    if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
+    dialog.append(idea,insert,note,field,preview,check,
+      el('small','','Без отправки. При уходе из окна черновики удалятся.'));
+    dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
+    field.addEventListener('input',()=>{
+      if (!active() || field.hidden) return;
+      if (inserted && field.value===suggestion?.text) {
+        // Undo back to the exact proposal is not a personal edit.
+        drafts.delete(key);
+        if (!valid()) return sync(null);
+      } else if (field.value) {
+        drafts.set(key,{text:field.value});
+        remember();
+      } else {
+        drafts.delete(key);
+        inserted=review=false;
+      }
+      update();
+    });
+    const open=button('m3in-write','Черновик',()=>{
+      if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
+      // Only an explicit insertion in this exact transcript can restore a
+      // still-current, unedited suggestion. Manual edits always have priority.
+      field.value=drafts.get(key)?.text ?? (inserted && valid()?suggestion.text:'');
+      update();
+      chat.append(dialog);
+      dialog.showModal();
+      resume();
+    });
+    open.setAttribute('aria-haspopup','dialog');
+    footer.append(open);
+    function sync(next,stale=false) {
+      suggestion=next;
+      changed=stale;
+      if (stale || (inserted && !valid())) {
+        if (!drafts.has(key)) field.value='';
+        inserted=false;
+        review=drafts.has(key);
+        edit();
+      }
+      if (dialog.open) update();
+    }
+    return {sync,destroy() {
+      if (dialog.open) dialog.close();
+      suggestion=null;
+      field.value=preview.textContent=idea.textContent='';
+      dialog.replaceChildren();
+    }};
+  }
   function clearChat() {
+    composer?.destroy();
+    composer=null;
     jumpState?.observer.disconnect();
     jumpState=null;
     clearMark();
@@ -294,6 +435,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     list.replaceChildren();
   }
   function wipe() {
+    drafts.clear();
     clearChat();
     clearRows();
     selectedChannel=channelFilter.value='';
@@ -328,6 +470,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const heading=el('span','m3in-person');
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
     item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
+    item.classList.toggle('m3in-has-draft',drafts.has(draftKey(row)));
     bindPreview(row,item);
     return item;
   }
@@ -541,6 +684,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return panel;
   }
   function updateGhost(suggestion,history) {
+    composer?.sync(suggestion);
     // Expiry can clamp the viewport twice if the reader already folded
     // the draft. Keep the original offset unless they moved in between.
     let readingTop;
@@ -884,6 +1028,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
       if (view.changed) {
+        composer?.sync(null,true);
         chat.querySelector('[role="status"]').textContent='Диалог изменился';
         return;
       }
@@ -939,11 +1084,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const footer=el('footer','m3in-info m3in-footer');
     const status=el('span','','Только просмотр');
     status.setAttribute('role','status');
-    const refresh=button('m3in-recheck','Обновить диалог',refreshChat);
+    const refresh=button('m3in-recheck','Обновить',refreshChat);
+    refresh.setAttribute('aria-label','Обновить диалог');
     footer.append(status);
     jumpState=addHistoryJump(history,footer);
     footer.append(refresh);
     chat.append(footer);
+    composer=addComposer(view,footer);
     history.scrollTop=history.scrollHeight;
     jumpState.update();
     if ((chatFocused || (page.matchMedia('(max-width: 700px)').matches
@@ -981,6 +1128,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       notice.textContent='Загружаем диалоги…';
     } else if (view.state==='inbox') {
       rows=view.rows;
+      const admitted=new Set(rows.map(draftKey));
+      for (const key of drafts.keys()) if (!admitted.has(key)) drafts.delete(key);
       // Keep a missing channel selected until the user explicitly clears it.
       channelFilter.value=selectedChannel;
       channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);

@@ -218,6 +218,139 @@ for (const width of [390,1160]) {
   });
 }
 
+for (const width of [320,1160]) {
+  base('Manager3 answer draft follows the recipient and keeps manual selection at '+width,async({page})=>{
+    await openInbox(page,width);
+    const rows=page.locator('.m3in-row'), editor=page.getByRole('dialog'), field=editor.getByRole('textbox');
+    async function open(index) {
+      await rows.nth(index).click();
+      await page.getByRole('button',{name:'Черновик',exact:true}).click({timeout:2200});
+      await expect(editor).toContainText('Гость '+(index+1));
+      await expect(editor).toContainText('<img src=x> Вопрос '+(index+1));
+    }
+    async function close() {
+      await editor.getByText('К диалогу',{exact:true}).click();
+      if(width<700) await page.locator('.m3in-back').click();
+    }
+    await open(0);
+    await expect(field).toHaveValue('');
+    const insert=editor.getByText('Вставить Ghost');
+    await insert.evaluate(b=>{b.click(); b.click()});
+    await expect(field).toHaveValue('Подсказка для 1');
+    await field.press('End');
+    await field.press('Enter');
+    await field.pressSequentially('Beach');
+    const reply='Подсказка для 1\nBeach';
+    await expect(field).toHaveValue(reply);
+    await expect(insert).toBeHidden();
+    await editor.getByText('Предпросмотр').click();
+    await expect(editor.locator('.m3in-answer')).toHaveText(reply);
+    await editor.getByText('К правке').click();
+    await field.evaluate(t=>{window.old=t;t.setSelectionRange(2,6)});
+    expect(await editor.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    await close();
+    await open(1);
+    await expect(field).toHaveValue('');
+    await field.fill('Другой ответ');
+    await page.evaluate(()=>{old.value='Старый ввод'; old.dispatchEvent(new Event('input'))});
+    await close();
+    await open(0);
+    await expect(field).toHaveValue(reply);
+    expect(await field.evaluate(t=>[t.selectionStart,t.selectionEnd])).toEqual([2,6]);
+    await expect(editor).toContainText('Сверьте');
+    await expect(page.locator('img,form')).toHaveCount(0);
+    expect(await page.evaluate(()=>[reads,localStorage.length,sessionStorage.length])).toEqual([[1,2,1],0,0]);
+    await page.evaluate(()=>{window.last=document.querySelector('textarea');sessionEvents.dispatchEvent(new Event('change'))});
+    await expect(editor).toHaveCount(0);
+    expect(await page.evaluate(()=>last.value)).toBe('');
+  });
+}
+
+base('Manager3 answer draft rejects expired insertion and preserves edited text for review',async({page})=>{
+  await page.clock.install();
+  await openInbox(page,390);
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-write').click();
+  const modal=page.getByRole('dialog'), field=modal.getByRole('textbox');
+  await modal.getByText('Вставить Ghost').click();
+  await field.press('End');
+  await field.pressSequentially(' 215000');
+  await modal.getByText('Предпросмотр').click();
+  await page.clock.fastForward(65000);
+  await expect(field).toHaveValue('Подсказка для 1 215000');
+  await expect(modal.locator('.m3in-answer')).toBeEmpty();
+  await expect(modal).toContainText('Сверьте');
+  await expect(modal.getByText('Вставить Ghost')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>{
+    window.snapshot={messages:[{id:5,conversation_id:1,sender_type:'customer',text:'А с багажом?'},
+      {id:6,conversation_id:1,sender_type:'customer',event_type:'callback',text:'Начать'}]};
+  });
+  await page.locator('.m3in-recheck').click();
+  await page.locator('.m3in-write').click();
+  await expect(modal.locator('.m3in-question')).toHaveText('А с багажом?');
+  await expect(modal).toContainText('Сверьте');
+  await expect(field).toHaveValue('Подсказка для 1 215000');
+  await page.evaluate(()=>{document.querySelector('main').hidden=true});
+  await expect(page.locator('dialog,textarea')).toHaveCount(0);
+  await page.evaluate(()=>{document.querySelector('main').hidden=false});
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-write').click();
+  await expect(field).toHaveValue('');
+});
+
+base('Manager3 answer draft discards untouched Ghost at expiry even before its timer runs',async({page})=>{
+  await openInbox(page,390);
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-write').click();
+  await page.getByText('Вставить Ghost').click();
+  const field=page.locator('textarea');
+  await field.fill('Свой вариант');
+  await field.fill('Подсказка для 1');
+  await page.evaluate(()=>{
+    const now=Date.now();
+    Date.now=()=>now+70000;
+    document.querySelector('.m3in-check').click();
+  });
+  await expect(page.locator('textarea')).toHaveValue('');
+  await expect(page.locator('.m3in-answer')).toBeEmpty();
+  await expect(page.getByText('Вставить Ghost')).toBeHidden();
+});
+
+base('Manager3 answer draft disappears on disconnect before an explicit CORE reload',async({page})=>{
+  const {calls,errors}=await openCoreChat(page,null,{size:3,messageAge:200000});
+  await page.locator('.m3in-write').click();
+  await page.locator('textarea').fill('Личный черновик');
+  await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await expect(page.locator('dialog,textarea')).toHaveCount(0);
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  await expect(page.locator('textarea')).toHaveValue('');
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 answer draft in CORE keeps manual input when Ghost arrives without writing',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {calls,errors}=await openCoreChat(page,gate,{size:3});
+  await page.locator('.m3in-write').click();
+  const modal=page.getByRole('dialog'), field=modal.getByRole('textbox');
+  await field.fill('Проверю условия перелёта');
+  release();
+  await expect(page.locator('.m3in-ghost')).toContainText('Какие даты?');
+  await expect(field).toHaveValue('Проверю условия перелёта');
+  await expect(modal.getByText('Вставить Ghost')).toBeHidden();
+  await field.fill('');
+  await modal.getByText('Вставить Ghost').click();
+  await expect(field).toHaveValue('Какие даты?');
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('dialog,.m3in-ghost,textarea')).toHaveCount(0);
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','conversation']);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 inbox renders plain text, Moscow time and only the selected Ghost', async({page})=>{
   await openInbox(page,1160);
   await expect(page.locator('.m3in-ghost')).toHaveCount(0);
