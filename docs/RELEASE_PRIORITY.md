@@ -120,13 +120,20 @@ It refuses an occupied/unconfirmed predecessor rather than triggering another
 unnecessary final CI. It uses no write capability and never grants merge or
 deployment authorization. No prior CI is reused for the changed main.
 
+Within one plan, identical Git commands on the same ordered commit IDs share
+their result. The CLI reads original objects with replacement refs disabled.
+Every new plan checks the objects again. API reads, predecessor evidence
+and CI results are never cached by this optimization.
+
 During preparation, every observed target snapshot must still pass the same
 eligibility checks and have the original PR description. This includes the
 open PR lists and direct target reads inside the predecessor proof. An
 observed withdrawal or competing priority stops this attempt even if the
 next read would have matched again. The final two reads consume time inside
-the original window. An expired plan cannot propose a new marker. Changes
-between reads can still go unseen.
+the original window. Both wall time and monotonic elapsed time must stay
+inside the deadline, including the fraction of a second lost when formatting
+the start time. A clock regression stops preparation. Changes between reads
+can still go unseen.
 
 The existing product owner consumes a fresh plan only: for `refresh_once`,
 integrate the returned main into the same PR using the existing expected-head

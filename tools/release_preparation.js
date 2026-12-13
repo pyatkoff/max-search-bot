@@ -42,7 +42,15 @@ function parsePackage(raw) {
   return rows.sort(comparePaths);
 }
 
-function gitPackagePlan({git,reviewedBase,reviewedHead,currentBase,currentHead}) {
+function gitPackagePlan({git:runGit,reviewedBase,reviewedHead,currentBase,currentHead}) {
+  // Only immutable object reads in this invocation. Preserve argument order
+  // (especially old vs new blobs), and never cache refs, API reads or CI.
+  const results=new Map();
+  function git(args){
+    const key=JSON.stringify(args);
+    if(!results.has(key))results.set(key,runGit(args));
+    return results.get(key);
+  }
   for(const sha of [reviewedBase,reviewedHead,currentBase,currentHead]){
     requireValue(isSha(sha)&&git(['rev-parse','--verify',sha+'^{commit}']).trim()===sha,'unverified_commit');
   }
@@ -78,7 +86,7 @@ function target(pulls,context) {
 // Deliberately calls the existing canonical predecessor proof rather than
 // deriving "free" from age, a green checkout or a cached status string.
 async function prepare({git,reviewedBase,reviewedHead,currentBase,currentHead,prNumber,env,
-  fetchImpl=globalThis.fetch,now=()=>Date.now(),readPulls=readOpenPulls,guard=runGuard}){
+  fetchImpl=globalThis.fetch,now=()=>Date.now(),clock=()=>performance.now(),readPulls=readOpenPulls,guard=runGuard}){
   requireValue(env.GITHUB_REPOSITORY===REPOSITORY&&typeof env.GITHUB_TOKEN==='string'&&env.GITHUB_TOKEN.length>0&&
     Number.isSafeInteger(prNumber)&&prNumber>0,'invalid_context');
   const context={repository:REPOSITORY,prNumber,headSha:currentHead,baseSha:currentBase};
@@ -99,8 +107,12 @@ async function prepare({git,reviewedBase,reviewedHead,currentBase,currentHead,pr
   // A later matching read cannot undo a withdrawal we already observed.
   const confirmed=await read();
   checkPreparation(confirmed);
-  const time=Math.floor(now()/1000)*1000;
-  requireValue(Number.isFinite(time),'invalid_clock');
+  const started=clock(),wallStart=now();
+  requireValue(Number.isFinite(started)&&Number.isFinite(wallStart),'invalid_clock');
+  const time=Math.floor(wallStart/1000)*1000;
+  // The fractional second discarded by the marker is already spent.
+  const remaining=time+MAX_WINDOW_MS-wallStart;
+  let lastWall=wallStart,lastTick=started;
   const confirmedPriority=decidePriority(confirmed,{...context,now:time});
   if(!confirmedPriority.allowed)return hold(confirmedPriority);
   // Keep both original final reads and the same start of the 30-minute window.
@@ -109,9 +121,12 @@ async function prepare({git,reviewedBase,reviewedHead,currentBase,currentHead,pr
     checkPreparation(snapshot);
     const priority=decidePriority(snapshot,{...context,now:time});
     if(!priority.allowed)return hold(priority);
-    const observed=now();
-    requireValue(Number.isFinite(observed)&&observed>=time,'invalid_clock');
-    requireValue(observed<time+MAX_WINDOW_MS,'preparation_expired');
+    const observed=now(),tick=clock();
+    requireValue(Number.isFinite(observed)&&observed>=lastWall&&
+      Number.isFinite(tick)&&tick>=lastTick,'invalid_clock');
+    requireValue(observed<time+MAX_WINDOW_MS&&tick-started<remaining,'preparation_expired');
+    lastWall=observed;
+    lastTick=tick;
   }
   const marker=source.action==='reserve_before_final_ci'
     ? '<!-- anytour-release-priority:v1 '+JSON.stringify({head:currentHead,base:currentBase,
@@ -125,7 +140,7 @@ if(require.main===module){
     process.stderr.write('Usage: release_preparation.js PR REVIEWED_BASE REVIEWED_HEAD CURRENT_BASE CURRENT_HEAD\n');
     process.exitCode=1;
   }else prepare({prNumber:Number(pr),reviewedBase,reviewedHead,currentBase,currentHead,env:process.env,
-    git:args=>execFileSync('git',args,{encoding:'utf8',maxBuffer:16*1024*1024,stdio:['ignore','pipe','pipe']})})
+    git:args=>execFileSync('git',['--no-replace-objects',...args],{encoding:'utf8',maxBuffer:16*1024*1024,stdio:['ignore','pipe','pipe']})})
     .then(plan=>{process.stdout.write(JSON.stringify(plan)+'\n');if(plan.action.startsWith('hold_'))process.exitCode=1;})
     .catch(error=>{process.stderr.write(String(error.code||'release_preparation_failed')+'\n');process.exitCode=1;});
 }

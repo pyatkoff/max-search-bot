@@ -30,6 +30,25 @@ module.exports=async function releasePreparationRegression(check=assert.equal){
     check(integrated.action,'reserve_before_final_ci','integrated exact package gets one bounded preparation marker');
     check(integrated.packageDigest,stale.packageDigest,'complete raw package digest stable across disjoint main movement');
     check(integrated.unrelatedDriftPaths,0,'no further refresh of already integrated source');
+    // A new plan must read Git again even when all four pins are unchanged.
+    for(const [pins,expected] of [[args,stale],[current,integrated],
+      [{git,reviewedBase,reviewedHead,currentBase:reviewedBase,currentHead:reviewedHead},null]]){
+      const seen=new Set();
+      const tracked=()=>gitPackagePlan({...pins,git:argv=>{
+        const key=JSON.stringify(argv);
+        assert(!seen.has(key),'repeated immutable Git read');
+        seen.add(key);
+        return git(argv);
+      }});
+      const first=tracked();
+      if(expected)assert.deepEqual(first,expected);
+      check(first.packageDigest,integrated.packageDigest,'same package across distinct Git plans');
+      const reads=seen.size;
+      assert(reads>0);
+      seen.clear();
+      assert.deepEqual(tracked(),first);
+      check(seen.size,reads,'no Git result survives into another plan');
+    }
     const pr={number:12,state:'open',draft:false,author_association:'OWNER',base:{ref:'main',sha:currentBase},
       head:{sha:currentHead,repo:{full_name:repository}},body:'approved source'};
     const readPulls=async()=>[pr];let verified=0;
@@ -88,6 +107,24 @@ module.exports=async function releasePreparationRegression(check=assert.equal){
       if(++snapshots===4)time+=1800000;
       return [pr];
     }}),{code:'preparation_expired'});
+    // Marker timestamps round down to full seconds. Even with frozen or
+    // slowing wall time that partial second consumes the original window.
+    const timed=(samples,adjust=0)=>{
+      let reads=0;
+      return prepare({...input,readPulls:async()=>{reads++;return [pr];},
+        now:()=>now()+adjust+(samples[reads-2]?.[0]??0),
+        clock:()=>samples[reads-2]?.[1]??0});
+    };
+    for(const [samples,code] of [
+      [[[0,0],[2000,2000],[100,2500]],'invalid_clock'],
+      [[[0,0],[-1,1],[20,20]],'invalid_clock'],
+      [[[0,10],[10,15],[20,14]],'invalid_clock'],
+      [[[0,0],[10,NaN],[20,30]],'invalid_clock'],
+      [[[0,0],[10,20],[20,1799001]],'preparation_expired'],
+      [[[0,0],[10,1799001],[20,1799002]],'preparation_expired']
+    ])await assert.rejects(timed(samples,999),{code});
+    const edge=await timed([[0,0],[10,20],[20,1799000]],999);
+    check(edge.marker,plan.marker,'last millisecond preserves the exact initial marker');
     let guardChecks=0;
     await assert.rejects(prepare({...input,guard:async({checkPreparation})=>{
       guardChecks++;
