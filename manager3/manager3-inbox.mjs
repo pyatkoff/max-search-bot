@@ -266,9 +266,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       history.scrollTop=0;
       jumpState.update();
     } else if (position) {
-      // A bounded transcript can lose the anchor. Continue at the following
-      // surviving message if there is still overlap with the old window.
-      const index=rendered.findIndex(message=>message.id>=position.id && message.id<=position.lastId);
+      // Continue at the next available reply. If only earlier messages
+      // survived, this is the first addition, even after a gap in IDs.
+      const index=rendered.findIndex(message=>message.id>=position.id);
       const bubbles=history.querySelectorAll('article');
       const bubble=bubbles[index];
       if (bubble) {

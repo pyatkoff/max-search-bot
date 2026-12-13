@@ -601,6 +601,35 @@ async function slidePastWholeChat(page) {
     reply:id=>history.getByText('Реплика '+id,{exact:true})};
 }
 
+for(const searching of [false,true]) {
+  base('Manager3 refresh resumes at the first addition when only earlier replies survive'+(searching?' during search':''),async({page})=>{
+    const {history,refresh,reply}=await slidePastWholeChat(page);
+    await reply(25).evaluate(node=>{
+      node.closest('article').scrollIntoView({block:'start'});
+      node.closest('.m3in-history').scrollTop+=12;
+      const earlier=Array.from({length:10},(_,i)=>({...snapshot.messages[0],id:i+1,text:'Реплика '+(i+1)}));
+      snapshot.messages=[...earlier,...snapshot.messages.slice(0,190)];
+    });
+    if(searching) {
+      await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+      await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Реплика 5');
+      await expect(reply(5)).toBeInViewport();
+    }
+    await refresh.click();
+    await expect(reply(81)).toBeInViewport({timeout:1500});
+    const offset=await reply(81).evaluate(node=>node.closest('article').getBoundingClientRect().top-
+      node.closest('.m3in-history').getBoundingClientRect().top);
+    expect(Math.abs(offset)).toBeLessThanOrEqual(1);
+    await expect(reply(270)).not.toBeInViewport();
+    await expect(history).toBeFocused();
+    expect(await searchHit(page)).toBeNull();
+    await expect(history).not.toContainText('Прежнее место');
+    await page.getByRole('button',{name:'Вниз, к последнему сообщению'}).click({timeout:1500});
+    await expect(reply(270)).toBeInViewport();
+    expect(await page.evaluate(()=>reads)).toEqual([1,1]);
+  });
+}
+
 base('Manager3 refresh opens the earliest available reply when the entire reading window has moved',async({page})=>{
   const {history,refresh,reply}=await slidePastWholeChat(page);
   await reply(15).evaluate(node=>node.scrollIntoView({block:'center'}));
