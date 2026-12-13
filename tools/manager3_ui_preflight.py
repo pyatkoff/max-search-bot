@@ -112,23 +112,28 @@ def preflight(repo, base, source):
             # A fresh CLI reader takes its own shared lock. Only run it outside the writer section.
             fcntl.flock(fd, fcntl.LOCK_EX)
             bundled.verify_locked(app, fd)
+            (build / version).rename(registry / version)
+            staged = active.first_switch(app, fd)
+            if staged.state != 'bundled':
+                raise ValueError('unexpected Manager3 first switch')
             fcntl.flock(fd, fcntl.LOCK_UN)
             before = _observe(app, original)
             if before['manager3.js'] != installed[ui.SHELL_FILES['manager3.js']]:
                 raise ValueError('unexpected bundled Manager3 script')
 
             fcntl.flock(fd, fcntl.LOCK_EX)
-            bundled.verify_locked(app, fd)
-            (build / version).rename(registry / version)
+            active.recheck_first_switch(app, fd, staged)
             current.symlink_to(registry / version)
-            active.verify_locked(app, fd)
+            switched = active.first_switch(app, fd)
+            if switched.state != 'v2':
+                raise ValueError('missing Manager3 first switch')
             fcntl.flock(fd, fcntl.LOCK_UN)
             overlay = _observe(app, dict(active.files), version)
             if any(before[name] != overlay[name] for name in ('manager3.js', 'reader.js')):
                 raise ValueError('changed Manager3 scripts')
 
             fcntl.flock(fd, fcntl.LOCK_EX)
-            active.verify_locked(app, fd)
+            active.recheck_first_switch(app, fd, switched)
             current.unlink()
             bundled.verify_locked(app, fd)
             fcntl.flock(fd, fcntl.LOCK_UN)

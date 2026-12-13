@@ -251,6 +251,23 @@ class StylesTest(PackageChecks, unittest.TestCase):
                     probe.preflight(self.app, base, source)
                 self.assertEqual(pages, stage)
 
+    def test_preflight_must_not_unlink_a_replacement_even_with_the_same_target(self):
+        import manager3_ui_preflight as probe
+        base, source = self.preflight_fixture()
+        real = probe._observe
+
+        def replaced(app, styles, version=None):
+            result = real(app, styles, version)
+            if version is not None:
+                root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+                replacement = root / 'other'
+                replacement.symlink_to(root / version)
+                replacement.replace(root / 'current')
+            return result
+
+        with patch.object(probe, '_observe', replaced), self.assertRaisesRegex(ValueError, 'stale'):
+            probe.preflight(self.app, base, source)
+
     def test_preflight_refuses_partial_activation_js_drift_and_false_rollback(self):
         import manager3_ui_preflight as probe
         base, source = self.preflight_fixture()

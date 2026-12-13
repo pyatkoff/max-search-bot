@@ -1,5 +1,5 @@
 """Offline Linux proof for a trusted Manager3 v2 receipt. No activation or release authority."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import re
@@ -69,3 +69,51 @@ class ExpectedStyles:
             _same(root / version / name, data)
         if _locked(root, fd) != expected:
             raise ValueError('changed Manager3 pointer')
+
+    def first_switch(self, app, fd):
+        """Inspect an already staged first v2 under the writer lock. Never retry a write."""
+        if self.receipt is None or self.receipt[0] != self.installed:
+            raise ValueError('first switch requires the installed base')
+        root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+        version = root / self.receipt[2]
+
+        def observe():
+            target = _locked(root, fd)
+            if target not in (None, str(version)):
+                raise ValueError('unexpected Manager3 pointer')
+            paths = [root, root / 'operation.lock', version]
+            if target is not None:
+                paths.append(root / 'current')
+            paths.extend(version / name for name, _ in self.files)
+            paths.extend(app / path for path, _ in self.core)
+            return FirstSwitch(self.receipt, 'bundled' if target is None else 'v2',
+                               tuple(_identity(path) for path in paths))
+
+        before = observe()
+        if before.state == 'bundled':
+            replace(self, receipt=None, files=()).verify_locked(app, fd)
+            # An absent pointer alone says nothing about the staged package.
+            for name, data in self.files:
+                _same(version / name, data)
+        else:
+            self.verify_locked(app, fd)
+        if observe() != before:
+            raise ValueError('changed Manager3 first switch')
+        return before
+
+    def recheck_first_switch(self, app, fd, observed):
+        if self.first_switch(app, fd) != observed:
+            raise ValueError('stale Manager3 first switch')
+
+
+def _identity(path):
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class FirstSwitch:
+    """Short-lived comparison only. Filesystem metadata cannot establish release ownership."""
+    receipt: tuple[str, str, str]
+    state: str
+    identity: tuple
