@@ -49,6 +49,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeReceiptLink = null;
     public ?Closure $beforeLegacyBindingRead = null;
     public ?Closure $beforeInputAnnotation = null;
+    public bool $failDraftProbeOnce = false;
     public bool $failSnapshotOnce = false;
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
@@ -89,6 +90,10 @@ final class PreparedReplyPdo extends PDO
     public function observe(string $sql): void
     {
         if (!$this->guard) return;
+        if ($this->failDraftProbeOnce && str_contains($sql, 'FROM manager_prepared_replies') && str_contains($sql, 'JSON_VALID')) {
+            $this->failDraftProbeOnce = false;
+            throw new PDOException('synthetic_draft_probe_failure');
+        }
         if ($this->beforeCursorUpdate !== null && str_starts_with($sql, 'UPDATE manager_preparation_cursors SET')) {
             $callback=$this->beforeCursorUpdate; $this->beforeCursorUpdate=null; $callback($this);
         }
@@ -955,6 +960,8 @@ function preparedReplyManager3Read(): void
             ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
         return $pdo;
     };
+    $builtContext=static fn(PreparedReplyPdo $pdo,int $start):bool=>(bool)array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
+            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages'));
     $viewer=static fn():int=>2;
     $read=static fn()=>Manager3ConversationSnapshot::read(101,$viewer);
     // Match the reader's last-question test without forwarding arbitrary metadata.
@@ -981,8 +988,7 @@ function preparedReplyManager3Read(): void
     $start=count($pdo->executed);
     $pending=$read();
     preparedReplyCheck('M3 pending lookup skips expensive AI context snapshots',
-        !array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
-            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')));
+        !$builtContext($pdo,$start));
     preparedReplyCheck('M3 reads a pending conversation without disclosing the pending job',
         !empty($pending['ok'])&&$pending['ghost_audit']===null&&count($pending['messages'])===3);
     $draft=static fn():array=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?'];
@@ -1060,6 +1066,37 @@ function preparedReplyManager3Read(): void
         return 2;
     });
     preparedReplyCheck('M3 rechecks project access after a session lock wait',$revoked===null&&$checks===2);
+    foreach (['no_contact','check_offer'] as $action) {
+        $pdo=$fixture();
+        $prior=$read();
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $complete=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>$action,'draft'=>null]);
+        preparedReplyCheck("M3 $action fixture has a completed decision",$complete['state']==='ready');
+        $writes=$pdo->cacheWrites;
+        $start=count($pdo->executed);
+        $view=$read();
+        preparedReplyCheck("M3 $action keeps the same private history without building draft context",
+            !empty($view['ok']) && $view===$prior && $pdo->cacheWrites===$writes && !$pdo->sourceWriteAttempts
+            && !$builtContext($pdo,$start));
+    }
+    $pdo=$fixture();
+    $job=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('M3 fallback fixture prepares a genuine suggestion',
+        ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
+    $normal=$read();
+    $pdo->failDraftProbeOnce=true;
+    $fallback=$read();
+    preparedReplyCheck('M3 optional filter failure preserves the verified suggestion',
+        !$pdo->failDraftProbeOnce && !empty($normal['ghost_audit']) && $fallback===$normal);
+    foreach (['{"should_draft":"false"}','{"should_draft":0}','{"should_draft":null}',
+        '{"nested":{"should_draft":false}}','{"should_draft":false,'] as $json) {
+        $pdo->mutate('UPDATE manager_prepared_replies SET proposal_json='.$pdo->quote($json));
+        $start=count($pdo->executed);
+        $view=$read();
+        preparedReplyCheck("M3 leaves an ambiguous decision to the canonical reader: $json",
+            !empty($view['ok']) && $view['ghost_audit']===null
+            && $builtContext($pdo,$start));
+    }
     $pdo=$fixture();
     preparedReplyShiftInboundClock($pdo);
     $recorded=ConversationRecordClock::read($pdo->query('SELECT metadata_json FROM messages WHERE id=2')->fetchColumn());

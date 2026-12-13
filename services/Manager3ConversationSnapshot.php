@@ -101,9 +101,29 @@ final class Manager3ConversationSnapshot
     // input revision, policy, expiry and assignment checks of the canonical reader.
     private static function ready(PDO $pdo, int $cid, int $source, int $owner): bool
     {
-        $q = $pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND status='ready' AND expires_at>?");
-        $q->execute([ManagerPreparedReplyService::automaticJobId($cid, $source), $owner, gmdate('Y-m-d H:i:s')]);
+        $where = "FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
+            AND status='ready' AND expires_at>?";
+        $args = [ManagerPreparedReplyService::automaticJobId($cid, $source), $owner, gmdate('Y-m-d H:i:s')];
+        // A completed decision may intentionally have no draft. Only an explicit
+        // JSON boolean false rules one out. Never fetch the proposal here.
+        try {
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                // The production cache stores the canonical JSON as VARBINARY.
+                $doc = 'CONVERT(proposal_json USING utf8mb4)';
+                $flag = "JSON_EXTRACT($doc, '$.should_draft')";
+                $skip = "JSON_TYPE($flag)='BOOLEAN' AND JSON_UNQUOTE($flag)='false'";
+            } else {
+                $doc = 'CAST(proposal_json AS TEXT)';
+                $skip = "JSON_TYPE($doc, '$.should_draft')='false'";
+            }
+            $q = $pdo->prepare("SELECT CASE WHEN JSON_VALID($doc)
+                THEN CASE WHEN $skip THEN 0 ELSE 1 END ELSE 1 END $where");
+            if ($q && $q->execute($args)) return (bool)$q->fetchColumn();
+        } catch (PDOException $ignored) {
+            // A missing JSON function must not hide a valid suggestion.
+        }
+        $q = $pdo->prepare("SELECT 1 $where");
+        $q->execute($args);
         return (bool)$q->fetchColumn();
     }
 
