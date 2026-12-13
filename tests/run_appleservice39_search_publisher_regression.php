@@ -7,9 +7,16 @@ require_once __DIR__.'/run_appleservice39_publisher_regression.php';
 /** Preserve the fixed historical identities while exercising real predecessor transitions. */
 function as39SearchWire(ApplePilotTestProvider $provider, bool $predecessor = false): callable
 {
-    $revision = new AppleService39SearchIntentRevision(AppleService39PilotManifest::installed());
+    $manifest = AppleService39PilotManifest::installed();
+    return as39SearchWireForRevision($provider, $manifest, new AppleService39SearchIntentRevision($manifest), $predecessor);
+}
+
+// Share the verified snapshot only within one fixture. A new publisher must read the files again.
+function as39SearchWireForRevision(ApplePilotTestProvider $provider, AppleService39PilotManifest $manifest,
+    AppleService39SearchIntentRevision $revision, bool $predecessor = false): callable
+{
     $bindings = []; $byMid = [];
-    foreach (AppleService39PilotManifest::installed()->posts() as $post) {
+    foreach ($manifest->posts() as $post) {
         $binding = $revision->historicalBinding($post['id']);
         $bindings[$post['id']] = $binding; $byMid[$binding['message_id']] = $post['id'];
     }
@@ -39,9 +46,10 @@ function as39SearchWire(ApplePilotTestProvider $provider, bool $predecessor = fa
 function as39SearchPublisher(PDO $pdo, ApplePilotTestProvider $provider, ?callable $wire = null): AppleService39PilotPublisher
 {
     $manifest = AppleService39PilotManifest::installed();
+    $revision = new AppleService39SearchIntentRevision($manifest);
     return new AppleService39PilotPublisher($pdo,$manifest,$provider->channelId,static fn():bool=>true,
-        $wire ?? as39SearchWire($provider),static function():void {},new AppleService39CatalogueRevision($manifest),
-        new AppleService39SearchIntentRevision($manifest));
+        $wire ?? as39SearchWireForRevision($provider,$manifest,$revision),static function():void {},
+        new AppleService39CatalogueRevision($manifest),$revision);
 }
 
 function as39SearchSeed(?PDO $pdo = null): array
@@ -225,8 +233,8 @@ function as39SearchRegression(?PDO $native = null): void
     foreach (['old_body','pin','authority','old_hold','wrong_channel','upload_source','upload_token','parent_drift_after_read'] as $fault) {
         [$pdo,$provider,$store] = as39SearchClone($seed); $publisher = as39SearchPublisher($pdo,$provider);
         $mode = 'search_prepare'; $reason = 'search_operation_held';
-        $revision = new AppleService39SearchIntentRevision(AppleService39PilotManifest::installed());
         if ($fault === 'old_body') {
+            $revision = new AppleService39SearchIntentRevision(AppleService39PilotManifest::installed());
             $provider->messages[$revision->historicalBinding('model-iphone-x')['message_id']]['body']['text'] .= ' changed';
             $reason = 'post_readback_mismatch';
         } elseif ($fault === 'pin') { $provider->pinned = null; $reason = 'landing_menu_pin_changed'; }
