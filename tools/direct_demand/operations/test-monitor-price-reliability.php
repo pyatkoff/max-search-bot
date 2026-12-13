@@ -361,7 +361,7 @@ function hook_child(string $source,array $env,?array &$failure=null):array {
     }
     return [];
 }
-function reliability_fixture_start(int $count, ?int $now=null):array {
+function reliability_fixture_start(int $count, ?int $now=null, int $age=60):array {
     $files=[
         'hotel-posts-telegram.xml'=>['tg'], 'hotel-posts-max.xml'=>['max'], 'hotel-posts-all.xml'=>['tg','max']
     ];
@@ -381,7 +381,7 @@ function reliability_fixture_start(int $count, ?int $now=null):array {
         $offer=['price'=>100000+$tv,'recordId'=>hash('sha256',(string)$tv),'tourvisorHotelId'=>$tv,'departureId'=>1,
             'adults'=>2,'childrenCount'=>0,'currency'=>'RUB','nights'=>7,'tourId'=>(string)$tv,'roomType'=>'standard','mealId'=>7,
             'departureDate'=>$departure,'currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,'availabilityVerified'=>false,
-            'fuelIncluded'=>null,'source'=>'scheduled_monitor','priceKind'=>'listing_observation','ageSecondsAtExport'=>60,'expiresAt'=>gmdate('c',$now+900)];
+            'fuelIncluded'=>null,'source'=>'scheduled_monitor','priceKind'=>'listing_observation','ageSecondsAtExport'=>$age,'expiresAt'=>gmdate('c',$now+900)];
         $snapshot=['format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor','source'=>'scheduled_monitor',
             'observationWindowHours'=>36,'supplierRequests'=>0,'writes'=>0,'timeBasis'=>'database-relative; stored observation timezone is not asserted',
             'sourceUrl'=>'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php','scope'=>$scope,
@@ -522,6 +522,98 @@ function reliability_resume_batch(array &$state,array &$out,array $nativeReceipt
         true,static fn(int $id):array=>$publications[$id]);
 }
 
+function reliability_current_publications(array $remaining):array {
+    $fixture=&$GLOBALS['batchFixture'];
+    $publications=[];
+    foreach($remaining as $pair){
+        foreach($fixture['receipts'][$pair['binding']['operation']]['posts'] as $post){
+            $r=$post['receipt'];
+            $publications[$r['publication_id']]=['state'=>'sent','version_id'=>$r['version_id'],
+                'external_message_id'=>$r['message_id'],'snapshot'=>['text'=>$r['text'],'post_url'=>$r['post_url']]];
+        }
+    }
+    return $publications;
+}
+
+// A channel read failed before the ninth edit. The preceding eight edits still need XML.
+// Historical confirmation and admission of a new price have different freshness checks.
+function reliability_preflight_tail():void {
+    $now=time();
+    $old=reliability_native_receipt($now-1320);
+    $new=reliability_native_receipt($now-180);
+    foreach([60,36*3600-1000] as $age){
+        [$state,$out,$rows]=reliability_fixture_start(9,$now-1200,$age);
+        $state['nightly_cycle']=monitor_hook_nightly_gate([],$now-1200,$old['collection_started_at'],$old['collector_run_id'],[],$old)['cycle'];
+        $cycle=monitor_hook_preflight_cycle_identity($state['nightly_cycle']);
+        $fixture=&$GLOBALS['batchFixture'];
+        $row=array_pop($rows);
+        $row['collector_cycle']=$cycle;
+        foreach($rows as $tv=>$pair){
+            $pair['collector_cycle']=$cycle;
+            reliability_fixture_edit($state,$out,$pair);
+            $journal=$fixture['receipts'][$pair['operation']];
+            reliability_reject(static fn()=>monitor_price_observation($journal['monitor_snapshot'],$tv,$now),'monitor_price_expired');
+        }
+        $batch=$state['feed_batch'];
+        $live=reliability_current_publications($batch['pairs']);
+        $error='provider_channel_preflight_unavailable';
+        $proof=monitor_price_channel_preflight('max',['state'=>'unknown','reason'=>'provider_read_failed',
+            'receipt'=>['request_count'=>3,'write_attempts'=>0,'http_results'=>[
+                ['operation'=>'bot_identity','http'=>200,'transport_error'=>false],
+                ['operation'=>'channel_rights','http'=>200,'transport_error'=>false],
+                ['operation'=>'channel_type','http'=>0,'transport_error'=>true]]]]);
+        $state['pending']=$row+['phase'=>'post_started','child_failure'=>['exit_code'=>2,'error'=>$error,'channel_preflight'=>$proof],
+            'preflight_progress'=>monitor_hook_preflight_progress($out+['eligible_pairs'=>9,'scanned_pairs'=>9,
+                'unchanged_pairs'=>0,'held_pairs'=>0],10,$now-1200,$now-1190)];
+        $op=$row['operation'];
+        $original=$fixture['receipts'][$op];
+        $evidence=['preflight_error'=>$error,'child_exit_code'=>2,'channel_preflight'=>$proof];
+        $at=gmdate('c',$now-1190);
+        unset($original['complete']);
+        $original['posts']=$original['configs']=[];
+        $intent=array_replace($original,['posts'=>[['state'=>'attempting']]]);
+        reliability_reject(static fn()=>monitor_hook_terminal_line(reliability_line($intent),$op,$at,
+            'channel_preflight_blocked_before_write',$evidence),'hook_no_write_prefix_has_intent_stop');
+        $prefix=reliability_line($original);
+        $terminal=monitor_hook_terminal_line($prefix,$op,$at,'channel_preflight_blocked_before_write',$evidence);
+        $fixture['receipts'][$op]=monitor_hook_parse_journal($prefix.$terminal,$op);
+        reliability_reject(static function()use(&$state,&$out,$fixture,$op):void{
+            hook_stop_channel_preflight($state,null,$fixture['receipts'][$op],$out);
+        },$error);
+        $blocked=$state['nightly_cycle'];
+        reliability_check($state===$fixture['persisted']&&$blocked['state']==='preflight_blocked'
+            &&$state['pending']===null&&$state['completed']===[]&&$state['feed_batch']===$batch
+            &&$out['preflight_block']['operation']===$op,'preflight_lost_pending_export');
+        $result=['updated_pairs'=>0,'updates'=>[],'deferred'=>[]];
+        $resume=static function(array $receipt)use(&$state,&$result,$live):void{
+            reliability_resume_batch($state,$result,$receipt,$live);
+        };
+        reliability_reject(static fn()=>$resume($old),'hook_feed_batch_pending_stop');
+        if($age===60){
+            $fixture['revoked']=true;
+            reliability_reject(static fn()=>$resume($new),'fixture_revoked');
+        }
+        reliability_check($state===$fixture['persisted']&&$fixture['feed_calls']===0&&$fixture['post_calls']===8,
+            'blocked_preflight_replayed_write');
+        $fixture['revoked']=false;
+        $resume($new);
+        reliability_check($state===$fixture['persisted']&&$state['nightly_cycle']===$blocked&&!isset($state['feed_batch'])
+            &&$result['updated_pairs']===0&&$fixture['post_calls']===8,'preflight_recovery_replayed_or_reopened');
+        if($age===60){
+            reliability_check($fixture['feed_calls']===1&&$fixture['https_reads']===3&&$result['reconciled_prior_feed_pairs']===8
+                &&$fixture['last_feed_operations']===array_column(array_column($batch['pairs'],'binding'),'operation')
+                &&array_keys($state['completed'])===range(1,8)&&$result['deferred']===[],'preflight_tail_not_reconciled');
+        }else{
+            reliability_check($fixture['feed_calls']===0&&$fixture['https_reads']===0&&$state['completed']===[]
+                &&array_column($result['deferred'],'tourvisor_hotel_id')===range(1,8)
+                &&array_column($result['deferred'],'reason')===array_fill(0,8,'confirmed_posts_price_expired_before_feed'),
+                'expired_preflight_tail_published');
+        }
+    }
+}
+eval(reliability_driver_block('function hook_stop_channel_preflight(', 'function hook_reconcile_channel_preflight('));
+reliability_preflight_tail();
+
 function reliability_interrupted_batch(int $total):void {
     $now=time();
     $old=reliability_native_receipt($now-600);
@@ -547,14 +639,7 @@ function reliability_interrupted_batch(int $total):void {
     reliability_check($tail===$state&&count($tail['completed'])===30&&$out['updated_pairs']===30
         &&$tail['pending']===null&&$tail['feed_batch']['started']===null&&array_keys($remaining)===range(31,$total)
         &&$fixture['post_calls']===$total&&$fixture['feed_calls']===3&&$fixture['https_reads']===9,'interrupted_batch_not_persisted');
-    $publications=[];
-    foreach($remaining as $pair){
-        foreach($fixture['receipts'][$pair['binding']['operation']]['posts'] as $post){
-            $r=$post['receipt'];
-            $publications[$r['publication_id']]=['state'=>'sent','version_id'=>$r['version_id'],
-                'external_message_id'=>$r['message_id'],'snapshot'=>['text'=>$r['text'],'post_url'=>$r['post_url']]];
-        }
-    }
+    $publications=reliability_current_publications($remaining);
     $initial=['updated_pairs'=>0,'updates'=>[],'deferred'=>[]];
     $result=$initial;
     $retry=static function(array $proof)use(&$state,&$result,$publications):void {
