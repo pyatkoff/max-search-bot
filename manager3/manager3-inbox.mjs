@@ -141,6 +141,186 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   const drafts=new Map();
   const draftKey=row=>row.channel+'/'+row.id;
   let composer=null;
+  // A working quote is separate from the editable answer. Never use a price
+  // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
+  const trips=new Map();
+  function kopecks(raw) {
+    const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
+    return match ? Number(match[1].replace(/\s/g,''))*100+Number((match[2]||'').padEnd(2,'0')) : null;
+  }
+  const rubles=n=>Math.floor(n/100).toLocaleString('ru-RU')+(n%100?','+String(n%100).padStart(2,'0'):'')+' ₽';
+  const dateLabel=date=>date.split('-').reverse().join('.');
+  function tripSummary(plan) {
+    if (!/^[1-9]\d?$/.test(plan.people)) return null;
+    const lines=[];
+    for (const offer of plan.offers) {
+      const {hotel,depart,back,outbound,inbound,bag}=offer;
+      if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
+          !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
+          back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
+      const base=kopecks(offer.base);
+      if (!base || !['included','extra'].includes(bag)) return null;
+      let total=base, baggage='один чемодан включён в обе стороны';
+      if (bag==='extra') {
+        const outward=kopecks(offer.outFee), home=kopecks(offer.inFee);
+        if (outward===null || home===null) return null;
+        total+=outward+home;
+        baggage='один чемодан, в итог входит доплата туда '+rubles(outward)+' и обратно '+rubles(home);
+      }
+      lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
+        '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
+    }
+    return 'Туристов — '+plan.people+'.\n'+lines.join('\n\n');
+  }
+
+  function tripEditor(key,active,changed,onChange) {
+    const panel=el('section','m3in-trips');
+    panel.hidden=true;
+    let until=null, confirm=null, timer=null, accepted=null;
+    const toggle=button('m3in-trip-toggle','Подборка',()=>{
+      if (!active()) return;
+      if (panel.hidden) build();
+      else close();
+      onChange();
+      if (!panel.hidden) panel.scrollIntoView({block:'start'});
+    });
+    function invalidate() {
+      page.clearTimeout(timer);
+      timer=accepted=null;
+    }
+    function close() {
+      invalidate();
+      panel.hidden=true;
+      for (const input of panel.querySelectorAll('input,select')) input.value='';
+      const result=panel.querySelector('.m3in-trip-result');
+      if (result) result.textContent='';
+      panel.replaceChildren();
+      until=confirm=null;
+    }
+    function expire() {
+      if (!accepted) return;
+      const remaining=accepted.deadline-Date.now();
+      if (remaining>0) {
+        timer=page.setTimeout(expire,Math.min(remaining,2147483647));
+        return;
+      }
+      invalidate();
+      if (active()) onChange();
+    }
+    function value() {
+      if (!trips.has(key)) return '';
+      return accepted && accepted.deadline>Date.now() ? accepted.text : null;
+    }
+    function build() {
+      close();
+      panel.hidden=false;
+      const plan=trips.get(key) || {people:'',offers:[{}]};
+      const result=el('p','m3in-trip-result');
+      function deadline() {
+        const time=new Date(until.value).getTime();
+        return time>Date.now() && plan.offers.every(o=>time<=new Date(o.depart+'T23:59:59').getTime()) ? time : null;
+      }
+      function refresh() {
+        const summary=tripSummary(plan);
+        result.textContent=summary || 'Заполните условия обоих перелётов и все доплаты. Неизвестную сумму оставьте пустой.';
+        confirm.disabled=changed() || !summary || !deadline();
+      }
+      function input(parent,model,name,label,type='text') {
+        const wrap=el('label','',label);
+        const control=el(type==='select'?'select':'input','');
+        if (type==='select') {
+          for (const [v,title] of [['','Уточнить'],['included','Включён туда и обратно'],['extra','Доплата по направлениям']]) {
+            const option=el('option','',title);
+            option.value=v;
+            control.append(option);
+          }
+        } else {
+          control.type=type==='money'?'text':type;
+          control.maxLength=type==='money'?18:120;
+          if (type==='money') control.inputMode='decimal';
+          control.autocomplete='off';
+        }
+        control.dataset.trip=name;
+        control.value=model[name]||'';
+        wrap.append(control);
+        parent.append(wrap);
+        control.addEventListener('input',()=>{
+          if (!active() || !panel.contains(control)) return;
+          model[name]=control.value;
+          trips.set(key,plan);
+          if (name!=='until') until.value='';
+          if (name==='bag') {
+            model.outFee=model.inFee='';
+            const fees=parent.querySelector('.m3in-fees');
+            fees.hidden=control.value!=='extra';
+            for (const fee of fees.querySelectorAll('input')) fee.value='';
+          }
+          refresh();
+          onChange();
+        });
+        return control;
+      }
+      panel.append(el('small','','Суммы в рублях за всю группу. Один общий чемодан на оба перелёта. Сверьте данные с оператором.'));
+      input(panel,plan,'people','Туристов').inputMode='numeric';
+      plan.offers.forEach((offer,i)=>{
+        const group=el('fieldset','');
+        group.append(el('legend','','Вариант '+(i+1)));
+        input(group,offer,'hotel','Отель и размещение');
+        const dates=el('div','m3in-pair');
+        group.append(dates);
+        input(dates,offer,'depart','Туда','date');
+        input(dates,offer,'back','Обратно','date');
+        input(group,offer,'outbound','Рейс туда и маршрут');
+        input(group,offer,'inbound','Обратный рейс и маршрут');
+        input(group,offer,'base','Тур со всеми сборами, без доплаты за багаж','money');
+        input(group,offer,'bag','Багаж','select');
+        const fees=el('div','m3in-pair m3in-fees');
+        fees.hidden=offer.bag!=='extra';
+        input(fees,offer,'outFee','Туда, ₽','money');
+        input(fees,offer,'inFee','Обратно, ₽','money');
+        group.append(fees);
+        panel.append(group);
+      });
+      const second=plan.offers.length===2;
+      const resize=button('',second?'Убрать второй вариант':'Добавить второй вариант',event=>{
+        if (!active() || !panel.contains(event.currentTarget) || event.detail>1) return;
+        if (second) plan.offers.pop();
+        else plan.offers.push({});
+        trips.set(key,plan);
+        build();
+        onChange();
+        panel.querySelector('fieldset:last-of-type').scrollIntoView({block:'start'});
+      });
+      panel.append(resize,result);
+      until=input(panel,{},'until','Цены действуют до (местное время)','datetime-local');
+      confirm=button('m3in-trip-apply','Сверил условия · добавить к ответу',event=>{
+        if (!active() || !panel.contains(event.currentTarget) || changed()) return;
+        const text=tripSummary(plan), limit=deadline();
+        if (!text || !limit) return refresh();
+        close();
+        accepted={text,deadline:limit};
+        expire();
+        onChange();
+        toggle.focus();
+      });
+      const remove=button('','Убрать подборку',event=>{
+        if (!active() || !panel.contains(event.currentTarget)) return;
+        trips.delete(key);
+        close();
+        onChange();
+        toggle.focus();
+      });
+      panel.append(confirm,remove);
+      refresh();
+    }
+    return {toggle,panel,value,close,update(previewing) {
+      toggle.hidden=previewing;
+      toggle.setAttribute('aria-expanded',String(!panel.hidden));
+      toggle.textContent=!panel.hidden?'Свернуть подборку':!trips.has(key)?'Подборка':
+        value()===null?'Проверить подборку':'Изменить подборку';
+      if (changed() && confirm) confirm.disabled=true;
+    }};
+  }
   function addComposer({header,messages,questionIndex,ghost:initial},footer) {
     const row=selected, key=draftKey(header);
     const question=messages[questionIndex];
@@ -157,6 +337,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     field.rows=5;
     const note=el('p','m3in-warning'), idea=el('p','m3in-idea');
     note.setAttribute('role','status');
+    const receipt=el('p','m3in-trip-receipt');
     const preview=el('p','m3in-answer');
     preview.hidden=true;
     const active=()=>!closed && !root.hidden && !doc.hidden && row===selected &&
@@ -180,17 +361,29 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       preview.hidden=true;
       field.hidden=false;
     }
+    const trip=tripEditor(key,active,()=>changed,()=>{
+      edit();
+      review=!!field.value;
+      update();
+    });
     function update() {
+      const quote=trip.value();
+      trip.update(!preview.hidden);
+      receipt.hidden=!quote || !preview.hidden;
+      const body=receipt.hidden?'':quote;
+      if (receipt.textContent!==body) receipt.textContent=body;
       const available=valid() && !field.value;
       idea.hidden=insert.hidden=!available;
       idea.textContent=available?suggestion.text:'';
-      const warning=changed?'Диалог изменился. Обновите переписку перед сверкой.':
+      const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
+        quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
+        quote && field.value?'Сверьте суммы и выводы в своём тексте с подборкой.':
         review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
-      check.disabled=changed || !field.value.trim();
-      check.textContent=!preview.hidden?'К правке':review?'Сверил · посмотреть':'Предпросмотр';
-      visible.get(row)?.classList.toggle('m3in-has-draft',drafts.has(key));
+      check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim());
+      check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
+      visible.get(row)?.classList.toggle('m3in-has-draft',drafts.has(key) || trips.has(key));
     }
     const insert=button('','Вставить Ghost',()=>{
       if (!active() || field.value) return;
@@ -202,11 +395,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.setSelectionRange(field.value.length,field.value.length);
     });
     const check=button('m3in-check','Предпросмотр',event=>{
-      if (!active() || changed || event.detail>1 || !field.value.trim()) return;
+      if (!active() || changed || !trip.panel.hidden || event.detail>1) return;
+      const quote=trip.value();
+      if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
         remember();
-        preview.textContent=field.value;
+        preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
       } else {
@@ -218,15 +413,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function finish() {
       if (!active()) return;
       remember();
+      trip.close();
       dialog.close();
       dialog.remove();
       edit();
-      idea.textContent=field.value='';
+      receipt.textContent=idea.textContent=field.value='';
     }
     top.append(el('strong','',recipient),button('','К диалогу',finish));
     dialog.append(top);
     if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
-    dialog.append(idea,insert,note,field,preview,check,
+    dialog.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,preview,check,
       el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
     field.addEventListener('input',()=>{
@@ -259,6 +455,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function sync(next,stale=false) {
       suggestion=next;
       changed=stale;
+      if (stale) trip.close();
       if (stale || (inserted && !valid())) {
         if (!drafts.has(key)) field.value='';
         inserted=false;
@@ -268,9 +465,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (dialog.open) update();
     }
     return {sync,destroy() {
+      trip.close();
       if (dialog.open) dialog.close();
       suggestion=null;
-      field.value=preview.textContent=idea.textContent='';
+      field.value=preview.textContent=receipt.textContent=idea.textContent='';
       dialog.replaceChildren();
     }};
   }
@@ -436,6 +634,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function wipe() {
     drafts.clear();
+    trips.clear();
     clearChat();
     clearRows();
     selectedChannel=channelFilter.value='';
@@ -470,7 +669,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const heading=el('span','m3in-person');
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
     item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
-    item.classList.toggle('m3in-has-draft',drafts.has(draftKey(row)));
+    item.classList.toggle('m3in-has-draft',drafts.has(draftKey(row)) || trips.has(draftKey(row)));
     bindPreview(row,item);
     return item;
   }
@@ -1129,7 +1328,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     } else if (view.state==='inbox') {
       rows=view.rows;
       const admitted=new Set(rows.map(draftKey));
-      for (const key of drafts.keys()) if (!admitted.has(key)) drafts.delete(key);
+      for (const map of [drafts,trips]) for (const key of map.keys()) if (!admitted.has(key)) map.delete(key);
       // Keep a missing channel selected until the user explicitly clears it.
       channelFilter.value=selectedChannel;
       channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);
