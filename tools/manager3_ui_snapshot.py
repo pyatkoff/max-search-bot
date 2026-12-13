@@ -1,0 +1,71 @@
+"""Offline Linux proof for a trusted Manager3 v2 receipt. No activation or release authority."""
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import stat
+
+import manager3_ui_package as ui
+
+
+def _locked(root, fd):
+    # Never reopen, convert or acquire the publisher's lock. The same inode
+    # opened twice is insufficient: the inherited description must own it.
+    named = (root / 'operation.lock').lstat()
+    if (root.resolve(strict=True) != root or not stat.S_ISREG(named.st_mode)
+            or named.st_nlink != 1 or not os.path.samestat(named, os.fstat(fd))):
+        raise ValueError('invalid Manager3 lock')
+    info = Path(f'/proc/self/fdinfo/{fd}').read_text()
+    if not any(parts[:1] == ['lock:'] and parts[2:5] == ['FLOCK', 'ADVISORY', 'WRITE']
+               and parts[7:] == ['0', 'EOF'] for parts in map(str.split, info.splitlines())):
+        raise ValueError('exclusive Manager3 lock required')
+    names = os.listdir(root)
+    if 'pending.json' in names:
+        raise ValueError('pending Manager3 operation')
+    return os.readlink(root / 'current') if 'current' in names else None
+
+
+def _same(path, data):
+    member = path.lstat()
+    if not stat.S_ISREG(member.st_mode) or member.st_nlink != 1 or path.resolve(strict=True) != path:
+        raise ValueError('invalid Manager3 file')
+    with path.open('rb') as stream:
+        if stream.read(len(data) + 1) != data:
+            raise ValueError('different Manager3 bytes')
+
+
+@dataclass(frozen=True)
+class ExpectedStyles:
+    installed: str
+    receipt: tuple[str, str, str] | None
+    files: tuple
+    core: tuple
+
+    @classmethod
+    def prepare(cls, repo, installed, *, active):
+        """Resolve Git objects outside the lock. Pass explicit None for bundled."""
+        if not re.fullmatch('[0-9a-f]{40}', installed) or ui.git(repo, 'cat-file', '-t', installed) != b'commit\n':
+            raise ValueError('expected full installed commit ID')
+        core = ui.read_blobs(repo, installed, (*ui.CORE, *ui.LOADER, *ui.STYLES.values()))
+        if active is None:
+            return cls(installed, None, (), tuple(core.items()))
+        base, source, version = active
+        ui.check_transition(repo, base, source, version, next_core=installed)
+        receipt, files = ui.package(repo, base, source, styles=True)
+        if version != receipt['version']:
+            raise ValueError('unexpected Manager3 receipt')
+        return cls(installed, (base, source, version), tuple(files.items()), tuple(core.items()))
+
+    def verify_locked(self, app, fd):
+        """Check only local bytes and the existing lock. Repeat before any transition."""
+        root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+        version = self.receipt[2] if self.receipt else None
+        expected = None if version is None else str(root / version)
+        if _locked(root, fd) != expected:
+            raise ValueError('unexpected Manager3 pointer')
+        for path, data in self.core:
+            _same(app / path, data)
+        for name, data in self.files:
+            _same(root / version / name, data)
+        if _locked(root, fd) != expected:
+            raise ValueError('changed Manager3 pointer')
