@@ -30,7 +30,7 @@ async function acknowledgeShown(){
     for(const id of view.seen)if(id<=view.last)view.seen.delete(id);
     if(view.last>previous){
       // Inbox rereads authoritative counts, including any newer unseen arrival.
-      void Promise.resolve(window.WorkspaceV2Inbox?.load({preserveScroll:true})).catch(()=>{});
+      void Promise.resolve(window.WorkspaceV2Inbox?.load({preserveScroll:true,deferIfCovered:true})).catch(()=>{});
       if(view.seen.size)scheduleRead();
     }
   }catch(e){}finally{view.pending=false}

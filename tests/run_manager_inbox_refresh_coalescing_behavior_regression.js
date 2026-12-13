@@ -253,6 +253,49 @@ test('late previous-session finally cannot release a current transcript cycle',a
   assert.equal(h.window.WorkspaceV2Inbox.autoRefresh(true),true);await flush();
 });
 
+async function mobileInbox(){
+  const h=createHarness({mobile:true}),root=h.ids.get('workspaceRoot');
+  let notify;
+  h.window.Manager2Presentation={enhanceInbox(){},enhanceConversationActions(){},syncNavigation(){}};
+  h.loadAsset('workspace-v2-inbox.js',{MutationObserver:class{
+    constructor(callback){this.callback=callback}
+    observe(target,options){if(target===root&&options.attributeFilter.includes('data-mobile-screen'))notify=this.callback}
+  }});
+  await h.start();await flush();h.calls.length=0;
+  return {...h,root,screenChanged:async()=>{notify();await flush()}};
+}
+
+for(const destination of ['back','desktop'])test('Manager2 polls the visible chat and reloads one deferred list on '+destination,async()=>{
+  const h=await mobileInbox(),inbox=h.window.WorkspaceV2Inbox;
+  const details=()=>h.calls.filter(c=>c.action==='detail'&&c.url==='api.php').length;
+  const counts=()=>h.calls.filter(c=>c.action==='counts').length;
+  await h.draft('Сохранить текст');
+  for(let i=0;i<4;i++){inbox.autoRefresh(true);await flush()}
+  assert.deepEqual([lists(h).length,counts(),details()],[0,0,4]);
+  h.window.WorkspaceV2Mobile.showLead();await h.screenChanged();inbox.autoRefresh(true);await flush();
+  assert.deepEqual([lists(h).length,counts(),details()],[0,0,4]);
+  await h.history.back();await h.screenChanged();assert.equal(lists(h).length,0);
+  if(destination==='back')await h.history.back();
+  else{h.window.matchMedia=()=>({matches:false});delete h.root.dataset.mobileScreen}
+  await h.screenChanged();await h.screenChanged();
+  assert.deepEqual([lists(h).length,counts(),details()],[1,1,4]);
+  assert.equal(h.ids.get('replyText').value,'Сохранить текст');
+  inbox.autoRefresh(true);await flush();
+  assert.deepEqual([lists(h).length,counts(),details()],[2,2,destination==='desktop'?5:4]);
+});
+
+test('a later explicit load or a new identity supersedes a deferred mobile list',async()=>{
+  for(const change of ['manual','identity']){
+    const h=await mobileInbox(),inbox=h.window.WorkspaceV2Inbox;
+    inbox.autoRefresh(true);await flush();
+    assert.equal(lists(h).length,0);
+    await h.history.back();
+    if(change==='manual')await inbox.load({preserveScroll:false});else h.W.S.authGeneration++;
+    await h.screenChanged();
+    assert.equal(lists(h).length,change==='manual'?1:0);
+  }
+});
+
 test('next selection is scoped to loaded filters, current account and auth generation',async()=>{
   const h=await setup(),inbox=h.window.WorkspaceV2Inbox;
   h.setHook((url,r)=>r.action==='list'?response({ok:true,conversations:rows(80)}):null);await inbox.load();
