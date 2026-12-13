@@ -1424,7 +1424,7 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,inbox}={}) {
   const origin='https://manager.invalid';
   const files=new Map();
   for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
@@ -1458,7 +1458,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     if(ready && denyFollowUp) return route.fulfill({status:403,headers:{'Cache-Control':'no-store'},json:{ok:false}});
     if(ready && waitForGhost)await waitForGhost;
     const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
-      :action==='inbox'?{ok:true,viewer_id:2,conversations:[conversation]}
+      :action==='inbox'?{ok:true,viewer_id:2,...(inbox??{conversations:[conversation]})}
       :{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},messages,
         current_source_id:ready?size:null,ghost_audit:ready?{state:'ready',draft,viewer_id:2,
           conversation_id:7,latest_message_id:size,last_tourist_message_id:size,
@@ -1467,7 +1467,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
-  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.length??1);
   return {calls,errors,size};
 }
 
@@ -2493,3 +2493,52 @@ base('Manager3 channel filter fits narrow lists and resets on panel hide',async(
   await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
   await expect(page.locator('.m3in-channel')).toHaveCount(0);
 });
+
+for (const width of [320,710]) {
+  base('Manager3 short inbox keeps the focused contact readable after a filtered return at '+width,async({page})=>{
+    const conversations=Array.from({length:100},(_,index)=>({
+      id:index+1,project_key:'anytour',channel:index%2?'max':'telegram',
+      display_name:'Гость '+(index+1),priority_reason:'task_due',last_preview_text:'Уточните даты'
+    }));
+    const {calls,errors}=await openCoreInbox(page,null,{
+      messageAge:180000,inbox:{conversations,has_more:true}
+    });
+    await page.setViewportSize({width,height:320});
+    const search=page.locator('.m3in-search');
+    await page.locator('.m3in-channel').selectOption('telegram');
+    await page.locator('.m3in-filters button').last().click();
+    await search.fill('Гость');
+    const rows=page.locator('.m3in-row');
+    await expect(rows).toHaveCount(50);
+    await rows.nth(3).click();
+    await expect(page.locator('.m3in-bubble')).toHaveCount(50);
+    conversations[6]={...conversations[6],id:101,display_name:'Гость 101'};
+    await page.locator(width===320?'.m3in-back':'.m3in-refresh').click();
+    await expect(page.locator('.m3in-notice')).toContainText('Диалога больше нет');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('Гость');
+    await expect(rows).toHaveCount(50);
+    await search.press('ArrowDown');
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    const focused=page.locator('.m3in-row:focus');
+    await expect(focused).toContainText('Гость 97');
+    await expect(focused.locator('.m3in-person')).toBeInViewport({ratio:0.98,timeout:1000});
+    await expect(focused).toBeInViewport({ratio:0.98,timeout:1000});
+    for (const height of [421,420]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      await expect(focused.locator('.m3in-person')).toBeInViewport({ratio:0.98,timeout:1000});
+    }
+    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+    await expect(search).toBeInViewport({ratio:0.98,timeout:1000});
+    await search.fill('Гость 97');
+    await expect(rows).toHaveCount(1);
+    await expect(page.locator('.m3in-channel')).toBeInViewport({ratio:0.98});
+    await rows.first().scrollIntoViewIfNeeded();
+    await expect(rows.first()).toBeInViewport({ratio:0.98});
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','inbox']);
+    expect(errors).toEqual([]);
+  });
+}

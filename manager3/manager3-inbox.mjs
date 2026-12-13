@@ -228,7 +228,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else list.insertBefore(item,cursor);
     }
     visible=next;
-    if (!restore) list.scrollTop=0;
+    if (!restore) {
+      side.scrollTop=0;
+      list.scrollTop=0;
+    }
     notice.textContent=(!matches.length ? (selectedChannel || q || attentionOnly?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
       (more?'Загружены первые '+rows.length+' диалогов. ':'')+
       (attentionOnly && matches.length?'Фильтр «'+criterion+'».':'');
@@ -241,6 +244,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (restoreFocus) target.focus({preventScroll:true});
         target.scrollIntoView({block:'nearest'});
       } else {
+        side.scrollTop=0;
         list.scrollTop=0;
         const filtered=rows.some(row=>row.id===anchor);
         notice.textContent=(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ')+notice.textContent;
@@ -723,7 +727,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     target.focus({preventScroll:true});
     if (doc.activeElement!==target) return;
     event.preventDefault();
-    if (target!==search) target.scrollIntoView({block:'nearest'});
+    target.scrollIntoView({block:'nearest'});
   });
   // Switching to Ideas hides the panel without changing document.visibilityState.
   // Invalidate the selection even for hide + show within a single event loop turn.
@@ -762,6 +766,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   try {
     panels.observe(root,{attributeFilter:['hidden'],attributeOldValue:true});
+    // Changing scroll containers can strand keyboard focus outside the viewport.
+    page.matchMedia('(max-height:420px)').addEventListener('change',()=>{
+      if (closed || root.hidden || doc.hidden) return;
+      const active=doc.activeElement;
+      if (active?.parentElement===list) active.scrollIntoView({block:'nearest'});
+    },{signal:lifetime.signal});
     stopWatch=watchManagerSession(page,revoke);
     sessionEvents.addEventListener('change',revoke);
     page.addEventListener('pagehide',revoke);
