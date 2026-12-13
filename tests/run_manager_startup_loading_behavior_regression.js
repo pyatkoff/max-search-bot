@@ -30,6 +30,26 @@ test('one early Manager2 identity read authorizes the first Inbox only after boo
   assert.equal(h.W.S.manager.id,7);assert.equal(renderedIds(h).length,200);
 });
 
+test('a stalled identity read offers retry and a late 401 cannot close the recovered session',async()=>{
+  const first=deferred(),retry=deferred(),timers=new Set();
+  const h=createHarness({inbox:true,earlyIdentity:()=>first.promise,clock:{
+    setTimeout(fn,ms){if(ms===20000)timers.add(fn);return fn},
+    clearTimeout(fn){timers.delete(fn)}
+  }});
+  h.setHook((url,r)=>r.action==='me'?retry.promise:null);
+  for(let i=1;i<=2;i++){
+    const boot=h.W.boot();
+    assert.equal(timers.size,1);[...timers][0]();await within(boot);
+    assert.equal(h.W.S.booting,false);assert.equal(h.W.S.authExpired,false);
+    assert.match(h.ids.get('inboxList').innerHTML,/managerStartupRetry/);
+    assert.equal(h.calls.length,i);
+  }
+  withRows(h);await h.W.boot();
+  first.resolve(response({},401));retry.resolve(response({},401));await new Promise(setImmediate);
+  assert.equal(h.W.S.authExpired,false);assert.equal(renderedIds(h).length,200);
+  assert.equal(timers.size,0);assertNoMutations(h);
+});
+
 test('early 401 opens recovery at boot and a fresh login can use the workspace',async()=>{
   const h=createHarness({inbox:true,earlyIdentity:()=>response({ok:false},401)});
   await new Promise(setImmediate);assert.equal(h.W.S.authExpired,false);

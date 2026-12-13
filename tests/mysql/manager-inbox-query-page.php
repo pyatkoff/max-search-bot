@@ -878,6 +878,33 @@ try {
         $longRestored=$measureLong();
         inboxNativeCheck('long-history frontier and deferred wait clock preserve exact native projections with each index variant',inboxNativeReadState($pdo)===$longBefore);
         echo 'LONG_MINE_QUERY_EXPERIMENT '.json_encode(['conversations'=>count($longIds),'messages_per_conversation'=>60,'baseline'=>$longBaseline,'sender_index'=>$longSender,'combined_indexes'=>$longCombined,'restored'=>$longRestored,'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+
+        // Put both clock sources on the first Waiting page. In 10000 the
+        // legacy reply at +60 covers the simultaneous request, leaving +61's
+        // inbound pending. In 10001 the last request itself is still pending.
+        $inboundAt=strtotime('2026-10-15 09:01:01 UTC');
+        $requestAt=strtotime('2026-10-15 09:01:02 UTC');
+        $pdo->exec("UPDATE messages SET created_at='2026-10-15 09:01:00' WHERE id=3000059");
+        $pdo->prepare('UPDATE messages SET metadata_json=? WHERE id=3000061')
+            ->execute([json_encode(ConversationRecordClock::stamp([],$inboundAt),JSON_THROW_ON_ERROR)]);
+        $pdo->prepare("UPDATE conversation_events SET payload_json=? WHERE conversation_id=10001 AND event_type='waiting_manager' ORDER BY id DESC LIMIT 1")
+            ->execute([json_encode(ConversationRecordClock::stamp([],$requestAt),JSON_THROW_ON_ERROR)]);
+        foreach(['list','counter'] as $projection){
+            $pdo->resetEvidence();
+            if($projection==='list')ManagerConversationService::listPipelineCandidates(7,'waiting','native-inbox');
+            else ManagerConversationService::queueCountRows(7,'waiting','native-inbox');
+            $runtime=str_replace('NOW()',$fixedNow,$pdo->listSql??'');$params=$pdo->listArgs;
+            $previous=str_replace($candidate,$legacy,$runtime,$replaced);
+            inboxNativeCheck("Waiting $projection uses the aggregate in filter and clock",$replaced===2&&!str_contains($runtime,$legacy));
+            $oldReads=inboxNativeKeyReads($pdo,$previous,$params);
+            $newReads=inboxNativeKeyReads($pdo,$runtime,$params);
+            inboxNativeCheck("Waiting $projection preserves all 200 raw rows and their order",count($oldReads['rows'])===200&&$oldReads['rows']===$newReads['rows']);
+            inboxNativeCheck("Waiting $projection orders pending inbound and request by their recorded clocks",
+                array_column(array_slice($newReads['rows'],0,2),'reply_wait_started_unix','id')===[10000=>$inboundAt,10001=>$requestAt]);
+            echo 'WAITING_QUERY_READS '.json_encode(['projection'=>$projection,'legacy'=>$oldReads['handler_read_key'],
+                'aggregate'=>$newReads['handler_read_key'],'production_speedup'=>null],JSON_THROW_ON_ERROR)."\n";
+        }
+        inboxNativeCheck('Waiting comparisons preserve all read cursors',inboxNativeReadState($pdo)===$longBefore);
     }
 
     echo 'EVIDENCE ' . json_encode(['scope'=>'synthetic_native_service_list','base_sha'=>'bc9d104b1f9619d5d6cbb0a7ee05dced06376abf',

@@ -46,8 +46,8 @@ function createJumpHarness(jumpSource) {
   const h=createHarness(),box=h.ids.get('messages'),frames=[],resizes=[],writes=[];
   h.document.activeElement=h.document.body;h.window.setTimeout=callback=>(callback(),0);
   h.W.S.current=101;box.scrollHeight=600;box.clientHeight=100;box.clientWidth=300;
-  let top=500;
-  Object.defineProperty(box,'scrollTop',{get:()=>top,set:value=>{
+  let top=500,reads=0;
+  Object.defineProperty(box,'scrollTop',{get:()=>{reads++;return top},set:value=>{
     top=Math.max(0,Math.min(value,box.scrollHeight-box.clientHeight));writes.push(top);
   }});
   box.getBoundingClientRect=()=>({top:0,bottom:box.clientHeight,left:0,right:300,width:300,height:box.clientHeight});
@@ -62,7 +62,7 @@ function createJumpHarness(jumpSource) {
   h.window.ResizeObserver=ResizeObserver;
   vm.runInNewContext(jumpSource,{window:h.window,document:h.document,MutationObserver,ResizeObserver},{filename:'workspace-v2-jump.js'});
   return {
-    box,J:h.window.WorkspaceV2Jump,writes,
+    box,J:h.window.WorkspaceV2Jump,writes,reads:()=>reads,
     wheel(deltaY){
       const event={deltaY,target:box};
       h.documentEvents.get('wheel')(event);
@@ -125,6 +125,12 @@ async function runSuite({historySource=canonicalHistory(),jumpSource=canonicalJu
 
   const rows=(first,last)=>Array.from({length:last-first+1},(_,i)=>message(first+i));
   const settleRecovery=()=>new Promise(resolve=>setImmediate(resolve));
+  test('a touch gesture samples the scroll offset once for the entire row snapshot',()=>{
+    const h=createJumpHarness(jumpSource),before=h.reads();
+    h.box.handlers.touchstart[0]({touches:[{clientY:100}]});
+    h.box.handlers.touchmove[0]({touches:[{clientY:105}]});
+    assert.equal(h.reads()-before,1);assert.deepEqual(h.writes,[]);
+  });
   test('upward wheel keeps reading intent through tiny native animation steps at the latest edge',()=>{
     for(const firstStep of [.25,1,2]){
       const h=createJumpHarness(jumpSource);assert.equal(h.J.isFollowingLatest(),true);
