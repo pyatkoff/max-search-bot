@@ -214,7 +214,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Keep only message IDs and the viewport offset across an explicit reload.
   function readingPosition(history) {
-    if (history.scrollHeight-history.clientHeight-history.scrollTop<=2) return null;
+    // Search or refresh can start before ResizeObserver sees a smaller viewport.
+    const scroll=history.scrollTop;
+    if (scroll===jumpState.pinnedAt || history.scrollHeight-history.clientHeight-scroll<=2) return null;
     const top=history.getBoundingClientRect().top;
     const bubbles=history.getElementsByTagName('article');
     // Bubbles are stacked in document order. Find the first one whose
@@ -283,7 +285,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function addHistoryJump(history,footer) {
     let firstAdded=null;
-    const state={boundary:null,searchOrigin:undefined,update,restore};
+    const state={boundary:null,searchOrigin:undefined,pinnedAt:null,update,restore};
     function restore(boundary,bubbles) {
       // IDs strictly increase, but the boundary message may have disappeared.
       const index=rendered.findIndex(message=>message.id>boundary);
@@ -308,11 +310,22 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (!chat.contains(history)) return;
       // Search scrolls temporarily and restores the reading position on close.
       if (state.searchOrigin!==undefined) {
+        state.pinnedAt=null;
         if (mark) syncMatch(history);
         if (!jump.hidden) jump.hidden=true;
         return;
       }
-      const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+      // A smaller viewport can hide the latest reply without a scroll event.
+      // Follow only from the previous bottom. A manual scroll may already
+      // have moved the reader even if its event has not been delivered yet.
+      const end=history.scrollHeight-history.clientHeight;
+      let top=history.scrollTop;
+      if (top===state.pinnedAt && end-top>2) {
+        history.scrollTop=end;
+        top=history.scrollTop;
+      }
+      const atEnd=end-top<=2;
+      state.pinnedAt=atEnd?top:null;
       if (firstAdded) {
         const rect=firstAdded.getBoundingClientRect();
         const visible=history.getBoundingClientRect().bottom-rect.top;
@@ -504,6 +517,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     footer.append(refresh);
     chat.append(footer);
     history.scrollTop=history.scrollHeight;
+    jumpState.update();
     if (page.matchMedia('(max-width: 700px)').matches
         && (doc.activeElement===doc.body || doc.activeElement===visible.get(selected))
         && !doc.querySelector('.m3-menu[open]')) {

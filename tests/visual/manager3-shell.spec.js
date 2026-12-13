@@ -601,6 +601,85 @@ async function slidePastWholeChat(page) {
     reply:id=>history.getByText('Реплика '+id,{exact:true})};
 }
 
+for (const control of ['search','refresh']) {
+  base('Manager3 chat resize immediately before '+control+' remembers the bottom',async({page})=>{
+    const {history,reply}=await slidePastWholeChat(page);
+    await expect(reply(40)).toBeInViewport();
+    await page.evaluate(control=>{
+      document.querySelector('main').style.height='380px';
+      document.querySelector(control==='search'?'.m3in-find-open':'.m3in-recheck').click();
+    },control);
+    if (control==='search') {
+      const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+      await input.fill('Реплика 10');
+      await expect(reply(10)).toBeInViewport();
+      await input.press('Escape');
+    }
+    await expect(reply(control==='search'?40:280)).toBeInViewport({timeout:1500});
+    await expect.poll(()=>history.evaluate(node=>node.scrollHeight-node.scrollTop-node.clientHeight),
+      {timeout:1500}).toBeLessThanOrEqual(2);
+    await expect(page.locator('.m3in-jump')).toBeHidden();
+    expect(await page.evaluate(()=>reads)).toEqual(control==='search'?[1]:[1,1]);
+  });
+}
+
+base('Manager3 chat resize follows the last line when earlier messages wrap',async({page})=>{
+  await openInbox(page,640);
+  await page.evaluate(()=>{
+    window.snapshot={messages:Array.from({length:20},(_,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'Какие варианты на конец июля есть с вылетом из Москвы? '+(i+1)}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  const history=page.locator('.m3in-history');
+  await expect(history.locator('article')).toHaveCount(20);
+  const before=await history.evaluate(node=>node.scrollHeight);
+  await page.setViewportSize({width:320,height:700});
+  await expect.poll(()=>history.evaluate(node=>node.scrollHeight)).toBeGreaterThan(before);
+  await expect.poll(()=>history.evaluate(node=>node.scrollHeight-node.scrollTop-node.clientHeight),
+    {timeout:1500}).toBeLessThanOrEqual(2);
+  await expect(page.locator('.m3in-jump')).toBeHidden();
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 chat resize keeps the latest reply visible until the reader scrolls away',async({page})=>{
+  const {history,reply}=await slidePastWholeChat(page);
+  const jump=page.locator('.m3in-jump');
+  await expect(reply(40)).toBeInViewport();
+  await page.setViewportSize({width:320,height:380});
+  await expect(reply(40)).toBeInViewport({timeout:1500});
+  await expect(jump).toBeHidden();
+  await page.setViewportSize({width:640,height:320});
+  await expect.poll(()=>history.evaluate(node=>node.scrollHeight-node.scrollTop-node.clientHeight),
+    {timeout:1500}).toBeLessThanOrEqual(2);
+  await page.setViewportSize({width:320,height:700});
+  await expect(jump).toBeHidden();
+  await reply(15).evaluate(node=>node.scrollIntoView({block:'center'}));
+  await expect(jump).toBeVisible();
+  await page.setViewportSize({width:320,height:500});
+  await expect(reply(15)).toBeInViewport();
+  await expect(jump).toBeVisible();
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
+base('Manager3 chat resize respects a scroll before its event and follows a new jump to the end',async({page})=>{
+  const {history,reply}=await slidePastWholeChat(page);
+  const jump=page.locator('.m3in-jump');
+  await expect(reply(40)).toBeInViewport();
+  await history.evaluate(node=>{
+    node.scrollTop=0;
+    document.querySelector('main').style.height='400px';
+  });
+  await expect(jump).toBeVisible({timeout:1500});
+  await expect(reply(1)).toBeInViewport();
+  await jump.click();
+  await expect(reply(40)).toBeInViewport();
+  await page.locator('main').evaluate(node=>node.style.height='300px');
+  await expect(jump).toBeHidden();
+  await expect.poll(()=>history.evaluate(node=>node.scrollHeight-node.scrollTop-node.clientHeight),
+    {timeout:1500}).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
+});
+
 for(const searching of [false,true]) {
   base('Manager3 refresh resumes at the first addition when only earlier replies survive'+(searching?' during search':''),async({page})=>{
     const {history,refresh,reply}=await slidePastWholeChat(page);
