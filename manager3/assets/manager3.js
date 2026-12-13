@@ -291,6 +291,8 @@
 
   let optionPreview=null;
   let closeAnswerPreview,clearFares;
+  let recheck;
+  function hideRecheck(){if(recheck)recheck.hidden=true}
   // One fictional pair of departures for Elena. No price text goes into her draft.
   function setupFares(options){
     const fares=document.getElementById('m3-fares');
@@ -369,6 +371,13 @@
   function setupIdea(){
     const empty=document.querySelector('.m3-ideas .m3-empty');
     if(!empty||!editor)return;
+    recheck=document.createElement('button');
+    recheck.type='button';
+    recheck.id='m3-recheck';
+    recheck.hidden=true;
+    recheck.textContent='Сверить';
+    recheck.setAttribute('aria-label','Сверить расчёт');
+    recheck.setAttribute('aria-controls','m3-fares');
     const card=document.createElement('article');
     card.className='m3-idea';
     const title=document.createElement('h2');
@@ -478,6 +487,7 @@
       openDraft('');
       if(activeThread!==id||editor.value!==draft||document.activeElement!==editor)return;
       enteringSelection=null;
+      recheck.hidden=false;
       justJumped=true;
       editor.setSelectionRange(start,start);
       revealCaret();
@@ -527,7 +537,7 @@
       check.textContent=reply.textContent='';
       reply.removeAttribute('aria-describedby');
     };
-    function showAnswer(){
+    function showAnswer(caret=null){
       if(!answer.open||answer.hidden||body.dataset.view!=='ideas'||card.hidden)return closeAnswerPreview();
       const {id,draft}=ideaContext();
       if(optionPreview?.id!==id||optionPreview.draft!==draft)return closeAnswerPreview();
@@ -550,9 +560,43 @@
       marks=[...reply.querySelectorAll('mark')];
       steps.hidden=!marks.length;
       prev.hidden=next.hidden=position.hidden=marks.length<2;
+      // Match the caret against the new text, never a saved index or amount.
+      if(caret!==null){
+        // A boundary belongs to the following phrase. Ignore trailing line breaks.
+        const point=draft.slice(0,caret).trimEnd().length;
+        const at=marks.findLastIndex(mark=>{
+          const start=Number(mark.dataset.start);
+          return start===caret||(start<=point&&point<=start+mark.textContent.length);
+        });
+        if(at>=0)index=at;
+      }
       focusPhrase(index);
     }
-    answer.addEventListener('toggle',showAnswer);
+    answer.addEventListener('toggle',()=>showAnswer());
+    onEditor('input',event=>{
+      // Replacing a final price can leave the last line clipped on small screens.
+      if(recheck.hidden||composing||event.isComposing||document.activeElement!==editor||
+        !(event.data?.length>1)||!event.inputType?.startsWith('insert')||editor.selectionStart!==editor.value.length)return;
+      editor.scrollTop=editor.scrollHeight;
+    });
+    onDraftAction(recheck,()=>editor.value,()=>{
+      if(recheck.hidden||!recheck.getClientRects().length||activeThread!=='2'||body.dataset.view!=='dialogues'||
+        composing||interruptedReplacement()||ideasOrigin)return;
+      const caret=editor.selectionDirection==='backward'?editor.selectionStart:editor.selectionEnd;
+      view('ideas');
+      if(!fares?.note()){
+        // The edit may have removed the last claim. Show the comparison alone.
+        const details=document.getElementById('m3-fares');
+        details.open=true;
+        details.tabIndex=-1;
+        details.focus({preventScroll:true});
+        details.scrollIntoView({block:'nearest'});
+        return;
+      }
+      answer.open=true;
+      showAnswer(caret);
+      reply.focus({preventScroll:true});
+    });
     const add=document.createElement('button');
     add.type='button';
     add.textContent='Добавить выбранное';
@@ -947,7 +991,7 @@
     function choose(index){
       const atEnd=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<=1;
       rememberSelection();
-      if(replyTo!==index)draftRevision++;
+      if(replyTo!==index){draftRevision++;hideRecheck()}
       replyTo=index;
       render();
       editor.focus({preventScroll:true});
@@ -999,6 +1043,7 @@
     toggle.setAttribute('aria-controls',editor.id);
     label.before(tools);
     tools.append(label,toggle);
+    if(recheck)toggle.before(recheck);
     function render(){
       toggle.textContent=expanded?'Свернуть':'Развернуть';
       toggle.setAttribute('aria-label',toggle.textContent+' редактор');
@@ -1063,6 +1108,7 @@
       pendingSelection=draft?.selection??null;
       if(pendingSelection)editor.setSelectionRange(...pendingSelection);
     }
+    hideRecheck();
     activeThread=next;
     renderReply?.();
   }
@@ -1083,7 +1129,7 @@
   function view(value,origin=null){
     if(!['dialogues','ideas'].includes(value))return;
     const previous=body.dataset.view;
-    if(previous!==value)draftRevision++;
+    if(previous!==value){draftRevision++;hideRecheck()}
     if(previous==='dialogues'&&value==='ideas'){
       rememberReadingPosition();
       // Navigation can precede blur. Let the IME commit before Ideas reads the draft.
@@ -1417,6 +1463,7 @@
     document.querySelector('.m3-search').hidden=false;
   }
   document.querySelector('.m3-back').addEventListener('click',()=>{
+    hideRecheck();
     rememberSelection();
     rememberReadingPosition();
     compactChatForEditor=false;
@@ -1446,6 +1493,7 @@
     pendingSelection=null;
     enteringSelection=null;
     resetThreadList?.();
+    hideRecheck();
     clearFares?.();
   });
 })();
