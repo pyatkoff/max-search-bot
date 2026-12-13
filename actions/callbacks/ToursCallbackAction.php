@@ -31,6 +31,13 @@ class ToursCallbackAction
 
     public static function handle(int $chatId, string $q, array $query): bool
     {
+        // The last check token can still be valid while a new pair of dates
+        // awaits clarification. Do not start the pre-results flow on that token.
+        if (($q === 'show_tours' || strpos($q, 'finish') === 0)
+            && class_exists('PendingMonthStore', false) && PendingMonthStore::requiresClarification($chatId)) {
+            MissingFieldQuestionService::send($chatId, 'date');
+            return true;
+        }
         if ($q === 'show_tours') {
             return self::handleShowTours($chatId, $q, $query);
         }

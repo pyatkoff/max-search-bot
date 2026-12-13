@@ -145,6 +145,21 @@ class DestinationResolver
         return $data;
     }
 
+    /** Remove the declined post hotel only; country, resort and a different explicit hotel survive. */
+    public static function clearRejectedHotel($chatId, string $hotelName): void
+    {
+        $place = self::getStored($chatId);
+        if (!is_string($place['hotel'] ?? null) || trim($place['hotel']) === '') return;
+        // Post headings omit the star suffix that can still be in the catalog.
+        $storedName = preg_replace('/\s*[1-5]\s*[★⭐*]\s*\z/u', '', $place['hotel']);
+        if (self::norm($storedName) !== self::norm($hotelName)) return;
+        $place['hotel'] = '';
+        $place['hotel_id'] = 0;
+        $place['hotel_matches'] = 0;
+        $place['hotel_ambiguous'] = false;
+        self::store($chatId, $place);
+    }
+
     public static function getStored($chatId) { $f=self::storeFile($chatId); if(!is_file($f)) return []; $d=json_decode((string)@file_get_contents($f),true); return is_array($d)?$d:[]; }
     public static function clear($chatId) { $f=self::storeFile($chatId); if(is_file($f)) @unlink($f); }
     private static function store($chatId,array $data) { @file_put_contents(self::storeFile($chatId),json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),LOCK_EX); }

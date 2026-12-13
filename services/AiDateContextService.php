@@ -8,7 +8,7 @@ require_once __DIR__ . '/../handlers/AiDateHandler.php';
  */
 class AiDateContextService
 {
-    /** A search day replaces a pending choice only after its canonical write is visible. */
+    /** A preview day unlocks the scalar search without narrowing the manager's brief. */
     public static function applyDepartureChoice($chatId, string $text, string $previous, string $missing): ?array
     {
         $choice = DateContextResolver::departureTurn($chatId, $text, $previous, $missing);
@@ -18,7 +18,14 @@ class AiDateContextService
                 || (MaxSearchApi::getSavedData($chatId)[MaxSearchApi::$statusDate] ?? '') !== $choice['date']) {
                 return ['ask'=>true];
             }
-            AiDateHandler::clear($chatId);
+            if (isset($choice['preview_for'])) {
+                $preview = $choice['preview_for'];
+                $preview['preview'] = $choice['date'];
+                PendingMonthStore::set($chatId, 0, 0, false, $preview);
+                if (PendingMonthStore::currentChoice($chatId, $choice['date']) !== $preview) return ['ask'=>true];
+            } else {
+                AiDateHandler::clear($chatId);
+            }
         }
         return $choice;
     }
@@ -41,7 +48,8 @@ class AiDateContextService
 
         if (!empty($resolved['date'])) {
             $params['date'] = $resolved['date'];
-        } elseif (!empty($resolved['month']) || !empty($resolved['ambiguous_months']) || PendingMonthStore::requiresClarification($chatId)) {
+        } elseif (!empty($resolved['month']) || !empty($resolved['ambiguous_months']) || PendingMonthStore::requiresClarification($chatId)
+            || isset(PendingMonthStore::get($chatId)['departure_choice']['preview'])) {
             $params['date'] = null;
         } elseif (!empty($params['date'])) {
             AiDateHandler::clear($chatId);

@@ -227,7 +227,8 @@ class ConversationStateRepository
     {
         $snapshot = self::contextMetadataSnapshot($chatId, $startStatus);
         if (!$snapshot) return [];
-        return ['start_id'=>$snapshot['start_id'], 'raw'=>$snapshot['raw'], 'budget'=>$snapshot['context']['budget']];
+        return ['start_id'=>$snapshot['start_id'], 'raw'=>$snapshot['raw'], 'budget'=>$snapshot['context']['budget']]
+            + array_intersect_key($snapshot['context'], ['pending_budget'=>true]);
     }
 
     public static function preferenceSnapshot($chatId, int $startStatus = 64): array
@@ -249,18 +250,26 @@ class ConversationStateRepository
         $snapshot = $update['snapshot'];
         $changes = $update['changes'];
         $current = self::budgetSnapshot($chatId, $startStatus);
-        if (!$current || $current !== $snapshot || $changes === []
-            || array_diff(array_keys($changes), ['budget.max','budget.currency','budget.basis']) !== []) return false;
-        foreach ($changes as $key=>$v) {
-            if ($key === 'budget.max' && $v !== null && TripBudgetPolicy::amount($v) === null) return false;
-            if ($key === 'budget.currency' && TripBudgetPolicy::currency($v) === null) return false;
-            if ($key === 'budget.basis' && !in_array($v, ['total','per_person'], true)) return false;
-        }
-        if (!array_key_exists('budget.max', $changes) && empty($current['budget']['max'])) return false;
+        if (!$current || $current !== $snapshot || $changes === []) return false;
         $metadata = TripContextMetadataPolicy::fromStartValue($current['raw']);
         if ($metadata === null) return false;
-        $metadata['budget'] = TripBudgetPolicy::apply($metadata['budget'], $changes);
-        $raw = TripContextMetadataPolicy::toStartValue($metadata);
+        if (array_keys($changes) === ['budget.pending']) {
+            if ($changes['budget.pending'] === null) unset($metadata['pending_budget']);
+            else $metadata['pending_budget'] = $changes['budget.pending'];
+        } else {
+            if (array_diff(array_keys($changes), ['budget.max','budget.currency','budget.basis']) !== []) return false;
+            foreach ($changes as $key=>$v) {
+                if ($key === 'budget.max' && $v !== null && TripBudgetPolicy::amount($v) === null) return false;
+                if ($key === 'budget.currency' && TripBudgetPolicy::currency($v) === null) return false;
+                if ($key === 'budget.basis' && !in_array($v, ['total','per_person'], true)) return false;
+            }
+            if (!array_key_exists('budget.max', $changes) && empty($current['budget']['max'])) return false;
+            $metadata['budget'] = TripBudgetPolicy::apply($metadata['budget'], $changes);
+            unset($metadata['pending_budget']);
+        }
+        try {
+            $raw = TripContextMetadataPolicy::toStartValue($metadata);
+        } catch (InvalidArgumentException $e) { return false; }
         if ($raw === (string)($current['raw'] ?? '')) return true;
         return MysqlDialogueStateRepository::compareStartValue($chatId, $startStatus, $current['start_id'], $current['raw'], $raw);
     }

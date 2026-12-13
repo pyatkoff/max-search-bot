@@ -158,7 +158,14 @@ $rows=static function(int $chat)use($pdo):array {
     $q=$pdo->prepare('SELECT * FROM runtime_dialogue_state WHERE chat_id=? ORDER BY id');
     $q->execute([(string)$chat]);return $q->fetchAll();
 };
-$clarification='Уточните, пожалуйста, единицу суммы и валюту, а также бюджет на всех или на человека. Напишите полную фразу, например: «до 120 тыс. рублей на всех». Пока бюджет не сохраняю; можно также перейти к турам или менеджеру кнопками в сообщении с параметрами.';
+$withoutPending=static function(array $rows): array {
+    foreach ($rows as &$row) if ((int)$row['status_id']===MaxSearchApi::$statusStart) {
+        $context=TripContextMetadataPolicy::fromStartValue($row['value_text']);
+        unset($context['pending_budget']);
+        $row['value_text']=TripContextMetadataPolicy::toStartValue($context);
+    }
+    return $rows;
+};
 foreach (['max','telegram'] as $index=>$platform) {
     $clarificationChat=-45010-$index;
     MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
@@ -171,8 +178,13 @@ foreach (['max','telegram'] as $index=>$platform) {
         MaxSearchApi::setEditMode($clarificationChat,$mode);
         $before=$rows($clarificationChat);$sentBefore=count($messenger->sent);
         $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-unitless-'.$mode,$text));
-        abCheck('unitless ceiling asks one full clarification: '.$platform.'/'.$mode,array_column(array_slice($messenger->sent,$sentBefore),1),[$clarification]);
-        abCheck('unitless ceiling changes no stored row or edit mode: '.$platform.'/'.$mode,[$rows($clarificationChat),MaxSearchApi::getEditMode($clarificationChat)],[$before,$mode]);
+        $amount=$mode===''?73:64;
+        abCheck('unitless ceiling asks one clarification: '.$platform.'/'.$mode,array_column(array_slice($messenger->sent,$sentBefore),1),
+            ["До $amount — в каких единицах и валюте? Это на всех или на человека?"]);
+        abCheck('unitless ceiling changes only the pending question: '.$platform.'/'.$mode,
+            [$withoutPending($rows($clarificationChat)),MaxSearchApi::getEditMode($clarificationChat),
+                ConversationStateRepository::contextMetadataSnapshot($clarificationChat)['context']['pending_budget']??null],
+            [$withoutPending($before),$mode,['amount'=>$amount]]);
         abCheck('original budget parser still rejects unitless ceiling: '.$platform.'/'.$mode,NeedValueResolver::resolve('budget',$text)['recognized'],false);
     }
     MaxSearchApi::setEditMode($clarificationChat,'');
@@ -186,7 +198,34 @@ foreach (['max','telegram'] as $index=>$platform) {
     $before=$rows($clarificationChat);$sentBefore=count($messenger->sent);
     $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-budget-skip','Не знаю'));
     abCheck('optional refusal keeps its original acknowledgement: '.$platform,str_contains(end($messenger->sent)[1],'бюджет пока не фиксируем'),true);
-    abCheck('optional refusal keeps exact rows and sends once: '.$platform,[$rows($clarificationChat),count($messenger->sent)],[$before,$sentBefore+1]);
+    abCheck('optional refusal clears only the pending question and sends once: '.$platform,
+        [$withoutPending($rows($clarificationChat)),count($messenger->sent),isset(ConversationStateRepository::contextMetadataSnapshot($clarificationChat)['context']['pending_budget'])],
+        [$withoutPending($before),$sentBefore+1,false]);
+    $say=static function(string $text) use($controller,$platform,$clarificationChat,$messenger):string {
+        $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-'.count($messenger->sent),$text));
+        return end($messenger->sent)[1];
+    };
+    $say('до 90');
+    $reply=$say('до 150 на всех');
+    abCheck('corrected figure keeps known basis and asks only for units: '.$platform,
+        [$reply,MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null],
+        ['До 150 на всех — в каких единицах и валюте указана сумма? Например, в тысячах рублей.',null]);
+    $reply=$say('тысяч рублей');
+    abCheck('unit alone confirms only the latest ceiling: '.$platform,
+        [MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,
+            str_contains($reply,'150 000 RUB на всех'),str_contains($reply,'пожелание'),str_contains($reply,'фильтр'),
+            isset(ConversationStateRepository::contextMetadataSnapshot($clarificationChat)['context']['pending_budget'])],
+        [['max'=>150000,'currency'=>'RUB','basis'=>'total','basis_source'=>'extracted'],true,true,true,false]);
+    $say('до 180 тысяч рублей на человека');
+    abCheck('per-person amount explicit: '.$platform,MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,
+        ['max'=>180000,'currency'=>'RUB','basis'=>'per_person','basis_source'=>'extracted']);
+    $reply=$say('до 260 тысяч рублей на всех');
+    abCheck('correction replaces both amount and basis: '.$platform,
+        [MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,str_contains($reply,'260 000 RUB на всех')],
+        [['max'=>260000,'currency'=>'RUB','basis'=>'total','basis_source'=>'extracted'],true]);
+    $say('бюджет до 150 на всех');
+    abCheck('unitless correction retains old applied budget until confirmed: '.$platform,
+        MaxSearchApi::getAiSearchContext($clarificationChat)['budget']['max']??null,260000);
     $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-budget-full','до 64 тыс. рублей на человека'));
     abCheck('full answer still persists through the real canonical owner: '.$platform,MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,['max'=>64000,'currency'=>'RUB','basis'=>'per_person','basis_source'=>'extracted']);
     abCheck('full budget keeps completed check status: '.$platform,(int)MaxSearchApi::getCurentStatus($clarificationChat),MaxSearchApi::$statusCheck);
@@ -197,6 +236,91 @@ foreach (['max','telegram'] as $index=>$platform) {
     $before=$rows($clarificationChat);$sentBefore=count($messenger->sent);
     abCheck('unitless answer outside optional check is not captured: '.$platform,AiBudgetHandler::handle($clarificationChat,'До73'),false);
     abCheck('ordinary AI budget handler remains read-only for unitless answer: '.$platform,[$rows($clarificationChat),count($messenger->sent)],[$before,$sentBefore]);
+    $year=(int)date('Y')+1;
+    try {
+        $reply=$say("04.04.{$year}–12.04.{$year} и до 260 тыс. руб. на всех");
+        $pending=PendingMonthStore::get($clarificationChat)['departure_choice']??[];
+        $ctx=MaxSearchApi::getAiSearchContext($clarificationChat);
+        abCheck('whole money clause leaves numeric period for clarification: '.$platform,
+            [$ctx['budget']??null, $ctx['date']??null, $pending['from']??null,$pending['to']??null,
+                str_contains($reply,'вернуться'),str_contains($reply,'любой день')],
+            [['max'=>260000,'currency'=>'RUB','basis'=>'total','basis_source'=>'extracted'],null,"04.04.$year","12.04.$year",true,true]);
+    } finally { PendingMonthStore::clear($clarificationChat); }
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusCheck);
+    try {
+        $reply=$say('04.04–12.04 и до 260 тыс. руб. на всех');
+        $pending=PendingMonthStore::get($clarificationChat)['departure_choice']??[];
+        $ctx=MaxSearchApi::getAiSearchContext($clarificationChat);
+        abCheck('check also separates unqualified dates from money: '.$platform,
+            [$ctx['budget']??null,$ctx['date']??null,substr($pending['from']??'',0,5),substr($pending['to']??'',0,5),
+                str_contains($reply,'вернуться'),str_contains($reply,'любой день')],
+            [['max'=>260000,'currency'=>'RUB','basis'=>'total','basis_source'=>'extracted'],null,'04.04','12.04',true,true]);
+    } finally { PendingMonthStore::clear($clarificationChat); }
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusCheck);
+    foreach ([MaxSearchApi::$statusCheck,MaxSearchApi::$statusAi] as $entry) {
+        foreach ([
+            ["4 или 6 апреля $year и до 260 тыс. руб. на всех", 'either', "06.04.$year", "04.04.$year или 06.04.$year"],
+            ["Вылет 4 апреля, возврат 12 апреля $year, бюджет 260 тыс. руб.", 'trip', "12.04.$year", "вернуться нужно 12.04.$year"],
+        ] as [$text,$kind,$end,$wording]) {
+            MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+            NeedApplicationService::applyParameters($clarificationChat,['city'=>'Самара','country'=>'Египет','adults'=>2,'children'=>0,'nights'=>'8','date'=>"05.04.$year"]);
+            MaxSearchApi::setStatus($clarificationChat,$entry);
+            try {
+                $reply=$say($text);
+                $pending=PendingMonthStore::get($clarificationChat)['departure_choice']??[];
+                $ctx=MaxSearchApi::getAiSearchContext($clarificationChat);
+                abCheck("mixed money and $kind keep both dates and suspend old preview: $platform/$entry",
+                    [$ctx['budget']['max']??null,$ctx['budget']['basis']??null,$ctx['date']??null,
+                        $pending['kind']??null,$pending['from']??null,$pending['to']??null,str_contains($reply,$wording)],
+                    [260000,'total',null,$kind,"04.04.$year",$end,true]);
+            } finally { PendingMonthStore::clear($clarificationChat); }
+        }
+    }
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusCheck);
+    $say('до 90 на человека');
+    $reply=$say('90 тыс. рублей');
+    abCheck('same figure with units keeps pending personal basis: '.$platform,
+        [MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,str_contains($reply,'90 000 RUB на человека')],
+        [['max'=>90000,'currency'=>'RUB','basis'=>'per_person','basis_source'=>'extracted'],true]);
+    $say('до 180 тысяч рублей на человека');
+    $say('до 260 на всех');
+    $reply=$say('до 260 тысяч рублей');
+    abCheck('same figure with units keeps pending total over old personal basis: '.$platform,
+        [MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,str_contains($reply,'260 000 RUB на всех')],
+        [['max'=>260000,'currency'=>'RUB','basis'=>'total','basis_source'=>'extracted'],true]);
+    $say('до 150 на человека');
+    $say('150 тыс. рублей на всех');
+    abCheck('explicit basis replaces pending basis on repeated amount: '.$platform,
+        MaxSearchApi::getAiSearchContext($clarificationChat)['budget']['basis']??null,'total');
+    $say('до 150 на человека');
+    $say('300 тыс. рублей');
+    abCheck('different figure does not inherit pending basis: '.$platform,
+        MaxSearchApi::getAiSearchContext($clarificationChat)['budget']['basis']??null,'total');
+    try {
+        $say('до 130 на человека');
+        $say("до 130 тыс. рублей и 4 или 6 апреля $year");
+        $ctx=MaxSearchApi::getAiSearchContext($clarificationChat);
+        abCheck('same figure preserves pending basis alongside new alternatives: '.$platform,
+            [$ctx['budget']??null,PendingMonthStore::get($clarificationChat)['departure_choice']['kind']??null],
+            [['max'=>130000,'currency'=>'RUB','basis'=>'per_person','basis_source'=>'extracted'],'either']);
+    } finally { PendingMonthStore::clear($clarificationChat); }
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusCheck);
+    $say('до 90');
+    $say('на человека');
+    $say('в тысячах рублей');
+    abCheck('scope and unit can arrive separately: '.$platform,MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,
+        ['max'=>90000,'currency'=>'RUB','basis'=>'per_person','basis_source'=>'extracted']);
+    $say('до 150 на всех');
+    $stale=ConversationStateRepository::budgetSnapshot($clarificationChat);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    abCheck('new start rejects stale pending amount and stale write: '.$platform,
+        [isset($stale['pending_budget']),AiBudgetHandler::handleCheck($clarificationChat,'тысяч рублей'),
+            ConversationStateRepository::applyBudget($clarificationChat,['snapshot'=>$stale,'changes'=>['budget.max'=>150000]])],
+        [true,false,false]);
     MaxSearchApi::setEditMode($clarificationChat,'');
     $pdo->prepare('DELETE FROM runtime_dialogue_state WHERE chat_id=?')->execute([(string)$clarificationChat]);
 }

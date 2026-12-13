@@ -62,14 +62,60 @@ class DateParser
         if (!preg_match('/\A\s*(?:с\s+)?'.$endpoint.'\.?\s*(?:[-–—]|по)\s*'.$endpoint.'\.?\s*\z/ui', $text, $m)) {
             return null;
         }
-        $crossYear = (int)$m[2] > (int)$m[5];
-        $year = self::normalizeYear($m[3], (int)$m[2]);
-        $endYear = !empty($m[6]) ? self::normalizeYear($m[6], (int)$m[5]) : $year + (int)$crossYear;
-        if ($m[3] === '' && !empty($m[6])) $year = $endYear - (int)$crossYear;
-        $from = self::buildDate((int)$m[1], (int)$m[2], $year);
-        $to = self::buildDate((int)$m[4], (int)$m[5], $endYear);
-        if ($from === '' || $to === '' || strtotime($to) < strtotime($from)) return [];
-        return $from === $to ? null : ['from'=>$from, 'to'=>$to, 'kind'=>'undecided'];
+        return self::twoDates((int)$m[1], (int)$m[2], $m[3], (int)$m[4], (int)$m[5], $m[6] ?? '', 'undecided');
+    }
+
+    /** Alternatives can be listed in either order. Only December/January implies a different year. */
+    private static function alternativeYearShift(int $first, int $second): int
+    {
+        return match ([$first, $second]) {
+            [12, 1] => 1,
+            [1, 12] => -1,
+            default => 0,
+        };
+    }
+
+    private static function twoDates(int $d1, int $m1, string $y1, int $d2, int $m2, string $y2, string $kind): ?array
+    {
+        $shift = $kind === 'either' ? self::alternativeYearShift($m1, $m2) : (int)($m1 > $m2);
+        if ($y1 === '' && ($y2 !== '' || $shift < 0)) {
+            $endYear = self::normalizeYear($y2, $m2);
+            $year = $endYear - $shift;
+        } else {
+            $year = self::normalizeYear($y1, $m1);
+            $endYear = $y2 !== '' ? self::normalizeYear($y2, $m2) : $year + $shift;
+        }
+        $from = self::buildDate($d1, $m1, $year);
+        $to = self::buildDate($d2, $m2, $endYear);
+        if ($from === '' || $to === '' || ($kind !== 'either' && strtotime($to) < strtotime($from))) return [];
+        if ($from === $to && $kind !== 'trip') return null;
+        return ['from'=>$from, 'to'=>$to, 'kind'=>$kind];
+    }
+
+    private static function monthAndYear(string $suffix): array
+    {
+        $parts = preg_split('/[.\/\s]+/u', ltrim($suffix, './ '), -1, PREG_SPLIT_NO_EMPTY);
+        $month = is_numeric($parts[0]) ? (int)$parts[0] : self::detectMonth($parts[0])['month'] ?? 0;
+        return [$month, $parts[1] ?? ''];
+    }
+
+    /** Whole date replies only. A shared month in "4 или 6 апреля" applies to both days. */
+    public static function departurePair(string $text): ?array
+    {
+        $month = '(?:'.implode('|', array_keys(self::MONTHS)).')[а-яё]*';
+        $suffix = '(?:[.\/]\d{1,2}(?:[.\/](?:20\d{2}|\d{2}))?|\s+'.$month.'(?:\s+20\d{2})?)';
+        $pattern = '/\A\s*(?:вылет\s+)?(?:с\s+)?(\d{1,2})('.$suffix.')?'
+            .'\s*(или|либо|[-–—]|по|,?\s*(?:возврат|возвращение|вернуться(?:\s+нужно)?|обратно))\s*'
+            .'(\d{1,2})('.$suffix.')[.!]?\s*\z/ui';
+        if (!preg_match($pattern, $text, $m)) return null;
+        $kind = match (self::lower(trim($m[3]))) {
+            'или', 'либо' => 'either',
+            '-', '–', '—', 'по' => 'undecided',
+            default => 'trip',
+        };
+        [$m1, $y1] = self::monthAndYear($m[2] ?: $m[5]);
+        [$m2, $y2] = self::monthAndYear($m[5]);
+        return self::twoDates((int)$m[1], $m1, $y1, (int)$m[4], $m2, $y2, $kind);
     }
 
     /** "Можно и" adds a discrete alternative. Never interpolate days between the two. */
@@ -104,7 +150,10 @@ class DateParser
         }
         if ($year === '') {
             $year = substr($from, 6);
-            if ($year !== substr($to, 6)) {
+            if ($from === $to) {
+                // "Можно и 3 января" adds to a single previously selected day.
+                $year = (string)((int)$year + self::alternativeYearShift((int)substr($from, 3, 2), $month));
+            } elseif ($year !== substr($to, 6)) {
                 if ($month === (int)substr($to, 3, 2)) $year = substr($to, 6);
                 elseif ($month !== (int)substr($from, 3, 2)) return '';
             }

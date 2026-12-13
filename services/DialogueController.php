@@ -102,8 +102,13 @@ class DialogueController
             && MaxSearchApi::getLastClaimForChat($chatId)) {
             return DialogueView::tourLinkHelp($chatId);
         }
-        // Budget is the only optional free-text clarification accepted on the
-        // completed check surface. Mixed text is deliberately not partially applied.
+        // Keep explicit window corrections on the same path after a preview.
+        // The budget handler also admits an explicit amount with a bounded date pair.
+        if ($status == MaxSearchApi::$statusCheck && MaxSearchApi::getEditMode($chatId) === ''
+            && AiMessageHandler::handleDepartureChoice($chatId, $plainText,
+                (string)(MaxSearchApi::getAiSearchContext($chatId)['date'] ?? ''), '')) {
+            return true;
+        }
         if ($status == MaxSearchApi::$statusCheck && AiBudgetHandler::handleCheck($chatId, $text)) {
             return true;
         }

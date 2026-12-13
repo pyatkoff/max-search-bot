@@ -16,6 +16,21 @@ require_once(__DIR__ . '/../services/SourceHandlingService.php');
 
 class AiMessageHandler
 {
+    public static function handleDepartureChoice($chatId, string $text, string $previous, string $firstMissing): bool
+    {
+        $choice = AiDateContextService::applyDepartureChoice($chatId, $text, $previous, $firstMissing);
+        if ($choice === null) return false;
+        if (!empty($choice['ask']) || !empty($choice['invalid'])) {
+            MissingFieldQuestionService::send($chatId, 'date', ['invalid_period'=>!empty($choice['invalid'])]);
+            return true;
+        }
+        if (!empty($choice['no_children'])) {
+            NeedApplicationService::applyParameters($chatId, ['children'=>0]);
+        }
+        NeedProgressionService::advance($chatId, ['source_need_applied'=>true]);
+        return true;
+    }
+
     public static function handle($message, $chat_id, $resolvedDeparture = false, ?array $missingBeforeTurn = null)
     {
                 $userText = trim((string)$message['text']);
@@ -67,18 +82,7 @@ class AiMessageHandler
                 }
                 $sourceQualification=SourceHandlingService::qualifyingTurn($chat_id);
 
-                $choice = AiDateContextService::applyDepartureChoice($chat_id, $userText, (string)($current['date'] ?? ''), $firstMissing);
-                if ($choice !== null) {
-                    if (!empty($choice['ask']) || !empty($choice['invalid'])) {
-                        MissingFieldQuestionService::send($chat_id, 'date', ['invalid_period'=>!empty($choice['invalid'])]);
-                        return;
-                    }
-                    if (!empty($choice['no_children'])) {
-                        NeedApplicationService::applyParameters($chat_id, ['children'=>0]);
-                    }
-                    NeedProgressionService::advance($chat_id, ['source_need_applied'=>true]);
-                    return;
-                }
+                if (self::handleDepartureChoice($chat_id, $userText, (string)($current['date'] ?? ''), $firstMissing)) return;
 
                 // The controller may already have confirmed this turn's
                 // departure. Wizard free-text enters here directly and must use

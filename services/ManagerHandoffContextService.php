@@ -13,11 +13,12 @@ class ManagerHandoffContextService
     {
         $state = TripStateService::fromLegacyAiContext($aiContext);
         // Panel only. Do not write a single inferred departure into the search.
-        if ($chatId !== null && !empty($aiContext['date_requires_clarification']) && empty($state['dates']['from'])) {
+        if ($chatId !== null && (!empty($aiContext['date_requires_clarification']) || !empty($state['dates']['from']))) {
             require_once __DIR__ . '/PendingMonthStore.php';
             require_once __DIR__ . '/NativeDateService.php';
-            $choice = PendingMonthStore::get($chatId)['departure_choice'] ?? null;
-            if ($choice && NativeDateService::isTodayOrFuture($choice['from']) && NativeDateService::isTodayOrFuture($choice['to'])) {
+            $choice = PendingMonthStore::currentChoice($chatId, $state['dates']['from'] ?? null);
+            if ($choice && (!empty($aiContext['date_requires_clarification']) || isset($choice['preview']))
+                && NativeDateService::isTodayOrFuture($choice['from']) && NativeDateService::isTodayOrFuture($choice['to'])) {
                 $state['dates']['departure_choice'] = $choice;
             }
         }
