@@ -3145,3 +3145,62 @@ test('Manager3 previews only new options for a long draft and forgets the text o
   await expect(result).toBeEmpty();
   expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
 });
+
+for(const width of [390,1440]){
+  test('Manager3 completes a polite request in place and preserves it in Ideas at '+width,async({page,m3Server})=>{
+    await page.setViewportSize({width,height:760});
+    const {unexpected,errors}=await setup(page,m3Server);
+    if(width===390)await thread(page,0).click();
+    const editor=page.locator('#m3-demo-draft');
+    const draft='Ирина, добрый день! Подскажите, пожалуйста, сколько лет';
+    const tail=' будет ребёнку на дату вылета?';
+    const beach='Пляж с пологим входом в море';
+    await editor.fill(draft);
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await page.getByRole('checkbox',{name:beach}).check();
+    const preview=page.locator('.m3-answer-preview');
+    await preview.locator('summary').click();
+    const final=draft+tail+'\n• '+beach;
+    await expect(preview.locator('p')).toHaveText(final,{timeout:1000});
+    await expect(editor).toHaveValue(draft);
+    await questionOptions(page).click();
+    expect(await editor.inputValue()).toBe(final);
+    await editor.press('Control+z');
+    await expect(editor).toHaveValue(draft);
+    const complete=page.getByRole('button',{name:'Дополнить вопрос',exact:true});
+    await expect(complete).toHaveText('…'+tail);
+    await editor.press('ArrowRight');
+    await expect(editor).toHaveValue(draft+tail);
+    await editor.press('Control+z');
+    await expect(editor).toHaveValue(draft);
+    await bounded(page);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+
+test('Manager3 keeps polite completions tied to the active recipient and question',async({page,m3Server})=>{
+  const {unexpected,errors}=await setup(page,m3Server);
+  const editor=page.locator('#m3-demo-draft');
+  const complete=page.getByRole('button',{name:'Дополнить вопрос',exact:true});
+  for(const line of ['Елена, подскажите, сколько лет','Ирина сказала, подскажите, сколько лет',
+    'Не подскажите, сколько лет','Подскажите, пожалуйста, ск','Подскажите, сколько\nлет',
+    'Ирина, подскажите, сколько лет будет ребёнку на дату вылета.\nСколько лет']){
+    await editor.fill(line);
+    expect(await complete.isVisible(),line).toBe(false);
+  }
+  for(const [id,start,end] of [
+    [0,'Скажите, сколько лет',' будет ребёнку на дату вылета?'],
+    [0,'Ирина, подскажите, сколько лет',' будет ребёнку на дату вылета?'],
+    [1,'Подскажите пожалуйста,\u00a0 из какого',' города планируете вылет?'],
+    [2,'Уточните, пожалуйста, СКОЛЬКО минут',' готовы идти до пляжа?']
+  ]){
+    await thread(page,id).click();
+    await editor.fill(start);
+    await expect(complete).toHaveText('…'+end,{timeout:1000});
+    await complete.click();
+    await expect(editor).toHaveValue(start+end);
+    await editor.press('Control+z');
+    await expect(editor).toHaveValue(start);
+  }
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});

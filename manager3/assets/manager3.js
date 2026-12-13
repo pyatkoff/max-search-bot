@@ -203,8 +203,9 @@
     return false;
   }
 
-  // Only skip an explicit greeting or the selected recipient's form of address.
-  // Searching for a prefix anywhere would also complete reported speech.
+  // Match only a direct question, optionally after a greeting or the
+  // current recipient's name. Leave the manager's original wording untouched.
+  const requestIntro=/^(?:подскажите|скажите|уточните)(?:,? пожалуйста)?, /u;
   const greeting=/^(?:(\p{L}+), )?(?:здравствуйте|доброе утро|добрый день|добрый вечер)(?:, (\p{L}+))?[!.] /u;
   function questionLine(text,id){
     let line=text.replace(/^ /,'');
@@ -217,7 +218,7 @@
         if((before&&after)||(addressed&&addressed!==name))return '';
         line=line.slice(match[0].length);
       }else if(line.startsWith(name+', '))line=line.slice(name.length+2);
-      else return '';
+      return line.replace(requestIntro,'');
     }
     return line;
   }
