@@ -8,6 +8,7 @@ require_once __DIR__.'/InternalOwnerDialogueScope.php';
 require_once __DIR__.'/ManagerDraftPilotCollector.php';
 require_once __DIR__.'/ManagerPreparationEligibility.php';
 require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
+require_once __DIR__.'/ManagerDraftMaterialBudget.php';
 require_once __DIR__.'/ManagerPreparedInputService.php';
 require_once __DIR__.'/ManagerAiReplyAdmission.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
@@ -175,9 +176,10 @@ final class ManagerPreparedReplyService
     }
 
     /** Rows come from the canonical bounded collector, but all bindings are rechecked here. */
-    public static function enqueue(array $candidateRows, bool $renewExpired = false, bool $automatic = false): array
+    public static function enqueue(array $candidateRows, bool $renewExpired = false, bool $automatic = false, bool $captureCurrent = false): array
     {
-        if (!array_is_list($candidateRows) || count($candidateRows) > self::MAX_BATCH) return self::failure('invalid_batch');
+        if (!array_is_list($candidateRows) || count($candidateRows) > self::MAX_BATCH
+            || ($captureCurrent && (!$automatic || count($candidateRows)!==1))) return self::failure('invalid_batch');
         $out = ['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0,'job_ids'=>[]];
         try {
             $pdo = ConversationDb::connection();
@@ -188,8 +190,8 @@ final class ManagerPreparedReplyService
                 $revision = is_array($candidate) ? ($candidate['revision'] ?? $candidate['context_revision'] ?? null) : null;
                 $latest = is_array($candidate) ? ($candidate['latest_message_id'] ?? null) : null;
                 $project = is_array($candidate) ? ($candidate['project_key'] ?? null) : null;
-                if (!is_int($cid) || $cid <= 0 || !is_int($actor) || $actor < 0 || !self::revision($revision)
-                    || !is_int($latest) || $latest <= 0 || !self::project($project)
+                if (!is_int($cid) || $cid <= 0 || !is_int($actor) || $actor < 0
+                    || (!$captureCurrent && (!self::revision($revision) || !is_int($latest) || $latest <= 0)) || !self::project($project)
                     || $project !== ProjectConfig::projectId()) { ++$out['skipped']; continue; }
                 if(self::projectFor($pdo,$cid,$actor)!==$project){++$out['skipped'];continue;}
                 $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
@@ -202,14 +204,27 @@ final class ManagerPreparedReplyService
                 $input=$source['revision'];
                 $handled=$automatic?null:ManagerPreparationEligibility::handled($pdo,$cid,$actor,$project,$input);
                 if($handled!==null){++$out['existing'];$out['job_ids'][]=$handled;continue;}
+                $automaticId = $automatic ? self::automaticJobId($cid, $source['id']) : null;
+                if ($captureCurrent && self::load($pdo, $automaticId) !== null) {
+                    if (ManagerPreparationEligibility::source($pdo, $cid) !== $source
+                        || self::projectFor($pdo, $cid, $actor) !== $project
+                        || ManagerPreparationPolicy::effective($pdo, $actor, $cid, $project) !== $policy) {
+                        ++$out['skipped']; continue;
+                    }
+                    ++$out['existing']; $out['job_ids'][] = $automaticId; continue;
+                }
                 $snapshot = ManagerAiDraftContextService::preparationSnapshot($cid, $actor);
+                if($captureCurrent){
+                    if(ManagerPreparationEligibility::source($pdo,$cid)!==$source){++$out['skipped'];continue;}
+                    $revision=$snapshot['revision']??null;
+                    $latest=$snapshot['latest_message_id']??null;
+                }
                 if (!self::matches($snapshot, $revision, $latest) || self::projectFor($pdo, $cid, $actor) !== $project) {
                     ++$out['skipped']; continue;
                 }
                 $instruction = self::instructionRevision();
-                $id = hash('sha256', json_encode(['manager_prepared_reply_v1',$cid,$actor,$project,$revision,$instruction], JSON_THROW_ON_ERROR));
+                $id = $automaticId ?? hash('sha256', json_encode(['manager_prepared_reply_v1',$cid,$actor,$project,$revision,$instruction], JSON_THROW_ON_ERROR));
                 if($automatic){
-                    $id=self::automaticJobId($cid,$source['id']);
                     if(self::load($pdo,$id)!==null){++$out['existing'];$out['job_ids'][]=$id;continue;}
                 }elseif($policy['binding']!==null)$id=hash('sha256',json_encode(['manager_prepared_policy_v1',$id,$policy['binding']],JSON_THROW_ON_ERROR));
                 // A renewal is a new immutable work item, never an overwrite of
@@ -420,7 +435,7 @@ final class ManagerPreparedReplyService
     }
 
     /** Canonical authorization is repeated before exposing each private context. */
-    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false): array
+    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false, bool $fast = false): array
     {
         try {
             $pdo = ConversationDb::connection();
@@ -432,10 +447,11 @@ final class ManagerPreparedReplyService
             $knowledge = $snapshot['company_knowledge'];
             // Only this explicit context read may fetch supported public cards.
             // snapshotFor has already committed its short read-only transaction.
+            $budget = $automatic && $fast ? new ManagerDraftMaterialBudget() : null;
             $input = ManagerAiDraftService::prepareInput($snapshot['context'], $knowledge,
-                static fn(): ManagerSelectionSnapshot => ManagerSelectionSnapshot::read($snapshot, $selectionTransport),
+                static fn(): ManagerSelectionSnapshot => ManagerSelectionSnapshot::read($snapshot, $selectionTransport, $budget),
                 $snapshot['reference_context'] ?? null,
-                isset($snapshot['photo_context'])?static fn(array $context):?array=>$snapshot['photo_context']->read($context):null);
+                isset($snapshot['photo_context'])?static fn(array $context):?array=>$snapshot['photo_context']->read($context, budget:$budget):null);
             if (isset($input['error'])) return self::failure('context_unavailable');
             // Network I/O must not expose a now-revoked/edited/expired job.
             $fresh = self::load($pdo, $jobId);
@@ -536,13 +552,18 @@ final class ManagerPreparedReplyService
         if(!$input||($expected>0&&(int)$input['id']!==$expected))return null;
         $metadata=json_decode($input['metadata_json']??'',true,32);
         $quiet=$metadata['_ghost_quiet_ms']??null;
-        if(!in_array($quiet,[1000,2500],true))$quiet=$input['status']==='waiting_manager'?2500:1000;
+        if(!in_array($quiet,[ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS,1000,2500],true)){
+            // Existing rows without a recognized stamp keep their historical fallback.
+            $quiet=$input['status']==='waiting_manager'?2500:1000;
+        }
         $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($input['metadata_json']);
         $seconds=ConversationRecordClock::read($input['metadata_json']);
         // For old second-only records use the latest possible instant in the second.
         $recorded=$clock['recorded_ms']??($seconds===null?null:($seconds+1)*1000);
         $remaining=$recorded===null?0:max(0,$recorded+$quiet-(int)(microtime(true)*1000));
-        return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock];
+        return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock,
+            'series_end_ms'=>$clock===null?null:$clock['recorded_ms']+$quiet,
+            'queue_lane'=>$input['status']==='waiting_manager'?'waiting':'mine'];
     }
 
     /** Claim once even if two APP processes observe the same pending row. */

@@ -220,7 +220,7 @@ manifestCheck('deployment aggregate always requires all three source-check resul
 manifestCheck('production synchronization still requires successful verification',
     preg_match('/^    needs: deploy$/m', $verifyJob) === 1
     && preg_match('/^    (?:if|continue-on-error):/m', $verifyJob) === 0
-    && str_contains($deployment, "concurrency:\n  group: \${{ startsWith(github.ref, 'refs/heads/manager2-release/pr-') && 'manager2-release-routing' || 'production-deploy' }}\n  cancel-in-progress: false"));
+    && str_contains($deployment, "concurrency:\n  group: production-deploy\n  cancel-in-progress: false"));
 
 $gateInputs = [
     'INVENTORY_RESULT' => 'verify-inventory',

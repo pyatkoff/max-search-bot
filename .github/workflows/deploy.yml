@@ -2,7 +2,7 @@ name: Deploy production
 
 on:
   push:
-    branches: [main, 'manager2-release/pr-*']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,57 +12,10 @@ permissions:
   issues: read
 
 concurrency:
-  group: ${{ startsWith(github.ref, 'refs/heads/manager2-release/pr-') && 'manager2-release-routing' || 'production-deploy' }}
+  group: production-deploy
   cancel-in-progress: false
 
 jobs:
-  manager2-source:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/manager2-release/pr-') && github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      pr: ${{ steps.source.outputs.pr }}
-      core: ${{ steps.source.outputs.core }}
-    steps:
-      - name: Bind and classify the Manager2 candidate
-        id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF" =~ ^refs/heads/manager2-release/pr-([1-9][0-9]{0,8})$ ]]
-          pr="${BASH_REMATCH[1]}"
-          repo="repos/$GITHUB_REPOSITORY"
-          core="$(gh api "$repo/git/ref/heads/main" --jq .object.sha)"
-          [[ "$core" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
-          gh api "$repo/pulls/$pr" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg core "$core" --arg sha "$GITHUB_SHA" '
-            .state=="open" and .draft==false and .head.repo.full_name==$repo and .head.sha==$sha
-            and .base.repo.full_name==$repo and .base.ref=="main" and .base.sha==$core' >/dev/null
-          gh api "$repo/compare/$core...$GITHUB_SHA" | jq -e '
-            .status=="ahead" and (.files|type)=="array" and (.files|length)>0 and (.files|length)<=5
-            and all(.files[]; .status=="modified" and
-              (.filename | IN("manager2/assets/admin.css", "manager2/assets/manager2.css",
-                "manager2/assets/manager2.js", "manager2/assets/reply-editor.js", "manager2/assets/request-profile-panel.js")))' >/dev/null
-          printf 'pr=%s\ncore=%s\n' "$pr" "$core" >> "$GITHUB_OUTPUT"
-
-  manager2-package:
-    needs: manager2-source
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/manager2-ui-package.yml
-    with:
-      action: package
-      core_sha: ${{ needs.manager2-source.outputs.core }}
-      pr_number: ${{ needs.manager2-source.outputs.pr }}
-      source_sha: ${{ github.sha }}
-
   verify-syntax:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -325,6 +278,11 @@ jobs:
             # PR1704 failed before sync. The earlier PR1702 checkout still needs verification.
             test "$EXPECTED_CHECKOUT_SHA" = 32155b9eb2c8606b61554951bfdc988d70bbcb39
             bash tools/check_public_runtime_log_fence.sh structured_events.log
+          elif [[ "$PREVIOUS_MAIN_SHA" == 6aaeb068045b6135ffc21f53e92fa115b6939172 || "$EXPECTED_CHECKOUT_SHA" == 6aaeb068045b6135ffc21f53e92fa115b6939172 ]]; then
+            # PR1991 stopped after checkout. Only the checked successor can continue.
+            test "$PREVIOUS_MAIN_SHA" = 6aaeb068045b6135ffc21f53e92fa115b6939172
+            test "$EXPECTED_CHECKOUT_SHA" = 6aaeb068045b6135ffc21f53e92fa115b6939172
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
           elif [[ "$PREVIOUS_MAIN_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 || "$PREVIOUS_MAIN_SHA" == 59e30626a95fb2ec03a2bffa1c426d3211237b98 || "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
             case "$PREVIOUS_MAIN_SHA" in
               507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1|59e30626a95fb2ec03a2bffa1c426d3211237b98) ;;
@@ -401,6 +359,14 @@ jobs:
             exit 1
           fi
           PR1702_CHECKOUT
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == 6aaeb068045b6135ffc21f53e92fa115b6939172 ]]; then
+              cat <<'PR1991_CHECKOUT'
+          cd /var/www/anytoour/data/www/app.anytoour.ru
+          if [[ "$(git rev-parse HEAD)" != 6aaeb068045b6135ffc21f53e92fa115b6939172 ]]; then
+            echo 'PR1991 predecessor checkout changed' >&2
+            exit 1
+          fi
+          PR1991_CHECKOUT
             elif [[ "$EXPECTED_CHECKOUT_SHA" == 507c25cd1ac3232d7e451d3c72d0cfa46d4a13a1 ]]; then
               cat <<'PR1918_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru

@@ -125,6 +125,15 @@ $pdo->failGhostRouting = false;
 $saved = $pdo->query("SELECT metadata_json FROM messages WHERE channel='telegram' AND external_message_id='92'")->fetchAll(PDO::FETCH_COLUMN);
 erCheck('ordinary Telegram input is durably recorded with the canonical clock despite Ghost Text failure',
     count($saved)===1 && ConversationRecordClock::read($saved[0])!==null && !str_contains($saved[0],'_ghost_quiet_ms'));
+foreach ([['waiting_manager',null,'93'],['manager',7,'94']] as [$lane,$manager,$message]) {
+    $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')->execute([$lane,$manager,$tgId]);
+    $ordinary['message_id']=$message;
+    $stored=ConversationRecorder::inbound($ordinary);
+    $receipt=$pdo->prepare("SELECT metadata_json FROM messages WHERE channel='telegram' AND external_message_id=?");
+    $receipt->execute([$message]);
+    $metadata=json_decode((string)$receipt->fetchColumn(),true,32,JSON_THROW_ON_ERROR);
+    erCheck('new Ghost Text input stores a 300 ms quiet window in '.$lane,$stored&&($metadata['_ghost_quiet_ms']??null)===300);
+}
 
 $web=WebsiteIncomingAdapter::fromPayload(['action'=>'start','message_id'=>'web-entry-1','attribution'=>['region_id'=>'00054']],'synthetic-web-session',9001003);
 $web['source_key']='web:fixture';ConversationRecorder::inbound($web);

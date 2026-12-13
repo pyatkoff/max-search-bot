@@ -263,6 +263,7 @@ return [
         'node tests/run_manager_service_action_behavior_regression.js',
         'node tests/run_manager_task_feedback_behavior_regression.js',
         'php tests/run_manager2_session_isolation_regression.php',
+        'php tests/run_manager3_preview_regression.php',
         'php tests/run_manager_request_regression.php',
         'php tests/run_manager_handoff_journey_context_regression.php',
         'php tests/run_handoff_policy_inventory_regression.php',

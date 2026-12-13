@@ -27,6 +27,7 @@ Canonical direction for recognized needs:
 New website integrations should use `/max-search/web-consultant/` URLs. Keep shared AI, dialogue, search, handoff and persistence rules outside the UI module.
 
 ### Manager / sales
+- `manager3/` — closed, synthetic M3.1 presentation (not a production workspace); `/manager/manager3-preview.php` is the canonical-session admission route. `services/Manager3PreviewAccess.php` and `Manager3WorkspaceAssets.php` own only preview admission and static reads. See [Manager3](../manager3/README.md).
 - `manager/index.php` — canonical production Manager Workspace V2 shell and the single visible workspace entrypoint;
 - `manager/admin.php`, `manager/routing.php` and Manager endpoints — supporting manager/admin surfaces that are being split and moved onto shared interface boundaries incrementally;
 - `manager/assets/workspace-v2-*` — V2 Inbox, Conversation, Lead Card, Pipeline, Media, Tasks, Notifications, Kanban and mobile modules;

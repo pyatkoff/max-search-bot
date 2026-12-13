@@ -73,6 +73,25 @@ function aiDraftRespondManual(array $result,int $cid,int $actor,string $csrf,arr
         'admission'=>ManagerAiReplyAdmission::unavailable(),'promise_candidates'=>ManagerPromiseCandidates::project($result,$after)]);
 }
 
+function aiDraftCanAuditGhost(?array $manager,array $snapshot): bool
+{
+    // Both reads use the current account and server-side project grants.
+    // The prepared-reply reader verifies the open assignment or waiting queue.
+    $viewer=(int)($manager['id']??0);
+    return $viewer>0&&($snapshot['viewer_id']??null)===$viewer&&($snapshot['owner_id']??-1)>=0
+        &&$snapshot['owner_id']!==$viewer&&(int)($manager['is_active']??0)===1
+        &&ManagerAuthService::isAdmin($manager)&&!empty($snapshot['owner_read'])&&!empty($snapshot['supervisor_read'])
+        &&($snapshot['project_key']??null)==='anytour'&&is_array($manager['projects']??null)
+        &&in_array('anytour',array_column($manager['projects'],'project_key'),true);
+}
+
+/** The ordinary AI panel may still show non-Ghost recommendations and manual work. */
+function aiDraftForeignGhost(bool $supervisor,array $prepared): bool
+{
+    return $supervisor&&($prepared['preparation_source']??null)==='manager2_automatic'
+        &&!empty($prepared['proposal']['should_draft']);
+}
+
 $generationLocked=false;
 try {
     // The normal auth chain has a legacy project UPSERT. This readiness check
@@ -85,6 +104,8 @@ try {
     if (!in_array($action,['generate','validate','prepared','prepared_status','prepared_preview','ensure_prepared'],true)) {
         aiDraftRespond(['ok'=>false,'error'=>'unknown_action']);
     }
+    $audit=array_key_exists('ghost_audit',$data);
+    if($audit&&($action!=='prepared_status'||$data['ghost_audit']!==true))aiDraftRespond(['ok'=>false,'error'=>'invalid_request']);
     $cid = $data['conversation_id'] ?? null;
     $expectedLatest = $data['latest_message_id'] ?? null;
     if (!is_int($cid) || $cid <= 0 || !is_int($expectedLatest) || $expectedLatest < 0) {
@@ -99,6 +120,23 @@ try {
     if($supervisor&&$action==='validate')aiDraftRespond(['ok'=>false,'error'=>'forbidden']);
     if ($expectedLatest !== $before['latest_message_id']) {
         aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+    }
+    if($audit){
+        if(!aiDraftCanAuditGhost($manager,$before))aiDraftRespond(['ok'=>false,'error'=>'forbidden']);
+        session_write_close();
+        require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+        $ghost=ManagerAutomaticDraftService::auditSuggestion($cid,$before);
+        ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
+        $after=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
+        if(empty($after['ok']))aiDraftRespond($after);
+        if(!aiDraftCanAuditGhost(ManagerAuthService::byId($actor),$after))aiDraftRespond(['ok'=>false,'error'=>'forbidden']);
+        if($owner!==$after['owner_id']||$expectedLatest!==$after['latest_message_id']
+            ||!hash_equals($before['revision'],$after['revision'])
+            ||$before['viewer_access_revision']!==$after['viewer_access_revision'])aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+        // No job ID, feedback identity or pending hint leaves the read-only path.
+        $text=$ghost!==null&&$ghost['expires_at']>gmdate('Y-m-d H:i:s')
+            ?array_intersect_key($ghost,array_flip(['state','draft','latest_message_id','last_tourist_message_id','expires_at'])):null;
+        aiDraftRespond(['ok'=>true,'prepared'=>false,'automatic_preparation'=>false,'ghost_audit'=>$text]);
     }
     $automaticPreparation = !$supervisor || !empty($before['owner_read']);
     $automaticRead=in_array($action,['ensure_prepared','prepared_status','prepared_preview'],true);
@@ -152,6 +190,9 @@ try {
             $access=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
             if(empty($access['ok']))aiDraftRespond($access);
             if(!hash_equals($before['revision'],$access['revision'])||($access['viewer_access_revision']??null)!==($before['viewer_access_revision']??null))aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+        }
+        if(aiDraftForeignGhost($supervisor,$prepared)){
+            aiDraftRespond(['ok'=>true,'prepared'=>false,'automatic_preparation'=>false]);
         }
         if ($action === 'prepared_status') {
             // Same canonical freshness/ownership/expiry checks, without returning
@@ -234,7 +275,7 @@ try {
     if (in_array($preferredRead,['preview','explicit'],true)) {
         $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$preferredRead==='preview');
         $existing=$prepared['proposal']??[];
-        if (!empty($prepared['prepared'])&&(!empty($existing['should_draft'])||($existing['next_action']??null)==='no_contact')) {
+        if (!aiDraftForeignGhost($supervisor,$prepared)&&!empty($prepared['prepared'])&&(!empty($existing['should_draft'])||($existing['next_action']??null)==='no_contact')) {
             aiDraftRespondPreparation('ready',$cid,$actor,(string)$data['csrf'],$before,$projection);
         }
     }

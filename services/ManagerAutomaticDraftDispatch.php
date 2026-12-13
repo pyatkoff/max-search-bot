@@ -3,15 +3,18 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ConversationRecordClock.php';
+require_once __DIR__.'/ManagerGhostTriggerLatency.php';
 
 /** Schedule the APP worker without loading model clients into the webhook. */
 final class ManagerAutomaticDraftDispatch
 {
+    public const INBOUND_QUIET_MS = 300;
+
     private static ?array $inbound = null;
 
-    public static function rememberInbound(int $conversationId,int $messageId): void
+    public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status): void
     {
-        self::$inbound = [$conversationId,$messageId];
+        self::$inbound = [$conversationId,$messageId,$savedMs,match($status){'manager'=>'mine','waiting_manager'=>'waiting',default=>null}];
     }
 
     /** High-resolution server stamps for the native webhook latency measurement. */
@@ -31,24 +34,51 @@ final class ManagerAutomaticDraftDispatch
         return ['received_ms'=>$clock[0],'recorded_ms'=>$clock[1]];
     }
 
-    /** Called at the provider ACK, with only the committed conversation ID retained. */
+    /** A routed message may start while the existing manager push is still being delivered. */
+    public static function beforeManagerPush(int $conversationId): void
+    {
+        if (PHP_SAPI === 'cli' || self::$inbound === null || self::$inbound[0] !== $conversationId) return;
+        self::startInbound();
+    }
+
+    /** Flush the ACK before other work, then start any input routed later in the webhook. */
     public static function afterResponse(bool $flushForOtherWork = false): void
+    {
+        if (self::$inbound === null && !$flushForOtherWork) return;
+        try {
+            if (function_exists('fastcgi_finish_request')) {
+                if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+                fastcgi_finish_request();
+            }
+        } catch (Throwable $ignored) {
+            // A response flush failure does not invalidate the committed input.
+        }
+        if (PHP_SAPI !== 'cli') self::startInbound();
+    }
+
+    private static function startInbound(): void
     {
         $inbound = self::$inbound;
         self::$inbound = null;
-        if (($inbound === null && !$flushForOtherWork) || !function_exists('fastcgi_finish_request')) return;
+        if ($inbound === null) return;
         try {
-            if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
-            if (fastcgi_finish_request() && $inbound !== null) self::dispatch(...$inbound);
+            self::dispatch(...$inbound);
         } catch (Throwable $ignored) {
             // The minute worker can use the committed input if the event path fails.
         }
     }
 
-    public static function dispatch(int $conversationId,int $messageId=0): void
+    public static function dispatch(int $conversationId,int $messageId=0,?int $savedMs=null,?string $lane=null): void
     {
-        if ($conversationId < 1 || $messageId < 0 || !is_executable('/usr/bin/php') || !function_exists('exec')) return;
+        if ($conversationId < 1 || $messageId < 0) return;
+        $canLaunch=is_executable('/usr/bin/php')&&function_exists('exec');
         $script = escapeshellarg(dirname(__DIR__).'/tools/manager_prepared_replies.php');
-        @exec('/usr/bin/php '.$script.' open '.$conversationId.' '.$messageId.' </dev/null >/dev/null 2>&1 &');
+        $attempt=$savedMs!==null&&$messageId>0?ManagerGhostTriggerLatency::now():null;
+        try {
+            if($canLaunch)@exec('/usr/bin/php '.$script.' open '.$conversationId.' '.$messageId
+                .($attempt===null?'':' '.$attempt).' </dev/null >/dev/null 2>&1 &');
+        } finally {
+            if($attempt!==null)ManagerGhostTriggerLatency::attempt($messageId,'event',$attempt,saved:$savedMs,lane:$lane);
+        }
     }
 }

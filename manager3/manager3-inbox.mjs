@@ -1,0 +1,238 @@
+import {createManager3Reader,bindManager3Lifetime} from './manager3-reader.mjs';
+import {watchManagerSession} from './manager3-session.mjs';
+
+const channel = {max:'MAX', website:'Сайт', telegram:'Telegram'};
+const sender = {manager:'Менеджер',customer:'Клиент',bot:'Бот',ai:'Ассистент',system:'Событие',other:'Сообщение'};
+const normalize = s => s.toLocaleLowerCase('ru').replaceAll('ё','е').trim();
+
+// Subscribe before the first request. Tests and offline demos can provide a synchronous source.
+export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,sessionEvents,connect}) {
+  const doc=root.ownerDocument, page=doc.defaultView;
+  function el(tag,cls,value) {
+    const node=doc.createElement(tag);
+    node.className=cls;
+    if (value !== undefined) node.textContent=value;
+    return node;
+  }
+  function button(cls,label,run) {
+    const node=el('button',cls,label);
+    node.type='button';
+    node.addEventListener('click',run);
+    return node;
+  }
+  const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
+  const bar=el('header','m3in-bar'), title=el('h1','','Диалоги');
+  const reload=button('m3in-refresh','Обновить',()=>loadList());
+  bar.append(title,reload);
+  const search=el('input','m3in-search');
+  search.type='search';
+  search.autocomplete='off';
+  search.placeholder='Поиск по имени и сообщению';
+  search.setAttribute('aria-label','Поиск по загруженным диалогам');
+  const notice=el('p','m3in-notice'), list=el('div','m3in-list');
+  notice.setAttribute('role','status');
+  side.append(bar,search,notice,list);
+  chat.setAttribute('aria-label','Переписка');
+  shell.append(side,chat);
+  root.replaceChildren(shell);
+  let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
+  let rendered=null, ghost=null;
+  function clearChat() {
+    rendered=ghost=null;
+    chat.replaceChildren();
+  }
+  function wipe() {
+    clearChat();
+    list.replaceChildren();
+    rows=[];
+    selected=anchor=null;
+    more=false;
+    search.value='';
+    notice.textContent='';
+    shell.classList.remove('m3in-open');
+  }
+  function renderRows(restore=false) {
+    const q=normalize(search.value);
+    const matches=rows.filter(row=>!q || normalize(row.name+' '+row.preview).includes(q));
+    const buttons=matches.map(row=>{
+      const item=button('m3in-row','',()=>{
+        if (closed || doc.hidden || !rows.includes(row)) return;
+        selected=row;
+        for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
+        reader.open(row);
+      });
+      item.setAttribute('aria-pressed',String(row===selected));
+      const heading=el('span','m3in-person');
+      heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
+      item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
+      return item;
+    });
+    list.replaceChildren(...buttons);
+    notice.textContent=(!matches.length ? (q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
+      (more?'Поиск по первым '+rows.length+' диалогам':'');
+    if (restore && anchor!==null) {
+      const index=matches.findIndex(row=>row.id===anchor);
+      if (index>=0) {
+        buttons[index].classList.add('m3in-return');
+        buttons[index].focus({preventScroll:true});
+        buttons[index].scrollIntoView({block:'nearest'});
+      } else {
+        list.scrollTop=0;
+        notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
+        search.focus({preventScroll:true});
+      }
+      anchor=null;
+    }
+  }
+  function showChat(view) {
+    // An expiry event removes only the suggestion, preserving scroll and focus.
+    if (rendered===view.messages) {
+      if (!view.ghost) ghost?.remove();
+      ghost=null;
+      return;
+    }
+    clearChat();
+    rendered=view.messages;
+    const head=el('header','m3in-head');
+    const back=button('m3in-back','‹ К списку',()=>loadList());
+    const name=el('h2','',view.header.name||'Без имени');
+    name.tabIndex=-1;
+    head.append(back,name,el('small','',channel[view.header.channel]));
+    const history=el('div','m3in-history');
+    history.tabIndex=0;
+    if (view.hasEarlier) history.append(el('p','m3in-info','Показаны последние сообщения'));
+    if (!view.messages.length) history.append(el('p','m3in-info','Пока нет сообщений'));
+    for (const message of view.messages) {
+      const bubble=el('article','m3in-bubble '+(message.author==='manager'?'m3in-out':''));
+      const label=el('small','',sender[message.author]);
+      if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(message.createdAt)) {
+        const date=new Date(message.createdAt);
+        if (Number.isFinite(date.getTime())) label.textContent+=' · '+date.toLocaleString('ru-RU',
+          {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+      }
+      bubble.append(label);
+      if (message.text) bubble.append(el('p','',message.text));
+      if (message.attachment) bubble.append(el('small','','Вложение'));
+      history.append(bubble);
+    }
+    chat.append(head,history);
+    if (view.ghost) {
+      ghost=el('aside','m3in-ghost');
+      ghost.append(el('strong','','Ghost · Подсказка'),el('p','',view.ghost.text));
+      chat.append(ghost);
+    }
+    chat.append(el('footer','m3in-info','Только просмотр'));
+    history.scrollTop=history.scrollHeight;
+    if (page.matchMedia('(max-width: 700px)').matches) name.focus({preventScroll:true});
+  }
+  function present(view) {
+    if (closed) return;
+    busy=view.state==='loading-inbox';
+    reload.disabled=busy;
+    search.disabled=busy;
+    if (view.state==='conversation') return showChat(view);
+    clearChat();
+    if (view.state==='loading-conversation') {
+      shell.classList.add('m3in-open');
+      chat.append(button('m3in-back','‹ К списку',()=>loadList()),el('p','m3in-empty','Загружаем переписку…'));
+      return;
+    }
+    shell.classList.remove('m3in-open');
+    if (view.state==='loading-inbox') {
+      rows=[];
+      list.replaceChildren();
+      notice.textContent='Загружаем диалоги…';
+    } else if (view.state==='inbox') {
+      rows=view.rows;
+      more=view.hasMore;
+      renderRows(true);
+      chat.append(el('p','m3in-empty','Выберите диалог для просмотра'));
+    } else {
+      wipe();
+      search.disabled=true;
+      notice.textContent=view.state==='unavailable'?'Не удалось открыть диалоги.':'Просмотр приостановлен.';
+      if (connect && view.state==='unavailable') notice.append(' ',reopen());
+    }
+  }
+  function reopen() {
+    const link=el('a','','Открыть кабинет заново');
+    link.href='/manager3/';
+    return link;
+  }
+  let reader, connecting=false;
+  const lifetime=new AbortController();
+  function start(source) {
+    if (closed) return;
+    if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
+    reader=createManager3Reader({...source,present});
+    unbind=bindManager3Lifetime(reader,sessionEvents,page);
+    loadList();
+  }
+  function admitWhenActive() {
+    if (closed || connecting || reader || doc.hidden || !doc.hasFocus()) return;
+    connecting=true;
+    page.removeEventListener('focus',admitWhenActive);
+    notice.textContent='Проверяем доступ…';
+    connect({signal:lifetime.signal}).then(start).catch(revoke);
+  }
+  function pause() {
+    if (!reader) {
+      if (connecting) revoke();
+      return;
+    }
+    reader.clear();
+  }
+  function onVisibility() {
+    if (!reader && doc.hidden) pause();
+    else if (!doc.hidden) admitWhenActive();
+  }
+  function loadList() {
+    if (closed || busy || !reader || doc.hidden || (connect && !doc.hasFocus())) return;
+    anchor=selected?.id??null;
+    selected=null;
+    return reader.list('all');
+  }
+  search.addEventListener('input',event=>{ if (!event.isComposing) renderRows(); });
+  search.addEventListener('compositionend',()=>renderRows());
+  let stopWatch, unbind;
+  function revoke() {
+    if (closed) return;
+    closed=true;
+    wipe();
+    lifetime.abort();
+    reader?.clear();
+    unbind?.();
+    page.removeEventListener('blur',pause);
+    page.removeEventListener('focus',admitWhenActive);
+    doc.removeEventListener('visibilitychange',onVisibility);
+    stopWatch?.();
+    sessionEvents.removeEventListener('change',revoke);
+    page.removeEventListener('pagehide',revoke);
+    if (shell.parentNode===root) {
+      const message=el('p','m3in-empty','Просмотр закрыт. Откройте кабинет заново.');
+      if (connect) {
+        message.textContent='Просмотр закрыт. ';
+        message.append(reopen());
+      }
+      root.replaceChildren(message);
+    }
+  }
+  try {
+    stopWatch=watchManagerSession(page,revoke);
+    sessionEvents.addEventListener('change',revoke);
+    page.addEventListener('pagehide',revoke);
+    if (connect) {
+      page.addEventListener('focus',admitWhenActive);
+      page.addEventListener('blur',pause);
+      doc.addEventListener('visibilitychange',onVisibility);
+      reload.disabled=search.disabled=true;
+      notice.textContent='Просмотр приостановлен.';
+      admitWhenActive();
+    } else {
+      start({currentSession,readInbox,readConversation});
+    }
+  } catch {
+    revoke();
+  }
+  return revoke;
+}

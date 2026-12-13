@@ -24,18 +24,18 @@ final class ChannelPostMediaService
     {
         $this->registry = $registry ?? new ChannelPostRegistryService();
         $this->mediaFetcher = $mediaFetcher;
-        $this->messageFetcher = $messageFetcher ?? [MaxInboundMediaDownloadAdapter::class, 'fetchMessage'];
+        $this->messageFetcher = $messageFetcher;
         $this->telegramFileFetcher = $telegramFileFetcher;
-        $this->resolver = $resolver ?? [self::class, 'resolveHost'];
+        $this->resolver = $resolver;
         $this->identity = $identity;
     }
 
     /** Caller first rechecks ManagerConversationService::visibleConversation(). */
-    public function openEntry(int $conversationId, string $projectKey, int $entryId, int $attachment = 0): ?array
+    public function openEntry(int $conversationId, string $projectKey, int $entryId, int $attachment = 0, ?ManagerDraftMaterialBudget $budget = null): ?array
     {
         if ($conversationId <= 0 || $entryId <= 0 || $attachment !== 0) return null;
         $version = $this->registry->versionForEntry($conversationId, $projectKey, $entryId);
-        return $version === null ? null : $this->openVersion($version, $attachment);
+        return $version === null ? null : $this->openVersion($version, $attachment, $budget);
     }
 
     /** Existing Telegram editor, from its approved and current source version only. */
@@ -62,7 +62,7 @@ final class ChannelPostMediaService
         } catch (Throwable $ignored) { return false; }
     }
 
-    private function openVersion(array $version, int $index): ?array
+    private function openVersion(array $version, int $index, ?ManagerDraftMaterialBudget $budget = null): ?array
     {
         if ($index !== 0 || (int)($version['version_id'] ?? 0) <= 0 || !$this->runtimeMatches($version)) return null;
         $attachment = $version['snapshot']['attachments'][0] ?? null;
@@ -73,16 +73,17 @@ final class ChannelPostMediaService
         $path = $dir.'/'.$key.'.bin';
         $cached = self::openLocal($path);
         if ($cached !== null) return $cached;
-        if (is_link($path) || file_exists($path)) return null;
+        if ($budget?->remainingMilliseconds() === 0 || is_link($path) || file_exists($path)) return null;
 
         if ($version['platform'] === 'max') {
             // Prefer the saved signed URL. A fresh MID may now contain a different photo.
-            $file = $this->downloadImage((string)($attachment['url'] ?? ''), $path);
+            $file = $this->downloadImage((string)($attachment['url'] ?? ''), $path, $budget);
             if ($file !== null) return $file;
             $photoId = (string)($attachment['photo_id'] ?? '');
             $mid = (string)($version['external_message_id'] ?? $version['message_id'] ?? '');
             if (!preg_match('/\A[0-9]{1,100}\z/D', $photoId) || !preg_match('/\A[A-Za-z0-9_.-]{1,200}\z/D', $mid)) return null;
-            $remote = ($this->messageFetcher)($mid);
+            $remote = $this->messageFetcher === null
+                ? MaxInboundMediaDownloadAdapter::fetchMessage($mid,budget:$budget) : ($this->messageFetcher)($mid);
             if (!is_array($remote)) return null;
             $remote = is_array($remote['message'] ?? null) ? $remote['message'] : $remote;
             if (($remote['body']['mid'] ?? '') !== $mid || (string)($remote['recipient']['chat_id'] ?? '') !== (string)($version['channel_id'] ?? '') || ($remote['recipient']['chat_type'] ?? '') !== 'channel') return null;
@@ -90,20 +91,20 @@ final class ChannelPostMediaService
                 if (!is_array($candidate) || ($candidate['type'] ?? '') !== 'image') continue;
                 $payload = $candidate['payload'] ?? [];
                 if (!is_array($payload) || !hash_equals($photoId, (string)($payload['photo_id'] ?? ''))) continue;
-                return $this->downloadImage((string)($payload['url'] ?? ''), $path);
+                return $this->downloadImage((string)($payload['url'] ?? ''), $path, $budget);
             }
             return null;
         }
         if ($version['platform'] !== 'telegram') return null;
         $fileId = (string)($attachment['telegram_file_id'] ?? '');
         if (!preg_match('/\A[A-Za-z0-9_-]{1,1024}\z/D', $fileId)) return null;
-        $file = $this->telegramFile($fileId);
+        $file = $this->telegramFile($fileId, $budget);
         if (!is_array($file) || (int)($file['file_size'] ?? 0) > self::MAX_IMAGE_BYTES) return null;
         $remotePath = (string)($file['file_path'] ?? '');
         if (!preg_match('~\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\z~D', $remotePath) || str_contains($remotePath, '..')) return null;
         $token = defined('TELEGRAM_BOT_TOKEN') ? trim((string)TELEGRAM_BOT_TOKEN) : '';
         if ($token === '') return null;
-        return $this->downloadImage('https://api.telegram.org/file/bot'.$token.'/'.$remotePath, $path);
+        return $this->downloadImage('https://api.telegram.org/file/bot'.$token.'/'.$remotePath, $path, $budget);
     }
 
     private function runtimeMatches(array $version): bool
@@ -125,9 +126,9 @@ final class ChannelPostMediaService
             && ($identity['bot_key'] ?? '') === ($version['bot_key'] ?? '');
     }
 
-    private function downloadImage(string $url, string $path): ?array
+    private function downloadImage(string $url, string $path, ?ManagerDraftMaterialBudget $budget): ?array
     {
-        $stream = $this->fetch($url, self::MAX_IMAGE_BYTES);
+        $stream = $this->fetch($url, self::MAX_IMAGE_BYTES, $budget);
         if (!is_resource($stream)) return null;
         try {
             $descriptor = self::imageDescriptor($stream);
@@ -136,13 +137,13 @@ final class ChannelPostMediaService
         return self::openLocal($path);
     }
 
-    private function telegramFile(string $fileId): ?array
+    private function telegramFile(string $fileId, ?ManagerDraftMaterialBudget $budget): ?array
     {
         if ($this->telegramFileFetcher !== null) return ($this->telegramFileFetcher)($fileId);
         $token = defined('TELEGRAM_BOT_TOKEN') ? trim((string)TELEGRAM_BOT_TOKEN) : '';
         if ($token === '') return null;
         // getFile is a read-only GET; the immutable saved file_id is never replaced.
-        $stream = $this->fetch('https://api.telegram.org/bot'.$token.'/getFile?file_id='.rawurlencode($fileId), 65536);
+        $stream = $this->fetch('https://api.telegram.org/bot'.$token.'/getFile?file_id='.rawurlencode($fileId), 65536, $budget);
         if (!is_resource($stream)) return null;
         try { $data = json_decode((string)stream_get_contents($stream, 65537), true, 16); }
         finally { fclose($stream); }
@@ -150,21 +151,27 @@ final class ChannelPostMediaService
     }
 
     /** HTTPS only, every DNS answer public, pinned DNS, no redirects or ambient proxy. */
-    private function fetch(string $url, int $limit)
+    private function fetch(string $url, int $limit, ?ManagerDraftMaterialBudget $budget)
     {
         $target = self::target($url);
         if ($target === null) return null;
-        $addresses = ($this->resolver)($target['host']);
+        if ($budget?->remainingMilliseconds() === 0) return null;
+        $addresses = $this->resolver !== null ? ($this->resolver)($target['host'])
+            : ($budget === null ? self::resolveHost($target['host']) : $budget->resolve($target['host'], DNS_A | DNS_AAAA));
         if (!is_array($addresses) || !$addresses || count($addresses) > 16) return null;
         foreach ($addresses as $address) if (!is_string($address) || !self::publicIp($address)) return null;
         $ip = $addresses[0];
         if ($this->mediaFetcher !== null) return ($this->mediaFetcher)($url, $limit, ['host'=>$target['host'], 'pinned_ip'=>$ip, 'strict_tls'=>true, 'redirects'=>false, 'timeout'=>6]);
         if (!extension_loaded('curl')) return null;
+        $timeouts = $budget === null
+            ? [CURLOPT_CONNECTTIMEOUT=>2, CURLOPT_TIMEOUT=>6]
+            : $budget->curlOptions(2000, 6000, pinned:true);
+        if ($timeouts === null) return null;
         $pinned = $target['host'].':443:'.(str_contains($ip, ':') ? '['.$ip.']' : $ip);
         $options = MaxTlsConfig::strictCurlOptions() + [
             CURLOPT_HTTPGET=>true, CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
-            CURLOPT_CONNECTTIMEOUT=>2, CURLOPT_TIMEOUT=>6, CURLOPT_PROXY=>'', CURLOPT_RESOLVE=>[$pinned],
-        ];
+            CURLOPT_PROXY=>'', CURLOPT_RESOLVE=>[$pinned],
+        ] + $timeouts;
         $stream = tmpfile();
         if ($stream === false) return null;
         $bytes = 0;

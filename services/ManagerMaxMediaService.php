@@ -27,7 +27,7 @@ final class ManagerMaxMediaService
     }
 
     /** Returns a private local stream; the caller must close it after serving. */
-    public static function open(array $attachment, ?callable $messageFetcher = null, ?callable $mediaFetcher = null, bool $persistRecovery = true, ?callable $videoFetcher = null): ?array
+    public static function open(array $attachment, ?callable $messageFetcher = null, ?callable $mediaFetcher = null, bool $persistRecovery = true, ?callable $videoFetcher = null, ?ManagerDraftMaterialBudget $budget = null): ?array
     {
         // Resolve credentials from the saved owner, never from browser metadata.
         $messageId=(int)($attachment['message_id'] ?? 0);
@@ -37,8 +37,11 @@ final class ManagerMaxMediaService
         if(!$conversation||(string)$conversation['channel']!=='max')return null;
         $connection=ProjectMaxConnection::forConversation($conversation);
         if(!$connection)return null;
-        $messageFetcher=$messageFetcher??static fn(string $mid):?array=>MaxInboundMediaDownloadAdapter::fetchMessage($mid,$connection->token(),$connection->baseUrl());
-        $videoFetcher=$videoFetcher??static fn(string $token):?array=>MaxInboundMediaDownloadAdapter::fetchVideo($token,$connection->token(),$connection->baseUrl());
+        $messageFetcher=$messageFetcher??static fn(string $mid):?array=>MaxInboundMediaDownloadAdapter::fetchMessage($mid,$connection->token(),$connection->baseUrl(),$budget);
+        if ($budget !== null && $mediaFetcher === null) {
+            $mediaFetcher = static fn(string $url, int $limit) => MaxInboundMediaDownloadAdapter::fetchMedia($url,$limit,$budget);
+        }
+        $videoFetcher=$videoFetcher??static fn(string $token):?array=>MaxInboundMediaDownloadAdapter::fetchVideo($token,$connection->token(),$connection->baseUrl(),$budget);
         return MaxInboundMediaArchiveService::openMessageAttachment(
             $messageId,
             (int)($attachment['attachment'] ?? -1),

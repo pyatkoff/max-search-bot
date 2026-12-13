@@ -1,0 +1,333 @@
+'use strict';
+const {test:base,expect}=require('@playwright/test');
+const http=require('node:http');
+const {execFileSync}=require('node:child_process');
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const root=path.resolve(__dirname,'../..');
+const entry='/manager3/';
+const protectedPath='/manager/manager3-preview.php';
+// The actual M3.1 template and pinned bundled assets, synthetic preview only.
+// Separate loopback PHP regression proves admission and cookie scope.
+const shell=execFileSync('php',['-r',"require 'services/Manager3WorkspaceAssets.php'; require 'manager3/workspace.php'; manager3Render(Manager3WorkspaceAssets::href(getcwd(),'manager3.css',null),Manager3WorkspaceAssets::href(getcwd(),'manager3.js',null));"],{cwd:root,encoding:'utf8'});
+const assets=new Map(['manager3.css','manager3.js'].map(file=>{
+  const body=fs.readFileSync(path.join(root,'manager3/assets',file));
+  return [file,{body,sha:crypto.createHash('sha256').update(body).digest('hex')}];
+}));
+// Serve the synthetic template over real loopback HTTP. Playwright cannot
+// fulfill an intercepted request with a redirect in every engine. The PHP
+// regression independently proves the actual server admission and cookie scope.
+function assetFor(url){
+  if(url.pathname!=='/manager3/assets/release.php'||[...url.searchParams.keys()].length!==3)return null;
+  const file=url.searchParams.get('asset'),asset=assets.get(file);
+  return asset&&url.searchParams.get('release')==='bundled'&&url.searchParams.get('sha')===asset.sha?{file,asset}:null;
+}
+function allowedPath(url){
+  return (!url.search&&[entry,protectedPath,'/favicon.ico'].includes(url.pathname))||!!assetFor(url);
+}
+const test=base.extend({
+  m3Server:async({},use)=>{
+    const unexpected=[],navigations=[];
+    const server=http.createServer((req,res)=>{
+      const url=new URL(req.url,'http://127.0.0.1');
+      if(req.method==='GET'&&allowedPath(url)){
+        if(url.pathname===entry){
+          navigations.push(entry);
+          res.writeHead(302,{Location:protectedPath,'Cache-Control':'no-store'});return res.end();
+        }
+        if(url.pathname===protectedPath){
+          navigations.push(protectedPath);
+          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(shell);
+        }
+        if(url.pathname==='/favicon.ico'){res.writeHead(204);return res.end();}
+        const {file,asset}=assetFor(url);
+        res.writeHead(200,{'Content-Type':file.endsWith('.css')?'text/css; charset=utf-8':'application/javascript; charset=utf-8','Cache-Control':'no-store'});
+        return res.end(asset.body);
+      }
+      unexpected.push(req.method+' '+url.pathname+url.search);
+      res.writeHead(404,{'Cache-Control':'no-store'});res.end();
+    });
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    const origin='http://127.0.0.1:'+server.address().port;
+    try{await use({origin,unexpected,navigations});}
+    finally{await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});}
+  }
+});
+async function canonicalNavigation(page,response,origin){
+  expect(response).not.toBeNull();
+  expect(response.status()).toBe(200);
+  expect(response.url()).toBe(origin+protectedPath);
+  const from=response.request().redirectedFrom();
+  expect(from).not.toBeNull();
+  expect(from.url()).toBe(origin+entry);
+  const redirect=await from.response();
+  expect(redirect).not.toBeNull();
+  expect(redirect.status()).toBe(302);
+  expect(redirect.headers().location).toBe(protectedPath);
+  // Shipped JS replaces only the address-bar URL after protected admission.
+  await expect(page).toHaveURL(origin+entry);
+  await expect(page.locator('body')).toHaveClass('manager3');
+}
+async function setup(page,server){
+  const unexpected=[],errors=[];
+  const allowed=request=>{
+    const url=new URL(request.url());
+    return request.method()==='GET'&&url.origin===server.origin&&allowedPath(url);
+  };
+  page.on('pageerror',error=>errors.push(String(error)));
+  page.on('request',request=>{if(!allowed(request))unexpected.push(request.method()+' '+request.url());});
+  await page.route('**/*',route=>allowed(route.request())?route.continue():route.abort());
+  await canonicalNavigation(page,await page.goto(server.origin+entry),server.origin);
+  return {unexpected,errors};
+}
+async function bounded(page){
+  const bounds=await page.evaluate(()=>{
+    const header=document.querySelector('.m3-header').getBoundingClientRect();
+    const nav=document.querySelector('.m3-nav').getBoundingClientRect();
+    const app=document.querySelector('.m3-app').getBoundingClientRect();
+    return {width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,
+      navLeft:nav.left,navRight:nav.right,headerBottom:header.bottom,appBottom:app.bottom};
+  });
+  expect(bounds.scrollWidth).toBeLessThanOrEqual(bounds.width+1);
+  expect(bounds.navLeft).toBeGreaterThanOrEqual(0);
+  expect(bounds.navRight).toBeLessThanOrEqual(bounds.width+1);
+  expect(bounds.headerBottom).toBeLessThan(bounds.height);
+  expect(bounds.appBottom).toBeLessThanOrEqual(bounds.height+1);
+}
+for(const [width,height] of [[390,844],[390,420],[390,520],[430,932],[768,900],[1440,900]]){
+  for(const colorScheme of ['light','dark']){
+    test('Manager3 closed visual foundation '+width+'x'+height+' '+colorScheme,async({page,m3Server},testInfo)=>{
+      await page.setViewportSize({width,height});await page.emulateMedia({colorScheme});
+      const {unexpected,errors}=await setup(page,m3Server);
+      await expect(page.locator('html')).toHaveAttribute('data-theme','system');
+      await expect(page.locator('body')).toHaveCSS('background-color',colorScheme==='dark'?'rgb(33, 33, 33)':'rgb(255, 255, 255)');
+      await expect(page.getByRole('heading',{name:'Диалоги',exact:true})).toBeVisible();
+      await bounded(page);
+      await testInfo.attach('manager3-list-'+width+'x'+height+'-'+colorScheme,{body:await page.screenshot(),contentType:'image/png'});
+      const thread=page.locator('[data-demo-thread="1"]');
+      const chatName=page.locator('#m3-chat-name');
+      await thread.focus();
+      await page.keyboard.press('Enter');
+      await expect(chatName).toHaveText('Александр');
+      await expect(page.locator('.m3-chat')).toBeVisible();
+      if(width<=740){
+        await expect(page.locator('.m3-list')).toBeHidden();
+        await expect(chatName).toBeFocused();
+      }else await expect(thread).toBeFocused();
+      await expect(page.getByRole('button',{name:'Отправить'})).toHaveCount(0);
+      await bounded(page);
+      await testInfo.attach('manager3-dialogue-'+width+'x'+height+'-'+colorScheme,{body:await page.screenshot(),contentType:'image/png'});
+      await page.getByRole('button',{name:'Идеи',exact:true}).click();
+      await expect(page.getByRole('heading',{name:'Пока нет идей'})).toBeVisible();
+      await expect(page.locator('.m3-dialogues')).toBeHidden();
+      await bounded(page);
+      await testInfo.attach('manager3-ideas-'+width+'x'+height+'-'+colorScheme,{body:await page.screenshot(),contentType:'image/png'});
+      await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+      await expect(page.locator('#m3-chat-name')).toHaveText('Александр');
+      if(width<=740){
+        await page.getByRole('button',{name:'Вернуться к диалогам'}).click();
+        await expect(page.locator('.m3-list')).toBeVisible();
+        await expect(thread).toBeFocused();
+      }
+      await page.locator('.m3-menu summary').click();
+      const other=colorScheme==='dark'?'Светлая':'Тёмная';
+      await page.getByRole('radio',{name:other,exact:true}).check();
+      await expect(page.locator('body')).toHaveCSS('background-color',colorScheme==='dark'?'rgb(255, 255, 255)':'rgb(33, 33, 33)');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.m3-menu')).not.toHaveAttribute('open','');
+      await canonicalNavigation(page,await page.reload(),m3Server.origin);
+      expect(m3Server.navigations).toEqual([entry,protectedPath,entry,protectedPath]);
+      await expect(page.locator('body')).toHaveCSS('background-color',colorScheme==='dark'?'rgb(255, 255, 255)':'rgb(33, 33, 33)');
+      expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+    });
+  }
+}
+
+// Synthetic read-only workspace. No public route, API, session data or remote assets.
+async function openInbox(page,width) {
+  await page.setViewportSize({width,height:700});
+  const origin='http://127.0.0.1:4173';
+  const doc=`<!doctype html><meta charset="utf-8">
+    <link rel="stylesheet" href="/manager3/manager3-inbox.css">
+    <style>body{margin:0}main{height:100dvh}</style><main></main>
+    <script type="module">
+    import {mountManager3Inbox} from '/manager3/manager3-inbox.mjs';
+    const entries=Array.from({length:26},(_,i)=>({id:i+1,project_key:'anytour',channel:'max',
+      display_name:'Гость '+(i+1),last_preview_text:'Тур '+(i+1),priority_reason:i?'recent':'task_due'}));
+    window.rows=entries;
+    window.sessionEvents=new EventTarget();
+    window.reads=[];
+    mountManager3Inbox(document.querySelector('main'),{
+      currentSession:()=>({actorId:2,generation:1,admitted:true}),sessionEvents,
+      readInbox:()=>({ok:true,viewer_id:2,conversations:rows,has_more:true}),
+      async readConversation({conversation_id:id}) {
+        reads.push(id);
+        if(window.waitForRead)await new Promise(done=>window.releaseRead=done);
+        const conversation=entries.find(r=>r.id===id);
+        return {ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},current_source_id:5,
+          messages:[{id:5,conversation_id:id,sender_type:'customer',text:'<img src=x> Вопрос '+id,created_at:'2026-01-01T23:32:00Z'}],
+          ghost_audit:{state:'ready',draft:'Подсказка для '+id,viewer_id:2,conversation_id:id,latest_message_id:5,
+            last_tourist_message_id:5,expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+      }
+    });
+    </script>`;
+  await page.route('**/*',route=>{
+    const url=route.request().url();
+    if(url===origin+'/manager3/') return route.fulfill({contentType:'text/html',body:doc});
+    const file=url.slice(origin.length);
+    if(url.startsWith(origin+'/manager3/') && /^\/manager3\/manager3-(inbox|reader|session)\.(mjs|css)$/.test(file))
+      return route.fulfill({path:root+file,contentType:file.endsWith('.css')?'text/css':'text/javascript'});
+    return route.abort();
+  });
+  await page.goto(origin+'/manager3/');
+  await expect(page.locator('.m3in-row')).toHaveCount(26);
+}
+
+for (const width of [390,1160]) {
+  base('Manager3 smart feed keeps server order without per-row status labels at '+width,async({page})=>{
+    await openInbox(page,width);
+    await page.evaluate(()=>{
+      window.rows=[rows[2],rows[0],rows[1]].map((row,i)=>({
+        ...row,priority_reason:['task_due','unassigned','recent'][i]
+      }));
+    });
+    await page.locator('.m3in-refresh').click();
+    const list=page.locator('.m3in-row');
+    await expect(list).toHaveCount(3);
+    expect(await list.evaluateAll(items=>items.map(item=>Array.from(item.children,n=>n.textContent))))
+      .toEqual([3,1,2].map(id=>['Гость '+id+'MAX','Тур '+id]));
+    const search=page.locator('.m3in-search');
+    await search.fill('Тур 1');
+    await expect(list).toHaveCount(1);
+    await search.fill('');
+    await expect(list.locator('strong')).toHaveText(['Гость 3','Гость 1','Гость 2']);
+    await expect(page.locator('.m3in-reason,.m3in-row[data-due]')).toHaveCount(0);
+    expect(await page.evaluate(()=>reads)).toEqual([]);
+    await list.first().click();
+    await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 3');
+    expect(await page.evaluate(()=>reads)).toEqual([3]);
+  });
+}
+
+base('Manager3 inbox renders plain text, Moscow time and only the selected Ghost', async({page})=>{
+  await openInbox(page,1160);
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('.m3in-bubble')).toContainText('02:32');
+  await expect(page.locator('.m3in-bubble')).toContainText('<img src=x>');
+  await expect(page.locator('img')).toHaveCount(0);
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 1');
+  await page.locator('.m3in-row').nth(1).click();
+  await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 2');
+  await expect(page.locator('.m3in-chat')).not.toContainText('Подсказка для 1');
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.');
+});
+
+base('Manager3 inbox mobile back follows the same row after reorder and explains removal',async({page})=>{
+  await openInbox(page,390);
+  const search=page.getByRole('searchbox');
+  await search.fill('ТУР 1');
+  await expect(page.locator('.m3in-row')).toHaveCount(11);
+  await page.locator('.m3in-row').last().click();
+  await expect(page.locator('h2')).toHaveText('Гость 19');
+  await page.evaluate(()=>window.rows=[...rows].reverse());
+  await page.locator('.m3in-back').click();
+  await expect(search).toHaveValue('ТУР 1');
+  await expect(page.locator('.m3in-return')).toContainText('Гость 19');
+  await expect(page.locator('.m3in-return')).toBeInViewport();
+  await page.locator('.m3in-return').click();
+  await page.evaluate(()=>window.rows=rows.filter(row=>row.id!==19));
+  await page.locator('.m3in-back').click();
+  await expect(page.locator('.m3in-notice')).toContainText('Диалога больше нет');
+  await expect(page.locator('main')).not.toContainText('Гость 19');
+  await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+  expect(await page.evaluate(()=>reads)).toEqual([19,19]);
+});
+
+base('Manager3 inbox ignores late detail after sibling invalidation and clears search', async({page,context})=>{
+  await openInbox(page,960);
+  const peer=await context.newPage();
+  await peer.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>peer</title>'}));
+  await peer.goto('http://127.0.0.1:4173/peer');
+  await page.bringToFront();
+  await page.getByRole('searchbox').fill('Гость 24');
+  await page.evaluate(()=>window.waitForRead=true);
+  await page.locator('.m3in-row').click();
+  await page.waitForFunction(()=>typeof window.releaseRead==='function');
+  await peer.evaluate(()=>{const c=new BroadcastChannel('anytour.manager.session.v1');c.postMessage(null);c.close()});
+  await expect(page.locator('main')).toContainText('Просмотр закрыт');
+  await page.evaluate(()=>releaseRead());
+  await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.');
+  expect(await page.evaluate(()=>reads)).toEqual([24]);
+});
+
+base('Manager3 inbox mobile back works before a slow conversation arrives',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>window.waitForRead=true);
+  await page.locator('.m3in-row').first().click();
+  await page.waitForFunction(()=>typeof window.releaseRead==='function');
+  await page.locator('.m3in-back').click({timeout:1800});
+  await page.evaluate(()=>window.waitForRead=false);
+  await page.locator('.m3in-row').nth(1).click();
+  await expect(page.locator('h2')).toHaveText('Гость 2');
+  await page.evaluate(()=>releaseRead());
+  await expect(page.locator('.m3in-ghost')).toHaveText('Ghost · ПодсказкаПодсказка для 2');
+  expect(await page.evaluate(()=>reads)).toEqual([1,2]);
+});
+
+for (const scenario of ['resume','logout','unavailable']) {
+  base('Manager3 protected startup waits for focus and handles '+scenario,async({page})=>{
+    const calls=[];
+    const origin='https://manager.invalid';
+    let finish;
+    const gate=new Promise(resolve=>{finish=resolve});
+    await page.route('**/*',async route=>{
+      const url=new URL(route.request().url());
+      if(url.origin!==origin)return route.abort();
+      if(url.pathname==='/manager3/')return route.fulfill({contentType:'text/html',body:`<!doctype html>
+        <meta charset="utf-8"><main></main><script type="module">
+          import {startManager3} from '/manager3/manager3-start.mjs';
+          document.hasFocus=()=>false;
+          window.activate=()=>{document.hasFocus=()=>true;window.dispatchEvent(new Event('focus'))};
+          window.events=new EventTarget();
+          startManager3(document.querySelector('main'),events);
+        </script>`});
+      if(/^\/manager3\/manager3-(start|inbox|reader|session|transport)\.mjs$/.test(url.pathname))
+        return route.fulfill({path:root+url.pathname,contentType:'text/javascript'});
+      if(url.pathname!=='/manager/manager3-read.php')return route.abort();
+      const {action}=route.request().postDataJSON();
+      calls.push(action);
+      if(action==='session' && scenario==='logout')await gate;
+      const data=action==='session'
+        ? {ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
+        : {ok:true,viewer_id:2,has_more:false,conversations:[{id:7,channel:'telegram',
+            project_key:'anytour',display_name:'Гость',last_preview_text:'Тур',priority_reason:'recent'}]};
+      await route.fulfill({status:scenario==='unavailable'?403:200,headers:{'Cache-Control':'no-store'},
+        json:scenario==='unavailable'?{ok:false}:data});
+    });
+    await page.goto(origin+'/manager3/');
+    await expect(page.locator('main')).toContainText('Просмотр приостановлен');
+    expect(calls).toEqual([]);
+    await page.evaluate(()=>{activate();activate()});
+    await expect.poll(()=>calls.length).toBeGreaterThan(0);
+    if(scenario==='logout') {
+      await page.evaluate(()=>events.dispatchEvent(new Event('change')));
+      finish();
+    }
+    if(scenario!=='resume') {
+      await expect(page.locator('main')).toContainText('Просмотр закрыт');
+      await expect(page.locator('main a')).toHaveAttribute('href','/manager3/');
+      expect(calls).toEqual(['session']);
+      return;
+    }
+    await expect(page.locator('.m3in-row')).toHaveCount(1);
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    await expect(page.locator('main')).not.toContainText('Гость');
+    await page.locator('.m3in-refresh').click();
+    await expect(page.locator('.m3in-row')).toHaveCount(1);
+    expect(calls).toEqual(['session','inbox','inbox']);
+  });
+}

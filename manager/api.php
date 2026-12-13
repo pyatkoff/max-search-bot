@@ -40,7 +40,7 @@ if($action==='login'){
 // Healthy startup and queue polling need only the existing project metadata.
 // Preserve the legacy startup recovery if the read-only check refuses.
 $startupRead=in_array($action,['me','list','counts'],true);
-if(($startupRead||in_array($action,['detail','ghost_text_event','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
+if(($startupRead||in_array($action,['detail','ghost_text_status','ghost_text_event','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
     try{ProjectAccessService::initializeReadOnly();}
     catch(Throwable $ignored){if(!$startupRead)out(['ok'=>false,'error'=>'project_unavailable'],503);}
 }
@@ -164,6 +164,14 @@ if($action==='detail'){
     $supervisor=(int)($d['conversation']['manager_id']??0)!==(int)$m['id']&&ManagerSupervisorAccessService::canRead((int)$m['id'],$d['conversation']);
     $d['supervisor_read']=$supervisor;
     $d['read_state']=ManagerReadService::snapshot((int)$m['id'],$d['conversation']);
+    if($beforeId===0){
+        $d['edit_candidates']=[];
+        if(!$supervisor&&empty($d['owner_read'])&&!empty($d['messages'])&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
+            try{
+                $d['edit_candidates']=ManagerMessageEditService::editableForConversation($conversationId,(int)$m['id']);
+            }catch(Throwable $ignored){/* Edit hints must never block the transcript. */}
+        }
+    }
     if($beforeId===0&&($d['conversation']['project_key']??null)==='anytour'){
         $d['draft_suggestion']=null;
         if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
@@ -171,14 +179,28 @@ if($action==='detail'){
                 require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
                 $latest=end($d['messages']);
                 if($latest){
-                    $suggestion=ManagerAutomaticDraftService::suggestion($conversationId,(int)$m['id'],(int)$latest['id']);
-                    if($suggestion!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
-                    $d['draft_suggestion']=$suggestion;
+                    $ghost=ManagerAutomaticDraftService::suggestionStatus($conversationId,(int)$m['id'],(int)$latest['id']);
+                    if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
+                    $d=array_replace($d,$ghost);
                 }
             }catch(Throwable $ignored){/* Draft lookup must not block chat. */}
         }
     }
     out(['ok'=>true]+$d);
+}
+if($action==='ghost_text_status'){
+    $cid=$data['conversation_id']??0;$latest=$data['latest_message_id']??0;$actor=(int)$m['id'];
+    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<1)out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
+    session_write_close();
+    $c=ManagerConversationService::visibleConversation($cid,$actor);
+    if(($c['project_key']??null)!=='anytour'||($c['status']??null)!=='manager'||(int)($c['manager_id']??0)!==$actor)
+        out(['ok'=>false,'error'=>'not_found'],404);
+    try {
+        require_once $baseDir.'/services/ManagerAutomaticDraftService.php';
+        $ghost=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest);
+        if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
+        out(['ok'=>true]+$ghost);
+    } catch (Throwable $ignored) { out(['ok'=>false,'error'=>'ghost_unavailable'],503); }
 }
 if($action==='ghost_text_event'){
     $cid=$data['conversation_id']??null;$mid=$data['message_id']??null;$event=$data['event']??null;

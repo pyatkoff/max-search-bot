@@ -37,7 +37,7 @@ final class ManagerTelegramMediaService
     }
 
     /** Returns a private temporary stream; the caller must close it after serving. */
-    public static function open(array $attachment, ?callable $fetch = null, int $limit = self::MAX_BYTES, int $timeout = 30): ?array
+    public static function open(array $attachment, ?callable $fetch = null, int $limit = self::MAX_BYTES, int $timeout = 30, ?ManagerDraftMaterialBudget $budget = null): ?array
     {
         $limit=max(1,min(self::MAX_BYTES,$limit));$timeout=max(1,min(30,$timeout));
         if (isset($attachment['apple_manager_lookup'])) {
@@ -55,7 +55,7 @@ final class ManagerTelegramMediaService
         $fileId = (string)($attachment['telegram_file_id'] ?? '');
         if ($token === '' || $fileId === '' || strlen($fileId) > 1024) return null;
         if ((int)($attachment['size'] ?? 0) > $limit) throw new RuntimeException('telegram_media_too_large', 413);
-        $fetch = $fetch ?? static fn(string $url,?array $post,int $bytes)=>self::request($url,$post,$bytes,$timeout);
+        $fetch = $fetch ?? static fn(string $url,?array $post,int $bytes)=>self::request($url,$post,$bytes,$timeout,$budget);
         $info = $fetch('https://api.telegram.org/bot'.$token.'/getFile', ['file_id'=>$fileId], 65536);
         if (!is_resource($info)) return null;
         try { $data = json_decode((string)stream_get_contents($info, 65537), true); } finally { fclose($info); }
@@ -76,14 +76,17 @@ final class ManagerTelegramMediaService
         return ['stream'=>$stream, 'size'=>$size, 'mime'=>$inline ? $mime : 'application/octet-stream', 'inline'=>$inline, 'name'=>mb_substr($name, 0, 180)];
     }
 
-    private static function request(string $url, ?array $post, int $limit, int $timeout = 30)
+    private static function request(string $url, ?array $post, int $limit, int $timeout, ?ManagerDraftMaterialBudget $budget)
     {
+        $timeouts = $budget === null
+            ? [CURLOPT_CONNECTTIMEOUT=>min(5,$timeout), CURLOPT_TIMEOUT=>$timeout]
+            : $budget->curlOptions(5000, $timeout * 1000);
+        if ($timeouts === null) return null;
         $stream = tmpfile();
         if ($stream === false) return null;
         $ch = curl_init($url);
         $bytes = 0;
         curl_setopt_array($ch, [
-            CURLOPT_CONNECTTIMEOUT=>min(5,$timeout), CURLOPT_TIMEOUT=>$timeout,
             CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
             CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
             CURLOPT_WRITEFUNCTION=>static function ($handle, string $chunk) use ($stream, $limit, &$bytes): int {
@@ -91,7 +94,7 @@ final class ManagerTelegramMediaService
                 if ($bytes > $limit) return 0;
                 return (int)fwrite($stream, $chunk);
             },
-        ]);
+        ] + $timeouts);
         if ($post !== null) { curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post)); }
         $ok = curl_exec($ch);
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);

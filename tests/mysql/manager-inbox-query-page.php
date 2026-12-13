@@ -802,6 +802,8 @@ try {
         if($cid%3===0)$message->execute([$baseId+61,$cid,'outbound','manager','max','Synthetic final reply','{}',gmdate('Y-m-d H:i:s',$clock+61)]);
         elseif($cid%3===1)$message->execute([$baseId+61,$cid,'inbound','customer','max','Synthetic new question','{}',gmdate('Y-m-d H:i:s',$clock+61)]);
         else $event->execute([$cid,gmdate('Y-m-d H:i:s',$clock+61)]);
+        // A later event ID with an older timestamp must not be lost by the aggregate.
+        if($cid%7===0)$event->execute([$cid,gmdate('Y-m-d H:i:s',$clock+5)]);
     }
     $pdo->commit();
     $longArgs=[7,'mine',200,'native-inbox','','',0,['ids'=>$longIds]];
@@ -809,15 +811,22 @@ try {
     inboxNativeCheck('long owned cohort retains canonical bounded page',count($longReference['rows'])===200&&$longReference['metadata']===['candidate_count'=>200,'limit_reached'=>true]);
     $longBefore=inboxNativeReadState($pdo);
     $sql=$longReference['sql'];$binds=$longReference['args'];
-    // Evaluate the existing list statement itself. Aggregate both historic
-    // and explicit request frontiers before looking up the legacy event.
-    // Do not change the production SQL until a paired native result exists.
+    // Compare the actual runtime aggregate to an independently reconstructed
+    // legacy request frontier. No alternate execution path in production.
     $legacy=(new ReflectionMethod(ManagerReplyQueueService::class,'sentSql'))->invoke(null,'c',true);
     $json=static fn(string $field):string=>"JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(ro.metadata_json) THEN ro.metadata_json ELSE '{}' END,'$.".ManagerReplyQueueService::SEND_BOUNDARY.".".$field."'))";
     $present=$json('version');$cutoff=$json('request_event_id');
     $candidate="COALESCE((SELECT GREATEST(COALESCE(sb.explicit_cutoff,0),COALESCE((SELECT MAX(re.id) FROM conversation_events re WHERE re.conversation_id=c.id AND re.event_type='waiting_manager' AND re.created_at<=sb.legacy_created_at),0)) FROM (SELECT MAX(CASE WHEN $present IS NULL THEN ro.created_at END) AS legacy_created_at,MAX(CASE WHEN $present=1 THEN CAST(COALESCE($cutoff,0) AS UNSIGNED) ELSE 0 END) AS explicit_cutoff FROM messages ro WHERE ro.conversation_id=c.id AND ro.direction='outbound' AND ro.sender_type='manager') sb),0)";
-    $alternative=str_replace($legacy,$candidate,$sql,$replaced);
-    inboxNativeCheck('captured Mine SQL contains the exact legacy frontier expression',$replaced>0);
+    if(ManagerReplyQueueService::supportsCorrelatedBoundary($pdo)){
+        $alternative=$sql;
+        $sql=str_replace($candidate,$legacy,$alternative,$replaced);
+        inboxNativeCheck('runtime Mine uses the independently measured aggregate in rank and wait clock',$replaced===2&&strpos($alternative,$legacy)===false);
+    }else{
+        $alternative=str_replace($legacy,$candidate,$sql,$replaced);
+        inboxNativeCheck('unsupported engine keeps the legacy request frontier',$replaced>0);
+    }
+    $sql=str_replace('NOW()',$fixedNow,$sql);
+    $alternative=str_replace('NOW()',$fixedNow,$alternative);
     $clockExpression='(CASE WHEN inbox_page.awaiting_manager_reply=1 THEN '.ManagerReplyQueueService::pendingWaitStartedSql('c',true,ManagerReplyQueueService::supportsCorrelatedBoundary($pdo)).' ELSE NULL END)';
     $withoutClock=str_replace($clockExpression,'NULL',$sql,$clockReplaced);
     inboxNativeCheck('captured Mine SQL contains exactly one display wait clock',$clockReplaced===1);

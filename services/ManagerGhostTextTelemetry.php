@@ -47,7 +47,8 @@ final class ManagerGhostTextTelemetry
             if($event==='accepted'&&!isset($seen['manager_ghost_shown']))return false;
             if($event==='edited'&&!isset($seen['manager_ghost_accepted']))return false;
 
-            ConversationControlService::event($cid,$type,'manager',$manager,['job_id'=>$job]);
+            $shown=$event==='shown'?ManagerGhostTriggerLatency::now():null;
+            ConversationControlService::event($cid,$type,'manager',$manager,['job_id'=>$job]+($shown===null?[]:['shown_ms'=>$shown]));
             $pdo->commit();
             return true;
         } finally {

@@ -68,7 +68,8 @@ final class ManagerPreparationEligibility
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
         $row['id']=(int)$row['id'];
-        return ['id'=>$row['id'],'revision'=>hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR))];
+        return ['id'=>$row['id'],'recorded_at'=>ConversationRecordClock::read($row['metadata_json']),
+            'revision'=>hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR))];
     }
 
     /** Completed input stays handled after TTL or reference/instruction changes. */

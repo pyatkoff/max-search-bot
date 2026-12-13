@@ -1,0 +1,70 @@
+.m3in {
+  --paper:#fff; --pane:#f6f8f7; --ink:#192e29; --gray:#576963; --rule:#dde6e1;
+  --green:#0a6650; --mint:#def3e9; --highlight:#76500d; --sand:#fff1d5;
+  display:grid;grid-template-columns:clamp(300px,33%,410px) minmax(0,1fr);
+  color:var(--ink);background:var(--paper);height:100%;min-height:0;
+  font:15px/1.46 system-ui,sans-serif;overflow:hidden;
+}
+@media(prefers-color-scheme:dark) {
+  .m3in {--paper:#18211f;--pane:#111a18;--ink:#ecf3ef;--gray:#b3c5be;--rule:#344841;
+    --green:#99e3c5;--mint:#213f34;--highlight:#f8d18f;--sand:#46351f}
+}
+.m3in *{box-sizing:border-box;min-width:0}
+.m3in button,.m3in input{font:inherit;color:inherit}
+.m3in button{border:0;background:none;cursor:pointer;text-align:left}
+.m3in :focus-visible{outline:2px solid var(--green);outline-offset:-3px}
+.m3in h1,.m3in h2,.m3in p{margin:0}
+.m3in-side,.m3in-chat{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.m3in-side{border-right:1px solid var(--rule)}
+.m3in-bar,.m3in-head,.m3in-person{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.m3in-bar{padding:16px 20px 12px}
+.m3in h1{font-size:24px;letter-spacing:-.7px}
+.m3in .m3in-refresh,.m3in .m3in-back{font-size:14px;color:var(--green);font-weight:600;padding:0 6px;min-height:44px}
+.m3in .m3in-search{background:var(--pane);margin:0 16px 12px;padding:10px 13px;border-radius:12px;border:1px solid var(--rule);font-size:16px}
+.m3in .m3in-search::placeholder{color:var(--gray);font-size:14px}
+.m3in-notice:not(:empty){padding:4px 20px 13px;color:var(--gray);font-size:14px}
+.m3in-list{overflow:auto;overscroll-behavior:contain;padding:0 8px 12px}
+.m3in .m3in-row{display:flex;flex-direction:column;gap:4px;padding:13px;width:100%;border-radius:14px}
+.m3in-row+.m3in-row{margin-top:3px}
+.m3in-row:hover,.m3in-row.m3in-return{background:var(--pane)}
+.m3in-row[aria-pressed=true]{background:var(--mint)}
+.m3in-person{width:100%}
+.m3in-person strong,.m3in-preview,.m3in h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m3in-preview{max-width:100%;font-size:14px;color:var(--gray)}
+.m3in small,.m3in-info{font-size:12px;font-weight:500;color:var(--gray)}
+.m3in small{flex-shrink:0}
+.m3in-chat{background:var(--pane)}
+.m3in-head{padding:14px 24px;border-bottom:1px solid var(--rule);background:var(--paper)}
+.m3in h2{font-size:18px;letter-spacing:-.3px}
+.m3in-back{display:none}
+.m3in-empty{margin:auto;text-align:center;padding:24px;font:16px/1.5 system-ui,sans-serif;color:var(--gray,inherit)}
+.m3in-history{overflow:auto;flex:1;min-height:0;padding:clamp(12px,3vw,36px);overscroll-behavior:contain}
+.m3in-bubble{background:var(--paper);border:1px solid var(--rule);padding:10px 15px 13px;margin-bottom:12px;
+  width:fit-content;max-width:min(85%,560px);border-radius:19px 19px 19px 4px}
+.m3in-out{margin-left:auto;background:var(--mint);border-color:transparent;border-radius:19px 19px 4px}
+.m3in-bubble p,.m3in-ghost p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}
+.m3in-ghost{margin:0 clamp(12px,3vw,36px);background:var(--paper);padding:14px 18px;max-height:33%;overflow:auto;
+  border:1px solid var(--rule);border-left:4px solid var(--green);border-radius:12px}
+.m3in-ghost strong{color:var(--green);font-size:13px}
+.m3in-info{text-align:center;padding:10px}
+@media(max-width:700px) {
+  .m3in{display:flex;font-size:16px}
+  .m3in-side,.m3in-chat{width:100%;border:0}
+  .m3in:not(.m3in-open) .m3in-chat,.m3in-open .m3in-side{display:none}
+  .m3in-back{display:block;flex-shrink:0}
+  .m3in-head{gap:8px;padding:4px 12px}
+  .m3in h2{font-size:16px}
+  .m3in-bubble{max-width:92%}
+}
+#m3-inbox{flex:1;min-width:0;min-height:0}
+#m3-inbox a{text-decoration:underline;text-underline-offset:3px}
+#m3-inbox .m3in-empty{margin:auto}
+#m3-inbox .m3in-ghost p,#m3-inbox .m3in-bubble p{margin-top:3px}
+:root[data-theme=light] .m3in {
+  --paper:#fff;--pane:#f6f8f7;--ink:#192e29;--gray:#576963;--rule:#dde6e1;
+  --green:#0a6650;--mint:#def3e9;--highlight:#76500d;--sand:#fff1d5
+}
+:root[data-theme=dark] .m3in {
+  --paper:#18211f;--pane:#111a18;--ink:#ecf3ef;--gray:#b3c5be;--rule:#344841;
+  --green:#99e3c5;--mint:#213f34;--highlight:#f8d18f;--sand:#46351f
+}
