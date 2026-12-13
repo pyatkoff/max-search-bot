@@ -3286,3 +3286,30 @@ for(const width of [390,1440]){
     expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
   });
 }
+
+test('Manager3 shell skips the demo editor and keeps the search text when Escape closes settings',async({page})=>{
+  const errors=[],requests=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',req=>requests.push(req.url()));
+  await page.setContent('<body class="manager3" data-view="dialogues">'+
+    '<nav class="m3-nav"><button data-view="dialogues">Диалоги</button><button data-view="ideas">Идеи</button></nav>'+
+    '<details class="m3-menu"><summary>Настройки</summary></details>'+
+    '<section data-panel="dialogues" id="m3-inbox"><input type="search" value="май"></section>'+
+    '<section data-panel="ideas" hidden><div class="m3-empty">Пока нет идей</div></section></body>');
+  await page.addScriptTag({content:assets.get('manager3.js').body.toString()});
+  await page.getByRole('button',{name:'Идеи'}).click();
+  await expect(page.locator('.m3-empty')).toBeVisible();
+  await page.getByRole('button',{name:'Диалоги'}).click();
+  await page.locator('summary').click();
+  const search=page.getByRole('searchbox');
+  await search.focus();
+  await search.press('Shift+Escape');
+  await expect(page.locator('details')).toHaveAttribute('open','');
+  await search.fill('май');
+  await search.press('Escape');
+  await expect(page.locator('summary')).toBeFocused({timeout:1200});
+  await expect(search).toHaveValue('май');
+  await expect(page.locator('.m3-idea,#m3-demo-draft')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(requests).toEqual([]);
+});

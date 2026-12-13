@@ -19,6 +19,33 @@
   for(const input of themeInputs)input.addEventListener('change',()=>theme(input.value,true));
   const buttons=[...document.querySelectorAll('.m3-nav button')];
   const panels=[...document.querySelectorAll('[data-panel]')];
+  function showPanel(value){
+    body.dataset.view=value;
+    for(const button of buttons){if(button.dataset.view===value)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current')}
+    for(const panel of panels)panel.hidden=panel.dataset.panel!==value;
+    menu.open=false;
+  }
+  document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false});
+  // Reload/back must re-enter the server admission route, never mint a second cookie.
+  if(location.pathname==='/manager/manager3-preview.php')history.replaceState(null,'','/manager3/');
+  addEventListener('pageshow',event=>{if(event.persisted)location.replace('/manager/manager3-preview.php')});
+
+  // The read-only inbox owns its own conversations and mobile navigation.
+  // Its template has no demo threads, transcript or editor.
+  if(document.getElementById('m3-inbox')){
+    for(const button of buttons)button.addEventListener('click',()=>{
+      if(['dialogues','ideas'].includes(button.dataset.view))showPanel(button.dataset.view);
+    });
+    document.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||!menu.open||event.defaultPrevented||event.isComposing||event.keyCode===229
+        ||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      event.preventDefault();
+      menu.open=false;
+      menu.querySelector('summary').focus();
+    });
+    return;
+  }
+
   // Synthetic visual examples only; no customer IDs, model calls, writes or API requests.
   const examples=[
     ['Ирина','MAX','Добрый день! Хотим в Турцию в июне, двое взрослых и ребёнок. Желательно хороший пляж.','Ирина, здравствуйте! Подскажите, из какого города планируете вылет?','Из Москвы, ориентируемся на 200–220 тысяч.'],
@@ -845,9 +872,7 @@
       rememberSelection();
     }
     if(value==='dialogues'){closeAnswerPreview?.();ideasOrigin=null;optionPreview=null}
-    body.dataset.view=value;
-    for(const button of buttons){if(button.dataset.view===value)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current')}
-    for(const panel of panels)panel.hidden=panel.dataset.panel!==value;
+    showPanel(value);
     // Show the new recipient at the top once the Ideas pane can scroll.
     if(value==='ideas')renderPrompts?.();
     if(previous==='ideas'&&value==='dialogues'){
@@ -863,7 +888,6 @@
         target.focus({preventScroll:true});
       }else if(scroller.clientHeight>0)restoreReadingPosition();
     }
-    menu.open=false;
   }
   for(const button of buttons)button.addEventListener('click',()=>view(button.dataset.view,ideasOrigin));
 
@@ -1181,7 +1205,6 @@
     if(active?.hidden)search?.focus();
     else active?.focus({preventScroll:true});
   });
-  document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false});
   document.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.isComposing||event.repeat)return;
     if(menu.open){menu.open=false;menu.querySelector('summary').focus()}
@@ -1190,8 +1213,6 @@
       view('dialogues',ideasOrigin);
     }
   });
-  // Reload/back must re-enter the server admission route, never mint a second cookie.
-  if(location.pathname==='/manager/manager3-preview.php')history.replaceState(null,'','/manager3/');
   addEventListener('pagehide',()=>{
     ideasOrigin=null;
     drafts.clear();
@@ -1206,5 +1227,4 @@
     enteringSelection=null;
     resetThreadList?.();
   });
-  addEventListener('pageshow',event=>{if(event.persisted)location.replace('/manager/manager3-preview.php')});
 })();
