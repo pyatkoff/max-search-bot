@@ -897,13 +897,14 @@ $prompt=ManagerAiDraftService::instructions();
 draftCheck('actual provider receives current shared policy once',substr_count($captured[0],TourConsultationPolicy::instructions())===1 && substr_count($prompt,TourConsultationPolicy::instructions())===1);
 // Check the actual fast instructions, not whether a model follows them.
 $ghostRules=$fastWire['input'][1]['content'][0]['text']??'';
-draftCheck('Ghost distinguishes waiting complaints from reminders without inventing timing',
-    str_contains($ghostRules,'извинись и назови следующий шаг без срока')
-    && str_contains($ghostRules,'Напоминание — факты без обещаний'));
+draftCheck('Ghost addresses waiting without inventing timing and keeps the chat open for phone restrictions',
+    str_contains($ghostRules,'извинись и назови следующий шаг без срока и обещаний')
+    && str_contains($ghostRules,'«Не звоните» допускает чат'));
 draftCheck('Ghost keeps remaining conditions and compares room categories for a cheaper room',
     str_contains($ghostRules,'сохрани остальные условия')
-    && str_contains($ghostRules,'Номер дешевле — сравни категории')
-    && str_contains($ghostRules,'Отели сравни по фактам'));
+    && str_contains($ghostRules,'Дни ≠ ночи')
+    && str_contains($ghostRules,'Номер дешевле — сравни категории того же отеля без обещаний скидки')
+    && str_contains($ghostRules,'Отели — по фактам'));
 draftCheck('Ghost requires offer evidence and keeps unresolved questions through thanks',
     str_contains($ghostRules,'Цена, наличие, возврат, рассрочка — лишь с подтверждением')
     && str_contains($ghostRules,'«Спасибо» не закрывает вопрос')

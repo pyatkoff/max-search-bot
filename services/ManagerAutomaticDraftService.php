@@ -195,15 +195,18 @@ final class ManagerAutomaticDraftService
         $messages=$context['messages'];
         $latest=array_pop($messages);
         if(($latest['sender_type']??null)!=='customer'||($latest['event_type']??'message')!=='message'
-            ||!empty($latest['text_truncated'])||!empty($latest['media_unread']))return false;
+            ||!empty($latest['text_truncated']))return false;
         if(preg_match('~\A\s*(?:спасибо[\s,.!]+)?(?:пожалуйста[\s,]+)?(?:
             (?:прошу\s+)?(?:(?:больше|мне)\s+){0,2}не\s+(?:пишите|звоните|писать|звонить)
                 (?:\s+(?:мне|больше)){0,2}(?:[\s,]+пожалуйста)?
             |(?:мы|я)\s+уже\s+купил[аи]?\s+тур
         )[.!\s]*\z~iux',$latest['text'])!==1)return false;
+        // A linked reply may be unread while the author's own opt-out is complete.
+        if(preg_match('/пишите|писать/iu',$latest['text'])===1)return true;
+        if(!empty($latest['media_unread']))return false;
         if(preg_match('/звоните|звонить/iu',$latest['text'])!==1)return true;
-        foreach(array_reverse($messages) as $row){
-            if($row['sender_type']==='manager')return true;
+        // Even a human greeting can intervene before the customer rules out calls.
+        foreach($messages as $row){
             if($row['sender_type']==='customer'&&($row['event_type']??'message')==='message')return false;
         }
         return empty($context['history_incomplete']);

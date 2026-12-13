@@ -1604,10 +1604,44 @@ function preparedReplyGhostAudit(): void
     preparedReplyCheck('an unknown newer input cannot inherit the prior deterministic stop',
         $run['state']==='ready'&&$run['calls']===1&&$run['fallback']===0);
 
+    // Neither a greeting nor an unread reply target determines whether
+    // someone answered the tourist's question. Use only their own words.
+    foreach(['telegram','max'] as $channel){
+        foreach([
+            ['Добрый день! Я ваш менеджер.', 'Прошу не звонить.', false, 'check_offer'],
+            ['Добрый день! Я ваш менеджер.', 'Больше не пишите.', true, 'no_contact'],
+            ['Да, это цена за номер на двоих.', 'Спасибо!', false, 'no_contact'],
+            ['Да, это цена за номер на двоих.', 'Спасибо, а есть номер дешевле?', false, 'check_offer'],
+        ] as [$reply,$last,$quoted,$action]){
+            $pdo=preparedReplyFixture($channel);
+            $pdo->mutate("UPDATE messages SET text='Это цена за номер на двоих? Ответьте здесь.' WHERE id=2");
+            $meta=$quoted ? $pdo->quote('{"type":"message","linked_message":{"type":"reply"}}') : 'NULL';
+            $pdo->mutate("INSERT INTO messages VALUES(3,101,'outbound','manager',".$pdo->quote($reply).",".
+                $pdo->quote(gmdate('Y-m-d H:i:s',time()-2)).",'$channel',NULL,'1','manager-reply'),".
+                "(4,101,'inbound','customer',".$pdo->quote($last).",".
+                $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'$channel',$meta,'synthetic','follow-up')");
+            $before=preparedReplySourceState($pdo);
+            $job=ManagerAutomaticDraftService::request(101,4);
+            $seen=[];
+            $stub=static function(string $instructions,array $context)use(&$seen,$action,$quoted):array{
+                $seen=array_column($context['messages'],'text','id');
+                return $action==='no_contact'&&!$quoted ? ['next_action'=>'no_contact','draft'=>null]
+                    : ['next_action'=>'check_offer','draft'=>'Для ответа нужна цена за номер на двоих.'];
+            };
+            $run=ManagerAutomaticDraftService::run($job,true,$stub);
+            $shown=ManagerAutomaticDraftService::suggestion(101,1,4);
+            preparedReplyCheck($channel.' preserves contact scope and context after manager message: '.$last,
+                $run['state']==='ready'&&$run['calls']===($quoted?0:1)&&$run['fallback']===0
+                &&($quoted ? !$seen : (isset($seen[2])&&$seen[3]===$reply&&$seen[4]===$last))
+                &&($action==='no_contact' ? $shown===null : ($shown['next_action']??null)===$action)
+                &&preparedReplySourceState($pdo)===$before);
+        }
+    }
+
     // The stub verifies the evidence boundary, including the second turn.
     foreach(['telegram','max'] as $channel){
         $pdo=preparedReplyFixture($channel);
-        $original='Из Уфы, только прямой рейс, двое взрослых и ребёнок 8 лет, вернуться до 20 июня. Сколько стоит?';
+        $original='Из Уфы, только прямой рейс, двое взрослых и ребёнок 8 лет, 8 дней и 7 ночей, вернуться до 20 июня. Сколько стоит?';
         $correction='Спасибо! Меняем только вылет на Казань.';
         $pdo->mutate('UPDATE messages SET text='.$pdo->quote($original).' WHERE id=2');
         $first=ManagerAutomaticDraftService::request(101,2);
