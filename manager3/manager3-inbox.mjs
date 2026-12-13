@@ -145,8 +145,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return item;
   }
   function matchesQuery(row,q) {
-    if (!searchText.has(row)) searchText.set(row,normalize(row.name+' '+row.preview));
-    return searchText.get(row).includes(q);
+    // A contact suffix and the start of a message must not form a price.
+    let fields=searchText.get(row);
+    if (!fields) {
+      fields={name:normalize(row.name)};
+      searchText.set(row,fields);
+    }
+    if (fields.name.includes(q)) return true;
+    fields.preview??=normalize(row.preview);
+    return fields.preview.includes(q);
   }
   function searchRows() {
     const q=normalize(search.value);
@@ -467,6 +474,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       input.focus({preventScroll:true});
     }
   }
+  function backToList(event) {
+    // A queued activation from a replaced loading panel or chat is stale.
+    if (chat.contains(event.currentTarget)) loadList();
+  }
   function showChat(view) {
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
@@ -482,7 +493,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     clearChat();
     rendered=view.messages;
     const head=el('header','m3in-head');
-    const back=button('m3in-back','‹ К списку',()=>loadList());
+    const back=button('m3in-back','‹ К списку',backToList);
     const name=el('h2','',view.header.name||'Без имени');
     name.tabIndex=-1;
     head.append(back,name,el('small','',channel[view.header.channel]));
@@ -540,7 +551,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     clearChat();
     if (view.state==='loading-conversation') {
       shell.classList.add('m3in-open');
-      chat.append(button('m3in-back','‹ К списку',()=>loadList()),el('p','m3in-empty','Загружаем переписку…'));
+      chat.append(button('m3in-back','‹ К списку',backToList),el('p','m3in-empty','Загружаем переписку…'));
       return;
     }
     shell.classList.remove('m3in-open');

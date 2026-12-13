@@ -1187,6 +1187,41 @@ base('Manager3 attention filter ignores a detached click after an invalid snapsh
   expect(await page.evaluate(()=>reads)).toEqual([]);
 });
 
+for (const loading of [true,false]) {
+  base('Manager3 ignores a detached back button from a '+(loading?'loading':'ready')+' chat',async({page})=>{
+    await openInbox(page,1080);
+    const rows=page.locator('.m3in-row'), back=page.locator('.m3in-back');
+    await page.evaluate(wait=>window.waitForRead=wait,loading);
+    await rows.first().click();
+    if (loading) await page.waitForFunction(()=>typeof window.releaseRead==='function');
+    else await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 1');
+    const old=await back.elementHandle();
+    if (loading) await page.evaluate(()=>{
+      window.finishFirst=window.releaseRead;
+      window.releaseRead=undefined;
+    });
+    await rows.nth(1).click();
+    if (loading) await page.waitForFunction(()=>typeof window.releaseRead==='function');
+    else await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 2');
+    await old.evaluate(button=>button.click());
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1,2]]);
+    if (loading) await page.evaluate(()=>{
+      window.finishFirst();
+      window.releaseRead();
+    });
+    await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 2');
+    await expect(rows.nth(1)).toHaveAttribute('aria-pressed','true');
+    // The current back control is available on mobile.
+    await page.setViewportSize({width:390,height:700});
+    await expect(back).toBeVisible();
+    await back.focus();
+    await expect(back).toBeFocused();
+    await page.keyboard.press(loading?'Enter':'Space');
+    await expect(rows.nth(1)).toBeFocused();
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[1,2]]);
+  });
+}
+
 base('Manager3 inbox mobile back follows the same row after reorder and explains removal',async({page})=>{
   await openInbox(page,390);
   const search=page.getByRole('searchbox');
@@ -1508,6 +1543,31 @@ base('Manager3 dialogue search still revokes the chat if a fallback mark was ext
     sessionEvents.dispatchEvent(new Event('change'));
   });
   await expect(page.locator('main')).toHaveText('Просмотр закрыт. Откройте кабинет заново.',{timeout:1000});
+});
+
+base('Manager3 inbox search never joins a contact to an unrelated price or destination',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.rows=[
+      {...rows[0],display_name:'Заявка 125',last_preview_text:'000 ₽ остаток'},
+      {...rows[1],display_name:'Анна',last_preview_text:'125\u202f000 ₽ за двоих'},
+      {...rows[2],display_name:'Иван Шарм',last_preview_text:'эль-Шейх'},
+      {...rows[3],display_name:'Шарм эль-Шейх',last_preview_text:'Вопрос'}
+    ];
+  });
+  await page.locator('.m3in-refresh').click();
+  const results=page.locator('.m3in-row strong'), search=page.locator('.m3in-search');
+  await expect(results).toHaveCount(4);
+  await search.fill('000 ₽');
+  await expect(results).toHaveText(['Заявка 125','Анна']);
+  await search.fill('125 000 ₽');
+  await expect(results).toHaveText(['Анна'],{timeout:1000});
+  await expect(page.locator('.m3in-filters button')).toHaveText(['Все 1','Требуют внимания 0']);
+  await search.fill('шарм эль-шейх');
+  await expect(results).toHaveText(['Шарм эль-Шейх']);
+  await search.fill('ЗАЯВКА 125');
+  await expect(results).toHaveText(['Заявка 125']);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
 
 base('Manager3 inbox price search handles copied spaces without merging digits or lines',async({page})=>{
