@@ -2338,6 +2338,86 @@ for(const finish of ['switch','switch unflagged','confirm deletion','ordinary de
   });
 }
 
+for(const finish of ['switch','mobile return','confirmed deletion','different edit','append idea']){
+  test('Manager3 preserves the correct text during a partial IME replacement: '+finish,async({page,m3Server})=>{
+    const mobile=finish==='mobile return';
+    await page.setViewportSize(mobile?{width:390,height:760}:{width:1440,height:900});
+    const {unexpected,errors}=await setup(page,m3Server);
+    if(mobile)await thread(page,0).click();
+    const editor=page.locator('#m3-demo-draft'),search=page.locator('#m3-search');
+    const prefix='🌴 Тур\nТур ',word='страховка',suffix=' завтра';
+    const original=prefix+word+suffix,rest=prefix+suffix;
+    const changed=rest.slice(0,-1)+'!';
+    await editor.fill(original);
+    const old=await editor.elementHandle();
+    await old.evaluate((e,[start,end,value])=>{
+      e.setSelectionRange(start,end,'backward');
+      e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      e.value=value;
+      e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+    },[prefix.length,prefix.length+word.length,finish==='different edit'?changed:rest]);
+    if(finish==='confirmed deletion')await editor.dispatchEvent('compositionend',{data:''});
+    if(finish==='append idea'){
+      await page.getByRole('button',{name:'Идеи',exact:true}).click();
+      await page.getByRole('button',{name:'Добавить в конец черновика',exact:true}).click({timeout:2000});
+      const result=await editor.inputValue();
+      expect(result.startsWith(original)).toBe(true);
+      expect(result.length).toBeGreaterThan(original.length);
+      await editor.press('Control+z');
+      await expect(editor).toHaveValue(original);
+    }else if(mobile){
+      await page.locator('.m3-back').click();
+      await search.fill(word);
+      await expect(thread(page,0)).toContainText('Найдено в черновике',{timeout:2000});
+      await thread(page,0).click();
+    }else{
+      await thread(page,1).click();
+      await expect(editor).toHaveValue('');
+    }
+    await old.evaluate(e=>{
+      e.value='Поздний ввод';
+      e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:e.value}));
+    });
+    if(!mobile&&finish!=='append idea'){
+      await expect(editor).toHaveValue('');
+      await thread(page,0).click();
+    }
+    const expected=finish==='confirmed deletion'?rest:finish==='different edit'?changed:original;
+    expect(await editor.inputValue()).toBe(expected);
+    if(expected===original&&finish!=='append idea'){
+      expect(await editor.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]))
+        .toEqual([prefix.length,prefix.length+word.length,'backward']);
+    }
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+
+for(const early of [false,true]){
+  test('Manager3 preserves a scrolled draft across interrupted IME in Ideas, early navigation '+early,async({page,m3Server})=>{
+    await page.setViewportSize({width:1440,height:900});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const editor=page.locator('#m3-demo-draft');
+    const ideas=page.getByRole('button',{name:'Идеи',exact:true});
+    const original='Вылет из Москвы\n'.repeat(25);
+    await editor.fill(original);
+    const top=await editor.evaluate(e=>{
+      e.setSelectionRange(0,5,'backward');
+      e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      e.value=e.value.slice(5);
+      e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+      e.scrollTop=43;
+      return e.scrollTop;
+    });
+    expect(top).toBeGreaterThan(0);
+    if(early)await ideas.evaluate(b=>b.click());
+    else await ideas.click();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    expect(await editor.inputValue()).toBe(original);
+    expect(await editor.evaluate(e=>e.scrollTop)).toBe(top);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+
 test('Manager3 reopens the same draft from the mobile list during an empty IME replacement',async({page,m3Server})=>{
   await page.setViewportSize({width:390,height:760});
   const {unexpected,errors}=await setup(page,m3Server);
