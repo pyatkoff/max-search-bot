@@ -150,5 +150,5 @@ function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $max
     $rows = $writer->run($plan,$feedHash,$apply,$maxPublicationId,$allowedPublicationIds);
     $last = $rows === [] ? [] : $rows[array_key_last($rows)];
     return $holds + ['feed_sha256'=>$feedHash, 'rows'=>$rows,
-        'window_stop'=>($last['result'] ?? null) === 'window_closed_before_write' ? $last['reason'] : null];
+        'window_stop'=>($last['result'] ?? null) === 'window_closed_before_write' ? $last['reason'] : ($last['window_stop'] ?? null)];
 }

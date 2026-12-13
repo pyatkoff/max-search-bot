@@ -403,6 +403,68 @@ foreach (['telegram','max'] as $platform) {
         promotedPriceReconciliationHeld($fixture,'public_caption_differs_from_registry');
     });
 }
+// The read may return the expected public text after the corresponding local operation changed.
+foreach (['telegram','max'] as $platform) {
+    foreach (['window','version','claim','journal','during_guard','ok'] as $race) {
+        promotedPriceReconciliationCase($platform, static function (array $fixture) use ($race): void {
+            $post = $fixture['post'];
+            $path = $fixture['path'];
+            $expected = $fixture['receipt'];
+            $reads = $guards = 0;
+            $claim = static function () use ($fixture): void {
+                $fixture['pdo']->prepare("UPDATE post_versions SET state='unknown' WHERE id=?")
+                    ->execute([$fixture['original']['version_id']]);
+            };
+            $reader = static function () use ($fixture,$race,$path,$claim,&$expected,&$reads): array {
+                $reads++;
+                if ($race === 'version') {
+                    $fixture['pdo']->prepare('UPDATE post_publications SET current_version_id=? WHERE id=?')
+                        ->execute([$fixture['original']['version_id'],$fixture['post']['publication_id']]);
+                }
+                if ($race === 'claim') $claim();
+                if ($race === 'journal') {
+                    $expected['state'] = 'started';
+                    file_put_contents($path, json_encode($expected, JSON_THROW_ON_ERROR));
+                }
+                return $fixture['public'];
+            };
+            $guard = static function () use ($race,$claim,&$guards): void {
+                $guards++;
+                if ($race === 'window') throw new RuntimeException('fixture_window_revoked');
+                if ($race === 'during_guard') $claim();
+            };
+            $writer = new PromotedHotelPriceWriter($fixture['pdo'],$fixture['registry'],$fixture['directory'],$reader,$guard);
+            $answer = $error = null;
+            try {
+                $answer = (new ReflectionMethod($writer,'confirmPublicEdit'))->invoke($writer,$post['publication_id'],
+                    $fixture['receipt'],$fixture['public']['caption'],[['text'=>ChannelPostButtonTransport::buttonLabel($post),
+                        'url'=>ChannelPostButtonTransport::buttonUrl($post)]],$post);
+            } catch (RuntimeException $failure) {
+                $error = $failure->getMessage();
+                if ($race === 'window') promotedPriceCheck($failure instanceof PromotedHotelPriceWindowClosed, 'window_not_propagated');
+            }
+            $reason = match ($race) {
+                'window'=>'fixture_window_revoked', 'version'=>'publication_changed_before_reconcile',
+                'claim','during_guard'=>'publication_claim_changed_before_reconcile',
+                'journal'=>'price_journal_changed_before_reconcile', 'ok'=>null,
+            };
+            if ($race === 'ok') $expected['state'] = 'verified';
+            promotedPriceCheck($error === $reason && $answer === ($race === 'ok' ? true : null)
+                && $reads === 1 && $guards === 1 && json_decode(file_get_contents($path),true,16,JSON_THROW_ON_ERROR) === $expected,
+                'post_edit_race:'.$fixture['platform'].':'.$race);
+        });
+    }
+    promotedPriceReconciliationCase($platform, static function (array $fixture): void {
+        $changed = array_replace($fixture['receipt'], ['state'=>'started']);
+        $out = promotedPriceReconcile($fixture,true,static function () use ($fixture,$changed): void {
+            file_put_contents($fixture['path'],json_encode($changed,JSON_THROW_ON_ERROR));
+        });
+        promotedPriceCheck($out['error'] === 'price_journal_changed_before_reconcile'
+            && json_decode(file_get_contents($fixture['path']),true,16,JSON_THROW_ON_ERROR) === $changed,
+            'reconciliation_overwrote_replacement_journal');
+    });
+}
+
 // Exercise individual readbacks without sleeping or sending a provider request.
 foreach (['telegram', 'max'] as $platform) {
     promotedPriceReconciliationCase($platform, static function (array $fixture): void {
@@ -419,7 +481,7 @@ foreach (['telegram', 'max'] as $platform) {
         $confirm = new ReflectionMethod($writer, 'confirmPublicEdit');
         $args = [$writer, $fixture['post']['publication_id'], $fixture['receipt'],
             $public['caption'], [['text'=>ChannelPostButtonTransport::buttonLabel($fixture['post']),
-                'url'=>ChannelPostButtonTransport::buttonUrl($fixture['post'])]]];
+                'url'=>ChannelPostButtonTransport::buttonUrl($fixture['post'])]],$fixture['post']];
         $public['caption'] = 'Previous caption';
         promotedPriceCheck(!$confirm->invoke(...$args) && promotedPriceJournalIdentity($fixture['path']) === $before,
             'readback_accepted_previous_caption');

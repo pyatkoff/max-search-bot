@@ -265,11 +265,15 @@ final class PromotedHotelPriceWriter
                     $block, $apply, $attempted, $unresolved, $buttonHash);
             } catch (PromotedHotelPriceWindowClosed $error) {
                 if ($unresolved !== null) $item['pending_result'] = $unresolved;
+                if ($attempted) {
+                    $item += ['result'=>$unresolved ?? 'unknown_after_write', 'public_verified'=>false,
+                        'window_stop'=>$error->getMessage()];
+                }
                 $out[] = $item + ['result'=>'window_closed_before_write', 'reason'=>$error->getMessage()];
                 break;
             } catch (Throwable $error) {
                 $reason = $error->getMessage();
-                $item += ['result'=>$attempted ? 'unknown_after_write' : ($unresolved ?? 'held_before_write'),
+                $item += ['result'=>$unresolved ?? ($attempted ? 'unknown_after_write' : 'held_before_write'),
                     'reason'=>preg_match('/^[a-z0-9_]{1,100}$/D', $reason) ? $reason : 'native_editor_error'];
             }
             $out[] = $item;
@@ -311,10 +315,7 @@ final class PromotedHotelPriceWriter
             $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
             self::need($buttonUrl !== '' && hash('sha256', $buttonUrl) === $buttonHash, 'original_hotel_button_mismatch');
         }
-        $check = $this->pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (
-            state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
-        $check->execute([$id]);
-        self::need($post['state'] === 'sent' && (int)$check->fetchColumn() === 0, 'original_operation_held');
+        self::need($post['state'] === 'sent' && !$this->hasOpenOperation($id), 'original_operation_held');
 
         $observed = self::observed($block);
         self::need($observed <= time() && time() - $observed < 129600, 'offer_expired_before_write');
@@ -327,25 +328,8 @@ final class PromotedHotelPriceWriter
         }
         // Close the original edit against its own public image before considering a new offer.
         if (($prior['state'] ?? null) === 'provider_verified') {
-            self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
-                && ($prior['url'] ?? null) === $url
-                && is_int($prior['version'] ?? null) && $prior['version'] > 0
-                && ($prior['new_version'] ?? null) === $post['version_id']
-                && ($prior['next_hash'] ?? null) === hash('sha256', $snapshot['text'])
-                && is_int($prior['at'] ?? null) && $prior['at'] > 0
-                && ($snapshot['metadata']['source_event_id'] ?? null) === 'promoted-price:'.$id.':'.$prior['at']
-                && ($snapshot['metadata']['observation_kind'] ?? null) === 'authorized_admin_content_edit',
-                'previous_price_receipt_mismatch');
-            if ($apply) {
-                $fresh = $this->registry->publication($id);
-                $check->closeCursor();
-                $check->execute([$id]);
-                self::need($fresh === $post, 'publication_changed_before_reconcile');
-                self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_reconcile');
-                $this->checkWindow();
-                $prior['state'] = 'verified';
-                $this->writeJournal($id, $prior);
-            }
+            self::requireReceipt($id, $prior, $post, $platform, $hotel, $url);
+            if ($apply) $this->finishPublicEdit($id, $prior, $post);
             if ($new !== $snapshot['text']) {
                 return ['result'=>$apply ? 'previous_edit_reconciled' : 'previous_edit_pending', 'public_verified'=>true];
             }
@@ -391,12 +375,11 @@ final class PromotedHotelPriceWriter
             $body = ['caption'=>$new, 'caption_entities'=>$markup, 'reply_markup'=>['inline_keyboard'=>[$button]]];
         }
         if (!$apply) return ['result'=>'eligible', 'public_verified'=>true];
-        $fresh = $this->registry->publication($id);
-        $check->closeCursor();
-        $check->execute([$id]);
-        self::need($fresh === $post && time() - $observed < 129600, 'publication_changed_before_edit');
-        self::need((int)$check->fetchColumn() === 0, 'publication_claim_changed_before_edit');
         $this->checkWindow();
+        $fresh = $this->registry->publication($id);
+        self::need($fresh === $post && time() - $observed < 129600, 'publication_changed_before_edit');
+        self::need(!$this->hasOpenOperation($id), 'publication_claim_changed_before_edit');
+        self::need($this->readJournal($id) === $prior, 'price_journal_changed_before_edit');
         $requestAt = (int)floor(microtime(true) * 1000);
         $record = ['state'=>'started','platform'=>$platform,'hotel'=>$hotel,'url'=>$url,'version'=>$post['version_id'],
             'at'=>$requestAt,'next_hash'=>hash('sha256',$new)];
@@ -440,14 +423,17 @@ final class PromotedHotelPriceWriter
         $record['state'] = 'provider_verified';
         $record['new_version'] = (int)$saved['version_id'];
         $this->writeJournal($id, $record);
+        $unresolved = 'provider_verified_public_pending';
+        $sent = $this->registry->publication($id);
+        self::need(is_array($sent) && $sent['state'] === 'sent' && $sent['snapshot']['text'] === $new
+            && $sent['start_payload'] === $post['start_payload'] && $sent['channel'] === $post['channel']
+            && $sent['external_message_id'] === $mid && $sent['snapshot']['post_url'] === $url
+            && [self::canonicalButton($sent)] === $button, 'registered_revision_changed');
+        self::requireReceipt($id, $record, $sent, $platform, $hotel, $url);
         for ($read = 0; $read < 3; $read++) {
             if ($read > 0) sleep(2);
-            try {
-                if ($this->confirmPublicEdit($id, $record, $new, $button)) {
-                    return ['result'=>'updated', 'public_verified'=>true, 'observed_at'=>gmdate(DATE_ATOM,$observed)];
-                }
-            } catch (Throwable) {
-                // Retry only the public read.
+            if ($this->confirmPublicEdit($id, $record, $new, $button, $sent)) {
+                return ['result'=>'updated', 'public_verified'=>true, 'observed_at'=>gmdate(DATE_ATOM,$observed)];
             }
         }
         return ['result'=>'provider_verified_public_pending', 'public_verified'=>false];
@@ -461,16 +447,53 @@ final class PromotedHotelPriceWriter
         return ['text'=>$text, 'url'=>$url];
     }
 
-    // Require the caption and the Telegram destination in the same public response.
-    private function confirmPublicEdit(int $id, array $record, string $new, array $button): bool
+    private function hasOpenOperation(int $id): bool
     {
-        $public = $this->readPublicPost($record['platform'], $record['url']);
+        $check = $this->pdo->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (
+            state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
+        $check->execute([$id]);
+        return (int)$check->fetchColumn() !== 0;
+    }
+
+    private static function requireReceipt(int $id, array $prior, array $post, string $platform, int $hotel, string $url): void
+    {
+        $snapshot = $post['snapshot'];
+        self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
+            && ($prior['url'] ?? null) === $url
+            && is_int($prior['version'] ?? null) && $prior['version'] > 0
+            && ($prior['new_version'] ?? null) === $post['version_id']
+            && ($prior['next_hash'] ?? null) === hash('sha256', $snapshot['text'])
+            && is_int($prior['at'] ?? null) && $prior['at'] > 0
+            && ($snapshot['metadata']['source_event_id'] ?? null) === 'promoted-price:'.$id.':'.$prior['at']
+            && ($snapshot['metadata']['observation_kind'] ?? null) === 'authorized_admin_content_edit',
+            'previous_price_receipt_mismatch');
+    }
+
+    // The PRICE lock serializes journal writers. Recheck local state after the slow permit callback.
+    private function finishPublicEdit(int $id, array $record, array $post): void
+    {
+        $this->checkWindow();
+        self::need($this->registry->publication($id) === $post, 'publication_changed_before_reconcile');
+        self::need(!$this->hasOpenOperation($id), 'publication_claim_changed_before_reconcile');
+        self::need($this->readJournal($id) === $record, 'price_journal_changed_before_reconcile');
+        $record['state'] = 'verified';
+        $this->writeJournal($id, $record);
+    }
+
+    // Require the caption and the Telegram destination in the same public response.
+    private function confirmPublicEdit(int $id, array $record, string $new, array $button, array $post): bool
+    {
+        try {
+            $public = $this->readPublicPost($record['platform'], $record['url']);
+        } catch (Throwable) {
+            // Only a public read can be retried. Never retry a failed finalization.
+            return false;
+        }
         if (($public['caption'] ?? null) !== $new
             || ($record['platform'] === 'telegram' && ($public['buttons'] ?? null) !== $button)) {
             return false;
         }
-        $record['state'] = 'verified';
-        $this->writeJournal($id, $record);
+        $this->finishPublicEdit($id, $record, $post);
         return true;
     }
 
