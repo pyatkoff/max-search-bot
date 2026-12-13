@@ -49,7 +49,14 @@
   for(const button of threads)button.addEventListener('click',()=>openThread(button));
   document.querySelector('.m3-back')?.addEventListener('click',()=>{body.dataset.mobile='list';threads.find(t=>t.getAttribute('aria-pressed')==='true')?.focus({preventScroll:true})});
   document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){menu.open=false;menu.querySelector('summary').focus()}});
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||!menu.open||event.defaultPrevented||event.isComposing||event.keyCode===229
+      ||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+    // Closing settings must not also clear the focused native search field.
+    event.preventDefault();
+    menu.open=false;
+    menu.querySelector('summary').focus();
+  });
   // Reload/back must re-enter the server admission route, never mint a second cookie.
   if(location.pathname==='/manager/manager3-preview.php')history.replaceState(null,'','/manager3/');
   addEventListener('pageshow',event=>{if(event.persisted)location.replace('/manager/manager3-preview.php')});

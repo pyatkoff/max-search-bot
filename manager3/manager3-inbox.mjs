@@ -1,9 +1,51 @@
-import {createManager3Reader,bindManager3Lifetime} from './manager3-reader.mjs';
+import {createManager3Reader,bindManager3Lifetime,parseMessageTime,boundedManagerRead} from './manager3-reader.mjs';
 import {watchManagerSession} from './manager3-session.mjs';
 
 const channel = {max:'MAX', website:'Сайт', telegram:'Telegram'};
 const sender = {manager:'Менеджер',customer:'Клиент',bot:'Бот',ai:'Ассистент',system:'Событие',other:'Сообщение'};
-const normalize = s => s.toLocaleLowerCase('ru').replaceAll('ё','е').trim();
+// A copied price can use narrow or non-breaking spaces. Keep line breaks
+// and require a separator so separate numbers cannot turn into one amount.
+const horizontalGap = /[ \t\u00a0\u2009\u202f]+/g;
+// Treat copied hyphens alike, keeping dashes and the mathematical minus distinct.
+const hyphen = /[-\u2010\u2011]/g;
+// Compose copied Russian letters before comparing prefixes. Other accents stay literal.
+const searchPhrase = s => s.trim().replace(horizontalGap,' ').replace(hyphen,'-')
+  .replace(/и\u0306|е\u0308/gi,pair=>pair.normalize('NFC'));
+// Highlight the complete original letter. Plain и must not match half of й.
+function russianLetter(letter) {
+  switch (letter.toLowerCase()) {
+    case 'и': return 'и(?!\u0306)';
+    case 'й': return '(?:й|и\u0306)';
+    default: return '(?:ё|е\u0308|е(?!\u0308))';
+  }
+}
+// Lowercasing a Greek prefix can produce final ς before the rest of the word is typed.
+const normalize = s => searchPhrase(s).toLocaleLowerCase('ru').replaceAll('ё','е').replaceAll('ς','σ');
+
+// Some keyboards omit isComposing on intermediate input and navigation keys.
+// Keep the two searches independent and leave candidate selection to the IME.
+function bindSearch(input, commit) {
+  let composing=false;
+  input.addEventListener('compositionstart',()=>{composing=true;});
+  input.addEventListener('keydown',event=>{
+    // Keep an unflagged IME cancellation out of the document settings handler.
+    // Native candidate selection must still receive Escape.
+    if (composing && event.key==='Escape') event.stopPropagation();
+  });
+  input.addEventListener('input',event=>{
+    if (event.isComposing) composing=true;
+    if (!composing) commit();
+  });
+  function finish() {
+    composing=false;
+    commit();
+  }
+  input.addEventListener('compositionend',finish);
+  // Some keyboards close without sending compositionend. Reconcile the field
+  // before focus returns so navigation cannot act on the previous results.
+  input.addEventListener('blur',()=>{if (composing) finish();});
+  return () => composing;
+}
 
 // Subscribe before the first request. Tests and offline demos can provide a synchronous source.
 export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,sessionEvents,connect}) {
@@ -22,8 +64,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
   const bar=el('header','m3in-bar'), title=el('h1','','Диалоги');
-  const reload=button('m3in-refresh','Обновить',()=>loadList());
-  bar.append(title,reload);
+  const reload=button('m3in-refresh','Обновить',event=>{
+    if (event.detail>1) return;
+    loadList();
+  });
+  const channelFilter=el('select','m3in-channel');
+  channelFilter.setAttribute('aria-label','Канал загруженных диалогов');
+  channelFilter.hidden=true;
+  channelFilter.autocomplete='off';
+  let selectedChannel='';
+  for (const [value,label] of [['','Все каналы'],...Object.entries(channel)]) {
+    const option=el('option','',label);
+    option.value=value;
+    channelFilter.append(option);
+  }
+  channelFilter.addEventListener('change',()=>{
+    if (closed || search.disabled || channelFilter.hidden || root.hidden || doc.hidden) return;
+    selectedChannel=channelFilter.value;
+    renderRows();
+  });
+  bar.append(title,channelFilter,reload);
   const search=el('input','m3in-search');
   search.type='search';
   search.autocomplete='off';
@@ -36,65 +96,591 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   shell.append(side,chat);
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
-  let rendered=null, ghost=null;
+  let rendered=null, ghost=null, jumpState=null;
+  let messageClock;
+  // A registered Range retains its document nodes. Remove it on every context change.
+  const highlightName='m3in-current';
+  let mark=null, matchView=null;
+  function clearMark() {
+    if (!mark) return;
+    if (mark.nodeType===1) mark.replaceWith(mark.textContent);
+    else page.CSS.highlights.delete(highlightName);
+    mark=matchView=null;
+  }
+  function syncMatch(history,center=false) {
+    const scroll=history.scrollTop,width=history.clientWidth,height=history.clientHeight;
+    // A scroll can precede ResizeObserver after reflow. Only update visibility
+    // from cached hit coordinates while the layout is still the same.
+    if (!center && matchView && matchView.width===width && matchView.height===height
+        && matchView.viewport===page.innerWidth) {
+      matchView.visible=matchView.bottom>scroll && matchView.top<scroll+height;
+      return;
+    }
+    const hit=mark.getBoundingClientRect(),box=history.getBoundingClientRect();
+    const visible=hit.bottom>box.top && hit.top<box.bottom;
+    const top=hit.top-box.top+scroll,bottom=hit.bottom-box.top+scroll;
+    // If only the viewport changed height, the old bounds still tell us
+    // whether a simultaneous scroll had already moved away from this hit.
+    const moved=matchView && (top!==matchView.top || bottom!==matchView.bottom);
+    const follow=center || (matchView?.visible &&
+      (moved || (bottom>scroll && top<scroll+matchView.height)));
+    matchView={width,height,viewport:page.innerWidth,top,bottom,visible:follow || visible};
+    // A hit taller than the viewport cannot fit. Avoid flipping between its
+    // edges while the on-screen keyboard changes height.
+    if (!follow || (!center && visible && hit.height>=box.height)) return;
+    if (center) history.scrollTop=scroll+hit.top-box.top+(hit.height-box.height)/2;
+    else if (hit.top<box.top) history.scrollTop=scroll+hit.top-box.top;
+    else if (hit.bottom>box.bottom) history.scrollTop=scroll+hit.bottom-box.bottom;
+  }
   function clearChat() {
+    jumpState?.observer.disconnect();
+    jumpState=null;
+    clearMark();
     rendered=ghost=null;
     chat.replaceChildren();
   }
+  // All three belong to this admitted snapshot. Never carry a control across a reload.
+  const searchText=new Map();
+  let visible=new Map(), lastFilter=null, previousFilter=null, missedPosition=null;
+  function clearRows() {
+    channelFilter.hidden=true;
+    searchText.clear();
+    visible.clear();
+    lastFilter=previousFilter=missedPosition=null;
+    rows=[];
+    list.replaceChildren();
+  }
   function wipe() {
     clearChat();
-    list.replaceChildren();
-    rows=[];
+    clearRows();
+    selectedChannel=channelFilter.value='';
     selected=anchor=null;
     more=false;
     search.value='';
     notice.textContent='';
     shell.classList.remove('m3in-open');
   }
-  function renderRows(restore=false) {
-    const q=normalize(search.value);
-    const matches=rows.filter(row=>!q || normalize(row.name+' '+row.preview).includes(q));
-    const buttons=matches.map(row=>{
-      const item=button('m3in-row','',()=>{
-        if (closed || doc.hidden || !rows.includes(row)) return;
-        selected=row;
-        for (const b of list.children) b.setAttribute('aria-pressed',String(b===item));
-        reader.open(row);
-      });
-      item.setAttribute('aria-pressed',String(row===selected));
-      const heading=el('span','m3in-person');
-      heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
-      item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
-      return item;
+  function createRow(row) {
+    const item=button('m3in-row','',event=>{
+      if (closed || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
+      // A filter can recreate the button during a read. Track the admitted row,
+      // and ignore the second click even if the first response was immediate.
+      if (selected===row) {
+        if (rendered!==null && event.detail<=1 && (!connect || doc.hasFocus())) refreshSelected(false);
+        return;
+      }
+      visible.get(selected)?.setAttribute('aria-pressed','false');
+      selected=row;
+      item.setAttribute('aria-pressed','true');
+      reader.open(row);
     });
-    list.replaceChildren(...buttons);
-    notice.textContent=(!matches.length ? (q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
-      (more?'Поиск по первым '+rows.length+' диалогам':'');
+    item.setAttribute('aria-pressed',String(row===selected));
+    const heading=el('span','m3in-person');
+    heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
+    item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
+    return item;
+  }
+  function matchesQuery(row,q) {
+    // A contact suffix and the start of a message must not form a price.
+    let fields=searchText.get(row);
+    if (!fields) {
+      fields={name:normalize(row.name)};
+      searchText.set(row,fields);
+    }
+    if (fields.name.includes(q)) return true;
+    fields.preview??=normalize(row.preview);
+    return fields.preview.includes(q);
+  }
+  function searchRows() {
+    const q=normalize(search.value);
+    if (q!==lastFilter?.query) renderRows(q);
+  }
+  function filterRows(q,restore) {
+    // Keep one successful prefix, scoped to the selected channel.
+    // Only a longer normalized query may narrow those candidates.
+    let source=rows;
+    if (restore || lastFilter?.channel!==selectedChannel) {
+      previousFilter=null;
+    } else if (q===lastFilter.query) {
+      return lastFilter;
+    } else if (q.startsWith(lastFilter.query)) {
+      source=lastFilter.found;
+      if (lastFilter.query && source.length) previousFilter=lastFilter;
+    } else if (previousFilter && q.startsWith(previousFilter.query)) {
+      if (q===previousFilter.query) return previousFilter;
+      source=previousFilter.found;
+    } else {
+      previousFilter=null;
+    }
+    const found=selectedChannel || q ? source.filter(row=>
+      (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q))) : rows;
+    return {channel:selectedChannel,query:q,found};
+  }
+  // A filter change during composition must use the last committed query.
+  function renderRows(q=lastFilter?.query ?? '',restore=false) {
+    if (closed || search.disabled) return;
+    list.querySelector('.m3in-return')?.classList.remove('m3in-return');
+    const prior=lastFilter;
+    lastFilter=filterRows(q,restore);
+    const matches=lastFilter.found;
+    // Capture before removing the rows. Only an exact return through empty
+    // results can restore the independent list, never the whole search column.
+    const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;
+    if (!editing || (missedPosition && !q.startsWith(missedPosition.query))) missedPosition=null;
+    const returning=missedPosition?.query===q ? missedPosition : null;
+    if (matches.length) missedPosition=null;
+    else if (editing && visible.size && prior.query && q.startsWith(prior.query)) {
+      const top=list.scrollTop;
+      if (top>0) missedPosition={query:prior.query,top,width:list.clientWidth};
+    }
+    // Both filters keep server order, so only entering and leaving rows need DOM changes.
+    const next=new Map();
+    for (const row of matches) next.set(row,visible.get(row) || createRow(row));
+    for (const [row,item] of visible) if (!next.has(row)) item.remove();
+    let cursor=list.firstChild;
+    for (const item of next.values()) {
+      if (item===cursor) cursor=cursor.nextSibling;
+      else list.insertBefore(item,cursor);
+    }
+    visible=next;
+    notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
+      (more?'Загружены первые '+rows.length+' диалогов.':'');
+    if (!restore) {
+      side.scrollTop=0;
+      list.scrollTop=returning && list.clientWidth===returning.width ? returning.top : 0;
+    }
     if (restore && anchor!==null) {
-      const index=matches.findIndex(row=>row.id===anchor);
-      if (index>=0) {
-        buttons[index].classList.add('m3in-return');
-        buttons[index].focus({preventScroll:true});
-        buttons[index].scrollIntoView({block:'nearest'});
+      // A delayed response must not pull focus out of settings or another control.
+      const restoreFocus=doc.activeElement===doc.body || doc.activeElement===reload;
+      const target=visible.get(matches.find(row=>row.id===anchor));
+      if (target) {
+        target.classList.add('m3in-return');
+        if (restoreFocus) target.focus({preventScroll:true});
+        target.scrollIntoView({block:'nearest'});
       } else {
+        side.scrollTop=0;
         list.scrollTop=0;
-        notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
-        search.focus({preventScroll:true});
+        const filtered=rows.some(row=>row.id===anchor);
+        notice.textContent=(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ')+notice.textContent;
+        if (restoreFocus) search.focus({preventScroll:true});
       }
       anchor=null;
     }
   }
+  function resizeGhost(history,change) {
+    const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
+    // A manual scroll may not have fired yet. Only follow an already visible hit.
+    if (mark) syncMatch(history);
+    change();
+    if (matchView?.visible) syncMatch(history);
+    else if (atEnd) history.scrollTop=history.scrollHeight;
+  }
+  function rememberFold(history,top) {
+    const clamped=history.scrollTop;
+    if (clamped<top && history.scrollHeight-history.clientHeight-clamped<=2) {
+      jumpState.folded={top,clamped,width:history.clientWidth,height:history.clientHeight};
+    }
+  }
+  function ghostPanel(suggestion,history) {
+    const panel=el('aside','m3in-ghost'), label='Ghost · Подсказка';
+    panel.tabIndex=0;
+    panel.setAttribute('role','region');
+    panel.setAttribute('aria-label',label);
+    const draft=el('p','',suggestion.text);
+    draft.id='m3in-ghost-text';
+    function active(event) {
+      if (closed || root.hidden || doc.hidden || ghost!==panel || event.detail>1) return false;
+      if (Date.now()<suggestion.expiresAt) return true;
+      // Both actions must respect expiry even when the timer is delayed.
+      updateGhost(null,history);
+      return false;
+    }
+    const toggle=button('m3in-ghost-toggle',label,event=>{
+      if (!active(event)) return;
+      if (jumpState.folded) jumpState.update(); // A scroll or resize event may still be pending.
+      const top=history.scrollTop, restore=jumpState.folded;
+      const reading=jumpState.searchOrigin===undefined && history.scrollHeight-history.clientHeight-top>2;
+      resizeGhost(history,()=>{
+        draft.hidden=!draft.hidden;
+        toggle.setAttribute('aria-expanded',String(!draft.hidden));
+        panel.tabIndex=draft.hidden?-1:0;
+      });
+      // Folding can clamp the scroll position to a new maximum. Restore only
+      // if the reader has not navigated or reflowed the transcript since.
+      jumpState.folded=null;
+      if (draft.hidden && reading) {
+        rememberFold(history,top);
+      } else if (!draft.hidden && restore && top===restore.clamped) {
+        history.scrollTop=restore.top;
+      }
+    });
+    toggle.setAttribute('aria-controls',draft.id);
+    toggle.setAttribute('aria-expanded','true');
+    const controls=el('div','m3in-ghost-controls');
+    controls.append(toggle);
+    const source=history.getElementsByTagName('article')[suggestion.sourceIndex];
+    if (source) {
+      const jump=button('m3in-ghost-source','К реплике',event=>{
+        if (!active(event) || !history.contains(source)) return;
+        jumpState.folded=jumpState.pinnedAt=null;
+        source.tabIndex=-1;
+        source.focus({preventScroll:true});
+        if (ghost!==panel || doc.activeElement!==source) return;
+        alignMessage(history,source,0);
+        jumpState.update();
+      });
+      jump.setAttribute('aria-label','К реплике клиента');
+      controls.append(jump);
+    }
+    panel.append(controls,draft);
+    return panel;
+  }
+  function updateGhost(suggestion,history) {
+    // Expiry can clamp the viewport twice if the reader already folded
+    // the draft. Keep the original offset unless they moved in between.
+    let readingTop;
+    if (!suggestion && ghost && jumpState.searchOrigin===undefined) {
+      if (jumpState.folded) jumpState.update();
+      const top=history.scrollTop;
+      if (jumpState.folded) readingTop=jumpState.folded.top;
+      else if (history.scrollHeight-history.clientHeight-top>2) readingTop=top;
+    }
+    resizeGhost(history,()=>{
+      const returning=ghost?.contains(doc.activeElement);
+      ghost?.remove();
+      ghost=suggestion?ghostPanel(suggestion,history):null;
+      if (ghost) history.after(ghost);
+      if (returning) history.focus({preventScroll:true});
+    });
+    if (readingTop!==undefined) rememberFold(history,readingTop);
+  }
+  // Keep only message IDs and the viewport offset across an explicit reload.
+  function readingPosition(history) {
+    // Search or refresh can start before ResizeObserver sees a smaller viewport.
+    // Folding Ghost can clamp the viewport to the bottom without the reader
+    // moving there. Resolve the original top against the still-mounted bubbles.
+    if (jumpState.folded) jumpState.update();
+    const scroll=history.scrollTop;
+    const folded=jumpState.folded;
+    if (!folded && (scroll===jumpState.pinnedAt || history.scrollHeight-history.clientHeight-scroll<=2)) return null;
+    const top=history.getBoundingClientRect().top+(folded?folded.top-scroll:0);
+    const bubbles=history.getElementsByTagName('article');
+    // Bubbles are stacked in document order. Find the first one whose
+    // bottom is below the top edge without measuring every earlier reply.
+    if (!bubbles.length) return null;
+    let rect=bubbles[0].getBoundingClientRect();
+    let start=0,end=rect.bottom>top?0:bubbles.length;
+    while (start<end) {
+      const mid=Math.floor((start+end)/2);
+      const box=bubbles[mid].getBoundingClientRect();
+      if (box.bottom<=top) start=mid+1;
+      else {end=mid;rect=box;}
+    }
+    if (start===bubbles.length) return null;
+    // Unseen replies are already part of the current window. Keep its tail
+    // separate from the earlier boundary used by the jump button.
+    const lastId=rendered.at(-1).id;
+    return {id:rendered[start].id,lastId,boundary:jumpState.boundary??lastId,offset:rect.top-top};
+  }
+  function alignMessage(history,bubble,offset) {
+    const box=bubble.getBoundingClientRect();
+    // A paragraph can become shorter after a rotation or an edit.
+    if (offset<=-box.height) offset=0;
+    const top=history.scrollTop+(box.top-history.getBoundingClientRect().top-offset);
+    history.scrollTop=top;
+    return top;
+  }
+  function refreshChat(event) {
+    if (closed || root.hidden || doc.hidden || event.detail>1 || !selected || !chat.contains(event.currentTarget)
+        || (connect && !doc.hasFocus())) return;
+    return refreshSelected(true);
+  }
+  // Both controls refresh the same transcript. Only the footer button is
+  // replaced during loading, so a keyboard user can stay on the list row.
+  async function refreshSelected(focusHistory) {
+    const row=selected;
+    // A null search origin means the reader was at the end. Only undefined
+    // means the search is closed and the current position is authoritative.
+    const position=jumpState.searchOrigin===undefined
+      ?readingPosition(chat.querySelector('.m3in-history')):jumpState.searchOrigin;
+    if (!await reader.open(row) || closed || row!==selected || !rendered) return;
+    const history=chat.querySelector('.m3in-history');
+    if (position && rendered[0]?.id>position.lastId) {
+      // The whole window has moved. We know which reply is available first,
+      // but gaps in IDs do not tell us how many replies fell out of view.
+      const info=history.querySelector('.m3in-info')??el('p','m3in-info');
+      info.textContent='Прежнее место чтения недоступно. Показаны последние сообщения.';
+      if (!info.parentNode) history.prepend(info);
+      history.setAttribute('role','region');
+      history.setAttribute('aria-label',info.textContent);
+      history.scrollTop=0;
+      jumpState.update();
+    } else if (position) {
+      // Continue at the next available reply. If only earlier messages
+      // survived, this is the first addition, even after a gap in IDs.
+      const index=rendered.findIndex(message=>message.id>=position.id);
+      const bubbles=history.querySelectorAll('article');
+      const bubble=bubbles[index];
+      if (bubble) {
+        const offset=rendered[index].id===position.id?position.offset:0;
+        const top=alignMessage(history,bubble,offset);
+        // A refresh with no new messages can leave the same anchor clamped.
+        if (!ghost && rendered[index].id===position.id) rememberFold(history,top);
+        jumpState.restore(position.boundary,bubbles);
+      }
+    }
+    // A reader may already be on the replacement back button.
+    if (focusHistory && (doc.activeElement===doc.body || doc.activeElement===chat.querySelector('.m3in-head h2'))
+        && !doc.querySelector('.m3-menu[open]')) history.focus({preventScroll:true});
+  }
+  function addHistoryJump(history,footer) {
+    let firstAdded=null;
+    const state={boundary:null,folded:null,searchOrigin:undefined,pinnedAt:null,update,restore};
+    function restore(boundary,bubbles) {
+      // IDs strictly increase, but the boundary message may have disappeared.
+      const index=rendered.findIndex(message=>message.id>boundary);
+      if (index>=0) {
+        state.boundary=boundary;
+        firstAdded=bubbles[index];
+      }
+      update();
+    }
+    const jump=button('m3in-jump','',()=>{
+      if (closed || root.hidden || doc.hidden || !chat.contains(history) || jump.hidden) return;
+      if (firstAdded) {
+        history.scrollTop+=firstAdded.getBoundingClientRect().top-history.getBoundingClientRect().top;
+        firstAdded=state.boundary=null;
+      } else history.scrollTop=history.scrollHeight;
+      update();
+      history.focus({preventScroll:true});
+    });
+    jump.hidden=true;
+    footer.append(jump);
+    function update() {
+      if (!chat.contains(history)) return;
+      const folded=state.folded;
+      if (folded && (history.scrollTop!==folded.clamped || history.clientWidth!==folded.width
+          || history.clientHeight!==folded.height || state.searchOrigin!==undefined)) state.folded=null;
+      // Search scrolls temporarily and restores the reading position on close.
+      if (state.searchOrigin!==undefined) {
+        state.pinnedAt=null;
+        if (mark) syncMatch(history);
+        if (!jump.hidden) jump.hidden=true;
+        return;
+      }
+      // A smaller viewport can hide the latest reply without a scroll event.
+      // Follow only from the previous bottom. A manual scroll may already
+      // have moved the reader even if its event has not been delivered yet.
+      const end=history.scrollHeight-history.clientHeight;
+      let top=history.scrollTop;
+      if (top===state.pinnedAt && end-top>2) {
+        history.scrollTop=end;
+        top=history.scrollTop;
+      }
+      const atEnd=end-top<=2;
+      state.pinnedAt=atEnd?top:null;
+      if (firstAdded) {
+        const rect=firstAdded.getBoundingClientRect();
+        const visible=history.getBoundingClientRect().bottom-rect.top;
+        if (atEnd || visible>=Math.min(64,rect.height)) firstAdded=state.boundary=null;
+      }
+      if (atEnd && doc.activeElement===jump) history.focus({preventScroll:true});
+      jump.hidden=atEnd;
+      const label=firstAdded?'Новые сообщения, к первому добавленному':'Вниз, к последнему сообщению';
+      if (jump.getAttribute('aria-label')!==label) {
+        jump.setAttribute('aria-label',label);
+        jump.textContent=firstAdded?'Новые ↓':'Вниз ↓';
+      }
+    }
+    history.addEventListener('scroll',update);
+    state.observer=new page.ResizeObserver(update);
+    state.observer.observe(history);
+    return state;
+  }
+  function addMessageSearch(head,history,hasEarlier) {
+    // Message elements stay fixed until this transcript is replaced. Reuse
+    // only the nodes, never the query, matches or offsets from a prior search.
+    let texts;
+    const open=button('m3in-find-open','Поиск',startSearch);
+    open.setAttribute('aria-label','Поиск в диалоге');
+    head.append(open);
+    function startSearch() {
+      if (!chat.contains(head) || head.classList.contains('m3in-searching')) return;
+      jumpState.searchOrigin=readingPosition(history);
+      const fromEnd=jumpState.searchOrigin===null;
+      const origin=history.scrollTop;
+      const panel=el('div','m3in-find');
+      const input=el('input','');
+      input.type='search';
+      input.autocomplete='off';
+      input.spellcheck=false;
+      input.maxLength=200;
+      input.placeholder='Поиск в диалоге';
+      input.setAttribute('aria-label',input.placeholder);
+      input.setAttribute('aria-describedby',head.id);
+      const count=el('span','m3in-count');
+      count.setAttribute('aria-live','polite');
+      // A scroll or a visit to the Ghost source can leave the hit off screen.
+      // Reuse the exact range without advancing or reopening the keyboard.
+      const locate=button('m3in-locate','',()=>{
+        if (closed || root.hidden || doc.hidden || !chat.contains(panel) || !mark
+            || !history.contains(mark.startContainer ?? mark)) return;
+        syncMatch(history,true);
+      });
+      locate.title='Вернуться к текущему совпадению';
+      const older=button('','↑',()=>move(1));
+      const newer=button('','↓',()=>move(-1));
+      const close=button('','×',finish);
+      older.setAttribute('aria-label','К совпадению выше');
+      newer.setAttribute('aria-label','К совпадению ниже');
+      close.setAttribute('aria-label','Закрыть поиск');
+      older.disabled=newer.disabled=true;
+      panel.append(input,count,older,newer,close);
+      if (hasEarlier) panel.append(el('small','','Поиск по загруженным сообщениям'));
+      const stride=64;
+      let matches=[],total=0,index=0,lastQuery='',pattern,previous;
+      function move(step) {
+        if (!total || !chat.contains(panel)) return;
+        clearMark();
+        index=(index+step+total)%total;
+        locate.textContent=(index+1)+' из '+total;
+        locate.setAttribute('aria-label',locate.textContent+'. '+locate.title);
+        if (!locate.parentNode) count.replaceChildren(locate);
+        // Walk upwards from the latest hit, counting non-overlapping matches
+        // from the start of each message. Replay at most one block per move.
+        const {node,through,offsets}=matches.find(item=>item.through>index);
+        const text=node.textContent,ordinal=through-index-1;
+        pattern.lastIndex=offsets[Math.floor(ordinal/stride)];
+        for (let skip=ordinal%stride;skip>0;skip--) {
+          if (!pattern.test(text)) return;
+        }
+        const match=pattern.exec(text);
+        if (!match) return;
+        const start=match.index,end=pattern.lastIndex;
+        if (page.CSS?.highlights && page.Highlight && node.childNodes.length===1 && node.firstChild.nodeType===3) {
+          mark=doc.createRange();
+          mark.setStart(node.firstChild,start);
+          mark.setEnd(node.firstChild,end);
+          page.CSS.highlights.set(highlightName,new page.Highlight(mark));
+        } else {
+          mark=el('mark','',text.slice(start,end));
+          node.replaceChildren(text.slice(0,start),mark,text.slice(end));
+        }
+        syncMatch(history,true);
+      }
+      function find() {
+        // Removing a focused input can synchronously commit an unfinished IME
+        // on blur while the panel is still attached. Never restore a closed hit.
+        if (jumpState?.searchOrigin===undefined || !chat.contains(panel)) return;
+        // Preserve the active hit when only spelling changes. Fold only
+        // Russian and ASCII capitals here. Lowercasing arbitrary Unicode
+        // could expand a literal (İ) or change a prefix (Greek sigma).
+        const query=searchPhrase(input.value).replace(/[A-ZА-ЯЁ]+/g,run=>run.toLowerCase()).replaceAll('ё','е');
+        if (query===lastQuery) return;
+        // A longer literal can only match a previous hit's message. Recheck
+        // that whole message because overlapping starts may become relevant.
+        // Completing a surrogate pair changes the last code point under /u.
+        const extendsPrefix=prefix=>prefix && query.startsWith(prefix) && !/[\uD800-\uDBFF]$/.test(prefix);
+        // This panel belongs to a fixed transcript. Keep one successful
+        // prefix and its sparse offsets. Only an exact return can reuse
+        // offsets, since a different suffix can shift overlapping matches.
+        let candidates;
+        if (extendsPrefix(lastQuery)) {
+          candidates=matches.length<texts.length ? matches.map(hit=>hit.node) : texts;
+          if (total) previous={prefix:lastQuery,nodes:candidates,matches,total,pattern,index};
+        } else if (previous && extendsPrefix(previous.prefix)) {
+          candidates=previous.nodes;
+        } else previous=null;
+        lastQuery=query;
+        clearMark();
+        matches=[];
+        total=index=0;
+        if (query===previous?.prefix) {
+          ({matches,total,pattern,index}=previous);
+        } else if (query) {
+          // Store a running count per matching message, never a DOM node per hit.
+          // Match against the original text to keep UTF-16 offsets for Range and mark.
+          const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[еёий]/gi,russianLetter);
+          // A pasted fragment can also start inside a decomposed letter.
+          const boundary=query[0]==='\u0306'?'(?<!и)':query[0]==='\u0308'?'(?<!е)':'';
+          pattern=new RegExp(boundary+literal.replaceAll('-',hyphen.source).replaceAll(' ',horizontalGap.source),'giu');
+          texts??=Array.from(history.querySelectorAll('article p')).reverse();
+          for (const node of candidates ?? texts) {
+            const text=node.textContent,previous=total,offsets=[0];
+            pattern.lastIndex=0;
+            while (pattern.test(text)) {
+              total++;
+              if ((total-previous)%stride===0) offsets.push(pattern.lastIndex);
+            }
+            if (total>previous) matches.push({node,through:total,offsets});
+          }
+        }
+        older.disabled=newer.disabled=total<2;
+        if (total) {
+          // Only keep the old position through an uninterrupted run of misses.
+          if (previous) previous.index=0;
+          move(0);
+        } else count.textContent=query?'Не найдено':'';
+      }
+      function finish() {
+        if (!chat.contains(panel)) return;
+        const position=jumpState.searchOrigin;
+        jumpState.searchOrigin=undefined;
+        clearMark();
+        panel.remove();
+        head.classList.remove('m3in-searching');
+        if (position) {
+          const index=rendered.findIndex(message=>message.id===position.id);
+          const top=alignMessage(history,history.getElementsByTagName('article')[index],position.offset);
+          // Ghost may have folded or expired before or during this search.
+          if (!ghost || ghost.querySelector('p').hidden) rememberFold(history,top);
+        } else history.scrollTop=history.scrollHeight;
+        jumpState.update();
+        open.focus({preventScroll:true});
+      }
+      const composing=bindSearch(input,find);
+      panel.addEventListener('keydown',event=>{
+        if (closed || root.hidden || doc.hidden || event.defaultPrevented || event.target!==doc.activeElement
+            || composing() || event.isComposing || event.keyCode===229 || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key==='Escape') {
+          if (event.shiftKey || doc.querySelector('.m3-menu[open]')) return;
+          event.preventDefault();
+          finish();
+        } else if (event.target===input && event.key==='Enter') {
+          event.preventDefault();
+          move(event.shiftKey?-1:1);
+        }
+      });
+      // List filters can hide this row while the transcript stays open.
+      // Keep the admitted contact and channel visible throughout the search.
+      head.classList.add('m3in-searching');
+      head.after(panel);
+      jumpState.update();
+      history.scrollTop=fromEnd?history.scrollHeight:origin;
+      input.focus({preventScroll:true});
+    }
+  }
+  function backToList(event) {
+    // A queued activation from a replaced loading panel or chat is stale.
+    if (chat.contains(event.currentTarget)) loadList();
+  }
   function showChat(view) {
-    // An expiry event removes only the suggestion, preserving scroll and focus.
+    // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
-      if (!view.ghost) ghost?.remove();
-      ghost=null;
+      if (view.changed) {
+        chat.querySelector('[role="status"]').textContent='Диалог изменился';
+        return;
+      }
+      updateGhost(view.ghost,chat.querySelector('.m3in-history'));
       return;
     }
+    // Replacing the loading panel removes its focused back button.
+    const backFocused=doc.activeElement===chat.querySelector('.m3in-back');
     clearChat();
     rendered=view.messages;
     const head=el('header','m3in-head');
-    const back=button('m3in-back','‹ К списку',()=>loadList());
+    head.id='m3in-contact';
+    const back=button('m3in-back','‹ К списку',backToList);
     const name=el('h2','',view.header.name||'Без имени');
     name.tabIndex=-1;
     head.append(back,name,el('small','',channel[view.header.channel]));
@@ -102,56 +688,96 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.tabIndex=0;
     if (view.hasEarlier) history.append(el('p','m3in-info','Показаны последние сообщения'));
     if (!view.messages.length) history.append(el('p','m3in-info','Пока нет сообщений'));
+    let lastMinute, clockText;
     for (const message of view.messages) {
       const bubble=el('article','m3in-bubble '+(message.author==='manager'?'m3in-out':''));
       const label=el('small','',sender[message.author]);
-      if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(message.createdAt)) {
-        const date=new Date(message.createdAt);
-        if (Number.isFinite(date.getTime())) label.textContent+=' · '+date.toLocaleString('ru-RU',
-          {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+      if (message.callback) label.textContent+=' · Кнопка';
+      const time=parseMessageTime(message.createdAt);
+      if (time!==null) {
+        // Only reuse the displayed minute within this transcript. The instant
+        // and the clock used for Ghost checks retain their full precision.
+        const minute=Math.floor(time/60000);
+        // Early historical Moscow offsets can include seconds.
+        if (minute!==lastMinute || time<0) {
+          messageClock??=new Intl.DateTimeFormat('ru-RU',
+            {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+          clockText=messageClock.format(time)+'\u00a0МСК';
+          lastMinute=minute;
+        }
+        const stamp=el('time','',clockText);
+        stamp.dateTime=message.createdAt;
+        label.append(' · ',stamp);
       }
       bubble.append(label);
       if (message.text) bubble.append(el('p','',message.text));
       if (message.attachment) bubble.append(el('small','','Вложение'));
       history.append(bubble);
     }
+    if (view.messages.length) addMessageSearch(head,history,view.hasEarlier);
     chat.append(head,history);
-    if (view.ghost) {
-      ghost=el('aside','m3in-ghost');
-      ghost.append(el('strong','','Ghost · Подсказка'),el('p','',view.ghost.text));
-      chat.append(ghost);
-    }
-    chat.append(el('footer','m3in-info','Только просмотр'));
+    if (view.ghost) updateGhost(view.ghost,history);
+    const footer=el('footer','m3in-info m3in-footer');
+    const status=el('span','','Только просмотр');
+    status.setAttribute('role','status');
+    const refresh=button('m3in-recheck','Обновить диалог',refreshChat);
+    footer.append(status);
+    jumpState=addHistoryJump(history,footer);
+    footer.append(refresh);
+    chat.append(footer);
     history.scrollTop=history.scrollHeight;
-    if (page.matchMedia('(max-width: 700px)').matches) name.focus({preventScroll:true});
+    jumpState.update();
+    if (page.matchMedia('(max-width: 700px)').matches
+        && (doc.activeElement===doc.body || doc.activeElement===visible.get(selected))
+        && !doc.querySelector('.m3-menu[open]')) {
+      (backFocused?back:name).focus({preventScroll:true});
+    }
   }
+  // Keep only the recovery reason across repeated blur/visibility clears.
+  // Every clear still discards the conversation, list and search.
+  let recovery=null;
   function present(view) {
     if (closed) return;
     busy=view.state==='loading-inbox';
-    reload.disabled=busy;
+    // Native disabled drops keyboard focus on the next frame. loadList
+    // already refuses every activation while busy, including synthetic clicks.
+    if (busy && doc.activeElement===reload) {
+      reload.setAttribute('aria-disabled','true');
+    } else {
+      reload.removeAttribute('aria-disabled');
+      reload.disabled=busy;
+    }
     search.disabled=busy;
     if (view.state==='conversation') return showChat(view);
     clearChat();
     if (view.state==='loading-conversation') {
       shell.classList.add('m3in-open');
-      chat.append(button('m3in-back','‹ К списку',()=>loadList()),el('p','m3in-empty','Загружаем переписку…'));
+      chat.append(button('m3in-back','‹ К списку',backToList),el('p','m3in-empty','Загружаем переписку…'));
       return;
     }
     shell.classList.remove('m3in-open');
     if (view.state==='loading-inbox') {
-      rows=[];
-      list.replaceChildren();
+      recovery=null;
+      clearRows();
       notice.textContent='Загружаем диалоги…';
     } else if (view.state==='inbox') {
       rows=view.rows;
+      // Keep a missing channel selected until the user explicitly clears it.
+      channelFilter.value=selectedChannel;
+      channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);
       more=view.hasMore;
-      renderRows(true);
+      renderRows(normalize(search.value),true);
       chat.append(el('p','m3in-empty','Выберите диалог для просмотра'));
     } else {
       wipe();
       search.disabled=true;
-      notice.textContent=view.state==='unavailable'?'Не удалось открыть диалоги.':'Просмотр приостановлен.';
-      if (connect && view.state==='unavailable') notice.append(' ',reopen());
+      if (view.state==='unavailable') recovery='unavailable';
+      if (recovery==='unavailable') {
+        notice.textContent='Не удалось открыть диалоги.';
+        if (connect) notice.append(' ',reopen());
+      } else {
+        notice.textContent=recovery==='offline'?'Проверьте соединение и нажмите «Обновить».':'Просмотр приостановлен.';
+      }
     }
   }
   function reopen() {
@@ -169,11 +795,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     loadList();
   }
   function admitWhenActive() {
-    if (closed || connecting || reader || doc.hidden || !doc.hasFocus()) return;
+    if (closed || connecting || reader || root.hidden || doc.hidden || !doc.hasFocus()) return;
     connecting=true;
     page.removeEventListener('focus',admitWhenActive);
     notice.textContent='Проверяем доступ…';
-    connect({signal:lifetime.signal}).then(start).catch(revoke);
+    boundedManagerRead(lifetime,signal=>connect({signal})).then(start).catch(revoke);
   }
   function pause() {
     if (!reader) {
@@ -182,27 +808,85 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     reader.clear();
   }
+  function onDisconnect() {
+    // Cancel the pending admission or private snapshot. Network hints do not
+    // authorize a retry or prevent an explicit refresh on the same session.
+    if (!reader) return pause();
+    if (!busy && search.disabled) return; // Keep the existing pause or denial.
+    recovery='offline';
+    reader.clear();
+  }
   function onVisibility() {
     if (!reader && doc.hidden) pause();
     else if (!doc.hidden) admitWhenActive();
   }
   function loadList() {
-    if (closed || busy || !reader || doc.hidden || (connect && !doc.hasFocus())) return;
+    if (closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
     anchor=selected?.id??null;
     selected=null;
     return reader.list('all');
   }
-  search.addEventListener('input',event=>{ if (!event.isComposing) renderRows(); });
-  search.addEventListener('compositionend',()=>renderRows());
+  // Navigate the filtered DOM in server order. Only native button activation opens a chat.
+  const composingList=bindSearch(search,searchRows);
+  search.setAttribute('aria-keyshortcuts','ArrowDown');
+  shell.addEventListener('keydown',event=>{
+    if (closed || root.hidden || doc.hidden || event.defaultPrevented
+        || event.isComposing || event.keyCode===229 || event.altKey || event.ctrlKey
+        || event.metaKey || event.shiftKey || event.target!==doc.activeElement) return;
+    const current=event.target;
+    // A held Enter can outlive a fast read or follow focus back to the search opener.
+    // Keep native repeat for moving between matches in the search field.
+    if (event.key==='Enter' && event.repeat &&
+        (current===reload || current.parentElement===list || current.classList.contains('m3in-find-open')
+          || current.classList.contains('m3in-ghost-toggle'))) {
+      event.preventDefault();
+      return;
+    }
+    // Reload remains available after a failed list read, even when search is disabled.
+    if (search.disabled) return;
+    let target;
+    if (current===search) {
+      if (composingList()) return;
+      if (event.key==='ArrowDown') target=list.firstElementChild;
+    } else if (current.parentElement===list) {
+      switch (event.key) {
+        case 'ArrowDown': target=current.nextElementSibling; break;
+        case 'ArrowUp': target=current.previousElementSibling || search; break;
+        case 'Home': target=list.firstElementChild; break;
+        case 'End': target=list.lastElementChild; break;
+        case 'Escape':
+          if (doc.querySelector('.m3-menu[open]')) return;
+          target=search;
+          break;
+      }
+    }
+    if (!target || target===current) return;
+    target.focus({preventScroll:true});
+    if (doc.activeElement!==target) return;
+    event.preventDefault();
+    target.scrollIntoView({block:'nearest'});
+  });
+  // Switching to Ideas hides the panel without changing document.visibilityState.
+  // Invalidate the selection even for hide + show within a single event loop turn.
+  const panels=new MutationObserver(records=>{
+    if (closed) return;
+    if (root.hidden || records.some(change=>change.oldValue===null)) reader?.clear();
+    if (root.hidden) return;
+    if (reader) loadList();
+    else if (connect) admitWhenActive();
+  });
   let stopWatch, unbind;
   function revoke() {
     if (closed) return;
     closed=true;
+    recovery=null;
     wipe();
+    panels.disconnect();
     lifetime.abort();
     reader?.clear();
     unbind?.();
     page.removeEventListener('blur',pause);
+    page.removeEventListener('offline',onDisconnect);
     page.removeEventListener('focus',admitWhenActive);
     doc.removeEventListener('visibilitychange',onVisibility);
     stopWatch?.();
@@ -218,12 +902,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
   }
   try {
+    panels.observe(root,{attributeFilter:['hidden'],attributeOldValue:true});
+    // Changing scroll containers can strand keyboard focus outside the viewport.
+    page.matchMedia('(max-height:420px)').addEventListener('change',()=>{
+      if (closed || root.hidden || doc.hidden) return;
+      const active=doc.activeElement;
+      if (active?.parentElement===list) active.scrollIntoView({block:'nearest'});
+    },{signal:lifetime.signal});
     stopWatch=watchManagerSession(page,revoke);
     sessionEvents.addEventListener('change',revoke);
     page.addEventListener('pagehide',revoke);
     if (connect) {
       page.addEventListener('focus',admitWhenActive);
       page.addEventListener('blur',pause);
+      page.addEventListener('offline',onDisconnect);
       doc.addEventListener('visibilitychange',onVisibility);
       reload.disabled=search.disabled=true;
       notice.textContent='Просмотр приостановлен.';
