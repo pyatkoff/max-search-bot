@@ -700,6 +700,74 @@ test('Manager3 options return to the draft when only the question would fit',asy
 
 test.describe('Manager3 Ideas on touch screens',()=>{
   test.use({viewport:{width:390,height:420},hasTouch:true,colorScheme:'dark'});
+  test('keeps the selected price and navigation together when the available screen shrinks',async({page,m3Server},testInfo)=>{
+    await page.setViewportSize({width:390,height:670});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const editor=page.locator('#m3-demo-draft');
+    const preview=page.locator('.m3-answer-preview');
+    const current=preview.locator('mark[aria-current="true"]');
+    const next=preview.getByRole('button',{name:'Следующая фраза'});
+    const last='14 июня — 209 000 ₽.';
+    const draft='12 июня — 214 000 ₽.\n'+'Пешком до пляжа 5 минут.\n'.repeat(15)+last;
+    await thread(page,2).tap();
+    await editor.fill(draft);
+    await page.getByRole('button',{name:'Идеи',exact:true}).tap();
+    await preview.locator('summary').tap();
+    await next.tap();
+    await expect(current).toHaveText(last);
+    await expect(current).toBeInViewport({ratio:1});
+    await page.setViewportSize({width:320,height:330});
+    await expect(current).toBeInViewport({ratio:1,timeout:1500});
+    await expect(next).toBeInViewport({ratio:1});
+    await expect(preview.locator('aside')).toBeInViewport({ratio:1});
+    await expect(preview.getByRole('status')).toHaveText('2 из 2');
+    await bounded(page);
+    // Expanding the viewport can clamp both scroll positions at the bottom.
+    await page.setViewportSize({width:320,height:670});
+    await expect(current).toBeInViewport({ratio:1});
+    await page.setViewportSize({width:320,height:330});
+    await expect(current).toBeInViewport({ratio:1,timeout:1200});
+    await expect(next).toBeInViewport({ratio:1});
+    await testInfo.attach('compact-price',{body:await page.screenshot(),contentType:'image/png'});
+    await next.tap();
+    await expect(current).toHaveText('12 июня — 214 000 ₽.');
+    await expect(current).toBeInViewport({ratio:1});
+    await page.setViewportSize({width:390,height:670});
+    await expect(current).toBeInViewport({ratio:1});
+    await page.getByRole('button',{name:'Диалоги',exact:true}).tap();
+    await expect(editor).toHaveValue(draft);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+  test('resizing respects a manager reading elsewhere in the draft or Ideas',async({page,m3Server})=>{
+    const {unexpected,errors}=await setup(page,m3Server);
+    const preview=page.locator('.m3-answer-preview');
+    const text=preview.locator('p');
+    const pane=page.locator('.m3-ideas');
+    const next=preview.getByRole('button',{name:'Следующая фраза'});
+    const current=text.locator('mark[aria-current="true"]');
+    const resize=async height=>{
+      await page.setViewportSize({width:390,height});
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    };
+    await thread(page,2).tap();
+    await page.locator('#m3-demo-draft').fill('214 000 ₽.\n'+'У отеля есть пляж.\n'.repeat(20)+'209 000 ₽.');
+    await page.getByRole('button',{name:'Идеи',exact:true}).tap();
+    await preview.locator('summary').tap();
+    await next.tap();
+    await expect(current).toHaveText('209 000 ₽.');
+    await text.evaluate(node=>node.scrollTop=0);
+    await resize(350);
+    await expect(current).not.toBeInViewport();
+    expect(await text.evaluate(node=>node.scrollTop)).toBe(0);
+    await next.tap();
+    await expect(current).toHaveText('214 000 ₽.');
+    await expect(current).toBeInViewport({ratio:1});
+    await pane.evaluate(node=>node.scrollTop=0);
+    await resize(320);
+    expect(await pane.evaluate(node=>node.scrollTop)).toBe(0);
+    await expect(current).not.toBeInViewport();
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
   test('steps through manual price comparisons across a long preview without retyping',async({page,m3Server},testInfo)=>{
     await page.setViewportSize({width:320,height:420});
     const {unexpected,errors}=await setup(page,m3Server);

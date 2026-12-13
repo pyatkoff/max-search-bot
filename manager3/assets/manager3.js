@@ -446,7 +446,28 @@
     }
     steps.append(stepButton('Предыдущая фраза','↑',-1),position,stepButton('Следующая фраза','↓',1));
     answer.append(caption,check,steps,reply);
+    const pane=empty.closest('.m3-ideas');
+    let paneTop=0,replyTop=0;
+    function revealPhrase(){
+      const current=marks[index];
+      reply.scrollTop+=current.getBoundingClientRect().top-reply.getBoundingClientRect().top-12;
+      answer.scrollIntoView({block:answer.offsetHeight>pane.clientHeight?'end':'nearest'});
+      paneTop=pane.scrollTop;
+      replyTop=reply.scrollTop;
+    }
+    function movedSinceStep(node,top){
+      // Growing the viewport clamps scrollTop even without user input.
+      const limit=node.scrollHeight-node.clientHeight;
+      return Math.abs(node.scrollTop-Math.min(top,limit))>1;
+    }
+    function resizePreview(){
+      if(!answer.open||!marks.length||body.dataset.view!=='ideas')return;
+      // Respect manual scrolling inside the draft or back to the hotel options.
+      if(movedSinceStep(pane,paneTop)||movedSinceStep(reply,replyTop))return;
+      revealPhrase();
+    }
     function clearSteps(){
+      removeEventListener('resize',resizePreview);
       marks=[];
       index=0;
       steps.hidden=true;
@@ -459,8 +480,8 @@
       const current=marks[index];
       current.setAttribute('aria-current','true');
       if(!steps.hidden)position.textContent=(index+1)+' из '+marks.length;
-      reply.scrollTop+=current.getBoundingClientRect().top-reply.getBoundingClientRect().top-12;
-      answer.scrollIntoView({block:'nearest'});
+      revealPhrase();
+      addEventListener('resize',resizePreview);
     }
     closeAnswerPreview=()=>{
       answer.open=false;
