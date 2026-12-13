@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or recheck a local Manager3 v1 package. No activation or deployment."""
+"""Prepare or recheck a local Manager3 v1 or CSS-only v2 package. No activation or deployment."""
 import argparse
 from hashlib import sha256
 import json
@@ -8,7 +8,19 @@ import re
 import subprocess
 
 SHELL = 'manager3/assets/'
-FILES = ('manager3.css', 'manager3.js')
+SHELL_FILES = {'manager3.css': SHELL + 'manager3.css', 'manager3.js': SHELL + 'manager3.js'}
+STYLES = {'manager3.css': SHELL_FILES['manager3.css'], 'reader.css': 'manager3/manager3-inbox.css'}
+CORE = (
+    'manager3/workspace.php',
+    SHELL_FILES['manager3.js'],
+    'manager3/manager3-reader.mjs',
+    'manager3/manager3-session.mjs',
+    'manager3/manager3-transport.mjs',
+    'manager3/manager3-inbox.mjs',
+    'manager3/manager3-start.mjs',
+)
+LOADER = ('services/Manager3WorkspaceAssets.php', 'services/Manager3PreviewAccess.php',
+          'manager3/assets/release.php')
 MAX_BYTES = 1 << 20
 
 
@@ -19,42 +31,48 @@ def git(repo, *args):
     )
 
 
-def package(repo, base, source):
+def read_blob(repo, path, *refs):
+    # Validate the mode at every supplied revision and read the last one.
+    for ref in refs:
+        entry = git(repo, 'ls-tree', ref, '--', path)
+        if not re.fullmatch(rb'100644 blob [0-9a-f]{40}\t' + re.escape(path.encode()) + rb'\n', entry):
+            raise ValueError('invalid Manager3 asset mode')
+    obj = refs[-1] + ':' + path
+    if not 0 < int(git(repo, 'cat-file', '-s', obj)) <= MAX_BYTES:
+        raise ValueError('invalid Manager3 asset size')
+    data = git(repo, 'cat-file', 'blob', obj)
+    data.decode('utf-8')
+    return data
+
+
+def package(repo, base, source, *, styles=False):
     for sha in (base, source):
         if not re.fullmatch('[0-9a-f]{40}', sha) or git(repo, 'cat-file', '-t', sha) != b'commit\n':
             raise ValueError('expected full commit ID')
     git(repo, 'merge-base', '--is-ancestor', base, source)
-    # The v1 reader cannot switch inbox CSS. Even the pair of stylesheets
-    # eligible for scoped PR checks needs CORE when shipped together.
     diff = git(repo, 'diff', '--no-ext-diff', '--ignore-submodules=none', '--no-renames',
                '--name-status', '-z', base, source, '--')
-    if diff != b'M\0' + (SHELL + FILES[0]).encode() + b'\0':
+    shell, inbox = (b'M\0' + path.encode() + b'\0' for path in STYLES.values())
+    allowed = (shell, inbox, shell + inbox, inbox + shell) if styles else (shell,)
+    if diff not in allowed:
         raise ValueError('manager3_requires_core')
 
-    files = {}
-    for name in FILES:
-        path = SHELL + name
-        for ref in (base, source):
-            entry = git(repo, 'ls-tree', ref, '--', path)
-            if not re.fullmatch(rb'100644 blob [0-9a-f]{40}\t' + re.escape(path.encode()) + rb'\n', entry):
-                raise ValueError('invalid Manager3 asset mode')
-        obj = source + ':' + path
-        if not 0 < int(git(repo, 'cat-file', '-s', obj)) <= MAX_BYTES:
-            raise ValueError('invalid Manager3 asset size')
-        files[name] = git(repo, 'cat-file', 'blob', obj)
-        files[name].decode('utf-8')
-
-    # v1 requires this exact key sequence. Keep source in the separate receipt.
-    manifest = {'schema': 'anytour.manager3-ui.v1', 'base': base,
-                'assets': {name: sha256(data).hexdigest() for name, data in files.items()}}
+    assets = STYLES if styles else SHELL_FILES
+    files = {name: read_blob(repo, path, base, source) for name, path in assets.items()}
+    # Both readers require exact key order. Keep source in the separate receipt.
+    schema = 'anytour.manager3-ui.v2' if styles else 'anytour.manager3-ui.v1'
+    manifest = {'schema': schema, 'base': base}
+    if styles:
+        manifest['core'] = {path: sha256(read_blob(repo, path, base)).hexdigest() for path in CORE}
+    manifest['assets'] = {name: sha256(data).hexdigest() for name, data in files.items()}
     wire = json.dumps(manifest, separators=(',', ':')).encode()
     version = sha256(wire).hexdigest() + '-' + sha256(base.encode()).hexdigest()
     files['manifest.json'] = wire
     return {'base': base, 'source': source, 'version': version}, files
 
 
-def prepare(repo, base, source, output):
-    receipt, files = package(repo, base, source)
+def prepare(repo, base, source, output, *, styles=False):
+    receipt, files = package(repo, base, source, styles=styles)
     output.mkdir(mode=0o700)
     directory = output / receipt['version']
     directory.mkdir(mode=0o700)
@@ -67,8 +85,8 @@ def prepare(repo, base, source, output):
     return receipt
 
 
-def verify(repo, base, source, output):
-    receipt, files = package(repo, base, source)
+def verify(repo, base, source, output, *, styles=False):
+    receipt, files = package(repo, base, source, styles=styles)
     version = receipt['version']
     directory = output / version
     for path, names in ((output, {version, 'receipt.json'}), (directory, set(files))):
@@ -85,17 +103,64 @@ def verify(repo, base, source, output):
     return receipt
 
 
+def check_transition(repo, base, source, version, *, next_styles=None, next_core=None):
+    """Compare a trusted active v2 receipt against one proposed change, offline."""
+    if (next_styles is None) == (next_core is None):
+        raise ValueError('expected one target')
+    active, files = package(repo, base, source, styles=True)
+    if active['version'] != version:
+        raise ValueError('active Manager3 version mismatch')
+    original = {name: read_blob(repo, path, base) for name, path in STYLES.items()}
+    current = {name: files[name] for name in STYLES}
+    if next_styles is not None:
+        proposed, assets = package(repo, base, next_styles, styles=True)
+        if proposed['version'] == version:
+            raise ValueError('unchanged Manager3 styles')
+        try:
+            git(repo, 'merge-base', '--is-ancestor', source, next_styles)
+        except subprocess.CalledProcessError as error:
+            raise ValueError('stale Manager3 style branch') from error
+        for name in STYLES:
+            if current[name] != original[name] and assets[name] == original[name]:
+                raise ValueError('implicit Manager3 style rollback')
+    else:
+        if not re.fullmatch('[0-9a-f]{40}', next_core) or git(repo, 'cat-file', '-t', next_core) != b'commit\n':
+            raise ValueError('expected a full CORE commit ID')
+        git(repo, 'merge-base', '--is-ancestor', base, next_core)
+        # No loader or script change may ride on a style package. A new
+        # runtime requires an explicit compatibility review before the reset.
+        if git(repo, 'diff', '--no-ext-diff', '--ignore-submodules=none', '--no-renames',
+               '--name-only', '-z', base, next_core, '--', *CORE, *LOADER):
+            raise ValueError('incompatible Manager3 CORE')
+        candidate = {name: read_blob(repo, path, next_core) for name, path in STYLES.items()}
+        if candidate not in (original, current):
+            raise ValueError('active Manager3 styles would mask a CORE change')
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('action', choices=('prepare', 'verify'))
     parser.add_argument('--repository', type=Path, required=True)
     parser.add_argument('--base', required=True)
     parser.add_argument('--source', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--styles', action='store_true', help='use the CSS-only v2 format')
+    parser.add_argument('--current-version', help='trusted active v2 version for a transition check')
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument('--next-styles', help='proposed successor CSS commit')
+    target.add_argument('--next-core', help='proposed CORE commit')
     args = parser.parse_args()
     action = prepare if args.action == 'prepare' else verify
     try:
-        print(json.dumps(action(args.repository, args.base, args.source, args.output)))
+        if any(v is not None for v in (args.current_version, args.next_styles, args.next_core)):
+            if args.action != 'verify' or not args.styles or not args.current_version:
+                parser.error('a transition requires verify --styles with --current-version')
+            check_transition(args.repository, args.base, args.source, args.current_version,
+                             next_styles=args.next_styles, next_core=args.next_core)
+        result = action(args.repository, args.base, args.source, args.output, styles=args.styles)
+        if args.current_version:
+            result['next_styles' if args.next_styles else 'next_core'] = args.next_styles or args.next_core
+        print(json.dumps(result))
     except (ValueError, OSError, subprocess.SubprocessError):
         parser.exit(1, 'Manager3 package refused\n')
 

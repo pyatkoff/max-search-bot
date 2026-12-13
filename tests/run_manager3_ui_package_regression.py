@@ -1,4 +1,5 @@
 """Offline Git fixtures and interoperability with the production PHP reader."""
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -8,14 +9,16 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from manager3_ui_package import prepare, verify
+from manager3_ui_package import prepare, verify, check_transition
 
 CSS = 'manager3/assets/manager3.css'
 JS = 'manager3/assets/manager3.js'
 INBOX = 'manager3/manager3-inbox.css'
+CORE = ('manager3/workspace.php', JS, 'manager3/manager3-reader.mjs', 'manager3/manager3-session.mjs',
+        'manager3/manager3-transport.mjs', 'manager3/manager3-inbox.mjs', 'manager3/manager3-start.mjs')
 
 
-class PackageTest(unittest.TestCase):
+class PackageChecks:
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -25,8 +28,13 @@ class PackageTest(unittest.TestCase):
         self.git('init', '-q')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
-        for path in (CSS, JS, INBOX):
+        for path in (CSS, INBOX):
             self.write(path, b'original')
+        if self.styles:
+            for path in CORE:
+                self.write(path, path.encode())
+        else:
+            self.write(JS, b'original')
         self.base = self.commit()
 
     def git(self, *args):
@@ -47,8 +55,86 @@ class PackageTest(unittest.TestCase):
         source = self.commit()
         self.write(CSS, b'dirty')
         self.write(JS, b'dirty')
-        receipt = prepare(self.app, self.base, source, self.out)
+        receipt = prepare(self.app, self.base, source, self.out, styles=self.styles)
         return source, receipt
+
+    def test_refuse_changed_modes_in_both_directions(self):
+        css = self.app / (INBOX if self.styles else CSS)
+        css.chmod(0o755)
+        modified = self.commit()
+        css.chmod(0o644)
+        original = self.commit()
+        for before, after in [(self.base, modified), (modified, original)]:
+            with self.assertRaises(ValueError):
+                prepare(self.app, before, after, self.out, styles=self.styles)
+        self.assertFalse(self.out.exists())
+
+    def test_empty_oversize_and_invalid_text(self):
+        for data in [b'', b'X' * (1024 * 1024 + 1), b'\xff']:
+            self.write(INBOX if self.styles else CSS, data)
+            with self.assertRaises(ValueError):
+                prepare(self.app, self.base, self.commit(), self.out, styles=self.styles)
+            self.assertFalse(self.out.exists())
+
+    def test_unchanged_symlink_not_shipped(self):
+        js = self.app / JS
+        js.unlink()
+        js.symlink_to('manager3.css')
+        base = self.commit()
+        self.write(CSS, b'next')
+        with self.assertRaises(ValueError):
+            prepare(self.app, base, self.commit(), self.out, styles=self.styles)
+
+    def test_refuse_unrelated_or_inexact_inputs_and_noop(self):
+        source, _ = self.build()
+        tree = self.git('rev-parse', source + '^{tree}')
+        foreign = self.git('commit-tree', tree, '-m', 'unrelated')
+        for ref in ['HEAD', source[:10], self.base, tree, foreign]:
+            with self.subTest(ref=ref), self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                prepare(self.app, self.base, ref, self.app.parent / 'invalid', styles=self.styles)
+
+    def test_receipt_binds_exact_source_even_for_identical_bytes(self):
+        source, receipt = self.build()
+        tree = self.git('rev-parse', source + '^{tree}')
+        other = self.git('commit-tree', tree, '-p', self.base, '-m', 'other source')
+        with self.assertRaises(ValueError):
+            verify(self.app, self.base, other, self.out, styles=self.styles)
+        with self.assertRaises(FileExistsError):
+            prepare(self.app, self.base, source, self.out, styles=self.styles)
+        self.assertEqual(receipt, verify(self.app, self.base, source, self.out, styles=self.styles))
+
+    def test_verify_rejects_wrong_or_missing_members(self):
+        source, receipt = self.build()
+        version = self.out / receipt['version']
+        with self.assertRaises(ValueError):
+            verify(self.app, self.base, source, self.out, styles=not self.styles)
+        for path in [self.out / 'receipt.json', *version.iterdir()]:
+            raw = path.read_bytes()
+            path.write_bytes(raw + b' ')
+            with self.assertRaises(ValueError):
+                verify(self.app, self.base, source, self.out, styles=self.styles)
+            path.unlink()
+            with self.assertRaises(ValueError):
+                verify(self.app, self.base, source, self.out, styles=self.styles)
+            copy = self.app.parent / 'copy'
+            copy.write_bytes(raw)
+            path.symlink_to(copy)
+            with self.assertRaises(ValueError):
+                verify(self.app, self.base, source, self.out, styles=self.styles)
+            path.unlink()
+            path.hardlink_to(copy)
+            with self.assertRaises(ValueError):
+                verify(self.app, self.base, source, self.out, styles=self.styles)
+            path.unlink()
+            path.write_bytes(raw)
+        self.assertEqual(receipt, verify(self.app, self.base, source, self.out, styles=self.styles))
+        (version / ('manager3.js' if self.styles else 'reader.css')).touch()
+        with self.assertRaises(ValueError):
+            verify(self.app, self.base, source, self.out, styles=self.styles)
+
+
+class PackageTest(PackageChecks, unittest.TestCase):
+    styles = False
 
     def test_shell_styles_round_trip(self):
         source, receipt = self.build()
@@ -85,73 +171,144 @@ class PackageTest(unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
 
-    def test_refuse_changed_modes_in_both_directions(self):
-        css = self.app / CSS
-        css.chmod(0o755)
-        modified = self.commit()
-        css.chmod(0o644)
-        original = self.commit()
-        for before, after in [(self.base, modified), (modified, original)]:
-            with self.assertRaises(ValueError):
-                prepare(self.app, before, after, self.out)
-        self.assertFalse(self.out.exists())
+class StylesTest(PackageChecks, unittest.TestCase):
+    styles = True
 
-    def test_empty_oversize_and_invalid_text(self):
-        for data in [b'', b'X' * (1024 * 1024 + 1), b'\xff']:
-            self.write(CSS, data)
-            with self.assertRaises(ValueError):
-                prepare(self.app, self.base, self.commit(), self.out)
-            self.assertFalse(self.out.exists())
-
-    def test_unchanged_symlink_not_shipped(self):
-        js = self.app / JS
-        js.unlink()
-        js.symlink_to('manager3.css')
+    def test_style_package_matches_php_and_pins_both_core_scripts(self):
+        for path in CORE:
+            self.write(path, (ROOT / path).read_bytes())
         base = self.commit()
-        self.write(CSS, b'next')
-        with self.assertRaises(ValueError):
-            prepare(self.app, base, self.commit(), self.out)
+        self.write(INBOX, b'.m3in-row{padding:12px}')
+        source = self.commit()
+        receipt = prepare(self.app, base, source, self.out, styles=True)
+        self.assertEqual(receipt, verify(self.app, base, source, self.out, styles=True))
+        self.write(CSS, b'body{margin:0}')
+        combined = self.commit()
+        command = [sys.executable, ROOT / 'tools/manager3_ui_package.py', 'verify', '--styles',
+                   '--repository', self.app, '--base', base, '--source', source, '--output', self.out,
+                   '--current-version', receipt['version']]
+        self.assertEqual(json.loads(subprocess.check_output([*command, '--next-styles', combined])),
+                         {**receipt, 'next_styles': combined})
+        self.assertEqual(json.loads(subprocess.check_output([*command, '--next-core', base])),
+                         {**receipt, 'next_core': base})
+        for extra in [[], ['--next-core', combined], ['--next-styles', source]]:
+            self.assertNotEqual(subprocess.run([*command, *extra], capture_output=True).returncode, 0)
+        registry = self.app.parent / 'max-search-bot-private-logs/manager3-ui-releases'
+        registry.mkdir(parents=True)
+        (registry / 'operation.lock').touch()
+        version = receipt['version']
+        (self.out / version).rename(registry / version)
+        (registry / 'current').symlink_to(registry / version)
+        php = """
+        require $argv[1];
+        $app=$argv[2];
+        $urls=Manager3WorkspaceAssets::previewUrls($app);
+        foreach ($urls as $file=>$url) {
+            parse_str(parse_url($url,PHP_URL_QUERY),$q);
+            $bytes=Manager3WorkspaceAssets::asset($app,$q['release'],$file,$q['sha']??'');
+            if ($bytes===null) exit(1);
+            $result[$file]=[$q['release'],$q['sha']??null,hash('sha256',$bytes)];
+        }
+        echo json_encode($result,JSON_THROW_ON_ERROR);
+        """
+        response = json.loads(subprocess.check_output(
+            ['php', '-r', php, ROOT / 'services/Manager3WorkspaceAssets.php', self.app]))
+        self.assertEqual(set(response), {'manager3.css', 'reader.css', 'manager3.js', 'reader.js'})
+        self.assertEqual(response['manager3.css'], [version, None, sha256(b'original').hexdigest()])
+        self.assertEqual(response['reader.css'], [version, None, sha256((self.app / INBOX).read_bytes()).hexdigest()])
+        for name in ('manager3.js', 'reader.js'):
+            release, digest, actual = response[name]
+            self.assertEqual((release, digest), ('bundled', actual))
 
-    def test_refuse_unrelated_or_inexact_inputs_and_noop(self):
-        source, _ = self.build()
-        tree = self.git('rev-parse', source + '^{tree}')
-        foreign = self.git('commit-tree', tree, '-m', 'unrelated')
-        for ref in ['HEAD', source[:10], self.base, tree, foreign]:
-            with self.subTest(ref=ref), self.assertRaises((ValueError, subprocess.CalledProcessError)):
-                prepare(self.app, self.base, ref, self.app.parent / 'invalid')
-
-    def test_receipt_binds_exact_source_even_for_identical_bytes(self):
-        source, receipt = self.build()
-        tree = self.git('rev-parse', source + '^{tree}')
-        other = self.git('commit-tree', tree, '-p', self.base, '-m', 'other source')
+    def test_successor_must_preserve_the_active_inbox(self):
+        self.write(INBOX, b'new inbox')
+        active = self.commit()
+        receipt = prepare(self.app, self.base, active, self.out, styles=True)
+        self.write(CSS, b'new shell')
+        combined = self.commit()
+        self.write(INBOX, b'original')
+        reverted = self.commit()
+        # A sibling made from the old base can look like a valid shell-only update.
+        sibling = self.git('commit-tree', self.git('rev-parse', reverted+'^{tree}'), '-p', self.base, '-m', 'sibling')
+        for target in (sibling, reverted, active):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                check_transition(self.app, self.base, active, receipt['version'], next_styles=target)
         with self.assertRaises(ValueError):
-            verify(self.app, self.base, other, self.out)
-        with self.assertRaises(FileExistsError):
-            prepare(self.app, self.base, source, self.out)
-        self.assertEqual(receipt, verify(self.app, self.base, source, self.out))
+            check_transition(self.app, self.base, active, 'wrong', next_styles=combined)
+        check_transition(self.app, self.base, active, receipt['version'], next_styles=combined)
 
-    def test_verify_rejects_wrong_or_missing_members(self):
-        source, receipt = self.build()
-        version = self.out / receipt['version']
-        for path in (self.out / 'receipt.json', version / 'manifest.json', version / 'manager3.css', version / 'manager3.js'):
-            raw = path.read_bytes()
-            path.write_bytes(raw + b' ')
-            with self.assertRaises(ValueError):
-                verify(self.app, self.base, source, self.out)
-            path.unlink()
-            with self.assertRaises(ValueError):
-                verify(self.app, self.base, source, self.out)
-            copy = self.app.parent / 'copy'
-            copy.write_bytes(raw)
-            path.symlink_to(copy)
-            with self.assertRaises(ValueError):
-                verify(self.app, self.base, source, self.out)
-            path.unlink()
-            path.write_bytes(raw)
-        self.assertEqual(receipt, verify(self.app, self.base, source, self.out))
-        (version / 'reader.css').touch()
-        with self.assertRaises(ValueError):
-            verify(self.app, self.base, source, self.out)
+    def test_core_cannot_silently_mask_styles_or_change_their_contract(self):
+        self.write('other.php', b'unrelated')
+        unrelated = self.commit()
+        self.git('read-tree', '--reset', '-u', self.base)
+        self.write(CSS, b'styled shell')
+        partial = self.commit()
+        self.write(INBOX, b'styled inbox')
+        active = self.commit()
+        version = prepare(self.app, self.base, active, self.out, styles=True)['version']
+        for candidate in (self.base, unrelated, active):
+            check_transition(self.app, self.base, active, version, next_core=candidate)
+        self.write(CSS, b'other CSS')
+        different = self.commit()
+        self.write(CSS, b'styled shell')
+        self.write(JS, b'changed behavior')
+        drift = self.commit()
+        self.write(JS, JS.encode())
+        self.write('services/Manager3WorkspaceAssets.php', b'older reader')
+        loader = self.commit()
+        for candidate in (partial, different, drift, loader, 'HEAD'):
+            with self.subTest(candidate=candidate), self.assertRaises(ValueError):
+                check_transition(self.app, self.base, active, version, next_core=candidate)
+
+    def test_exact_cli_package_for_each_style_and_both(self):
+        for index, paths in enumerate([(CSS,), (INBOX,), (CSS, INBOX)]):
+            with self.subTest(paths=paths):
+                self.git('read-tree', '--reset', '-u', self.base)
+                for path in paths:
+                    self.write(path, path.encode())
+                source = self.commit()
+                for path in (*CORE, CSS, INBOX):
+                    self.write(path, b'dirty')
+                out = self.out.parent / str(index)
+                args = ['--repository', self.app, '--base', self.base, '--source', source, '--output', out]
+                cli = [sys.executable, ROOT / 'tools/manager3_ui_package.py']
+                receipt = json.loads(subprocess.check_output([*cli, 'prepare', '--styles', *args]))
+                self.assertEqual(json.loads(subprocess.check_output([*cli, 'verify', '--styles', *args])), receipt)
+                files = {name: path.encode() if path in paths else b'original'
+                         for name, path in [('manager3.css', CSS), ('reader.css', INBOX)]}
+                manifest = {
+                    'schema': 'anytour.manager3-ui.v2', 'base': self.base,
+                    'core': {path: sha256(path.encode()).hexdigest() for path in CORE},
+                    'assets': {name: sha256(data).hexdigest() for name, data in files.items()},
+                }
+                wire = json.dumps(manifest, separators=(',', ':')).encode()
+                version = sha256(wire).hexdigest() + '-' + sha256(self.base.encode()).hexdigest()
+                self.assertEqual(receipt, {'base': self.base, 'source': source, 'version': version})
+                self.assertEqual((out / 'receipt.json').read_bytes(), json.dumps(receipt, sort_keys=True).encode())
+                self.assertEqual({p.name for p in out.iterdir()}, {'receipt.json', version})
+                self.assertEqual({p.name: p.read_bytes() for p in (out / version).iterdir()},
+                                 {**files, 'manifest.json': wire})
+                self.assertFalse((self.app.parent / 'max-search-bot-private-logs').exists())
+
+    def test_mixed_or_other_changes_require_core(self):
+        for paths in [(JS,), (CSS, JS), (INBOX, CORE[0]), (CSS, INBOX, CORE[-1]), (CSS, 'extra.css')]:
+            with self.subTest(paths=paths):
+                self.git('read-tree', '--reset', '-u', self.base)
+                for path in paths:
+                    self.write(path, b'changed')
+                with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
+                    prepare(self.app, self.base, self.commit(), self.out, styles=True)
+                self.assertFalse(self.out.exists())
+
+    def test_both_styles_must_exist_at_each_revision(self):
+        (self.app / INBOX).unlink()
+        removed = self.commit()
+        self.write(INBOX, b'restored')
+        restored = self.commit()
+        for before, after in [(self.base, removed), (removed, restored)]:
+            with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
+                prepare(self.app, before, after, self.out, styles=True)
+        self.assertFalse(self.out.exists())
 
 
 if __name__ == '__main__':
