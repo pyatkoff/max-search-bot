@@ -641,15 +641,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.tabIndex=0;
     if (view.hasEarlier) history.append(el('p','m3in-info','Показаны последние сообщения'));
     if (!view.messages.length) history.append(el('p','m3in-info','Пока нет сообщений'));
+    let lastMinute, clockText;
     for (const message of view.messages) {
       const bubble=el('article','m3in-bubble '+(message.author==='manager'?'m3in-out':''));
       const label=el('small','',sender[message.author]);
       if (message.callback) label.textContent+=' · Кнопка';
       const time=parseMessageTime(message.createdAt);
       if (time!==null) {
-        messageClock??=new Intl.DateTimeFormat('ru-RU',
-          {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
-        label.textContent+=' · '+messageClock.format(time);
+        // Only reuse the displayed minute within this transcript. The instant
+        // and the clock used for Ghost checks retain their full precision.
+        const minute=Math.floor(time/60000);
+        // Early historical Moscow offsets can include seconds.
+        if (minute!==lastMinute || time<0) {
+          messageClock??=new Intl.DateTimeFormat('ru-RU',
+            {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+          clockText=messageClock.format(time)+'\u00a0МСК';
+          lastMinute=minute;
+        }
+        const stamp=el('time','',clockText);
+        stamp.dateTime=message.createdAt;
+        label.append(' · ',stamp);
       }
       bubble.append(label);
       if (message.text) bubble.append(el('p','',message.text));

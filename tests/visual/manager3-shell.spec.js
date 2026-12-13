@@ -2927,3 +2927,49 @@ base('Manager3 return to current hit ignores a closed search and offers no actio
   expect(await searchHit(page)).toBeNull();
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[1]]);
 });
+
+base('Manager3 distinguishes identical prices by Moscow year across midnight on a short phone',async({page})=>{
+  await openInbox(page,320);
+  const times=['2025-12-31T21:00:00Z','2026-12-31T20:59:59Z','2026-12-31T21:00:00Z','2027-02-29T21:00:00Z'];
+  await page.evaluate(stamps=>{
+    window.snapshot={messages:stamps.map((created_at,i)=>({id:i+1,conversation_id:1,
+      sender_type:'customer',text:'125 000 ₽',created_at}))};
+  },times);
+  await page.locator('.m3in-row').first().click();
+  const labels=page.locator('.m3in-bubble small');
+  await expect(labels).toHaveText([/янв.*2026.*00:00\s+МСК/,/дек.*2026.*23:59\s+МСК/,
+    /янв.*2027.*00:00\s+МСК/,'Клиент'],{timeout:1200});
+  expect(await labels.locator('time').evaluateAll(nodes=>nodes.map(node=>node.dateTime))).toEqual(times.slice(0,3));
+  await page.locator('.m3in-find-open').click();
+  const input=page.locator('.m3in-find input');
+  await input.fill('2027');
+  await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
+  await input.fill('125 000');
+  await expect(page.locator('.m3in-count')).toHaveText('1 из 4');
+  expect(await page.locator('.m3in-history').evaluate(h=>h.scrollWidth<=h.clientWidth)).toBe(true);
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 formats one Moscow minute once while retaining each exact instant',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    const get=Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype,'format').get;
+    window.clockCalls=0;
+    Object.defineProperty(Intl.DateTimeFormat.prototype,'format',{configurable:true,get(){
+      const format=get.call(this);
+      return value=>{window.clockCalls++;return format(value);};
+    }});
+    window.snapshot={messages:Array.from({length:200},(_,i)=>({
+      id:i+1,conversation_id:1,sender_type:'customer',text:'Цена '+i,
+      created_at:new Date(Date.UTC(2026,11,31,20,59,i)).toISOString().replace('.000Z','Z')}))};
+  });
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('.m3in-bubble')).toHaveCount(200);
+  expect(await page.evaluate(()=>clockCalls)).toBe(4);
+  const stamps=page.locator('.m3in-bubble time');
+  await expect(stamps.nth(59)).toHaveText(/2026.*23:59/);
+  await expect(stamps.nth(60)).toHaveText(/2027.*00:00/);
+  await expect(stamps.last()).toHaveText(/2027.*00:02/);
+  expect(await stamps.evaluateAll(nodes=>new Set(nodes.map(node=>node.dateTime)).size)).toBe(200);
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
