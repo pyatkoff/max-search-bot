@@ -55,6 +55,63 @@ class DateParser
         return 0;
     }
 
+    /** A complete two-endpoint reply can describe either travel dates or a departure window. */
+    public static function numericPeriod(string $text): ?array
+    {
+        $endpoint = '(\d{1,2})[.\/]\s*(\d{1,2})(?:[.\/](20\d{2}|\d{2}))?';
+        if (!preg_match('/\A\s*(?:с\s+)?'.$endpoint.'\.?\s*(?:[-–—]|по)\s*'.$endpoint.'\.?\s*\z/ui', $text, $m)) {
+            return null;
+        }
+        $crossYear = (int)$m[2] > (int)$m[5];
+        $year = self::normalizeYear($m[3], (int)$m[2]);
+        $endYear = !empty($m[6]) ? self::normalizeYear($m[6], (int)$m[5]) : $year + (int)$crossYear;
+        if ($m[3] === '' && !empty($m[6])) $year = $endYear - (int)$crossYear;
+        $from = self::buildDate((int)$m[1], (int)$m[2], $year);
+        $to = self::buildDate((int)$m[4], (int)$m[5], $endYear);
+        if ($from === '' || $to === '' || strtotime($to) < strtotime($from)) return [];
+        return $from === $to ? null : ['from'=>$from, 'to'=>$to, 'kind'=>'undecided'];
+    }
+
+    /** "Можно и" adds a discrete alternative. Never interpolate days between the two. */
+    public static function additionalDeparture(string $text, string $previous, bool $askingChildren): ?array
+    {
+        if ($previous === '' || !preg_match('/\A(?:(нет)[,.\s]+)?можно\s+(?:и|также|ещ[её])\s+'
+            .'(\d{1,2}(?:\s+[а-яё]+(?:\s+20\d{2})?|[.\/]\d{1,2}(?:[.\/](?:20\d{2}|\d{2}))?))[.!]?\z/ui', trim($text), $m)
+            || ($m[1] !== '' && !$askingChildren)) return null;
+        $other = self::choiceDay($m[2], $previous, $previous);
+        if ($other === null || $other === $previous) return null;
+        if ($other === '') return [];
+        return ['from'=>$previous, 'to'=>$other, 'kind'=>'either', 'no_children'=>$m[1] !== ''];
+    }
+
+    /** null is another field, '' is an invalid or ambiguous day within this choice. */
+    public static function choiceDay(string $text, string $from, string $to): ?string
+    {
+        $text = rtrim(trim($text), '.!');
+        if (preg_match('/\A(\d{1,2})(?:\s+числа)?\z/ui', $text, $m)) {
+            if (substr($from, 3) !== substr($to, 3)) return '';
+            return self::buildDate((int)$m[1], (int)substr($from, 3, 2), (int)substr($from, 6));
+        }
+        if (preg_match('/\A(\d{1,2})[.\/](\d{1,2})(?:[.\/](20\d{2}|\d{2}))?\z/u', $text, $m)) {
+            $month = (int)$m[2];
+            $year = $m[3] ?? '';
+        } elseif (preg_match('/\A(\d{1,2})\s+([а-яё]+)(?:\s+(20\d{2}))?\z/ui', $text, $m)) {
+            $month = self::detectMonth($m[2])['month'] ?? null;
+            if ($month === null) return null;
+            $year = $m[3] ?? '';
+        } else {
+            return null;
+        }
+        if ($year === '') {
+            $year = substr($from, 6);
+            if ($year !== substr($to, 6)) {
+                if ($month === (int)substr($to, 3, 2)) $year = substr($to, 6);
+                elseif ($month !== (int)substr($from, 3, 2)) return '';
+            }
+        }
+        return self::buildDate((int)$m[1], $month, self::normalizeYear($year, $month));
+    }
+
     public static function resolveDate(string $text): array
     {
         // A whole-message correction names the replacement after "а". Never

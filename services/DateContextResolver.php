@@ -13,6 +13,54 @@ require_once __DIR__ . '/NativeDateService.php';
  */
 class DateContextResolver
 {
+    /**
+     * An explicit window qualifies the trip for a human, never for a one-day
+     * online search. Keep both endpoints in the existing reset-scoped context.
+     */
+    public static function departureTurn($chatId, string $text, string $previous, string $missing): ?array
+    {
+        $choice = DateParser::numericPeriod($text)
+            ?? DateParser::additionalDeparture($text, $previous, $missing === 'children');
+        if ($choice !== null) {
+            if (!$choice || !NativeDateService::isTodayOrFuture($choice['from'])
+                || !NativeDateService::isTodayOrFuture($choice['to'])) return ['invalid'=>true];
+            $noChildren = $choice['no_children'] ?? false;
+            unset($choice['no_children']);
+        } else {
+            $choice = PendingMonthStore::get($chatId)['departure_choice'] ?? null;
+            if (!$choice) return null;
+            // An explicit replacement may arrive while another need is being collected.
+            if (preg_match('/\A(?:только|вместо этого)\s+(.+)\z/ui', trim($text), $replacement)
+                && ($missing === 'date' || !preg_match('/\A\d{1,2}[.!]*\z/u', trim($replacement[1])))) {
+                $date = DateParser::choiceDay($replacement[1], $choice['from'], $choice['to']);
+                if ($date !== null) return NativeDateService::isTodayOrFuture($date) ? ['date'=>$date] : ['ask'=>true];
+            }
+            $undecided = $choice['kind'] === 'undecided';
+            if (!$undecided && $missing !== 'date') return null;
+            if ($undecided && preg_match('/\A(?:даты поездки|вылет и (?:возврат|возвращение)|туда и обратно|первый вариант)[.!]?\z/ui', $text)) {
+                $choice['kind'] = 'trip';
+            } elseif (preg_match('/\A(?:(?:в\s+)?любой день|любые(?: даты)?|без разницы|любая дата|второй вариант)(?: в этом (?:интервале|диапазоне|промежутке))?[.!]?\z/ui', $text)) {
+                if (!$undecided) return ['ask'=>true];
+                $choice['kind'] = 'window';
+            } else {
+                if ($missing !== 'date') return null;
+                $date = DateParser::choiceDay($text, $choice['from'], $choice['to']);
+                if ($date === null) return null;
+                if (!NativeDateService::isTodayOrFuture($date)) return ['ask'=>true];
+                $inside = match ($choice['kind']) {
+                    'either' => in_array($date, [$choice['from'], $choice['to']], true),
+                    'trip' => false, // exact return cannot be guaranteed by a one-way date filter
+                    default => strtotime($date) >= strtotime($choice['from']) && strtotime($date) <= strtotime($choice['to']),
+                };
+                return $inside ? ['date'=>$date] : ['ask'=>true];
+            }
+        }
+        // Never interpret the next adult count/age as the selected day.
+        PendingMonthStore::set($chatId, 0, 0, true, $choice);
+        if ((PendingMonthStore::get($chatId)['departure_choice'] ?? null) !== $choice) return ['invalid'=>true];
+        return ['ask'=>$choice['kind'] === 'undecided', 'no_children'=>$noChildren ?? false];
+    }
+
     public static function resolveFromText($chatId, string $text): array
     {
         $resolved = DateParser::resolveDate($text);

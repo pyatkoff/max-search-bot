@@ -16,6 +16,41 @@ function dcrCheck(string $name, bool $ok): void {
 $chatId = -926082702;
 DateContextResolver::clear($chatId);
 
+// The AI conversation owns the meaning of two endpoints. The legacy scalar
+// parser below still serves wizard and compatibility callers.
+$turn = static fn(string $text, string $field='date', string $previous='') =>
+    DateContextResolver::departureTurn($chatId, $text, $previous, $field);
+dcrCheck('two valid dates split over the new year need clarification',
+    !empty($turn('28.12.2030 – 06.01')['ask']) &&
+    PendingMonthStore::get($chatId)['departure_choice']['to'] === '06.01.2031');
+dcrCheck('a flexible answer clarifies what those dates mean', empty($turn('Второй вариант')['ask'])
+    && PendingMonthStore::get($chatId)['departure_choice']['kind'] === 'window');
+dcrCheck('cross-year selection needs a month and inherits its year',
+    $turn('4') === ['ask'=>true] && $turn('4 января') === ['date'=>'04.01.2031']);
+dcrCheck('a confirmed window does not consume answers to other questions',
+    $turn('Без разницы', 'city') === null && $turn('7 ночей') === null && $turn('2 взрослых') === null);
+dcrCheck('impossible and reversed periods never commit their first endpoint',
+    !empty($turn('31.02.2030-10.03.2030')['invalid']) && !empty($turn('20.03.2030 - 10.03.2030')['invalid']));
+DateContextResolver::clear($chatId);
+$turn('10.02.2030 - 25.02.2030');
+$turn('Второй вариант');
+dcrCheck('only plus a plain count is not a departure while collecting the party size',
+    $turn('только 2', 'adults') === null && $turn('Только 16 февраля', 'adults') === ['date'=>'16.02.2030']
+    && $turn('Только 16', 'date') === ['date'=>'16.02.2030']);
+$turn('10.02.2030 - 25.02.2030');
+$turn('Вылет и возвращение');
+dcrCheck('a return deadline is retained, not used as another possible departure',
+    PendingMonthStore::get($chatId)['departure_choice'] === ['from'=>'10.02.2030','to'=>'25.02.2030','kind'=>'trip']
+    && $turn('25 февраля') === ['ask'=>true]);
+DateContextResolver::clear($chatId);
+dcrCheck('a replacement is not an additional date',
+    $turn('Только 3 февраля', 'date', '01.02.2030') === null
+    && $turn('Не 1 февраля, а 3 февраля', 'date', '01.02.2030') === null);
+$turn('Можно и 3 февраля', 'date', '01.02.2030');
+dcrCheck('an added day inherits the trip year and does not include intervening days',
+    $turn('2') === ['ask'=>true] && $turn('3 февраля') === ['date'=>'03.02.2030']);
+DateContextResolver::clear($chatId);
+
 // Synthetic reproduction: a month at the end of a full numeric date must not
 // become the first day of a shorthand range (24.11-29.11 -> 11-29.11).
 // Unsupported full-endpoint ranges retain the existing first-literal-date

@@ -9,9 +9,18 @@ require_once __DIR__ . '/ManagerSummaryService.php';
  */
 class ManagerHandoffContextService
 {
-    public static function build(array $aiContext, array $messages, array $handoffContext = []): string
+    public static function build(array $aiContext, array $messages, array $handoffContext = [], $chatId = null): string
     {
         $state = TripStateService::fromLegacyAiContext($aiContext);
+        // Panel only. Do not write a single inferred departure into the search.
+        if ($chatId !== null && !empty($aiContext['date_requires_clarification']) && empty($state['dates']['from'])) {
+            require_once __DIR__ . '/PendingMonthStore.php';
+            require_once __DIR__ . '/NativeDateService.php';
+            $choice = PendingMonthStore::get($chatId)['departure_choice'] ?? null;
+            if ($choice && NativeDateService::isTodayOrFuture($choice['from']) && NativeDateService::isTodayOrFuture($choice['to'])) {
+                $state['dates']['departure_choice'] = $choice;
+            }
+        }
         $summary = trim(ManagerSummaryService::build($state));
         $hotelIntent = $handoffContext['hotel_request_intent'] ?? null;
         if (is_array($hotelIntent) && in_array($hotelIntent['status'] ?? '', ['post_hotel','custom_request','unconfirmed'], true)

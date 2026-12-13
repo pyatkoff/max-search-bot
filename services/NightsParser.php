@@ -2,6 +2,22 @@
 
 class NightsParser
 {
+    /** A day count alone gives no reliable number of hotel nights. */
+    public static function dayDuration(string $text): ?string
+    {
+        // Relative departure dates and explicit night counts retain their
+        // existing routes, including "через 7 дней" and "7 дней / 6 ночей".
+        if (preg_match('/(?<!\p{L})(?:ноч(?:ь|и|ей)|недел(?:ю|ьку|я))(?!\p{L})/ui', $text)) return null;
+        $pattern = '/(?<![\p{L}\d+\-–—])(?<!\d[.,\/])(?:на\s+)?[1-9]\d?(?:\s*[-–—]\s*[1-9]\d?)?'
+            .'\s*(?:календарн(?:ый|ых)\s+)?(?:день|дня|дней)(?![\p{L}\d])/ui';
+        if (!preg_match_all($pattern, $text, $matches, PREG_OFFSET_CAPTURE)) return null;
+        foreach ($matches[0] as [$duration, $offset]) {
+            if (preg_match('/(?<!\p{L})(?:через|спустя|за|после|в течение|реб[её]н(?:ок|ку))\s*$/ui', substr($text, 0, $offset))) continue;
+            return $duration;
+        }
+        return null;
+    }
+
     /**
      * Parse a short answer to the nights question.
      * Returns canonical storage form ("6" or "7-10") or an empty string.

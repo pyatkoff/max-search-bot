@@ -18,9 +18,21 @@ class ManagerSummaryService
         $dateFrom = trim((string)($state['dates']['from'] ?? ''));
         $dateTo = trim((string)($state['dates']['to'] ?? ''));
         $month = trim((string)($state['dates']['month'] ?? ''));
+        $choice = $state['dates']['departure_choice'] ?? null;
         if ($dateFrom !== '') $lines[] = 'Вылет: ' . $dateFrom . ($dateTo !== '' && $dateTo !== $dateFrom ? ' — ' . $dateTo : '');
-        elseif ($month !== '') $lines[] = 'Период: ' . $month;
-        if ($dateFrom === '') $unknown[] = 'дата вылета';
+        elseif ($choice) {
+            $start = $choice['from'];
+            $end = $choice['to'];
+            $lines[] = match ($choice['kind']) {
+                'window' => "Вылет: в любой день с $start по $end",
+                'either' => "Вылет: $start или $end",
+                'trip' => "Вылет: $start, возврат: $end. Проверить дату обратного прилёта.",
+                default => "Уточнить смысл дат $start и $end — вылет и возврат или диапазон вылета.",
+            };
+        } else {
+            if ($month !== '') $lines[] = 'Период: ' . $month;
+            $unknown[] = 'дата вылета';
+        }
 
         $nMin = $state['nights']['min'] ?? null;
         $nMax = $state['nights']['max'] ?? null;

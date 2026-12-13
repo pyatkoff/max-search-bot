@@ -33,6 +33,33 @@ rcheck('field match rejects ambiguous abbreviation', DepartureCityResolver::best
     ['id'=>11,'name'=>'Санаторный Город','name_genitive'=>'Санаторного Города'],
 ]), false);
 
+// The active departure catalogue also spells the city «С.Петербург».
+$shortDirectory = [['id'=>'5','name'=>'С.Петербург','name_genitive'=>'С.Петербурга']];
+foreach (['Санкт-Петербург','санкт петербург','СПб','Питер','Петербург','С. Петербург','Санкт‑Петербург'] as $name) {
+    $city = DepartureCityResolver::bestFieldMatch($name, $shortDirectory);
+    rcheck('departure alias uses the catalogue value: '.$name, [$city['city'] ?? null, $city['city_id'] ?? null], ['С.Петербург',5]);
+    rcheck('inactive alias stays a departure clarification: '.$name, DepartureCityResolver::isUnresolvedCityLikeAnswer($name), true);
+}
+rcheck('short alias also works against full name', DepartureCityResolver::bestFieldMatch('питер', $rows)['city'] ?? null, 'Санкт-Петербург');
+rcheck('explicit departure retains the form for destination exclusion',
+    DepartureCityResolver::bestMatch('из питера в египет', $shortDirectory),
+    ['city'=>'С.Петербург','city_id'=>5,'matched'=>'Питера']);
+rcheck('alias without an explicit departure marker does not select a city',
+    DepartureCityResolver::bestMatch('хочу в питер', $shortDirectory), false);
+rcheck('departure alias retains independent trip facts',
+    DepartureCityResolver::bestCompoundFieldMatch('Санкт Петербург на 6 ночей', $shortDirectory)['remaining_text'] ?? null, 'на 6 ночей');
+rcheck('no active record cannot produce a departure alias', DepartureCityResolver::bestFieldMatch('СПб', array_slice($rows, 0, 1)), false);
+rcheck('two matching IDs require clarification', DepartureCityResolver::bestFieldMatch('СПб', array_merge($shortDirectory, $rows)), false);
+foreach (['Питерская','из Питера или из Москвы','не из Питера','Петербургский','в Санкт-Петербург'] as $text) {
+    rcheck('do not infer a departure from '.$text, DepartureCityResolver::bestMatch($text, $shortDirectory), false);
+    rcheck('reject non-scalar departure answer '.$text, DepartureCityResolver::bestFieldMatch($text, $shortDirectory), false);
+}
+foreach ([0, -5, '5x', '05', '99', 5.3, true, str_repeat('5', 30)] as $id) {
+    $directory = [['id'=>$id,'name'=>'С.Петербург']];
+    rcheck('invalid departure ID cannot select an alias: '.json_encode($id), DepartureCityResolver::bestFieldMatch('СПб', $directory), false);
+    rcheck('invalid departure ID cannot select a marked city: '.json_encode($id), DepartureCityResolver::bestMatch('из С.Петербург', $directory), false);
+}
+
 $compoundCases = [
     ['Самара с 12 декабря на 10 ночей', 'Самара', 5, 'Самара', 'с 12 декабря на 10 ночей'],
     ['Самара, на 10 ночей с 12.12.2026', 'Самара', 5, 'Самара', 'на 10 ночей с 12.12.2026'],

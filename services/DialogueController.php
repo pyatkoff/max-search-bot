@@ -133,6 +133,20 @@ class DialogueController
         if ($status == MaxSearchApi::$statusAi || !$status || $status == MaxSearchApi::$statusStart) {
             if (AiBudgetHandler::handle($chatId, $text)) return true;
             $missing = MaxSearchApi::getAiMissingFields($chatId);
+            // "Подобрать другой" asks for a destination even though the search
+            // contract lists departure first. Consume only a whole resort answer.
+            if (($missing[0] ?? '') === 'city' && in_array('country', $missing, true)
+                && SourceHandlingService::qualifyingTurn($chatId)
+                && ($resort = DestinationResolver::resortAnswer($plainText)) !== null
+                && (SourceHandlingService::sourcePostContext($chatId)['hotel_request_intent']['status'] ?? '') === 'custom_request') {
+                if (DestinationResolver::resolveAndStore($chatId, $plainText, $resort) !== []) {
+                    NeedProgressionService::advance($chatId);
+                } else {
+                    MissingFieldQuestionService::sendText($chatId,
+                        'Не удалось проверить направление для онлайн-подбора. Напишите «Позвать менеджера», чтобы уточнить варианты.');
+                }
+                return true;
+            }
             // Do not infer a destination or select a departure from two explicit
             // alternatives. Clarify only while the departure question is current.
             if (($missing[0] ?? '') === 'city'

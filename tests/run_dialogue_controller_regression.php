@@ -87,7 +87,9 @@ PHP
 <?php
 class TravelDirectoryRepository {
     public static bool $includeMinsk = false;
+    public static ?array $overrideDepartures = null;
     public static function activeDepartures(): array {
+        if (self::$overrideDepartures !== null) return self::$overrideDepartures;
         return array_merge([
             ['id'=>1, 'name'=>'Казань', 'name_genitive'=>'Казани'],
             ['id'=>2, 'name'=>'Ростов-на-Дону', 'name_genitive'=>'Ростова-на-Дону'],
@@ -109,8 +111,12 @@ class DestinationCatalogRepository {
         self::$queries[] = [$id, $filter, $select, $limit];
         if (MaxSearchApi::$canonicalStorage) {
             $rows = $id === 2 ? [
-                ['UF_CID'=>1,'UF_NAME'=>'Египет'],['UF_CID'=>4,'UF_NAME'=>'Турция'],['UF_CID'=>47,'UF_NAME'=>'Россия']
-            ] : ($id === 3 ? [['UF_TID'=>100,'UF_CID'=>47,'UF_NAME'=>'Самара','UF_PARENT_TID'=>0]] : []);
+                ['UF_CID'=>1,'UF_NAME'=>'Египет'],['UF_CID'=>4,'UF_NAME'=>'Турция'],['UF_CID'=>47,'UF_NAME'=>'Россия'],
+                ['UF_CID'=>991,'UF_NAME'=>'Индонезия'],
+            ] : ($id === 3 ? [
+                ['UF_TID'=>100,'UF_CID'=>47,'UF_NAME'=>'Самара','UF_PARENT_TID'=>0],
+                ['UF_TID'=>992,'UF_CID'=>991,'UF_NAME'=>'о. Бали','UF_PARENT_TID'=>0],
+            ] : []);
             return array_values(array_filter($rows,static function(array $row) use($filter): bool {
                 foreach ($filter as $key=>$value) {
                     if ($key[0] === '=' && ($row[substr($key,1)] ?? null) != $value) return false;
@@ -175,8 +181,8 @@ PHP
                 return ['city'=>65,'country'=>66,'adults'=>67,'children'=>68,'child_ages'=>69,
                     'stars'=>70,'meal'=>71,'nights'=>72,'date'=>73];
             }
-            public static function getCityByID($id) { return [1=>'Москва',4=>'Самара',10=>'Казань',100=>'Минск'][$id] ?? false; }
-            public static function getCountryByID($id) { return [1=>'Египет',4=>'Турция',47=>'Россия'][$id] ?? false; }
+            public static function getCityByID($id) { return [1=>'Москва',4=>'Самара',5=>'С.Петербург',10=>'Казань',100=>'Минск'][$id] ?? false; }
+            public static function getCountryByID($id) { return [1=>'Египет',4=>'Турция',47=>'Россия',991=>'Индонезия'][$id] ?? false; }
             public static function getCountryByName($name) { return $name === 'Турция' ? ['ID'=>4,'NAME'=>'Турция'] : false; }
             public static function getMealArr(): array { return ['7'=>'Всё включено']; }
             public static function saveLastValue($chat,$status,$value): void { self::$lastValues[$chat][$status]=$value; }
@@ -198,13 +204,15 @@ PHP
             public static function getTrafficMeta($chat): array { return TrafficAttributionService::get(self::$testBaseDir, $chat); }
             public static function getAiSearchContext($chat): array {
                 if (self::$canonicalStorage) return AiSearchContextService::contextFromSaved(
-                    self::getSavedData($chat),self::statusMap(),[self::class,'getCityByID'],[self::class,'getCountryByID']);
+                    self::getSavedData($chat),self::statusMap(),[self::class,'getCityByID'],[self::class,'getCountryByID'],
+                    PendingMonthStore::requiresClarification($chat));
                 return self::$aiContexts[$chat] ?? [];
             }
             public static function getCityByName($text) { return false; }
             public static function getAiMissingFields($chat,bool $forSearch=false): array {
                 $missing=self::$canonicalStorage
-                    ? AiSearchContextService::missingForCurrentSearch(self::getSavedData($chat),self::statusMap())
+                    ? AiSearchContextService::missingForCurrentSearch(self::getSavedData($chat),self::statusMap(),null,
+                        PendingMonthStore::requiresClarification($chat))
                     : (self::$missingFields[$chat] ?? ['city']);
                 return $forSearch?$missing:SourceHandlingService::qualificationMissingFields($chat,$missing);
             }
@@ -213,7 +221,8 @@ PHP
                 if (self::$rejectParameters) return [];
                 if (self::$canonicalStorage) {
                     $normalized=AiSearchContextService::normalizeParameters($params,
-                        static fn($name)=>$name==='Самара'?4:($name==='Минск' && TravelDirectoryRepository::$includeMinsk?100:null),static fn($name)=>$name==='Россия'?47:null,
+                        static fn($name)=>$name==='Самара'?4:($name==='Минск' && TravelDirectoryRepository::$includeMinsk?100:null),
+                        static fn($name)=>['Россия'=>47,'Индонезия'=>991][$name] ?? null,
                         static fn($date)=>NativeDateService::isTodayOrFuture($date));
                     $partyFailure = array_key_exists('adults',$normalized) ? self::$nextPartyFailure : null;
                     if ($partyFailure !== null) self::$nextPartyFailure = null;
@@ -515,6 +524,105 @@ PHP
                     MaxSearchApi::getAiSearchContext($chat)['date']??null,'06.07.2030');
                 $check($platform.' range does not invoke the model or invent a manager handoff',
                     count(AiInvocationService::$calls),0);
+
+                // Two numeric endpoints do not establish which day to search.
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>['date'=>'10.02.'.$year]];
+                AiInvocationService::$calls=[];
+                require_once $tmp . '/services/ManagerHandoffContextService.php';
+                $brief = static fn() => ManagerHandoffContextService::build(MaxSearchApi::getAiSearchContext($chat), [], [], $chat);
+                $native($platform,$user,++$mid,'10.02.-25.02');
+                $check($platform.' an unresolved interval asks the manager to clarify its meaning',
+                    str_contains($brief(), 'Уточнить смысл дат'), true);
+                $check($platform.' asks for the meaning of the interval before committing a day',
+                    [isset(MaxSearchApi::$needs[$chat][73]),str_contains(end($sent)['text'],'вернуться'),
+                     str_contains(end($sent)['text'],'любой день')],[false,true,true]);
+                $native($platform,$user,++$mid,'В любой день');
+                $check($platform.' keeps both endpoints and asks which day to preview',
+                    [MaxSearchApi::getAiMissingFields($chat,true),str_contains(end($sent)['text'],'10.02'),
+                     str_contains(end($sent)['text'],'25.02'),str_contains(end($sent)['text'],'первого просмотра')],
+                    [['date'],true,true,true]);
+                $native($platform,$user,++$mid,'17');
+                $check($platform.' only the chosen preview day enters the saved search',
+                    [substr(MaxSearchApi::$needs[$chat][73]??'',0,5),PendingMonthStore::get($chat),
+                     AiInvocationService::$calls],['17.02',[],[]]);
+
+                MaxSearchApi::$needs[$chat]=$seed+[73=>'01.02.'.$year];
+                unset(MaxSearchApi::$needs[$chat][68]);
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$calls=[];
+                $native($platform,$user,++$mid,'Нет, можно и 3 февраля');
+                $check($platform.' panel lists two alternatives instead of the original date or an interval',
+                    [str_contains($brief(), "Вылет: 01.02.$year или 03.02.$year"),str_contains($brief(), 'дата вылета')],
+                    [true,false]);
+                $check($platform.' adding another day keeps both choices and the answer about children',
+                    [MaxSearchApi::$needs[$chat][73]??null,MaxSearchApi::getAiSearchContext($chat)['children']??null,
+                     MaxSearchApi::getAiMissingFields($chat,true),str_contains(end($sent)['text'],'01.02.'.$year.' или 03.02.'.$year)],
+                    ['01.02.'.$year,0,['date'],true]);
+                $native($platform,$user,++$mid,'2');
+                $check($platform.' does not search an intervening day',MaxSearchApi::getAiMissingFields($chat,true),['date']);
+                MaxSearchApi::$rejectParameters=true;
+                $native($platform,$user,++$mid,'3');
+                MaxSearchApi::$rejectParameters=false;
+                $check($platform.' failed date write cannot expose the previous search',
+                    [MaxSearchApi::getAiMissingFields($chat,true),PendingMonthStore::requiresClarification($chat)],[['date'],true]);
+                $native($platform,$user,++$mid,'3');
+                $check($platform.' the explicit second date is now the selected date',
+                    [MaxSearchApi::$needs[$chat][73]??null,PendingMonthStore::get($chat),AiInvocationService::$calls],
+                    ['03.02.'.$year,[],[]]);
+
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $native($platform,$user,++$mid,'10.02.'.$year.' - 15.02.'.$year);
+                $native($platform,$user,++$mid,'Вылет и возвращение');
+                $check($platform.' panel separates return from departure',
+                    str_contains($brief(), "Вылет: 10.02.$year, возврат: 15.02.$year"), true);
+                $check($platform.' conflicting eight nights and return in five days require checking the return',
+                    [MaxSearchApi::getAiMissingFields($chat,true),str_contains(end($sent)['text'],'вернуться нужно 15.02.'.$year),
+                     end($sent)['buttons']],[['date'],true,[]]);
+                $native($platform,$user,++$mid,'Только 16 февраля');
+                $check($platform.' panel drops the superseded return after explicit replacement',
+                    [str_contains($brief(), "Вылет: 16.02.$year"), str_contains($brief(), '15.02.')], [true,false]);
+                $check($platform.' only explicitly replaces the pending window without changing the year',
+                    [MaxSearchApi::$needs[$chat][73]??null,PendingMonthStore::get($chat)],['16.02.'.$year,[]]);
+            }
+            // A confirmed departure window can qualify a manager request.
+            // Self-service still needs a single explicit day after back_check.
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user=$chatBase+942+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                $enter($platform,$user,$publications[$platform]['start_payload']);
+                $q=$pdo->prepare('SELECT id FROM conversations WHERE channel=? AND external_chat_id=? ORDER BY id DESC LIMIT 1');
+                $q->execute([$platform,(string)$chat]); $id=(int)$q->fetchColumn();
+                $intent=SourceHotelIntentService::current($id);
+                $callback=static function(string $payload) use($platform,$chat,$user,&$mid): void {
+                    (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                        'callback_data'=>$payload,'callback_id'=>'window.'.(++$mid),'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
+                };
+                $callback('hotel_intent_same:'.($intent['token']??''));
+                MaxSearchApi::$needs[$chat]=[66=>'4',67=>'2',68=>'2',69=>'7, 2',70=>'4',71=>'7',72=>'12'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$calls=[];
+                $native($platform,$user,++$mid,'10.02.'.$year.' - 25.02.'.$year);
+                $native($platform,$user,++$mid,'В любой день в этом интервале');
+                $check($platform.' flexible departure continues with the remaining city',
+                    [end($sent)['text'],isset(MaxSearchApi::$needs[$chat][73])],[MissingFieldQuestionService::question('city'),false]);
+                $native($platform,$user,++$mid,'Самара');
+                $check($platform.' one qualified handoff without a fabricated fixed date',
+                    [(int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn(),
+                     MaxSearchApi::getAiMissingFields($chat,true),AiInvocationService::$calls],[1,['date'],[]]);
+                $brief = ManagerHandoffContextService::build(MaxSearchApi::getAiSearchContext($chat), [], [], $chat);
+                $check($platform.' flexible departure reaches the manager without a repeat date request',
+                    [str_contains($brief, "Вылет: в любой день с 10.02.$year по 25.02.$year"), str_contains($brief, 'дата вылета')],
+                    [true,false]);
+                $callback('back_check');
+                $check($platform.' returning to self-service offers the original interval and no instant search',
+                    [str_contains(end($sent)['text'],'10.02.'.$year),str_contains(end($sent)['text'],'25.02.'.$year),
+                    str_contains(end($sent)['text'],'первого просмотра'),end($sent)['buttons']],[true,true,true,[]]);
+                $native($platform,$user,++$mid,'15 февраля '.$year);
+                $check($platform.' explicit preview date retains party and nights after return',
+                    [MaxSearchApi::$needs[$chat][73]??null,MaxSearchApi::$needs[$chat][69],MaxSearchApi::$needs[$chat][72]],
+                    ['15.02.'.$year,'7, 2','12']);
             }
         } elseif ($redundantOverlapOnly) {
             require_once $tmp . '/tests/fixtures/channel_post_entry_fixture.php';
@@ -864,6 +972,43 @@ PHP
                 (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform, 'type'=>'callback',
                     'callback_data'=>'hotel_intent_other:'.($intent['token'] ?? ''), 'callback_id'=>'country-help.'.$user,
                     'user'=>['chat_id'=>$chat, 'external_user_id'=>$user]]);
+                $check($platform.' other hotel asks for a destination before departure', end($sent)['text'] ?? null, 'Куда хотите поехать?');
+                $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
+                DestinationCatalogRepository::$queries = [];
+                AiInvocationService::$answer = ['intent'=>'search', 'parameters'=>['city'=>'Москва']];
+                $native($platform, $user, ++$mid, 'Бали');
+                $resort = DestinationResolver::getStored($chat);
+                $check($platform.' standalone resort stores the destination, never a default departure',
+                    [MaxSearchApi::getAiSearchContext($chat), $resort['region'] ?? null, $resort['region_id'] ?? null],
+                    [['country'=>'Индонезия'], 'о. Бали', 992]);
+                $check($platform.' confirmed resort asks only for departure, without a city error or inference',
+                    [array_column(array_slice($sent, $sentBefore), 'text'), AiInvocationService::$calls],
+                    [[MissingFieldQuestionService::question('city')], []]);
+                $check($platform.' island response skips the hotel catalog', in_array(6, array_column(DestinationCatalogRepository::$queries, 0), true), false);
+                $native($platform, $user, ++$mid, 'Самара');
+                $check($platform.' actual departure keeps the resort and advances to the party',
+                    [MaxSearchApi::getAiSearchContext($chat), DestinationResolver::getStored($chat)['region_id'] ?? null, end($sent)['text'] ?? null],
+                    [['city'=>'Самара','country'=>'Индонезия'], 992, MissingFieldQuestionService::question('adults')]);
+                DestinationResolver::clear($chat);
+                MaxSearchApi::$needs[$chat] = [];
+                MaxSearchApi::$staleParameterReadback = true;
+                $sentBefore = count($sent);
+                $native($platform, $user, ++$mid, 'На Бали');
+                MaxSearchApi::$staleParameterReadback = false;
+                $check($platform.' unconfirmed destination offers help without a false selection or departure error',
+                    [MaxSearchApi::getAiSearchContext($chat), DestinationResolver::getStored($chat), count($sent) - $sentBefore,
+                        str_contains(end($sent)['text'] ?? '', 'проверить направление'), AiInvocationService::$calls],
+                    [[], [], 1, true, []]);
+                $sentBefore = count($sent);
+                $native($platform, $user, ++$mid, 'Индонезия');
+                $check($platform.' confirmed ordinary catalog country also bypasses the unknown-departure warning',
+                    [MaxSearchApi::getAiSearchContext($chat), array_column(array_slice($sent, $sentBefore), 'text'), AiInvocationService::$calls],
+                    [['country'=>'Индонезия'], [MissingFieldQuestionService::question('city')], []]);
+                $native($platform, $user, ++$mid, 'Несуществующий');
+                $check($platform.' subsequent unknown departure still needs clarification',
+                    [MaxSearchApi::getAiSearchContext($chat), end($sent)['text'] ?? null],
+                    [['country'=>'Индонезия'], MissingFieldQuestionService::question('city', ['unresolved_city'=>true])]);
+                DestinationResolver::clear($chat);
                 MaxSearchApi::$needs[$chat] = [65=>'4', 67=>'2', 68=>'1', 69=>'6', 70=>'4', 71=>'7', 72=>'8'];
                 MaxSearchApi::$statuses[$chat] = MaxSearchApi::$statusAi;
                 $before = MaxSearchApi::getAiSearchContext($chat);
@@ -973,7 +1118,7 @@ PHP
             [$pdo, $registry, $publications] = createChannelPostEntryFixture();
             MaxSearchApi::$canonicalStorage = true;
             $year = (int)date('Y') + 1;
-            $recovery = 'Не получилось принять этот город для онлайн-подбора. Проверьте название. Если оно верное, напишите «Позвать менеджера» — он поможет проверить вылет из нужного вам города. Можно также указать другой удобный город вылета.';
+            $recovery = 'Не удалось проверить вылет из этого города онлайн. Напишите «Позвать менеджера», чтобы уточнить варианты вылета.';
             $native = static function (string $platform, int $user, int $mid, string $text) use ($maxMessenger, $telegramMessenger): void {
                 IntegrationRegistry::useMessenger($platform === 'max' ? $maxMessenger : $telegramMessenger);
                 if ($platform === 'max') {
@@ -1054,6 +1199,38 @@ PHP
                     in_array($recovery, array_column(array_slice($sent, $sentBefore), 'text'), true), false);
                 TravelDirectoryRepository::$includeMinsk = false;
             }
+            // A hotel request can be complete except for its departure. Check
+            // both the real abbreviated name and a conflicting catalogue ID.
+            foreach (['max'=>'Санкт-Петербург', 'telegram'=>'СПб'] as $platform=>$name) {
+                $user = $chatBase + ($platform === 'max' ? 660 : 661);
+                $chat = $platform === 'max' ? -$user : $user;
+                $chats[] = $chat;
+                $enter($platform, $user, $publications[$platform]['start_payload']);
+                $q->execute(['anytour', $platform, (string)$chat]);
+                $id = (int)$q->fetchColumn();
+                $intent = SourceHotelIntentService::current($id);
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform, 'type'=>'callback',
+                    'callback_data'=>'hotel_intent_same:'.($intent['token'] ?? ''), 'callback_id'=>'city-alias.'.$user,
+                    'user'=>['chat_id'=>$chat, 'external_user_id'=>$user]]);
+                MaxSearchApi::$needs[$chat] = [66=>'1',67=>'2',68=>'1',69=>'10',72=>'6',73=>'30.12.'.$year];
+                MaxSearchApi::$statuses[$chat] = MaxSearchApi::$statusAi;
+                $before = MaxSearchApi::getAiSearchContext($chat);
+                $callsBefore = count(AiInvocationService::$calls);
+                $sentBefore = count($sent);
+                TravelDirectoryRepository::$overrideDepartures = [['id'=>88,'name'=>'С.Петербург']];
+                $native($platform, $user, 915000, $name);
+                $check($platform.' stale departure alias cannot select a different fixed ID',
+                    [MaxSearchApi::getAiSearchContext($chat), array_column(array_slice($sent, $sentBefore), 'text')],
+                    [$before, [$recovery]]);
+                TravelDirectoryRepository::$overrideDepartures = [['id'=>5,'name'=>'С.Петербург']];
+                $native($platform, $user, 915001, $name);
+                $check($platform.' departure alias keeps family, hotel trip dates and duration',
+                    MaxSearchApi::getAiSearchContext($chat), ['city'=>'С.Петербург'] + $before);
+                $check($platform.' departure alias stays local', count(AiInvocationService::$calls), $callsBefore);
+                $check($platform.' accepted alias hands off once through the existing flow',
+                    (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn(), 1);
+                TravelDirectoryRepository::$overrideDepartures = null;
+            }
             // Organic (non-hotel-source) intake must not turn a named unsupported
             // departure into Moscow when the bot is collecting the departure.
             foreach (['max', 'telegram'] as $index => $platform) {
@@ -1080,7 +1257,12 @@ PHP
                 $check($platform.' ordinary unresolved city does not invoke the model',
                     count(AiInvocationService::$calls), 0);
                 $beforeSent = count($sent);
-                $native($platform, $user, 920001 + $index * 100, 'Самара');
+                $native($platform, $user, 920001 + $index * 100, 'Санкт Петербург');
+                $check($platform.' inactive Petersburg cannot fall back to Moscow or a fixed ID',
+                    [MaxSearchApi::getAiSearchContext($chat), array_column(array_slice($sent, $beforeSent), 'text'), count(AiInvocationService::$calls)],
+                    [$before, [$recovery], 0]);
+                $beforeSent = count($sent);
+                $native($platform, $user, 920002 + $index * 100, 'Самара');
                 $check($platform.' subsequently confirmed active departure is used',
                     MaxSearchApi::getAiSearchContext($chat)['city'] ?? null, 'Самара');
                 $check($platform.' confirmed departure avoids unsupported-city warning',
@@ -1252,6 +1434,48 @@ PHP
                 $check($name . ' cannot complete before destination is chosen', in_array('search_ready',$turn['events'],true), false);
                 echo 'TRACE ' . json_encode(['case'=>$name,'writes'=>$turn['writes'],'final'=>$turn['context'],
                     'events'=>$turn['events'],'messages'=>$turn['messages']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES) . PHP_EOL;
+            }
+
+            // A duration in days is not a count of nights, even if the
+            // synthetic model would turn it into the same integer.
+            foreach (['через 7 дней', 'на неделю', 'на 7 дней / 6 ночей', 'ребёнку 7 дней'] as $control) {
+                $check('no day clarification for '.$control, NightsParser::dayDuration($control), null);
+            }
+            $check('separate a relative departure from the length of stay',
+                NightsParser::dayDuration('через 7 дней на 10 дней'), 'на 10 дней');
+            foreach (['max', 'telegram'] as $index=>$platform) {
+                $chat = ($platform === 'max' ? -1 : 1) * ($chatBase + 260 + $index);
+                $date = "12.12.{$year}";
+                $dayQuestion = 'Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».';
+                AiInvocationService::$answer = ['intent'=>'search', 'parameters'=>['nights'=>'7']];
+                foreach (['На 7дней', 'на 7 дней'] as $text) {
+                    $turn = $cityTurn($chat,$platform,$text,['date'=>$date],[],MaxSearchApi::$statusAi,false);
+                    $check($platform.' clarifies '.$text.' while awaiting departure',
+                        array_column($turn['messages'],'text'), [$dayQuestion]);
+                    $check($platform.' preserves date without guessing departure or nights',
+                        [$turn['context'],$turn['writes'],$turn['model_calls']], [['date'=>$date],[],[]]);
+                }
+                $turn = $cityTurn($chat,$platform,'7 ночей',$turn['context'],[],MaxSearchApi::$statusAi,false);
+                $check($platform.' labelled nights return to missing departure',
+                    [$turn['context'],array_column($turn['messages'],'text')],
+                    [['nights'=>'7','date'=>$date],[MissingFieldQuestionService::question('city')]]);
+                $turn = $cityTurn($chat,$platform,'на 7 дней',['city'=>'Самара','country'=>'Египет'],[],MaxSearchApi::$statusAi,false);
+                $check($platform.' does not ask an out-of-order number while awaiting party size',
+                    [$turn['missing'],array_column($turn['messages'],'text')],
+                    [['adults','children','nights','date'],[MissingFieldQuestionService::question('adults')]]);
+                $turn = $cityTurn($chat,$platform,"Из Самары с 12 декабря {$year} на 7 дней, 2 взрослых без детей",
+                    ['country'=>'Египет'],[],MaxSearchApi::$statusAi,false);
+                $check($platform.' discards model night guess but keeps independent facts',
+                    [$turn['context']['city']??null,$turn['context']['adults']??null,$turn['context']['children']??null,
+                     $turn['context']['date']??null,$turn['missing'],array_column($turn['messages'],'text')],
+                    ['Самара',2,0,$date,['nights'],[$dayQuestion]]);
+                $turn = $cityTurn($chat,$platform,'6',$turn['context'],[],MaxSearchApi::$statusAi,false);
+                $check($platform.' numeric nights answer after clarification completes once',
+                    [$turn['context']['nights']??null,$turn['model_calls'],array_count_values($turn['events'])['search_ready']??0],
+                    ['6',[],1]);
+                AiInvocationService::$answer = ['intent'=>'search', 'parameters'=>['nights'=>'6']];
+                $turn = $cityTurn($chat,$platform,'2 взрослых, на 7 дней / 6 ночей',['city'=>'Самара'],[],MaxSearchApi::$statusAi,false);
+                $check($platform.' explicit night count beside days stays available', $turn['context']['nights']??null, '6');
             }
 
             // Controls for the candidate guards, not another broad regression run.

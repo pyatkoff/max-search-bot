@@ -180,6 +180,7 @@ class MissingFieldQuestionService {
 }
 class AiDateHandler {public static function resolvePendingShortDate(...$args){return '';}}
 class AiDateContextService {
+    public static function applyDepartureChoice(...$args){return null;}
     public static array $local=[];
     public static function resolveLocal($chat,$text){return self::$local?:['date'=>$text==='15 января'?'15.01.2027':''];}
     public static function applyAiGuard($chat,$text,$params){return $params;}

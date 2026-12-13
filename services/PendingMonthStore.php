@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/AiRuntimeLogger.php';
+require_once __DIR__ . '/DateValueContract.php';
 
 class PendingMonthStore
 {
@@ -24,7 +25,7 @@ class PendingMonthStore
         );
     }
 
-    public static function set($chatId, int $month, int $year, bool $requiresClarification = false): void
+    public static function set($chatId, int $month, int $year, bool $requiresClarification = false, ?array $choice = null): void
     {
         if (($month < 1 || $month > 12 || $year < 2020)
             && !($requiresClarification && $month === 0 && $year === 0)) {
@@ -34,6 +35,7 @@ class PendingMonthStore
         $file = self::filePath($chatId);
         $data = ['month'=>$month,'year'=>$year];
         if ($requiresClarification) $data['requires_clarification'] = true;
+        if ($requiresClarification && $choice !== null) $data['departure_choice'] = $choice;
         $bytes = @file_put_contents(
             $file,
             json_encode($data, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),
@@ -72,6 +74,13 @@ class PendingMonthStore
         self::debug($chatId, 'get', ['file'=>$file,'month'=>$month,'year'=>$year]);
         $pending = ['month'=>$month,'year'=>$year];
         if ($requiresClarification) $pending['requires_clarification'] = true;
+        $choice = $data['departure_choice'] ?? null;
+        if ($requiresClarification && is_array($choice)
+            && in_array($choice['kind'] ?? '', ['undecided', 'window', 'either', 'trip'], true)
+            && DateValueContract::fromStorageValue($choice['from'] ?? null) !== null
+            && DateValueContract::fromStorageValue($choice['to'] ?? null) !== null) {
+            $pending['departure_choice'] = $choice;
+        }
         return $pending;
     }
 

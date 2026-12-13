@@ -309,10 +309,13 @@ class SourceHandlingService
         return false;
     }
 
-    /** A confirmed current hotel supplies handoff intent, never a search country ID. */
+    /** A confirmed hotel or departure window can qualify a handoff, never a search ID or date. */
     public static function qualificationMissingFields($chatId,array $missing): array
     {
-        if(!in_array('country',$missing,true)||!self::qualifyingTurn($chatId))return $missing;
+        if(!self::qualifyingTurn($chatId))return $missing;
+        $dates = in_array('date', $missing, true) && class_exists('PendingMonthStore', false)
+            ? PendingMonthStore::get($chatId)['departure_choice'] ?? null : null;
+        if(!$dates&&!in_array('country',$missing,true))return $missing;
         try{
             $turn=self::$qualificationTurn;
             $incoming=$turn['incoming'];
@@ -323,6 +326,11 @@ class SourceHandlingService
                 ||(int)($row['manager_id']??0)!==0||(int)$row['source_id']!==$turn['source_id']
                 ||!self::qualificationSource($row,$platform)
                 ||!self::isQualificationChoice(self::latestChoiceData((int)$row['id']),$row))return $missing;
+            if ($dates && in_array($dates['kind'], ['window','either','trip'], true)
+                && NativeDateService::isTodayOrFuture($dates['from']) && NativeDateService::isTodayOrFuture($dates['to'])) {
+                $missing = array_values(array_diff($missing, ['date']));
+            }
+            if (!in_array('country', $missing, true)) return $missing;
             $intent=SourceHotelIntentService::current((int)$row['id']);
             if(($intent['choice']??'')!=='same'||(int)($intent['source_id']??0)!==(int)$row['source_id'])return $missing;
             return array_values(array_diff($missing,['country']));

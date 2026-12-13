@@ -8,6 +8,21 @@ require_once __DIR__ . '/../handlers/AiDateHandler.php';
  */
 class AiDateContextService
 {
+    /** A search day replaces a pending choice only after its canonical write is visible. */
+    public static function applyDepartureChoice($chatId, string $text, string $previous, string $missing): ?array
+    {
+        $choice = DateContextResolver::departureTurn($chatId, $text, $previous, $missing);
+        if (isset($choice['date'])) {
+            $applied = NeedApplicationService::applyParameters($chatId, ['date'=>$choice['date']]);
+            if (empty($applied['date'])
+                || (MaxSearchApi::getSavedData($chatId)[MaxSearchApi::$statusDate] ?? '') !== $choice['date']) {
+                return ['ask'=>true];
+            }
+            AiDateHandler::clear($chatId);
+        }
+        return $choice;
+    }
+
     public static function resolveLocal($chatId, string $text): array
     {
         $resolved = AiDateHandler::rememberMonthFromText($chatId, $text);
