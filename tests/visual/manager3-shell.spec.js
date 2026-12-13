@@ -1909,6 +1909,42 @@ for (const fallback of [false,true]) {
     expect(await page.evaluate(()=>reads)).toEqual([1]);
   });
 
+  base('Manager3 keeps the selected message across equivalent spelling edits, fallback '+fallback,async({page})=>{
+    await openInbox(page,390);
+    await page.evaluate(fallback=>{
+      if (fallback) Object.defineProperty(window,'Highlight',{value:undefined});
+      window.snapshot={messages:['🌊 Еще\u0308 ТУР A-1','ЕЩЕ тур a‑1 вечером','İstanbul'].map((text,i)=>({
+        id:i+1,conversation_id:1,sender_type:'customer',text
+      }))};
+    },fallback);
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+    const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+    const count=page.locator('.m3in-count');
+    const hit=async()=>fallback?page.locator('.m3in-history mark').textContent():(await searchHit(page)).text;
+    await input.fill('еще тур a-1');
+    await input.press('Enter');
+    expect(await count.textContent()).toBe('2 из 2');
+    for (const query of ['ЕЩЁ тур A-1','Еще\u0308\u00a0ТУР a‑1']){
+      await input.fill(query);
+      await expect(input).toHaveValue(query);
+      expect(await count.textContent()).toBe('2 из 2');
+      expect(await hit()).toBe('Еще\u0308 ТУР A-1');
+    }
+    await input.fill('ЕЩЕ ТУР A-1!');
+    expect(await count.textContent()).toBe('Не найдено');
+    await input.fill('ещё тур a-1');
+    expect(await count.textContent()).toBe('2 из 2');
+    await input.press('Enter');
+    expect(await hit()).toBe('ЕЩЕ тур a‑1');
+    // Lowercasing the entire query would expand İ and change the literal.
+    await input.fill('İSTANBUL');
+    expect(await hit()).toBe('İstanbul');
+    await input.fill('i\u0307stanbul');
+    expect(await count.textContent()).toBe('Не найдено');
+    expect(await page.evaluate(()=>reads)).toEqual([1]);
+  });
+
   base('Manager3 narrows dialogue search without rescanning excluded messages, fallback '+fallback,async({page})=>{
     await openInbox(page,960);
     await page.evaluate(fallback=>{
@@ -1929,6 +1965,7 @@ for (const fallback of [false,true]) {
       ['ч','1 из 3',200],['ча','1 из 3',3],['чай','1 из 2',3],
       // A sibling prefix must find Чартер even though чай excluded it.
       ['чар','1 из 1',3],['чай','1 из 2',3],['чайк','1 из 2',2],['чайка','1 из 2',2],
+      ['ЧАЙКА','1 из 2',0],['чАйКа','1 из 2',0],
       ['чайка!','Не найдено',2],['чайка!!','Не найдено',0],
       ['чайка!','Не найдено',2],['чайка','1 из 2',1],
       ['чайках','Не найдено',2],['чайками','Не найдено',2],

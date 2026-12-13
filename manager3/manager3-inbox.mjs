@@ -599,7 +599,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         // Removing a focused input can synchronously commit an unfinished IME
         // on blur while the panel is still attached. Never restore a closed hit.
         if (jumpState?.searchOrigin===undefined || !chat.contains(panel)) return;
-        const query=searchPhrase(input.value);
+        // Preserve the active hit when only spelling changes. Fold only
+        // Russian and ASCII capitals here. Lowercasing arbitrary Unicode
+        // could expand a literal (İ) or change a prefix (Greek sigma).
+        const query=searchPhrase(input.value).replace(/[A-ZА-ЯЁ]+/g,run=>run.toLowerCase()).replaceAll('ё','е');
         if (query===lastQuery) return;
         // A longer literal can only match a previous hit's message. Recheck
         // that whole message because overlapping starts may become relevant.
