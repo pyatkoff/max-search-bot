@@ -650,6 +650,7 @@ PHP
                 $native($platform,$user,++$mid,'В прошлом году ездили в Египет, 3 взрослых');
                 $native($platform,$user,++$mid,'Нужен бассейн для ребёнка');
                 $native($platform,$user,++$mid,'3');
+                $native($platform,$user,++$mid,'Только 3');
                 $check($platform.' while waiting additions neither trigger a bot reply nor edit the wizard',
                     [count($sent),MaxSearchApi::$needs[$chat]],[$sentBefore,$beforeWait]);
                 $back('back_check');
@@ -671,6 +672,28 @@ PHP
                     [array_map(static fn($k)=>(string)($saved[$k]??''),[65,67,68,69,72,73]),
                      MaxSearchApi::getAiMissingFields($chat,true),str_contains(end($sent)['text'],"04.04.$year или 06.04.$year")],
                     [['10','2','1','8','9',"06.04.$year"],[],true]);
+
+                $user=$chatBase+962+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                MaxSearchApi::$needs[$chat]=[65=>'4',66=>'4',67=>'2',68=>'1',69=>'8',70=>'4',71=>'7',72=>'9'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $native($platform,$user,++$mid,"4 или 6 апреля $year");
+                $back('manager_request');
+                $native($platform,$user,++$mid,'6 апреля');
+                $native($platform,$user,++$mid,'Вылет 5 апреля');
+                $back('back_check');
+                $check($platform.' a conflicting day during the wait suspends the preview and search',
+                    [MaxSearchApi::getAiSearchContext($chat)['date']??null,MaxSearchApi::getAiMissingFields($chat,true),
+                     PendingMonthStore::get($chat)['departure_choice']??null,end($sent)['buttons'],
+                     str_contains(end($sent)['text'],"04.04.$year или 06.04.$year")],
+                    [null,['date'],['from'=>"04.04.$year",'to'=>"06.04.$year",'kind'=>'either'],[],true]);
+                $before=count($sent);
+                $native($platform,$user,++$mid,'Только 5 апреля');
+                $summary=$sent[$before]??[]; // An optional budget prompt may follow the check.
+                $check($platform.' explicit replacement after the conflict releases only the corrected day',
+                    [MaxSearchApi::getAiSearchContext($chat)['date']??null,MaxSearchApi::getAiMissingFields($chat,true),
+                     PendingMonthStore::get($chat),str_contains($summary['text']??'',"Вылет 05.04.$year"),
+                     str_ends_with($summary['buttons'][0][0]['callback_data']??'','show_tours')],
+                    ["05.04.$year",[],[],true,true]);
             }
             // A confirmed departure window can qualify a manager request.
             // Self-service still needs a single explicit day after back_check.

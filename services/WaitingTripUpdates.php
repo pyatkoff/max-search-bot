@@ -66,11 +66,23 @@ final class WaitingTripUpdates
             if ($text==='') return;
         }
         // A complete date can select an existing preview, a bare number cannot.
+        if (preg_match('/\A(?:только|вместо этого)\s+\d{1,2}[.!]*\z/iu',$text)) return;
         $day = preg_replace('/\Aвылет\s+/iu', '', $text);
         $namedDay = preg_match('~\A\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?[.!]?\z~u',$day)
             || (preg_match('~\A\d{1,2}\s+[а-яё]+(?:\s+20\d{2})?[.!]?\z~iu',$day)
                 && !empty(DateParser::detectMonth($day)['month']));
-        if (AiDateContextService::applyDepartureChoice($chatId,$namedDay ? $day : $text,$previous,$namedDay ? 'date' : '')!==null) return;
+        $turn=AiDateContextService::applyDepartureChoice($chatId,$namedDay ? $day : $text,$previous,$namedDay ? 'date' : '');
+        if ($turn!==null) {
+            // The return screen reads stored state, not the resolver's request to clarify.
+            if ($namedDay && !empty($turn['ask'])) {
+                $choice=PendingMonthStore::currentChoice($chatId,$previous);
+                if (isset($choice['preview'])) {
+                    unset($choice['preview']);
+                    PendingMonthStore::set($chatId,0,0,true,$choice);
+                }
+            }
+            return;
+        }
         if (preg_match('/(?<!\p{L})(?:или|либо|вернуться|обратно|возврат|возвращение)(?!\p{L})/iu',$text)) return;
         if (!$namedDay && preg_match('/\A[\d\s+().-]+\z/u',$text)) return;
         $facts=preg_replace('/(?<=\p{L})[,;](?=\s|$)/u',' ',$text);
