@@ -432,7 +432,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         syncMatch(history,true);
       }
       function find() {
-        if (!chat.contains(panel)) return;
+        // Removing a focused input can synchronously commit an unfinished IME
+        // on blur while the panel is still attached. Never restore a closed hit.
+        if (jumpState?.searchOrigin===undefined || !chat.contains(panel)) return;
         const query=searchPhrase(input.value);
         if (query===lastQuery) return;
         // A longer literal can only match a previous hit's message. Recheck

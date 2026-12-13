@@ -1803,6 +1803,26 @@ base('Manager3 narrows dialogue search by whole message across overlaps and spli
   expect(await page.evaluate(()=>reads)).toEqual([1]);
 });
 
+for (const fallback of [false,true]) for (const end of ['close','session']) {
+  base('Manager3 ends pending IME search on '+end+', fallback '+fallback,async({page})=>{
+    await openInbox(page,960);
+    if (fallback) await page.evaluate(()=>Object.defineProperty(window,'Highlight',{value:undefined}));
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+    const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+    await find.focus();
+    await find.dispatchEvent('compositionstart');
+    await find.evaluate((input,end)=>{
+      input.value='Вопрос';
+      input.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));
+      if (end==='close') document.querySelector('[aria-label="Закрыть поиск"]').click();
+      else sessionEvents.dispatchEvent(new Event('change'));
+    },end);
+    expect(await page.locator('.m3in-find,mark').count()).toBe(0);
+    expect(await page.evaluate(()=>CSS.highlights.has('m3in-current'))).toBe(false);
+  });
+}
+
 base('Manager3 dialogue search clears on selection and session change without searching Ghost',async({page})=>{
   await openInbox(page,960);
   const open=page.getByRole('button',{name:'Поиск в диалоге'});
