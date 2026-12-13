@@ -34,6 +34,9 @@
   const composer=document.querySelector('.m3-demo-editor');
   let editor=document.getElementById('m3-demo-draft');
   let composing=false;
+  // Replacing a selection with an IME can temporarily clear the textarea.
+  // Blur may precede the commit, so keep the original until a definite edit.
+  let replacement=null;
   let draftRevision=0;
   const search=document.getElementById('m3-search');
   const drafts=new Map();
@@ -63,6 +66,7 @@
       editor=fresh;
     }
     composing=false;
+    replacement=null;
     editor.value=value;
   }
 
@@ -83,7 +87,13 @@
 
   if(editor){
     editor.value='';
-    onEditor('input',()=>{
+    onEditor('compositionstart',()=>{
+      replacement=editor.value && editor.selectionStart===0 && editor.selectionEnd===editor.value.length
+        ?{value:editor.value,selection:currentSelection()}:null;
+    });
+    onEditor('compositionend',()=>{replacement=null});
+    onEditor('input',event=>{
+      if(!composing&&!event.isComposing)replacement=null;
       draftRevision++;
       // A late edit can land while the chat is hidden or before Tab is released.
       if(pendingSelection)pendingSelection=currentSelection();
@@ -734,13 +744,16 @@
 
   let indexDraft;
   function switchDraft(next){
-    if(next===activeThread)return;
+    const interrupted=editor && !editor.value && replacement;
+    // Returning from the mobile list may reopen the same chat after blur.
+    // Replace the old control too, so a delayed IME commit cannot reach it.
+    if(next===activeThread && (!interrupted || composing))return;
     if(editor){
       rememberSelection();
       // Index the exact snapshot we save, including late edits after blur.
-      const value=editor.value;
-      indexDraft?.(value);
-      drafts.set(activeThread,{value,selection:pendingSelection,replyTo,expanded,compactAnchor});
+      const saved=interrupted || {value:editor.value,selection:pendingSelection};
+      indexDraft?.(saved.value);
+      drafts.set(activeThread,{...saved,replyTo,expanded,compactAnchor});
       const draft=drafts.get(next);
       resetEditor(draft?.value??'');
       replyTo=draft?.replyTo??null;
@@ -1042,7 +1055,9 @@
     onEditor('input',event=>{if(!composing&&!event.isComposing)updateDraft()});
     // Some IMEs blur before compositionend. Use the actual field, never late event data.
     onEditor('compositionend',updateDraft);
-    onEditor('blur',updateDraft);
+    onEditor('blur',()=>{
+      if(editor.value || !replacement)updateDraft();
+    });
     resetThreadList=()=>{
       searchComposing=false;
       appliedSearch=search.value='';

@@ -2287,6 +2287,82 @@ test('Manager3 searches only confirmed draft text until the editor blurs',async(
   expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
 });
 
+for(const finish of ['switch','switch unflagged','confirm deletion','ordinary deletion','confirm replacement']){
+  test('Manager3 preserves draft ownership during an empty IME replacement: '+finish,async({page,m3Server})=>{
+    await page.setViewportSize({width:1440,height:900});
+    const {unexpected,errors}=await setup(page,m3Server);
+    const editor=page.locator('#m3-demo-draft'), original='Проверить визу';
+    await editor.fill(original);
+    const previous=await editor.elementHandle();
+    await editor.evaluate((e,flagged)=>{
+      e.setSelectionRange(0,e.value.length,'backward');
+      e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      e.value='';
+      e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:flagged,inputType:'insertCompositionText'}));
+    },finish!=='switch unflagged');
+    if(finish==='confirm replacement'){
+      await editor.evaluate(e=>{
+        e.value='Новый текст';
+        e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:e.value}));
+      });
+    }
+    if(finish==='confirm deletion')await editor.dispatchEvent('compositionend',{data:''});
+    if(finish==='ordinary deletion'){
+      await page.locator('#m3-search').focus();
+      await editor.fill('Другой текст');
+      await editor.fill('');
+    }
+    await thread(page,1).click();
+    await expect(editor).toHaveValue('');
+    if(finish==='switch'){
+      await thread(page,2).click();
+      await thread(page,1).click();
+      await expect(editor).toHaveValue('');
+    }
+    await editor.fill('Второй ответ');
+    await previous.evaluate(e=>{
+      e.value='Запоздалый ввод';
+      e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:e.value}));
+      e.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    });
+    await expect(editor).toHaveValue('Второй ответ');
+    await thread(page,0).click();
+    const interrupted=finish.startsWith('switch');
+    expect(await editor.inputValue()).toBe(interrupted?original:finish==='confirm replacement'?'Новый текст':'');
+    if(interrupted){
+      expect(await editor.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection])).toEqual([0,original.length,'backward']);
+      await page.locator('#m3-search').fill('визу');
+      await expect(thread(page,0)).toContainText('Найдено в черновике');
+    }
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
+
+test('Manager3 reopens the same draft from the mobile list during an empty IME replacement',async({page,m3Server})=>{
+  await page.setViewportSize({width:390,height:760});
+  const {unexpected,errors}=await setup(page,m3Server);
+  await thread(page,0).click();
+  const editor=page.locator('#m3-demo-draft');
+  await editor.fill('Проверить даты');
+  const old=await editor.elementHandle();
+  await old.evaluate(e=>{
+    e.select();
+    e.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    e.value='';
+    e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+  });
+  await page.locator('.m3-back').click();
+  await page.locator('.m3-draft-filter').click({timeout:2000});
+  await thread(page,0).click();
+  expect(await editor.inputValue()).toBe('Проверить даты');
+  await old.evaluate(e=>{
+    e.value='Позднее событие';
+    e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+  });
+  expect(await editor.inputValue()).toBe('Проверить даты');
+  expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+});
+
 test('Manager3 indexes the actual draft saved when leaving a chat after blur',async({page,m3Server})=>{
   await page.setViewportSize({width:1440,height:900});
   const {unexpected,errors}=await setup(page,m3Server);
