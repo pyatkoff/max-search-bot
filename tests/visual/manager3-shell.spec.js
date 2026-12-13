@@ -1083,25 +1083,32 @@ base('Manager3 refresh never labels edits as new and ignores old jump buttons af
 base('Manager3 inbox search starts at the first result and keeps unchanged rows during IME input',async({page})=>{
   await openInbox(page,320);
   const list=page.locator('.m3in-list'), search=page.locator('.m3in-search');
-  const first=await list.locator('button').first().elementHandle();
+  const rows=list.locator('.m3in-row'), previews=list.locator('.m3in-more');
+  const first=await rows.first().elementHandle();
+  const oldPreview=await previews.first().elementHandle();
   await list.evaluate(el=>el.scrollTop=el.scrollHeight);
-  await expect(list.locator('button').first()).not.toBeInViewport();
+  await expect(rows.first()).not.toBeInViewport();
   await search.evaluate(el=>{
     el.value='Тур 1';
     el.dispatchEvent(new InputEvent('input',{isComposing:true}));
   });
-  await expect(list.locator('button')).toHaveCount(26);
-  await expect(list.locator('button').first()).not.toBeInViewport();
+  await expect(rows).toHaveCount(26);
+  await expect(previews).toHaveCount(26);
+  await expect(rows.first()).not.toBeInViewport();
   await search.dispatchEvent('compositionend');
-  await expect(list.locator('button')).toHaveCount(11);
-  await expect(list.locator('button').first()).toBeInViewport({timeout:1500});
+  await expect(rows).toHaveCount(11);
+  await expect(previews).toHaveCount(11);
+  await expect(rows.first()).toBeInViewport({timeout:1500});
   expect(await first.evaluate(node=>node===document.querySelector('.m3in-row'))).toBe(true);
   await list.evaluate(el=>el.scrollTop=el.scrollHeight);
   await search.dispatchEvent('input');
-  await expect(list.locator('button').last()).toBeInViewport();
+  await expect(rows.last()).toBeInViewport();
   await search.fill('Тур 19');
   await first.evaluate(node=>node.click());
-  await expect(list.locator('button')).toHaveText([/Гость 19/]);
+  await oldPreview.evaluate(node=>node.click());
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await expect(previews).toHaveCount(1);
+  await expect(rows).toHaveText([/Гость 19/]);
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
 });
 
@@ -2617,7 +2624,7 @@ for (const width of [390,1080]) {
       return node.scrollTop;
     });
     expect(position).toBeGreaterThan(100);
-    const old=await list.locator('button').nth(12).elementHandle();
+    const old=await list.locator('.m3in-row').nth(12).elementHandle();
     await input.pressSequentially('хх');
     await expect(list.locator('button')).toHaveCount(0);
     await input.press('Backspace');
@@ -3290,4 +3297,380 @@ base('Manager3 formats one Moscow minute once while retaining each exact instant
   await expect(stamps.last()).toHaveText(/2027.*00:02/);
   expect(await stamps.evaluateAll(nodes=>new Set(nodes.map(node=>node.dateTime)).size)).toBe(200);
   expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+for(const width of [320,1080]){
+  base('Manager3 shows the matching price inside long inbox previews at '+width,async({page})=>{
+    await openInbox(page,width);
+    const intro='İзмир   '+('Дубаи\u0306  🌴 Варианты вылета на двоих. '.repeat(5));
+    const original=intro+'Цена не 125\u202f000 ₽, а 130 000 ₽';
+    await page.evaluate(({intro,original})=>{
+      window.rows=[
+        {...rows[0],last_preview_text:original},
+        {...rows[1],channel:'telegram',last_preview_text:intro+'https://example.org/очень-длинная-ссылка-на-подборку/123456 Итого 125 000 ₽ за тур'},
+        {...rows[2],display_name:'Заявка 125 000 ₽',last_preview_text:intro+'Есть вопрос'}
+      ];
+    },{intro,original});
+    await page.locator('.m3in-refresh').click();
+    const list=page.locator('.m3in-row'), previews=list.locator('.m3in-preview');
+    const search=page.locator('.m3in-search');
+    await expect(list).toHaveCount(3);
+    const height=await list.first().evaluate(el=>el.offsetHeight);
+    const priceVisible=()=>previews.first().evaluate(node=>{
+      const text=node.firstChild, i=text.data.indexOf('125');
+      if(i<0)return false;
+      const range=document.createRange();
+      range.setStart(text,i);
+      range.setEnd(text,text.data.indexOf('₽',i)+1);
+      const hit=range.getBoundingClientRect(), box=node.getBoundingClientRect();
+      return hit.width>0 && hit.left>=box.left-1 && hit.right<=box.right+1;
+    });
+    expect(await priceVisible()).toBe(false);
+    await search.fill('125 000 ₽');
+    await expect(list.locator('strong')).toHaveText(['Гость 1','Гость 2','Заявка 125 000 ₽']);
+    expect(await priceVisible()).toBe(true);
+    expect(await previews.first().textContent()).toContain('не 125\u202f000 ₽, а 130 000 ₽');
+    expect(await previews.nth(2).textContent()).toBe(intro+'Есть вопрос');
+    expect(await list.first().evaluate(el=>el.offsetHeight)).toBe(height);
+    await search.fill('000 ₽');
+    expect(await previews.first().textContent()).toContain('не 125\u202f000 ₽');
+    await search.fill('000 ₽x');
+    await expect(list).toHaveCount(0);
+    await search.fill('000 ₽');
+    expect(await priceVisible()).toBe(true);
+    await page.locator('.m3in-channel').selectOption('telegram');
+    await expect(previews).toHaveCount(1);
+    expect(await previews.first().textContent()).toContain('Итого 125 000 ₽');
+    await search.fill('125 000 ₽');
+    expect(await priceVisible()).toBe(true);
+    await search.fill('');
+    await page.locator('.m3in-channel').selectOption('');
+    expect(await previews.first().textContent()).toBe(original);
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+  });
+}
+
+base('Manager3 tracks a matching destination inside the same row across edits and reload',async({page})=>{
+  await openInbox(page,390);
+  const intro='Дубровник. '+('Е\u0308лка   İ 🌊 '.repeat(10));
+  const original=intro+'Едем в Дубаи\u0306‑Марину <b>в мае</b>';
+  await page.evaluate(original=>{window.rows=[{...rows[0],last_preview_text:original}];},original);
+  await page.locator('.m3in-refresh').click();
+  const search=page.locator('.m3in-search'),preview=page.locator('.m3in-preview');
+  await expect(preview).toHaveCount(1);
+  await search.fill('дуб');
+  expect(await preview.textContent()).toBe(original);
+  await search.fill('дубай-м');
+  expect(await preview.textContent()).toMatch(/^… .*Едем в Дубаи\u0306‑Марину <b>в мае<\/b>$/);
+  await expect(preview.locator('b')).toHaveCount(0);
+  await search.fill('дуб');
+  expect(await preview.textContent()).toBe(original);
+  await search.fill('дубай-м');
+  await page.evaluate(()=>{rows[0].last_preview_text='Дубай-Марина с завтраком';});
+  await page.locator('.m3in-refresh').click();
+  await expect(preview).toHaveText('Дубай-Марина с завтраком');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([3,[]]);
+});
+
+base('Manager3 keeps a refusal near the matching price inside a cropped preview',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    const intro='Добрый день. Высылаю ещё несколько вариантов на двоих. ';
+    window.rows=['Мы с мужем не готовы платить 125 000 ₽',
+      'с 01.01.2027 до 12.01.2027 125 000 ₽ за тур',
+      'Не подходит. Ищем тур до 1 125 000 ₽ на всех',
+      'Мой ответ «Не готовы платить 125 000 ₽ за ночь»']
+      .map((text,i)=>({...rows[i],last_preview_text:intro+text}));
+  });
+  await page.locator('.m3in-refresh').click();
+  const results=page.locator('.m3in-preview');
+  await expect(results).toHaveCount(4);
+  for(const q of ['125','000 ₽']){
+    await page.locator('.m3in-search').fill(q);
+    await expect(results.first()).toContainText('не готовы платить 125 000 ₽',{timeout:1000});
+    await expect(results.nth(1)).toHaveText('… до 12.01.2027 125 000 ₽ за тур');
+    await expect(results.nth(2)).toContainText('до 1 125 000 ₽ на всех');
+    await expect(results.last()).toContainText('«Не готовы платить 125 000 ₽ за ночь»');
+  }
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+for(const width of [390,1080]){
+  base('Manager3 continues an inbox price search once on explicit dialogue search at '+width,async({page})=>{
+    await openInbox(page,width);
+    await page.evaluate(()=>{
+      const text='Подскажите, остался ли тот вариант на эти даты? Бюджет до 125\u202f000 ₽';
+      rows[0].last_preview_text=text;
+      window.snapshot={messages:['Было 125 000 ₽ в апреле','Уточняю',text].map((text,i)=>({
+        id:i+1,conversation_id:1,sender_type:i===1?'manager':'customer',text
+      }))};
+    });
+    await page.locator('.m3in-refresh').click();
+    const search=page.locator('.m3in-search'),open=page.locator('.m3in-find-open');
+    const input=page.locator('.m3in-find input'),count=page.locator('.m3in-count');
+    const query='125 000 ₽';
+    await search.fill(query);
+    await page.locator('.m3in-row').click();
+    await expect(open).toBeVisible();
+    await expect(input).toHaveCount(0);
+    await open.click();
+    await expect(input).toHaveValue(query,{timeout:1000});
+    await expect(input).toBeFocused();
+    expect(await input.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([0,query.length]);
+    await expect(count).toHaveText('1 из 2');
+    await input.press('Enter');
+    await expect(count).toHaveText('2 из 2');
+    await input.press('Escape');
+    await open.click();
+    await expect(input).toHaveValue('');
+    await input.fill('уточняю');
+    await expect(count).toHaveText('1 из 1');
+    await input.press('Escape');
+    if(width===390)await page.locator('.m3in-back').click();
+    await expect(search).toHaveValue(query);
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([width===390?3:2,[1]]);
+  });
+}
+
+base('Manager3 does not carry a contact name or another row filter into the dialogue',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{
+    rows[0].last_preview_text='Привет';
+    rows[1].display_name='Привет';
+    rows[1].last_preview_text='Привет всем';
+  });
+  await page.locator('.m3in-refresh').click();
+  const rows=page.locator('.m3in-row'),search=page.locator('.m3in-search');
+  await search.fill('Привет');
+  await rows.first().click();
+  await expect(page.locator('.m3in-find-open')).toBeVisible();
+  await rows.nth(1).click();
+  await expect(page.locator('.m3in-head h2')).toHaveText('Привет');
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('');
+  expect(await page.evaluate(()=>reads)).toEqual([1,2]);
+});
+
+base('Manager3 discards an inbox search changed during a delayed conversation read',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{window.waitForRead=true;});
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 1');
+  await page.locator('.m3in-row').first().click();
+  await page.waitForFunction(()=>window.releaseRead!==undefined);
+  await search.fill('Тур 2');
+  await search.fill('Тур 1');
+  await page.evaluate(()=>releaseRead());
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 discards an inbox search when the loaded contact now matches',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{rows[0].display_name='Тур 1';});
+  await page.locator('.m3in-search').fill('Тур 1');
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('.m3in-head h2')).toHaveText('Тур 1');
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('',{timeout:1000});
+});
+
+base('Manager3 discards an inbox search during unfinished list composition',async({page})=>{
+  await openInbox(page,1080);
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 1');
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('.m3in-find-open')).toBeVisible();
+  await search.focus();
+  await search.evaluate(input=>{
+    input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    input.value='Тур 2';
+    input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+    document.querySelector('.m3in-find-open').click();
+  });
+  await expect(page.locator('.m3in-find input')).toHaveValue('',{timeout:1000});
+  await expect(page.locator('.m3in-row').first()).toContainText('Тур 2');
+});
+
+base('Manager3 discards an inbox search longer than the dialogue limit without truncation',async({page})=>{
+  await openInbox(page,1080);
+  const query='я'.repeat(201);
+  await page.evaluate(q=>{rows[0].last_preview_text=q;},query);
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-search').fill(query);
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('');
+});
+
+for(const width of [390,1080]){
+  base('Manager3 keeps the price range and surcharge in a matching excerpt at '+width,async({page})=>{
+    await openInbox(page,width);
+    const labels=['от 99 000 ₽ до 125 000 ₽ за тур','98 000 руб. — 125 000 руб. за тур',
+      'Доплата составит 125 000 ₽ за двоих','Предоплата за бронь составит 125 000 ₽ до пятницы',
+      'Без доплаты не получится. Итого 125 000 ₽'];
+    await page.evaluate(labels=>{
+      const intro='Отправляю ещё несколько вариантов на ваши даты. ';
+      window.rows=labels.map((text,i)=>({...rows[i],last_preview_text:intro+text}));
+    },labels);
+    await page.locator('.m3in-refresh').click();
+    const previews=page.locator('.m3in-preview'), search=page.locator('.m3in-search');
+    for(const query of ['125','000 ₽ за','000 руб. за','125 000']){
+      await search.fill(query);
+      const indices=query==='000 ₽ за'?[0,2]:query==='000 руб. за'?[1]:[0,1,2,3,4];
+      await expect(previews).toHaveCount(indices.length);
+      expect(await previews.allTextContents()).toEqual(indices.map(i=>'… '+(i===4?'Итого 125 000 ₽':labels[i])));
+    }
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+  });
+}
+
+base('Manager3 distinguishes an attached currency range from an earlier payment sentence',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    const intro='Ответ по условиям брони на ваши даты. ';
+    window.rows=['от 99 000₽ до 125 000₽ за тур','Доплата 5 000 руб. Полная стоимость тура 125 000₽ за тур',
+      'Аванс от 10 000 руб. до 125 000₽ за тур'].map((text,i)=>({...rows[i],last_preview_text:intro+text}));
+  });
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-search').fill('000₽ за');
+  expect(await page.locator('.m3in-preview').allTextContents()).toEqual([
+    '… от 99 000₽ до 125 000₽ за тур','… Полная стоимость тура 125 000₽ за тур','… Аванс от 10 000 руб. до 125 000₽ за тур'
+  ]);
+});
+base('Manager3 quick view keeps the active conversation and uses only the list snapshot',async({page})=>{
+  await openInbox(page,960);
+  const items=page.locator('.m3in-row');
+  await items.nth(1).click();
+  const ghost=page.locator('.m3in-ghost');
+  await expect(ghost).toContainText('Подсказка для 2');
+  const more=page.getByRole('button',{name:'Быстрый просмотр — Гость 1',exact:true});
+  await expect(more).toHaveCount(1,{timeout:800});
+  await more.press('Enter');
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toContainText('Тур 1');
+  await expect(sheet).toContainText('Наступил срок задачи');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(items.nth(1)).toHaveAttribute('aria-pressed','true');
+  await expect(ghost).toContainText('Подсказка для 2');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[2]]);
+});
+
+base('Manager3 quick view releases a held row without reading it and clears on session change',async({page})=>{
+  await openInbox(page,360);
+  const item=page.locator('.m3in-row').nth(18);
+  await item.scrollIntoViewIfNeeded();
+  const list=page.locator('.m3in-list');
+  const top=await list.evaluate(node=>node.scrollTop);
+  await item.click({delay:620});
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toContainText('Тур 19',{timeout:1200});
+  await expect(sheet).not.toContainText('Последняя активность');
+  await sheet.getByRole('button',{name:'Закрыть'}).click();
+  await expect(item).toBeFocused();
+  expect(await list.evaluate(node=>node.scrollTop)).toBe(top);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[]]);
+  await item.click();
+  await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 19');
+  await page.locator('.m3in-back').click();
+  await page.locator('.m3in-more').nth(18).click();
+  await expect(sheet).toContainText('Гость 19');
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('dialog,.m3in-row')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText('Гость 19');
+  expect(await page.evaluate(()=>reads)).toEqual([19]);
+});
+
+base('Manager3 quick view cancels on movement, scrolling, filtering and interrupted touch',async({page})=>{
+  await openInbox(page,390);
+  await page.clock.install();
+  const first=page.locator('.m3in-row').first();
+  const touch={pointerType:'touch',pointerId:42,isPrimary:true,button:0,clientX:80,clientY:120};
+  const sheet=page.locator('dialog');
+  for(const action of ['move','scroll','cancel','filter']){
+    await first.dispatchEvent('pointerdown',touch);
+    if(action==='move')await first.dispatchEvent('pointermove',{...touch,clientX:112});
+    if(action==='scroll')await page.locator('.m3in-list').dispatchEvent('scroll');
+    if(action==='cancel')await first.dispatchEvent('pointercancel',touch);
+    if(action==='filter')await page.locator('.m3in-search').fill('Гость 23');
+    await page.clock.fastForward(600);
+    await expect(sheet).toHaveCount(0);
+  }
+  await first.dispatchEvent('pointerdown',touch);
+  await page.clock.fastForward(600);
+  await expect(sheet).toContainText('Тур 23');
+  await first.dispatchEvent('pointerup',touch);
+  await first.dispatchEvent('click');
+  await expect(sheet).toContainText('Тур 23');
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('dialog,.m3in-row')).toHaveCount(0);
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+});
+
+base('Manager3 quick view clears on blur in the bundled workspace without an API read',async({page})=>{
+  const {calls,errors}=await openCoreInbox(page);
+  await page.locator('.m3in-more').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('dialog,.m3in-row')).toHaveCount(0);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 quick view keyboard stays in preview controls across rotation',async({page})=>{
+  await openInbox(page,360);
+  const buttons=page.locator('.m3in-more');
+  await buttons.first().press('ArrowDown');
+  await expect(buttons.nth(1)).toBeFocused({timeout:800});
+  await page.keyboard.press('End');
+  await expect(buttons.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toContainText('Тур 26');
+  await page.setViewportSize({width:680,height:330});
+  await page.keyboard.press('Escape');
+  await expect(buttons.last()).toBeFocused();
+  await expect(buttons.last()).toBeInViewport({ratio:0.98});
+  await page.keyboard.press('Home');
+  await expect(buttons.first()).toBeFocused();
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+});
+
+base('Manager3 quick view consumes the held click even if Escape precedes release',async({page})=>{
+  await openInbox(page,980);
+  const row=page.locator('.m3in-row').first();
+  await row.hover();
+  await page.mouse.down();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.mouse.up();
+  expect(await page.evaluate(()=>reads)).toEqual([]);
+  await row.press('Enter');
+  await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 1');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 quick view expands the original price message without losing the filtered excerpt',async({page})=>{
+  await openInbox(page,320);
+  const original='Варианты на двоих. '.repeat(9)+'Доплата 125 000 ₽ за номер, а не цена тура.';
+  await page.evaluate(value=>rows[0].last_preview_text=value,original);
+  await page.locator('.m3in-refresh').click();
+  const search=page.locator('.m3in-search'), row=page.locator('.m3in-row');
+  await search.fill('125 000');
+  await expect(row).toHaveCount(1);
+  const excerpt=await row.locator('.m3in-preview').textContent();
+  expect(excerpt).toContain('Доплата 125 000 ₽');
+  expect(excerpt).not.toContain('Варианты');
+  await page.locator('.m3in-more').click();
+  await expect(page.getByRole('dialog').locator('p')).toHaveText(original);
+  await page.keyboard.press('Escape');
+  await expect(row.locator('.m3in-preview')).toHaveText(excerpt);
+  await expect(search).toHaveValue('125 000');
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
