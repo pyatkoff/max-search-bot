@@ -1,5 +1,6 @@
 """Offline Git fixtures and interoperability with the production PHP reader."""
 from hashlib import sha256
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import subprocess
@@ -171,6 +172,17 @@ class PackageTest(PackageChecks, unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
 
+class StylesheetLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == 'link' and attributes.get('rel') == 'stylesheet':
+            self.urls.append(attributes['href'])
+
+
 class StylesTest(PackageChecks, unittest.TestCase):
     styles = True
 
@@ -219,6 +231,69 @@ class StylesTest(PackageChecks, unittest.TestCase):
         for name in ('manager3.js', 'reader.js'):
             release, digest, actual = response[name]
             self.assertEqual((release, digest), ('bundled', actual))
+
+    def test_php_serves_both_v2_pages_across_switch_and_rollback(self):
+        endpoint = 'manager3/assets/release.php'
+        for path in (*CORE, 'services/Manager3WorkspaceAssets.php', endpoint):
+            self.write(path, (ROOT / path).read_bytes())
+        base = self.commit()
+        registry = self.app.parent / 'max-search-bot-private-logs/manager3-ui-releases'
+        registry.mkdir(parents=True)
+        (registry / 'operation.lock').touch()
+
+        def stage(pair, output):
+            self.write(CSS, pair[0])
+            self.write(INBOX, pair[1])
+            source = self.commit()
+            receipt = prepare(self.app, base, source, output, styles=True)
+            self.assertEqual(verify(self.app, base, source, output, styles=True), receipt)
+            version = receipt['version']
+            (output / version).rename(registry / version)
+            return source, version
+
+        def switch_and_render(version):
+            pending = registry / 'pending'
+            pending.symlink_to(registry / version)
+            pending.replace(registry / 'current')
+            render = """
+            require 'services/Manager3WorkspaceAssets.php';
+            $urls = Manager3WorkspaceAssets::previewUrls(getcwd());
+            manager3Render($urls['manager3.css'], $urls['manager3.js'], $urls['reader.css'], $urls['reader.js']);
+            """
+            page = StylesheetLinks()
+            page.feed(subprocess.check_output(['php', '-r', render], cwd=self.app).decode())
+            page.close()
+            self.assertEqual(page.urls, [f'/{endpoint}?asset={name}&release={version}'
+                                         for name in ('manager3.css', 'reader.css')])
+            return page.urls
+
+        def fetch(url):
+            # Execute the real GET handler in a fresh CLI process, without a listener.
+            request = """
+            $_SERVER['REQUEST_METHOD'] = 'GET';
+            parse_str(parse_url($argv[1], PHP_URL_QUERY), $_GET);
+            http_response_code(200);
+            require $argv[2];
+            if (http_response_code() !== 200) exit(1);
+            """
+            return subprocess.check_output(['php', '-r', request, url, endpoint], cwd=self.app)
+
+        first = (b'body{margin:1px}', b'.m3in-row{padding:10px}')
+        second = (b'body{margin:2px}', b'.m3in-row{padding:12px}')
+        source, old_version = stage(first, self.out)
+        successor, new_version = stage(second, self.out.with_name('successor'))
+        check_transition(self.app, base, source, old_version, next_styles=successor)
+        # A fallback to the checkout must match neither published pair.
+        self.git('restore', '--source', base, '--', CSS, INBOX)
+        old_page = switch_and_render(old_version)
+        self.assertEqual(tuple(map(fetch, old_page)), first)
+        new_page = switch_and_render(new_version)
+        self.assertEqual(tuple(map(fetch, new_page)), second)
+        self.assertEqual(tuple(map(fetch, old_page)), first)
+        restored_page = switch_and_render(old_version)
+        self.assertEqual(restored_page, old_page)
+        self.assertEqual(tuple(map(fetch, restored_page)), first)
+        self.assertEqual(tuple(map(fetch, new_page)), second)
 
     def test_successor_must_preserve_the_active_inbox(self):
         self.write(INBOX, b'new inbox')
