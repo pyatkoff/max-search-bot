@@ -2342,3 +2342,69 @@ for(const removed of [false,true]){
     expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[1]]);
   });
 }
+
+for (const scope of ['inbox','dialogue']) {
+  base('Manager3 protects IME when Escape reaches open settings in '+scope+' search',async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{messageAge:180000});
+    const dialogue=scope==='dialogue';
+    if (dialogue) {
+      await page.locator('.m3in-row').click();
+      await page.locator('.m3in-find-open').click();
+    }
+    const input=page.locator(dialogue?'.m3in-find input':'.m3in-search');
+    const query=dialogue?'Сообщение 17':'Гость';
+    await input.fill(query);
+    const summary=page.locator('.m3-menu summary');
+    await summary.click();
+    await input.focus();
+    const available=await input.evaluate(field=>{
+      field.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+      field.value='intermediate';
+      field.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      return field.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    });
+    expect(available).toBe(true);
+    await expect(input).toBeFocused();
+    await expect(page.locator('.m3-menu')).toHaveAttribute('open','');
+    if (dialogue) expect((await searchHit(page)).text).toBe(query);
+    else await expect(page.locator('.m3in-row')).toHaveCount(1);
+    await input.evaluate((field,value)=>{
+      field.value=value;
+      field.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+    },query);
+    await input.press('Escape');
+    await expect(summary).toBeFocused();
+    await expect(input).toHaveValue(query);
+    expect(calls).toHaveLength(dialogue?3:2);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 allows keyboard access to a long Ghost without losing the reading position',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  await page.clock.install();
+  const {history,calls,errors}=await openCoreChat(page,gate,{draft:'Какие даты? '.repeat(75)});
+  const top=await history.evaluate(node=>{node.focus();node.scrollTop=100;return node.scrollTop;});
+  release();
+  const ghost=page.locator('.m3in-ghost');
+  await expect(ghost).toBeVisible();
+  expect(await ghost.evaluate(node=>node.scrollHeight>node.clientHeight)).toBe(true);
+  await expect(history).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(ghost).toBeFocused({timeout:1000});
+  await expect(ghost).toHaveAccessibleName('Ghost · Подсказка',{timeout:1000});
+  await page.keyboard.press('PageDown');
+  await expect.poll(()=>ghost.evaluate(node=>node.scrollTop),{timeout:1500}).toBeGreaterThan(0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(history).toBeFocused();
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
+  await page.keyboard.press('Tab');
+  await expect(ghost).toBeFocused();
+  await page.clock.fastForward(65000);
+  await expect(ghost).toHaveCount(0);
+  await expect(history).toBeFocused();
+  expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
+  expect(calls).toHaveLength(4);
+  expect(errors).toEqual([]);
+});

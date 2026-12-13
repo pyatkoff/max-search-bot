@@ -17,6 +17,11 @@ const normalize = s => searchPhrase(s).toLocaleLowerCase('ru').replaceAll('ё','
 function bindSearch(input, commit) {
   let composing=false;
   input.addEventListener('compositionstart',()=>{composing=true;});
+  input.addEventListener('keydown',event=>{
+    // Keep an unflagged IME cancellation out of the document settings handler.
+    // Native candidate selection must still receive Escape.
+    if (composing && event.key==='Escape') event.stopPropagation();
+  });
   input.addEventListener('input',event=>{
     if (event.isComposing) composing=true;
     if (!composing) commit();
@@ -230,13 +235,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const atEnd=history.scrollHeight-history.clientHeight-history.scrollTop<=2;
     // Read the scroll position even if its event has not arrived yet.
     if (mark) syncMatch(history);
+    const returning=ghost && doc.activeElement===ghost;
     ghost?.remove();
     ghost=null;
     if (suggestion) {
       ghost=el('aside','m3in-ghost');
-      ghost.append(el('strong','','Ghost · Подсказка'),el('p','',suggestion.text));
+      const label='Ghost · Подсказка';
+      ghost.tabIndex=0;
+      ghost.setAttribute('role','region');
+      ghost.setAttribute('aria-label',label);
+      ghost.append(el('strong','',label),el('p','',suggestion.text));
       history.after(ghost);
     }
+    if (returning) history.focus({preventScroll:true});
     // A previously fitting chat can become scrollable. Keep a visible hit in view,
     // but don't pull the reader back after they have scrolled away from it.
     if (matchView?.visible) syncMatch(history);
