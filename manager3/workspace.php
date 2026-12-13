@@ -68,6 +68,19 @@ function manager3Render(string $css, string $js): void
       </section>
     </section>
     <section class="m3-ideas" data-panel="ideas" aria-label="Идеи" hidden>
+      <details id="m3-fares" hidden>
+        <summary>Сравнить вылеты · демо</summary>
+        <label for="m3-bags">Багаж на двоих</label>
+        <select id="m3-bags" autocomplete="off">
+          <option value="unknown">Чемодан · доплата неизвестна</option>
+          <option value="shared">Чемодан · 3 000 ₽ за перелёт</option>
+          <option value="cabin">Только ручная кладь</option>
+        </select>
+        <p id="m3-fare-first"></p>
+        <p id="m3-fare-second"></p>
+        <output for="m3-bags"></output>
+      </details>
+      <p id="m3-fare-review" hidden>Сверьте вывод в черновике с расчётом. Текст не менялся.</p>
       <div class="m3-ideas-inner"><h1>Идеи</h1><div class="m3-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z"/></svg><h2>Пока нет идей</h2><p>Здесь появятся подходящие поводы для общения с туристами.</p></div></div>
     </section>
   </main>

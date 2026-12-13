@@ -99,6 +99,11 @@
 #m3-idea-note{font-size:13px;color:var(--muted)}
 .m3-idea button{margin-top:6px;min-height:44px;padding:8px 14px;border-radius:12px;background:var(--own);color:var(--focus);font-size:14px;font-weight:600}
 .m3-idea button:hover{text-decoration:underline}
+#m3-fares{width:100%;min-width:0;font-size:14px;border-top:1px solid var(--line)}
+#m3-fares summary{padding:12px 0;min-height:44px;color:var(--focus);cursor:pointer;font-weight:600}
+#m3-fares select{display:block;width:100%;min-width:0;min-height:44px;margin:4px 0 10px;padding:6px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--bg);color:var(--fg)}
+#m3-fares output{display:block;padding-top:6px;font-weight:600}
+#m3-fare-review{padding:8px 12px;background:var(--own);border-radius:10px;font-size:14px}
 .m3-options{width:100%;min-width:0;margin:12px 0 0;padding:0;border:0}
 .m3-options legend{width:100%;padding:14px 0 4px;border-top:1px solid var(--line);font-size:16px;font-weight:600}
 .m3-options label{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 8px;cursor:pointer;border-radius:10px}

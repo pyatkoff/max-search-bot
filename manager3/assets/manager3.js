@@ -290,7 +290,46 @@
   }
 
   let optionPreview=null;
-  let closeAnswerPreview;
+  let closeAnswerPreview,clearFares;
+  // One fictional pair of departures for Elena. No price text goes into her draft.
+  function setupFares(options){
+    const fares=document.getElementById('m3-fares');
+    if(!fares)return;
+    const mode=document.getElementById('m3-bags');
+    const review=document.getElementById('m3-fare-review');
+    const first=document.getElementById('m3-fare-first');
+    const second=document.getElementById('m3-fare-second');
+    const result=fares.querySelector('output');
+    options.before(fares,review);
+    const amount=value=>value.toLocaleString('ru-RU').replace(/\s/g,' ');
+    const included=214000,base=209000,perFlight=3000;
+    function calculate(){
+      const fee=mode.value==='shared'?perFlight:mode.value==='cabin'?0:null;
+      const total=fee===null?null:base+fee*2;
+      first.textContent='12 июня · '+amount(included)+' ₽ с чемоданом';
+      second.textContent='14 июня · '+amount(base)+(fee===null?' ₽ + доплата':
+        fee?' + '+amount(fee)+' × 2 = '+amount(total)+' ₽':' ₽ без чемодана');
+      result.textContent=total===null?'Уточнить доплату за чемодан':
+        (included<total?'12':'14')+' июня дешевле на '+amount(Math.abs(included-total))+' ₽';
+    }
+    mode.addEventListener('change',()=>{
+      closeAnswerPreview();
+      calculate();
+    });
+    clearFares=()=>{
+      mode.value='unknown';
+      fares.open=false;
+      fares.hidden=review.hidden=true;
+      first.textContent=second.textContent=result.textContent='';
+    };
+    return (context,visible)=>{
+      fares.hidden=!visible||context.id!=='2';
+      if(fares.hidden)fares.open=false;
+      else calculate();
+      review.hidden=fares.hidden||!/(?:дешев|выгод|дороже|сэконом|цена|цену|стоимост|₽|\d\s*(?:руб|тыс)|\d{3}[ \u00a0\u202f]?\d{3})/.test(normalize(context.draft));
+    };
+  }
+
   function setupIdea(){
     const empty=document.querySelector('.m3-ideas .m3-empty');
     if(!empty||!editor)return;
@@ -386,6 +425,7 @@
     edit.setAttribute('aria-controls',editor.id);
     edit.setAttribute('aria-describedby',title.id+' '+status.id);
     card.append(title,question,note,action,options);
+    const renderFares=setupFares(options);
     empty.before(card);
     let addition='',selected='',combined='';
     function suffix(text,draft){
@@ -516,6 +556,7 @@
       const choosing=group.contains(document.activeElement)||group.querySelector('input:checked');
       card.hidden=blocked||(!hint&&!choosing);
       empty.hidden=!card.hidden;
+      renderFares?.(context,!card.hidden&&!!hint);
       if(card.hidden)return closeAnswerPreview();
       const [name,channel]=examples[id];
       title.textContent=name+' · '+channel;
@@ -1255,5 +1296,6 @@
     pendingSelection=null;
     enteringSelection=null;
     resetThreadList?.();
+    clearFares?.();
   });
 })();
