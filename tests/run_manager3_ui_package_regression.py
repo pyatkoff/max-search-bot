@@ -6,9 +6,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+import manager3_ui_package as builder
 from manager3_ui_package import prepare, verify, check_transition
 
 CSS = 'manager3/assets/manager3.css'
@@ -173,6 +175,62 @@ class PackageTest(PackageChecks, unittest.TestCase):
 
 class StylesTest(PackageChecks, unittest.TestCase):
     styles = True
+
+    def test_read_core_and_styles_in_bounded_git_calls(self):
+        # The tree order differs from the manifest. The payload has embedded delimiters.
+        self.write(INBOX, b'new\n\x00body\n')
+        source = self.commit()
+        with patch.object(builder, 'git', wraps=builder.git) as calls:
+            receipt, files = builder.package(self.app, self.base, source, styles=True)
+        self.assertEqual(files['reader.css'], b'new\n\x00body\n')
+        self.assertEqual(files['manager3.css'], b'original')
+        self.assertEqual(list(json.loads(files['manifest.json'])['core']), list(CORE))
+        self.assertEqual(receipt['source'], source)
+        self.assertLessEqual(calls.call_count, 8)
+
+    def test_batch_rejects_incomplete_or_misidentified_records(self):
+        self.write(CSS, b'changed')
+        source = self.commit()
+        original = builder.git
+        for defect in ('short', 'missing delimiter', 'extra', 'wrong object', 'wrong size', 'wrong type'):
+            def interrupted(*args, **kwargs):
+                data = original(*args, **kwargs)
+                if args[1:3] != ('cat-file', '--batch'):
+                    return data
+                header, rest = data.split(b'\n', 1)
+                oid, _, size = header.split()
+                return {
+                    'short': data[:-2],
+                    'missing delimiter': data[:-1],
+                    'extra': data + b'x',
+                    'wrong object': b'0' * 40 + data[40:],
+                    'wrong size': oid + b' blob 1\n' + rest,
+                    'wrong type': oid + b' tree ' + size + b'\n' + rest,
+                }[defect]
+            with self.subTest(defect=defect), patch.object(builder, 'git', interrupted):
+                with self.assertRaises(ValueError):
+                    prepare(self.app, self.base, source, self.out, styles=True)
+                self.assertFalse(self.out.exists())
+
+    def test_tree_inventory_requires_each_path_once(self):
+        original = builder.git
+        tree = original(self.app, 'ls-tree', '-l', '-z', self.base, '--', CSS, INBOX)
+        first = tree.split(b'\0', 1)[0] + b'\0'
+        for incomplete in (tree[:-1], first, tree + first, tree.replace(CSS.encode(), b'other')):
+            with patch.object(builder, 'git', return_value=incomplete) as calls:
+                with self.assertRaises(ValueError):
+                    builder.read_blobs(self.app, self.base, (CSS, INBOX))
+                calls.assert_called_once()
+
+    def test_equal_style_blobs_and_exact_size_limit(self):
+        body = b'x' * (1024 * 1024)
+        for path in (INBOX, CSS):
+            self.write(path, body)
+        source = self.commit()
+        receipt = prepare(self.app, self.base, source, self.out, styles=True)
+        for name in ('reader.css', 'manager3.css'):
+            self.assertEqual((self.out / receipt['version'] / name).read_bytes(), body)
+        self.assertEqual(verify(self.app, self.base, source, self.out, styles=True), receipt)
 
     def test_style_package_matches_php_and_pins_both_core_scripts(self):
         for path in CORE:

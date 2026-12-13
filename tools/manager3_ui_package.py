@@ -2,6 +2,7 @@
 """Prepare or recheck a local Manager3 v1 or CSS-only v2 package. No activation or deployment."""
 import argparse
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -24,25 +25,58 @@ LOADER = ('services/Manager3WorkspaceAssets.php', 'services/Manager3PreviewAcces
 MAX_BYTES = 1 << 20
 
 
-def git(repo, *args):
+def git(repo, *args, input=None):
     return subprocess.check_output(
         ['git', '--no-replace-objects', '-C', str(repo), *args],
-        stderr=subprocess.DEVNULL, timeout=30,
+        stderr=subprocess.DEVNULL, timeout=30, input=input,
     )
 
 
-def read_blob(repo, path, *refs):
-    # Validate the mode at every supplied revision and read the last one.
-    for ref in refs:
-        entry = git(repo, 'ls-tree', ref, '--', path)
-        if not re.fullmatch(rb'100644 blob [0-9a-f]{40}\t' + re.escape(path.encode()) + rb'\n', entry):
+def read_blobs(repo, ref, paths, *, mode_only=()):
+    # Resolve a fixed set of paths once. The base CSS needs a mode check
+    # even when the payload is read only from the successor.
+    expected = set(paths) | set(mode_only)
+    entries = {}
+    tree = git(repo, 'ls-tree', '-l', '-z', ref, '--', *sorted(expected))
+    if not tree.endswith(b'\0'):
+        raise ValueError('incomplete Manager3 tree')
+    for row in tree[:-1].split(b'\0'):
+        match = re.fullmatch(rb'100644 blob ([0-9a-f]{40}) +([0-9]+)\t(.+)', row)
+        if not match:
             raise ValueError('invalid Manager3 asset mode')
-    obj = refs[-1] + ':' + path
-    if not 0 < int(git(repo, 'cat-file', '-s', obj)) <= MAX_BYTES:
+        path = match[3].decode('utf-8')
+        if path not in expected or path in entries:
+            raise ValueError('unexpected Manager3 asset')
+        entries[path] = (match[1], int(match[2]))
+    if entries.keys() != expected:
+        raise ValueError('incomplete Manager3 tree')
+    if not paths:
+        return {}
+    if any(not 0 < entries[p][1] <= MAX_BYTES for p in paths):
         raise ValueError('invalid Manager3 asset size')
-    data = git(repo, 'cat-file', 'blob', obj)
-    data.decode('utf-8')
-    return data
+
+    # Use immutable object IDs and byte lengths. A blob can contain newlines
+    # or share an ID with another path. Do not split the payload into lines.
+    request = b''.join(entries[p][0] + b'\n' for p in paths)
+    stream = BytesIO(git(repo, 'cat-file', '--batch', input=request))
+    blobs = {}
+    for path in paths:
+        oid, size = entries[path]
+        if stream.readline() != oid + b' blob %d\n' % size:
+            raise ValueError('unexpected Manager3 object header')
+        data = stream.read(size)
+        if len(data) != size or stream.read(1) != b'\n':
+            raise ValueError('incomplete Manager3 object')
+        data.decode('utf-8')
+        blobs[path] = data
+    if stream.read(1):
+        raise ValueError('unexpected Manager3 object data')
+    return blobs
+
+
+def style_pair(repo, ref):
+    blobs = read_blobs(repo, ref, STYLES.values())
+    return {name: blobs[path] for name, path in STYLES.items()}
 
 
 def package(repo, base, source, *, styles=False):
@@ -58,12 +92,14 @@ def package(repo, base, source, *, styles=False):
         raise ValueError('manager3_requires_core')
 
     assets = STYLES if styles else SHELL_FILES
-    files = {name: read_blob(repo, path, base, source) for name, path in assets.items()}
+    core = read_blobs(repo, base, CORE if styles else (), mode_only=assets.values())
+    payload = read_blobs(repo, source, assets.values())
+    files = {name: payload[path] for name, path in assets.items()}
     # Both readers require exact key order. Keep source in the separate receipt.
     schema = 'anytour.manager3-ui.v2' if styles else 'anytour.manager3-ui.v1'
     manifest = {'schema': schema, 'base': base}
     if styles:
-        manifest['core'] = {path: sha256(read_blob(repo, path, base)).hexdigest() for path in CORE}
+        manifest['core'] = {path: sha256(core[path]).hexdigest() for path in CORE}
     manifest['assets'] = {name: sha256(data).hexdigest() for name, data in files.items()}
     wire = json.dumps(manifest, separators=(',', ':')).encode()
     version = sha256(wire).hexdigest() + '-' + sha256(base.encode()).hexdigest()
@@ -110,7 +146,7 @@ def check_transition(repo, base, source, version, *, next_styles=None, next_core
     active, files = package(repo, base, source, styles=True)
     if active['version'] != version:
         raise ValueError('active Manager3 version mismatch')
-    original = {name: read_blob(repo, path, base) for name, path in STYLES.items()}
+    original = style_pair(repo, base)
     current = {name: files[name] for name in STYLES}
     if next_styles is not None:
         proposed, assets = package(repo, base, next_styles, styles=True)
@@ -132,7 +168,7 @@ def check_transition(repo, base, source, version, *, next_styles=None, next_core
         if git(repo, 'diff', '--no-ext-diff', '--ignore-submodules=none', '--no-renames',
                '--name-only', '-z', base, next_core, '--', *CORE, *LOADER):
             raise ValueError('incompatible Manager3 CORE')
-        candidate = {name: read_blob(repo, path, next_core) for name, path in STYLES.items()}
+        candidate = style_pair(repo, next_core)
         if candidate not in (original, current):
             raise ValueError('active Manager3 styles would mask a CORE change')
 
