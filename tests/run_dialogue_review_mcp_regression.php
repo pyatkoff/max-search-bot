@@ -251,6 +251,15 @@ try{
     dialogueMcpCheck('ordinary inventory advertises separately consented monthly lanes without payload',
         ($inventory['result']['structuredContent']['quality_history']['scope']??null)===$qualityScope
         &&array_keys($inventory['result']['structuredContent']['quality_history']['lanes'])===['native','archive','manual','prepared','virtual']);
+    $ghostDescriptor=$inventory['result']['structuredContent']['quality_history']['lanes']['prepared']['ghost_usage']??[];
+    dialogueMcpCheck('the Ghost usage descriptor exposes only an optional aggregate selector',
+        ($ghostDescriptor['required_scopes']??null)===[$qualityScope]
+        &&$ghostDescriptor['text_materialized']===false&&$ghostDescriptor['window_seconds']===7*86400
+        &&!isset($ghostDescriptor['counts']));
+    $ghostStepUp=$invoke('list_current_dialogues',['cursor'=>$ghostDescriptor['start_cursor']]);
+    dialogueMcpCheck('a dialogue grant alone never discloses Ghost usage',
+        str_contains(dialogueMcpChallenge($ghostStepUp),'scope="'.$dialogueScope.' '.$qualityScope.'"')
+        &&count($calls)===$historyCalls+1&&dialogueMcpCredentialRows($pdo)===$before);
     $identityDescriptor=$inventory['result']['structuredContent']['quality_history']['lanes']['archive']['business_identity']??[];
     $identityArgs=['cursor'=>$identityDescriptor['start_cursor']??''];
     dialogueMcpCheck('finite Business overlap descriptor fixes the cohort and three independent grants',
@@ -477,6 +486,29 @@ try{
     $nativeCall=static fn(ManagerPreparationMcpService $target,array $context,string $name,array $arguments=[]):array=>
         $target->handle(dialogueMcpRpc($name,$arguments),1,$context['connection_id'],$context['scopes']);
     $nativeInventory=$nativeCall($native,$pairContext,'list_current_dialogues');
+    $ghostArgs=['cursor'=>$nativeInventory['result']['structuredContent']['quality_history']['lanes']['prepared']['ghost_usage']['start_cursor']];
+    $ghostGrant=$contexts[$dialogueScope.' '.$qualityScope];
+    $missingAudit=$nativeCall($native,$ghostGrant,'list_current_dialogues',$ghostArgs);
+    dialogueMcpCheck('missing Ghost sources do not masquerade as zero usage',
+        ($missingAudit['result']['structuredContent']['reason']??null)==='unavailable'
+        &&!isset($missingAudit['result']['structuredContent']['counts']));
+    $pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
+        ALTER TABLE conversation_events ADD COLUMN actor_type TEXT;
+        ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
+        ALTER TABLE conversation_events ADD COLUMN payload_json TEXT;
+        CREATE TABLE manager_ghost_audit_pairs(message_id INTEGER PRIMARY KEY,job_id TEXT UNIQUE,disposition TEXT,saved_at TEXT)");
+    $ghostJob='a620d2af8afe'.str_repeat('a',52);
+    $payload=json_encode(ConversationRecordClock::stamp(['job_id'=>$ghostJob],$now-1),JSON_THROW_ON_ERROR);
+    $pdo->prepare("INSERT INTO conversation_events VALUES(501,10,'manager_ghost_shown','manager','1',?)")->execute([$payload]);
+    $ghostChanges=(int)$pdo->query('SELECT total_changes()')->fetchColumn();
+    $ghostCall=$nativeCall($native,$ghostGrant,'list_current_dialogues',$ghostArgs);
+    $ghostResult=$ghostCall['result']['structuredContent']??[];
+    dialogueMcpCheck('the real review adapter returns aggregate Ghost usage without private rows or writes',
+        ($ghostResult['operation']??null)==='quality_history_ghost_usage'
+        &&$ghostResult['counts']===['shown'=>1,'accepted'=>0,'sent_exact'=>0,'sent_edited'=>0]
+        &&json_decode($ghostCall['result']['content'][0]['text'],true)===$ghostResult
+        &&!str_contains(json_encode($ghostCall),$ghostJob)
+        &&(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$ghostChanges);
     $sourceRef=$nativeInventory['result']['structuredContent']['dialogues'][0]['dialogue_ref']??null;
     dialogueMcpCheck('actual dual grant reaches a canonical current source reference',is_string($sourceRef));
     DialogueSelectionGrantStatement::$payloadRead=false;
