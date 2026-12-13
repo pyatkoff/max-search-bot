@@ -2138,6 +2138,41 @@ for(const width of [390,1024]){
       expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
     });
 
+    for(const finish of ['compositionend','blur']){
+      test('waits for '+finish+' when only the first input signals composition',async({page,m3Server})=>{
+        const {unexpected,errors}=await setup(page,m3Server);
+        const search=page.locator('#m3-search'),editor=page.locator('#m3-demo-draft');
+        const draft='Уточню даты поездки';
+        await thread(page,0).click();
+        await editor.fill(draft);
+        if(width===390)await back(page).click();
+        await search.fill('Александр');
+        await search.evaluate(e=>{
+          e.value='Елена';
+          e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText'}));
+        });
+        await search.dispatchEvent('keydown',{key:'Enter',bubbles:true,isComposing:false});
+        expect(await page.evaluate(()=>document.activeElement.id)).toBe('m3-search');
+        await expect(thread(page,1)).toBeVisible();
+        for(const key of ['ArrowDown','Escape']){
+          await search.dispatchEvent('keydown',{key,bubbles:true,isComposing:false});
+          await expect(search).toBeFocused();
+          await expect(search).toHaveValue('Елена');
+        }
+        if(finish==='blur')await search.blur();
+        else await search.dispatchEvent('compositionend');
+        await expect(thread(page,2)).toBeVisible();
+        await search.press('Enter');
+        await expect(page.locator('#m3-chat-name')).toHaveText('Елена');
+        await expect(editor).toHaveValue('');
+        if(width===390)await back(page).click();
+        await search.fill('');
+        await thread(page,0).click();
+        await expect(editor).toHaveValue(draft);
+        expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+      });
+    }
+
     test('applies a composition on blur and accepts the next ordinary search',async({page,m3Server})=>{
       const {unexpected,errors}=await setup(page,m3Server);
       const search=page.getByRole('searchbox',{name:'Поиск по диалогам'});

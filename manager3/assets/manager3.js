@@ -1056,7 +1056,9 @@
     }
     search.addEventListener('compositionstart',()=>{searchComposing=true});
     search.addEventListener('input',event=>{
-      if(!searchComposing&&!event.isComposing)commitSearch();
+      // Some keyboards only signal composition on input, before an unflagged Enter.
+      if(event.isComposing)searchComposing=true;
+      if(!searchComposing)commitSearch();
     });
     search.addEventListener('compositionend',finishSearch);
     // A keyboard may close without sending compositionend.
