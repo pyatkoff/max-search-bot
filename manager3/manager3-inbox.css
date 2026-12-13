@@ -88,7 +88,13 @@
   --paper:#18211f;--pane:#111a18;--ink:#ecf3ef;--gray:#b3c5be;--rule:#344841;
   --green:#99e3c5;--mint:#213f34;--highlight:#f8d18f;--sand:#46351f
 }
-.m3in-head[hidden]{display:none}
+.m3in-head.m3in-searching{padding:3px 12px 0;border:0}
+.m3in-searching button{display:none}
+.m3in-searching h2{font-size:14px;letter-spacing:normal}
+.m3in-searching small{flex:none}
+/* Recover the contact line from trailing whitespace, keeping message positions stable. */
+.m3in-find + .m3in-history{padding-bottom:calc(clamp(12px,3vw,36px) - 8px)}
+.m3in-find + .m3in-history .m3in-bubble:last-child{margin-bottom:0}
 .m3in-head h2{flex:1}
 .m3in .m3in-find-open,.m3in-find button{flex:none;min-width:44px;min-height:44px;color:var(--green);text-align:center;font-weight:600}
 .m3in .m3in-find-open{font-size:14px}

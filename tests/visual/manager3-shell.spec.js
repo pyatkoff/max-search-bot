@@ -2598,3 +2598,68 @@ for (const width of [320,710]) {
     expect(errors).toEqual([]);
   });
 }
+
+base('Manager3 dialogue search identifies the open contact after filtering the list to another channel',async({page})=>{
+  const channel=await openChannelList(page,1080);
+  await page.locator('.m3in-row').nth(2).click();
+  const open=page.getByRole('button',{name:'Поиск в диалоге'});
+  await open.click();
+  const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await find.fill('Вопрос 3');
+  await channel.selectOption('website');
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  await expect(page.locator('.m3in-row')).toContainText('Гость 13');
+  await expect(page.locator('.m3in-head h2')).toBeVisible({timeout:1000});
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 3');
+  await expect(page.locator('.m3in-head small')).toHaveText('Telegram');
+  await expect(find).toHaveAccessibleDescription('Гость 3 Telegram');
+  await expect(page.locator('.m3in-count')).toHaveText('1 из 1');
+  await find.fill('Гость 3');
+  await expect(page.locator('.m3in-count')).toHaveText('Не найдено');
+  await page.locator('.m3in-row').click();
+  await expect(find).toHaveCount(0);
+  await open.click();
+  await expect(find).toHaveAccessibleDescription('Гость 13 Сайт');
+  await expect(find).toHaveValue('');
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(page.locator('.m3in-head,.m3in-find')).toHaveCount(0);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[3,13]]);
+});
+
+base('Manager3 dialogue search keeps the contact and channel visible beside a tall Ghost on a short phone',async({page})=>{
+  await openInbox(page,320);
+  await page.evaluate(()=>{
+    rows[0].display_name='Александра '.repeat(12);
+    rows[0].channel='telegram';
+    window.snapshot={
+      messages:[{id:1,conversation_id:1,sender_type:'customer',text:'Вопрос о поездке'}],
+      current_source_id:1,
+      ghost_audit:{state:'ready',viewer_id:2,conversation_id:1,latest_message_id:1,last_tourist_message_id:1,
+        draft:'Подсказка '.repeat(100),expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}
+    };
+  });
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-row').first().click();
+  const open=page.getByRole('button',{name:'Поиск в диалоге'});
+  await open.click();
+  const find=page.getByRole('searchbox',{name:'Поиск в диалоге'});
+  await find.fill('Вопрос');
+  await expect(page.locator('.m3in-ghost')).toBeVisible();
+  for (const width of [320,710]) {
+    await page.setViewportSize({width,height:320});
+    const head=page.locator('.m3in-head');
+    await expect(head.locator('h2')).toBeInViewport({ratio:0.99,timeout:1000});
+    await expect(head.locator('small')).toBeInViewport({ratio:0.99});
+    await expect(head.locator('small')).toHaveText('Telegram');
+    await expect(head.locator('button:visible')).toHaveCount(0);
+    await expect(find).toBeFocused();
+    await expect(find).toBeInViewport({ratio:0.99});
+    await expect(page.locator('.m3in-count')).toHaveText('1 из 1');
+    expect(await head.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+    await expect.poll(async()=> (await searchHit(page))?.visible).toBe(true);
+  }
+  await find.press('Escape');
+  await expect(open).toBeFocused();
+  await expect(page.locator('.m3in-head h2')).toHaveCount(1);
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[1]]);
+});

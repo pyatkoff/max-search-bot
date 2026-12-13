@@ -425,7 +425,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     open.setAttribute('aria-label','Поиск в диалоге');
     head.append(open);
     function startSearch() {
-      if (!chat.contains(head) || head.hidden) return;
+      if (!chat.contains(head) || head.classList.contains('m3in-searching')) return;
       jumpState.searchOrigin=readingPosition(history);
       const fromEnd=jumpState.searchOrigin===null;
       const origin=history.scrollTop;
@@ -437,6 +437,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       input.maxLength=200;
       input.placeholder='Поиск в диалоге';
       input.setAttribute('aria-label',input.placeholder);
+      input.setAttribute('aria-describedby',head.id);
       const count=el('span','m3in-count');
       count.setAttribute('aria-live','polite');
       const older=button('','↑',()=>move(1));
@@ -520,7 +521,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         jumpState.searchOrigin=undefined;
         clearMark();
         panel.remove();
-        head.hidden=false;
+        head.classList.remove('m3in-searching');
         if (position) {
           const index=rendered.findIndex(message=>message.id===position.id);
           alignMessage(history,history.getElementsByTagName('article')[index],position.offset);
@@ -541,7 +542,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           move(event.shiftKey?-1:1);
         }
       });
-      head.hidden=true;
+      // List filters can hide this row while the transcript stays open.
+      // Keep the admitted contact and channel visible throughout the search.
+      head.classList.add('m3in-searching');
       head.after(panel);
       jumpState.update();
       history.scrollTop=fromEnd?history.scrollHeight:origin;
@@ -567,6 +570,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     clearChat();
     rendered=view.messages;
     const head=el('header','m3in-head');
+    head.id='m3in-contact';
     const back=button('m3in-back','‹ К списку',backToList);
     const name=el('h2','',view.header.name||'Без имени');
     name.tabIndex=-1;
