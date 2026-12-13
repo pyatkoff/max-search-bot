@@ -1,4 +1,4 @@
-"""Offline Linux proof for a trusted Manager3 v2 receipt. No activation or release authority."""
+"""Offline Linux proof for a trusted Manager3 v2/v3 receipt. No activation or release authority."""
 from dataclasses import dataclass, replace
 import os
 from pathlib import Path
@@ -42,16 +42,21 @@ class ExpectedStyles:
     core: tuple
 
     @classmethod
-    def prepare(cls, repo, installed, *, active):
+    def prepare(cls, repo, installed, *, active, interface=False):
         """Resolve Git objects outside the lock. Pass explicit None for bundled."""
         if not re.fullmatch('[0-9a-f]{40}', installed) or ui.git(repo, 'cat-file', '-t', installed) != b'commit\n':
             raise ValueError('expected full installed commit ID')
-        core = ui.read_blobs(repo, installed, (*ui.CORE, *ui.LOADER, *ui.STYLES.values()))
+        core = ui.read_blobs(repo, installed, ui.INTERFACE_CORE)
         if active is None:
             return cls(installed, None, (), tuple(core.items()))
         base, source, version = active
-        ui.check_transition(repo, base, source, version, next_core=installed)
-        receipt, files = ui.package(repo, base, source, styles=True)
+        receipt, files = ui.package(repo, base, source, styles=not interface, interface=interface)
+        if interface:
+            ui.git(repo, 'merge-base', '--is-ancestor', base, installed)
+            if ui.read_blobs(repo, base, ui.INTERFACE_CORE) != core:
+                raise ValueError('incompatible Manager3 CORE')
+        else:
+            ui.check_transition(repo, base, source, version, next_core=installed)
         if version != receipt['version']:
             raise ValueError('unexpected Manager3 receipt')
         return cls(installed, (base, source, version), tuple(files.items()), tuple(core.items()))
@@ -71,7 +76,7 @@ class ExpectedStyles:
             raise ValueError('changed Manager3 pointer')
 
     def first_switch(self, app, fd):
-        """Inspect an already staged first v2 under the writer lock. Never retry a write."""
+        """Inspect an already staged first v2/v3 under the writer lock. Never retry a write."""
         if self.receipt is None or self.receipt[0] != self.installed:
             raise ValueError('first switch requires the installed base')
         root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
@@ -86,7 +91,8 @@ class ExpectedStyles:
                 paths.append(root / 'current')
             paths.extend(version / name for name, _ in self.files)
             paths.extend(app / path for path, _ in self.core)
-            return FirstSwitch(self.receipt, 'bundled' if target is None else 'v2',
+            version_state = 'v3' if 'reader.js' in dict(self.files) else 'v2'
+            return FirstSwitch(self.receipt, 'bundled' if target is None else version_state,
                                tuple(_identity(path) for path in paths))
 
         before = observe()

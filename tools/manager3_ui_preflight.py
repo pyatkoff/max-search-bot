@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse bundled → v2 → bundled on a disposable Linux fixture. No release authority."""
+"""Rehearse bundled → v2/v3 → bundled on a disposable Linux fixture. No release authority."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -77,9 +77,9 @@ def _observe(app, styles, version=None):
             raise ValueError('unexpected Manager3 asset link')
         data = _php(app, url)
         release = 'bundled&sha=' + sha256(data).hexdigest()
-        if name in ui.STYLES:
+        if name in styles:
             if data != styles[name]:
-                raise ValueError('unexpected Manager3 style bytes')
+                raise ValueError('unexpected Manager3 style bytes' if name in ui.STYLES else 'unexpected Manager3 script bytes')
             if version is not None:
                 release = version
         if not data or url != f'{ENDPOINT}?asset={name}&release={release}':
@@ -88,7 +88,8 @@ def _observe(app, styles, version=None):
     return bodies
 
 
-def preflight(repo, base, source):
+def preflight(repo, base, source, *, interface=False):
+    state = 'v3' if interface else 'v2'
     bundled = ExpectedStyles.prepare(repo, base, active=None)
     installed = dict(bundled.core)
     for path in (*ui.LOADER, 'manager3/workspace.php'):
@@ -103,10 +104,10 @@ def preflight(repo, base, source):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
 
-        ui.prepare(repo, base, source, build, styles=True)
-        receipt = ui.verify(repo, base, source, build, styles=True)
+        ui.prepare(repo, base, source, build, styles=not interface, interface=interface)
+        receipt = ui.verify(repo, base, source, build, styles=not interface, interface=interface)
         version = receipt['version']
-        active = ExpectedStyles.prepare(repo, base, active=(base, source, version))
+        active = ExpectedStyles.prepare(repo, base, active=(base, source, version), interface=interface)
         registry = top / 'max-search-bot-private-logs' / 'manager3-ui-releases'
         registry.mkdir(parents=True)
         current = registry / 'current'
@@ -128,11 +129,11 @@ def preflight(repo, base, source):
             active.recheck_first_switch(app, fd, staged)
             current.symlink_to(registry / version)
             switched = active.first_switch(app, fd)
-            if switched.state != 'v2':
+            if switched.state != state:
                 raise ValueError('missing Manager3 first switch')
             fcntl.flock(fd, fcntl.LOCK_UN)
             overlay = _observe(app, dict(active.files), version)
-            if any(before[name] != overlay[name] for name in ('manager3.js', 'reader.js')):
+            if not interface and any(before[name] != overlay[name] for name in ('manager3.js', 'reader.js')):
                 raise ValueError('changed Manager3 scripts')
 
             fcntl.flock(fd, fcntl.LOCK_EX)
@@ -143,6 +144,11 @@ def preflight(repo, base, source):
             restored = _observe(app, original)
             if restored != before:
                 raise ValueError('incomplete Manager3 rollback')
+            if interface:
+                # A page already delivered before rollback must still load one complete version.
+                retained = {name: _php(app, f'{ENDPOINT}?asset={name}&release={version}') for name in overlay}
+                if retained != overlay:
+                    raise ValueError('lost Manager3 version after rollback')
             fcntl.flock(fd, fcntl.LOCK_EX)
             bundled.verify_locked(app, fd)
 
@@ -150,7 +156,8 @@ def preflight(repo, base, source):
             return {name: sha256(data).hexdigest() for name, data in files.items()}
 
         return {'fixture': receipt, 'installed_files': digests(installed), 'before': digests(before),
-                'v2': digests(overlay), 'restored': digests(restored)}
+                state: digests(overlay), 'restored': digests(restored),
+                **({'retained': digests(retained)} if interface else {})}
 
 
 if __name__ == '__main__':
@@ -158,9 +165,10 @@ if __name__ == '__main__':
     parser.add_argument('--repository', type=Path, required=True)
     parser.add_argument('--base', required=True)
     parser.add_argument('--source', required=True)
+    parser.add_argument('--interface', action='store_true')
     args = parser.parse_args()
     os.environ.update(GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1')
     try:
-        print(json.dumps(preflight(args.repository, args.base, args.source)))
+        print(json.dumps(preflight(args.repository, args.base, args.source, interface=args.interface)))
     except (ValueError, OSError, subprocess.SubprocessError):
         parser.exit(1, 'Manager3 offline preflight refused\n')

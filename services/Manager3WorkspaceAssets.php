@@ -12,6 +12,11 @@ final class Manager3WorkspaceAssets
         'manager3/manager3-transport.mjs', 'manager3/manager3-inbox.mjs',
         'manager3/manager3-start.mjs',
     ];
+    private const INTERFACE_FILES = ['manager3.css','reader.css','manager3.js','reader.js'];
+    private const INTERFACE_CORE = [
+        ...self::CORE, 'services/Manager3WorkspaceAssets.php', 'services/Manager3PreviewAccess.php',
+        'manager3/assets/release.php', 'manager3/assets/manager3.css', 'manager3/manager3-inbox.css',
+    ];
     private const MAX_BYTES = 1048576;
     private const LOCK_WAIT_NS = 100_000_000;
 
@@ -82,16 +87,22 @@ final class Manager3WorkspaceAssets
         if ($raw === null || !hash_equals($manifestSha, hash('sha256', $raw))) return null;
         $manifest = json_decode($raw, true, 8);
         if (!is_array($manifest)) return null;
-        $styles = ($manifest['schema'] ?? '') === 'anytour.manager3-ui.v2';
-        if (!$styles && ($manifest['schema'] ?? '') !== 'anytour.manager3-ui.v1') return null;
-        $keys = $styles ? ['schema','base','core','assets'] : ['schema','base','assets'];
+        $format = match ($manifest['schema'] ?? '') {
+            'anytour.manager3-ui.v1' => [self::FILES, null],
+            'anytour.manager3-ui.v2' => [self::STYLES, self::CORE],
+            'anytour.manager3-ui.v3' => [self::INTERFACE_FILES, self::INTERFACE_CORE],
+            default => null,
+        };
+        if ($format === null) return null;
+        [$files, $core] = $format;
+        $keys = $core !== null ? ['schema','base','core','assets'] : ['schema','base','assets'];
         if (array_keys($manifest) !== $keys ||
             !is_string($manifest['base']) || !preg_match('/\A[a-f0-9]{40}\z/D', $manifest['base']) ||
             !hash_equals($baseSha, hash('sha256', $manifest['base'])) ||
-            !is_array($manifest['assets']) || array_keys($manifest['assets']) !== ($styles ? self::STYLES : self::FILES)) return null;
-        if ($styles && (!is_array($manifest['core']) || array_keys($manifest['core']) !== self::CORE)) return null;
-        // The v2 builder emits canonical JSON. Reject duplicate or shadowed keys.
-        if ($styles && json_encode($manifest,JSON_UNESCAPED_SLASHES) !== $raw) return null;
+            !is_array($manifest['assets']) || array_keys($manifest['assets']) !== $files) return null;
+        if ($core !== null && (!is_array($manifest['core']) || array_keys($manifest['core']) !== $core)) return null;
+        // The v2/v3 builder emits canonical JSON. Reject duplicate or shadowed keys.
+        if ($core !== null && json_encode($manifest,JSON_UNESCAPED_SLASHES) !== $raw) return null;
         foreach ($manifest['assets'] + ($manifest['core'] ?? []) as $sha) {
             if (!is_string($sha) || !preg_match('/\A[a-f0-9]{64}\z/D', $sha)) return null;
         }
@@ -133,7 +144,7 @@ final class Manager3WorkspaceAssets
                 $urls[$file] = self::href($app,$file,$version);
             }
             if (isset($manifest['core'])) {
-                // Hash exactly the bytes used to construct both bundled JS URLs.
+                // Bind the page to the exact CORE used to build the package.
                 $core = [];
                 foreach ($manifest['core'] as $path=>$sha) {
                     $bytes = self::readFile($app.'/'.$path,self::MAX_BYTES);
@@ -145,8 +156,10 @@ final class Manager3WorkspaceAssets
                 // A cooperating CORE writer must not replace the checked template
                 // between verification and loading it for this request.
                 if ($preview) require_once $app.'/manager3/workspace.php';
-                foreach (['manager3.js','reader.js'] as $name) {
-                    $urls[$name] = self::bundledHref($app,$name,$core);
+                if ($manifest['schema'] === 'anytour.manager3-ui.v2') {
+                    foreach (['manager3.js','reader.js'] as $name) {
+                        $urls[$name] = self::bundledHref($app,$name,$core);
+                    }
                 }
             }
             return ['version'=>$version,'urls'=>$preview ? self::completePreview($app, $urls) : $urls];
@@ -171,12 +184,6 @@ final class Manager3WorkspaceAssets
             $urls[$name] ??= self::href($app,$name,null);
         }
         return $urls;
-    }
-
-    // Reader JavaScript always comes from CORE.
-    private static function allowed(string $file, bool $bundled): bool
-    {
-        return in_array($file,self::FILES,true) || $file === 'reader.css' || ($bundled && $file === 'reader.js');
     }
 
     private static function url(string $file): string
@@ -207,7 +214,7 @@ final class Manager3WorkspaceAssets
 
     public static function href(string $app, string $file, ?string $version): string
     {
-        if (!self::allowed($file,$version === null)) throw new InvalidArgumentException('invalid_manager3_asset');
+        if (!in_array($file,self::INTERFACE_FILES,true)) throw new InvalidArgumentException('invalid_manager3_asset');
         if ($version !== null) {
             if (!self::validVersion($version)) throw new InvalidArgumentException('invalid_manager3_release');
             return self::url($file).$version;
@@ -224,7 +231,7 @@ final class Manager3WorkspaceAssets
 
     public static function asset(string $app, string $version, string $file, string $sha = ''): ?string
     {
-        if (!self::allowed($file,$version === 'bundled')) return null;
+        if (!in_array($file,self::INTERFACE_FILES,true)) return null;
         if ($version === 'bundled') {
             if (!preg_match('/\A[a-f0-9]{64}\z/D',$sha)) return null;
             $bytes = self::bundled($app,$file);
